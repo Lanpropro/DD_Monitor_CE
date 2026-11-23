@@ -55,6 +55,9 @@ class SettingsDialog(SettingsWindow):
                                   and key not in ('skin_parts', 'danmaku_retention_version')}
         self._initial_shortcuts = configured_shortcuts(shortcuts)
         self._plugin_manager = plugin_manager
+        self._recording_access = getattr(plugin_manager, 'recording_settings_access', None)
+        if self._recording_access is not None:
+            self._recording_access.changed.connect(self._sync_recording_management)
         self._preview_only = preview
         self._update_page_factory = update_page_factory
         self.setWindowTitle("设置")
@@ -163,6 +166,10 @@ class SettingsDialog(SettingsWindow):
 
     def _recording_settings_page(self, settings):
         page = RecordingSettingsPage(settings)
+        if self._recording_access is not None and self._recording_access.managed:
+            page.set_values(self._recording_access.values())
+            page.set_managed(True)
+            return page
         page.presentation_refresh_requested.connect(self._refresh_recording_settings_page, Qt.QueuedConnection)
         if self._plugin_manager is not None:
             for plugin in self._plugin_manager.plugins:
@@ -183,11 +190,25 @@ class SettingsDialog(SettingsWindow):
         return page
 
     def _refresh_recording_settings_page(self):
-        index = PAGE_INDEX['recording']
-        previous = self._loaded_pages.get(index)
+        previous = self._loaded_pages.get(PAGE_INDEX['recording'])
         if previous is None or previous is not self.sender():
             return
-        page = self._recording_settings_page(previous.values())
+        self._replace_recording_settings_page(previous, previous.values())
+
+    def _sync_recording_management(self):
+        values = self._recording_access.values()
+        self._initial_settings.update(values)
+        previous = self._loaded_pages.get(PAGE_INDEX['recording'])
+        if previous is not None:
+            if previous.managed != self._recording_access.managed:
+                self._replace_recording_settings_page(previous, values)
+            elif previous.managed:
+                previous.set_values(values)
+        self.auto_save.adopt('settings', values)
+
+    def _replace_recording_settings_page(self, previous, values):
+        index = PAGE_INDEX['recording']
+        page = self._recording_settings_page(values)
         self._loaded_pages[index] = page
         self.stack.insertWidget(index, page)
         if self.stack.currentWidget() is previous:

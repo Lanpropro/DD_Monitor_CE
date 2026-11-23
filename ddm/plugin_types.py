@@ -443,6 +443,15 @@ class PluginContext:
             self._recording = RecordingService(self)
         return self._recording
 
+    def set_recording_settings_managed(self, enabled):
+        """Control editing ownership of the native recording preferences page."""
+        self._manager.recording_settings_access.set_managed(self, enabled)
+
+    def create_recording_preferences_editor(self, parent):
+        """Create a host-bound recording editor for a plugin's own settings UI."""
+        from .recording_preferences import PluginRecordingPreferencesEditor
+        return PluginRecordingPreferencesEditor(self._manager.recording_settings_access, self, parent)
+
     @property
     def window(self):
         """主窗口。插件可以直接用它，但优先用下面这些稳定入口。"""

@@ -2,15 +2,17 @@
 import os
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QVBoxLayout, QWidget
 from ddm.config import DEFAULT_SETTINGS
 from ddm.dialogs import SettingsDialog
 from ddm.plugin_types import Plugin
+from ddm.plugins import PluginContext, PluginManager
 from ddm.settings_process import HOST_PAGES
 from ddm.settings_host import SettingsHost
 
@@ -18,6 +20,44 @@ APP = QApplication.instance() or QApplication([])
 
 
 class RecordingPluginSettingsTests(unittest.TestCase):
+    def test_managed_recording_preferences_lock_the_native_page_and_release_ownership(self):
+        host = QMainWindow()
+        host.state = {}
+        host.settings = dict(DEFAULT_SETTINGS, recording_dir='original')
+        host.current_state = lambda: {'settings': dict(host.settings)}
+        host._sync_recording_switch = lambda: None
+        host._sync_replay_scope = lambda: None
+        manager = PluginManager(window=host, enabled=[])
+        owner = PluginContext(manager, 'editor')
+        other = PluginContext(manager, 'other')
+        dialog = SettingsDialog(host.settings, {}, host, plugin_manager=manager, preview=True)
+        try:
+            self.assertTrue(dialog.recording_page.directory.isEnabled())
+            owner.set_recording_settings_managed(True)
+            with self.assertRaisesRegex(RuntimeError, '其他插件'):
+                other.set_recording_settings_managed(True)
+            locked = dialog.recording_page
+            self.assertTrue(locked.managed)
+            self.assertFalse(locked.directory.isEnabled())
+            editor = owner.create_recording_preferences_editor(host)
+            editor.directory.setText('plugin-path')
+            with patch('ddm.recording_preferences.config.save', side_effect=OSError('save failed')):
+                self.assertFalse(editor.flush())
+            self.assertEqual(host.settings['recording_dir'], 'original')
+            with patch('ddm.recording_preferences.config.save') as save:
+                self.assertTrue(editor.flush())
+                self.assertEqual(save.call_args.args[0]['settings']['recording_dir'], 'plugin-path')
+            self.assertEqual(locked.directory.text(), 'plugin-path')
+            manager.unload()
+            self.assertTrue(dialog.recording_page.directory.isEnabled())
+            self.assertEqual(dialog.recording_page.directory.text(), 'plugin-path')
+            editor.directory.setText('inactive')
+            self.assertTrue(editor.flush())
+            self.assertEqual(host.settings['recording_dir'], 'plugin-path')
+        finally:
+            dialog.deleteLater()
+            host.deleteLater()
+
     def test_full_view_keeps_host_controls_and_skips_legacy_extensions(self):
         class FullView(Plugin):
             def recording_settings_view(self, parent, controls):

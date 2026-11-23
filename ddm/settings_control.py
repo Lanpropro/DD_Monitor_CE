@@ -263,6 +263,10 @@ class SettingsControl:
                              if key.startswith('skin_') or key == 'appearance_mode'}
         codecs_before = {tile: host._codec_settings(tile) for tile in host.wall.tiles}
         updated_settings = dialog.settings()
+        access = getattr(host.plugins, 'recording_settings_access', None)
+        if access is not None and access.managed:
+            from .recording_preferences import RECORDING_DEFAULTS
+            updated_settings = {key: value for key, value in updated_settings.items() if key not in RECORDING_DEFAULTS}
         changed_keys = {key for key, value in updated_settings.items() if host.settings.get(key) != value}
         from .settings_material import DEFAULTS as MATERIAL_DEFAULTS, set_segment_motion
         from .appearance_preferences import DEFAULTS as APPEARANCE_DEFAULTS

@@ -43,6 +43,10 @@ YouTube和Twitch导入页提供“重新读取”，重新请求当前账号的�
 插件可覆盖 `Plugin.recording_settings(parent)`，返回一个由父级拥有的 Qt 控件，或返回 `None`。
 本体在首次打开“设置 → 录制”时调用，按插件名放在本体参数下方的独立区域；可选 `Plugin.recording_settings_title` 指定区域标题。页面公开 `add_recording_mode(widget)`，用于在页首放置插件拥有的格子录制方式选择。独立设置进程也嵌入本体的同一页面，不在工作进程加载插件或账号。
 插件控件通过自己的公开服务与持久化接口保存配置，不向本体 `settings()` 塞入私有字段；卸载时插件停止回调并禁用仍存活的控件，Qt 对象由页面销毁。
+
+只接管录制参数编辑的插件可调用 `context.set_recording_settings_managed(enabled)`。本体保留原录制页，接管期间将字段显示为只读。该操作不更改录制后端、当前录制方式或会话。同一时刻允许一个插件持有接管权，插件卸载时宿主释放接管权。
+
+`context.create_recording_preferences_editor(parent)` 返回供插件自己的设置界面使用的本体录制参数编辑器。可以通过 `recording_controls()` 和 `use_recording_view(widget)` 安排其控件。编辑器仅在本插件持有接管权时自动保存本体录制字段，`flush()` 可立即提交，`refresh()` 重新读取本体参数，`save_error` 信号报告保存结果。切换接管权前可先刷新待保存的参数。
 旧宿主忽略此可选钩子，插件仍可保留工作区入口。相关离线检查：`python dev/selfcheck_recording_plugin_settings.py`。
 
 `context.recording` 在 GUI 线程提供 `api_version == 1` 的录制桥接；旧版本没有该属性。

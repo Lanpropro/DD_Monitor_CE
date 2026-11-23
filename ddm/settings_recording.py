@@ -1,5 +1,5 @@
 """Settings recording; owned page implementations with legacy exports in dialogs."""
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
     QSpinBox, QVBoxLayout, QWidget
@@ -14,10 +14,12 @@ class RecordingSettingsPage(QWidget):
     """录像参数；修改码率/帧率时自动切到重编码。"""
 
     presentation_refresh_requested = Signal()
+    settings_edited = Signal()
 
     def __init__(self, settings: dict, parent=None):
         super().__init__(parent)
         self.setObjectName("SettingsPage")
+        self.managed = False
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.scroll = QScrollArea(self)
@@ -31,6 +33,10 @@ class RecordingSettingsPage(QWidget):
         layout.setContentsMargins(0, 0, 6, 0)
         layout.setSpacing(14)
         layout.addLayout(_page_head("录制与即时回放", "每个格子独立录制直播流；画面墙控件和弹幕不会进入文件。"))
+        self.management_note = QLabel('录制设置由插件管理，请在插件设置中调整。', objectName='SettingsHint')
+        self.management_note.setWordWrap(True)
+        self.management_note.hide()
+        layout.addWidget(self.management_note)
         self.recording_mode_layout = QVBoxLayout()
         layout.addLayout(self.recording_mode_layout)
         self.sections = SettingsColumns(content)
@@ -145,6 +151,13 @@ class RecordingSettingsPage(QWidget):
         self._update_choice_hints()
         self.bitrate.valueChanged.connect(self._enable_transcode)
         self.fps.currentIndexChanged.connect(self._enable_transcode)
+        self.directory.textChanged.connect(self.settings_edited)
+        for control in (self.recording_enabled, self.lock_quality, self.replay_enabled):
+            control.toggled.connect(self.settings_edited)
+        for control in (self.format, self.codec, self.encoder, self.fps, self.replay_scope):
+            control.currentIndexChanged.connect(self.settings_edited)
+        for control in (self.bitrate, self.segment_minutes, self.min_free, self.replay_max, self.replay_minutes):
+            control.valueChanged.connect(self.settings_edited)
         layout.addStretch(1)
 
     @staticmethod
@@ -171,6 +184,11 @@ class RecordingSettingsPage(QWidget):
         """Place plugin-owned capture routing above the native settings."""
         self.recording_mode_layout.addWidget(widget)
 
+    def set_managed(self, managed):
+        self.managed = managed
+        self.sections.setEnabled(not managed)
+        self.management_note.setVisible(managed)
+
     def recording_controls(self):
         names = ('directory', 'browse', 'recording_enabled', 'lock_quality', 'min_free_stepper',
                  'format', 'codec', 'encoder', 'bitrate_stepper', 'fps', 'segment_stepper',
@@ -180,7 +198,7 @@ class RecordingSettingsPage(QWidget):
     def use_recording_view(self, widget):
         previous = self.scroll
         self.layout().replaceWidget(previous, widget)
-        self.scroll = widget.findChild(QScrollArea)
+        self.scroll = widget if isinstance(widget, QScrollArea) else widget.findChild(QScrollArea)
         previous.hide()
         previous.deleteLater()
 
@@ -245,11 +263,12 @@ class RecordingSettingsPage(QWidget):
 
     def reset(self) -> None:
         from .config import DEFAULT_SETTINGS
-        self.bitrate.blockSignals(True)
-        self.fps.blockSignals(True)
-        self._load(DEFAULT_SETTINGS)
-        self.bitrate.blockSignals(False)
-        self.fps.blockSignals(False)
+        if not self.managed:
+            self.set_values(DEFAULT_SETTINGS)
+
+    def set_values(self, values):
+        with QSignalBlocker(self), QSignalBlocker(self.bitrate), QSignalBlocker(self.fps):
+            self._load(values)
 
     def values(self) -> dict:
         return {
