@@ -38,6 +38,8 @@ YouTube和Twitch导入页提供“重新读取”，重新请求当前账号的�
 
 `Plugin.recording_settings_view(parent, controls)` 可提供完整的录制页内容。宿主采用首个返回 QWidget 的插件，并由原页面继续读取、重置和保存本体录制值。`controls` 提供已绑定状态的本体控件，以 `directory`、`browse`、`recording_enabled`、`lock_quality`、`min_free_stepper`、`format`、`codec`、`encoder`、`bitrate_stepper`、`fps`、`segment_stepper`、`replay_enabled`、`replay_scope`、`replay_max_stepper`、`replay_minutes_stepper` 为键。接管者须在返回的控件中安放这些输入，保证用户仍可编辑原设置。返回 `None` 时沿用下面的扩展方式。
 
+如果录制页提供 `parent.presentation_refresh_requested` 信号，插件保存界面选择后可调用其 `emit()`。宿主会保留当前本体录制值，重新调用录制页钩子并重建控件，原控件随后销毁。旧宿主将在下次打开设置时读取新的选择。
+
 插件可覆盖 `Plugin.recording_settings(parent)`，返回一个由父级拥有的 Qt 控件，或返回 `None`。
 本体在首次打开“设置 → 录制”时调用，按插件名放在本体参数下方的独立区域；可选 `Plugin.recording_settings_title` 指定区域标题。页面公开 `add_recording_mode(widget)`，用于在页首放置插件拥有的格子录制方式选择。独立设置进程也嵌入本体的同一页面，不在工作进程加载插件或账号。
 插件控件通过自己的公开服务与持久化接口保存配置，不向本体 `settings()` 塞入私有字段；卸载时插件停止回调并禁用仍存活的控件，Qt 对象由页面销毁。

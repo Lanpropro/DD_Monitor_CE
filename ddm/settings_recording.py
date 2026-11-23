@@ -1,5 +1,5 @@
 """Settings recording; owned page implementations with legacy exports in dialogs."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy,
     QSpinBox, QVBoxLayout, QWidget
@@ -12,6 +12,8 @@ from .encoders import ENCODER_CHOICES
 
 class RecordingSettingsPage(QWidget):
     """录像参数；修改码率/帧率时自动切到重编码。"""
+
+    presentation_refresh_requested = Signal()
 
     def __init__(self, settings: dict, parent=None):
         super().__init__(parent)

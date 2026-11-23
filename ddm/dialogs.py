@@ -163,6 +163,7 @@ class SettingsDialog(SettingsWindow):
 
     def _recording_settings_page(self, settings):
         page = RecordingSettingsPage(settings)
+        page.presentation_refresh_requested.connect(self._refresh_recording_settings_page, Qt.QueuedConnection)
         if self._plugin_manager is not None:
             for plugin in self._plugin_manager.plugins:
                 create_view = getattr(plugin, 'recording_settings_view', None)
@@ -180,6 +181,22 @@ class SettingsDialog(SettingsWindow):
                     page.sections.entries.append(('plugin_' + plugin.context.name, card, True))
             page.sections._arrange()
         return page
+
+    def _refresh_recording_settings_page(self):
+        index = PAGE_INDEX['recording']
+        previous = self._loaded_pages.get(index)
+        if previous is None or previous is not self.sender():
+            return
+        page = self._recording_settings_page(previous.values())
+        self._loaded_pages[index] = page
+        self.stack.insertWidget(index, page)
+        if self.stack.currentWidget() is previous:
+            self.stack.setCurrentWidget(page)
+        self.stack.removeWidget(previous)
+        previous.deleteLater()
+        if self.auto_save.active:
+            self.auto_save.watch(page)
+            self.auto_save.schedule()
 
     def _update_window_heading(self, index):
         title = self.PAGES[index][1] if 0 <= index < len(self.PAGES) else ''

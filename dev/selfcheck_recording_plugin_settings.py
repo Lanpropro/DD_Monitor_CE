@@ -82,6 +82,60 @@ class RecordingPluginSettingsTests(unittest.TestCase):
         finally:
             dialog.deleteLater()
 
+    def test_refresh_rebuilds_presentation_with_unsaved_values_and_keeps_autosave(self):
+        class SwitchableView(Plugin):
+            enabled = True
+
+            def recording_settings_view(self, parent, controls):
+                if not self.enabled:
+                    return None
+                view = QWidget(parent)
+                layout = QVBoxLayout(view)
+                for control in controls.values():
+                    layout.addWidget(control)
+                return view
+
+        plugin = SwitchableView()
+        dialog = SettingsDialog(dict(DEFAULT_SETTINGS), {}, preview=True,
+                                plugin_manager=SimpleNamespace(plugins=[plugin], enabled=None))
+        requests = []
+        dialog.auto_save.requested.connect(requests.append)
+        try:
+            dialog.nav.setCurrentRow(dialog.PAGE_INDEX['recording'])
+            previous = dialog.recording_page
+            dialog.auto_save.start()
+            previous.bitrate.setValue(7100)
+            plugin.enabled = False
+            previous.presentation_refresh_requested.emit()
+            previous.presentation_refresh_requested.emit()
+            QCoreApplication.sendPostedEvents(None, QEvent.MetaCall)
+            page = dialog.recording_page
+            self.assertIsNot(page, previous)
+            self.assertIs(dialog.stack.currentWidget(), page)
+            self.assertIs(page.layout().itemAt(0).widget(), page.scroll)
+            self.assertTrue(page.scroll.isAncestorOf(page.directory))
+            self.assertEqual(page.bitrate.value(), 7100)
+            self.assertEqual(page.codec.currentData(), 'h264')
+
+            page.segment_minutes.setValue(25)
+            dialog.auto_save.flush()
+            self.assertEqual(requests[-1]['settings']['recording_bitrate'], 7100)
+            self.assertEqual(requests[-1]['settings']['recording_segment_minutes'], 25)
+            dialog.auto_save.acknowledge()
+            page.bitrate.setValue(7900)
+            self.assertTrue(dialog.auto_save.timer.isActive())
+            plugin.enabled = True
+            page.presentation_refresh_requested.emit()
+            QCoreApplication.sendPostedEvents(None, QEvent.MetaCall)
+            replaced = dialog.recording_page
+            self.assertIsNot(replaced, page)
+            self.assertEqual(replaced.values()['recording_bitrate'], 7900)
+            self.assertEqual(dialog.settings()['recording_segment_minutes'], 25)
+            self.assertIs(dialog.stack.currentWidget(), replaced)
+        finally:
+            dialog.auto_save.stop()
+            dialog.deleteLater()
+
 
 if __name__ == '__main__':
     unittest.main()
