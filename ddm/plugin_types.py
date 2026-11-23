@@ -376,6 +376,16 @@ class PluginContext:
         controller = getattr(self.window, 'skin_controller', None)
         return controller.layer.mask if controller is not None else 0
 
+    def workspace_background_image(self):
+        """Return the current static workspace background as an independent Qt image."""
+        from pathlib import Path
+        from PySide6.QtGui import QImage
+        from .skin_assets import IMAGES
+        layer = getattr(getattr(self.window, 'skin_controller', None), 'layer', None)
+        if layer is not None and layer.image is not None and Path(layer.path).suffix.lower() in IMAGES:
+            return QImage(layer.image)
+        return QImage()
+
     @property
     def workspace_background_changed(self):
         """Host signal for changes to the effective background, if available."""
@@ -480,6 +490,10 @@ class Plugin:
     # ---- 界面 ----
     def create_embedded_widget(self, capability, parent, caller, **options):
         """Optionally supply a child widget to another plugin."""
+        return None
+
+    def recording_settings_view(self, parent, controls):
+        """Optionally lay out the host-owned inputs in a replacement recording page."""
         return None
 
     def recording_settings(self, parent):

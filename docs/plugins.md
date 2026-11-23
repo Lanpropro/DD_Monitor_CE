@@ -36,6 +36,8 @@ YouTube和Twitch导入页提供“重新读取”，重新请求当前账号的�
 
 ## 录制服务 v1（配套开发接口）
 
+`Plugin.recording_settings_view(parent, controls)` 可提供完整的录制页内容。宿主采用首个返回 QWidget 的插件，并由原页面继续读取、重置和保存本体录制值。`controls` 提供已绑定状态的本体控件，以 `directory`、`browse`、`recording_enabled`、`lock_quality`、`min_free_stepper`、`format`、`codec`、`encoder`、`bitrate_stepper`、`fps`、`segment_stepper`、`replay_enabled`、`replay_scope`、`replay_max_stepper`、`replay_minutes_stepper` 为键。接管者须在返回的控件中安放这些输入，保证用户仍可编辑原设置。返回 `None` 时沿用下面的扩展方式。
+
 插件可覆盖 `Plugin.recording_settings(parent)`，返回一个由父级拥有的 Qt 控件，或返回 `None`。
 本体在首次打开“设置 → 录制”时调用，按插件名放在本体参数下方的独立区域；可选 `Plugin.recording_settings_title` 指定区域标题。页面公开 `add_recording_mode(widget)`，用于在页首放置插件拥有的格子录制方式选择。独立设置进程也嵌入本体的同一页面，不在工作进程加载插件或账号。
 插件控件通过自己的公开服务与持久化接口保存配置，不向本体 `settings()` 塞入私有字段；卸载时插件停止回调并禁用仍存活的控件，Qt 对象由页面销毁。
@@ -528,6 +530,8 @@ B 站互动由本体提供，其他平台的互动能力通过插件扩展。
 `context.create_plugin_widget(plugin_id, capability, parent, **options)` 在 GUI 线程调用已启用插件的 `create_embedded_widget(capability, parent, caller, **options)`。各提供方定义能力名称和选项。提供方缺失或不支持该能力时返回 `None`。提供的控件以调用方传入的容器为父对象，调用方在关闭页面时负责关闭并释放控件。
 
 `context.workspace_background_mask()` 返回本体生效的背景蒙版强度（0 到 100）。关闭蒙版时返回 0。功能页可监听 `context.workspace_background_changed` 更新蒙版强度，无背景控制器时该信号为 `None`。可同时监听 `theme.signals().changed` 更新蒙版颜色。
+
+`context.workspace_background_image()` 返回当前静态背景的 `QImage` 副本。无静态背景时返回空图像，可与 `workspace_background_changed` 配合更新功能页材质。
 
 使用本体 `Tile` 的功能页可以将 `roomDropOnly` 动态属性设为 `True`，保留关注卡片拖放并关闭空状态的添加按钮和右键菜单。
 

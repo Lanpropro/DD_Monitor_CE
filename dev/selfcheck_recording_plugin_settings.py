@@ -6,7 +6,8 @@ import unittest
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 from ddm.config import DEFAULT_SETTINGS
 from ddm.dialogs import SettingsDialog
 from ddm.plugin_types import Plugin
@@ -17,6 +18,34 @@ APP = QApplication.instance() or QApplication([])
 
 
 class RecordingPluginSettingsTests(unittest.TestCase):
+    def test_full_view_keeps_host_controls_and_skips_legacy_extensions(self):
+        class FullView(Plugin):
+            def recording_settings_view(self, parent, controls):
+                widget = QWidget(parent)
+                layout = QVBoxLayout(widget)
+                for control in controls.values():
+                    layout.addWidget(control)
+                return widget
+
+            def recording_settings(self, parent):
+                raise AssertionError('A replacement must not load extensions')
+
+        dialog = SettingsDialog(dict(DEFAULT_SETTINGS), {}, preview=True,
+                                plugin_manager=SimpleNamespace(plugins=[FullView()]))
+        try:
+            page = dialog.recording_page
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.assertIs(page.layout().itemAt(0).widget().findChild(type(page.directory)), page.directory)
+            page.directory.setText('replacement-output')
+            page.bitrate.setValue(7300)
+            self.assertEqual(dialog.settings()['recording_dir'], 'replacement-output')
+            self.assertEqual(dialog.settings()['recording_bitrate'], 7300)
+            self.assertEqual(page.codec.currentData(), 'h264')
+            page.reset()
+            self.assertEqual(page.values()['recording_dir'], DEFAULT_SETTINGS['recording_dir'])
+        finally:
+            dialog.deleteLater()
+
     def test_lazy_hook_and_host_recording_values(self):
         class Extra(Plugin):
             name = 'Extra recording'

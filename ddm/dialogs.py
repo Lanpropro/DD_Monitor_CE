@@ -164,6 +164,13 @@ class SettingsDialog(SettingsWindow):
     def _recording_settings_page(self, settings):
         page = RecordingSettingsPage(settings)
         if self._plugin_manager is not None:
+            for plugin in self._plugin_manager.plugins:
+                create_view = getattr(plugin, 'recording_settings_view', None)
+                if create_view is not None:
+                    view = create_view(page, page.recording_controls())
+                    if view is not None:
+                        page.use_recording_view(view)
+                        return page
             from .settings_layout import SettingsSection
             for plugin in self._plugin_manager.plugins:
                 widget = plugin.recording_settings(page)

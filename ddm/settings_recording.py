@@ -169,6 +169,19 @@ class RecordingSettingsPage(QWidget):
         """Place plugin-owned capture routing above the native settings."""
         self.recording_mode_layout.addWidget(widget)
 
+    def recording_controls(self):
+        names = ('directory', 'browse', 'recording_enabled', 'lock_quality', 'min_free_stepper',
+                 'format', 'codec', 'encoder', 'bitrate_stepper', 'fps', 'segment_stepper',
+                 'replay_enabled', 'replay_scope', 'replay_max_stepper', 'replay_minutes_stepper')
+        return {name: getattr(self, name) for name in names}
+
+    def use_recording_view(self, widget):
+        previous = self.scroll
+        self.layout().replaceWidget(previous, widget)
+        self.scroll = widget.findChild(QScrollArea)
+        previous.hide()
+        previous.deleteLater()
+
     def _browse(self) -> None:
         value = QFileDialog.getExistingDirectory(self, "选择录制保存目录",
                                                  self.directory.text())
