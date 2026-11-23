@@ -20,6 +20,18 @@ class RecordingSettingsAccess(QObject):
     def managed(self):
         return self.owner is not None
 
+    def settings_entry(self):
+        owner = self.owner
+        plugin = next((plugin for plugin in owner._manager.plugins if plugin.context is owner), None)
+        name = (plugin.name or owner.name) if plugin is not None else owner.name
+        open_settings = getattr(plugin, 'open_managed_recording_settings', None)
+
+        def open_if_managed():
+            if self.owner is owner and owner._active and not getattr(self.host, '_closing', False):
+                open_settings()
+
+        return name, open_if_managed if callable(open_settings) else None
+
     def values(self):
         return {key: self.host.settings.get(key, default) for key, default in RECORDING_DEFAULTS.items()}
 

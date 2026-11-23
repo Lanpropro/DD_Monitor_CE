@@ -2,7 +2,7 @@
 import sys
 import time
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QMessageBox, QPushButton,
     QScrollArea, QVBoxLayout, QWidget, QLabel
@@ -34,6 +34,7 @@ class SettingsDialog(SettingsWindow):
     appearanceChanged = Signal(str)
     pageCreated = Signal(int, object)
     streamerQualityRequested = Signal(str, str)
+    recordingSettingsOpenRequested = Signal(object)
     """设置总窗口：左边选类别，右边改内容，不再弹二级菜单。"""
 
     PAGES = settings_pages.SETTINGS_PAGES
@@ -58,6 +59,10 @@ class SettingsDialog(SettingsWindow):
         self._recording_access = getattr(plugin_manager, 'recording_settings_access', None)
         if self._recording_access is not None:
             self._recording_access.changed.connect(self._sync_recording_management)
+        self._recording_settings_entry = None
+        if not hosted:
+            self.recordingSettingsOpenRequested.connect(self._close_for_recording_settings)
+            self.finished.connect(self._open_recording_settings_after_close)
         self._preview_only = preview
         self._update_page_factory = update_page_factory
         self.setWindowTitle("设置")
@@ -168,7 +173,10 @@ class SettingsDialog(SettingsWindow):
         page = RecordingSettingsPage(settings)
         if self._recording_access is not None and self._recording_access.managed:
             page.set_values(self._recording_access.values())
-            page.set_managed(True)
+            name, open_settings = self._recording_access.settings_entry()
+            page.set_managed(True, name, shortcut=open_settings is not None)
+            if open_settings is not None:
+                page.management_open_requested.connect(lambda: self.recordingSettingsOpenRequested.emit(open_settings))
             return page
         page.presentation_refresh_requested.connect(self._refresh_recording_settings_page, Qt.QueuedConnection)
         if self._plugin_manager is not None:
@@ -362,6 +370,16 @@ class SettingsDialog(SettingsWindow):
     def done(self, result):
         if self.auto_save.request_close(result):
             self._finish_done(result)
+
+    def _close_for_recording_settings(self, open_settings):
+        if self._recording_settings_entry is None:
+            self._recording_settings_entry = open_settings
+            self.reject()
+
+    def _open_recording_settings_after_close(self, _result):
+        open_settings, self._recording_settings_entry = self._recording_settings_entry, None
+        if open_settings is not None:
+            QTimer.singleShot(0, open_settings)
 
     def _finish_done(self, result):
         self.auto_save.stop()

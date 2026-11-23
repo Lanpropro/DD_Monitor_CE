@@ -15,6 +15,7 @@ class RecordingSettingsPage(QWidget):
 
     presentation_refresh_requested = Signal()
     settings_edited = Signal()
+    management_open_requested = Signal()
 
     def __init__(self, settings: dict, parent=None):
         super().__init__(parent)
@@ -33,10 +34,19 @@ class RecordingSettingsPage(QWidget):
         layout.setContentsMargins(0, 0, 6, 0)
         layout.setSpacing(14)
         layout.addLayout(_page_head("录制与即时回放", "每个格子独立录制直播流；画面墙控件和弹幕不会进入文件。"))
-        self.management_note = QLabel('录制设置由插件管理，请在插件设置中调整。', objectName='SettingsHint')
+        self.management_card = SettingsSection('')
+        self.management_title = self.management_card.findChild(QLabel, 'SettingsSectionTitle')
+        self.management_title.setWordWrap(True)
+        self.management_note = QLabel('此页显示当前参数。请在插件设置中修改。', objectName='SettingsHint')
         self.management_note.setWordWrap(True)
-        self.management_note.hide()
-        layout.addWidget(self.management_note)
+        self.management_card.grid.addWidget(self.management_note, 0, 0, 1, 2)
+        self.management_button = ActionButton('打开插件录制设置')
+        self.management_button.setObjectName('PrimaryButton')
+        self.management_button.setAutoDefault(False)
+        self.management_button.clicked.connect(self.management_open_requested)
+        self.management_card.grid.addWidget(self.management_button, 1, 0, 1, 2, Qt.AlignLeft)
+        self.management_card.hide()
+        layout.addWidget(self.management_card)
         self.recording_mode_layout = QVBoxLayout()
         layout.addLayout(self.recording_mode_layout)
         self.sections = SettingsColumns(content)
@@ -184,10 +194,13 @@ class RecordingSettingsPage(QWidget):
         """Place plugin-owned capture routing above the native settings."""
         self.recording_mode_layout.addWidget(widget)
 
-    def set_managed(self, managed):
+    def set_managed(self, managed, plugin_name='', *, shortcut=False):
         self.managed = managed
         self.sections.setEnabled(not managed)
-        self.management_note.setVisible(managed)
+        owner = f'「{plugin_name}」' if plugin_name else '插件'
+        self.management_title.setText(f'录制设置已由{owner}接管')
+        self.management_button.setVisible(managed and shortcut)
+        self.management_card.setVisible(managed)
 
     def recording_controls(self):
         names = ('directory', 'browse', 'recording_enabled', 'lock_quality', 'min_free_stepper',

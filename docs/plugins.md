@@ -46,8 +46,10 @@ YouTube和Twitch导入页提供“重新读取”，重新请求当前账号的�
 
 只接管录制参数编辑的插件可调用 `context.set_recording_settings_managed(enabled)`。本体保留原录制页，接管期间将字段显示为只读。该操作不更改录制后端、当前录制方式或会话。同一时刻允许一个插件持有接管权，插件卸载时宿主释放接管权。
 
+接管期间，录制页顶部显示接管插件的名称。插件可实现 `Plugin.open_managed_recording_settings()`，提供直达插件录制设置的入口。本体关闭当前设置窗并处理待保存的修改后，才在界面线程调用此方法。旧宿主会忽略此可选钩子。
+
 `context.create_recording_preferences_editor(parent)` 返回供插件自己的设置界面使用的本体录制参数编辑器。可以通过 `recording_controls()` 和 `use_recording_view(widget)` 安排其控件。编辑器仅在本插件持有接管权时自动保存本体录制字段，`flush()` 可立即提交，`refresh()` 重新读取本体参数，`save_error` 信号报告保存结果。切换接管权前可先刷新待保存的参数。
-旧宿主忽略此可选钩子，插件仍可保留工作区入口。相关离线检查：`python dev/selfcheck_recording_plugin_settings.py`。
+相关离线检查：`python dev/selfcheck_recording_plugin_settings.py`。
 
 `context.recording` 在 GUI 线程提供 `api_version == 1` 的录制桥接；旧版本没有该属性。
 默认沿用本体录制；功能插件可注册录制会话实现，播放后端不变。`options()` 返回录制目录、FFmpeg 路径及尚在导出的文件；

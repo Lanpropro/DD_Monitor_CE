@@ -507,6 +507,9 @@ class Plugin:
         """本体播报事件。只读，别在这里改 ``payload`` 里的对象。"""
 
     # ---- 界面 ----
+    # Optional hook for the shortcut on the host recording page while this plugin manages it.
+    open_managed_recording_settings = None
+
     def create_embedded_widget(self, capability, parent, caller, **options):
         """Optionally supply a child widget to another plugin."""
         return None

@@ -7,7 +7,8 @@ from unittest.mock import patch
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ['DDM_NO_SAVE'] = '1'
 
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QVBoxLayout, QWidget
 from ddm.config import DEFAULT_SETTINGS
 from ddm.dialogs import SettingsDialog
@@ -38,6 +39,8 @@ class RecordingPluginSettingsTests(unittest.TestCase):
                 other.set_recording_settings_managed(True)
             locked = dialog.recording_page
             self.assertTrue(locked.managed)
+            self.assertFalse(locked.management_card.isHidden())
+            self.assertTrue(locked.management_button.isHidden())
             self.assertFalse(locked.directory.isEnabled())
             editor = owner.create_recording_preferences_editor(host)
             editor.directory.setText('plugin-path')
@@ -50,6 +53,7 @@ class RecordingPluginSettingsTests(unittest.TestCase):
             self.assertEqual(locked.directory.text(), 'plugin-path')
             manager.unload()
             self.assertTrue(dialog.recording_page.directory.isEnabled())
+            self.assertTrue(dialog.recording_page.management_card.isHidden())
             self.assertEqual(dialog.recording_page.directory.text(), 'plugin-path')
             editor.directory.setText('inactive')
             self.assertTrue(editor.flush())
@@ -57,6 +61,57 @@ class RecordingPluginSettingsTests(unittest.TestCase):
         finally:
             dialog.deleteLater()
             host.deleteLater()
+
+    def test_recording_shortcut_waits_for_autosave_and_closes_before_opening(self):
+        host = QMainWindow()
+        host.settings = dict(DEFAULT_SETTINGS)
+        manager = PluginManager(window=host, enabled=[])
+        owner = PluginContext(manager, 'ddcut_replay')
+        dialog = SettingsDialog(host.settings, {}, host, plugin_manager=manager, preview=True)
+        opened = []
+        plugin = Plugin()
+        plugin.context = owner
+        plugin.name = 'DDCut'
+        plugin.open_managed_recording_settings = lambda: opened.append(dialog.isVisible())
+        manager.plugins.append(plugin)
+        try:
+            owner.set_recording_settings_managed(True)
+            dialog.nav.setCurrentRow(dialog.PAGE_INDEX['recording'])
+            dialog.show()
+            page = dialog.recording_page
+            self.assertEqual(page.management_title.text(), '录制设置已由「DDCut」接管')
+            self.assertTrue(page.management_button.isVisible())
+            dialog.auto_save.start()
+            dialog.auto_save.pending = {'settings': {}}
+            QTest.mouseClick(page.management_button, Qt.LeftButton)
+            self.assertTrue(dialog.isVisible())
+            self.assertEqual(opened, [])
+            dialog.auto_save.acknowledge()
+            QTest.qWait(1)
+            self.assertEqual(opened, [False])
+            _, entry = manager.recording_settings_access.settings_entry()
+            owner.set_recording_settings_managed(False)
+            self.assertTrue(dialog.recording_page.management_card.isHidden())
+            self.assertTrue(dialog.recording_page.directory.isEnabled())
+            entry()
+            self.assertEqual(opened, [False])
+        finally:
+            dialog.deleteLater()
+            host.deleteLater()
+
+    def test_isolated_settings_shortcut_waits_for_worker_result(self):
+        messages = []
+        opened = []
+        session = SimpleNamespace(recording_settings_entry=None, pending_apply=None,
+                                  client=SimpleNamespace(_send=messages.append))
+        SettingsHost._close_for_recording_settings(session, lambda: opened.append(True))
+        SettingsHost._close_for_recording_settings(session, lambda: opened.append(False))
+        self.assertEqual(messages, [{'kind': 'host-cancel'}])
+        self.assertEqual(opened, [])
+        SettingsHost.handle(session, {'kind': 'result', 'accepted': False, 'host_saved': False})
+        self.assertIsNone(session.recording_settings_entry)
+        QTest.qWait(1)
+        self.assertEqual(opened, [True])
 
     def test_full_view_keeps_host_controls_and_skips_legacy_extensions(self):
         class FullView(Plugin):
