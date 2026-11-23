@@ -386,6 +386,16 @@ class PluginContext:
             return QImage(layer.image)
         return QImage()
 
+    def settings_presentation(self) -> dict:
+        """Read the host's settings window material and wheel preferences."""
+        from .settings_focus import normalize_wheel_speed
+        from .settings_material import normalize
+        values = getattr(self.window, 'settings', {})
+        presentation = normalize(values)
+        presentation.pop('settings_card_layout')
+        presentation['settings_wheel_speed'] = normalize_wheel_speed(values.get('settings_wheel_speed'))
+        return presentation
+
     @property
     def workspace_background_changed(self):
         """Host signal for changes to the effective background, if available."""
