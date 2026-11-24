@@ -58,6 +58,9 @@ class VideoDanmakuSurface:
         hwnd = int(host.winId())
         style = user32.GetWindowLongW(hwnd, -20)
         user32.SetWindowLongW(hwnd, -20, style | 0x00080000 | 0x00000020)
+        if host.native_alpha:
+            host._schedule_layered_paint()
+            return
         key = host.COLOR_KEY.red() | host.COLOR_KEY.green() << 8 | host.COLOR_KEY.blue() << 16
         alpha = round(int(host.settings.get("video_danmaku_opacity") or 80) * 255 / 100)
         user32.SetLayeredWindowAttributes(hwnd, key, alpha, 0x00000001 | 0x00000002)

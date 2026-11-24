@@ -74,10 +74,11 @@ class _Comment:
         return max(self.speed, self.separation_speed)
 
 
-class VideoDanmaku(QWidget):
+class VideoDanmaku(BadgeSurface):
     actionsRequested = Signal(object, QPoint)
     superChatDismissed = Signal(str)
     superChatSettingsChanged = Signal(dict)
+    nativeAlphaFailed = Signal()
     MAX_COMMENTS = 80
     GAP = 24
     COLOR_KEY = QColor(1, 2, 3)
@@ -97,6 +98,7 @@ class VideoDanmaku(QWidget):
         self.sc_in_panel = False
         self.active = False
         self.native_video = True
+        self.native_alpha = False
         self.paused = False
         self.settings = {}
         self._comment_width = self.width()
@@ -282,11 +284,13 @@ class VideoDanmaku(QWidget):
         self.enabled = bool(enabled)
         self._sync_visible()
 
-    def set_native_video(self, native: bool, *, allow_quick: bool = True) -> None:
+    def set_native_video(self, native: bool, *, allow_quick: bool = True, per_pixel: bool = False) -> None:
         """Select the backing surface before the overlay is first shown."""
         was_quick = self._quick_requested
         self.native_video = bool(native)
-        self._quick_requested = (allow_quick and os.environ.get("DDM_QTQUICK_DANMAKU") == "1"
+        self.native_alpha = per_pixel and self._native_layered()
+        self._quick_requested = (allow_quick and not self.native_alpha
+                                 and os.environ.get("DDM_QTQUICK_DANMAKU") == "1"
                                  and self._native_layered())
         if was_quick and not self._quick_requested:
             self._stop_timer()
@@ -646,20 +650,38 @@ class VideoDanmaku(QWidget):
     def paintEvent(self, event) -> None:
         if self._quick_requested:
             return  # The shared Quick window is the only canvas in this mode.
+        if self.native_alpha:
+            self._schedule_layered_paint()
+            return
+        rect = event.rect()
         painter = QPainter(self)
         if self._native_layered():
-            painter.fillRect(event.rect(), self.COLOR_KEY)
+            painter.fillRect(rect, self.COLOR_KEY)
         else:
             painter.setOpacity(int(self.settings.get("video_danmaku_opacity") or 80) / 100)
         if self._quick_layer is not None and self._quick_group is not None:
             return
+        self._draw_comments(painter, rect)
+
+    def _render_layered(self, painter):
+        painter.setOpacity(int(self.settings.get("video_danmaku_opacity") or 80) / 100)
+        self._draw_comments(painter, self.rect())
+
+    def _paint_layered(self):
+        self._alpha_uploaded = False
+        super()._paint_layered()
+        if not self._alpha_uploaded and self.isVisible() and not self.rect().isEmpty():
+            self.hide()
+            self.nativeAlphaFailed.emit()
+
+    def _draw_comments(self, painter, rect):
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         height = self.lane_height()
         # Sample at paint time as queued QWidget updates may follow the timer.
         elapsed = self._rolling_elapsed()
         for comment in self._paint_order():
             y = comment.lane * height
-            if y < event.rect().bottom() + 1 and y + height > event.rect().top():
+            if y < rect.bottom() + 1 and y + height > rect.top():
                 painter.drawPixmap(QPointF(comment.x - (0 if comment.held else elapsed * comment.motion_speed), y), comment.image)
 
     _paint_super_chat = staticmethod(_paint_super_chat)
@@ -723,7 +745,7 @@ class VideoDanmaku(QWidget):
             else:
                 self.super_chat_overlay.raise_()
         if self._native_layered():
-            self.setAttribute(Qt.WA_OpaquePaintEvent, not self._quick_requested)
+            self.setAttribute(Qt.WA_OpaquePaintEvent, not self._quick_requested and not self.native_alpha)
             self.setAttribute(Qt.WA_NativeWindow, True)
             self._apply_layered()
             self._sync_quick_geometry()
