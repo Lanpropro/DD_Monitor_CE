@@ -669,8 +669,13 @@ class VideoDanmaku(BadgeSurface):
 
     def _paint_layered(self):
         self._alpha_uploaded = False
-        super()._paint_layered()
-        if not self._alpha_uploaded and self.isVisible() and not self.rect().isEmpty():
+        trace = self._layered_paint_trace
+        capture = trace.begin() if trace is not None else None
+        super()._paint_layered(capture)
+        fallback = not self._alpha_uploaded and self.isVisible() and not self.rect().isEmpty()
+        if capture is not None:
+            capture.finish(self._alpha_uploaded, fallback, len(self.comments))
+        if fallback:
             self.hide()
             self.nativeAlphaFailed.emit()
 

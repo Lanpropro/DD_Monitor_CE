@@ -32,6 +32,76 @@ def _milliseconds(values):
                 max=round(values[-1] * 1000, 3))
 
 
+class _LayeredPaintTrace:
+    def __init__(self, trace, overlay):
+        self.trace = trace
+        self.overlay = id(overlay)
+        self.queued_at = None
+        self.last_upload = None
+        self.bucket_started = None
+        self.frames = []
+
+    def queue(self):
+        if self.trace.count < self.trace.LIMIT:
+            self.queued_at = time.perf_counter()
+
+    def begin(self):
+        if self.trace.count >= self.trace.LIMIT:
+            return None
+        self.started = time.perf_counter()
+        self.frame = {}
+        self.size = None
+        if self.queued_at is not None:
+            self.frame['queue_ms'] = self.started - self.queued_at
+            self.queued_at = None
+        return self
+
+    def set_size(self, width, height, ratio):
+        self.size = (width, height, ratio)
+        self.start_phase()
+
+    def start_phase(self):
+        self.phase_started = time.perf_counter()
+
+    def mark(self, name):
+        now = time.perf_counter()
+        self.frame[name] = now - self.phase_started
+        self.phase_started = now
+
+    def finish(self, uploaded, fallback, comments):
+        self.frame['total_ms'] = time.perf_counter() - self.started
+        if uploaded:
+            completed = self.phase_started
+            if self.last_upload is not None:
+                self.frame['refresh_gap_ms'] = completed - self.last_upload
+            self.last_upload = completed
+        if self.bucket_started is None:
+            self.bucket_started = self.started
+        self.frames.append(dict(metrics=self.frame, size=self.size, uploaded=uploaded,
+                                fallback=fallback, comments=comments))
+        if fallback or self.started - self.bucket_started >= 1:
+            self.flush()
+
+    def flush(self):
+        if not self.frames:
+            return
+        metrics = {}
+        for frame in self.frames:
+            for name, value in frame['metrics'].items():
+                metrics.setdefault(name, []).append(value)
+        self.trace.write('layered-cadence',
+                         time=datetime.now().astimezone().isoformat(timespec='milliseconds'),
+                         overlay=self.overlay, attempts=len(self.frames),
+                         uploads=sum(frame['uploaded'] for frame in self.frames),
+                         fallbacks=sum(frame['fallback'] for frame in self.frames),
+                         comments_min=min(frame['comments'] for frame in self.frames),
+                         comments_max=max(frame['comments'] for frame in self.frames),
+                         sizes=sorted({frame['size'] for frame in self.frames if frame['size'] is not None}),
+                         **{name: _milliseconds(values) for name, values in metrics.items()})
+        self.frames.clear()
+        self.bucket_started = self.started
+
+
 class MotionTrace:
     LIMIT = 2400
 
@@ -158,6 +228,17 @@ class MotionTrace:
         original_tick = VideoDanmaku._tick
         original_paint = VideoDanmaku.paintEvent
         original_stop = VideoDanmaku._stop_timer
+        original_surface = VideoDanmaku.set_native_video
+
+        @functools.wraps(original_surface)
+        def set_native_video(overlay, native, *, allow_quick=True, per_pixel=False):
+            original_surface(overlay, native, allow_quick=allow_quick, per_pixel=per_pixel)
+            if overlay.native_alpha:
+                if overlay._layered_paint_trace is None:
+                    overlay._layered_paint_trace = _LayeredPaintTrace(trace, overlay)
+            elif overlay._layered_paint_trace is not None:
+                overlay._layered_paint_trace.flush()
+                overlay._layered_paint_trace = None
 
         @functools.wraps(original_tick)
         def tick(overlay):
@@ -209,8 +290,12 @@ class MotionTrace:
             state = cadence.get(overlay)
             if state is not None:
                 state.last_paint = None
+            layered = getattr(overlay, '_layered_paint_trace', None)
+            if layered is not None:
+                layered.last_upload = None
             return original_stop(overlay)
 
         VideoDanmaku._tick = tick
         VideoDanmaku.paintEvent = paint
         VideoDanmaku._stop_timer = stop
+        VideoDanmaku.set_native_video = set_native_video

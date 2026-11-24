@@ -16,6 +16,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
+from ddm.danmaku_diagnostics import _LayeredPaintTrace
 from ddm.danmaku_float_window import DanmakuFloatWindow
 from ddm.video_danmaku import VideoDanmaku
 from ddm.video_danmaku_quick import QuickDanmakuLayer
@@ -194,6 +195,7 @@ class MotionDiagnosticsTests(unittest.TestCase):
         clock = Mock(return_value=10)
         with patch('ddm.danmaku_diagnostics.time.perf_counter', clock), \
                 patch.object(VideoDanmaku, '_tick'), patch.object(VideoDanmaku, 'paintEvent'), \
+                patch.object(VideoDanmaku, 'set_native_video', VideoDanmaku.set_native_video), \
                 patch.object(VideoDanmaku, '_stop_timer'):
             trace.install_raster()
             VideoDanmaku._tick(overlay)
@@ -214,6 +216,37 @@ class MotionDiagnosticsTests(unittest.TestCase):
         self.assertEqual(row['paint_gap_ms']['max'], 30)
         self.assertEqual(row['tick_gap_ms']['max'], 20)
         self.assertNotIn('private', str(row))
+
+    def test_layered_upload_completion_and_fallback_have_separate_counts(self):
+        emit = Mock()
+        trace = MotionTrace('unused.jsonl', emit=emit)
+        layer = _LayeredPaintTrace(trace, object())
+        clock = Mock(return_value=10)
+        with patch('ddm.danmaku_diagnostics.time.perf_counter', clock):
+            for offset in (0, .020):
+                clock.return_value = 10 + offset
+                layer.queue()
+                clock.return_value += .002
+                self.assertIs(layer.begin(), layer)
+                layer.set_size(400, 300, 1.25)
+                for name in ('image_prepare_ms', 'draw_ms', 'dib_prepare_ms', 'copy_ms', 'upload_ms'):
+                    clock.return_value += .001
+                    layer.mark(name)
+                clock.return_value += .001
+                layer.finish(True, False, 12)
+            clock.return_value += .010
+            layer.begin()
+            layer.finish(False, True, 13)
+        emit.assert_called_once()
+        self.assertEqual(emit.call_args.args, ('layered-cadence',))
+        row = emit.call_args.kwargs
+        self.assertEqual((row['attempts'], row['uploads'], row['fallbacks']), (3, 2, 1))
+        self.assertEqual((row['comments_min'], row['comments_max']), (12, 13))
+        self.assertEqual(row['sizes'], [(400, 300, 1.25)])
+        self.assertEqual(row['queue_ms']['max'], 2)
+        self.assertEqual(row['upload_ms']['max'], 1)
+        self.assertEqual(row['refresh_gap_ms']['max'], 20)
+        self.assertEqual(row['total_ms']['max'], 6)
 
     def test_live_layer_sampling_is_bounded_and_preserves_items(self):
         app = QApplication.instance() or QApplication([])
