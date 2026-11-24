@@ -615,7 +615,7 @@ class VideoDanmaku(QWidget):
         self._poll_hover()
         self._set_quick_active()
         if bottom and self._quick_layer is None:
-            self.update(QRect(0, 0, self.width(), min(self.height(), bottom)))
+            self.raster_control.queue_motion_update(QRect(0, 0, self.width(), min(self.height(), bottom)))
         if not self.comments:
             self._stop_timer()
 

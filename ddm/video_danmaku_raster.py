@@ -9,6 +9,43 @@ from .images import AvatarLoader
 class VideoDanmakuRaster:
     def __init__(self, host):
         self.host = host
+        self.motion_flush_timer = None
+        self.pending_motion_damage = None
+        self.joined_motion_updates = 0
+        self.standalone_motion_updates = 0
+
+    def enable_motion_coalescing(self):
+        if self.motion_flush_timer is None:
+            self.motion_flush_timer = QTimer(self.host)
+            self.motion_flush_timer.setSingleShot(True)
+            self.motion_flush_timer.setTimerType(Qt.PreciseTimer)
+            self.motion_flush_timer.setInterval(4)
+            self.motion_flush_timer.timeout.connect(self.flush_motion_update)
+        return self.flush_motion_with_video
+
+    def queue_motion_update(self, damage):
+        if self.motion_flush_timer is None or self.host.native_video:
+            self.host.update(damage)
+            return
+        if self.pending_motion_damage is None:
+            self.pending_motion_damage = damage
+            self.motion_flush_timer.start()
+        else:
+            self.pending_motion_damage = self.pending_motion_damage.united(damage)
+
+    def flush_motion_with_video(self):
+        self.flush_motion_update(joined=True)
+
+    def flush_motion_update(self, *, joined=False):
+        damage, self.pending_motion_damage = self.pending_motion_damage, None
+        if damage is None:
+            return
+        if joined:
+            self.motion_flush_timer.stop()
+            self.joined_motion_updates += 1
+        else:
+            self.standalone_motion_updates += 1
+        self.host.update(damage)
 
     def ensure_emoticon(self, url: str) -> None:
         host = self.host

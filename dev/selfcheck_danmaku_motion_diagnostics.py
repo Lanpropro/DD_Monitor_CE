@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import QPoint, QTimer, Qt
+from PySide6.QtCore import QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -22,6 +22,36 @@ from dev.diagnose_danmaku_motion import MotionTrace
 
 
 class MotionDiagnosticsTests(unittest.TestCase):
+    def test_match_raster_update_joins_video_or_flushes_on_timeout(self):
+        app = QApplication.instance() or QApplication([])
+        overlay = VideoDanmaku()
+        try:
+            overlay.set_native_video(False)
+            raster = overlay.raster_control
+            first, second = QRect(0, 0, 40, 20), QRect(0, 0, 40, 35)
+            with patch.object(overlay, 'update') as update:
+                raster.queue_motion_update(first)
+                update.assert_called_once_with(first)
+                update.reset_mock()
+                join = raster.enable_motion_coalescing()
+                raster.queue_motion_update(first)
+                raster.queue_motion_update(second)
+                update.assert_not_called()
+                join()
+                update.assert_called_once_with(second)
+                QTest.qWait(25)
+                self.assertEqual(update.call_count, 1)
+                self.assertEqual(raster.joined_motion_updates, 1)
+                update.reset_mock()
+                raster.queue_motion_update(first)
+                QTest.qWait(25)
+                update.assert_called_once_with(first)
+                self.assertEqual(raster.standalone_motion_updates, 1)
+        finally:
+            overlay.close()
+            overlay.deleteLater()
+            app.processEvents()
+
     def test_float_group_emits_one_summary_per_drag(self):
         emit = Mock()
         trace = MotionTrace('unused.jsonl', emit=emit)

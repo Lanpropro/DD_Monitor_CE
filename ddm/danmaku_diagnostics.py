@@ -173,12 +173,17 @@ class MotionTrace:
                 state.ticks.append(interval)
             state.scan.append(time.perf_counter() - started)
             if started - state.started >= 1:
+                motion = getattr(overlay, 'raster_control', None)
+                joined = getattr(motion, 'joined_motion_updates', None)
+                coalescing = {}
+                if isinstance(joined, int) and motion.motion_flush_timer is not None:
+                    coalescing = dict(joined_updates=joined, standalone_updates=motion.standalone_motion_updates)
                 trace.write('raster-cadence',
                             time=datetime.now().astimezone().isoformat(timespec='milliseconds'),
                             overlay=id(overlay), timer_ms=overlay.timer.interval(), comments=len(overlay.comments),
                             ticks=len(state.scan), paints=len(state.draw), tick_gap_ms=_milliseconds(state.ticks),
                             paint_gap_ms=_milliseconds(state.paints), tick_ms=_milliseconds(state.scan),
-                            paint_ms=_milliseconds(state.draw))
+                            paint_ms=_milliseconds(state.draw), **coalescing)
                 cadence[overlay] = _RasterCadence(started, state.last_paint)
             return result
 
