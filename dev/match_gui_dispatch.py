@@ -1,8 +1,17 @@
 """Capture Qt dispatch around match playback in the development diagnostic launch."""
 import threading
 import time
+from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QTimer
+
+
+@dataclass
+class _WindowUpdate:
+    started: tuple
+    saw_paint: bool = False
+    saw_main_canvas: bool = False
+    last_paint_end: tuple | None = None
 
 
 def install(app_module):
@@ -13,7 +22,7 @@ def install(app_module):
     class Application(base):
         match_gui_timeline = None
         _match_dispatch_depth = 0
-        _match_update_started = None
+        _match_window_update = None
 
         def notify(self, receiver, event):
             notify = super().notify
@@ -36,19 +45,29 @@ def install(app_module):
             exact = owner == 'VideoDanmaku' and kind in (QEvent.Timer, QEvent.Paint)
             start = timeline.begin()
             main_update = kind == QEvent.UpdateRequest and owner == 'MainWindow'
-            previous_update = self._match_update_started
+            previous_update = self._match_window_update
+            update = None
             if main_update:
-                self._match_update_started = start
+                update = self._match_window_update = _WindowUpdate(start)
             elif kind == QEvent.Paint and previous_update is not None:
-                timeline.end('qt.main_update_before_first_paint', previous_update)
-                self._match_update_started = None
+                if not previous_update.saw_paint:
+                    previous_update.saw_paint = True
+                    timeline.end('qt.main_update_before_first_paint', previous_update.started)
+                if (not previous_update.saw_main_canvas and owner == 'Canvas'
+                        and getattr(receiver, 'paint_probe', None) is not None):
+                    previous_update.saw_main_canvas = True
+                    timeline.end('qt.main_update_before_canvas_paint', previous_update.started)
             self._match_dispatch_depth += 1
             try:
                 return notify(receiver, event)
             finally:
                 self._match_dispatch_depth -= 1
-                if main_update:
-                    self._match_update_started = previous_update
+                if update is not None:
+                    self._match_window_update = previous_update
+                    if update.last_paint_end is not None:
+                        timeline.end('qt.main_update_after_last_paint', update.last_paint_end)
+                elif kind == QEvent.Paint and previous_update is not None:
+                    previous_update.last_paint_end = timeline.begin()
                 if exact or time.perf_counter() - start[0] >= .0005:
                     timeline.end(f'qt.{owner}.{kind.name}', start, self._match_dispatch_depth)
 

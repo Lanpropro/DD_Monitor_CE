@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import QPoint, QRect, QTimer, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -20,9 +20,69 @@ from ddm.danmaku_float_window import DanmakuFloatWindow
 from ddm.video_danmaku import VideoDanmaku
 from ddm.video_danmaku_quick import QuickDanmakuLayer
 from dev.diagnose_danmaku_motion import MotionTrace
+from dev.match_gui_dispatch import install as install_match_gui_dispatch
 
 
 class MotionDiagnosticsTests(unittest.TestCase):
+    def test_main_update_separates_first_paint_canvas_and_tail(self):
+        class Application:
+            @staticmethod
+            def instance():
+                return None
+
+            def notify(self, _receiver, event):
+                return event.dispatch()
+
+        class MainWindow:
+            pass
+
+        class Canvas:
+            paint_probe = None
+
+        class Timeline:
+            now = 0
+
+            def __init__(self):
+                self.events = []
+
+            def begin(self):
+                return self.now, self.now
+
+            def end(self, label, start, value=None):
+                self.events.append((label, start[0], self.now, value))
+
+        module = SimpleNamespace(QApplication=Application)
+        install_match_gui_dispatch(module)
+        app = module.QApplication()
+        timeline = app.match_gui_timeline = Timeline()
+
+        def notify(receiver, kind, dispatch):
+            return app.notify(receiver, SimpleNamespace(type=lambda: kind, dispatch=dispatch))
+
+        def advance(step):
+            timeline.now += step
+            return True
+
+        def update():
+            advance(3)
+            notify(Canvas(), QEvent.Paint, lambda: advance(4))
+            advance(2)
+            main = Canvas()
+            main.paint_probe = object()
+            notify(main, QEvent.Paint, lambda: advance(1))
+            notify(object(), QEvent.Paint, lambda: advance(2))
+            return advance(5)
+
+        self.assertTrue(notify(MainWindow(), QEvent.UpdateRequest, update))
+        self.assertIsNone(app._match_window_update)
+        events = {label: (start, end) for label, start, end, _value in timeline.events}
+        self.assertEqual(events['qt.main_update_before_first_paint'], (0, 3))
+        self.assertEqual(events['qt.main_update_before_canvas_paint'], (0, 9))
+        self.assertEqual(events['qt.main_update_after_last_paint'], (12, 17))
+        timeline.events.clear()
+        notify(MainWindow(), QEvent.UpdateRequest, lambda: advance(1))
+        self.assertFalse(any(label.startswith('qt.main_update_') for label, *_rest in timeline.events))
+
     def test_match_arrivals_check_projected_lane_without_an_extra_tick(self):
         app = QApplication.instance() or QApplication([])
         overlay = VideoDanmaku()
