@@ -44,6 +44,10 @@ class MotionDiagnosticsTests(unittest.TestCase):
                 tick.assert_not_called()
                 self.assertEqual(len(overlay._pending_comments), 1)
                 self.assertEqual(item.right, 377.)
+                image = QImage(16, 8, QImage.Format_ARGB32)
+                image.fill(Qt.white)
+                self.assertTrue(overlay._admit_comment(image, (), 'fixture', Qt.white, [], False, {}))
+                self.assertEqual(overlay.comments[-1].x, 400.)
         finally:
             overlay._comment_resize_timer.stop()
             overlay.comments.clear()

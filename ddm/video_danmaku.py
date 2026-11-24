@@ -386,12 +386,11 @@ class VideoDanmaku(QWidget):
         lanes = self.lane_count()
         if (not text and not event.get("emoticon")) or not lanes:
             return False
-        elapsed = 0.
         if self.raster_control.uses_video_motion_updates():
-            if self.timer.isActive():
-                elapsed = max(0., perf_counter() - self._last_tick)
+            elapsed = self._rolling_elapsed()
         else:
             self._tick()
+            elapsed = 0.
         if sum(self._lane_available(lane, 0, elapsed=elapsed) for lane in range(lanes)) <= len(self._pending_comments):
             return False
         color = self._comment_color(event)
@@ -416,8 +415,9 @@ class VideoDanmaku(QWidget):
         width = image.width() / image.devicePixelRatioF()
         speed = (self.width() + width) / 8 * int(
             self.settings.get("video_danmaku_speed") or 100) / 100
+        elapsed = self._rolling_elapsed() if self.raster_control.uses_video_motion_updates() else 0.
         lane = next((lane for lane in range(self.lane_count())
-                     if self._lane_available(lane, speed)), None)
+                     if self._lane_available(lane, speed, elapsed=elapsed)), None)
         if lane is None:
             return False  # 满轨道时丢弃，不积压过时的弹幕。
         if self._quick_requested and self._quick_layer is None:
@@ -579,6 +579,9 @@ class VideoDanmaku(QWidget):
         rate = max(60, screen.refreshRate() if screen else 60)
         return max(4, min(16, round(1000 / rate)))
 
+    def _rolling_elapsed(self):
+        return max(0., perf_counter() - self._last_tick) if self.timer.isActive() and not self.paused else 0.
+
     def _quick_animated(self) -> bool:
         return self._quick_layer is not None and self._quick_layer.render_thread_animation
 
@@ -653,7 +656,7 @@ class VideoDanmaku(QWidget):
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         height = self.lane_height()
         # Sample at paint time as queued QWidget updates may follow the timer.
-        elapsed = max(0, perf_counter() - self._last_tick) if self.timer.isActive() and not self.paused else 0
+        elapsed = self._rolling_elapsed()
         for comment in self._paint_order():
             y = comment.lane * height
             if y < event.rect().bottom() + 1 and y + height > event.rect().top():
