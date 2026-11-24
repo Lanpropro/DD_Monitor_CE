@@ -386,8 +386,13 @@ class VideoDanmaku(QWidget):
         lanes = self.lane_count()
         if (not text and not event.get("emoticon")) or not lanes:
             return False
-        self._tick()
-        if sum(self._lane_available(lane, 0) for lane in range(lanes)) <= len(self._pending_comments):
+        elapsed = 0.
+        if self.raster_control.uses_video_motion_updates():
+            if self.timer.isActive():
+                elapsed = max(0., perf_counter() - self._last_tick)
+        else:
+            self._tick()
+        if sum(self._lane_available(lane, 0, elapsed=elapsed) for lane in range(lanes)) <= len(self._pending_comments):
             return False
         color = self._comment_color(event)
         runs = content_runs(dict(event, text=text))
@@ -543,12 +548,13 @@ class VideoDanmaku(QWidget):
         kept = {id(comment) for comment in self.comments}
         self.comments = [comment for comment in comments if id(comment) in kept]
 
-    def _lane_available(self, lane: int, speed: float, x: float | None = None) -> bool:
+    def _lane_available(self, lane: int, speed: float, x: float | None = None, *, elapsed=0.) -> bool:
+        start = self.width() if x is None else x
         for comment in self.comments:
             if comment.lane != lane or comment.held:
                 continue
-            right = comment.right
-            gap = (self.width() if x is None else x) - right
+            right = comment.right - elapsed * comment.motion_speed if elapsed else comment.right
+            gap = start - right
             if gap < self.GAP:
                 return False
             # 后发的长弹幕更快；必须在前一条离开画面之前追不上它。

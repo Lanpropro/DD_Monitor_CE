@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -22,6 +23,34 @@ from dev.diagnose_danmaku_motion import MotionTrace
 
 
 class MotionDiagnosticsTests(unittest.TestCase):
+    def test_match_arrivals_check_projected_lane_without_an_extra_tick(self):
+        app = QApplication.instance() or QApplication([])
+        overlay = VideoDanmaku()
+        try:
+            overlay.set_native_video(False)
+            overlay.raster_control.enable_motion_coalescing()
+            overlay.resize(400, 200)
+            overlay.active = overlay.enabled = True
+            overlay._last_tick = 10.
+            item = SimpleNamespace(lane=0, held=False, right=377., speed=100., motion_speed=100.)
+            overlay.comments.append(item)
+            self.assertFalse(overlay._lane_available(0, 0))
+            with patch.object(overlay, 'isVisible', return_value=True), \
+                    patch.object(overlay, 'lane_count', return_value=1), \
+                    patch.object(overlay.timer, 'isActive', return_value=True), \
+                    patch.object(overlay, '_tick') as tick, \
+                    patch('ddm.video_danmaku.perf_counter', return_value=10.014):
+                self.assertTrue(overlay.add_event({'text': 'fixture'}))
+                tick.assert_not_called()
+                self.assertEqual(len(overlay._pending_comments), 1)
+                self.assertEqual(item.right, 377.)
+        finally:
+            overlay._comment_resize_timer.stop()
+            overlay.comments.clear()
+            overlay.close()
+            overlay.deleteLater()
+            app.processEvents()
+
     def test_match_raster_update_joins_video_or_flushes_on_timeout(self):
         app = QApplication.instance() or QApplication([])
         overlay = VideoDanmaku()

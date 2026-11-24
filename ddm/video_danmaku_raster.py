@@ -23,8 +23,11 @@ class VideoDanmakuRaster:
             self.motion_flush_timer.timeout.connect(self.flush_motion_update)
         return self.flush_motion_with_video
 
+    def uses_video_motion_updates(self):
+        return self.motion_flush_timer is not None and not self.host.native_video
+
     def queue_motion_update(self, damage):
-        if self.motion_flush_timer is None or self.host.native_video:
+        if not self.uses_video_motion_updates():
             self.host.update(damage)
             return
         if self.pending_motion_damage is None:
@@ -166,7 +169,9 @@ class VideoDanmakuRaster:
                 break
             host._pending_comments.pop(identifier)
             host._admit_comment(image, key, text, color, runs, self_sent, event)
-        if host._quick_layer is None:
+        # A newly admitted comment starts outside the right edge. The motion
+        # timer will paint it when it enters; changed existing pixels need an update now.
+        if host._quick_layer is None and (reflowed or not self.uses_video_motion_updates()):
             host.update()
 
     def resize_comments(self, *, redraw=True) -> None:
