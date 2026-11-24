@@ -237,7 +237,8 @@ class TileControls:
         elif now - host._control_last_move >= host.CONTROL_IDLE_SECONDS:
             if host._overlay_visible:
                 host.set_controls_visible(False)
-            if host.video.rect().contains(host.video.mapFromGlobal(position)):
+            if (not host.property('keepWindowedVideoCursor')
+                    and host.video.rect().contains(host.video.mapFromGlobal(position))):
                 if not host._normal_cursor_hidden:
                     host._normal_cursor = host.video.cursor() if host.video.testAttribute(Qt.WA_SetCursor) else None
                     host.video.setCursor(Qt.BlankCursor)

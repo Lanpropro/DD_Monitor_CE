@@ -93,6 +93,22 @@ class MainNoticesTests(unittest.TestCase):
             self.assertFalse(tile._normal_hover_active)
             self.assertFalse(tile._control_hover_timer.isActive())
 
+    def test_windowed_tile_can_keep_its_cursor_when_idle(self):
+        window = self.window([{'room_id': '1001'}])
+        tile = window.wall.tiles[0]
+        tile.setProperty('keepWindowedVideoCursor', True)
+        point = tile.video.mapToGlobal(tile.video.rect().center())
+        tile.video.setCursor(Qt.CrossCursor)
+        with patch('ddm.widgets.QCursor.pos', return_value=point), \
+                patch('ddm.widgets.time.monotonic', return_value=100.) as clock, \
+                patch('ddm.tile_widgets.set_native_cursor') as native:
+            tile._poll_control_hover()
+            clock.return_value += tile.CONTROL_IDLE_SECONDS + .1
+            tile._poll_control_hover()
+            self.assertFalse(tile.controls.isVisible())
+            self.assertEqual(tile.video.cursor().shape(), Qt.CrossCursor)
+            native.assert_not_called()
+
     def test_normal_cursor_restores_for_menu_hide_and_fullscreen_without_a_global_override(self):
         window = self.window([{'room_id': '1001'}])
         tile = window.wall.tiles[0]
