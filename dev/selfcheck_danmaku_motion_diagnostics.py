@@ -16,6 +16,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from ddm.danmaku_float_window import DanmakuFloatWindow
+from ddm.video_danmaku import VideoDanmaku
 from ddm.video_danmaku_quick import QuickDanmakuLayer
 from dev.diagnose_danmaku_motion import MotionTrace
 
@@ -26,6 +27,7 @@ class MotionDiagnosticsTests(unittest.TestCase):
         trace = MotionTrace('unused.jsonl', emit=emit)
         floating = Mock(_move_followers={object(): QPoint()}, property=Mock(return_value=True))
         with patch.object(QuickDanmakuLayer, '__init__'), patch.object(QuickDanmakuLayer, 'move'), \
+                patch.object(trace, 'install_raster'), \
                 patch.object(DanmakuFloatWindow, '_move_group') as move, \
                 patch.object(DanmakuFloatWindow, '_finish_move') as finish:
             trace.install()
@@ -40,6 +42,37 @@ class MotionDiagnosticsTests(unittest.TestCase):
         row = emit.call_args.kwargs
         self.assertEqual((row['windows'], row['pointerUpdates'], row['glass']), (2, 2, True))
         self.assertGreaterEqual(row['maxMoveMs'], 0)
+
+    def test_raster_tick_and_paint_are_counted_independently(self):
+        emit = Mock()
+        trace = MotionTrace('unused.jsonl', emit=emit)
+        overlay = Mock(native_video=False, _quick_requested=False, _last_tick=9.984,
+                       comments=[Mock(message='private')])
+        overlay.timer.interval.return_value = 4
+        overlay.timer.isActive.return_value = True
+        clock = Mock(return_value=10)
+        with patch('ddm.danmaku_diagnostics.time.perf_counter', clock), \
+                patch.object(VideoDanmaku, '_tick'), patch.object(VideoDanmaku, 'paintEvent'), \
+                patch.object(VideoDanmaku, '_stop_timer'):
+            trace.install_raster()
+            VideoDanmaku._tick(overlay)
+            for offset in (.020, .050):
+                clock.return_value = 10 + offset
+                VideoDanmaku.paintEvent(overlay, object())
+            VideoDanmaku._stop_timer(overlay)
+            clock.return_value = 10.9
+            VideoDanmaku.paintEvent(overlay, object())
+            clock.return_value = 11.02
+            overlay._last_tick = 11
+            VideoDanmaku._tick(overlay)
+        emit.assert_called_once()
+        stage, = emit.call_args.args
+        row = emit.call_args.kwargs
+        self.assertEqual(stage, 'raster-cadence')
+        self.assertEqual((row['ticks'], row['paints']), (2, 3))
+        self.assertEqual(row['paint_gap_ms']['max'], 30)
+        self.assertEqual(row['tick_gap_ms']['max'], 20)
+        self.assertNotIn('private', str(row))
 
     def test_live_layer_sampling_is_bounded_and_preserves_items(self):
         app = QApplication.instance() or QApplication([])

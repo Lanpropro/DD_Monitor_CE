@@ -2,6 +2,8 @@
 import functools
 import json
 import os
+from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 import time
 import traceback
@@ -9,6 +11,25 @@ import weakref
 
 from PySide6.QtCore import QTimer
 from shiboken6 import isValid
+
+
+@dataclass
+class _RasterCadence:
+    started: float
+    last_paint: float | None = None
+    ticks: list = field(default_factory=list)
+    paints: list = field(default_factory=list)
+    scan: list = field(default_factory=list)
+    draw: list = field(default_factory=list)
+
+
+def _milliseconds(values):
+    values = sorted(values)
+    if not values:
+        return None
+    return dict(p50=round(values[(len(values) - 1) // 2] * 1000, 3),
+                p95=round(values[int((len(values) - 1) * .95)] * 1000, 3),
+                max=round(values[-1] * 1000, 3))
 
 
 class MotionTrace:
@@ -71,6 +92,7 @@ class MotionTrace:
     def install(self):
         from ddm.danmaku_float_window import DanmakuFloatWindow
         from ddm.video_danmaku_quick import QuickDanmakuLayer
+        self.install_raster()
         trace = self
         original_init = QuickDanmakuLayer.__init__
 
@@ -127,3 +149,61 @@ class MotionTrace:
 
         DanmakuFloatWindow._move_group = move_group
         DanmakuFloatWindow._finish_move = finish_move
+
+    def install_raster(self):
+        from ddm.video_danmaku import VideoDanmaku
+
+        trace = self
+        cadence = weakref.WeakKeyDictionary()
+        original_tick = VideoDanmaku._tick
+        original_paint = VideoDanmaku.paintEvent
+        original_stop = VideoDanmaku._stop_timer
+
+        @functools.wraps(original_tick)
+        def tick(overlay):
+            if trace.count >= trace.LIMIT or overlay.native_video or overlay._quick_requested or not overlay.comments:
+                return original_tick(overlay)
+            started = time.perf_counter()
+            interval = started - overlay._last_tick if overlay._last_tick else 0
+            state = cadence.get(overlay)
+            if state is None:
+                state = cadence[overlay] = _RasterCadence(started)
+            result = original_tick(overlay)
+            if interval > 0:
+                state.ticks.append(interval)
+            state.scan.append(time.perf_counter() - started)
+            if started - state.started >= 1:
+                trace.write('raster-cadence',
+                            time=datetime.now().astimezone().isoformat(timespec='milliseconds'),
+                            overlay=id(overlay), timer_ms=overlay.timer.interval(), comments=len(overlay.comments),
+                            ticks=len(state.scan), paints=len(state.draw), tick_gap_ms=_milliseconds(state.ticks),
+                            paint_gap_ms=_milliseconds(state.paints), tick_ms=_milliseconds(state.scan),
+                            paint_ms=_milliseconds(state.draw))
+                cadence[overlay] = _RasterCadence(started, state.last_paint)
+            return result
+
+        @functools.wraps(original_paint)
+        def paint(overlay, event):
+            state = cadence.get(overlay)
+            if (state is None or trace.count >= trace.LIMIT or overlay.native_video
+                    or overlay._quick_requested or not overlay.comments or not overlay.timer.isActive()):
+                return original_paint(overlay, event)
+            started = time.perf_counter()
+            result = original_paint(overlay, event)
+            painted = time.perf_counter()
+            if state.last_paint is not None:
+                state.paints.append(painted - state.last_paint)
+            state.last_paint = painted
+            state.draw.append(painted - started)
+            return result
+
+        @functools.wraps(original_stop)
+        def stop(overlay):
+            state = cadence.get(overlay)
+            if state is not None:
+                state.last_paint = None
+            return original_stop(overlay)
+
+        VideoDanmaku._tick = tick
+        VideoDanmaku.paintEvent = paint
+        VideoDanmaku._stop_timer = stop
