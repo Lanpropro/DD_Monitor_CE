@@ -83,10 +83,7 @@ class DanmakuDocument:
         markup = ''.join(fragments[-host.max_blocks:])
         insertion = timeline.begin() if timeline is not None else None
         if host._has_content:
-            if getattr(host, 'manage_append_scroll', False):
-                self._append_rich_text(markup, timeline, removed)
-            else:
-                host.body.append(markup)
+            host.body.append(markup)
         else:
             host.body.setHtml(markup)
             for key, image in host._images.items():
@@ -100,32 +97,6 @@ class DanmakuDocument:
         host._restore_scroll_state(scroll_state)
         if timeline is not None:
             timeline.end('chat.sidebar_scroll_restore', scroll)
-
-    def _append_rich_text(self, markup, timeline, removed):
-        # The panel restores its own scroll position after insertion.
-        # QTextEdit.append also scrolls the viewport when it was at the bottom.
-        body = self.host.body
-        document = body.document()
-        display_cursor = body.textCursor()
-        cursor = QTextCursor(document)
-        cursor.movePosition(QTextCursor.End)
-        started = timeline.begin() if timeline is not None else None
-        if timeline is not None:
-            timeline.point('chat.sidebar_blocks', started[0], document.blockCount())
-        cursor.beginEditBlock()
-        try:
-            if not document.isEmpty():
-                cursor.insertBlock(display_cursor.blockFormat(), display_cursor.charFormat())
-            else:
-                cursor.setCharFormat(display_cursor.charFormat())
-            cursor.insertHtml(markup)
-        finally:
-            if timeline is not None:
-                timeline.end('chat.sidebar_edit', started)
-                started = timeline.begin()
-            cursor.endEditBlock()
-            if timeline is not None:
-                timeline.end('chat.sidebar_layout_commit', started, removed)
 
     def apply_style(self, font_family: str, font_size: int) -> None:
         """设置里的字体和字号（字号也能在底部滑块上实时拖）。"""
