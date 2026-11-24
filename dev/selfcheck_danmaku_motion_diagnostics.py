@@ -11,18 +11,57 @@ from unittest.mock import Mock, patch
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import QPoint, QRect, QTimer, Qt
+from PySide6.QtCore import QObject, QPoint, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from ddm.danmaku_float_window import DanmakuFloatWindow
+from ddm.danmaku_diagnostics import _QuickCadence
 from ddm.video_danmaku import VideoDanmaku
 from ddm.video_danmaku_quick import QuickDanmakuLayer
 from dev.diagnose_danmaku_motion import MotionTrace
 
 
 class MotionDiagnosticsTests(unittest.TestCase):
+    def test_quick_swap_timestamps_are_batched_separately_from_raster_paints(self):
+        class Window(QObject):
+            frameSwapped = Signal()
+
+            def isExposed(self):
+                return True
+
+            def winId(self):
+                return 123
+
+            def devicePixelRatio(self):
+                return 1.25
+
+        overlay = Mock(comments=[object()])
+        overlay.y.return_value = 10
+        overlay.height.return_value = 900
+        overlay.lane_height.return_value = 30
+        overlay.lane_count.return_value = 12
+        layer = SimpleNamespace(window=Window(), _active_groups={1},
+                                parent=SimpleNamespace(video_danmaku=overlay))
+        emit = Mock()
+        cadence = _QuickCadence(layer, emit)
+        with patch('ddm.danmaku_diagnostics.time.perf_counter', side_effect=[1, 1.020, 1.100, 2]):
+            layer.window.frameSwapped.emit()
+            layer.window.frameSwapped.emit()
+            layer.window.frameSwapped.emit()
+            emit.assert_not_called()
+            cadence.sample()
+            cadence.stop()
+            layer.window.frameSwapped.emit()
+        stage, = emit.call_args.args
+        row = emit.call_args.kwargs
+        self.assertEqual(stage, 'quick-cadence')
+        self.assertEqual((row['swaps'], row['over_50_ms'], row['over_100_ms']), (3, 1, 0))
+        self.assertEqual(row['scroll_bottom'], 370)
+        self.assertEqual(row['swap_gap_ms']['max'], 80)
+        self.assertEqual(len(cadence.timestamps), 0)
+
     def test_match_arrivals_check_projected_lane_without_an_extra_tick(self):
         app = QApplication.instance() or QApplication([])
         overlay = VideoDanmaku()

@@ -205,8 +205,12 @@ class VideoDanmaku(QWidget):
                     and QApplication.activePopupWidget() is None
                     and QApplication.activeModalWidget() is None and not QApplication.mouseButtons())
         if eligible and tile is not None:
-            for name in ('controls', 'stream_badge', 'title_badge', 'bottom'):
-                widget = getattr(tile, name, None)
+            widgets = tuple(getattr(tile, name, None)
+                            for name in ('controls', 'stream_badge', 'title_badge', 'bottom'))
+            occluders = self.surface_control.windowed_occluders
+            if occluders is not None:
+                widgets += tuple(occluders())
+            for widget in widgets:
                 if widget is not None and widget.isVisible() and widget.rect().contains(widget.mapFromGlobal(point)):
                     eligible = False
                     break
@@ -277,6 +281,8 @@ class VideoDanmaku(QWidget):
                     int(values.get("super_chat_video_opacity") or values.get("super_chat_opacity") or 80) / 100)
             if self.isVisible():
                 self._apply_layered()
+                if self.surface_control.windowed_occluders is not None:
+                    self.parentWidget()._update_quick_danmaku_mask()
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = bool(enabled)
@@ -692,6 +698,9 @@ class VideoDanmaku(QWidget):
     def attach_quick_layer(self, layer) -> None:
         return self.surface_control.attach_quick_layer(layer)
 
+    def set_windowed_quick_layer(self, layer, occluders=None) -> None:
+        self.surface_control.set_windowed_quick_layer(layer, occluders)
+
     def schedule_quick_geometry(self) -> None:
         # QWidget move/resize events run before its native child windows settle.
         # Coalesce updates after that move, rather than submitting Quick geometry inside it.
@@ -726,10 +735,10 @@ class VideoDanmaku(QWidget):
             self.setAttribute(Qt.WA_OpaquePaintEvent, not self._quick_requested)
             self.setAttribute(Qt.WA_NativeWindow, True)
             self._apply_layered()
-            self._sync_quick_geometry()
-            if self._quick_layer is not None and self._quick_group is not None:
-                self._quick_layer.set_group_visible(self._quick_group, True)
-            self._set_quick_active()
+        self._sync_quick_geometry()
+        if self._quick_layer is not None and self._quick_group is not None:
+            self._quick_layer.set_group_visible(self._quick_group, True)
+        self._set_quick_active()
         if self.comments and not self.paused:
             self._last_tick = perf_counter()
             self._tick()
