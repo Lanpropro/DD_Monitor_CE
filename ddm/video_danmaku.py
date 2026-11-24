@@ -117,6 +117,7 @@ class VideoDanmaku(QWidget):
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(16)
         self.timer.timeout.connect(self._tick)
+        self._raster_frame_interval = None
         self._timer_resolution = _TimerResolution()
         self._quick_requested = (os.environ.get("DDM_QTQUICK_DANMAKU") == "1"
                                  and self._native_layered())
@@ -295,6 +296,14 @@ class VideoDanmaku(QWidget):
             self._quick_mask_signature = None
             super().setMask(self._quick_video_mask)
         self.setAttribute(Qt.WA_NoSystemBackground, self.native_video)
+        if self._raster_frame_interval is not None and self.timer.isActive():
+            self.timer.setInterval(self._motion_interval())
+
+    def set_raster_frame_interval(self, interval_ms: int) -> None:
+        """Pace scroll updates when the overlay shares a QWidget video canvas."""
+        self._raster_frame_interval = interval_ms
+        if self.timer.isActive() and not self.native_video:
+            self.timer.setInterval(self._motion_interval())
 
     def set_active(self, active: bool) -> None:
         self.active = bool(active)
@@ -549,14 +558,20 @@ class VideoDanmaku(QWidget):
 
     def _start_timer(self) -> None:
         if not self.timer.isActive():
-            screen = self.screen()
-            rate = max(60, screen.refreshRate() if screen else 60)
-            self.timer.setInterval(50 if self._quick_animated() else
-                                   max(4, min(16, round(1000 / rate))))
+            self.timer.setInterval(self._motion_interval())
             self._last_tick = perf_counter()
             if not self._quick_animated():
                 self._timer_resolution.acquire()
             self.timer.start()
+
+    def _motion_interval(self) -> int:
+        if self._quick_animated():
+            return 50
+        if not self.native_video and self._raster_frame_interval is not None:
+            return self._raster_frame_interval
+        screen = self.screen()
+        rate = max(60, screen.refreshRate() if screen else 60)
+        return max(4, min(16, round(1000 / rate)))
 
     def _quick_animated(self) -> bool:
         return self._quick_layer is not None and self._quick_layer.render_thread_animation

@@ -1082,6 +1082,25 @@ def check_qt_picture_surface(app):
     print('PASS: Quick-enabled launcher restores visible scrolling comments on Qt plugin pictures')
 
 
+def check_shared_canvas_interval():
+    overlay = VideoDanmaku()
+    with patch.object(overlay, 'screen', return_value=Mock(refreshRate=lambda: 240)):
+        overlay.set_native_video(False)
+        overlay._start_timer()
+        assert overlay.timer.interval() == 4
+        overlay.set_raster_frame_interval(16)
+        assert overlay.timer.interval() == 16
+        overlay._stop_timer()
+        overlay._start_timer()
+        assert overlay.timer.interval() == 16
+        overlay._stop_timer()
+        overlay.set_native_video(True)
+        overlay._start_timer()
+        assert overlay.timer.interval() == 4
+        overlay._stop_timer()
+    overlay.close()
+
+
 def main():
     main_window_only = '--main-window-only' in sys.argv
     if not main_window_only:
@@ -1101,6 +1120,7 @@ def main():
     check_initial_background_raster(app)
     check_resize_rebuild_coalescing(app)
     check_qt_picture_surface(app)
+    check_shared_canvas_interval()
     check_quick_occlusion(app)
     check_quick_controller_mask()
     check_super_chat_overlay(app)
