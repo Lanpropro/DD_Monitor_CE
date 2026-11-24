@@ -27,6 +27,7 @@ class Blend(ctypes.Structure):
 
 class BadgeSurface(QWidget):
     _layered_paint_trace = None
+    _layered_direct_copy = False
 
     @property
     def badge_path(self):
@@ -74,6 +75,14 @@ class BadgeSurface(QWidget):
 
     def _render_layered(self, painter):
         self._render_badge(painter)
+
+    def _copy_layered_pixels(self, image, destination):
+        if self._layered_direct_copy:
+            # The painter has ended and the QImage still owns this pixel buffer.
+            pixels = ctypes.c_char.from_buffer(image.bits())
+            ctypes.memmove(destination, ctypes.addressof(pixels), image.sizeInBytes())
+        else:
+            ctypes.memmove(destination, bytes(image.constBits()), image.sizeInBytes())
 
     def _schedule_layered_paint(self):
         if not getattr(self, '_layered_paint_pending', False):
@@ -146,7 +155,7 @@ class BadgeSurface(QWidget):
             try:
                 if capture is not None:
                     capture.mark('dib_prepare_ms')
-                ctypes.memmove(data, bytes(image.constBits()), image.sizeInBytes())
+                self._copy_layered_pixels(image, data)
                 if capture is not None:
                     capture.mark('copy_ms')
                 style = user32.GetWindowLongW(hwnd, -20)

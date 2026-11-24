@@ -75,6 +75,7 @@ class _Comment:
 
 
 class VideoDanmaku(BadgeSurface):
+    _layered_direct_copy = True
     actionsRequested = Signal(object, QPoint)
     superChatDismissed = Signal(str)
     superChatSettingsChanged = Signal(dict)

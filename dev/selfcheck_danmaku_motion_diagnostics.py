@@ -1,4 +1,5 @@
 """Numeric motion capture must not touch render-thread nodes or message data."""
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QTimer, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -248,11 +249,28 @@ class MotionDiagnosticsTests(unittest.TestCase):
         self.assertEqual(row['refresh_gap_ms']['max'], 20)
         self.assertEqual(row['total_ms']['max'], 6)
 
+    def test_layered_pixel_copy_preserves_premultiplied_alpha_and_clears(self):
+        app = QApplication.instance() or QApplication([])
+        overlay = VideoDanmaku()
+        image = QImage(3, 2, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        image.setPixelColor(1, 0, QColor(90, 140, 230, 127))
+        image.setPixelColor(2, 1, QColor(20, 45, 70, 255))
+        destination = ctypes.create_string_buffer(image.sizeInBytes())
+        try:
+            overlay._copy_layered_pixels(image, destination)
+            self.assertEqual(destination.raw, bytes(image.constBits()))
+            image.fill(Qt.transparent)
+            overlay._copy_layered_pixels(image, destination)
+            self.assertEqual(destination.raw, bytes(image.sizeInBytes()))
+        finally:
+            overlay.deleteLater()
+            app.processEvents()
+
     def test_live_layer_sampling_is_bounded_and_preserves_items(self):
         app = QApplication.instance() or QApplication([])
         if app.platformName() != 'windows':
             self.skipTest('Native Quick window requires Windows')
-        import ctypes
         import PySide6
         qt_dir = Path(PySide6.__file__).parent
         with os.add_dll_directory(str(qt_dir)):
