@@ -100,6 +100,10 @@ if /i "%~1"=="--diagnose-control-swap" set "DDM_CONTROL_SWAP_CAPTURE=1"
 if /i "%~1"=="--diagnose-wall-replacement" set "DDM_WALL_REPLACEMENT_CAPTURE=1"
 if /i "%~1"=="--diagnose-sc" set "DDM_SC_PAINT_CAPTURE=1"
 if /i "%~1"=="--diagnose-danmaku-motion" set "DDM_DANMAKU_MOTION_CAPTURE=1"
+if /i "%~1"=="--diagnose-match-d3d11" (
+    set "DDM_DANMAKU_MOTION_CAPTURE=1"
+    set "DDM_MATCH_D3D11_DIR=%PROJ%work\match-d3d11-prototype"
+)
 if /i "%~1"=="--diagnose-notice-close" set "DDM_NOTICE_CLOSE_CAPTURE=1"
 if /i "%~1"=="--diagnose-window-resize" set "DDM_WINDOW_RESIZE_CAPTURE=1"
 if /i "%~1"=="--diagnose-window-dpi-profile" (

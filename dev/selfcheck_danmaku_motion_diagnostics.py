@@ -24,6 +24,24 @@ from dev.match_gui_dispatch import install as install_match_gui_dispatch
 
 
 class MotionDiagnosticsTests(unittest.TestCase):
+    def test_native_raster_trial_uses_configured_motion_interval(self):
+        app = QApplication.instance() or QApplication([])
+        overlay = VideoDanmaku()
+        try:
+            with patch.dict(os.environ, DDM_QTQUICK_DANMAKU='1'), \
+                    patch.object(overlay, '_native_layered', return_value=True):
+                overlay.set_native_video(True, allow_quick=False)
+                overlay.set_raster_frame_interval(16)
+                self.assertTrue(overlay.native_video)
+                self.assertFalse(overlay._quick_requested)
+                self.assertEqual(overlay._motion_interval(), 16)
+                overlay.set_native_video(True)
+                self.assertTrue(overlay._quick_requested)
+        finally:
+            overlay.close()
+            overlay.deleteLater()
+            app.processEvents()
+
     def test_main_update_separates_first_paint_canvas_and_tail(self):
         class Application:
             @staticmethod

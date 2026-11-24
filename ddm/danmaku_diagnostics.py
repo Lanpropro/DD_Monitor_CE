@@ -161,7 +161,8 @@ class MotionTrace:
 
         @functools.wraps(original_tick)
         def tick(overlay):
-            if trace.count >= trace.LIMIT or overlay.native_video or overlay._quick_requested or not overlay.comments:
+            if (trace.count >= trace.LIMIT or (overlay.native_video and overlay._raster_frame_interval is None)
+                    or overlay._quick_requested or not overlay.comments):
                 return original_tick(overlay)
             started = time.perf_counter()
             interval = started - overlay._last_tick if overlay._last_tick else 0
@@ -190,7 +191,8 @@ class MotionTrace:
         @functools.wraps(original_paint)
         def paint(overlay, event):
             state = cadence.get(overlay)
-            if (state is None or trace.count >= trace.LIMIT or overlay.native_video
+            if (state is None or trace.count >= trace.LIMIT
+                    or (overlay.native_video and overlay._raster_frame_interval is None)
                     or overlay._quick_requested or not overlay.comments or not overlay.timer.isActive()):
                 return original_paint(overlay, event)
             started = time.perf_counter()

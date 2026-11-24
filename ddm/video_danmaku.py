@@ -282,11 +282,11 @@ class VideoDanmaku(QWidget):
         self.enabled = bool(enabled)
         self._sync_visible()
 
-    def set_native_video(self, native: bool) -> None:
+    def set_native_video(self, native: bool, *, allow_quick: bool = True) -> None:
         """Select the backing surface before the overlay is first shown."""
         was_quick = self._quick_requested
         self.native_video = bool(native)
-        self._quick_requested = (os.environ.get("DDM_QTQUICK_DANMAKU") == "1"
+        self._quick_requested = (allow_quick and os.environ.get("DDM_QTQUICK_DANMAKU") == "1"
                                  and self._native_layered())
         if was_quick and not self._quick_requested:
             self._stop_timer()
@@ -302,7 +302,7 @@ class VideoDanmaku(QWidget):
     def set_raster_frame_interval(self, interval_ms: int) -> None:
         """Pace scroll updates when the overlay shares a QWidget video canvas."""
         self._raster_frame_interval = interval_ms
-        if self.timer.isActive() and not self.native_video:
+        if self.timer.isActive():
             self.timer.setInterval(self._motion_interval())
 
     def set_active(self, active: bool) -> None:
@@ -386,7 +386,7 @@ class VideoDanmaku(QWidget):
         lanes = self.lane_count()
         if (not text and not event.get("emoticon")) or not lanes:
             return False
-        if self.raster_control.uses_video_motion_updates():
+        if self.raster_control.motion_flush_timer is not None:
             elapsed = self._rolling_elapsed()
         else:
             self._tick()
@@ -415,7 +415,7 @@ class VideoDanmaku(QWidget):
         width = image.width() / image.devicePixelRatioF()
         speed = (self.width() + width) / 8 * int(
             self.settings.get("video_danmaku_speed") or 100) / 100
-        elapsed = self._rolling_elapsed() if self.raster_control.uses_video_motion_updates() else 0.
+        elapsed = self._rolling_elapsed() if self.raster_control.motion_flush_timer is not None else 0.
         lane = next((lane for lane in range(self.lane_count())
                      if self._lane_available(lane, speed, elapsed=elapsed)), None)
         if lane is None:
@@ -573,7 +573,7 @@ class VideoDanmaku(QWidget):
     def _motion_interval(self) -> int:
         if self._quick_animated():
             return 50
-        if not self.native_video and self._raster_frame_interval is not None:
+        if self._raster_frame_interval is not None:
             return self._raster_frame_interval
         screen = self.screen()
         rate = max(60, screen.refreshRate() if screen else 60)
