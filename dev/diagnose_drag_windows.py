@@ -28,6 +28,9 @@ else:
         notice_close_trace.install()
     if os.environ.get('DDM_DANMAKU_MOTION_CAPTURE') == '1':
         from dev.diagnose_danmaku_motion import MotionTrace
+        from dev.match_gui_dispatch import install as install_match_gui_dispatch
+        from ddm import app as app_module
+        install_match_gui_dispatch(app_module)
         motion_trace = MotionTrace(ROOT / 'logs' / 'danmaku-motion.jsonl')
         motion_trace.install()
     if os.environ.get('DDM_SC_PAINT_CAPTURE') == '1':
