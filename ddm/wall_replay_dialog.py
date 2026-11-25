@@ -84,7 +84,7 @@ class ReplayWallPreview(QFrame):
 
 
 class ReplaySelection(QDialog):
-    COMPACT_SIZE = QSize(424, 380)
+    COMPACT_SIZE = QSize(424, 416)
 
     def __init__(self, parent, rooms, selected, durations):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
