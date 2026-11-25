@@ -1,5 +1,6 @@
 """Shared room subscriptions and worker retirement; MainWindow owns Qt lifetimes."""
 import sys
+from html import escape
 
 from PySide6.QtCore import QTimer
 
@@ -26,6 +27,16 @@ class DanmakuLifecycle:
             self.recording_rooms = rooms
             self.sync_danmaku()
 
+    def _pip_panel(self):
+        return getattr(getattr(self.host, 'picture_in_picture', None), 'danmaku_panel', None)
+
+    def panels(self, *, rendered=False):
+        panes = self.host.wall.pane_danmaku
+        yield from panes.rendered() if rendered else panes.all_panels()
+        panel = self._pip_panel()
+        if panel is not None:
+            yield panel
+
     def sync_danmaku(self) -> None:
         """弹幕格与每路画面按需订阅；同房间共用连接，隐藏的画面不另开连接。"""
         host = self.host
@@ -42,6 +53,11 @@ class DanmakuLifecycle:
             if wall.has_danmaku or panel in panes.floating:
                 tile = panes.target(panel)
                 targets[panel] = tile.room if tile is not None else {}
+        pip_panel = self._pip_panel()
+        if pip_panel is not None:
+            room = host.picture_in_picture.danmaku_room()
+            if is_live_danmaku_source(room):
+                targets[pip_panel] = room
         wanted = {str(tile.room['room_id']) for tile in wall.tiles
                   if tile.isVisible() and (tile.danmaku_button.isChecked() or
                       (wall.has_danmaku or panes.floating) and host.settings.get('super_chat_enabled', True))
@@ -51,7 +67,7 @@ class DanmakuLifecycle:
         primary = str(targets.get(wall.danmaku, {}).get('room_id') or '')
         if primary != host._danmaku_room:
             host._danmaku, host._danmaku_room = None, ''
-        for panel in wall.pane_danmaku.all_panels():
+        for panel in self.panels():
             room = targets.get(panel, {})
             room_id = str(room.get('room_id') or '')
             previous = getattr(panel, '_linked_room_id', '')
@@ -59,11 +75,12 @@ class DanmakuLifecycle:
             panel.title.setText('弹幕')
             if not room_id:
                 if previous or not panel._has_content:
-                    panel.set_placeholder('点击上方头像选择关联画面')
+                    panel.set_placeholder('主画面没有可用的弹幕源' if panel is pip_panel
+                                          else '点击上方头像选择关联画面')
                 panel.set_status('未关联')
                 continue
             if previous != room_id:
-                panel.set_placeholder(f"正在连接 {room.get('uname') or room_id} 的弹幕…")
+                panel.set_placeholder(f"正在连接 {escape(str(room.get('uname') or room_id))} 的弹幕…")
             if panel is wall.danmaku:
                 if host._danmaku is None:
                     host.start_danmaku(room_id, room.get('uname', ''))
@@ -265,7 +282,7 @@ class DanmakuLifecycle:
     def apply_danmaku_settings(self) -> None:
         """把设置里的弹幕字体、字号、保留条数交给弹幕格。"""
         host = self.host
-        for panel in host.wall.pane_danmaku.all_panels():
+        for panel in self.panels():
             panel.apply_style(str(host.settings.get("danmaku_font") or ""),
                               int(host.settings.get("danmaku_font_size") or 13))
             panel.set_max_blocks(int(host.settings.get("danmaku_max_blocks") or 3000))
@@ -304,7 +321,7 @@ class DanmakuLifecycle:
             store.remove(event.get("ids") or ())
             host._publish_super_chats(room_id)
         if kind not in ("super_chat", "super_chat_delete"):
-            for panel in host.wall.pane_danmaku.rendered():
+            for panel in self.panels(rendered=True):
                 if getattr(panel, "_linked_room_id", "") == room_id:
                     panel.add_event(event)
         for tile in host.wall.tiles:
@@ -321,7 +338,7 @@ class DanmakuLifecycle:
             for tile in host.wall.tiles:
                 if str(tile.room.get('room_id') or '') == room_id:
                     tile.video_danmaku.super_chat_overlay.animate_dismiss(chat_id)
-            for panel in host.wall.pane_danmaku.rendered():
+            for panel in self.panels(rendered=True):
                 if getattr(panel, "_linked_room_id", "") == room_id:
                     panel.super_chats.animate_dismiss(chat_id)
             store.dismiss(chat_id)
@@ -335,7 +352,7 @@ class DanmakuLifecycle:
         for tile in host.wall.tiles:
             if str(tile.room.get("room_id") or "") == room_id:
                 tile.video_danmaku.set_super_chats(chats)
-        for panel in host.wall.pane_danmaku.rendered():
+        for panel in self.panels(rendered=True):
             if getattr(panel, "_linked_room_id", "") == room_id:
                 panel.set_super_chats(chats)
 
@@ -347,7 +364,7 @@ class DanmakuLifecycle:
                 changed = True
                 host._publish_super_chats(room_id)
         if changed or any(store.items for store in host._super_chats.values()):
-            for panel in host.wall.pane_danmaku.all_panels():
+            for panel in self.panels():
                 panel.super_chats.tick()
             for tile in host.wall.tiles:
                 if tile.video_danmaku.super_chats:
@@ -372,7 +389,7 @@ class DanmakuLifecycle:
             if str(tile.room.get("room_id") or "") == room_id:
                 tile.danmaku_button.setToolTip(
                     f"画面弹幕：{text}\n显示参数在「设置 → 弹幕」调整")
-        for panel in host.wall.pane_danmaku.rendered():
+        for panel in self.panels(rendered=True):
             if getattr(panel, "_linked_room_id", "") == room_id:
                 panel.set_status(text)
         host.plugins.emit(plugin_api.EVENT_DANMAKU_STATUS,

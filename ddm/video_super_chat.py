@@ -3,6 +3,7 @@ import sys
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QPushButton
+from shiboken6 import isValid
 from . import motion
 from .badge_surface import BadgeSurface
 from .super_chat_avatar import SuperChatAvatar
@@ -96,7 +97,8 @@ class SuperChatOverlay(BadgeSurface):
         window = parent.window()
         widgets = {parent, window}
         for widget in self._followed_widgets - widgets:
-            widget.removeEventFilter(self)
+            if isValid(widget):
+                widget.removeEventFilter(self)
         for widget in widgets - self._followed_widgets:
             widget.installEventFilter(self)
         self._followed_widgets = widgets

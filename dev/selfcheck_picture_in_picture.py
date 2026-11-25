@@ -1401,9 +1401,16 @@ def exercise_parallel(app, window, directory):
         assert window.players[main] is main_player and main_player.state_generation == generation
         check_resize_handoff(pip.floating)
         retained = [window.players[pane] for pane in panes]
-        assert pip.start([0, '3199', '3198'], MAIN_LAYOUT, '3199', parallel=True)
+        assert pip.start([0, '3199', '3198'], MAIN_LAYOUT, '3199', parallel=True, show_danmaku=True)
         panes = list(pip.parallel_tiles)
         wait_for_players(panes)
+        panel = pip.danmaku_panel
+        assert panel.isVisible() and panel.window() is pip.floating
+        panel.add_message('Fixture', 'PiP chat alongside native video')
+        assert panel.body.isVisible() and 'PiP chat alongside native video' in panel.body.toPlainText()
+        check_resize_handoff(pip.floating)
+        assert pip.display_wall.geometry().right() + 1 == panel.x()
+        assert panel.height() == pip.floating.height()
         assert [window.players[pane] for pane in panes[:2]] == retained
         assert pip.display_wall.picture_in_picture_primary == 1
         assert panes[1].height() > panes[2].height()

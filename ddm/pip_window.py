@@ -3,8 +3,9 @@ import math
 import sys
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, QTimer, Qt
 from PySide6.QtGui import QColor, QCursor, QKeySequence, QPainter, QPainterPath, QPen, QRegion
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QSizePolicy, QWidget
 from . import theme
+from .danmaku_widgets import DanmakuPanel
 from .pip_geometry import composition_ratio
 from .shortcut_actions import DEFAULT_SHORTCUTS
 from .window_fullscreen import set_window_topmost
@@ -112,6 +113,8 @@ class PictureInPictureTools(QWidget):
 
 
 class PictureInPictureWindow(QWidget):
+    DANMAKU_ASPECT = 0.8
+
     def __init__(self, controller):
         flags = Qt.Window | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
         if controller.pinned:
@@ -128,9 +131,10 @@ class PictureInPictureWindow(QWidget):
         self._rounding_hwnd = None
         self._fitting = False
         self.resize(640, 360)
-        self.box = QVBoxLayout(self)
+        self.box = QHBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
         self.box.setSpacing(0)
+        self.danmaku_panel = None
         self.tools = PictureInPictureTools(self)
         self.pin = self.tools.pin
         self._gesture = None
@@ -192,7 +196,8 @@ class PictureInPictureWindow(QWidget):
                       for button in (*self.tools.findChildren(PictureInPictureButton), self.audio_button))
         visible = (self.isVisible() and not self.isMinimized()
                    and self.controller.dialog is None and (hovered or focused or self.audio_panel.isVisible()))
-        position = self.mapToGlobal(QPoint(self.width() - self.tools.width() - 8, 8))
+        video_width = self.width() - (self.danmaku_panel.width() if self.danmaku_panel is not None else 0)
+        position = self.mapToGlobal(QPoint(video_width - self.tools.width() - 8, 8))
         moved = self.tools.pos() != position
         was_visible = self.tools.isVisible()
         if moved:
@@ -201,7 +206,7 @@ class PictureInPictureWindow(QWidget):
             self.tools.setVisible(visible)
         if visible and (not was_visible or moved):
             self.tools.raise_()
-        audio_position = self.mapToGlobal(QPoint(8 if self.height() < 64 else self.width() - 32, self.height() - 32))
+        audio_position = self.mapToGlobal(QPoint(8 if self.height() < 64 else video_width - 32, self.height() - 32))
         audio_moved = self.audio_tools.pos() != audio_position
         audio_visible = self.audio_tools.isVisible()
         if audio_moved:
@@ -261,9 +266,38 @@ class PictureInPictureWindow(QWidget):
             return self._live_resize.preview.saveGeometry()
         return super().saveGeometry()
 
+    def set_danmaku_visible(self, visible):
+        panel = self.danmaku_panel
+        if visible and panel is None:
+            panel = DanmakuPanel(self)
+            panel.setAcceptDrops(False)
+            panel.setCursor(Qt.ArrowCursor)
+            panel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+            panel.setMinimumWidth(160)
+            panel.setContentsMargins(0, 0, 6, 0)  # Leave the window resize edge accessible.
+            self.box.addWidget(panel)
+            self.danmaku_panel = panel
+            panel.show()
+        elif not visible and panel is not None:
+            self.danmaku_panel = None
+            self.box.removeWidget(panel)
+            panel.hide()
+            panel.deleteLater()
+
     def set_composition(self, aspects, columns, primary=0, *, placement=()):
-        self.aspect = composition_ratio(aspects, columns, primary, placement=placement)
-        minimum_height = max(48, math.ceil((self.tools.width() + 48) / self.aspect))
+        video_aspect = composition_ratio(aspects, columns, primary, placement=placement)
+        minimum_height = max(48, math.ceil((self.tools.width() + 48) / video_aspect))
+        self.aspect = video_aspect
+        panel = self.danmaku_panel
+        if panel is not None:
+            # A wide video row still needs enough space for readable chat.
+            danmaku_aspect = max(self.DANMAKU_ASPECT, video_aspect / 4)
+            self.aspect += danmaku_aspect
+            self.box.setStretch(0, max(1, round(video_aspect * 1000)))
+            self.box.setStretch(1, round(danmaku_aspect * 1000))
+            minimum_height = max(minimum_height, math.ceil(panel.minimumWidth() / danmaku_aspect))
+        else:
+            self.box.setStretch(0, 1)
         self.setMinimumSize(round(minimum_height * self.aspect), minimum_height)
         screen = self.screen().availableGeometry()
         self.resize_to_width(min(self.width(), screen.width(), round(screen.height() * self.aspect)))
@@ -434,7 +468,7 @@ class PictureInPictureWindow(QWidget):
         if not isinstance(watched, QWidget) or watched.window() not in (self, preview):
             return False
         wall = self.controller.display_wall
-        surfaces = (self, preview, wall, *(surface for tile in wall.visible_tiles()
+        surfaces = (self, preview, wall, self.danmaku_panel, *(surface for tile in wall.visible_tiles()
                                  for surface in (tile, tile.video, tile.cover, tile.video_danmaku, tile.spinner, tile.pause_overlay)))
         if watched not in surfaces:
             return False

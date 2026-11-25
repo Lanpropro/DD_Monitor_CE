@@ -437,6 +437,95 @@ class PipPickerTests(unittest.TestCase):
         pip.restore(activate=True)
         self.assertTrue(wall.isVisible())
 
+    def test_pip_danmaku_option_tracks_primary_in_both_playback_modes(self):
+        from selfcheck_video_danmaku import Client, Snapshot
+
+        rooms = [dict(room_id='1', uname='First'), dict(room_id='2', uname='Second'),
+                 dict(room_id='3', uname='Video only', supports_live_danmaku=False)]
+        window = self.window(rooms, offscreen=True)
+        wall, pip = window.wall, window.picture_in_picture
+        wall.tiles[0].set_live(True)
+        wall.tiles[0].danmaku_button.setChecked(True)
+        bindings = wall.pane_danmaku.state()
+        with patch('ddm.app.DanmakuClient', Client), patch('ddm.app.SuperChatSnapshot', Snapshot), \
+                patch.object(window, 'sync_danmaku', side_effect=window.danmaku_lifecycle.sync_danmaku):
+            window.sync_danmaku()
+            shared = window._danmaku_clients['1']
+            pip.manage()
+            self.assertFalse(pip.dialog.show_danmaku.isChecked())
+            pip.dialog.show_danmaku.setChecked(True)
+            pip.dialog.reject()
+            self.assertFalse(pip.state()['show_danmaku'])
+
+            for parallel in (False, True):
+                with self.subTest(parallel=parallel):
+                    pip.manage()
+                    dialog = pip.dialog
+                    dialog.checks[0].setChecked(True)
+                    dialog.checks[1].setChecked(True)
+                    dialog._primary = 0
+                    dialog.parallel.setChecked(parallel)
+                    dialog.show_danmaku.setChecked(True)
+                    dialog.start.click()
+                    QTest.qWait(60)
+                    panel = pip.danmaku_panel
+                    video = pip.display_wall
+                    self.assertIs(video.parentWidget(), pip.floating)
+                    self.assertIs(panel.window(), pip.floating)
+                    self.assertTrue(panel.isVisible())
+                    self.assertEqual((video.geometry().right() + 1, video.height()), (panel.x(), panel.height()))
+                    self.assertEqual(panel.geometry().right(), pip.floating.rect().right())
+                    for tile in video.picture_in_picture_tiles:
+                        self.assertAlmostEqual(tile.width() / tile.height(), 16 / 9, delta=0.02)
+                    self.assertEqual(panel._linked_room_id, '1')
+                    self.assertEqual(set(window._danmaku_clients), {'1'})
+                    self.assertIs(window._danmaku_clients['1'], shared)
+                    shared.message.emit(dict(kind='danmaku', uname='Fixture', text='From first'))
+                    self.assertIn('From first', panel.body.toPlainText())
+                    shared.message.emit(dict(kind='super_chat', id='fixture-sc', uname='Fixture',
+                                             message='Paid message', price=30, time=120))
+                    self.assertEqual([chat['id'] for chat in panel.super_chats._events], ['fixture-sc'])
+
+                    self.assertTrue(pip.start([0, 1], primary=1, parallel=parallel))
+                    QTest.qWait(60)
+                    second = window._danmaku_clients['2']
+                    self.assertIs(pip.danmaku_panel, panel)
+                    self.assertEqual(panel._linked_room_id, '2')
+                    self.assertNotIn('From first', panel.body.toPlainText())
+                    self.assertFalse(panel.super_chats._events)
+                    shared.message.emit(dict(kind='danmaku', uname='Fixture', text='Old room'))
+                    second.message.emit(dict(kind='danmaku', uname='Fixture', text='From second'))
+                    self.assertNotIn('Old room', panel.body.toPlainText())
+                    self.assertIn('From second', panel.body.toPlainText())
+
+                    self.assertTrue(pip.start([2], parallel=parallel))
+                    QTest.qWait(60)
+                    self.assertEqual(panel._linked_room_id, '')
+                    self.assertIn('主画面没有可用的弹幕源', panel.body.toPlainText())
+                    self.assertTrue(second.stopped)
+
+                    self.assertTrue(pip.start([0, 1], primary=1, parallel=parallel))
+                    QTest.qWait(60)
+                    second = window._danmaku_clients['2']
+                    if parallel:
+                        pip.restore(activate=True)
+                        self.assertTrue(pip.state()['show_danmaku'])
+                    else:
+                        pip.manage()
+                        self.assertTrue(pip.dialog.show_danmaku.isChecked())
+                        pip.dialog.show_danmaku.setChecked(False)
+                        pip.dialog.start.click()
+                        QTest.qWait(60)
+                        self.assertEqual(pip.display_wall.width(), pip.floating.width())
+                        self.assertFalse(pip.state()['show_danmaku'])
+                        pip.restore(activate=True)
+                    self.assertIsNone(pip.danmaku_panel)
+                    self.assertNotIn('2', window._danmaku_clients)
+                    self.assertTrue(second.stopped)
+                    self.assertEqual(wall.pane_danmaku.state(), bindings)
+                    self.assertTrue(window._danmaku_clients.get('1'))
+                    shared = window._danmaku_clients['1']
+
     def test_vanity_room_search_survives_status_refresh_and_state_restore(self):
         from ddm import config
         from ddm.widgets import Sidebar

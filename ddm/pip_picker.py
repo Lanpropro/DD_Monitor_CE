@@ -94,6 +94,15 @@ class PictureInPictureDialog(QDialog):
         parallel_row.addWidget(parallel_label, 1)
         parallel_row.addWidget(self.parallel)
         option_rows.addLayout(parallel_row)
+        danmaku_row = QHBoxLayout()
+        danmaku_label = QLabel('显示弹幕栏', options)
+        self.show_danmaku = ToggleSwitch(danmaku_label.text(), options)
+        self.show_danmaku.setChecked(controller.show_danmaku)
+        self.show_danmaku.setToolTip('在画中画右侧显示主画面的弹幕。')
+        danmaku_label.setBuddy(self.show_danmaku)
+        danmaku_row.addWidget(danmaku_label, 1)
+        danmaku_row.addWidget(self.show_danmaku)
+        option_rows.addLayout(danmaku_row)
         layout.addWidget(options)
         self.search = QLineEdit(self)
         self.search.setObjectName('Search')
@@ -369,7 +378,8 @@ class PictureInPictureDialog(QDialog):
     def _apply(self):
         selected = self._selected()
         if self.controller.start(selected, self.arrangements.mode, self._primary,
-                                 parallel=self.parallel.isChecked(), placement=self.preview.placement):
+                                 parallel=self.parallel.isChecked(), placement=self.preview.placement,
+                                 show_danmaku=self.show_danmaku.isChecked()):
             self.accept()
         else:
             self.hint.setText('所选直播间已变化或下播，请重新选择。')

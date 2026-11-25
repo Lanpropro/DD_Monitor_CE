@@ -47,6 +47,7 @@ class PictureInPicture(QObject):
         self._extra_tiles = {}
         self._parallel = None
         self.parallel_preference = bool(saved.get('parallel', False))
+        self.show_danmaku = bool(saved.get('show_danmaku', False))
         self._start_serial = 0
         self._pending_start = None
         self.pinned = bool(saved.get('pinned', True))
@@ -89,6 +90,15 @@ class PictureInPicture(QObject):
     def parallel_tiles(self):
         return self._parallel.wall.tiles if self._parallel is not None else ()
 
+    @property
+    def danmaku_panel(self):
+        return self.floating.danmaku_panel if self.active else None
+
+    def danmaku_room(self):
+        wall = self.display_wall
+        tiles = wall.picture_in_picture_tiles
+        return tiles[wall.picture_in_picture_primary].room if tiles else {}
+
     def audio_tiles(self):
         if self._parallel is not None:
             return list(self.display_wall.picture_in_picture_tiles or ())
@@ -97,6 +107,8 @@ class PictureInPicture(QObject):
     def _refresh_theme(self, *_args):
         if self.active:
             self.floating.tools.update()
+            if self.danmaku_panel is not None:
+                self.danmaku_panel.refresh_theme()
             for button in self.floating.tools.findChildren(PictureInPictureButton):
                 button.update()
 
@@ -289,7 +301,7 @@ class PictureInPicture(QObject):
             self.primary = self.selection[primary]
         self.start(self.selection, self.columns, self.primary, placement=self.placement)
 
-    def start(self, selection, columns=0, primary=None, *, parallel=False, placement=()):
+    def start(self, selection, columns=0, primary=None, *, parallel=False, placement=(), show_danmaku=None):
         wall = self.host.wall
         candidates = {key: room for _title, entries in self.candidate_groups() for key, room in entries}
         if not selection:
@@ -304,6 +316,8 @@ class PictureInPicture(QObject):
             columns = 0
         if self.active and parallel != (self._parallel is not None):
             self.restore(activate=parallel, keep_dialog=True)
+        if show_danmaku is not None:
+            self.show_danmaku = show_danmaku
         self.placement = placement
         if parallel:
             self._start_parallel(selection, columns, primary, candidates)
@@ -414,8 +428,14 @@ class PictureInPicture(QObject):
         primary = (composition_primary if self._parallel is not None
                    else self.selection.index(self.primary))
         wall.presentation_control.set_picture_in_picture(tiles, columns, aspects, primary, placement=self.placement)
+        previous_panel = self.danmaku_panel
+        self.floating.set_danmaku_visible(self.show_danmaku)
+        if self.danmaku_panel is not None and previous_panel is None:
+            self.host._connect_danmaku_panel(self.danmaku_panel)
         self.floating.set_composition(aspects, columns, composition_primary, placement=self.placement)
         wall.show()
+        if previous_panel is not None or self.danmaku_panel is not None:
+            self.host.sync_danmaku()
         self.host._tray.sync_picture_in_picture()
         if pending[2]:
             QTimer.singleShot(0, self, self._minimize_host)
@@ -472,6 +492,8 @@ class PictureInPicture(QObject):
             self.external_primary = primary if isinstance(primary, str) else ''
             self._parallel.close(floating)
             self._parallel = None
+            if floating.danmaku_panel is not None:
+                self.host.sync_danmaku()
             floating.hide()
             floating.deleteLater()
             self.host.sidebar.picture_in_picture_button.setToolTip('选择多路画面，组合为置顶小窗')
@@ -516,4 +538,4 @@ class PictureInPicture(QObject):
                     geometry=geometry, external_rooms=external,
                     external_primary=selected_primary if selected_primary in external else '',
                     choice_order=choices, parallel=self.parallel_preference, placement=self.placement,
-                    picker_size=self.picker_size)
+                    picker_size=self.picker_size, show_danmaku=self.show_danmaku)
