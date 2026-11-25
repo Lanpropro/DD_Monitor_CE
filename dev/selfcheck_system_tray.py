@@ -118,10 +118,20 @@ class SystemTrayTests(unittest.TestCase):
         self.assertTrue(config.DEFAULT_SETTINGS['tray_pause_playback'])
         page = TraySettingsPage({})
         self.assertTrue(page.values()['tray_pause_playback'])
+        self.assertFalse(page.values()['tray_preview_audio'])
+        page.preview_audio.setChecked(True)
+        page.tray_menu.checks['layout_pip'].setChecked(True)
+        saved = page.values()
+        reopened = TraySettingsPage(saved)
+        self.assertTrue(reopened.preview_audio.isChecked())
+        self.assertTrue(reopened.tray_menu.checks['layout_pip'].isChecked())
+        reopened.deleteLater()
         page.pause_playback.setChecked(False)
         self.assertFalse(page.values()['tray_pause_playback'])
         page.reset()
         self.assertTrue(page.values()['tray_pause_playback'])
+        self.assertFalse(page.preview_audio.isChecked())
+        self.assertFalse(page.tray_menu.checks['layout_pip'].isChecked())
         page.deleteLater()
         original = {'tray_pause_playback': False}
         dialog = SettingsDialog(original, {}, preview=True)
@@ -246,6 +256,106 @@ class SystemTrayTests(unittest.TestCase):
             tray.restore()
             self.assertEqual({call.args[0] for call in start.call_args_list}, {first, other})
             self.assertTrue(manually_paused.paused)
+
+    def test_preview_audio_selects_an_exact_pane_even_for_duplicate_rooms(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+        window = self.window('tray', layout_id='2x2')
+        first, second, *_ = window.wall.tiles
+        for tile in (first, second):
+            tile.set_room({'room_id': '123', 'uname': '同一个房间', 'live': False, 'muted': False})
+        first.set_volume(21)
+        second.set_volume(47)
+        players = {tile: Mock() for tile in (first, second)}
+        window.players.update(players)
+        tray = window._tray
+        tray.update_menu()
+        self.assertFalse(tray.audio_action.isVisible())
+        window.settings['tray_preview_audio'] = True
+        tray.menu.popup(QPoint(-10000, -10000))
+        self.app.processEvents()
+        self.assertTrue(tray.menu.isVisible())
+        self.assertTrue(tray.audio_action.isVisible())
+        preview = tray.layout_preview
+        audio = tray.preview_audio
+        self.assertEqual(audio.slider.value(), 21)
+        self.assertLess(tray.menu.actions().index(tray.preview_action), tray.menu.actions().index(tray.audio_action))
+        point = preview._pane_rect(preview._diagram(), preview.snapshot['panes'][1]).center().toPoint()
+        QTest.mouseClick(preview, Qt.LeftButton, pos=point)
+        self.assertTrue(tray.menu.isVisible())
+        self.assertEqual(audio.slider.value(), 47)
+        option = QStyleOptionSlider()
+        audio.slider.initStyleOption(option)
+        handle = audio.slider.style().subControlRect(QStyle.CC_Slider, option, QStyle.SC_SliderHandle,
+                                                     audio.slider).center()
+        end = QPoint(audio.slider.width() - 2, handle.y())
+        QTest.mousePress(audio.slider, Qt.LeftButton, pos=handle)
+        QTest.mouseMove(audio.slider, end)
+        QTest.mouseRelease(audio.slider, Qt.LeftButton, pos=end)
+        self.assertGreater(audio.slider.value(), 47)
+        self.assertTrue(tray.menu.isVisible())
+        players[second].set_volume.reset_mock()
+        audio.slider.setValue(76)
+        QTest.mouseClick(audio.mute, Qt.LeftButton)
+        self.assertTrue(tray.menu.isVisible())
+        self.assertEqual((first.volume, second.volume), (21, 76))
+        players[second].set_volume.assert_called_once_with(76)
+        players[second].set_muted.assert_called_once_with(True)
+        players[first].set_volume.assert_not_called()
+        players[first].set_muted.assert_not_called()
+        self.assertEqual(audio.value.text(), '76%')
+        self.assertTrue(audio.mute.muted)
+        second.set_room({'room_id': '456', 'uname': '之后更换的房间', 'live': False, 'volume': 19})
+        replacement_volume = second.volume
+        audio.slider.setValue(90)
+        self.assertEqual(second.volume, replacement_volume)
+        self.assertEqual(first.volume, 21)
+        self.assertFalse(audio.isEnabled())
+        tray.menu.hide()
+        window.settings.update(tray_pause_playback=False,
+                               tray_context_menu=[dict(id='layout_preview', enabled=False)])
+        tray.hide()
+        tray.update_menu()
+        self.assertFalse(tray.audio_action.isVisible())
+        self.assertEqual(preview.audio_panes, ())
+        self.assertFalse(window.isVisible())
+
+    def test_layout_pip_action_keeps_wall_geometry_and_skips_empty_panes(self):
+        from ddm.pip_composition import FREE_LAYOUT
+        window = self.window('tray', layout_id='corner')
+        wall, tray, pip = window.wall, window._tray, window.picture_in_picture
+        first, second = wall.tiles[:2]
+        for index, tile in enumerate((first, second)):
+            tile.set_room({'room_id': str(123 + index), 'uname': f'主播 {index + 1}', 'live': True})
+        window.settings['tray_context_menu'] = [
+            dict(id='layout_pip', enabled=True), dict(id='layout_preview', enabled=False)]
+        tray.hide()
+        tray._layout_snapshot['panes'].append(dict(
+            rect=(.5, .5, .25, .25), kind='danmaku', title='弹幕', occupied=True, room_id='123'))
+        tray.update_menu()
+        self.assertTrue(tray.layout_pip_action.isVisible())
+        self.assertTrue(tray.layout_pip_action.isEnabled())
+        self.assertFalse(tray.preview_action.isVisible())
+        self.assertTrue(any(pane['kind'] == 'danmaku' for pane in tray._layout_snapshot['panes']))
+        with patch.object(window, 'start_tile') as start, patch.object(pip, 'manage') as manage:
+            tray.layout_pip_action.trigger()
+            self.app.processEvents()
+            manage.assert_not_called()
+            self.assertTrue(pip.active)
+            self.assertEqual(wall.picture_in_picture_tiles, [first, second])
+            self.assertEqual(pip.columns, FREE_LAYOUT)
+            main, side = pip.placement
+            self.assertGreater(main[2], side[2])
+            self.assertEqual(main[1], side[1])
+            self.assertGreater(side[0], main[0] + main[2])
+            self.assertEqual({call.args[0] for call in start.call_args_list}, {first, second})
+            tray.update_menu()
+            self.assertFalse(tray.layout_pip_action.isEnabled())
+            pip.restore(activate=False)
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertEqual(wall.layout_id, 'corner')
+        self.assertTrue(tray.playback_suspended)
 
     def test_manual_pause_and_changed_room_are_not_resumed(self):
         window = self.window('tray')
@@ -434,14 +544,16 @@ class TrayMenuChoicesTests(unittest.TestCase):
 
     def test_choices_clean_restore_defaults_and_keep_explicit_all_off(self):
         from ddm.tray_menu import TRAY_MENU_ITEMS, tray_menu_choices
-        defaults = [{'id': key, 'enabled': key != 'streamer_monitor'} for key, _label in TRAY_MENU_ITEMS]
+        defaults = [{'id': key, 'enabled': key not in ('streamer_monitor', 'layout_pip')}
+                    for key, _label in TRAY_MENU_ITEMS]
         self.assertIsNone(config.DEFAULT_SETTINGS['tray_context_menu'])
         for value in (None, [], 'invalid'):
             self.assertEqual(tray_menu_choices(value), defaults)
         result = tray_menu_choices([
             {'id': 'pip', 'enabled': False}, {'id': 'unknown'}, None,
             {'id': 'pip', 'enabled': True}, {'id': 'exit'}, {'id': 'toggle', 'enabled': 0}])
-        self.assertEqual(result, [dict(id='pip', enabled=False), dict(id='exit', enabled=True),
+        self.assertEqual(result, [dict(id='layout_pip', enabled=False), dict(id='pip', enabled=False),
+                                  dict(id='exit', enabled=True),
                                   dict(id='toggle', enabled=False), dict(id='layout_preview', enabled=True),
                                   dict(id='streamer_monitor', enabled=False)])
         self.assertFalse(tray_menu_choices([{'id': 'streamer_monitor'}])[0]['enabled'])
@@ -711,7 +823,7 @@ class TrayLayoutPreviewTests(unittest.TestCase):
         container = QWidget(wall)
         container.setGeometry(40, 20, 320, 160)
         container.show()
-        pane((-60, 10, 180, 90), {'room_id': '1', 'uname': '主播甲'}, parent=container)
+        video = pane((-60, 10, 180, 90), {'room_id': '1', 'uname': '主播甲'}, parent=container)
         empty = pane((180, 0, 220, 70))
         pane((0, 100, 80, 100), {'room_id': 'hidden'}).hide()
         pane((500, 0, 60, 60))
@@ -721,7 +833,8 @@ class TrayLayoutPreviewTests(unittest.TestCase):
         self.assertEqual(snapshot['aspect'], 2)
         self.assertEqual(len(snapshot['panes']), 3)
         self.assertEqual(snapshot['panes'][0], dict(
-            rect=(0, .15, .4, .45), kind='video', title='主播甲', occupied=True))
+            rect=(0, .15, .4, .45), kind='video', title='主播甲', occupied=True,
+            room_id='1', tile_key=id(video)))
         self.assertEqual(snapshot['panes'][1]['title'], '空视频格')
         self.assertFalse(snapshot['panes'][1]['occupied'])
         self.assertEqual(snapshot['panes'][2]['rect'], (.45, .35, .55, .65))
@@ -807,6 +920,26 @@ class TrayLayoutPreviewTests(unittest.TestCase):
                     self.assertNotIn('private-media', encoded)
                     save.assert_not_called()
                     self.assertEqual(list(Path(temporary).iterdir()), [])
+
+    def test_preview_uses_cached_avatar_in_a_narrow_video_pane(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QColor, QPixmap
+        from ddm.tray_preview import TrayLayoutPreview
+        preview = TrayLayoutPreview()
+        self.addCleanup(preview.deleteLater)
+        preview.resize(preview.sizeHint())
+        snapshot = dict(aspect=1.5, panes=[
+            dict(rect=(.7, 0, .25, .25), kind='video', title='主播头像', occupied=True, room_id='1')])
+        preview.set_snapshot(snapshot)
+        pixmap = QPixmap(48, 32)
+        pixmap.fill(QColor('#ff9911'))
+        preview.avatars = {'1': pixmap}
+        image = preview.grab().toImage()
+        pane = preview._pane_rect(preview._diagram(), snapshot['panes'][0])
+        center = pane.center().toPoint()
+        self.assertEqual(image.pixelColor(center * image.devicePixelRatio()), QColor('#ff9911'))
+        self.assertNotEqual(image.pixelColor((center - QPoint(8, 8)) * image.devicePixelRatio()),
+                            QColor('#ff9911'), 'Avatar corners should be clipped')
 
 
 def native_contract():

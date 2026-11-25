@@ -47,6 +47,7 @@ DEFAULT_SETTINGS = {
     "settings_wheel_speed": 1,
     "tile_context_menu": None,
     "tray_context_menu": None,
+    "tray_preview_audio": False,
     "native_crash_dump": False,
     "close_behavior": "ask",  # 首次关闭时选择，可记住隐藏到托盘或退出。
     "tray_pause_playback": True,
