@@ -228,7 +228,7 @@ def main():
                     bar.show()
                     assert bar.geometry().intersects(client.occlusion)
                     bar.raise_()
-                    assert above(client.window_hwnd, int(bar.winId())), +                        'The fullscreen controls must also remain below process settings'
+                    assert above(client.window_hwnd, int(bar.winId())), 'Fullscreen controls must stay below settings'
                     bar.set_fullscreen(False)
                     layer.set_presentation_window(None)
                     if ending == 'cancel':
