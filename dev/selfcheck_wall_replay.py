@@ -1,6 +1,5 @@
 """Wall replay acceptance with isolated settings, FFmpeg and libmpv local media."""
 from pathlib import Path
-from concurrent.futures import Future
 import math
 import os
 import subprocess
@@ -10,9 +9,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 import selfcheck_main_notices as fixtures
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import QDialog, QLineEdit
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QLineEdit
 from PySide6.QtTest import QTest
 
 from ddm import theme
@@ -20,7 +19,6 @@ from ddm.player import EMBEDDED_OPTIONS, TilePlayer, mpv
 from ddm.plugin_controls import TileControl, TileControls
 from ddm.recording import ffmpeg_path
 from ddm.wall_replay import _ReplayRecorder
-from ddm.wall_replay_dialog import ReplaySelection
 from ddm.wall_replay_timeline import ReplayClip, ReplayTimeline
 
 
@@ -49,32 +47,28 @@ class WallReplayTests(unittest.TestCase):
         first, second = window.wall.tiles[:2]
         first.stream_url = 'fixture-one.mkv'
         second.stream_url = 'fixture-two.mkv'
-        cover = QPixmap(160, 90)
-        cover.fill(QColor('#0000ce'))
-        first.set_cover(cover)
         with patch.object(_ReplayRecorder, '_launch', autospec=True) as launch:
-            def select(dialog, result):
-                dialog.show()
-                self.app.processEvents()
+            def select():
+                window.sidebar.replay_button.click()
+                dialog = replay.dialog
+                self.assertIsNotNone(dialog)
                 card = dialog.checks['1']
-                self.assertEqual(card.preview.pixmap().toImage().pixelColor(80, 45), QColor('#0000ce'))
+                self.assertIs(card.parentWidget(), dialog.preview)
                 self.assertTrue(card.badge.isHidden())
-                QTest.mouseClick(card, Qt.LeftButton, pos=card.preview.geometry().center())
+                QTest.mouseClick(card, Qt.LeftButton)
                 self.assertEqual(dialog.selected_rooms(), ('1',))
-                self.assertTrue(card.preview.geometry().contains(card.badge.geometry()))
                 self.assertTrue(card.badge.isVisible())
                 dialog.minutes.setValue(5)
                 self.assertIsNone(replay.recorder)
                 launch.assert_not_called()
-                dialog.hide()
-                return result
+                return dialog
 
-            with patch.object(ReplaySelection, 'exec', lambda dialog: select(dialog, QDialog.Rejected)):
-                replay.choose()
+            QTest.mouseClick(select().titlebar.close_button, Qt.LeftButton)
+            self.assertIsNone(replay.dialog)
             launch.assert_not_called()
             self.assertFalse(replay.sources)
-            with patch.object(ReplaySelection, 'exec', lambda dialog: select(dialog, QDialog.Accepted)):
-                window.sidebar.replay_button.click()
+            QTest.mouseClick(select().confirm, Qt.LeftButton)
+            self.assertIsNone(replay.dialog)
 
             launch.assert_called_once()
             self.assertTrue(replay.is_selected(first))
@@ -117,23 +111,50 @@ class WallReplayTests(unittest.TestCase):
             self.assertFalse(part.exists())
             self.assertFalse(folder.exists())
 
-    def test_missing_preview_uses_existing_video_frame_and_replay_hover_keeps_icon(self):
+    def test_picker_anchors_and_uses_the_shape_of_the_current_wall(self):
+        window = self.window_with_live_rooms()
+        sidebar = window.sidebar
+        replay = window.wall_replay
+        available = window.screen().availableGeometry()
+        window.move(available.topLeft() + QPoint(12, 12))
+        window.resize(min(1000, available.width() - 24), min(650, available.height() - 24))
+        window.wall.set_layout('corner')
+        self.app.processEvents()
+        anchor = sidebar.replay_button
+        QTest.mouseClick(anchor, Qt.LeftButton)
+        dialog = replay.dialog
+        self.assertIsNotNone(dialog)
+        self.assertFalse(dialog.isModal())
+        self.assertEqual(dialog.x(), anchor.mapToGlobal(QPoint(anchor.width(), 0)).x() + 8)
+        bounds = QRect(window.mapToGlobal(QPoint()), window.size()).intersected(available).adjusted(8, 8, -8, -8)
+        self.assertTrue(bounds.contains(dialog.geometry()))
+        first, second = dialog.checks['1'], dialog.checks['2']
+        self.assertGreater(first.width(), second.width())
+        self.assertGreater(first.height(), second.height())
+        self.assertLess(first.x(), second.x())
+        self.assertEqual(len(dialog.preview.cells), 6)
+        self.assertEqual(sum(cell.isEnabled() for cell, _rect in dialog.preview.cells), 2)
+        QTest.mouseClick(first, Qt.LeftButton)
+        QTest.mouseClick(second, Qt.LeftButton)
+        self.assertEqual(dialog.selected_rooms(), ('1', '2'))
+        QTest.mouseClick(first, Qt.LeftButton)
+        self.assertEqual(dialog.selected_rooms(), ('2',))
+        QTest.mouseClick(window.windowHandle(), Qt.LeftButton, pos=QPoint(window.width() - 30, 40))
+        self.assertIsNone(replay.dialog)
+        self.assertFalse(replay.sources)
+
+        window._apply_orientation('portrait')
+        self.app.processEvents()
+        anchor.click()
+        dialog = replay.dialog
+        self.assertIsNotNone(dialog)
+        self.assertEqual(dialog.y(), anchor.mapToGlobal(QPoint(0, anchor.height())).y() + 8)
+        QTest.mouseClick(anchor, Qt.LeftButton)
+        self.assertIsNone(replay.dialog)
+
+    def test_replay_hover_keeps_icon(self):
         window = self.window_with_live_rooms()
         tile = window.wall.tiles[0]
-        player = Mock()
-        frame = Future()
-        player.request_video_frame.return_value = frame
-        with patch.dict(window.players, {tile: player}), \
-                patch('ddm.wall_replay_dialog.images.load_room_cover', return_value=None):
-            dialog = ReplaySelection(window, {'1': tile}, {'1'}, 3)
-            self.addCleanup(dialog.deleteLater)
-            dialog.show()
-            self.assertEqual(dialog.checks['1'].preview.text(), '暂无预览')
-            frame.set_result(dict(format='bgr0', w=16, h=9, stride=64, data=b'\x24\x71\xb0\xff' * 144))
-            card = dialog.checks['1']
-            self.wait_for(lambda: not card.preview.pixmap().isNull())
-            self.assertTrue(card.badge.isVisible())
-            dialog.reject()
         theme.apply('dark')
         button = tile.replay_button
         button.show()

@@ -4,16 +4,6 @@ from PySide6.QtGui import QImage, QPixmap
 from . import image_cache, qt_lifecycle
 
 
-def frame_image(frame):
-    if not frame or frame.get('format') != 'bgr0':
-        return QImage()
-    width, height, stride = frame['w'], frame['h'], frame['stride']
-    data = frame['data']
-    if width <= 0 or height <= 0 or stride < 4 * width or len(data) < stride * height:
-        return QImage()
-    return QImage(data, width, height, stride, QImage.Format_RGB32)
-
-
 class FirstFrameCover(QThread):
     loaded = Signal(str, QPixmap)
 
@@ -29,7 +19,13 @@ class FirstFrameCover(QThread):
 
         try:
             frame = self.frame.result(timeout=2)
-            image = frame_image(frame)
+            if not frame or frame.get('format') != 'bgr0':
+                return
+            width, height, stride = frame['w'], frame['h'], frame['stride']
+            data = frame['data']
+            if width <= 0 or height <= 0 or stride < 4 * width or len(data) < stride * height:
+                return
+            image = QImage(data, width, height, stride, QImage.Format_RGB32)
             if image.isNull():
                 return
             cover = prepare_cover(QPixmap.fromImage(image))

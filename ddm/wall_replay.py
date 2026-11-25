@@ -10,6 +10,7 @@ from shiboken6 import isValid
 
 from .danmaku_sources import is_live_danmaku_source
 from .recording import RecordingManager, RecordingSession, ffmpeg_path
+from .toolbar_panel import ToolbarPanel
 from .wall_replay_dialog import ReplaySelection
 from .wall_replay_timeline import ReplayTimeline, completed_clips, replay_index_path
 from .wall_replay_view import TileReplayView
@@ -67,6 +68,7 @@ class WallReplay(QObject):
         super().__init__(host)
         self.host = host
         self.minutes = 3
+        self.dialog = None
         self.sources = {}
         self._reviews = {}
         self._buttons = set()
@@ -102,12 +104,26 @@ class WallReplay(QObject):
             source.comments.popleft()
 
     def choose(self):
-        dialog = ReplaySelection(self.host, self._choices(), self.sources, self.minutes)
-        try:
-            if dialog.exec() == QDialog.Accepted:
-                self.configure(dialog.selected_rooms(), dialog.minutes.value())
-        finally:
-            dialog.deleteLater()
+        if self.dialog is not None:
+            self.dialog.reject()
+            return
+        sidebar = self.host.sidebar
+        anchor = sidebar.replay_button
+        if not anchor.isVisible():
+            return
+        dialog = self.dialog = ReplaySelection(self.host, self._choices(), self.sources, self.minutes)
+        dialog.finished.connect(self._finish_selection)
+        panel = ToolbarPanel(dialog, self.host, anchor, below=sidebar.side == 'top',
+                             preferred_size=dialog.COMPACT_SIZE)
+        if panel.attach():
+            dialog.show()
+            dialog.activateWindow()
+
+    def _finish_selection(self, result):
+        dialog, self.dialog = self.dialog, None
+        dialog.deleteLater()
+        if result == QDialog.Accepted:
+            self.configure(dialog.selected_rooms(), dialog.minutes.value())
 
     def configure(self, room_ids, minutes):
         rooms = self._wall_rooms()
@@ -278,6 +294,8 @@ class WallReplay(QObject):
         self.recorder.stop(self.sources.pop(room_id))
 
     def shutdown(self):
+        if self.dialog is not None:
+            self.dialog.reject()
         self._timer.stop()
         for room_id in tuple(self.sources):
             self._remove(room_id)

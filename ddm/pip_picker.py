@@ -1,5 +1,5 @@
 """Picture-in-picture room selection and composition dialog."""
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, QSignalBlocker, Qt
+from PySide6.QtCore import QEvent, QRect, QRectF, QSize, QSignalBlocker, Qt
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 from . import theme
@@ -12,7 +12,7 @@ from .pip_composition import FOCUS_LAYOUT, FREE_LAYOUT, MAIN_LAYOUT
 from .pip_placement import initial_placement, placement_bounds
 from .pip_preview import CompositionPreview
 from .panel_resize import resize_edges
-from .pip_toolbar import ToolbarPipPanel
+from .toolbar_panel import ToolbarPanel, place_near
 from .room_choice import RoomChoice
 
 
@@ -182,33 +182,14 @@ class PictureInPictureDialog(QDialog):
         painter.drawPath(path)
 
     def place_near(self, anchor, available, *, below):
-        gap = 8
-        area = available.adjusted(gap, gap, -gap, -gap)
-        if not area.isValid():
-            return
-        self.layout().activate()
-        self.resize(self.size().boundedTo(area.size()))
-        width, height = self.width(), self.height()
-        if below:
-            x = anchor.left()
-            y = anchor.bottom() + 1 + gap
-            above = anchor.top() - height - gap
-            if y + height > area.bottom() + 1 and above >= area.top():
-                y = above
-        else:
-            x = anchor.right() + 1 + gap
-            y = anchor.top()
-            left = anchor.left() - width - gap
-            if x + width > area.right() + 1 and left >= area.left():
-                x = left
-        self.move(self._clamp_position(QPoint(x, y), area))
-
-    def _clamp_position(self, position, area):
-        return QPoint(max(area.left(), min(position.x(), area.right() + 1 - self.width())),
-                      max(area.top(), min(position.y(), area.bottom() + 1 - self.height())))
+        place_near(self, anchor, available, below=below)
 
     def attach_to_toolbar(self, anchor, *, below):
-        self.toolbar_panel = ToolbarPipPanel(self, anchor, below=below)
+        controller = self.controller
+        saved = controller.picker_size
+        self.toolbar_panel = ToolbarPanel(self, controller.host, anchor, below=below,
+                                          preferred_size=QSize(*saved) if saved else self.COMPACT_SIZE,
+                                          remember_size=controller.remember_picker_size)
         return self.toolbar_panel.attach()
 
     def mousePressEvent(self, event):
