@@ -754,6 +754,9 @@ class StreamPlayback:
         tile = host._sender_tile() or host._tile_of(str(room.get("room_id")))
         if tile is None:
             return
+        if getattr(tile, '_replay_view', None) is not None:
+            tile._replay_view.toggle_pause()
+            return
         paused = not tile.paused
         tile.set_paused(paused)
         resolver = host._resolvers.get(tile)

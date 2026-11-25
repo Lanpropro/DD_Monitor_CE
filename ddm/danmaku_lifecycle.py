@@ -64,6 +64,9 @@ class DanmakuLifecycle:
                   and is_live_danmaku_source(tile.room) and (tile.room.get('live') or tile._player_active)}
         wanted.update(str(room['room_id']) for room in targets.values() if room.get('room_id'))
         wanted.update(self.recording_rooms)
+        replay = getattr(host, 'wall_replay', None)
+        if replay is not None:
+            wanted.update(replay.chat_rooms())
         primary = str(targets.get(wall.danmaku, {}).get('room_id') or '')
         if primary != host._danmaku_room:
             host._danmaku, host._danmaku_room = None, ''
@@ -312,6 +315,9 @@ class DanmakuLifecycle:
         if event_blocked(event, room_id, host.settings):
             return
         event = dict(event, platform=platform_name(room_id), room_id=room_id)
+        replay = getattr(host, 'wall_replay', None)
+        if kind == 'danmaku' and replay is not None:
+            replay.record_comment(room_id, event)
         if kind == "super_chat":
             store = host._super_chats.setdefault(room_id, SuperChatStore())
             event = store.upsert(event)
@@ -326,7 +332,7 @@ class DanmakuLifecycle:
                     panel.add_event(event)
         for tile in host.wall.tiles:
             if str(tile.room.get("room_id") or "") == room_id:
-                if kind == "danmaku":
+                if kind == "danmaku" and getattr(tile, '_replay_view', None) is None:
                     tile.video_danmaku.add_event(event)
         host.plugins.emit(plugin_api.EVENT_DANMAKU, room_id=room_id,
                           message=dict(event))
@@ -350,7 +356,7 @@ class DanmakuLifecycle:
         chats = store.active() if store is not None else []
         chats = [chat for chat in chats if not event_blocked(chat, room_id, host.settings)]
         for tile in host.wall.tiles:
-            if str(tile.room.get("room_id") or "") == room_id:
+            if str(tile.room.get("room_id") or "") == room_id and getattr(tile, '_replay_view', None) is None:
                 tile.video_danmaku.set_super_chats(chats)
         for panel in self.panels(rendered=True):
             if getattr(panel, "_linked_room_id", "") == room_id:

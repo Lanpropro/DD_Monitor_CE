@@ -190,7 +190,7 @@ class TileState:
     def set_video_active(self, active: bool) -> None:
         host = self.host
         host._player_active = active
-        host.video_danmaku.set_active(active)
+        host.video_danmaku.set_active(active or host._replay_view is not None)
         host.cover.setVisible(not active)
         host._layout_cover()
         if active:
@@ -206,6 +206,8 @@ class TileState:
         host._status_detail = detail
         host._connecting = text.startswith("连接中")
         host._sync_status_label()
+        if host._replay_view is not None:
+            return
         if detail:
             host.spinner.start()
             host._layout_areas()
@@ -241,7 +243,7 @@ class TileState:
         host._connecting = active
         host._buffering = bool(active)
         host._sync_status_label()
-        if active:
+        if active and host._replay_view is None:
             host.spinner.start()
         else:
             host.spinner.stop()
@@ -258,6 +260,8 @@ class TileState:
     def set_paused(self, paused: bool) -> None:
         host = self.host
         host.paused = bool(paused)
+        if host._replay_view is not None:
+            return
         host.pause_button.set_paused(host.paused)
         host.video_danmaku.set_paused(host.paused)
         if host.paused and host._player_active:

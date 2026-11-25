@@ -309,6 +309,7 @@ class MainWindow(QMainWindow):
         from .wall_quick_settings import WallQuickSettings
         from .wall_replay import WallReplay
         self.wall_replay = WallReplay(self)
+        self.sidebar.replayRequested.connect(self.wall_replay.choose)
         self.wall_quick_settings = WallQuickSettings(self)
         self.sidebar.wallSettingsRequested.connect(self.wall_quick_settings.open)
         from .wall_removal import WallRemoval
@@ -1293,6 +1294,7 @@ class MainWindow(QMainWindow):
         tile.audioChannelChanged.connect(self._on_audio_changed)
         tile.reloadRequested.connect(self._on_reload)
         tile.pauseToggled.connect(self._on_pause_toggled)
+        tile.replayRequested.connect(lambda t=tile: self.wall_replay.toggle_review(t))
         if not getattr(tile, "_recording_wired", False):
             tile.recordingRequested.connect(lambda t=tile: self._toggle_recording(t))
             tile.roomChanged.connect(lambda t=tile: self.capture_control.sync_tile_recording(t))
@@ -1322,7 +1324,8 @@ class MainWindow(QMainWindow):
         collected = []
         replay = getattr(self, 'wall_replay', None)
         if replay is not None and replay.is_selected(tile):
-            collected.append(('回看这路直播…', lambda t=tile: replay.open_review(t)))
+            collected.append(('返回直播' if tile._replay_view is not None else '回看这路直播…',
+                              lambda t=tile: replay.toggle_review(t)))
         session = self.recorder.sessions.get(tile)
         if not self._recording_enabled() or self.capture_control.monitors_recording(tile):
             pass

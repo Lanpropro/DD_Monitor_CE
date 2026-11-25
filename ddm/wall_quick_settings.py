@@ -2,7 +2,7 @@
 from PySide6.QtCore import QPoint, QRect, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QLabel, QMenu, QWidget, QWidgetAction
 
-from .ui import ActionButton, SelectControl, SettingsSlider, SettingsValueLabel, ToggleSwitch
+from .ui import SelectControl, SettingsSlider, SettingsValueLabel, ToggleSwitch
 from .wall_quality import WALL_QUALITY_CHOICES, wall_quality_request
 
 
@@ -52,12 +52,10 @@ class WallQuickSettingsMenu(QMenu):
         grid.addWidget(self.floats_label, 3, 0, 1, 2)
         grid.addWidget(self.floats, 3, 2, Qt.AlignRight)
 
-        self.replay = ActionButton('直播回放…', holder)
-        grid.addWidget(self.replay, 4, 0, 1, 3)
         self.status = QLabel(holder)
         self.status.setObjectName('SettingsHint')
         self.status.setWordWrap(True)
-        grid.addWidget(self.status, 5, 0, 1, 3)
+        grid.addWidget(self.status, 4, 0, 1, 3)
         wrapper = QWidgetAction(self)
         wrapper.setDefaultWidget(holder)
         self.addAction(wrapper)
@@ -134,7 +132,6 @@ class WallQuickSettings:
             self.menu.qualityChanged.connect(self.set_quality)
             self.menu.danmakuChanged.connect(self.set_danmaku)
             self.menu.floatsChanged.connect(self.set_floats)
-            self.menu.replay.clicked.connect(self.open_replay)
         if self.menu.isVisible():
             self.menu.hide()
             return
@@ -144,10 +141,6 @@ class WallQuickSettings:
                        missing_floats=bool(rooms - self.floating_rooms()),
                        has_floats=bool(self.host.wall.pane_danmaku.floating))
         self.menu.open_at(self.host.sidebar.wall_settings_button)
-
-    def open_replay(self):
-        self.menu.hide()
-        self.host.wall_replay.choose()
 
     def set_volume(self, value):
         for tile in self.tiles():

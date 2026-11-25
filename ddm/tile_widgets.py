@@ -67,6 +67,7 @@ class Tile(QFrame):
     audioChannelChanged = Signal(dict, int)
     pauseToggled = Signal(dict)
     recordingRequested = Signal()
+    replayRequested = Signal()
     roomChanged = Signal()
     codecSettingsRequested = Signal()
     streamInfoRequested = Signal()
@@ -84,6 +85,7 @@ class Tile(QFrame):
         self.setObjectName("Tile")
         #: 插件往本格右键菜单加的项目：[(显示文字, 回调), …]，由外层填
         self.plugin_actions: list = []
+        self._replay_view = None
         self.open_danmaku_float = None
         #: 当前这一路的取流结果，插件（录像等）从这里拿
         self.stream_url = ""
@@ -281,6 +283,13 @@ class Tile(QFrame):
         _ignore_mouse(self.volume_label)
         bottom_layout.addWidget(self.volume_label)
         bottom_layout.addWidget(self.status_label, 1)
+        self.replay_button = NavigationButton('回看这路直播', 'replay')
+        self.replay_button.setObjectName('TileCtrl')
+        self.replay_button.setFixedSize(26, 26)
+        self.replay_button.setCheckable(True)
+        self.replay_button.clicked.connect(self.replayRequested.emit)
+        bottom_layout.addWidget(self.replay_button, 0, Qt.AlignVCenter)
+        self.replay_button.hide()
         bottom_layout.addWidget(self.danmaku_button, 0, Qt.AlignVCenter)
         bottom_layout.addWidget(self.danmaku_settings_button, 0, Qt.AlignVCenter)
         bottom_layout.addWidget(self.recording_button, 0, Qt.AlignVCenter)
@@ -288,7 +297,7 @@ class Tile(QFrame):
         bottom_layout.addWidget(self.fullscreen_button, 0, Qt.AlignVCenter)
         self.bottom.contrast_groups = (
             (self.pause_button, self.volume_button, self.volume_slider, self.volume_label),
-            (self.danmaku_button, self.danmaku_settings_button, self.recording_button,
+            (self.replay_button, self.danmaku_button, self.danmaku_settings_button, self.recording_button,
              self.recording_time, self.fullscreen_button),
         )
 

@@ -43,6 +43,7 @@ class TilePresentation:
                 host.isVisible(),
                 bool(getattr(host, "_fullscreen_controls_hidden", False)),
                 host.recording_time.text(),
+                host.replay_button.isHidden(), host._replay_view is not None,
                 bool(getattr(host, "_recording_available", True)),
                 host.status_label.text(),
                 theme.mode())
@@ -69,6 +70,7 @@ class TilePresentation:
         host.danmaku_button.setFixedWidth(26 if compact else 34)
         host.danmaku_button.setText("弹")
         # 保留原有功能入口；小格子的音量改由向上展开的竖向滑条调整。
+        replay = host._replay_view
         host.volume_label.setVisible(volume_width >= 600)
         host.recording_time.setVisible(bool(host.recording_time.text()) and width >= 360
                                        and getattr(host, "_recording_available", True))
@@ -77,11 +79,11 @@ class TilePresentation:
         host.volume_button._update_tooltip()
         if volume_width >= 600:
             host.volume_menu.hide()
-        host.status_label.setVisible(True)
+        host.status_label.setVisible(replay is None)
         host.danmaku_settings_button.setVisible(True)
         host.recording_button.setVisible(getattr(host, "_recording_available", True))
         layout.activate()       # 让上面定的固定宽度立刻生效，下面算剩余宽度才准
-        others = [host.pause_button, host.volume_button, host.volume_label,
+        others = [host.pause_button, host.volume_button, host.volume_label, host.replay_button,
                   host.danmaku_button, host.danmaku_settings_button,
                   host.recording_button, host.recording_time, host.fullscreen_button]
         visible = [widget for widget in others if not widget.isHidden()]
@@ -96,14 +98,17 @@ class TilePresentation:
         host.status_label.setMaximumWidth(16777215)
         layout.setStretchFactor(host.status_label, 1)
         extensions = getattr(host, '_plugin_controls', None)
-        if extensions is not None and not extensions._disposed:
+        if replay is not None and extensions is not None and extensions._panel is None:
+            extensions.widget.hide()
+            extensions.spacer.hide()
+        if replay is None and extensions is not None and not extensions._disposed:
             # Existing player actions determine the free interval; extensions
             # share one centered, bounded region without moving those actions.
             extensions.spacer.setFixedWidth(0)
             layout.activate()
             left_controls = [w for w in (host.pause_button, host.volume_button,
                 host.volume_slider, host.volume_label) if not w.isHidden()]
-            right_controls = [w for w in (host.danmaku_button, host.danmaku_settings_button,
+            right_controls = [w for w in (host.replay_button, host.danmaku_button, host.danmaku_settings_button,
                 host.recording_button, host.recording_time, host.fullscreen_button) if not w.isHidden()]
             left = margin + sum(w.width() for w in left_controls) + spacing * len(left_controls)
             right = (host.bottom.width() - margin - sum(w.width() for w in right_controls)
@@ -134,6 +139,8 @@ class TilePresentation:
             host._update_quick_danmaku_mask()
             return
         compact = bool(host.property('pictureInPicture'))
+        if host._replay_view is not None:
+            host._replay_view.sync_surface()
         host.video_danmaku.raise_()
         for corner in host.video_corners:
             if not compact or corner.isVisible():

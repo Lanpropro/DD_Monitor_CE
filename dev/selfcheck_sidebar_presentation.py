@@ -171,17 +171,23 @@ class SidebarPresentationTests(unittest.TestCase):
             self.assertFalse(strip_avatar._ripple_timer.isActive())
             self.assertEqual(avatar.recording_state, '')
 
-    def test_wall_settings_stays_next_to_picture_in_picture_in_both_orientations(self):
+    def test_wall_settings_and_replay_stay_next_to_picture_in_picture(self):
         sidebar, nav = self.sidebar, self.sidebar.navigation
-        settings, pip = sidebar.wall_settings_button, sidebar.picture_in_picture_button
+        settings, pip, replay = (sidebar.wall_settings_button, sidebar.picture_in_picture_button,
+                                 sidebar.replay_button)
         for order in (['layout', 'clear', 'pip'], ['pip', 'layout', 'clear']):
             nav.restore_order(order)
             self.assertEqual(nav.bottom.indexOf(settings) + 1, nav.bottom.indexOf(pip))
+            self.assertEqual(nav.bottom.indexOf(pip) + 1, nav.bottom.indexOf(replay))
             self.assertEqual(nav.order_state(), order)
         sidebar.set_side('top')
+        sidebar.resize(650, sidebar.height())
+        sidebar._sync_bar_density()
         self.assertEqual(sidebar._bar_row_box.indexOf(settings) + 1, sidebar._bar_row_box.indexOf(pip))
+        self.assertEqual(sidebar._bar_row_box.indexOf(pip) + 1, sidebar._bar_row_box.indexOf(replay))
         sidebar.set_side('left')
         self.assertEqual(nav.bottom.indexOf(settings) + 1, nav.bottom.indexOf(pip))
+        self.assertEqual(nav.bottom.indexOf(pip) + 1, nav.bottom.indexOf(replay))
 
     def test_plugin_content_stays_below_host_search_and_filters_after_orientation_switch(self):
         from PySide6.QtGui import QIcon
