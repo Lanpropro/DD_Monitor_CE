@@ -72,6 +72,9 @@ class MotionDiagnosticsTests(unittest.TestCase):
                 self.events.append((label, start[0], self.now, value))
 
         module = SimpleNamespace(QApplication=Application)
+        with patch.dict(os.environ, DDM_MATCH_GUI_DISPATCH='0'):
+            install_match_gui_dispatch(module)
+            self.assertIs(module.QApplication, Application)
         install_match_gui_dispatch(module)
         app = module.QApplication()
         timeline = app.match_gui_timeline = Timeline()

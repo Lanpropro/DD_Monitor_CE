@@ -1,4 +1,5 @@
 """Capture Qt dispatch around match playback in the development diagnostic launch."""
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -15,6 +16,8 @@ class _WindowUpdate:
 
 
 def install(app_module):
+    if os.environ.get('DDM_MATCH_GUI_DISPATCH') == '0':
+        return
     base = app_module.QApplication
     gui_thread = threading.get_ident()
     nested_types = {QEvent.Paint, QEvent.LayoutRequest, QEvent.UpdateRequest, QEvent.Timer}
