@@ -201,6 +201,7 @@ class FollowImportDelegate(QStyledItemDelegate):
         super().__init__(parent)
         self.existing = existing
         self.channels = channels
+        self.avatar_size = 32 if channels else 44
 
     def sizeHint(self, option, index):
         listing = self.parent()
@@ -215,7 +216,8 @@ class FollowImportDelegate(QStyledItemDelegate):
         painter.setPen(Qt.NoPen)
         painter.setBrush(theme.qcolor(theme.ACCENT_SOFT if checked else theme.CONTENT))
         painter.drawPath(continuous_path(QRectF(rect), 12))
-        avatar = QRect(rect.left() + 12, rect.center().y() - 16, 32, 32)
+        avatar = QRect(rect.left() + 12, rect.center().y() - self.avatar_size // 2,
+                       self.avatar_size, self.avatar_size)
         icon = index.data(Qt.DecorationRole)
         if icon is not None and not icon.isNull():
             icon.paint(painter, avatar)
@@ -243,7 +245,8 @@ class FollowImportDelegate(QStyledItemDelegate):
         painter.setFont(font)
         painter.setPen(theme.qcolor(theme.TEXT1))
         metrics = QFontMetrics(font)
-        name_rect = QRect(left, rect.top() + 8, max(0, right - left), metrics.height())
+        name_top = rect.top() + 8 if self.channels else rect.center().y() - metrics.height() - 1
+        name_rect = QRect(left, name_top, max(0, right - left), metrics.height())
         painter.drawText(name_rect, Qt.AlignVCenter,
                          metrics.elidedText(room['uname'], Qt.ElideRight, name_rect.width()))
         font.setBold(False)

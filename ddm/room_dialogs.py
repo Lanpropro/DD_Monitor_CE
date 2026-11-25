@@ -472,4 +472,7 @@ class FollowImportDialog(QDialog):
         if item is None and self._populating:
             self._pending_avatars[str(room_id)] = pixmap
         if item is not None:
-            item.setIcon(QIcon(circular_pixmap(pixmap, 32)))
+            scale = self.list.devicePixelRatioF() if not self.channels else 1
+            avatar = circular_pixmap(pixmap, round(self.list.itemDelegate().avatar_size * scale))
+            avatar.setDevicePixelRatio(scale)
+            item.setIcon(QIcon(avatar))

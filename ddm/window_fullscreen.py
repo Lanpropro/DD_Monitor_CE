@@ -37,9 +37,13 @@ def raise_below_native_windows(widget, anchors):
     user32.GetWindow.restype = wintypes.HWND
     user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
     user32.GetWindowLongW.restype = ctypes.c_long
+    user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+    user32.IsIconic.argtypes = (wintypes.HWND,)
     hwnd = int(widget.winId())
     topmost = user32.GetWindowLongW(hwnd, -20) & 0x8  # GWL_EXSTYLE / WS_EX_TOPMOST
-    remaining = {anchor for anchor in anchors if (user32.GetWindowLongW(anchor, -20) & 0x8) == topmost}
+    remaining = {anchor for anchor in anchors
+                 if user32.IsWindowVisible(anchor) and not user32.IsIconic(anchor)
+                 and (user32.GetWindowLongW(anchor, -20) & 0x8) == topmost}
     if not remaining:
         return False
     anchor = user32.GetTopWindow(None)

@@ -8,9 +8,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QObject, QEvent, QPoint, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QWidget
 from ddm import bili, theme
 from ddm.account_dialog import AccountPlatformDialog
+from ddm.badge_surface import BadgeSurface
+from ddm.fullscreen_bar import FullscreenBar
 from ddm.room_dialogs import FollowImportDialog
 from ddm.follow_import_ui import AccountImportBar
 
@@ -34,6 +36,105 @@ class FollowImportUITests(unittest.TestCase):
     def tearDown(self):
         self.page.close()
         self.page.deleteLater()
+
+    def test_follow_avatars_are_prominent_in_single_and_double_columns(self):
+        avatar = QPixmap(88, 88)
+        avatar.fill(Qt.red)
+        for width, columns in ((580, 1), (790, 2)):
+            self.page.resize(width, 620)
+            QTest.qWait(20)
+            listing = self.page.list
+            self.assertEqual(listing.columns, columns)
+            item = listing.item(0)
+            self.page.set_avatar(item.data(Qt.UserRole)['room_id'], avatar)
+            rect = listing.visualItemRect(item)
+            pixmap = listing.viewport().grab()
+            scale = pixmap.devicePixelRatio()
+            screenshot = pixmap.toImage()
+            point = QPoint(rect.left() + 36, rect.center().y() + 19)
+            self.assertEqual(screenshot.pixelColor(round(point.x() * scale), round(point.y() * scale)), Qt.red)
+
+    def test_native_controls_stay_below_owned_windows(self):
+        if self.app.platformName() != 'windows':
+            self.skipTest('Native layer order requires the Windows backend')
+        import ctypes
+        from ctypes import wintypes
+
+        owner = QWidget()
+        owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        owner.setGeometry(-10000, -10000, 960, 720)
+        owner._accounts = {}
+        tile = QWidget(owner)
+        tile._overlay_visible = True
+        tile.wall_seamless = True
+        tile._update_quick_danmaku_mask = lambda: None
+        tile.resize(600, 460)
+        bar = FullscreenBar(tile)
+        bar.setGeometry(0, 400, 600, 38)
+        bar.set_fullscreen(False, windowed_overlay=True)
+        owner.show()
+        bar.show()
+        get_window = ctypes.windll.user32.GetWindow
+        get_window.argtypes = (wintypes.HWND, wintypes.UINT)
+        get_window.restype = wintypes.HWND
+
+        def above(first, second):
+            handle = int(first.winId())
+            current = get_window(int(second.winId()), 3)  # GW_HWNDPREV
+            while current and current != handle:
+                current = get_window(current, 3)
+            return current == handle
+
+        def show(window):
+            window.setAttribute(Qt.WA_ShowWithoutActivating)
+            window.setGeometry(bar.x() + 160, bar.y() - 200, 440, 420)
+            window.show()
+            window.move(bar.x() + 160, bar.y() - 12)
+            self.assertTrue(window.frameGeometry().intersects(bar.geometry()), type(window).__name__)
+
+        try:
+            with patch.object(AccountPlatformDialog, 'select_platform'), patch.object(
+                    AccountPlatformDialog, '_center_on_owner'):
+                for import_follows in (True, False):
+                    account = AccountPlatformDialog(owner, {}, import_follows=import_follows)
+                    show(account)
+                    bar.raise_()
+                    self.assertTrue(above(account, bar), account.windowTitle())
+                    account.close()
+            settings = QDialog(owner, Qt.FramelessWindowHint)
+            nested = QMessageBox(settings)
+            tool = QWidget(owner, Qt.Tool | Qt.FramelessWindowHint)
+            floating = QWidget(owner, Qt.Window | Qt.FramelessWindowHint)
+            floating.setProperty('floatingDanmaku', True)
+            windows = (settings, nested, tool, floating)
+            for window in windows:
+                show(window)
+            for fullscreen in (False, True):
+                bar.set_fullscreen(fullscreen, windowed_overlay=not fullscreen)
+                bar.hide()
+                bar.show()
+                self.app.processEvents()
+                for window in windows:
+                    self.assertTrue(above(window, bar), (fullscreen, window.windowType()))
+                tool.move(tool.pos() - QPoint(70, 30))
+                nested.resize(nested.width() + 80, nested.height() + 40)
+                bar.raise_()
+                for window in windows:
+                    self.assertTrue(above(window, bar), (fullscreen, window.windowType()))
+            for window in reversed(windows):
+                window.close()
+            menu = QMenu(owner)
+            menu.addAction('测试菜单')
+            show(menu)
+            bar.raise_()
+            self.assertTrue(above(menu, bar), 'A popup must remain above the controls')
+            menu.close()
+            playback_badge = BadgeSurface(owner, Qt.Tool | Qt.FramelessWindowHint)
+            show(playback_badge)
+            bar.raise_()
+            self.assertTrue(above(bar, playback_badge), 'Playback layers must retain their natural order')
+        finally:
+            owner.close()
 
     def test_row_checkbox_keyboard_and_removal_summary(self):
         item = self.page.list.item(0)
