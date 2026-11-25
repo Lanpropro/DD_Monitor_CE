@@ -276,7 +276,7 @@ class MainWindow(QMainWindow):
             compact_threshold=int(self.settings.get("sidebar_compact_threshold", 18)),
             compact_background=bool(self.settings.get("sidebar_compact_background", True)),
         )
-        self.sidebar.items_control.set_auto_record_rooms(self.auto_recording.configured_rooms())
+        self.capture_control.sync_follow_monitored_rooms()
         self.sidebar.navigation.monitor_menu.read_rows = self.capture_control.monitor_rows
         self.sidebar.navigation.monitor_menu.settingsRequested.connect(lambda: self.open_settings('streamer_defaults'))
 

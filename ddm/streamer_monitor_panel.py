@@ -32,10 +32,17 @@ def monitor_platform_badge(parent, platform, size=16):
     return badge
 
 
-def monitor_status_badge(state):
-    badge = QLabel(STATUS_LABELS[state], objectName='BadgeLive' if state == 'recording' else 'BadgeOff')
+def monitor_status_badge(state, *, live=None):
+    label = STATUS_LABELS[state]
+    if live_label := monitored_live_label(state, live):
+        label = f'{label} · {live_label}'
+    live_monitor = state == 'monitoring' and live is True
+    badge = QLabel('● 直播中' if live_monitor else label,
+                   objectName='BadgeLive' if state == 'recording' else 'BadgeOff')
     if state == 'monitoring':
-        badge.setStyleSheet(f'background: #006fa3; color: white; border: none; '
+        background = theme.mix(theme.SUCCESS, '#000000', .36) if live_monitor else '#006fa3'
+        badge.setAccessibleName(label)
+        badge.setStyleSheet(f'background: {background}; color: white; border: none; '
                             f'border-radius: {theme.RADIUS_MD}px;')
     return badge
 
@@ -52,9 +59,9 @@ def monitor_identifier(entry):
     return f'房间号 {entry.display_room_id or entry.room_id}'
 
 
-def monitored_live_label(entry):
-    if entry.state in ('monitoring', 'failed') and entry.live is not None:
-        return '直播中' if entry.live else '未开播'
+def monitored_live_label(state, live):
+    if state in ('monitoring', 'failed') and live is not None:
+        return '直播中' if live else '未开播'
     return ''
 
 
@@ -104,9 +111,7 @@ class _MonitorRow(QWidget):
         status_box = QVBoxLayout()
         status_box.setAlignment(Qt.AlignVCenter)
         status_box.setSpacing(2)
-        self.status = monitor_status_badge(entry.state)
-        if live_label := monitored_live_label(entry):
-            self.status.setText(f'{self.status.text()} · {live_label}')
+        self.status = monitor_status_badge(entry.state, live=entry.live)
         status_box.addWidget(self.status, 0, Qt.AlignRight | Qt.AlignVCenter)
         self.elapsed = QLabel(self, objectName='AppSubtitle')
         self.elapsed.setAccessibleName('录制时长')

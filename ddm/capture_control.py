@@ -51,7 +51,7 @@ class CaptureControl:
         auto_recording = getattr(host, 'auto_recording', None)
         if auto_recording is not None:
             auto_recording.settings_changed()
-            host.sidebar.items_control.set_auto_record_rooms(auto_recording.configured_rooms())
+            self.sync_follow_monitored_rooms()
         if not enabled:
             pending = list(host._pending_capture)
             host._pending_capture.clear()
@@ -273,6 +273,10 @@ class CaptureControl:
             tile.room["quality"] = before
             if tile.room.get("live") and tile.isVisible() and not host._closing:
                 host.start_tile(tile)
+
+    def sync_follow_monitored_rooms(self) -> None:
+        host = self.host
+        host.sidebar.items_control.set_monitored_rooms(monitored_streamers(host.settings))
 
     def sync_follow_recording_states(self) -> None:
         host = self.host

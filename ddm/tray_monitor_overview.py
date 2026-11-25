@@ -70,7 +70,7 @@ class _ProfileStack(QWidget):
         lines = []
         for entry in self.shown:
             line = f'{escape(entry.name)} · {escape(monitor_identifier(entry))}'
-            if live_label := monitored_live_label(entry):
+            if live_label := monitored_live_label(entry.state, entry.live):
                 line += f' · {live_label}'
             if now is not None and entry.started_at:
                 line += f' · {monitor_elapsed(entry.started_at, now)}'

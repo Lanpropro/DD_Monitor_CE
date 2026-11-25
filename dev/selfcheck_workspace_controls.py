@@ -562,7 +562,8 @@ class WorkspaceControlTests(unittest.TestCase):
         button, menu = navigation.monitor_button, navigation.monitor_menu
         panel = menu.panel
         rows = [MonitorEntry('fixture:1', '一位主播', 'monitoring', 'bilibili', '1024', live=True),
-                MonitorEntry('fixture:2', '另一位主播', 'recording', 'douyin', display_room_id='77')]
+                MonitorEntry('fixture:2', '另一位主播', 'recording', 'douyin', display_room_id='77'),
+                MonitorEntry('fixture:3', '未开播主播', 'monitoring', live=False)]
         menu.read_rows = lambda: tuple(rows)
         available = button.screen().availableGeometry()
         self.assertNotIn(button, navigation.movable_tools())
@@ -586,10 +587,16 @@ class WorkspaceControlTests(unittest.TestCase):
         first_row = panel.rows.itemAt(0).widget()
         self.assertEqual(first_row.name.accessibleName(), '一位主播')
         self.assertEqual(first_row.identifier.text(), 'ID 1024')
-        self.assertEqual(first_row.status.text(), '监控中 · 直播中')
+        self.assertEqual(first_row.status.text(), '● 直播中')
+        self.assertEqual(first_row.status.accessibleName(), '监控中 · 直播中')
         badge = first_row.status.grab().toImage()
-        blue = badge.pixelColor(6, badge.height() // 2)
-        self.assertGreater(blue.blue() - blue.red(), 45)
+        green = badge.pixelColor(badge.width() - 6, badge.height() // 2)
+        self.assertGreater(green.green(), max(green.red(), green.blue()))
+        offline = panel.rows.itemAt(2).widget().status
+        self.assertEqual(offline.text(), '监控中 · 未开播')
+        badge = offline.grab().toImage()
+        blue = badge.pixelColor(badge.width() - 6, badge.height() // 2)
+        self.assertGreater(blue.blue(), max(blue.red(), blue.green()))
         self.assertTrue(first_row.elapsed.isHidden())
         self.assertFalse(first_row.avatar.pixmap().isNull())
         self.assertEqual(first_row.platform_badge.parentWidget(), first_row.avatar.parentWidget())
