@@ -332,7 +332,8 @@ class DanmakuLifecycle:
                     panel.add_event(event)
         for tile in host.wall.tiles:
             if str(tile.room.get("room_id") or "") == room_id:
-                if kind == "danmaku" and getattr(tile, '_replay_view', None) is None:
+                view = getattr(tile, '_replay_view', None)
+                if kind == "danmaku" and (view is None or not view.in_history):
                     tile.video_danmaku.add_event(event)
         host.plugins.emit(plugin_api.EVENT_DANMAKU, room_id=room_id,
                           message=dict(event))
@@ -356,7 +357,8 @@ class DanmakuLifecycle:
         chats = store.active() if store is not None else []
         chats = [chat for chat in chats if not event_blocked(chat, room_id, host.settings)]
         for tile in host.wall.tiles:
-            if str(tile.room.get("room_id") or "") == room_id and getattr(tile, '_replay_view', None) is None:
+            view = getattr(tile, '_replay_view', None)
+            if str(tile.room.get("room_id") or "") == room_id and (view is None or not view.in_history):
                 tile.video_danmaku.set_super_chats(chats)
         for panel in self.panels(rendered=True):
             if getattr(panel, "_linked_room_id", "") == room_id:

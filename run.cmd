@@ -55,6 +55,7 @@ if /i "%~1"=="--check-diagnostics" goto diagnosticsCheck
 if /i "%~1"=="--check-qt-log" goto qtLogCheck
 if /i "%~1"=="--check-native-memory" goto nativeMemoryCheck
 if /i "%~1"=="--check-picture-in-picture" goto pictureInPictureCheck
+if /i "%~1"=="--check-wall-replay" goto wallReplayCheck
 if /i "%~1"=="--check-audio-normalization" goto audioNormalizationCheck
 if /i "%~1"=="--check-wall-panes" goto wallPanesCheck
 if /i "%~1"=="--check-sidebar-navigation" goto sidebarNavigationCheck
@@ -219,6 +220,11 @@ if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_audio_audit.py"
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_audio_routing.py"
+exit /b %errorlevel%
+
+:wallReplayCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_wall_replay
 exit /b %errorlevel%
 
 :pictureInPictureCheck

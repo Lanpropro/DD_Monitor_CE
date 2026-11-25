@@ -39,6 +39,9 @@ class ReplayPreview(QObject):
 
     def request(self, position, x):
         media = self.source(position)
+        if media is None:
+            self.hide()
+            return
         previous = self._request[0] if self._request is not None else None
         self._request = (media, x)
         if media == self._displayed and self.label.isVisible():

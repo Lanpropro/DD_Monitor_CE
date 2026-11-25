@@ -39,13 +39,22 @@ def completed_clips(parts):
 
 
 class ReplayTimeline:
-    def __init__(self, clips):
+    def __init__(self, clips, previous=None):
         self.clips = clips
         self.offsets = []
-        self.duration = 0.0
+        self.start = 0.0
+        if previous and previous.clips and clips:
+            first = clips[0]
+            known = dict(zip((clip.path for clip in previous.clips), previous.offsets))
+            if first.path in known:
+                self.start = known[first.path]
+            else:
+                gap = first.captured_until - first.duration - previous.clips[-1].captured_until
+                self.start = previous.end + max(0, gap)
+        self.end = self.start
         for clip in clips:
-            self.offsets.append(self.duration)
-            self.duration += clip.duration
+            self.offsets.append(self.end)
+            self.end += clip.duration
 
     def media_url(self):
         entries = []
@@ -55,6 +64,8 @@ class ReplayTimeline:
         return 'edl://' + ';'.join(entries)
 
     def frame_source(self, position):
+        if not self.clips:
+            return None
         index = max(0, bisect_right(self.offsets, position) - 1)
         clip = self.clips[index]
         return clip.path, min(max(0, position - self.offsets[index]), max(0, clip.duration - .15))

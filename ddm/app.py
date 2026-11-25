@@ -1324,7 +1324,7 @@ class MainWindow(QMainWindow):
         collected = []
         replay = getattr(self, 'wall_replay', None)
         if replay is not None and replay.is_selected(tile):
-            collected.append(('返回直播' if tile._replay_view is not None else '回看这路直播…',
+            collected.append((tile.replay_button.toolTip() if tile._replay_view is not None else '回看这路直播…',
                               lambda t=tile: replay.toggle_review(t)))
         session = self.recorder.sessions.get(tile)
         if not self._recording_enabled() or self.capture_control.monitors_recording(tile):

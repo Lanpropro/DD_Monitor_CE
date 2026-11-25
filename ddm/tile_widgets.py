@@ -25,8 +25,8 @@ from .fullscreen_bar import FullscreenBar
 from .fullscreen_cursor import set_native_cursor
 from .playback_badges import LoadingIndicator, PauseIndicator, StreamBadge, TimeBadge, TitleBadge
 from .playback_controls import (
-    DanmakuSettingsButton, DanmakuToggleButton, PauseButton, RecordingButton, RefreshButton, TileButton, VolumeButton,
-    VolumePopup
+    DanmakuSettingsButton, DanmakuToggleButton, PauseButton, RecordingButton, RefreshButton, ReplayButton, TileButton,
+    VolumeButton, VolumePopup
 )
 from .sidebar_drag import ROOM_MIME
 from .sidebar_navigation import NavigationButton
@@ -283,10 +283,7 @@ class Tile(QFrame):
         _ignore_mouse(self.volume_label)
         bottom_layout.addWidget(self.volume_label)
         bottom_layout.addWidget(self.status_label, 1)
-        self.replay_button = NavigationButton('回看这路直播', 'replay')
-        self.replay_button.setObjectName('TileCtrl')
-        self.replay_button.setFixedSize(26, 26)
-        self.replay_button.setCheckable(True)
+        self.replay_button = ReplayButton()
         self.replay_button.clicked.connect(self.replayRequested.emit)
         bottom_layout.addWidget(self.replay_button, 0, Qt.AlignVCenter)
         self.replay_button.hide()
@@ -318,7 +315,7 @@ class Tile(QFrame):
             button.setParent(self.controls)
         for button in (self.quality_button, self.reload_button, self.close_button,
                        self.pause_button, self.volume_button, self.fullscreen_button,
-                       self.danmaku_button, self.danmaku_settings_button, self.recording_button):
+                       self.replay_button, self.danmaku_button, self.danmaku_settings_button, self.recording_button):
             button.setFocusPolicy(Qt.TabFocus)
             button.setProperty('tileButton', True)
             button.setCursor(Qt.PointingHandCursor)

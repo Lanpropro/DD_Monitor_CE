@@ -70,7 +70,6 @@ class WallReplay(QObject):
         self.sources = {}
         self._reviews = {}
         self._buttons = set()
-        self._leases = {}
         self._muted_players = {}
         self.recorder = None
         self._directory = None
@@ -85,7 +84,7 @@ class WallReplay(QObject):
         return tile in self.host.wall.tiles and str(tile.room.get('room_id') or '') in self.sources
 
     def _choices(self):
-        return {room_id: tile.room.get('uname') or room_id for room_id, tile in self._wall_rooms().items()
+        return {room_id: tile for room_id, tile in self._wall_rooms().items()
                 if room_id in self.sources or tile.room.get('live')}
 
     def chat_rooms(self):
@@ -166,14 +165,16 @@ class WallReplay(QObject):
                 continue
             tile = rooms[room_id]
             source.room = dict(tile.room)
+            session = self.recorder.sessions.get(source)
             if view := self._reviews.get(room_id):
                 if view.tile is not tile or tile.property('pictureInPicture') or tile.isHidden():
                     self._close_review(room_id)
                 else:
+                    clips = self._review_clips(session, view.snapshot.clips)
+                    if clips and clips != view.snapshot.clips:
+                        view.update_timeline(ReplayTimeline(clips, view.snapshot), source.comments)
                     view.sync_audio()
-                    player = self.host.players.get(tile) if view.ready_to_play() else None
-                    self._set_live_mute(room_id, player)
-            session = self.recorder.sessions.get(source)
+                    self._set_live_mute(room_id, self.host.players.get(tile) if view.in_history else None)
             if tile.room.get('live') is False and tile.room.get('live_known', True):
                 if source.stream_url and session is not None:
                     session.next_url = ''
@@ -215,6 +216,24 @@ class WallReplay(QObject):
             player.set_replay_muted(True)
             self._muted_players[room_id] = player
 
+    def _review_clips(self, session, current=()):
+        if session is None:
+            return ()
+        count = self.minutes * 60 // session.segment_seconds + 2
+        parts = session.finished_parts()[-count:]
+        if parts == [clip.path for clip in current]:
+            return current
+        return completed_clips(parts)
+
+    def _review_state_changed(self, room_id, view):
+        tile = view.tile
+        text = '返回直播' if view.in_history else '关闭回放时间轴'
+        tile.replay_button.setToolTip(text)
+        tile.replay_button.setAccessibleName(text)
+        self._set_live_mute(room_id, self.host.players.get(tile) if view.in_history else None)
+        if not view.in_history:
+            self.host._publish_super_chats(room_id)
+
     def toggle_review(self, tile):
         if not self.is_selected(tile):
             return
@@ -224,22 +243,15 @@ class WallReplay(QObject):
             return
         source = self.sources[room_id]
         session = self.recorder.sessions.get(source)
-        parts = session.finished_parts()[-(self.minutes * 60 // session.segment_seconds + 2):] if session else []
-        clips = completed_clips(parts)
-        if not clips:
-            tile.replay_button.setChecked(False)
-            self.host._record_notice('回放缓存还没有可播放的分段，请稍后再回看。', tile.room)
-            return
-        snapshot = ReplayTimeline(clips)
-        self._leases[room_id] = self.recorder.pin_parts([clip.path for clip in clips])
+        snapshot = ReplayTimeline(self._review_clips(session))
         view = TileReplayView(tile, snapshot, snapshot.comments(source.comments), self.minutes * 60,
-                              ffmpeg_path(self.host.settings), parent=self)
+                              ffmpeg_path(self.host.settings), self.recorder, parent=self)
         self._reviews[room_id] = tile._replay_view = view
         tile.replay_button.setChecked(True)
-        tile.replay_button.setToolTip('返回直播')
-        tile.replay_button.setAccessibleName('返回直播')
+        self._review_state_changed(room_id, view)
         view.failed.connect(lambda: self._review_failed(room_id))
         view.roomChanged.connect(lambda: self._close_review(room_id))
+        view.historyChanged.connect(lambda: self._review_state_changed(room_id, view))
         try:
             view.start()
         except (RuntimeError, OSError):
@@ -259,8 +271,6 @@ class WallReplay(QObject):
                 tile.replay_button.setAccessibleName('回看这路直播')
             view.stop()
             self.host._publish_super_chats(room_id)
-        if token := self._leases.pop(room_id, None):
-            self.recorder.release_parts(token)
         self._set_live_mute(room_id, None)
 
     def _remove(self, room_id):

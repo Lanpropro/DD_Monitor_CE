@@ -1,5 +1,7 @@
 """Wall replay acceptance with isolated settings, FFmpeg and libmpv local media."""
 from pathlib import Path
+from concurrent.futures import Future
+import math
 import os
 import subprocess
 import tempfile
@@ -8,14 +10,18 @@ import unittest
 from unittest.mock import Mock, patch
 
 import selfcheck_main_notices as fixtures
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QDialog, QLineEdit
 from PySide6.QtTest import QTest
 
+from ddm import theme
 from ddm.player import EMBEDDED_OPTIONS, TilePlayer, mpv
 from ddm.plugin_controls import TileControl, TileControls
 from ddm.recording import ffmpeg_path
 from ddm.wall_replay import _ReplayRecorder
 from ddm.wall_replay_dialog import ReplaySelection
+from ddm.wall_replay_timeline import ReplayClip, ReplayTimeline
 
 
 class WallReplayTests(unittest.TestCase):
@@ -24,11 +30,11 @@ class WallReplayTests(unittest.TestCase):
     window = fixtures.MainNoticesTests.window
     close_window = fixtures.MainNoticesTests.close_window
 
-    def wait_for(self, predicate, timeout=8):
+    def wait_for(self, predicate, timeout=8, detail=lambda: None):
         deadline = time.monotonic() + timeout
         while not predicate() and time.monotonic() < deadline:
             QTest.qWait(25)
-        self.assertTrue(predicate())
+        self.assertTrue(predicate(), detail())
 
     def window_with_live_rooms(self):
         window = self.window([dict(room_id='1', uname='测试主播一', live=True),
@@ -43,12 +49,24 @@ class WallReplayTests(unittest.TestCase):
         first, second = window.wall.tiles[:2]
         first.stream_url = 'fixture-one.mkv'
         second.stream_url = 'fixture-two.mkv'
+        cover = QPixmap(160, 90)
+        cover.fill(QColor('#0000ce'))
+        first.set_cover(cover)
         with patch.object(_ReplayRecorder, '_launch', autospec=True) as launch:
             def select(dialog, result):
-                dialog.checks['1'].setChecked(True)
+                dialog.show()
+                self.app.processEvents()
+                card = dialog.checks['1']
+                self.assertEqual(card.preview.pixmap().toImage().pixelColor(80, 45), QColor('#0000ce'))
+                self.assertTrue(card.badge.isHidden())
+                QTest.mouseClick(card, Qt.LeftButton, pos=card.preview.geometry().center())
+                self.assertEqual(dialog.selected_rooms(), ('1',))
+                self.assertTrue(card.preview.geometry().contains(card.badge.geometry()))
+                self.assertTrue(card.badge.isVisible())
                 dialog.minutes.setValue(5)
                 self.assertIsNone(replay.recorder)
                 launch.assert_not_called()
+                dialog.hide()
                 return result
 
             with patch.object(ReplaySelection, 'exec', lambda dialog: select(dialog, QDialog.Rejected)):
@@ -98,6 +116,48 @@ class WallReplayTests(unittest.TestCase):
             self.assertFalse(replay.sources)
             self.assertFalse(part.exists())
             self.assertFalse(folder.exists())
+
+    def test_missing_preview_uses_existing_video_frame_and_replay_hover_keeps_icon(self):
+        window = self.window_with_live_rooms()
+        tile = window.wall.tiles[0]
+        player = Mock()
+        frame = Future()
+        player.request_video_frame.return_value = frame
+        with patch.dict(window.players, {tile: player}), \
+                patch('ddm.wall_replay_dialog.images.load_room_cover', return_value=None):
+            dialog = ReplaySelection(window, {'1': tile}, {'1'}, 3)
+            self.addCleanup(dialog.deleteLater)
+            dialog.show()
+            self.assertEqual(dialog.checks['1'].preview.text(), '暂无预览')
+            frame.set_result(dict(format='bgr0', w=16, h=9, stride=64, data=b'\x24\x71\xb0\xff' * 144))
+            card = dialog.checks['1']
+            self.wait_for(lambda: not card.preview.pixmap().isNull())
+            self.assertTrue(card.badge.isVisible())
+            dialog.reject()
+        theme.apply('dark')
+        button = tile.replay_button
+        button.show()
+        self.app.processEvents()
+        self.assertEqual(button.property('tileButton'), tile.danmaku_settings_button.property('tileButton'))
+        for checked in (False, True):
+            button.setChecked(checked)
+            button.setProperty('hovered', True)
+            button.style().unpolish(button)
+            button.style().polish(button)
+            image = button.grab().toImage()
+            bright = sum(image.pixelColor(x, y).red() > 170
+                         for x in range(image.width()) for y in range(image.height()))
+            self.assertGreater(bright, 10)
+            self.assertNotEqual(image.pixelColor(image.width() // 2, 3), QColor(theme.ACCENT))
+
+    def test_expiring_segments_preserve_positions_of_remaining_segments(self):
+        first, second, third = [ReplayClip(Path(f'{index}.mkv'), 4, 100 + 4 * index)
+                                for index in range(3)]
+        before = ReplayTimeline((first, second))
+        current = ReplayTimeline((second, third), before)
+        self.assertEqual((current.start, current.end), (4, 12))
+        self.assertEqual(before.frame_source(5), current.frame_source(5))
+        self.assertEqual(current.comments([(106, 'new')]), [(10, 'new')])
 
     def test_local_segments_keep_a_seekable_timeline_and_clear_after_downwall(self):
         window = self.window_with_live_rooms()
@@ -161,54 +221,92 @@ class WallReplayTests(unittest.TestCase):
 
             def headless_bind(player):
                 if player.player is None:
-                    player.player = mpv.MPV(vo='null', ao='null', **EMBEDDED_OPTIONS)
+                    player.player = mpv.MPV(vo='null', ao='null', idle=True, keep_open=True, **EMBEDDED_OPTIONS)
 
             live = Mock()
             window.players[tile] = live
             native = self.app.platformName() == 'windows'
-            if native:
-                tile.replay_button.click()
-            else:
-                with patch.object(TilePlayer, 'bind', headless_bind):
-                    tile.replay_button.click()
+            session.parts[:] = parts[:-2]
+            tile.room['live'] = True
+            tile.stream_url = ''
+            tile.replay_button.click()
             view = replay._reviews['1']
+            if not native:
+                self.enterContext(patch.object(view.player, 'bind', lambda: headless_bind(view.player)))
             self.wait_for(view.slider.isEnabled)
-            if native:
-                self.wait_for(lambda: view.player._prop('vo-configured', False))
             self.assertTrue(view.widget.isVisible())
-            self.assertTrue(view.surface.isVisible())
+            self.assertTrue(view.surface.isHidden())
             self.assertTrue(controls.widget.isHidden())
             self.assertLessEqual(view.slider.maximum() - view.slider.minimum(), 60)
-            replay.sync()
-            live.set_replay_muted.assert_called_once_with(True)
-            target = 20
-            view.slider.setValue(target)
-            self.wait_for(lambda: abs((view.player.playback_timing()[0] or 0) - target) < .3)
-            view.preview.request(target, view.slider.width() // 2)
-            self.wait_for(view.preview.label.isVisible)
-            self.assertGreater(view.preview.label.pixmap().width(), 0)
-            self.assertAlmostEqual(view.player.playback_timing()[0], target, delta=.3)
+            self.assertEqual(view.slider.value(), view.slider.maximum())
+            self.assertEqual(view.status.text(), '直播')
+            live.set_replay_muted.assert_not_called()
+            with patch.object(tile.video_danmaku, 'add_event', return_value=True) as emit, \
+                    patch.dict(window._danmaku_clients, {'1': client}):
+                window._on_danmaku_message(client, {'kind': 'danmaku', 'text': '直播弹幕'})
+                self.assertEqual(emit.call_args.args[0]['text'], '直播弹幕')
 
+            target = 20
             self.assertEqual([event['text'] for _, event in view.comments], ['时间轴历史弹幕'])
             with patch.object(tile.video_danmaku, 'add_event', return_value=True) as emit:
+                view.slider.setValue(target)
+                self.assertTrue(view.surface.isVisible())
+                live.set_replay_muted.assert_called_once_with(True)
                 with patch.dict(window._danmaku_clients, {'1': client}):
                     window._on_danmaku_message(client, {'kind': 'danmaku', 'text': '此刻的直播弹幕'})
                 emit.assert_not_called()
-                tile.pause_button.click()
                 self.wait_for(lambda: emit.called, timeout=4)
                 self.assertEqual([call.args[0]['text'] for call in emit.call_args_list], ['时间轴历史弹幕'])
+
+            tile.pause_button.click()
+            self.assertTrue(view.player.paused)
+            before = view.player.playback_timing()[0]
+            end = view.slider.maximum()
+            loaded = view._media
+            session.parts[:] = parts
+            source.comments.append((anchor + len(parts) * 4 - 2, {'kind': 'danmaku', 'text': '后来缓存的弹幕'}))
+            replay.sync()
+            self.wait_for(lambda: view.slider.maximum() > end)
+            self.assertIs(view._media, loaded)
+            self.assertAlmostEqual(view.player.playback_timing()[0], before, delta=.3)
+            self.assertTrue(view.player.paused)
+            view.slider.setValue(math.floor(loaded.end) - 1)
+            self.wait_for(lambda: view._pending_seek is None)
+            tile.pause_button.click()
+            self.wait_for(lambda: view._media is view.snapshot and view._pending_seek is None,
+                          detail=lambda: (view.player.playback_timing(), view.player.paused,
+                                          view.player._prop('eof-reached'), view._pending_seek,
+                                          view._seek_started, view._media is view.snapshot,
+                                          loaded.end, view.snapshot.end))
+            self.assertFalse(view.player.paused)
+            tile.pause_button.click()
+            target = math.ceil(loaded.end) + 1
+            view.preview.request(target, view.slider.width() // 2)
+            self.wait_for(view.preview.label.isVisible)
+            self.assertGreater(view.preview.label.pixmap().width(), 0)
+            self.assertIn('后来缓存的弹幕', [event['text'] for _, event in view.comments])
+            view.slider.setValue(target)
+            self.wait_for(lambda: view._pending_seek is None)
+            self.assertIs(view._media, view.snapshot)
+            self.assertTrue(view.player.paused)
+            self.assertAlmostEqual(view._media.start + view.player.playback_timing()[0], target, delta=.3)
             self.assertTrue(cache._part_leases)
+            view.slider.setValue(view.slider.maximum())
+            self.assertFalse(view.in_history)
+            self.assertTrue(view.surface.isHidden())
+            self.assertFalse(cache._part_leases)
+            live.set_replay_muted.assert_called_with(False)
             tile.replay_button.click()
             self.assertFalse(view.preview.label.isVisible())
             self.assertTrue(controls.widget.isVisible())
             self.assertIsNone(tile._replay_view)
             self.assertTrue(all(part.exists() for part in parts))
-            if native:
-                tile.replay_button.click()
-            else:
-                with patch.object(TilePlayer, 'bind', headless_bind):
-                    tile.replay_button.click()
-            self.wait_for(replay._reviews['1'].slider.isEnabled)
+            tile.replay_button.click()
+            reopened = replay._reviews['1']
+            if not native:
+                self.enterContext(patch.object(reopened.player, 'bind', lambda: headless_bind(reopened.player)))
+            reopened.slider.setValue(reopened.slider.minimum())
+            self.assertTrue(cache._part_leases)
             window.players.pop(tile)
             window._clear_tile_room(tile)
             window._refresh_meta()

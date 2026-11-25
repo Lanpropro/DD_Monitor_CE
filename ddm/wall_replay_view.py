@@ -1,5 +1,5 @@
 """Replace a tile's composer with its replay controls and present the cached media."""
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 import math
 
 from PySide6.QtCore import QEvent, QObject, QSignalBlocker, QTimer, Qt, Signal
@@ -20,17 +20,23 @@ def _clock(seconds):
 class TileReplayView(QObject):
     failed = Signal()
     roomChanged = Signal()
+    historyChanged = Signal()
 
-    def __init__(self, tile, snapshot, comments, seconds, executable, *, parent):
+    def __init__(self, tile, snapshot, comments, seconds, executable, recorder, *, parent):
         super().__init__(parent)
         self.tile = tile
         self.snapshot = snapshot
         self.comments = comments
         self._comment_times = [position for position, _ in comments]
         self._cursor = 0
+        self._comment_through = -1
         self._limit = seconds
+        self._recorder = recorder
+        self._media = None
+        self._lease = None
         self._pending_seek = None
-        self._loaded = False
+        self._seek_started = False
+        self._resume_after_seek = False
         self._room_id = tile.room.get('room_id')
         self.surface = VideoSurface(tile)
         self.surface.setObjectName('ReplayVideo')
@@ -50,10 +56,10 @@ class TileReplayView(QObject):
         self.slider.setTracking(False)
         self.slider.setEnabled(False)
         self.slider.valueChanged.connect(self.seek)
-        self.status = QLabel('载入中…', self.widget, objectName='TileTitle')
+        self.status = QLabel(self.widget, objectName='TileTitle')
         layout.addWidget(self.slider, 1)
         layout.addWidget(self.status)
-        self.preview = ReplayPreview(self.slider, snapshot.frame_source, executable)
+        self.preview = ReplayPreview(self.slider, lambda position: self.snapshot.frame_source(position), executable)
         self._timer = QTimer(self, interval=100)
         self._timer.timeout.connect(self.update_position)
 
@@ -64,29 +70,21 @@ class TileReplayView(QObject):
         tile.bottom.contrast_groups += ((self.widget,),)
         tile.roomChanged.connect(self._check_room)
         self.widget.show()
-        self.sync_surface()
-        self.surface.show()
-        tile.video_danmaku.clear()
-        tile.video_danmaku.set_active(True)
-        tile.video_danmaku.set_paused(True)
-        tile.pause_button.set_paused(True)
-        tile.spinner.hide()
-        tile.pause_overlay.hide()
-        tile.raise_overlays()
         tile._layout_bottom_controls()
         tile.installEventFilter(self)
-        self.sync_audio()
-        self.player.play(self.snapshot.media_url())
-        self.player.set_paused(True)
+        self.update_position()
         self._timer.start()
 
     def sync_surface(self):
+        if not self.in_history:
+            return
         self.surface.setGeometry(self.tile.video.geometry())
         self.surface.setMask(self.tile.video.mask())
         self.surface.raise_()
 
     def sync_audio(self):
-        self.player.sync_audio(int(self.tile.volume), self.tile.muted, int(self.tile.audio_channel))
+        if self.in_history:
+            self.player.sync_audio(int(self.tile.volume), self.tile.muted, int(self.tile.audio_channel))
 
     def eventFilter(self, watched, event):
         if event.type() in (QEvent.Move, QEvent.Resize, QEvent.Hide):
@@ -104,62 +102,159 @@ class TileReplayView(QObject):
     def set_limit(self, seconds):
         self._limit = seconds
 
-    def ready_to_play(self):
-        return self._loaded
+    @property
+    def in_history(self):
+        return self._media is not None
+
+    def update_timeline(self, snapshot, events):
+        self.snapshot = snapshot
+        self.comments = snapshot.comments(events)
+        self._comment_times = [position for position, _ in self.comments]
+        self._cursor = bisect_right(self._comment_times, self._comment_through)
 
     def toggle_pause(self):
-        if not self._loaded:
+        if self._pending_seek is not None:
+            self._resume_after_seek = not self._resume_after_seek
+            self.tile.pause_button.set_paused(not self._resume_after_seek)
             return
-        if self.player._prop('eof-reached', False):
+        if (self.player._prop('eof-reached', False) and not self.tile.room.get('live')
+                and self.snapshot.end <= self._media.end):
             self.seek(self.slider.minimum())
-            paused = False
-        else:
-            paused = not self.player.paused
+            self._resume_after_seek = True
+            return
+        paused = not self.player.paused
         self.player.set_paused(paused)
         self.tile.pause_button.set_paused(paused)
 
     def seek(self, position):
-        position = min(position, max(0, self.snapshot.duration - .15))
-        if self.player.seek_to(position):
-            self._pending_seek = position
-            self.tile.video_danmaku.clear_comments()
-
-    def update_position(self):
-        position, duration = self.player.playback_timing()
-        if position is None or not duration:
+        if self.tile.room.get('live') and position == self.slider.maximum():
+            self._return_to_live()
             return
-        start = max(0, math.ceil(duration - self._limit))
-        end = max(start, math.floor(duration))
-        range_changed = not self._loaded or self.slider.minimum() != start
-        if not self.slider.isSliderDown():
-            with QSignalBlocker(self.slider):
-                self.slider.setRange(start, end)
-                self.slider.setValue(int(position))
-        if range_changed:
-            self._loaded = True
-            if position < start:
-                self.seek(start)
-            else:
-                self._cursor = bisect_left(self._comment_times, position)
-        if self._pending_seek is not None:
-            if self.player._prop('seeking', False) or abs(position - self._pending_seek) > .35:
-                return
-            self._cursor = bisect_left(self._comment_times, self._pending_seek)
-            self._pending_seek = None
+        self._seek(position)
+
+    def _seek(self, position, *, continuous=False):
+        if not self.snapshot.clips:
+            return
+        position = max(self.snapshot.start, self.snapshot.end - self._limit,
+                       min(position, self.snapshot.end - .15))
+        media = self._media
+        if self._pending_seek is None:
+            self._resume_after_seek = media is None or not self.player.paused
+        if not continuous:
+            self.tile.video_danmaku.clear_comments()
+            self._comment_through = math.nextafter(position, -math.inf)
+            self._cursor = bisect_left(self._comment_times, position)
+        self._pending_seek = position
+        self._seek_started = False
+        if media is not None and media.start <= position <= media.end - .15:
+            self.player.set_paused(True)
+            return
+        self._media = self.snapshot
+        old_lease = self._lease
+        self._lease = self._recorder.pin_parts([clip.path for clip in self._media.clips])
+        try:
+            self.player.play(self._media.media_url())
+            self.player.set_paused(True)
+        except (OSError, RuntimeError):
+            self.failed.emit()
+            return
+        finally:
+            if old_lease is not None:
+                self._recorder.release_parts(old_lease)
+        if media is None:
+            tile = self.tile
+            tile.video_danmaku.clear()
+            tile.video_danmaku.set_active(True)
+            tile.video_danmaku.set_paused(True)
+            tile.pause_button.set_paused(True)
+            tile.spinner.hide()
+            tile.pause_overlay.hide()
+            self.surface.show()
+            tile.raise_overlays()
+            self.sync_audio()
+            self.historyChanged.emit()
+
+    def _sync_slider(self, position, text):
+        start = max(math.ceil(self.snapshot.start), math.ceil(self.snapshot.end - self._limit))
+        end = max(start, math.ceil(self.snapshot.end))
         self.slider.setEnabled(end > start)
         self.status.setVisible(self.widget.width() >= 125)
         if not self.slider.isSliderDown():
-            self.status.setText(f'{_clock(position - start)} / {_clock(duration - start)}')
+            with QSignalBlocker(self.slider):
+                self.slider.setRange(start, end)
+                self.slider.setValue(end if position is None else int(position))
+            self.status.setText(text if text else f'{_clock(position - start)} / {_clock(self.snapshot.end - start)}')
+
+    def _return_to_live(self):
+        if self.in_history:
+            self.player.stop(keep_core=True)
+            self.surface.hide()
+            self._media = None
+            self._pending_seek = None
+            self._resume_after_seek = False
+            self._release_lease()
+            self._restore_live_tile()
+            self.historyChanged.emit()
+        self.update_position()
+
+    def update_position(self):
+        if not self.in_history:
+            self._sync_slider(None, ('直播' if self.tile.room.get('live') else '已下播')
+                              if self.snapshot.clips else '缓存中…')
+            return
+        local, duration = self.player.playback_timing()
+        if local is None or not duration:
+            self._sync_slider(self._pending_seek, '载入中…')
+            return
+        position = self._media.start + local
+        if self._pending_seek is not None:
+            target = min(self._pending_seek - self._media.start, max(0, duration - .15))
+            if not self._seek_started:
+                self._seek_started = self.player.seek_to(target)
+                return
+            if self.player._prop('seeking', False) or abs(local - target) > .35:
+                return
+            self._pending_seek = None
+            if self._resume_after_seek:
+                self._resume_after_seek = False
+                self.player.set_paused(False)
+        if position < max(self.snapshot.start, self.snapshot.end - self._limit) - .35:
+            self._seek(max(self.snapshot.start, self.snapshot.end - self._limit))
+            return
+        self._sync_slider(position, '')
         eof = self.player._prop('eof-reached', False)
+        if eof and not self.player.paused:
+            if self.snapshot.end > self._media.end + .15:
+                self._seek(self._media.end, continuous=True)
+                return
+            if self.tile.room.get('live'):
+                self._return_to_live()
+                return
+            self.player.set_paused(True)
+        if self.tile.pause_button.paused != (self.player.paused or eof):
+            self.tile.pause_button.set_paused(self.player.paused or eof)
         paused = self.player.paused or eof or self.player._prop('paused-for-cache', False)
         if self.tile.video_danmaku.paused != paused:
             self.tile.video_danmaku.set_paused(paused)
-        if eof:
-            self.tile.pause_button.set_paused(True)
         if not paused:
             while self._cursor < len(self.comments) and self.comments[self._cursor][0] <= position:
                 self.tile.video_danmaku.add_event(self.comments[self._cursor][1])
                 self._cursor += 1
+            self._comment_through = max(self._comment_through, position)
+
+    def _release_lease(self):
+        if self._lease is not None:
+            self._recorder.release_parts(self._lease)
+            self._lease = None
+
+    def _restore_live_tile(self):
+        tile = self.tile
+        tile.video_danmaku.clear()
+        tile.video_danmaku.set_active(tile._player_active)
+        tile.set_paused(tile.paused)
+        if tile._buffering or tile._connecting:
+            tile.spinner.start()
+        tile._layout_areas()
 
     def stop(self):
         self._timer.stop()
@@ -169,6 +264,7 @@ class TileReplayView(QObject):
             self.surface.hide()
         tile = self.tile
         self.player.release()
+        self._release_lease()
         if not isValid(tile):
             self.deleteLater()
             return
@@ -179,10 +275,8 @@ class TileReplayView(QObject):
         tile.bottom.layout().removeWidget(self.widget)
         self.widget.hide()
         self.widget.deleteLater()
-        tile.video_danmaku.clear()
-        tile.video_danmaku.set_active(tile._player_active)
-        tile.set_paused(tile.paused)
-        if tile._buffering or tile._connecting:
-            tile.spinner.start()
-        tile._layout_areas()
+        if self.in_history:
+            self._restore_live_tile()
+        else:
+            tile._layout_bottom_controls()
         self.deleteLater()
