@@ -136,20 +136,24 @@ class FollowImportUITests(unittest.TestCase):
         finally:
             owner.close()
 
-    def test_row_checkbox_keyboard_and_removal_summary(self):
-        item = self.page.list.item(0)
-        rect = self.page.list.visualItemRect(item)
-        QTest.mouseClick(self.page.list.viewport(), Qt.LeftButton, pos=rect.center())
+    def test_only_new_rows_can_be_selected_by_mouse_or_keyboard(self):
+        listing = self.page.list
+        existing, new = listing.item(0), listing.item(1)
         self.assertEqual(self.page.selected(), [])
-        self.assertIn('移除 1', self.page.header.text())
-        self.assertTrue(self.page.removal_hint.isVisible())
-        self.page.list.setFocus()
-        QTest.keyClick(self.page.list, Qt.Key_Space)
-        self.assertEqual(self.page.selected(), [ROOMS[0]])
-        self.assertFalse(self.page.removal_hint.isVisible())
+        self.assertFalse(self.page.import_button.isEnabled())
+        self.assertFalse(existing.flags() & Qt.ItemIsUserCheckable)
+        self.assertIn('已添加', existing.toolTip())
+        QTest.mouseClick(listing.viewport(), Qt.LeftButton, pos=listing.visualItemRect(existing).center())
+        QTest.keyClick(listing, Qt.Key_Space)
+        self.assertEqual(self.page.selected(), [])
+        rect = listing.visualItemRect(new)
         QTest.mouseClick(self.page.list.viewport(), Qt.LeftButton,
                          pos=QPoint(rect.right() - 22, rect.center().y()))
+        self.assertEqual(self.page.selected(), [ROOMS[1]])
+        self.assertEqual(self.page.import_button.text(), '添加 1 位主播')
+        QTest.keyClick(listing, Qt.Key_Space)
         self.assertEqual(self.page.selected(), [])
+        self.assertFalse(self.page.import_button.isEnabled())
 
     def test_scrolled_mouse_clicks_toggle_avatar_text_and_checkbox(self):
         self.page.close()
@@ -169,21 +173,23 @@ class FollowImportUITests(unittest.TestCase):
             QTest.mouseRelease(self.page.list.viewport(), Qt.LeftButton, pos=pos)
             QTest.qWait(5)
             self.assertEqual(item.checkState(), Qt.Checked)
-            self.assertEqual(self.page.header.text(), '已选 1 · 新增 1')
+            self.assertEqual(self.page.header.text(), '已选 1 位主播')
             self.page._check_all(False)
 
     def test_pinyin_search_visible_actions_and_new_count(self):
         self.page.search_edit.setText('xiaoming')
         self.assertEqual([self.page.list.item(i).isHidden() for i in range(3)], [True, False, True])
         self.page._check_all(True)
-        self.assertEqual(self.page.selected(), ROOMS[:2])
-        self.assertEqual(self.page.header.text(), '已选 2 · 新增 1')
+        self.assertEqual(self.page.selected(), [ROOMS[1]])
+        self.assertEqual(self.page.import_button.text(), '添加 1 位主播')
         self.page.search_edit.setText('cszb')
         self.assertFalse(self.page.list.item(0).isHidden())
         self.page._check_all(False)
         self.assertEqual(self.page.selected(), [ROOMS[1]])
-        self.assertIn('移除 1', self.page.header.text())
-        self.assertEqual(self.page.deselected_existing(), ['100'])
+        self.page.search_edit.clear()
+        self.page._check_live()
+        self.assertEqual(self.page.selected(), ROOMS[1:])
+        self.assertEqual(self.page.import_button.text(), '添加 2 位主播')
 
     def test_responsive_footer_and_folder_action_lifetime(self):
         for width in (700, 430, 700, 430):
@@ -206,25 +212,27 @@ class FollowImportUITests(unittest.TestCase):
         self.page.close()
         self.page = FollowImportDialog(ROOMS, {'100'}, folder_creator=lambda *_: None)
         self.page.search_edit.setText('xiaoming')
+        self.page._check_all(True)
         with patch('ddm.room_folder_controls.create_folder_dialog', return_value=('new', '新文件夹')):
             self.page.new_folder_action.trigger()
         self.assertEqual(self.page.folder_id, 'new')
         self.assertEqual(self.page.folder_button.text(), '新文件夹')
-        self.assertEqual(self.page.selected(), [ROOMS[0]])
+        self.assertEqual(self.page.selected(), [ROOMS[1]])
         self.assertEqual(self.page.search_edit.text(), 'xiaoming')
 
     def test_pending_selection_resolves_without_losing_checks(self):
         self.page.close()
-        self.page = FollowImportDialog([dict(room_id='', anchor_uid='a', uname='小明', live=False,
-                                            pending_import=True)], set(), room_menu=True)
+        self.page = FollowImportDialog([dict(room_id='', anchor_uid='a', uname='小明', live=False)],
+                                       set(), room_menu=True)
         self.page.show()
-        self.assertIn('待识别 1', self.page.header.text())
         self.assertTrue(self.page.list.item(0).isHidden())
         self.page.show_pending.setChecked(True)
         self.assertFalse(self.page.list.item(0).isHidden())
+        self.page._check_all(True)
+        self.assertEqual(self.page.import_button.text(), '保存 1 位待识别主播')
         self.page.update_account(dict(room_id='400', anchor_uid='a', uname='小明', live=True))
         self.assertEqual(self.page.selected()[0]['room_id'], '400')
-        self.assertEqual(self.page.header.text(), '已选 1 · 新增 1')
+        self.assertEqual(self.page.import_button.text(), '添加 1 位主播')
 
     def test_batched_list_scroll_loads_last_avatar(self):
         self.page.close()
@@ -260,37 +268,33 @@ class FollowImportUITests(unittest.TestCase):
                 self.assertGreater(second.left(), first.right())
             else:
                 self.assertGreater(second.top(), first.bottom())
-            self.assertEqual(self.page.selected(), [ROOMS[0]])
+            self.assertEqual(self.page.selected(), [])
             QTest.mouseClick(self.page.list.viewport(), Qt.LeftButton, pos=second.center())
-            self.assertEqual(self.page.selected(), ROOMS[:2])
+            self.assertEqual(self.page.selected(), [ROOMS[1]])
             QTest.mouseClick(self.page.list.viewport(), Qt.LeftButton, pos=second.center())
-            self.assertEqual(self.page.selected(), [ROOMS[0]])
+            self.assertEqual(self.page.selected(), [])
 
         title = '完整的直播标题' * 20
         self.page.close()
         self.page = FollowImportDialog([dict(ROOMS[0], title=title)], set())
         self.assertIn(title, self.page.list.item(0).toolTip())
 
-    def test_sort_and_hide_keep_existing_checks_and_explicit_folder_scope(self):
+    def test_sort_and_hide_keep_new_checks_and_skip_existing_rows(self):
         page = self.page
+        page.list.item(1).setCheckState(Qt.Checked)
         def order():
             return [page.list.item(i).data(Qt.UserRole)['room_id'] for i in range(page.list.count())]
         for mode, expected in [('live', ['100', '300', '200']), ('unadded', ['200', '300', '100']),
                                ('name', ['100', '300', '200']), ('original', ['100', '200', '300'])]:
             page.sort_control.setCurrentIndex(page.sort_control.findData(mode))
             self.assertEqual(order(), expected)
-            self.assertEqual(page.selected(), [ROOMS[0]])
-            self.assertEqual(page.deselected_existing(), [])
-            self.assertEqual(page.folder_room_ids(), [])
+            self.assertEqual(page.selected(), [ROOMS[1]])
         page.hide_existing.setChecked(True)
         self.assertTrue(page.list.item(0).isHidden())
         page._check_all(True)
-        self.assertEqual(page.selected(), ROOMS)
-        self.assertEqual(page.folder_room_ids(), ['200', '300'])
-        self.assertEqual(page.deselected_existing(), [])
+        self.assertEqual(page.selected(), ROOMS[1:])
         page._check_all(False)
-        self.assertEqual(page.selected(), [ROOMS[0]])
-        self.assertEqual(page.deselected_existing(), [])
+        self.assertEqual(page.selected(), [])
         page.hide_existing.setChecked(False)
         self.assertFalse(page.list.item(0).isHidden())
 
@@ -299,18 +303,19 @@ class FollowImportUITests(unittest.TestCase):
         self.page = FollowImportDialog(ROOMS, {'100', '200', '300'})
         self.page.hide_existing.setChecked(True)
         self.assertTrue(all(self.page.list.item(i).isHidden() for i in range(3)))
-        self.assertEqual(self.page.selected(), ROOMS)
-        self.assertEqual(self.page.deselected_existing(), [])
+        self.assertEqual(self.page.selected(), [])
+        self.assertFalse(self.page.import_button.isEnabled())
         self.assertFalse(self.page.empty_label.isHidden())
         self.assertIn('取消', self.page.empty_label.text())
 
     def test_pending_resolution_updates_the_same_item_after_sorting(self):
         self.page.close()
         self.page = FollowImportDialog([
-            dict(room_id='', anchor_uid='a', uname='Zed', live=False, pending_import=True),
+            dict(room_id='', anchor_uid='a', uname='Zed', live=False),
             dict(room_id='known', anchor_uid='b', uname='Alice', live=True)], set(), room_menu=True)
         page = self.page
         page.show_pending.setChecked(True)
+        page.list.item(0).setCheckState(Qt.Checked)
         page.sort_control.setCurrentIndex(page.sort_control.findData('name'))
         self.assertEqual(page.list.item(0).data(Qt.UserRole)['anchor_uid'], 'b')
         page.update_account(dict(room_id='resolved', anchor_uid='a', uname='Aaron', live=True))
@@ -504,7 +509,7 @@ class FollowImportUITests(unittest.TestCase):
                 item = page._avatar_items[rid]
                 self.assertFalse(item.icon().isNull())
                 self.assertEqual(item.icon().pixmap(32, 32).toImage().pixelColor(16, 16), Qt.red)
-                self.assertEqual(item.checkState(), Qt.Checked)
+                self.assertFalse(item.flags() & Qt.ItemIsUserCheckable)
             requested = {rid: url for call in owner._start_avatar_loader.call_args_list
                          for rid, url in call.args[0].items()}
             self.assertEqual(requested, {'200': rooms[1]['face'], '300': local['300']['face'],

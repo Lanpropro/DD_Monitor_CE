@@ -227,19 +227,30 @@ class FollowImportDelegate(QStyledItemDelegate):
             painter.setPen(theme.qcolor(theme.TEXT2))
             painter.drawText(avatar, Qt.AlignCenter, room['uname'][:1])
         checkbox = QRect(rect.right() - 30, rect.center().y() - 9, 18, 18)
-        painter.setPen(QPen(theme.qcolor(theme.ACCENT if checked else theme.BORDER_STRONG), 1))
-        painter.setBrush(theme.qcolor(theme.ACCENT if checked else theme.CONTENT_HOVER))
-        painter.drawRoundedRect(QRectF(checkbox), 5, 5)
-        if checked:
-            painter.setPen(QPen(theme.qcolor(theme.BG), 2))
-            painter.drawLine(checkbox.left() + 4, checkbox.top() + 9, checkbox.left() + 7, checkbox.top() + 12)
-            painter.drawLine(checkbox.left() + 7, checkbox.top() + 12, checkbox.left() + 14, checkbox.top() + 5)
+        badge = index.data(Qt.AccessibleDescriptionRole)
+        right = checkbox.left() - 12
+        if badge:
+            font = option.font
+            font.setBold(False)
+            painter.setFont(font)
+            width = QFontMetrics(font).horizontalAdvance(badge)
+            right = rect.right() - 12
+            painter.setPen(theme.qcolor(theme.TEXT2))
+            painter.drawText(QRect(right - width, rect.top(), width, rect.height()), Qt.AlignVCenter, badge)
+            right -= width + 12
+        else:
+            painter.setPen(QPen(theme.qcolor(theme.ACCENT if checked else theme.BORDER_STRONG), 1))
+            painter.setBrush(theme.qcolor(theme.ACCENT if checked else theme.CONTENT_HOVER))
+            painter.drawRoundedRect(QRectF(checkbox), 5, 5)
+            if checked:
+                painter.setPen(QPen(theme.qcolor(theme.BG), 2))
+                painter.drawLine(checkbox.left() + 4, checkbox.top() + 9, checkbox.left() + 7, checkbox.top() + 12)
+                painter.drawLine(checkbox.left() + 7, checkbox.top() + 12, checkbox.left() + 14, checkbox.top() + 5)
         if option.state & QStyle.State_HasFocus:
             painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), 10, 10)
         left = avatar.right() + 12
-        right = checkbox.left() - 12
         font = option.font
         font.setBold(True)
         painter.setFont(font)
@@ -261,8 +272,8 @@ class FollowImportDelegate(QStyledItemDelegate):
                 status += ' · 识别失败'
             elif room.get('title'):
                 status += ' · ' + room['title']
-        if str(room['room_id']) in self.existing:
-            badge = '已添加' if self.channels else '已关注'
+        if self.channels and str(room['room_id']) in self.existing:
+            badge = '已添加'
             width = metrics.horizontalAdvance(badge)
             painter.setPen(theme.qcolor(theme.TEXT2))
             painter.drawText(QRect(right - width, name_rect.bottom() + 3, width, metrics.height()),
@@ -316,7 +327,7 @@ class FollowImportList(QListWidget):
         self._pressed_item = None
         if event.button() == Qt.LeftButton and item is not None:
             position = event.position().toPoint()
-            if (self.itemAt(position) is item and
+            if (item.flags() & Qt.ItemIsUserCheckable and self.itemAt(position) is item and
                     (position - self._press_position).manhattanLength() < QApplication.startDragDistance()):
                 item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
                 self.itemDelegate().checkChanged.emit()
@@ -326,8 +337,8 @@ class FollowImportList(QListWidget):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Space and self.currentItem() is not None:
-            if not event.isAutoRepeat():
-                item = self.currentItem()
+            item = self.currentItem()
+            if not event.isAutoRepeat() and item.flags() & Qt.ItemIsUserCheckable:
                 item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
                 self.itemDelegate().checkChanged.emit()
             event.accept()

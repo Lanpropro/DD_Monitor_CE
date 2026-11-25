@@ -35,9 +35,6 @@ class AccountPlatformDialog(QDialog):
         self.rooms = []
         self._account_resolver = None
         self.folder_id = ""
-        self.folder_changed = False
-        self.folder_room_ids = []
-        self.removed_ids = []
         self.pending_count = 0
         self.kind = ""
         self.page = None
@@ -329,17 +326,23 @@ class AccountPlatformDialog(QDialog):
         page = page if page is not None else self.page
         if isinstance(page, FollowImportDialog):
             selected = page.selected()
-            self.rooms = [room for room in selected if room.get("room_id")]
+            self.rooms = [dict(room) for room in selected if room.get("room_id")]
+            if page.folder_changed:
+                for room in self.rooms:
+                    room.pop("pending_folder_id", None)
             if self.kind == "douyin" and callable(getattr(self.owner, "_cache_douyin_follows", None)):
-                pending = [dict(room, pending_folder_id=(page.folder_id if page.folder_changed else
-                                room.get("pending_folder_id", page.folder_id)))
-                           for room in selected if not room.get("room_id")]
-                self.pending_count = len(pending)
-                self.owner._cache_douyin_follows(page.rooms, pending=pending)
+                cache = getattr(self.owner, "_douyin_follow_cache", None) or {}
+                uid = str(self.owner._accounts.get("douyin", {}).get("uid") or "")
+                pending = {room.get("anchor_uid"): room for room in cache.get("pending", [])} if cache.get("uid") == uid else {}
+                for room in selected:
+                    anchor = room.get("anchor_uid")
+                    if room.get("room_id"):
+                        pending.pop(anchor, None)
+                    else:
+                        pending[anchor] = dict(room, pending_folder_id=page.folder_id)
+                        self.pending_count += 1
+                self.owner._cache_douyin_follows(page.rooms, pending=list(pending.values()))
             self.folder_id = page.folder_id
-            self.folder_changed = page.folder_changed
-            self.folder_room_ids = page.folder_room_ids()
-            self.removed_ids = page.deselected_existing()
             self.accept()
             return
         if self.kind != "bilibili" and page.account:
