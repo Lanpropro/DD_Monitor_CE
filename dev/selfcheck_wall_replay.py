@@ -143,8 +143,8 @@ class WallReplayTests(unittest.TestCase):
         self.assertIsNone(replay.dialog)
         self.assertFalse(replay.sources)
 
-        window.resize(460, min(690, available.height() - 24))
-        self.wait_for(lambda: sidebar.side == 'top')
+        window.window_layout.reshape_window(True)
+        self.wait_for(lambda: window.orientation == 'portrait')
         self.app.processEvents()
         anchor.click()
         dialog = replay.dialog
