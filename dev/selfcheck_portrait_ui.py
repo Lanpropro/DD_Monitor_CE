@@ -151,6 +151,10 @@ class PortraitUiTests(unittest.TestCase):
                 self.assertTrue(button.isVisible())
                 self.assertTrue(sidebar.rect().contains(button.mapTo(sidebar, button.rect().bottomRight())))
                 self.assertIs(button.parentWidget(), portrait.controls if width < 420 else sidebar._bar_row)
+                if width >= 420:
+                    row = sidebar._bar_row_box
+                    self.assertEqual(row.indexOf(sidebar.wall_settings_button) + 1, row.indexOf(button))
+                    self.assertEqual(row.indexOf(button) + 1, row.indexOf(sidebar.picture_in_picture_button))
 
     def test_follow_actions_share_folder_button_style_in_both_orientations(self):
         sidebar = self.sidebar

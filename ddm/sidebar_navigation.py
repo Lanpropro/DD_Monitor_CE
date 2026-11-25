@@ -341,8 +341,8 @@ class SidebarNavigation(QObject):
         keys.extend(key for key in tools if key not in keys)
         ordered = [tools[key] for key in keys] + [self.fixed_divider, self.monitor_button, self.sidebar.notification_button,
                                                 self.sidebar.appearance_button, self.sidebar.settings_button]
-        ordered.insert(ordered.index(self.sidebar.picture_in_picture_button), self.sidebar.wall_settings_button)
-        ordered.insert(ordered.index(self.sidebar.picture_in_picture_button) + 1, self.sidebar.replay_button)
+        pip_index = ordered.index(self.sidebar.picture_in_picture_button)
+        ordered[pip_index:pip_index] = (self.sidebar.wall_settings_button, self.sidebar.replay_button)
         for index, widget in enumerate(ordered):
             if self.bottom.indexOf(widget) != index:
                 # Explicit removal invalidates PySide's old QWidgetItem wrapper.
@@ -477,7 +477,7 @@ class SidebarNavigation(QObject):
         if not self.in_rail:
             return
         sidebar._detach_from_rows(sidebar.workspace_controls.launcher)
-        for button in (sidebar.layout_button, sidebar.wall_settings_button, sidebar.picture_in_picture_button, sidebar.replay_button,
+        for button in (sidebar.layout_button, sidebar.wall_settings_button, sidebar.replay_button, sidebar.picture_in_picture_button,
                        sidebar.settings_button):
             sidebar._detach_from_rows(button)
             button.setProperty('dockRail', False)
