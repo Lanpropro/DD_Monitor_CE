@@ -19,7 +19,7 @@ from ddm.player import EMBEDDED_OPTIONS, TilePlayer, mpv
 from ddm.plugin_controls import TileControl
 from ddm.recording import ffmpeg_path
 from ddm.wall_replay import _ReplayRecorder
-from ddm.wall_replay_timeline import ReplayClip, ReplayTimeline
+from ddm.wall_replay_timeline import ReplayClip, ReplayTimeline, format_time
 
 
 class WallReplayTests(unittest.TestCase):
@@ -377,7 +377,7 @@ class WallReplayTests(unittest.TestCase):
             live = Mock()
             window.players[tile] = live
             native = self.app.platformName() == 'windows'
-            session.parts[:] = parts[:-2]
+            session.parts[:] = parts[:-3]
             tile.room['live'] = True
             tile.stream_url = ''
             tile.replay_button.click()
@@ -390,9 +390,13 @@ class WallReplayTests(unittest.TestCase):
             self.assertTrue(controls.widget.isHidden())
             self.assertLessEqual(view.slider.maximum() - view.slider.minimum(), 60)
             self.assertEqual(view.slider.value(), view.slider.maximum())
-            self.assertEqual(view.status.text(), '直播')
+            initial_time = format_time(view.snapshot.end - view.snapshot.start)
+            self.assertTrue(view.status.text().endswith(initial_time))
+            initial_status = view.status.text()
             self.assertGreater(view.scale.duration, 0)
             self.assertTrue(view.latest.isVisible())
+            self.assertEqual(view.latest.text(), '')
+            self.assertEqual(view.latest.toolTip(), '回到最新时间')
             self.assertFalse(view.latest.isEnabled())
             live.set_replay_muted.assert_not_called()
             with patch.object(tile.video_danmaku, 'add_event', return_value=True) as emit, \
@@ -421,6 +425,9 @@ class WallReplayTests(unittest.TestCase):
             source.comments.append((anchor + len(parts) * 4 - 2, {'kind': 'danmaku', 'text': '后来缓存的弹幕'}))
             replay.sync()
             self.wait_for(lambda: view.slider.maximum() > end)
+            self.assertNotEqual(view.status.text(), initial_status)
+            retained = min(60, view.snapshot.end - view.snapshot.start)
+            self.assertTrue(view.status.text().endswith(format_time(retained)))
             self.assertIs(view._media, loaded)
             self.assertAlmostEqual(view.player.playback_timing()[0], before, delta=.3)
             self.assertTrue(view.player.paused)
@@ -442,12 +449,23 @@ class WallReplayTests(unittest.TestCase):
             self.assertGreater(target, loaded.end,
                                (view.widget.width(), view.slider.width(), view.slider.minimum(), view.slider.maximum()))
             self.assertLess(target, view.slider.maximum())
-            QTest.mouseMove(view.slider, QPoint(x, view.slider.height() // 2))
-            self.wait_for(view.preview.label.isVisible)
-            self.assertGreater(view.preview.label.pixmap().width(), 0)
+            point = QPoint(x, view.slider.height() // 2)
+            QTest.mouseMove(view.slider, point)
+            self.assertFalse(view.preview.card.isVisible())
+            before_scrub = view.player.playback_timing()[0]
+            QTest.mousePress(view.slider, Qt.LeftButton, pos=point - QPoint(12, 0))
             self.assertTrue(view.preview.card.isVisible())
+            QTest.mouseMove(view.slider, point)
+            self.wait_for(lambda: view.preview.label.isVisible() and
+                          view.preview.caption.text() == format_time(target - view.slider.minimum()))
+            self.assertGreater(view.preview.label.pixmap().width(), 0)
+            self.assertAlmostEqual(view.player.playback_timing()[0], before_scrub, delta=.3)
+            preview_top = tile.video.mapFromGlobal(view.preview.card.mapToGlobal(QPoint()))
+            self.assertEqual(preview_top.x(), 8)
+            self.assertLessEqual(preview_top.y() + view.preview.card.height(), tile.video.height())
             self.assertIn('后来缓存的弹幕', [event['text'] for _, event in view.comments])
-            QTest.mouseClick(view.slider, Qt.LeftButton, pos=QPoint(x, view.slider.height() // 2))
+            QTest.mouseRelease(view.slider, Qt.LeftButton, pos=point)
+            self.assertFalse(view.preview.card.isVisible())
             self.assertEqual(view.slider.value(), target)
             self.wait_for(lambda: view._pending_seek is None)
             self.assertIs(view._media, view.snapshot)

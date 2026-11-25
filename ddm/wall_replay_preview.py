@@ -1,9 +1,9 @@
-"""Decode one local frame on hover without moving the replay player."""
+"""Show a separate video preview while scrubbing the replay timeline."""
 import math
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QProcess, QRect, QTimer, Qt
+from PySide6.QtCore import QObject, QPoint, QProcess, QRect, QTimer, Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QGridLayout, QLabel
 
 from .wall_replay_timeline import format_time
 
@@ -15,25 +15,29 @@ class ReplayPreview(QObject):
         self.tile = tile
         self.source = source
         self.executable = executable
-        self.card = QFrame(slider, Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowTransparentForInput)
-        self.card.setObjectName('ReplayHoverCard')
+        self.card = QFrame(slider, Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+                          | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
+        self.card.setObjectName('ReplayPreviewPane')
         self.card.setAttribute(Qt.WA_TranslucentBackground)
         self.card.setAttribute(Qt.WA_ShowWithoutActivating)
         self.card.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.card.setAccessibleName('回看目标画面预览')
-        self.card.setStyleSheet('#ReplayHoverCard {background: #14171c; border: 1px solid #585d67; border-radius: 8px;} '
-                                '#ReplayHoverCard QLabel {color: #e7ebf0; background: transparent; border: none;}')
-        layout = QVBoxLayout(self.card)
-        layout.setContentsMargins(5, 5, 5, 5)
-        layout.setSpacing(3)
+        self.card.setStyleSheet(
+            '#ReplayPreviewPane {background: #101216; border: 1px solid #585d67; border-radius: 9px;} '
+            '#ReplayPreviewPane QLabel {color: #f1f3f5; background: transparent; border: none;} '
+            '#ReplayPreviewPane #ReplayPreviewTime {background: rgba(12, 14, 19, 200); '
+            'border-radius: 7px; padding: 2px 6px;}')
+        layout = QGridLayout(self.card)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(0)
         self.label = QLabel(self.card, alignment=Qt.AlignCenter)
         policy = self.label.sizePolicy()
         policy.setRetainSizeWhenHidden(True)
         self.label.setSizePolicy(policy)
         self.label.hide()
-        self.caption = QLabel(self.card, alignment=Qt.AlignCenter)
-        layout.addWidget(self.label)
-        layout.addWidget(self.caption)
+        self.caption = QLabel(self.card, alignment=Qt.AlignCenter, objectName='ReplayPreviewTime')
+        layout.addWidget(self.label, 0, 0)
+        layout.addWidget(self.caption, 0, 0, Qt.AlignRight | Qt.AlignBottom)
         self.timer = QTimer(self, interval=120, singleShot=True)
         self.timer.timeout.connect(self._decode)
         self.process = QProcess(self)
@@ -43,16 +47,9 @@ class ReplayPreview(QObject):
         self._displayed = None
         self._time_text = ''
         self._running_time = self._displayed_time = ''
-        slider.setMouseTracking(True)
-        slider.installEventFilter(self)
+        slider.sliderPressed.connect(lambda: self.request(slider.sliderPosition()))
         slider.sliderMoved.connect(self.request)
-
-    def eventFilter(self, target, event):
-        if event.type() == QEvent.MouseMove and self.slider.isEnabled():
-            self.request(self.slider.value_at(event.position().x()))
-        elif event.type() == QEvent.Hide or (event.type() == QEvent.Leave and not self.slider.isSliderDown()):
-            self.hide()
-        return False
+        slider.sliderReleased.connect(self.hide)
 
     def request(self, position):
         media = self.source(position)
@@ -68,7 +65,8 @@ class ReplayPreview(QObject):
             self.caption.setText(self._time_text)
         else:
             self.caption.setText((self._displayed_time or self._time_text) + ' · 预览中')
-        width = max(96, min(180, self.tile.width() - 28))
+        video = self.tile.video
+        width = max(1, min(224, video.width() - 24, round(video.height() * .70)))
         self.label.setFixedSize(width, round(width * 9 / 16))
         self.card.adjustSize()
         self._place()
@@ -84,7 +82,7 @@ class ReplayPreview(QObject):
         self._running_time = self._time_text
         self.process.start(self.executable, ['-nostdin', '-hide_banner', '-loglevel', 'error',
             '-ss', f'{seconds:.3f}', '-i', str(path), '-frames:v', '1',
-            '-vf', 'scale=180:102:force_original_aspect_ratio=decrease', '-threads', '1',
+            '-vf', 'scale=224:126:force_original_aspect_ratio=decrease', '-threads', '1',
             '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1'])
 
     def _finished(self, code, _status):
@@ -102,6 +100,7 @@ class ReplayPreview(QObject):
             self._displayed_time = self._time_text if current else self._running_time
             self.label.setPixmap(picture.scaled(self.label.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
             self.label.show()
+            self.caption.raise_()
             self.caption.setText(self._displayed_time + ('' if current else ' · 预览中'))
         elif current:
             self.label.hide()
@@ -112,12 +111,13 @@ class ReplayPreview(QObject):
         self._place()
 
     def _place(self):
-        area = QRect(self.tile.mapToGlobal(QPoint()), self.tile.size()).intersected(
-            self.slider.screen().availableGeometry())
+        video = self.tile.video
+        bounds = QRect(video.mapToGlobal(QPoint()), video.size())
+        area = bounds.intersected(self.slider.screen().availableGeometry())
         if not area.isValid():
-            area = QRect(self.tile.mapToGlobal(QPoint()), self.tile.size())
-        bar_y = self.slider.mapToGlobal(QPoint()).y()
-        self.card.move(area.left() + 8, max(area.top(), bar_y - self.card.height() - 6))
+            area = bounds
+        bottom = min(area.bottom() + 1, self.slider.mapToGlobal(QPoint()).y())
+        self.card.move(area.left() + 8, max(area.top(), bottom - self.card.height() - 8))
 
     def hide(self):
         self._request = self._displayed = None

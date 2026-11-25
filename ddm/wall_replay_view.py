@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStyle, QStyleOp
 from shiboken6 import isValid
 
 from . import theme
-from .playback_controls import TileButton
+from .playback_controls import ReplayLatestButton
 from .player import TilePlayer
 from .ui import SettingsSlider
 from .video_surface import VideoSurface
@@ -17,6 +17,12 @@ from .wall_replay_timeline import format_time
 
 
 class ReplaySlider(SettingsSlider):
+    def event(self, event):
+        if event.type() in (QEvent.Hide, QEvent.UngrabMouse) and self.isSliderDown():
+            self.setSliderPosition(self.value())
+            self.setSliderDown(False)
+        return super().event(event)
+
     def value_at(self, x):
         option = QStyleOptionSlider()
         self.initStyleOption(option)
@@ -121,7 +127,7 @@ class TileReplayView(QObject):
         timeline.setSpacing(0)
         self.slider = ReplaySlider(track, fixed_width=False)
         self.slider.setFixedHeight(16)
-        self.slider.setAccessibleDescription('悬停或拖动查看目标画面，点击跳转')
+        self.slider.setAccessibleDescription('拖动时预览，松手后跳转')
         self.slider.setAccessibleName('回放时间轴')
         self.slider.setTracking(False)
         self.slider.setEnabled(False)
@@ -130,13 +136,10 @@ class TileReplayView(QObject):
         timeline.addWidget(self.slider)
         timeline.addWidget(self.scale)
         self.status = QLabel(self.widget, objectName='TileTitle')
-        self.latest = TileButton('最新', self.widget)
-        self.latest.setObjectName('TileCtrl')
-        self.latest.setProperty('tileButton', True)
+        self.status.setToolTip('当前可回看的缓存时长')
+        self.status.setAccessibleName(self.status.toolTip())
+        self.latest = ReplayLatestButton(self.widget)
         self.latest.setProperty('overVideo', bool(tile.bottom.property('overVideo')))
-        self.latest.setFixedSize(40, 24)
-        self.latest.setToolTip('回到最新时间')
-        self.latest.setAccessibleName(self.latest.toolTip())
         self.latest.clicked.connect(self.go_latest)
         layout.addWidget(track, 1)
         layout.addWidget(self.status)
@@ -263,18 +266,19 @@ class TileReplayView(QObject):
             self.sync_audio()
             self.historyChanged.emit()
 
-    def _sync_slider(self, position, text):
+    def _sync_slider(self, position):
         start = max(math.ceil(self.snapshot.start), math.ceil(self.snapshot.end - self._limit))
         end = max(start, math.ceil(self.snapshot.end))
         self.slider.setEnabled(end > start)
         self.latest.setEnabled(self.in_history or (bool(self.snapshot.clips) and not self.tile.room.get('live')))
-        self.status.setVisible(self.widget.width() >= 165)
+        self.status.setVisible(self.widget.width() >= 86)
+        retained = min(self._limit, self.snapshot.end - self.snapshot.start)
+        self.status.setText(('已缓存 ' if self.widget.width() >= 175 else '') + format_time(retained))
         if not self.slider.isSliderDown():
             with QSignalBlocker(self.slider):
                 self.slider.setRange(start, end)
                 self.slider.setValue(end if position is None else int(position))
             self.scale.set_duration(end - start)
-            self.status.setText(text if text else format_time(position - start))
 
     def _return_to_live(self):
         if self.in_history:
@@ -290,12 +294,11 @@ class TileReplayView(QObject):
 
     def update_position(self):
         if not self.in_history:
-            self._sync_slider(None, ('直播' if self.tile.room.get('live') else '已下播')
-                              if self.snapshot.clips else '缓存中…')
+            self._sync_slider(None)
             return
         local, duration = self.player.playback_timing()
         if local is None or not duration:
-            self._sync_slider(self._pending_seek, '载入中…')
+            self._sync_slider(self._pending_seek)
             return
         position = self._media.start + local
         if self._pending_seek is not None:
@@ -312,7 +315,7 @@ class TileReplayView(QObject):
         if position < max(self.snapshot.start, self.snapshot.end - self._limit) - .35:
             self._seek(max(self.snapshot.start, self.snapshot.end - self._limit))
             return
-        self._sync_slider(position, '')
+        self._sync_slider(position)
         eof = self.player._prop('eof-reached', False)
         if eof and not self.player.paused:
             if self.snapshot.end > self._media.end + .15:

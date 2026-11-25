@@ -374,6 +374,28 @@ class ReplayButton(TileButton):
             painter.drawEllipse(QPointF(center.x() + 8, center.y() + 8), 1.6, 1.6)
 
 
+class ReplayLatestButton(TileButton):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName('TileCtrl')
+        self.setProperty('tileButton', True)
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip('回到最新时间')
+        self.setAccessibleName(self.toolTip())
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        self._scale_press(painter)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.translate(QRectF(self.rect()).center())
+        painter.setPen(QPen(_icon_color(self), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPolygon(QPolygonF([QPointF(-6, -5), QPointF(2, 0), QPointF(-6, 5)]))
+        painter.drawLine(QPointF(5.5, -5), QPointF(5.5, 5))
+
+
 class DanmakuSettingsButton(TileButton):
     """Monochrome outline gear; never rendered through an emoji font."""
 
