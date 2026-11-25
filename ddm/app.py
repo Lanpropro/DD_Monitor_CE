@@ -307,6 +307,8 @@ class MainWindow(QMainWindow):
         self.picture_in_picture = PictureInPicture(self)
         self.sidebar.pictureInPictureRequested.connect(self.picture_in_picture.manage_from_sidebar)
         from .wall_quick_settings import WallQuickSettings
+        from .wall_replay import WallReplay
+        self.wall_replay = WallReplay(self)
         self.wall_quick_settings = WallQuickSettings(self)
         self.sidebar.wallSettingsRequested.connect(self.wall_quick_settings.open)
         from .wall_removal import WallRemoval
@@ -867,6 +869,7 @@ class MainWindow(QMainWindow):
         for thread in list(self._platform_info_running):
             thread.requestInterruption()
         self._stats_refresh_timer.stop()
+        self.wall_replay.shutdown()
         self.recorder.shutdown()
         self._audio_audit_timer.stop()      # 收尾期间别再去碰正在释放的播放器
         self._audio_device_timer.stop()
@@ -1317,6 +1320,9 @@ class MainWindow(QMainWindow):
         """右键菜单弹出前，收集本体录制和插件操作。"""
         manager = getattr(self, "plugins", None)
         collected = []
+        replay = getattr(self, 'wall_replay', None)
+        if replay is not None and replay.is_selected(tile):
+            collected.append(('回看这路直播…', lambda t=tile: replay.open_review(t)))
         session = self.recorder.sessions.get(tile)
         if not self._recording_enabled() or self.capture_control.monitors_recording(tile):
             pass
@@ -1503,6 +1509,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_meta(self) -> None:
         """只负责画面墙的显隐（右侧原来那行文字已经去掉，画面填满）。"""
+        self.wall_replay.sync()
         return self.account_control.refresh_meta()
 
     def _connect_danmaku_panel(self, panel):

@@ -91,6 +91,7 @@
       "selfcheck_continuous_corners",
       "selfcheck_workspace_pages",
       "selfcheck_recording_service",
+      "selfcheck_wall_replay",
       "selfcheck_recording",
       "selfcheck_recording_shutdown",
       "selfcheck_bili_plugin_boundary",
