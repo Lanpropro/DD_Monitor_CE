@@ -10,6 +10,9 @@ set "DDM_FOLDER_MOTION_CAPTURE=1"
 set "DDM_THEME_CAPTURE=1"
 set "DDM_FULLSCREEN_CAPTURE=1"
 set "PROJ=%~dp0"
+set "DDM_MATCH_QUICK_DANMAKU=1"
+set "DDM_MATCH_MONITOR=0"
+if exist "%PROJ%work\match-d3d11-prototype\presenter.exe" if exist "%PROJ%work\match-d3d11-prototype\mailbox.dll" set "DDM_MATCH_D3D11_DIR=%PROJ%work\match-d3d11-prototype"
 if /i "%~1"=="--mobile" goto mobile
 if exist "%PROJ%work\deps\PySide6\QtCore.pyd" set "PYTHONPATH=%PROJ%work\deps;%PYTHONPATH%"
 
@@ -85,6 +88,7 @@ if /i "%~1"=="--check-image-cache" goto imageCacheCheck
 if /i "%~1"=="--check-fullscreen-layers" goto fullscreenLayersCheck
 if /i "%~1"=="--check-wall-replacement" goto wallReplacementCheck
 if /i "%~1"=="--check-sc-layers" goto scLayersCheck
+if /i "%~1"=="--check-match-dev" goto matchDevCheck
 if /i "%~1"=="--check-stream-info" goto streamInfoCheck
 if /i "%~1"=="--check-playback-capture" goto playbackCaptureCheck
 if /i "%~1"=="--capture-playback" goto playbackCapture
@@ -101,8 +105,17 @@ if /i "%~1"=="--diagnose-wall-replacement" set "DDM_WALL_REPLACEMENT_CAPTURE=1"
 if /i "%~1"=="--diagnose-sc" set "DDM_SC_PAINT_CAPTURE=1"
 if /i "%~1"=="--diagnose-danmaku-motion" set "DDM_DANMAKU_MOTION_CAPTURE=1"
 if /i "%~1"=="--diagnose-match-d3d11" (
+    set "DDM_MATCH_QUICK_DANMAKU=0"
     set "DDM_DANMAKU_MOTION_CAPTURE=1"
     set "DDM_MATCH_D3D11_DIR=%PROJ%work\match-d3d11-prototype"
+)
+if /i "%~1"=="--diagnose-match-d3d11-quick" (
+    set "DDM_DANMAKU_MOTION_CAPTURE=1"
+    set "DDM_MATCH_D3D11_DIR=%PROJ%work\match-d3d11-prototype"
+    set "DDM_MATCH_QUICK_DANMAKU=1"
+    set "DDM_MATCH_MONITOR=1"
+    set "DDM_MATCH_GUI_DISPATCH=0"
+    set "DDM_MATCH_DESKTOP_CADENCE=1"
 )
 if /i "%~1"=="--diagnose-notice-close" set "DDM_NOTICE_CLOSE_CAPTURE=1"
 if /i "%~1"=="--diagnose-window-resize" set "DDM_WINDOW_RESIZE_CAPTURE=1"
@@ -590,6 +603,14 @@ set "QT_QPA_PLATFORM=offscreen"
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_main_notices.py" MainNoticesTests.test_live_notice_selects_one_replacement_without_expanding_full_wall MainNoticesTests.test_live_replacement_can_cancel_and_does_not_accept_sidebar_clicks MainNoticesTests.test_live_notice_uses_visible_empty_slot_before_replacement_and_skips_duplicates MainNoticesTests.test_live_notice_places_room_in_clicked_custom_grid_vacancy
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_wall_card_replacement.py"
+exit /b %errorlevel%
+
+:matchDevCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+set "DDM_NO_SAVE=1"
+set "DDM_CHECK_MODE=offline"
+set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_match_dev_launch.py"
 exit /b %errorlevel%
 
 :scLayersCheck

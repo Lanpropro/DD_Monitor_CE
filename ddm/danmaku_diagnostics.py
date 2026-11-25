@@ -2,6 +2,7 @@
 import functools
 import json
 import os
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -9,7 +10,7 @@ import time
 import traceback
 import weakref
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, Qt
 from shiboken6 import isValid
 
 
@@ -140,10 +141,24 @@ class MotionTrace:
         timer = QTimer(layer)
         timer.setInterval(100)
         self.timers.append(weakref.ref(timer))
+        quick_frames = None
+
+        def sample_quick():
+            nonlocal quick_frames
+            if quick_frames is None:
+                quick_frames = _QuickCadence(layer, self.write)
+                timer.setInterval(1000)
+                return
+            quick_frames.sample()
 
         def sample():
             if self.count >= self.LIMIT:
                 timer.stop()
+                if quick_frames is not None:
+                    quick_frames.stop()
+                return
+            if layer.property('matchWindowedDanmaku'):
+                sample_quick()
                 return
             rows = []
             for identifier, record in list(layer.items.items())[:4]:
@@ -177,7 +192,7 @@ class MotionTrace:
         @functools.wraps(original_move)
         def move(layer, identifier, x, y, speed=None):
             record = layer.items.get(identifier)
-            if record is not None:
+            if record is not None and not layer.property('matchWindowedDanmaku'):
                 trace.write('set-motion', id=identifier, x=x, y=y, speed=speed,
                             held=record.get('held', False), active=record['group'] in layer._active_groups,
                             callers=[f'{Path(frame.filename).name}:{frame.name}:{frame.lineno}'
@@ -299,3 +314,57 @@ class MotionTrace:
         VideoDanmaku.paintEvent = paint
         VideoDanmaku._stop_timer = stop
         VideoDanmaku.set_native_video = set_native_video
+
+
+class _QuickCadence:
+    """The render callback records a timestamp only; the GUI timer aggregates it."""
+
+    def __init__(self, layer, write):
+        self.layer = layer
+        self.write = write
+        self.timestamps = deque(maxlen=1024)
+        self.previous = None
+        self.connection = None
+        self.desktop_only = os.environ.get('DDM_MATCH_DESKTOP_CADENCE') == '1'
+        if not self.desktop_only:
+            self.connect()
+
+    def connect(self):
+        self.connection = self.layer.window.frameSwapped.connect(self.mark, Qt.DirectConnection)
+
+    def mark(self):
+        self.timestamps.append(time.perf_counter())
+
+    def stop(self):
+        if self.connection is not None:
+            self.layer.window.disconnect(self.connection)
+            self.connection = None
+
+    def sample(self):
+        if not self.desktop_only and self.connection is None:
+            self.timestamps.clear()
+            self.previous = None
+            self.connect()
+        stamps = [self.timestamps.popleft() for _ in range(len(self.timestamps))]
+        window = self.layer.window
+        if not window.isExposed() or not self.layer._active_groups:
+            self.previous = None
+            return
+        sequence = stamps if self.previous is None else [self.previous, *stamps]
+        gaps = [right - left for left, right in zip(sequence, sequence[1:])]
+        if stamps:
+            self.previous = stamps[-1]
+        overlay = self.layer.parent.video_danmaku
+        if self.desktop_only:
+            # Desktop probes measure the displayed glyphs. The render thread must never
+            # enter Python while the GUI waits for the Quick window to hide.
+            self.write('quick-window-state', time=datetime.now().astimezone().isoformat(timespec='milliseconds'),
+                       comments=len(overlay.comments), window_id=int(window.winId()), dpr=window.devicePixelRatio(),
+                       scroll_bottom=overlay.y() + min(overlay.height(), overlay.lane_count() * overlay.lane_height()))
+            return
+        self.write('quick-cadence', time=datetime.now().astimezone().isoformat(timespec='milliseconds'),
+                   comments=len(overlay.comments), swaps=len(stamps), swap_gap_ms=_milliseconds(gaps),
+                   gap_count=len(gaps),
+                   over_50_ms=sum(gap > .05 for gap in gaps), over_100_ms=sum(gap > .1 for gap in gaps),
+                   window_id=int(window.winId()), dpr=window.devicePixelRatio(),
+                   scroll_bottom=overlay.y() + min(overlay.height(), overlay.lane_count() * overlay.lane_height()))

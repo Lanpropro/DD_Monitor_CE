@@ -12,20 +12,34 @@ from unittest.mock import Mock, patch
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QTimer, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from ddm.danmaku_diagnostics import _LayeredPaintTrace
+from ddm.danmaku_diagnostics import _LayeredPaintTrace, _QuickCadence
 from ddm.danmaku_float_window import DanmakuFloatWindow
 from ddm.video_danmaku import VideoDanmaku
 from ddm.video_danmaku_quick import QuickDanmakuLayer
 from dev.diagnose_danmaku_motion import MotionTrace
 from dev.match_gui_dispatch import install as install_match_gui_dispatch
+from dev.match_quick_trial import install_plugin_source
 
 
 class MotionDiagnosticsTests(unittest.TestCase):
+    def test_match_source_override_leaves_other_plugins_on_their_normal_paths(self):
+        class Manager:
+            def _load_module(self, name, path):
+                return name, path
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'plugin.py'
+            source.touch()
+            install_plugin_source(Manager, source)
+            manager = Manager()
+            self.assertEqual(manager._load_module('match_sync', 'installed.py'), ('match_sync', str(source)))
+            self.assertEqual(manager._load_module('other', 'other.py'), ('other', 'other.py'))
+
     def test_native_raster_trial_uses_configured_motion_interval(self):
         app = QApplication.instance() or QApplication([])
         overlay = VideoDanmaku()
@@ -105,6 +119,54 @@ class MotionDiagnosticsTests(unittest.TestCase):
         timeline.events.clear()
         notify(MainWindow(), QEvent.UpdateRequest, lambda: advance(1))
         self.assertFalse(any(label.startswith('qt.main_update_') for label, *_rest in timeline.events))
+
+    def test_quick_swap_timestamps_are_batched_separately_from_raster_paints(self):
+        class Window(QObject):
+            frameSwapped = Signal()
+
+            def isExposed(self):
+                return True
+
+            def winId(self):
+                return 123
+
+            def devicePixelRatio(self):
+                return 1.25
+
+        overlay = Mock(comments=[object()])
+        overlay.y.return_value = 10
+        overlay.height.return_value = 900
+        overlay.lane_height.return_value = 30
+        overlay.lane_count.return_value = 12
+        layer = SimpleNamespace(window=Window(), _active_groups={1},
+                                parent=SimpleNamespace(video_danmaku=overlay))
+        emit = Mock()
+        cadence = _QuickCadence(layer, emit)
+        with patch('ddm.danmaku_diagnostics.time.perf_counter', side_effect=[1, 1.020, 1.100, 2]):
+            layer.window.frameSwapped.emit()
+            layer.window.frameSwapped.emit()
+            layer.window.frameSwapped.emit()
+            emit.assert_not_called()
+            cadence.sample()
+            cadence.stop()
+            layer.window.frameSwapped.emit()
+        stage, = emit.call_args.args
+        row = emit.call_args.kwargs
+        self.assertEqual(stage, 'quick-cadence')
+        self.assertEqual((row['swaps'], row['over_50_ms'], row['over_100_ms']), (3, 1, 0))
+        self.assertEqual(row['gap_count'], 2)
+        self.assertEqual(row['scroll_bottom'], 370)
+        self.assertEqual(row['swap_gap_ms']['max'], 80)
+        self.assertEqual(len(cadence.timestamps), 0)
+        with patch.dict(os.environ, DDM_MATCH_DESKTOP_CADENCE='1'):
+            desktop = _QuickCadence(layer, emit)
+            layer.window.frameSwapped.emit()
+            desktop.sample()
+            self.assertIsNone(desktop.connection)
+            self.assertEqual(len(desktop.timestamps), 0)
+            self.assertEqual(emit.call_args.args, ('quick-window-state',))
+            self.assertNotIn('swaps', emit.call_args.kwargs)
+            desktop.stop()
 
     def test_match_arrivals_check_projected_lane_without_an_extra_tick(self):
         app = QApplication.instance() or QApplication([])

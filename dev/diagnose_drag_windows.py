@@ -30,6 +30,10 @@ else:
         from dev.diagnose_danmaku_motion import MotionTrace
         from dev.match_gui_dispatch import install as install_match_gui_dispatch
         from ddm import app as app_module
+        if os.environ.get('DDM_MATCH_QUICK_DANMAKU') == '1' and (source := os.environ.get('DDM_MATCH_QUICK_PLUGIN')):
+            from ddm.plugins import PluginManager
+            from dev.match_quick_trial import install_plugin_source
+            install_plugin_source(PluginManager, source)
         install_match_gui_dispatch(app_module)
         motion_trace = MotionTrace(ROOT / 'logs' / 'danmaku-motion.jsonl')
         motion_trace.install()
