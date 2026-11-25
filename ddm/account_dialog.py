@@ -12,6 +12,7 @@ from .bili import FollowLoader
 from .room_dialogs import FollowImportDialog
 from .account_widgets import AccountRow
 from .corner_geometry import continuous_path
+from .ui.basics import ActionButton
 
 
 from .account_workers import (FollowAccountResolver)
@@ -477,9 +478,7 @@ class AccountPlatformDialog(QDialog):
             page.resolve_status.setWordWrap(True)
             page.layout().insertWidget(2, page.resolve_status)
             page.resolve_status.setVisible(not callable(getattr(self.providers["douyin"], "follow_account_reference", None)))
-            page.resolve_button = QPushButton("补充识别", page)
-            page.resolve_button.setObjectName("IconButton")
-            page.resolve_button.setCursor(Qt.PointingHandCursor)
+            page.resolve_button = ActionButton("补充识别", page)
             page.resolve_button.setAutoDefault(False)
             page.resolve_button.clicked.connect(lambda: self._resolve_accounts(page))
             page.secondary_actions.addWidget(page.resolve_button)

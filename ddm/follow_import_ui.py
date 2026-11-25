@@ -30,7 +30,7 @@ class ImportPlatformTabs(QWidget):
 
     selectionRequested = Signal(str)
 
-    def __init__(self, platforms, parent=None, *, segmented=False):
+    def __init__(self, platforms, parent=None):
         super().__init__(parent)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.setMinimumHeight(theme.CONTROL_HEIGHT)
@@ -40,20 +40,19 @@ class ImportPlatformTabs(QWidget):
         self.actions = {}
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        surface = (_LoginSegments(self, objectName='LoginPlatformSegments') if segmented
-                   else QWidget(self, objectName='ImportPlatformButtons'))
-        surface.setAttribute(Qt.WA_StyledBackground, segmented)
+        surface = _LoginSegments(self, objectName='LoginPlatformSegments')
+        surface.setAttribute(Qt.WA_StyledBackground)
         outer.addWidget(surface)
         outer.addStretch(1)
         self._row = QHBoxLayout(surface)
-        inset = 3 if segmented else 0
+        inset = 3
         self._row.setContentsMargins(inset, inset, inset, inset)
-        self._row.setSpacing(2 if segmented else 4)
+        self._row.setSpacing(2)
         self._row.setSizeConstraint(QLayout.SetNoConstraint)
         self.menu = QMenu(self)
         for kind, label in platforms:
             button = QPushButton(label)
-            button.setObjectName('LoginPlatformSegment' if segmented else 'IconButton')
+            button.setObjectName('LoginPlatformSegment')
             button.setCheckable(True)
             button.setAutoDefault(False)
             button.setCursor(Qt.PointingHandCursor)
@@ -63,8 +62,7 @@ class ImportPlatformTabs(QWidget):
                 path = os.path.join(BRAND_ASSETS_DIR, 'platforms', 'generic.svg')
             button.setIcon(QIcon(path))
             button.setIconSize(QSize(18, 18))
-            button.setFixedSize(min(148, max(54 if segmented else 64,
-                                             button.fontMetrics().horizontalAdvance(label) + (34 if segmented else 44))),
+            button.setFixedSize(min(148, max(54, button.fontMetrics().horizontalAdvance(label) + 34)),
                                 theme.CONTROL_HEIGHT - 2 * inset)
             button.clicked.connect(lambda _checked=False, key=kind: self.selectionRequested.emit(key))
             self._row.addWidget(button, 0, Qt.AlignTop)
@@ -75,7 +73,7 @@ class ImportPlatformTabs(QWidget):
             action.triggered.connect(lambda _checked=False, key=kind: self.selectionRequested.emit(key))
             self.actions[kind] = action
         self.more = QPushButton('…')
-        self.more.setObjectName('LoginPlatformSegment' if segmented else 'IconButton')
+        self.more.setObjectName('LoginPlatformSegment')
         self.more.setAutoDefault(False)
         self.more.setFixedSize(34, theme.CONTROL_HEIGHT - 2 * inset)
         self.more.setCursor(Qt.PointingHandCursor)
@@ -85,12 +83,10 @@ class ImportPlatformTabs(QWidget):
         self.more.setStyleSheet('QPushButton {padding:0;} '
                                'QPushButton::menu-indicator {image:none; width:0;}')
         self._row.addWidget(self.more, 0, Qt.AlignTop)
-        self._selection = None
-        if segmented:
-            self._selection = surface.indicator = SegmentMotion(
-                surface, self._segment_rects, lambda: self._current, self._choose_segment)
-            for button in self.buttons.values():
-                self._selection.watch(button)
+        self._selection = surface.indicator = SegmentMotion(
+            surface, self._segment_rects, lambda: self._current, self._choose_segment)
+        for button in self.buttons.values():
+            self._selection.watch(button)
 
     def _segment_rects(self):
         return {key: QRectF(button.geometry()).adjusted(0, 0, 0, -1) for key, button in self.buttons.items()
@@ -131,9 +127,8 @@ class ImportPlatformTabs(QWidget):
             button.setVisible(key in visible)
             self.actions[key].setVisible(key not in visible)
         self.more.setVisible(len(visible) < len(self.buttons))
-        if self._selection is not None:
-            self._row.activate()
-            self._selection.sync()
+        self._row.activate()
+        self._selection.sync()
 
 
 class AccountImportBar(QWidget):
@@ -158,24 +153,29 @@ class AccountImportBar(QWidget):
             self.account.setStyleSheet('QFrame#ImportAccount {background:transparent; border:none;}')
             self.account.setMinimumWidth(0)
             self.account.setCursor(Qt.ArrowCursor)
-            self.refresh = RefreshButton(self, size=30, object_name='IconButton')
+            self.refresh = RefreshButton(self, object_name='NavigationButton')
+            self.refresh.setFixedSize(self.titlebar.close_button.size())
             self.refresh.setAccessibleName('刷新关注列表')
             self.refresh.setToolTip('重新读取当前平台关注')
             self.titlebar.row.insertWidget(self.titlebar.row.count() - 1, self.account)
             self.titlebar.row.insertWidget(self.titlebar.row.count() - 1, self.refresh)
         layout.addWidget(self.titlebar)
-        self.platform = ImportPlatformTabs(platforms, self, segmented=login_only)
+        self.platform = ImportPlatformTabs(platforms, self)
         if login_only:
             self.platform.more.setAccessibleName('其他登录平台')
         layout.addWidget(self.platform)
 
     def set_account(self, account, kind):
         self.account.set_account(account.get('uname') or ('已登录' if account else ''),
-                                 account.get('_pixmap'), platform=kind)
+                                 account.get('_pixmap'), platform=kind, uid=account.get('uid'))
         self.account.arrow.hide()
         self.account.platform_badge.hide()
-        text_width = self.account.name.fontMetrics().horizontalAdvance(self.account.name.text())
-        self.account.setFixedWidth(min(160, max(78, text_width + 52)))
+        row = self.account.layout()
+        margins = row.contentsMargins()
+        inset = margins.left() + margins.right() + self.account.avatar.width() + row.spacing()
+        name_width = self.account.name.sizeHint().width()
+        id_width = self.account.account_id.sizeHint().width() if self.account.uid else 0
+        self.account.setFixedWidth(max(78, inset + id_width, min(200, inset + name_width)))
 
 
 def paint_import_surface(widget):

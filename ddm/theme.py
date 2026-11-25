@@ -1391,7 +1391,7 @@ QPushButton#IconButton[cacheRefreshing="true"]:disabled {{
 #PrimaryButton:hover {{
     background: {style_mix("ACCENT", "#ffffff", 0.12)};
 }}
-#PrimaryButton[updateAction="true"]:disabled {{
+#PrimaryButton[updateAction="true"]:disabled, #FollowImportPage #PrimaryButton:disabled {{
     background: {CONTENT}; color: {TEXT3}; border: 1px solid {BORDER_STRONG};
 }}
 QPushButton#PrimaryButton:pressed {{

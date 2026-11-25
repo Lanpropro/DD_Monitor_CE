@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QMenu, QLineEdit, QListWidget, QListWidgetItem,
-    QPushButton, QSizePolicy, QVBoxLayout, QWidget
+    QSizePolicy, QVBoxLayout, QWidget
 )
 from . import theme
 from .follow_folders import default_folder
@@ -12,6 +12,7 @@ from .folder_icons import create_folder_dialog
 from .search import matches_text
 from .motion import AnimatedDialog
 from .follow_import_ui import FollowImportDelegate, FollowImportItem, FollowImportList
+from .ui.basics import ActionButton
 from .ui.select import SelectControl
 from pypinyin import lazy_pinyin
 
@@ -30,6 +31,7 @@ class FollowImportDialog(QDialog):
         super().__init__(parent)
         self.room_menu = room_menu
         self.channels = channels
+        self.setObjectName("FollowImportPage")
         self.setWindowTitle("导入频道" if channels else "导入关注")
         self.resize(660, 620)
         self.rooms = rooms
@@ -84,8 +86,7 @@ class FollowImportDialog(QDialog):
         self.folder_controls = QWidget()
         folder_row = QHBoxLayout(self.folder_controls)
         folder_row.setContentsMargins(0, 0, 0, 0)
-        self.folder_button = QPushButton(default_folder(folders)["name"])
-        self.folder_button.setObjectName("IconButton")
+        self.folder_button = ActionButton(default_folder(folders)["name"])
         self.folder_button.setMaximumWidth(160)
         self.folder_button.setAutoDefault(False)
         self.folder_button.setToolTip("仅为新增频道设置文件夹" if channels else
@@ -115,9 +116,7 @@ class FollowImportDialog(QDialog):
                 ("勾选直播中", "从当前筛选结果补选正在直播的主播，保留原有勾选", self._check_live)):
             if channels and handler == self._check_live:
                 continue
-            button = QPushButton(text)
-            button.setObjectName("IconButton")
-            button.setCursor(Qt.PointingHandCursor)
+            button = ActionButton(text)
             button.setAutoDefault(False)
             button.setToolTip(tip)
             button.clicked.connect(handler)
@@ -177,11 +176,10 @@ class FollowImportDialog(QDialog):
         self.confirm_controls = QWidget()
         buttons = QHBoxLayout(self.confirm_controls)
         buttons.setContentsMargins(0, 0, 0, 0)
-        cancel = QPushButton("取消")
-        cancel.setObjectName("IconButton")
+        cancel = ActionButton("取消")
         cancel.setAutoDefault(False)
         cancel.clicked.connect(self.reject)
-        confirm = QPushButton("导入频道" if channels else "添加 0 位主播")
+        confirm = ActionButton("导入频道" if channels else "添加 0 位主播")
         self.import_button = confirm
         confirm.setObjectName("PrimaryButton")
         confirm.setAutoDefault(False)

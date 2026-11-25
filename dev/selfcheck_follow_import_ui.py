@@ -431,7 +431,8 @@ class FollowImportUITests(unittest.TestCase):
         owner = QWidget()
         owner.resize(430, 800)
         owner.plugins = SimpleNamespace(_platform_owner={})
-        owner._accounts = {'bilibili': dict(uname='测试账号')}
+        uid = '123456789'
+        owner._accounts = {'bilibili': dict(uname='测试账号', uid=uid)}
         owner._closing = False
         owner.sidebar = SimpleNamespace(rooms=lambda: [], folder_state=lambda: [], create_folder=lambda _: None)
         owner._start_avatar_loader = lambda *_: None
@@ -446,9 +447,20 @@ class FollowImportUITests(unittest.TestCase):
             self.assertTrue(dialog.import_bar.platform.buttons['bilibili'].isChecked())
             self.assertEqual(dialog.width(), 430)
             tabs = dialog.import_bar.platform
+            account = dialog.import_bar.account
+            self.assertEqual(tabs.buttons['bilibili'].parentWidget().objectName(), 'LoginPlatformSegments')
+            self.assertEqual(dialog.import_bar.refresh.objectName(), 'NavigationButton')
+            self.assertEqual(dialog.import_bar.refresh.size(), dialog.import_bar.titlebar.close_button.size())
             for width in (430, 700, 430):
                 dialog.resize(width, dialog.height())
                 QTest.qWait(15)
+                self.assertTrue(account.account_id.isVisible())
+                self.assertEqual(account.account_id.text(), f'ID: {uid}')
+                self.assertGreaterEqual(account.account_id.width(),
+                                        account.account_id.fontMetrics().horizontalAdvance(f'ID: {uid}'))
+                account_right = account.mapTo(dialog, account.rect().topRight()).x()
+                refresh_left = dialog.import_bar.refresh.mapTo(dialog, QPoint()).x()
+                self.assertLess(account_right, refresh_left)
                 for button in [*tabs.buttons.values(), tabs.more]:
                     if button.isVisible():
                         rect = button.rect().translated(button.mapTo(tabs, QPoint()))
@@ -456,9 +468,23 @@ class FollowImportUITests(unittest.TestCase):
             self.assertTrue(dialog.windowFlags() & Qt.FramelessWindowHint)
             self.assertTrue(dialog.testAttribute(Qt.WA_TranslucentBackground))
             self.assertEqual(dialog.grab().toImage().pixelColor(0, 0).alpha(), 0)
-            self.assertLessEqual(dialog.import_bar.account.width(), 200)
-            name = dialog.import_bar.account.name
-            self.assertGreaterEqual(name.width(), name.fontMetrics().horizontalAdvance(name.text()))
+            self.assertEqual(account.name.text(), '测试账号')
+            owner._accounts['bilibili']['uname'] = '很长的账号昵称' * 12
+            dialog._update_platform_labels()
+            QTest.qWait(15)
+            self.assertLessEqual(account.width(), 200)
+            self.assertTrue(account.name.text().endswith('…'))
+            self.assertEqual(account.account_id.text(), f'ID: {uid}')
+            dialog.resize(700, dialog.height())
+            extended_uid = uid + '0123456789'
+            owner._accounts['bilibili']['uid'] = extended_uid
+            dialog._update_platform_labels()
+            QTest.qWait(15)
+            self.assertEqual(account.account_id.text(), f'ID: {extended_uid}')
+            owner._accounts['bilibili']['uid'] = uid
+            dialog._update_platform_labels()
+            QTest.qWait(15)
+            dialog.resize(430, dialog.height())
             original = dialog.page
             dialog.import_bar.refresh.click()
             self.assertIsNot(dialog.page, original)
@@ -468,13 +494,29 @@ class FollowImportUITests(unittest.TestCase):
             dialog._busy(False)
             QTest.mouseClick(dialog.import_bar.platform.buttons['test'], Qt.LeftButton)
             self.assertEqual(dialog.kind, 'test')
+            self.assertTrue(account.account_id.isHidden())
             self.assertFalse(dialog.import_bar.refresh.isEnabled())
             QTest.mouseClick(dialog.import_bar.platform.buttons['bilibili'], Qt.LeftButton)
+            QTest.qWait(15)
             self.assertIsInstance(dialog.page, FollowImportDialog)
+            self.assertEqual(account.account_id.text(), f'ID: {uid}')
             self.assertEqual(dialog.width(), 430)
             dialog.import_bar.titlebar.close_button.click()
             self.assertFalse(dialog.isVisible())
         owner.close()
+
+    def test_import_actions_use_shared_buttons(self):
+        from ddm.ui import ActionButton
+        page = self.page
+        self.assertTrue(all(isinstance(button, ActionButton)
+                            for button in (*page.filter_buttons, page.folder_button, page.import_button)))
+        cancel = next(button for button in page.confirm_controls.findChildren(ActionButton)
+                      if button.text() == '取消')
+        self.assertEqual(cancel.objectName(), 'IconButton')
+        self.assertEqual(page.import_button.objectName(), 'PrimaryButton')
+        self.assertFalse(page.import_button.isEnabled())
+        page.filter_buttons[0].click()
+        self.assertTrue(page.import_button.isEnabled())
 
     def test_import_reuses_sidebar_avatar_before_requesting_visible_rows(self):
         owner = QWidget()
