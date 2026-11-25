@@ -1,5 +1,7 @@
 """Select replay sources directly on a schematic of the current wall."""
 
+import math
+
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -12,6 +14,15 @@ from .room_choice import PreviewAvatar
 from .settings_window import SettingsTitleBar
 from .ui import ActionButton, ElidedLabel, StepperControl, page_header
 from .wall_replay_settings import DEFAULT_MINUTES, MAX_MINUTES
+
+
+FALLBACK_MBPS = 6
+
+
+def _disk_size(megabytes):
+    if megabytes >= 1000:
+        return f'{megabytes / 1000:.2f}'.rstrip('0').rstrip('.') + ' GB'
+    return f'{megabytes:.1f}'.rstrip('0').rstrip('.') + ' MB'
 
 
 class ReplayPaneChoice(QPushButton):
@@ -135,6 +146,10 @@ class ReplaySelection(QDialog):
             layout.addLayout(grid)
 
         self.minutes = {}
+        self._rooms = rooms
+        self._rates = {}
+        self.estimates = {}
+        self.total_estimate = QLabel(self, wordWrap=True, objectName='SettingsHint')
         heading = QLabel('缓存时长（分钟）', body, objectName='SectionLabel')
         layout.addWidget(heading)
         for room_id, button in self.checks.items():
@@ -149,19 +164,28 @@ class ReplaySelection(QDialog):
             spin.setValue(durations.get(room_id, DEFAULT_MINUTES))
             spin.setAccessibleName(f'{name} 的缓存时长（分钟）')
             text.setBuddy(spin)
-            duration.addWidget(text, 1)
+            detail = QVBoxLayout()
+            detail.setSpacing(2)
+            detail.addWidget(text)
+            estimate = QLabel(row_widget, objectName='SettingsHint')
+            detail.addWidget(estimate)
+            duration.addLayout(detail, 1)
             duration.addWidget(StepperControl(spin))
             self.minutes[room_id] = spin
+            self.estimates[room_id] = estimate
             layout.addWidget(row_widget)
             row_widget.setVisible(button.isChecked())
             button.toggled.connect(row_widget.setVisible)
             button.toggled.connect(lambda _checked: heading.setVisible(bool(self.selected_rooms())))
+            button.toggled.connect(self._update_estimates)
+            spin.valueChanged.connect(self._update_estimates)
         heading.setVisible(bool(self.selected_rooms()))
         hint = QLabel('确认后每路会额外拉取一个直播流用于缓存。点击直播格控制栏的回放图标打开时间轴，'
                       '取消勾选或下墙会清理缓存。',
                       wordWrap=True, objectName='SettingsHint')
         layout.addWidget(hint)
 
+        outer.addWidget(self.total_estimate)
         controls = QHBoxLayout()
         controls.addStretch()
         cancel = ActionButton('取消', self)
@@ -173,6 +197,28 @@ class ReplaySelection(QDialog):
         controls.addWidget(cancel)
         controls.addWidget(self.confirm)
         outer.addLayout(controls)
+        self._update_estimates()
+
+    def _update_estimates(self):
+        selected = self.selected_rooms()
+        total = 0
+        fallback_count = 0
+        for room_id in selected:
+            if room_id not in self._rates:
+                player = self.parentWidget().players.get(self._rooms[room_id])
+                info = player.stream_info() if player is not None else {}
+                video, audio = (info.get(key) for key in ('video_bitrate', 'audio_bitrate'))
+                video = video if isinstance(video, (int, float)) and math.isfinite(video) and video > 0 else 0
+                audio = audio if isinstance(audio, (int, float)) and math.isfinite(audio) and audio > 0 else 0
+                self._rates[room_id] = ((video + audio) / 1_000_000 if video else FALLBACK_MBPS, not video)
+            mbps, fallback = self._rates[room_id]
+            megabytes = mbps * self.minutes[room_id].value() * 60 / 8
+            self.estimates[room_id].setText(f'约 {_disk_size(megabytes)}')
+            total += megabytes
+            fallback_count += fallback
+        note = (f' · {"部分直播" if fallback_count < len(selected) else "每路"}按 {FALLBACK_MBPS} Mbps 估算'
+                if fallback_count else '')
+        self.total_estimate.setText(f'缓存存满预计占用 {_disk_size(total)}{note}')
 
     def _add_wall_cells(self, wall, rooms, selected, faces):
         for index, tile in enumerate(wall.tiles, 1):

@@ -149,6 +149,27 @@ class WallReplayTests(unittest.TestCase):
         self.assertEqual(dialog.selected_rooms(), ())
         self.assertEqual({key: spin.value() for key, spin in dialog.minutes.items()}, saved)
 
+    def test_picker_estimates_disk_use_from_bitrate_duration_and_selection(self):
+        window = self.window_with_live_rooms()
+        player = Mock()
+        player.stream_info.return_value = {'video_bitrate': 4_800_000, 'audio_bitrate': 200_000}
+        with patch.dict(window.players, {window.wall.tiles[0]: player}):
+            window.sidebar.replay_button.click()
+            dialog = window.wall_replay.dialog
+            self.assertEqual(dialog.total_estimate.text(), '缓存存满预计占用 0 MB')
+            QTest.mouseClick(dialog.checks['1'], Qt.LeftButton)
+            dialog.minutes['1'].setValue(5)
+            self.assertEqual(dialog.estimates['1'].text(), '约 187.5 MB')
+            self.assertEqual(dialog.total_estimate.text(), '缓存存满预计占用 187.5 MB')
+            QTest.mouseClick(dialog.checks['2'], Qt.LeftButton)
+            dialog.minutes['2'].setValue(20)
+            self.assertEqual(dialog.estimates['2'].text(), '约 900 MB')
+            self.assertEqual(dialog.total_estimate.text(), '缓存存满预计占用 1.09 GB · 部分直播按 6 Mbps 估算')
+            QTest.mouseClick(dialog.checks['1'], Qt.LeftButton)
+            self.assertEqual(dialog.total_estimate.text(), '缓存存满预计占用 900 MB · 每路按 6 Mbps 估算')
+            player.stream_info.assert_called_once()
+            dialog.reject()
+
     def test_picker_anchors_and_uses_the_shape_of_the_current_wall(self):
         window = self.window_with_live_rooms()
         sidebar = window.sidebar
