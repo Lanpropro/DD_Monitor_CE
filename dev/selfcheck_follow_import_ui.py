@@ -192,6 +192,7 @@ class FollowImportUITests(unittest.TestCase):
         self.assertEqual(self.page.import_button.text(), '添加 2 位主播')
 
     def test_responsive_footer_and_folder_action_lifetime(self):
+        from PySide6.QtWidgets import QStyle, QStyleOptionButton
         for width in (700, 430, 700, 430):
             self.page.resize(width, 620)
             QTest.qWait(20)
@@ -199,6 +200,20 @@ class FollowImportUITests(unittest.TestCase):
             for control in (self.page.folder_button, self.page.import_button):
                 rect = control.rect().translated(control.mapTo(self.page, QPoint()))
                 self.assertTrue(self.page.rect().contains(rect), (width, rect))
+            folder = self.page.folder_button
+            self.assertEqual(folder.mapTo(self.page, QPoint()).x(), self.page.list.x())
+            self.assertGreaterEqual(folder.width(), 210 if width == 700 else 140)
+            self.assertEqual(folder.height(), self.page.sort_control.height())
+            self.assertTrue(folder.property('followFolderSelect'))
+            option = QStyleOptionButton()
+            folder.initStyleOption(option)
+            content = folder.style().subElementRect(QStyle.SE_PushButtonContents, option, folder)
+            self.assertGreaterEqual(content.left(), 10)
+            self.assertLess(folder.mapTo(self.page, folder.rect().topRight()).x(),
+                            self.page.confirm_controls.mapTo(self.page, QPoint()).x())
+            if width == 700:
+                self.assertLess(folder.mapTo(self.page, folder.rect().topRight()).x(),
+                                self.page.header.mapTo(self.page, QPoint()).x())
             action = next(a for a in self.page.folder_button.menu().actions() if a.data() == 'games')
             action.trigger()
             self.assertEqual(self.page.folder_id, 'games')

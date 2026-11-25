@@ -1347,6 +1347,12 @@ QLabel#SettingsHint[settingsTextContrast="true"] {{color: #d9dde4;}}
     border: 1px solid rgba(0, 161, 214, 0.45);
     color: {ACCENT};
 }}
+#IconButton[followFolderSelect="true"] {{
+    border-radius: {RADIUS_MD}px;
+    text-align: left;
+    min-height: {CONTROL_HEIGHT - 2}px;
+    color: {TEXT1};
+}}
 QPushButton#IconButton:pressed {{
     background: {style_mix("CONTENT", "#000000", 0.12)};
     border: 1px solid {BORDER};

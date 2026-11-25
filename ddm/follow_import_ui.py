@@ -12,6 +12,7 @@ from .playback_controls import RefreshButton
 from .corner_geometry import continuous_path
 from .widget_support import BRAND_ASSETS_DIR
 from .settings_window import SettingsTitleBar
+from .ui.basics import ActionButton
 from .ui.selection import SegmentMotion
 
 
@@ -185,6 +186,23 @@ def paint_import_surface(widget):
     painter.fillPath(path, theme.qcolor(theme.BG))
     painter.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
     painter.drawPath(path)
+
+
+class FollowImportFolderButton(ActionButton):
+    def __init__(self, text):
+        super().__init__(text)
+        self.setProperty("followFolderSelect", True)
+        self.setAccessibleName("选择导入文件夹")
+        self.setFixedHeight(theme.CONTROL_HEIGHT)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        self.setMaximumWidth(220)
+        self.setAutoDefault(False)
+
+    def sizeHint(self):
+        return QSize(self.maximumWidth(), theme.CONTROL_HEIGHT)
+
+    def minimumSizeHint(self):
+        return QSize(128, theme.CONTROL_HEIGHT)
 
 
 class FollowImportItem(QListWidgetItem):

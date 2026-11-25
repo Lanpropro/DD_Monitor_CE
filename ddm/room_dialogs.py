@@ -11,7 +11,7 @@ from .follow_folders import default_folder
 from .folder_icons import create_folder_dialog
 from .search import matches_text
 from .motion import AnimatedDialog
-from .follow_import_ui import FollowImportDelegate, FollowImportItem, FollowImportList
+from .follow_import_ui import FollowImportDelegate, FollowImportFolderButton, FollowImportItem, FollowImportList
 from .ui.basics import ActionButton
 from .ui.select import SelectControl
 from pypinyin import lazy_pinyin
@@ -86,9 +86,7 @@ class FollowImportDialog(QDialog):
         self.folder_controls = QWidget()
         folder_row = QHBoxLayout(self.folder_controls)
         folder_row.setContentsMargins(0, 0, 0, 0)
-        self.folder_button = ActionButton(default_folder(folders)["name"])
-        self.folder_button.setMaximumWidth(160)
-        self.folder_button.setAutoDefault(False)
+        self.folder_button = FollowImportFolderButton(default_folder(folders)["name"])
         self.folder_button.setToolTip("仅为新增频道设置文件夹" if channels else
                                       "选择本次新增主播的文件夹")
         folder_menu = QMenu(self.folder_button)
@@ -97,7 +95,8 @@ class FollowImportDialog(QDialog):
         for folder_id, name in options:
             _add_folder_option(self, folder_menu, folder_id, name)
         self.folder_button.setMenu(folder_menu)
-        folder_row.addWidget(self.folder_button)
+        folder_row.addWidget(self.folder_button, 1)
+        folder_row.addStretch()
         folder_menu.addSeparator()
         self.new_folder_action = folder_menu.addAction("新建文件夹…")
         self.new_folder_action.setEnabled(folder_creator is not None)
@@ -170,9 +169,9 @@ class FollowImportDialog(QDialog):
         self.secondary_actions = QHBoxLayout()
         layout.addLayout(self.secondary_actions)
         self.footer = QGridLayout()
-        self.footer.setColumnStretch(0, 1)
-        self.footer.addWidget(self.header, 0, 0)
-        self.footer.addWidget(self.folder_controls, 1, 0)
+        self.footer.setColumnStretch(1, 1)
+        self.footer.addWidget(self.folder_controls, 0, 0)
+        self.footer.addWidget(self.header, 0, 1)
         self.confirm_controls = QWidget()
         buttons = QHBoxLayout(self.confirm_controls)
         buttons.setContentsMargins(0, 0, 0, 0)
@@ -186,7 +185,7 @@ class FollowImportDialog(QDialog):
         confirm.clicked.connect(self.accept)
         buttons.addWidget(cancel)
         buttons.addWidget(confirm)
-        self.footer.addWidget(self.confirm_controls, 1, 2)
+        self.footer.addWidget(self.confirm_controls, 0, 2)
         layout.addLayout(self.footer)
 
         self.sort_control.setEnabled(not self._populating)
@@ -389,8 +388,8 @@ class FollowImportDialog(QDialog):
             self.footer.removeWidget(self.header)
             self.footer.removeWidget(self.confirm_controls)
             self.footer.removeWidget(self.folder_controls)
-            self.footer.addWidget(self.header, 0, 0, 1, 1 if wide else 3)
-            self.footer.addWidget(self.folder_controls, 0 if wide else 1, 1 if wide else 0)
+            self.footer.addWidget(self.header, 0, 1 if wide else 0, 1, 1 if wide else 3)
+            self.footer.addWidget(self.folder_controls, 0 if wide else 1, 0, 1, 1 if wide else 2)
             self.footer.addWidget(self.confirm_controls, 0 if wide else 1, 2)
 
     @staticmethod
