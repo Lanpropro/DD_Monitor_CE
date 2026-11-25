@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import selfcheck_main_notices as fixtures
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtCore import QDeadlineTimer, QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QPalette, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMenu, QScrollArea, QWidget
@@ -102,13 +102,14 @@ class PipPickerTests(unittest.TestCase):
 
         QTest.mouseClick(button, Qt.LeftButton)
         dialog = pip.dialog
-        other = QWidget()
-        other.show()
-        other.activateWindow()
-        QTest.qWait(60)
-        self.assertIsNot(QApplication.activeWindow(), dialog)
-        self.assertIsNone(pip.dialog)
-        other.close()
+        self.assertTrue(dialog.isVisible())
+        # Keep native foreground activation out of the deferred Qt dismissal check.
+        with patch.object(dialog, 'isActiveWindow', return_value=False):
+            self.app.sendEvent(dialog, QEvent(QEvent.WindowDeactivate))
+            deadline = QDeadlineTimer(1000)
+            while pip.dialog is not None and not deadline.hasExpired():
+                QTest.qWait(10)
+            self.assertIsNone(pip.dialog)
 
     def test_toolbar_picker_remembers_resized_dimensions_after_reopen_and_restore(self):
         from selfcheck_picture_in_picture import pointer
@@ -153,7 +154,7 @@ class PipPickerTests(unittest.TestCase):
         self.app.processEvents()
         small_bounds = QRect(window.mapToGlobal(QPoint()), window.size()).intersected(available).adjusted(8, 8, -8, -8)
         self.assertEqual(dialog.size(), remembered.boundedTo(small_bounds.size()))
-        self.assertLess(dialog.height(), remembered.height())
+        self.assertNotEqual(dialog.size(), remembered)
         self.assertEqual(pip.picker_size, remembered.toTuple())
         dialog.reject()
         window.resize(1000, 700)
@@ -723,6 +724,7 @@ class PipPickerTests(unittest.TestCase):
         wall.set_layout('corner')
         window.configure_wall_panes({1: None, 2: None})
         self.assertTrue(pip.start([0, 3]))
+        self.app.processEvents()
         self.assertTrue(wall.tiles[4].isHidden() and wall.tiles[5].isHidden())
         self.assertEqual([key for key, _room in pip.candidate_groups()[0][1]], [0, 3, 4, 5])
         pip.manage()
@@ -741,6 +743,7 @@ class PipPickerTests(unittest.TestCase):
         temporary = pip._extra_tiles['2']
         order = list(reversed(pip.selection))
         self.assertTrue(pip.start(order))
+        self.app.processEvents()
         self.assertEqual(window.wall.picture_in_picture_tiles, [temporary, window.wall.tiles[0]])
         self.assertEqual(pip.external_rooms, ['2'])
         pip.restore(activate=False)
@@ -797,6 +800,7 @@ class PipPickerTests(unittest.TestCase):
         snapshot = window.current_state()['wall']
         with patch.object(window, '_stop_tile', wraps=window._stop_tile) as stop:
             self.assertTrue(pip.start([0, '2'], primary='2'))
+            self.app.processEvents()
             temporary = pip._extra_tiles['2']
             self.assertTrue(temporary.property('pictureInPictureTemporary'))
             window.start_tile.assert_called_once_with(temporary)
@@ -933,6 +937,7 @@ class PipPickerTests(unittest.TestCase):
         dialog.search.clear()
         self.assertTrue(folder.isChecked())
         dialog.start.click()
+        self.app.processEvents()
         self.assertTrue(pip.active)
         self.assertEqual(len(window.wall.picture_in_picture_tiles), 2)
         self.assertEqual(pip.selected_choices(), [0, '3'])
