@@ -5,15 +5,17 @@ from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from . import theme
+from . import images, theme
 from .corner_geometry import continuous_path
 from .pip_placement import fit_placement
+from .room_choice import PreviewAvatar
 from .settings_window import SettingsTitleBar
 from .ui import ActionButton, ElidedLabel, StepperControl, page_header
+from .wall_replay_settings import DEFAULT_MINUTES, MAX_MINUTES
 
 
 class ReplayPaneChoice(QPushButton):
-    def __init__(self, name, parent, *, available):
+    def __init__(self, name, parent, *, available, portrait=None):
         super().__init__(parent, objectName='PipRoomChoice')
         self.setAutoDefault(False)
         self.setCheckable(available)
@@ -22,10 +24,11 @@ class ReplayPaneChoice(QPushButton):
             self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(name)
         self.setAccessibleName(name)
-        self.label = ElidedLabel(name, self)
+        self.label = ElidedLabel(name if portrait is None else '', self)
         self.label.setTextFormat(Qt.PlainText)
         self.label.setAlignment(Qt.AlignCenter)
         self.label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.avatar = PreviewAvatar(*portrait, self) if portrait is not None else None
         self.badge = QLabel('✓', self, objectName='PipChoiceBadge')
         self.badge.setAlignment(Qt.AlignCenter)
         self.badge.setFixedSize(16, 16)
@@ -38,6 +41,9 @@ class ReplayPaneChoice(QPushButton):
         self.badge.setVisible(show_badge)
         self.badge.move(self.width() - 19, 3)
         self.label.setGeometry(self.rect().adjusted(4, 0, -22 if show_badge else -4, 0))
+        if self.avatar is not None:
+            self.avatar.center_in(self.rect())
+            self.badge.raise_()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -51,8 +57,8 @@ class ReplayWallPreview(QFrame):
         self.setAccessibleName('当前画面墙布局')
         self.cells = []
 
-    def add_cell(self, text, rect, *, available=False):
-        button = ReplayPaneChoice(text, self, available=available)
+    def add_cell(self, text, rect, *, available=False, portrait=None):
+        button = ReplayPaneChoice(text, self, available=available, portrait=portrait)
         self.cells.append((button, rect.getRect()))
         return button
 
@@ -67,9 +73,9 @@ class ReplayWallPreview(QFrame):
 
 
 class ReplaySelection(QDialog):
-    COMPACT_SIZE = QSize(424, 350)
+    COMPACT_SIZE = QSize(424, 380)
 
-    def __init__(self, parent, rooms, selected, minutes):
+    def __init__(self, parent, rooms, selected, durations):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
         self.setWindowTitle('直播回放')
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -106,7 +112,8 @@ class ReplaySelection(QDialog):
 
         self.checks = {}
         self.preview = ReplayWallPreview(body)
-        self._add_wall_cells(parent.wall, rooms, selected)
+        faces = {str(item.room.get('room_id')): item.thumb.face_pixmap() for item in parent.sidebar.items()}
+        self._add_wall_cells(parent.wall, rooms, selected, faces)
         if self.preview.cells:
             layout.addWidget(self.preview, 1)
         else:
@@ -119,24 +126,37 @@ class ReplaySelection(QDialog):
             grid = QGridLayout()
             for index, room_id in enumerate(key for key in rooms if key in hidden):
                 name = str(rooms[room_id].room.get('uname') or room_id)
-                button = ReplayPaneChoice(name, body, available=True)
+                face = faces.get(room_id) or images.load_room_avatar(room_id)
+                button = ReplayPaneChoice(name, body, available=True, portrait=(name, index, face))
                 button.setMinimumHeight(32)
                 button.setChecked(room_id in selected)
                 self.checks[room_id] = button
                 grid.addWidget(button, index // 2, index % 2)
             layout.addLayout(grid)
 
-        duration = QHBoxLayout()
-        text = QLabel('每路缓存时长')
-        duration.addWidget(text, 1)
-        self.minutes = QSpinBox()
-        self.minutes.setRange(1, 60)
-        self.minutes.setValue(minutes)
-        self.minutes.setAccessibleName('每路缓存时长')
-        text.setBuddy(self.minutes)
-        duration.addWidget(StepperControl(self.minutes))
-        duration.addWidget(QLabel('分钟'))
-        layout.addLayout(duration)
+        self.minutes = {}
+        heading = QLabel('缓存时长（分钟）', body, objectName='SectionLabel')
+        layout.addWidget(heading)
+        for room_id, button in self.checks.items():
+            name = str(rooms[room_id].room.get('uname') or room_id)
+            row_widget = QWidget(body)
+            duration = QHBoxLayout(row_widget)
+            duration.setContentsMargins(0, 0, 0, 0)
+            text = ElidedLabel(name, row_widget)
+            text.setTextFormat(Qt.PlainText)
+            spin = QSpinBox(row_widget)
+            spin.setRange(1, MAX_MINUTES)
+            spin.setValue(durations.get(room_id, DEFAULT_MINUTES))
+            spin.setAccessibleName(f'{name} 的缓存时长（分钟）')
+            text.setBuddy(spin)
+            duration.addWidget(text, 1)
+            duration.addWidget(StepperControl(spin))
+            self.minutes[room_id] = spin
+            layout.addWidget(row_widget)
+            row_widget.setVisible(button.isChecked())
+            button.toggled.connect(row_widget.setVisible)
+            button.toggled.connect(lambda _checked: heading.setVisible(bool(self.selected_rooms())))
+        heading.setVisible(bool(self.selected_rooms()))
         hint = QLabel('确认后每路会额外拉取一个直播流用于缓存。点击直播格控制栏的回放图标打开时间轴，'
                       '取消勾选或下墙会清理缓存。',
                       wordWrap=True, objectName='SettingsHint')
@@ -154,7 +174,7 @@ class ReplaySelection(QDialog):
         controls.addWidget(self.confirm)
         outer.addLayout(controls)
 
-    def _add_wall_cells(self, wall, rooms, selected):
+    def _add_wall_cells(self, wall, rooms, selected, faces):
         for index, tile in enumerate(wall.tiles, 1):
             if tile.isHidden() or tile.property('pictureInPictureTemporary'):
                 continue
@@ -164,7 +184,8 @@ class ReplaySelection(QDialog):
             room_id = str(tile.room.get('room_id') or '')
             name = str(tile.room.get('uname') or room_id or '空格')
             available = rooms.get(room_id) is tile
-            button = self.preview.add_cell(f'{index} · {name}', rect, available=available)
+            portrait = (name, index, faces.get(room_id) or images.load_room_avatar(room_id)) if room_id else None
+            button = self.preview.add_cell(f'{index} · {name}', rect, available=available, portrait=portrait)
             if available:
                 button.setChecked(room_id in selected)
                 self.checks[room_id] = button

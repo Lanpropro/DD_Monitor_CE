@@ -3,6 +3,7 @@ from PySide6.QtCore import QEvent, QRect, Qt, Signal
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QWidget
 from .pip_composition import FREE_LAYOUT
 from .pip_placement import fit_placement, snap_position
+from .room_choice import PreviewAvatar
 from .ui import ElidedLabel
 from .pip_geometry import composition_ratio, pane_rectangles
 
@@ -28,24 +29,28 @@ class CompositionPreview(QFrame):
         self._drop_target = None
         self.setAccessibleName('拖动画面并吸附到目标位置')
 
-    def set_panes(self, names, columns, aspects=None, primary=0, *, placement=()):
+    def set_panes(self, names, columns, aspects=None, primary=0, *, placement=(), portraits=()):
         self.cancel_drag()
         for label in self.labels:
             label.hide()
             label.deleteLater()
-        self.labels = [ElidedLabel(name, self) for name in names]
+        self.labels = [ElidedLabel('' if portraits else name, self) for name in names]
         self.columns = columns
         self.primary = primary
         self.placement = placement
         self.aspects = aspects or [16 / 9] * len(names)
         self.aspect = composition_ratio(self.aspects, columns, primary, placement=placement) if names else 16 / 9
-        for label in self.labels:
+        for index, (label, name) in enumerate(zip(self.labels, names)):
             label.setAlignment(Qt.AlignCenter)
             label.setObjectName('PluginCard')
             label.setTextFormat(Qt.PlainText)
             label.setCursor(Qt.OpenHandCursor if len(names) > 1 else Qt.ArrowCursor)
             guide = '拖动以自由摆放和对齐' if placement else '靠近其他画面可吸附换位'
-            label.setToolTip(label.text() + '\n' + guide if len(names) > 1 else label.text())
+            label.setAccessibleName(name)
+            label.setToolTip(name + '\n' + guide if len(names) > 1 else name)
+            if portraits:
+                uname, pixmap = portraits[index]
+                PreviewAvatar(uname, index, pixmap, label)
             label.installEventFilter(self)
             label.show()
         self._arrange()
@@ -58,6 +63,8 @@ class CompositionPreview(QFrame):
             rects = pane_rectangles(len(self.labels), area, self.columns, self.aspects, self.primary)
         for label, rect in zip(self.labels, rects):
             label.setGeometry(rect)
+            if (avatar := label.findChild(PreviewAvatar)) is not None:
+                avatar.center_in(label.rect())
 
     def resizeEvent(self, event):
         self.cancel_drag()

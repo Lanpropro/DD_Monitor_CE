@@ -6,6 +6,19 @@ from . import theme
 from .ui import Avatar, ElidedLabel
 
 
+class PreviewAvatar(Avatar):
+    def __init__(self, name, index, pixmap, parent):
+        super().__init__(name, index, size=20, parent=parent)
+        self.set_pixmap_image(pixmap)
+
+    def center_in(self, rect):
+        size = min(38, rect.width() - 6, rect.height() - 6)
+        self.setVisible(size >= 8)
+        if size >= 8:
+            self.set_size(size)
+            self.move(rect.x() + (rect.width() - size) // 2, rect.y() + (rect.height() - size) // 2)
+
+
 class RoomChoice(QPushButton):
     def __init__(self, room, name, index, pixmap, parent, *, platform_label=''):
         super().__init__(parent)

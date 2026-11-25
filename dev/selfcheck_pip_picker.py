@@ -10,6 +10,7 @@ from PySide6.QtCore import QDeadlineTimer, QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QPalette, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMenu, QScrollArea, QWidget
+from ddm.room_choice import PreviewAvatar
 
 
 class PipPickerTests(unittest.TestCase):
@@ -838,7 +839,9 @@ class PipPickerTests(unittest.TestCase):
         drag_preview(dialog, 1, 0)
         self.assertEqual(dialog._selected()[:2], [1, 0])
         self.assertEqual(dialog._primary, 1)
-        self.assertEqual(dialog.preview.labels[0]._full_text, dialog.checks[1].preview_name)
+        self.assertEqual(dialog.preview.labels[0].accessibleName(), dialog.checks[1].preview_name)
+        self.assertFalse(dialog.preview.labels[0].text())
+        self.assertTrue(dialog.preview.labels[0].findChild(PreviewAvatar).isVisible())
         drag_preview(dialog, 2, 1, cancel=True)
         self.assertEqual(dialog._primary, 1)
         self.assertEqual(dialog._selected()[:2], [1, 0])
@@ -872,6 +875,8 @@ class PipPickerTests(unittest.TestCase):
         dialog = window.picture_in_picture.dialog
         self.app.processEvents()
         self.assertEqual(dialog.checks[0].avatar._source.cacheKey(), pixmap.cacheKey())
+        avatar = dialog.preview.labels[0].findChild(PreviewAvatar)
+        self.assertEqual(avatar._source.cacheKey(), pixmap.cacheKey())
         others = [dialog.checks[str(5000+i)] for i in range(80)]
         self.assertGreaterEqual(len({button.x() for button in others}), 3)
         self.assertLess(others[0].height(), 80)

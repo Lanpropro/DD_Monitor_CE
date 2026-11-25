@@ -2,19 +2,82 @@
 from bisect import bisect_left, bisect_right
 import math
 
-from PySide6.QtCore import QEvent, QObject, QSignalBlocker, QTimer, Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
+from PySide6.QtCore import QEvent, QObject, QRect, QSignalBlocker, QTimer, Qt, Signal
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStyle, QStyleOptionSlider, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
+from . import theme
+from .playback_controls import TileButton
 from .player import TilePlayer
 from .ui import SettingsSlider
 from .video_surface import VideoSurface
 from .wall_replay_preview import ReplayPreview
+from .wall_replay_timeline import format_time
 
 
-def _clock(seconds):
-    minutes, seconds = divmod(max(0, int(seconds)), 60)
-    return f'{minutes:02d}:{seconds:02d}'
+class ReplaySlider(SettingsSlider):
+    def value_at(self, x):
+        option = QStyleOptionSlider()
+        self.initStyleOption(option)
+        size = self.style().pixelMetric(QStyle.PM_SliderLength, option, self)
+        return QStyle.sliderValueFromPosition(self.minimum(), self.maximum(),
+            round(x) - size // 2, max(1, self.width() - size), option.upsideDown)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.setSliderDown(True)
+            self.setSliderPosition(self.value_at(event.position().x()))
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.isSliderDown():
+            self.setSliderPosition(self.value_at(event.position().x()))
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.isSliderDown():
+            self.setSliderPosition(self.value_at(event.position().x()))
+            self.setSliderDown(False)
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+
+class ReplayScale(QWidget):
+    def __init__(self, tile, parent):
+        super().__init__(parent)
+        self.tile = tile
+        self.duration = 0
+        self.setFixedHeight(12)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def set_duration(self, seconds):
+        if self.duration != seconds:
+            self.duration = seconds
+            self.update()
+
+    def paintEvent(self, _event):
+        if not self.duration:
+            return
+        painter = QPainter(self)
+        color = '#dbe4ed' if self.tile.bottom.property('overVideo') else theme.TEXT2
+        painter.setPen(theme.qcolor(color))
+        font = painter.font()
+        font.setPixelSize(10)
+        painter.setFont(font)
+        rect = QRect(2, 1, self.width() - 4, 11)
+        if self.width() >= 56:
+            painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, '00:00')
+            painter.drawText(rect, Qt.AlignRight | Qt.AlignVCenter, format_time(self.duration))
+        if self.width() >= 115:
+            painter.drawText(rect, Qt.AlignCenter, format_time(self.duration // 2))
+        for x in (2, self.width() // 2, self.width() - 3):
+            painter.drawPoint(x, 0)
 
 
 class TileReplayView(QObject):
@@ -51,15 +114,34 @@ class TileReplayView(QObject):
         layout = QHBoxLayout(self.widget)
         layout.setContentsMargins(4, 0, 4, 0)
         layout.setSpacing(8)
-        self.slider = SettingsSlider(self.widget, fixed_width=False)
+        track = QWidget(self.widget)
+        track.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        timeline = QVBoxLayout(track)
+        timeline.setContentsMargins(0, 0, 0, 0)
+        timeline.setSpacing(0)
+        self.slider = ReplaySlider(track, fixed_width=False)
+        self.slider.setFixedHeight(16)
+        self.slider.setAccessibleDescription('悬停或拖动查看目标画面，点击跳转')
         self.slider.setAccessibleName('回放时间轴')
         self.slider.setTracking(False)
         self.slider.setEnabled(False)
         self.slider.valueChanged.connect(self.seek)
+        self.scale = ReplayScale(tile, track)
+        timeline.addWidget(self.slider)
+        timeline.addWidget(self.scale)
         self.status = QLabel(self.widget, objectName='TileTitle')
-        layout.addWidget(self.slider, 1)
+        self.latest = TileButton('最新', self.widget)
+        self.latest.setObjectName('TileCtrl')
+        self.latest.setProperty('tileButton', True)
+        self.latest.setProperty('overVideo', bool(tile.bottom.property('overVideo')))
+        self.latest.setFixedSize(40, 24)
+        self.latest.setToolTip('回到最新时间')
+        self.latest.setAccessibleName(self.latest.toolTip())
+        self.latest.clicked.connect(self.go_latest)
+        layout.addWidget(track, 1)
         layout.addWidget(self.status)
-        self.preview = ReplayPreview(self.slider, lambda position: self.snapshot.frame_source(position), executable)
+        layout.addWidget(self.latest)
+        self.preview = ReplayPreview(self.slider, tile, lambda position: self.snapshot.frame_source(position), executable)
         self._timer = QTimer(self, interval=100)
         self._timer.timeout.connect(self.update_position)
 
@@ -132,6 +214,13 @@ class TileReplayView(QObject):
             return
         self._seek(position)
 
+    def go_latest(self):
+        self.preview.hide()
+        if self.tile.room.get('live'):
+            self._return_to_live()
+        else:
+            self._seek(self.snapshot.end)
+
     def _seek(self, position, *, continuous=False):
         if not self.snapshot.clips:
             return
@@ -178,12 +267,14 @@ class TileReplayView(QObject):
         start = max(math.ceil(self.snapshot.start), math.ceil(self.snapshot.end - self._limit))
         end = max(start, math.ceil(self.snapshot.end))
         self.slider.setEnabled(end > start)
-        self.status.setVisible(self.widget.width() >= 125)
+        self.latest.setEnabled(self.in_history or (bool(self.snapshot.clips) and not self.tile.room.get('live')))
+        self.status.setVisible(self.widget.width() >= 165)
         if not self.slider.isSliderDown():
             with QSignalBlocker(self.slider):
                 self.slider.setRange(start, end)
                 self.slider.setValue(end if position is None else int(position))
-            self.status.setText(text if text else f'{_clock(position - start)} / {_clock(self.snapshot.end - start)}')
+            self.scale.set_duration(end - start)
+            self.status.setText(text if text else format_time(position - start))
 
     def _return_to_live(self):
         if self.in_history:

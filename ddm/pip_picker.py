@@ -342,7 +342,9 @@ class PictureInPictureDialog(QDialog):
         aspects = self.controller.aspects_for(selection)
         primary = selection.index(self._primary) if selection else 0
         placement = self._custom_placement(selection, aspects) if mode == FREE_LAYOUT else ()
-        self.preview.set_panes(names, mode, aspects, primary, placement=placement)
+        portraits = [(str(self.rooms[key].get('uname') or self.rooms[key]['room_id']),
+                      self.checks[key].avatar._source) for key in selection]
+        self.preview.set_panes(names, mode, aspects, primary, placement=placement, portraits=portraits)
         self.start.setEnabled(bool(selection))
         if mode == FREE_LAYOUT:
             hint = '拖动画面自由摆放，靠近其他画面的边缘时自动吸附对齐。'

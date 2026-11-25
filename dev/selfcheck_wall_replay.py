@@ -10,13 +10,13 @@ from unittest.mock import Mock, patch
 
 import selfcheck_main_notices as fixtures
 from PySide6.QtCore import QPoint, QRect, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QLineEdit
 from PySide6.QtTest import QTest
 
 from ddm import theme
 from ddm.player import EMBEDDED_OPTIONS, TilePlayer, mpv
-from ddm.plugin_controls import TileControl, TileControls
+from ddm.plugin_controls import TileControl
 from ddm.recording import ffmpeg_path
 from ddm.wall_replay import _ReplayRecorder
 from ddm.wall_replay_timeline import ReplayClip, ReplayTimeline
@@ -58,7 +58,7 @@ class WallReplayTests(unittest.TestCase):
                 QTest.mouseClick(card, Qt.LeftButton)
                 self.assertEqual(dialog.selected_rooms(), ('1',))
                 self.assertTrue(card.badge.isVisible())
-                dialog.minutes.setValue(5)
+                dialog.minutes['1'].setValue(5)
                 self.assertIsNone(replay.recorder)
                 launch.assert_not_called()
                 return dialog
@@ -103,13 +103,51 @@ class WallReplayTests(unittest.TestCase):
             window._fill_plugin_menu(second)
             self.assertIn('回看这路直播…', [label for label, _ in second.plugin_actions])
 
-            replay.configure(['1'], 2)
+            replay.configure({'1': 2})
             self.assertEqual(session.settings['recording_replay_minutes'], 2)
             window._clear_tile_room(second)
             window._refresh_meta()
             self.assertFalse(replay.sources)
             self.assertFalse(part.exists())
             self.assertFalse(folder.exists())
+
+    def test_durations_are_saved_by_room_and_applied_to_each_session(self):
+        window = self.window_with_live_rooms()
+        replay = window.wall_replay
+        first, second = window.wall.tiles[:2]
+        first.stream_url, second.stream_url = 'first.mkv', 'second.mkv'
+        window.sidebar.replay_button.click()
+        dialog = replay.dialog
+        for room_id, minutes in (('1', 5), ('2', 30)):
+            QTest.mouseClick(dialog.checks[room_id], Qt.LeftButton)
+            self.assertTrue(dialog.minutes[room_id].isVisible())
+            self.assertEqual(dialog.minutes[room_id].maximum(), 60)
+            dialog.minutes[room_id].setValue(minutes)
+        with patch.object(_ReplayRecorder, '_launch', autospec=True):
+            QTest.mouseClick(dialog.confirm, Qt.LeftButton)
+        for room_id, minutes in (('1', 5), ('2', 30)):
+            source = replay.sources[room_id]
+            self.assertEqual(replay.recorder.sessions[source].settings['recording_replay_minutes'], minutes)
+            source.comments.append((0, 'same timestamp'))
+            replay._trim_comments(source, 7 * 60)
+        self.assertFalse(replay.sources['1'].comments)
+        self.assertTrue(replay.sources['2'].comments)
+        replay.configure({'2': 30})
+        saved = window.current_state()['ui']['wall_replay_minutes']
+        self.assertEqual(saved, {'1': 5, '2': 30})
+
+        rooms = [dict(room_id=key, uname=key, live=True) for key in saved]
+        reopened = fixtures.MainWindow(rooms, rooms, layout_id='2x2',
+            state={'plugins_enabled': [], 'ui': {'wall_replay_minutes': saved},
+                   'settings': {'close_behavior': 'exit'}})
+        self.addCleanup(self.close_window, reopened)
+        reopened.move(-10000, -10000)
+        reopened.show()
+        self.app.processEvents()
+        reopened.sidebar.replay_button.click()
+        dialog = reopened.wall_replay.dialog
+        self.assertEqual(dialog.selected_rooms(), ())
+        self.assertEqual({key: spin.value() for key, spin in dialog.minutes.items()}, saved)
 
     def test_picker_anchors_and_uses_the_shape_of_the_current_wall(self):
         window = self.window_with_live_rooms()
@@ -119,6 +157,9 @@ class WallReplayTests(unittest.TestCase):
         window.move(available.topLeft() + QPoint(12, 12))
         window.resize(min(1000, available.width() - 24), min(650, available.height() - 24))
         window.wall.set_layout('corner')
+        face = QPixmap(32, 32)
+        face.fill(QColor('#b54777'))
+        window.sidebar.items()[0].set_room_avatar(face)
         self.app.processEvents()
         anchor = sidebar.replay_button
         QTest.mouseClick(anchor, Qt.LeftButton)
@@ -129,6 +170,9 @@ class WallReplayTests(unittest.TestCase):
         bounds = QRect(window.mapToGlobal(QPoint()), window.size()).intersected(available).adjusted(8, 8, -8, -8)
         self.assertTrue(bounds.contains(dialog.geometry()))
         first, second = dialog.checks['1'], dialog.checks['2']
+        self.assertTrue(first.avatar.isVisible())
+        self.assertFalse(first.avatar.pixmap().isNull())
+        self.assertFalse(first.label.text())
         self.assertGreater(first.width(), second.width())
         self.assertGreater(first.height(), second.height())
         self.assertLess(first.x(), second.x())
@@ -195,7 +239,7 @@ class WallReplayTests(unittest.TestCase):
                            check=True, timeout=20)
             tile.stream_url = str(media)
             tile.room['uname'] = '测试,主播;一'
-            replay.configure(['1'], 1)
+            replay.configure({'1': 1})
             cache = replay.recorder
             source = replay.sources['1']
             session = cache.sessions[source]
@@ -229,12 +273,12 @@ class WallReplayTests(unittest.TestCase):
             window.resize(1480, 780)
             self.app.processEvents()
             tile.danmaku_button.setChecked(True)
-            tile._plugin_controls = controls = TileControls(tile)
+            controls = tile._plugin_controls
             def composer(context):
                 return TileControl(QLineEdit(context.parent), minimum_width=40)
 
             controls.add('fixture', 'composer', composer, 0, 0)
-            controls.entries[0].control.widget.show()
+            next(entry.control.widget for entry in controls.entries if entry.owner == 'fixture').show()
             controls.invalidate()
             self.app.processEvents()
             self.assertTrue(controls.widget.isVisible(),
@@ -262,6 +306,9 @@ class WallReplayTests(unittest.TestCase):
             self.assertLessEqual(view.slider.maximum() - view.slider.minimum(), 60)
             self.assertEqual(view.slider.value(), view.slider.maximum())
             self.assertEqual(view.status.text(), '直播')
+            self.assertGreater(view.scale.duration, 0)
+            self.assertTrue(view.latest.isVisible())
+            self.assertFalse(view.latest.isEnabled())
             live.set_replay_muted.assert_not_called()
             with patch.object(tile.video_danmaku, 'add_event', return_value=True) as emit, \
                     patch.dict(window._danmaku_clients, {'1': client}):
@@ -302,18 +349,28 @@ class WallReplayTests(unittest.TestCase):
                                           loaded.end, view.snapshot.end))
             self.assertFalse(view.player.paused)
             tile.pause_button.click()
-            target = math.ceil(loaded.end) + 1
-            view.preview.request(target, view.slider.width() // 2)
+            self.app.processEvents()
+            target = math.ceil(loaded.end) + 2
+            self.assertGreater(view.slider.width(), 48)
+            x = min(range(view.slider.width()), key=lambda pixel: abs(view.slider.value_at(pixel) - target))
+            target = view.slider.value_at(x)
+            self.assertGreater(target, loaded.end,
+                               (view.widget.width(), view.slider.width(), view.slider.minimum(), view.slider.maximum()))
+            self.assertLess(target, view.slider.maximum())
+            QTest.mouseMove(view.slider, QPoint(x, view.slider.height() // 2))
             self.wait_for(view.preview.label.isVisible)
             self.assertGreater(view.preview.label.pixmap().width(), 0)
+            self.assertTrue(view.preview.card.isVisible())
             self.assertIn('后来缓存的弹幕', [event['text'] for _, event in view.comments])
-            view.slider.setValue(target)
+            QTest.mouseClick(view.slider, Qt.LeftButton, pos=QPoint(x, view.slider.height() // 2))
+            self.assertEqual(view.slider.value(), target)
             self.wait_for(lambda: view._pending_seek is None)
             self.assertIs(view._media, view.snapshot)
             self.assertTrue(view.player.paused)
             self.assertAlmostEqual(view._media.start + view.player.playback_timing()[0], target, delta=.3)
             self.assertTrue(cache._part_leases)
-            view.slider.setValue(view.slider.maximum())
+            self.assertTrue(view.latest.isEnabled())
+            QTest.mouseClick(view.latest, Qt.LeftButton)
             self.assertFalse(view.in_history)
             self.assertTrue(view.surface.isHidden())
             self.assertFalse(cache._part_leases)

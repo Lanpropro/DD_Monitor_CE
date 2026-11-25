@@ -12,6 +12,7 @@ from .danmaku_sources import is_live_danmaku_source
 from .recording import RecordingManager, RecordingSession, ffmpeg_path
 from .toolbar_panel import ToolbarPanel
 from .wall_replay_dialog import ReplaySelection
+from .wall_replay_settings import MAX_MINUTES, cache_minutes
 from .wall_replay_timeline import ReplayTimeline, completed_clips, replay_index_path
 from .wall_replay_view import TileReplayView
 
@@ -19,6 +20,7 @@ from .wall_replay_view import TileReplayView
 @dataclass(eq=False)
 class _ReplaySource:
     room: dict
+    minutes: int
     stream_url: str = ''
     stream_codec: str = ''
     stream_headers: dict = field(default_factory=dict)
@@ -33,6 +35,7 @@ class _ReplaySession(RecordingSession):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.segment_seconds = 4
+        self.settings['recording_replay_minutes'] = self.tile.minutes
 
     def parts_directory(self):
         return self.folder / self.session_id
@@ -40,7 +43,7 @@ class _ReplaySession(RecordingSession):
     def segment_options(self, pattern):
         args = super().segment_options(pattern)
         args[-1:-1] = ['-segment_list', str(replay_index_path(pattern)), '-segment_list_type', 'csv',
-                      '-segment_list_size', str(60 * 60 // self.segment_seconds + 12)]
+                      '-segment_list_size', str(MAX_MINUTES * 60 // self.segment_seconds + 12)]
         return args
 
 
@@ -67,7 +70,9 @@ class WallReplay(QObject):
     def __init__(self, host):
         super().__init__(host)
         self.host = host
-        self.minutes = 3
+        saved = (host.state.get('ui') or {}).get('wall_replay_minutes')
+        self.durations = {key: cache_minutes(value) for key, value in saved.items()
+                          if isinstance(key, str) and key} if isinstance(saved, dict) else {}
         self.dialog = None
         self.sources = {}
         self._reviews = {}
@@ -99,7 +104,7 @@ class WallReplay(QObject):
             self._trim_comments(source, now)
 
     def _trim_comments(self, source, now):
-        cutoff = now - (self.minutes * 60 + 30)
+        cutoff = now - (source.minutes * 60 + 30)
         while source.comments and source.comments[0][0] < cutoff:
             source.comments.popleft()
 
@@ -111,7 +116,7 @@ class WallReplay(QObject):
         anchor = sidebar.replay_button
         if not anchor.isVisible():
             return
-        dialog = self.dialog = ReplaySelection(self.host, self._choices(), self.sources, self.minutes)
+        dialog = self.dialog = ReplaySelection(self.host, self._choices(), self.sources, self.durations)
         dialog.finished.connect(self._finish_selection)
         panel = ToolbarPanel(dialog, self.host, anchor, below=sidebar.side == 'top',
                              preferred_size=dialog.COMPACT_SIZE)
@@ -123,13 +128,17 @@ class WallReplay(QObject):
         dialog, self.dialog = self.dialog, None
         dialog.deleteLater()
         if result == QDialog.Accepted:
-            self.configure(dialog.selected_rooms(), dialog.minutes.value())
+            self.configure({room_id: dialog.minutes[room_id].value() for room_id in dialog.selected_rooms()})
 
-    def configure(self, room_ids, minutes):
+    def configure(self, durations):
         rooms = self._wall_rooms()
         before = set(self.sources)
-        selected = {room_id: rooms[room_id] for room_id in dict.fromkeys(room_ids)
+        selected = {room_id: rooms[room_id] for room_id in durations
                     if room_id in rooms and (room_id in self.sources or rooms[room_id].room.get('live'))}
+        updated = {room_id: cache_minutes(durations[room_id]) for room_id in selected}
+        if any(self.durations.get(key) != value for key, value in updated.items()):
+            self.durations.update(updated)
+            self.host._save_timer.start()
         if selected and self.recorder is None:
             if not ffmpeg_path(self.host.settings):
                 self.host._record_notice('找不到 FFmpeg，无法开启直播回放缓存。', {})
@@ -144,20 +153,20 @@ class WallReplay(QObject):
             self.recorder = _ReplayRecorder(settings, self)
             self.recorder.session_factory = _ReplaySession
             self.recorder.noticeWithRoom.connect(self.host._record_notice)
-        self.minutes = max(1, min(60, int(minutes)))
         for room_id in self.sources.keys() - selected.keys():
             self._remove(room_id)
         if self.recorder is None:
             return
-        self.recorder.settings['recording_replay_minutes'] = self.minutes
         for room_id, tile in selected.items():
-            source = self.sources.setdefault(room_id, _ReplaySource(dict(tile.room)))
+            minutes = updated[room_id]
+            source = self.sources.setdefault(room_id, _ReplaySource(dict(tile.room), minutes))
+            source.minutes = minutes
             self._trim_comments(source, time.time())
             if view := self._reviews.get(room_id):
-                view.set_limit(self.minutes * 60)
+                view.set_limit(minutes * 60)
             session = self.recorder.sessions.get(source)
             if session is not None:
-                session.settings['recording_replay_minutes'] = self.minutes
+                session.settings['recording_replay_minutes'] = minutes
                 session.pruned_at = 0
             else:
                 source.stream_url = ''   # Confirming again retries a failed start.
@@ -235,7 +244,7 @@ class WallReplay(QObject):
     def _review_clips(self, session, current=()):
         if session is None:
             return ()
-        count = self.minutes * 60 // session.segment_seconds + 2
+        count = session.tile.minutes * 60 // session.segment_seconds + 2
         parts = session.finished_parts()[-count:]
         if parts == [clip.path for clip in current]:
             return current
@@ -260,7 +269,7 @@ class WallReplay(QObject):
         source = self.sources[room_id]
         session = self.recorder.sessions.get(source)
         snapshot = ReplayTimeline(self._review_clips(session))
-        view = TileReplayView(tile, snapshot, snapshot.comments(source.comments), self.minutes * 60,
+        view = TileReplayView(tile, snapshot, snapshot.comments(source.comments), source.minutes * 60,
                               ffmpeg_path(self.host.settings), self.recorder, parent=self)
         self._reviews[room_id] = tile._replay_view = view
         tile.replay_button.setChecked(True)

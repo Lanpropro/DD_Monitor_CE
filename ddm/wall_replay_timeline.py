@@ -6,6 +6,11 @@ import math
 from pathlib import Path
 
 
+def format_time(seconds):
+    minutes, seconds = divmod(max(0, int(seconds)), 60)
+    return f'{minutes:02d}:{seconds:02d}'
+
+
 @dataclass(frozen=True)
 class ReplayClip:
     path: Path
