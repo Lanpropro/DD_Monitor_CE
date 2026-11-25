@@ -58,7 +58,7 @@ class WallReplayTests(unittest.TestCase):
                 QTest.mouseClick(card, Qt.LeftButton)
                 self.assertEqual(dialog.selected_rooms(), ('1',))
                 self.assertTrue(card.badge.isVisible())
-                dialog.minutes['1'].setValue(5)
+                dialog.shared_minutes.setValue(5)
                 self.assertIsNone(replay.recorder)
                 launch.assert_not_called()
                 return dialog
@@ -118,6 +118,7 @@ class WallReplayTests(unittest.TestCase):
         first.stream_url, second.stream_url = 'first.mkv', 'second.mkv'
         window.sidebar.replay_button.click()
         dialog = replay.dialog
+        dialog.individual.setChecked(True)
         for room_id, minutes in (('1', 5), ('2', 30)):
             QTest.mouseClick(dialog.checks[room_id], Qt.LeftButton)
             self.assertTrue(dialog.minutes[room_id].isVisible())
@@ -133,12 +134,14 @@ class WallReplayTests(unittest.TestCase):
         self.assertFalse(replay.sources['1'].comments)
         self.assertTrue(replay.sources['2'].comments)
         replay.configure({'2': 30})
-        saved = window.current_state()['ui']['wall_replay_minutes']
+        saved_ui = window.current_state()['ui']
+        saved = saved_ui['wall_replay_minutes']
         self.assertEqual(saved, {'1': 5, '2': 30})
 
         rooms = [dict(room_id=key, uname=key, live=True) for key in saved]
         reopened = fixtures.MainWindow(rooms, rooms, layout_id='2x2',
-            state={'plugins_enabled': [], 'ui': {'wall_replay_minutes': saved},
+            state={'plugins_enabled': [], 'ui': {'wall_replay_minutes': saved,
+                                                 'wall_replay_options': saved_ui['wall_replay_options']},
                    'settings': {'close_behavior': 'exit'}})
         self.addCleanup(self.close_window, reopened)
         reopened.move(-10000, -10000)
@@ -147,6 +150,7 @@ class WallReplayTests(unittest.TestCase):
         reopened.sidebar.replay_button.click()
         dialog = reopened.wall_replay.dialog
         self.assertEqual(dialog.selected_rooms(), ())
+        self.assertTrue(dialog.individual.isChecked())
         self.assertEqual({key: spin.value() for key, spin in dialog.minutes.items()}, saved)
 
     def test_picker_estimates_disk_use_from_bitrate_duration_and_selection(self):
@@ -156,6 +160,7 @@ class WallReplayTests(unittest.TestCase):
         with patch.dict(window.players, {window.wall.tiles[0]: player}):
             window.sidebar.replay_button.click()
             dialog = window.wall_replay.dialog
+            dialog.individual.setChecked(True)
             self.assertEqual(dialog.total_estimate.text(), '缓存存满预计占用 0 MB')
             QTest.mouseClick(dialog.checks['1'], Qt.LeftButton)
             dialog.minutes['1'].setValue(5)
@@ -169,6 +174,65 @@ class WallReplayTests(unittest.TestCase):
             self.assertEqual(dialog.total_estimate.text(), '缓存存满预计占用 900 MB · 每路按 6 Mbps 估算')
             player.stream_info.assert_called_once()
             dialog.reject()
+
+    def test_shared_duration_preserves_individual_values_and_preview_geometry(self):
+        window = self.window_with_live_rooms()
+        replay = window.wall_replay
+        replay.durations.update({'1': 5, '2': 20})
+        window.sidebar.replay_button.click()
+        dialog = replay.dialog
+        preview_geometry = dialog.preview.geometry()
+        cell_sizes = [cell.size() for cell, _rect in dialog.preview.cells]
+        self.assertFalse(dialog.individual.isChecked())
+        self.assertTrue(dialog.shared_minutes.isVisible())
+        for button in dialog.checks.values():
+            QTest.mouseClick(button, Qt.LeftButton)
+        dialog.shared_minutes.setValue(8)
+        self.app.processEvents()
+        self.assertEqual(dialog.selected_durations(), {'1': 8, '2': 8})
+        self.assertFalse(any(spin.isVisible() for spin in dialog.minutes.values()))
+        self.assertEqual(dialog.estimates['2'].text(), '约 360 MB')
+        self.assertEqual(dialog.preview.geometry(), preview_geometry)
+        self.assertEqual([cell.size() for cell, _rect in dialog.preview.cells], cell_sizes)
+        QTest.mouseClick(dialog.confirm, Qt.LeftButton)
+        self.assertEqual({key: source.minutes for key, source in replay.sources.items()}, {'1': 8, '2': 8})
+        self.assertEqual(replay.durations, {'1': 5, '2': 20})
+        self.assertEqual(window.current_state()['ui']['wall_replay_options']['shared_minutes'], 8)
+
+        window.sidebar.replay_button.click()
+        dialog = replay.dialog
+        self.assertEqual(dialog.shared_minutes.value(), 8)
+        dialog.individual.setChecked(True)
+        self.app.processEvents()
+        self.assertFalse(dialog.shared_minutes.isVisible())
+        self.assertTrue(all(spin.isVisible() for spin in dialog.minutes.values()))
+        self.assertEqual(dialog.selected_durations(), {'1': 5, '2': 20})
+        self.assertEqual(dialog.preview.geometry(), preview_geometry)
+        dialog.reject()
+        self.assertFalse(replay.individual)
+
+    def test_picker_remembers_dragged_dimensions(self):
+        from PySide6.QtCore import QEvent
+        from selfcheck_picture_in_picture import pointer
+
+        window = self.window_with_live_rooms()
+        anchor = window.sidebar.replay_button
+        anchor.click()
+        dialog = window.wall_replay.dialog
+        original = dialog.size()
+        local = QPoint(original.width() - 7, original.height() - 7)
+        pressed = dialog.mapToGlobal(local)
+        target = pressed + QPoint(45, -39)
+        pointer(dialog, QEvent.MouseButtonPress, local, pressed, Qt.LeftButton, Qt.LeftButton)
+        pointer(dialog, QEvent.MouseMove, dialog.mapFromGlobal(target), target, Qt.NoButton, Qt.LeftButton)
+        pointer(dialog, QEvent.MouseButtonRelease, dialog.mapFromGlobal(target), target, Qt.LeftButton, Qt.NoButton)
+        remembered = dialog.size()
+        self.assertGreater(remembered.width(), original.width())
+        self.assertEqual(remembered.height(), original.height() - 39)
+        self.assertEqual(window.current_state()['ui']['wall_replay_options']['picker_size'], remembered.toTuple())
+        dialog.reject()
+        anchor.click()
+        self.assertEqual(window.wall_replay.dialog.size(), remembered)
 
     def test_picker_anchors_and_uses_the_shape_of_the_current_wall(self):
         window = self.window_with_live_rooms()

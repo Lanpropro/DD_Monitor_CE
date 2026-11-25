@@ -19,6 +19,22 @@ class PipPickerTests(unittest.TestCase):
     window = fixtures.MainNoticesTests.window
     close_window = fixtures.MainNoticesTests.close_window
 
+    def test_identical_automatic_and_custom_arrangements_fill_the_same_preview(self):
+        from ddm.pip_composition import FREE_LAYOUT
+
+        window = self.window([dict(room_id=str(i), uname=f'Room {i}', live=True) for i in range(1, 7)])
+        window.wall.set_layout('3x2')
+        window.picture_in_picture.manage()
+        dialog = window.picture_in_picture.dialog
+        self.app.processEvents()
+        dialog.arrangements.buttons[0].click()
+        preview = dialog.preview
+        self.assertEqual(len(preview.labels), 6)
+        automatic = [(pane.geometry(), pane.findChild(PreviewAvatar).size()) for pane in preview.labels]
+        dialog.arrangements.buttons[FREE_LAYOUT].click()
+        self.assertEqual([(pane.geometry(), pane.findChild(PreviewAvatar).size()) for pane in preview.labels],
+                         automatic)
+
     def test_toolbar_picker_stays_inside_the_main_window_on_open_drag_and_resize(self):
         from ddm.pip_composition import FREE_LAYOUT
         from selfcheck_picture_in_picture import pointer

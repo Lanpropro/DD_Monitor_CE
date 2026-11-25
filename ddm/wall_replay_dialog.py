@@ -12,7 +12,7 @@ from .corner_geometry import continuous_path
 from .pip_placement import fit_placement
 from .room_choice import PreviewAvatar
 from .settings_window import SettingsTitleBar
-from .ui import ActionButton, ElidedLabel, StepperControl, page_header
+from .ui import ActionButton, ElidedLabel, StepperControl, ToggleSwitch, page_header
 from .wall_replay_settings import DEFAULT_MINUTES, MAX_MINUTES
 
 
@@ -64,7 +64,7 @@ class ReplayPaneChoice(QPushButton):
 class ReplayWallPreview(QFrame):
     def __init__(self, parent):
         super().__init__(parent, objectName='PluginCard')
-        self.setMinimumHeight(138)
+        self.setFixedHeight(166)
         self.setAccessibleName('当前画面墙布局')
         self.cells = []
 
@@ -84,9 +84,9 @@ class ReplayWallPreview(QFrame):
 
 
 class ReplaySelection(QDialog):
-    COMPACT_SIZE = QSize(424, 416)
+    COMPACT_SIZE = QSize(424, 500)
 
-    def __init__(self, parent, rooms, selected, durations):
+    def __init__(self, parent, rooms, selected, durations, *, individual, shared_minutes):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
         self.setWindowTitle('直播回放')
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -110,6 +110,7 @@ class ReplaySelection(QDialog):
 
         scroll = QScrollArea(self, widgetResizable=True, objectName='ReplayToolbarViewport')
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setMinimumHeight(48)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setStyleSheet('#ReplayToolbarViewport { background: transparent; border: none; }')
         scroll.viewport().setAutoFillBackground(False)
@@ -122,11 +123,11 @@ class ReplaySelection(QDialog):
         outer.addWidget(scroll, 1)
 
         self.checks = {}
-        self.preview = ReplayWallPreview(body)
+        self.preview = ReplayWallPreview(self)
         faces = {str(item.room.get('room_id')): item.thumb.face_pixmap() for item in parent.sidebar.items()}
         self._add_wall_cells(parent.wall, rooms, selected, faces)
         if self.preview.cells:
-            layout.addWidget(self.preview, 1)
+            outer.insertWidget(1, self.preview)
         else:
             self.preview.hide()
         if not rooms:
@@ -150,8 +151,30 @@ class ReplaySelection(QDialog):
         self._rates = {}
         self.estimates = {}
         self.total_estimate = QLabel(self, wordWrap=True, objectName='SettingsHint')
-        heading = QLabel('缓存时长（分钟）', body, objectName='SectionLabel')
-        layout.addWidget(heading)
+        options = QHBoxLayout()
+        options.addWidget(QLabel('缓存时长（分钟）', body, objectName='SectionLabel'), 1)
+        individual_label = QLabel('逐路设置', body)
+        self.individual = ToggleSwitch('按主播逐路设置缓存时长', body)
+        self.individual.setChecked(individual)
+        individual_label.setBuddy(self.individual)
+        options.addWidget(individual_label)
+        options.addWidget(self.individual)
+        layout.addLayout(options)
+
+        shared_row = QWidget(body)
+        shared = QHBoxLayout(shared_row)
+        shared.setContentsMargins(0, 0, 0, 0)
+        shared_label = QLabel('统一时长', shared_row)
+        self.shared_minutes = QSpinBox(shared_row)
+        self.shared_minutes.setRange(1, MAX_MINUTES)
+        self.shared_minutes.setValue(shared_minutes)
+        self.shared_minutes.setAccessibleName('统一缓存时长（分钟）')
+        shared_label.setBuddy(self.shared_minutes)
+        shared.addWidget(shared_label, 1)
+        shared.addWidget(StepperControl(self.shared_minutes))
+        layout.addWidget(shared_row)
+        shared_row.setVisible(not individual)
+        self.individual.toggled.connect(lambda checked: shared_row.setVisible(not checked))
         for room_id, button in self.checks.items():
             name = str(rooms[room_id].room.get('uname') or room_id)
             row_widget = QWidget(body)
@@ -170,16 +193,19 @@ class ReplaySelection(QDialog):
             estimate = QLabel(row_widget, objectName='SettingsHint')
             detail.addWidget(estimate)
             duration.addLayout(detail, 1)
-            duration.addWidget(StepperControl(spin))
+            stepper = StepperControl(spin)
+            duration.addWidget(stepper)
+            stepper.setVisible(individual)
+            self.individual.toggled.connect(stepper.setVisible)
             self.minutes[room_id] = spin
             self.estimates[room_id] = estimate
             layout.addWidget(row_widget)
             row_widget.setVisible(button.isChecked())
             button.toggled.connect(row_widget.setVisible)
-            button.toggled.connect(lambda _checked: heading.setVisible(bool(self.selected_rooms())))
             button.toggled.connect(self._update_estimates)
             spin.valueChanged.connect(self._update_estimates)
-        heading.setVisible(bool(self.selected_rooms()))
+        self.shared_minutes.valueChanged.connect(self._update_estimates)
+        self.individual.toggled.connect(self._update_estimates)
         hint = QLabel('确认后每路会额外拉取一个直播流用于缓存。点击直播格控制栏的回放图标打开时间轴，'
                       '取消勾选或下墙会清理缓存。',
                       wordWrap=True, objectName='SettingsHint')
@@ -187,6 +213,7 @@ class ReplaySelection(QDialog):
 
         outer.addWidget(self.total_estimate)
         controls = QHBoxLayout()
+        controls.addWidget(QLabel('拖动边缘调整大小', self, objectName='SettingsHint'))
         controls.addStretch()
         cancel = ActionButton('取消', self)
         self.confirm = ActionButton('确认', self)
@@ -200,10 +227,10 @@ class ReplaySelection(QDialog):
         self._update_estimates()
 
     def _update_estimates(self):
-        selected = self.selected_rooms()
+        selected = self.selected_durations()
         total = 0
         fallback_count = 0
-        for room_id in selected:
+        for room_id, minutes in selected.items():
             if room_id not in self._rates:
                 player = self.parentWidget().players.get(self._rooms[room_id])
                 info = player.stream_info() if player is not None else {}
@@ -212,7 +239,7 @@ class ReplaySelection(QDialog):
                 audio = audio if isinstance(audio, (int, float)) and math.isfinite(audio) and audio > 0 else 0
                 self._rates[room_id] = ((video + audio) / 1_000_000 if video else FALLBACK_MBPS, not video)
             mbps, fallback = self._rates[room_id]
-            megabytes = mbps * self.minutes[room_id].value() * 60 / 8
+            megabytes = mbps * minutes * 60 / 8
             self.estimates[room_id].setText(f'约 {_disk_size(megabytes)}')
             total += megabytes
             fallback_count += fallback
@@ -251,3 +278,8 @@ class ReplaySelection(QDialog):
 
     def selected_rooms(self):
         return tuple(room_id for room_id, check in self.checks.items() if check.isChecked())
+
+    def selected_durations(self):
+        if self.individual.isChecked():
+            return {room_id: self.minutes[room_id].value() for room_id in self.selected_rooms()}
+        return dict.fromkeys(self.selected_rooms(), self.shared_minutes.value())

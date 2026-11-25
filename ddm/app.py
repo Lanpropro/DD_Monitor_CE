@@ -798,6 +798,7 @@ class MainWindow(QMainWindow):
                 "room_add_followed_live_only": self.room_placement.catalog.followed_live_only,
                 "picture_in_picture": self.picture_in_picture.state(),
                 "wall_replay_minutes": dict(self.wall_replay.durations),
+                "wall_replay_options": self.wall_replay.options_state(),
                 "tray_hint_shown": self._tray_hint_shown,
                 "room_preset_id": self._active_room_preset_id,
                 "sidebar_collapsed": self.sidebar.collapsed,

@@ -58,7 +58,7 @@ class CompositionPreview(QFrame):
     def _arrange(self):
         area = self.rect().adjusted(8, 8, -8, -8)
         if self.columns == FREE_LAYOUT and self.placement:
-            rects, self._scale = fit_placement(self.placement, area.adjusted(22, 17, -22, -17))
+            rects, self._scale = fit_placement(self.placement, area)
         else:
             rects = pane_rectangles(len(self.labels), area, self.columns, self.aspects, self.primary)
         for label, rect in zip(self.labels, rects):

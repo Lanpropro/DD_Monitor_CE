@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from tempfile import TemporaryDirectory
 import time
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QSize, QTimer
 from PySide6.QtWidgets import QDialog
 from shiboken6 import isValid
 
@@ -70,9 +70,17 @@ class WallReplay(QObject):
     def __init__(self, host):
         super().__init__(host)
         self.host = host
-        saved = (host.state.get('ui') or {}).get('wall_replay_minutes')
+        ui = host.state.get('ui') or {}
+        saved = ui.get('wall_replay_minutes')
         self.durations = {key: cache_minutes(value) for key, value in saved.items()
                           if isinstance(key, str) and key} if isinstance(saved, dict) else {}
+        options = ui.get('wall_replay_options')
+        options = options if isinstance(options, dict) else {}
+        self.individual = options.get('individual') is True
+        self.shared_minutes = cache_minutes(options.get('shared_minutes'))
+        size = options.get('picker_size')
+        self.picker_size = (tuple(size) if isinstance(size, (tuple, list)) and len(size) == 2
+                            and all(type(value) is int and 0 < value <= 32767 for value in size) else None)
         self.dialog = None
         self.sources = {}
         self._reviews = {}
@@ -116,10 +124,12 @@ class WallReplay(QObject):
         anchor = sidebar.replay_button
         if not anchor.isVisible():
             return
-        dialog = self.dialog = ReplaySelection(self.host, self._choices(), self.sources, self.durations)
+        dialog = self.dialog = ReplaySelection(self.host, self._choices(), self.sources, self.durations,
+                                               individual=self.individual, shared_minutes=self.shared_minutes)
         dialog.finished.connect(self._finish_selection)
         panel = ToolbarPanel(dialog, self.host, anchor, below=sidebar.side == 'top',
-                             preferred_size=dialog.COMPACT_SIZE)
+                             preferred_size=QSize(*self.picker_size) if self.picker_size else dialog.COMPACT_SIZE,
+                             remember_size=self._remember_picker_size)
         if panel.attach():
             dialog.show()
             dialog.activateWindow()
@@ -128,15 +138,25 @@ class WallReplay(QObject):
         dialog, self.dialog = self.dialog, None
         dialog.deleteLater()
         if result == QDialog.Accepted:
-            self.configure({room_id: dialog.minutes[room_id].value() for room_id in dialog.selected_rooms()})
+            self.individual = dialog.individual.isChecked()
+            self.shared_minutes = dialog.shared_minutes.value()
+            self.configure(dialog.selected_durations(), remember_room_durations=self.individual)
+            self.host._save_timer.start()
 
-    def configure(self, durations):
+    def _remember_picker_size(self, size):
+        self.picker_size = size.toTuple()
+        self.host._save_timer.start()
+
+    def options_state(self):
+        return dict(individual=self.individual, shared_minutes=self.shared_minutes, picker_size=self.picker_size)
+
+    def configure(self, durations, *, remember_room_durations=True):
         rooms = self._wall_rooms()
         before = set(self.sources)
         selected = {room_id: rooms[room_id] for room_id in durations
                     if room_id in rooms and (room_id in self.sources or rooms[room_id].room.get('live'))}
         updated = {room_id: cache_minutes(durations[room_id]) for room_id in selected}
-        if any(self.durations.get(key) != value for key, value in updated.items()):
+        if remember_room_durations and any(self.durations.get(key) != value for key, value in updated.items()):
             self.durations.update(updated)
             self.host._save_timer.start()
         if selected and self.recorder is None:
