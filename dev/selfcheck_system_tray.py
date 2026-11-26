@@ -644,6 +644,39 @@ class TrayMenuChoicesTests(unittest.TestCase):
                 config.save({'version': 1, 'settings': {'tray_context_menu': choices}}, raise_errors=True)
                 self.assertEqual(config.load()['settings']['tray_context_menu'], choices)
 
+    def test_open_tray_regroups_when_a_room_changes_live_state(self):
+        from dataclasses import replace
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QSignalSpy
+        from ddm.capture_control import MonitorEntry
+
+        window, tray = self.tray()
+        window.settings['tray_context_menu'] = [dict(id='streamer_monitor', enabled=True)]
+        provider = window.capture_control.monitor_rows
+        first = MonitorEntry('first', '甲', 'monitoring', profile_group=('same',), live=False)
+        second = replace(first, room_id='second', name='乙')
+        unknown = replace(first, room_id='unknown', name='丙', live=None)
+        provider.return_value = (first, second, unknown)
+        tray.menu.popup(QPoint(30, 30))
+        self.app.processEvents()
+        panel = tray.monitor_panel
+        self.assertTrue(panel.isVisible())
+        self.assertEqual(set(panel._stack_avatars), {'first', 'second'})
+        self.assertEqual(panel._room_rows['unknown'].status.text(), '监控中')
+
+        provider.return_value = (replace(first, live=True), second, unknown)
+        self.assertTrue(QSignalSpy(panel._timer.timeout).wait(1500))
+        self.assertEqual(panel._room_rows['first'].status.text(), '● 直播中')
+        self.assertEqual(panel._room_rows['second'].status.text(), '监控中 · 未开播')
+
+        provider.return_value = (replace(first, live=True), replace(second, live=True), unknown)
+        self.assertTrue(QSignalSpy(panel._timer.timeout).wait(1500))
+        stack = panel.rows.itemAt(2).widget()
+        self.assertEqual(stack.status.text(), '● 直播中')
+        self.assertEqual(set(stack.avatars), {'first', 'second'})
+        self.assertTrue(tray.menu.isVisible())
+        tray.menu.hide()
+
     def test_streamer_monitor_opens_inline_with_read_only_groups(self):
         from PySide6.QtCore import QPoint
         from PySide6.QtGui import QColor, QHelpEvent, QPixmap
@@ -672,7 +705,7 @@ class TrayMenuChoicesTests(unittest.TestCase):
                                  MonitorEntry('1003', '同组录制乙', 'recording', started_at=150, profile_group=group),
                                  MonitorEntry('failed', '启动失败示例', 'failed', profile_group=group),
                                  *(MonitorEntry(f'fixture:{index}', f'监控示例 {index}', 'monitoring', 'douyin',
-                                                profile_group=group, live=index == 0) for index in range(8)),
+                                                profile_group=group, live=index < 2) for index in range(8)),
                                  MonitorEntry('other', '其他分类', 'monitoring', profile_group=another_group))
         with patch('ddm.streamer_monitor_panel.time.monotonic', return_value=161):
             tray.menu.popup(QPoint(30, 30))
@@ -706,16 +739,20 @@ class TrayMenuChoicesTests(unittest.TestCase):
         self.assertIn('同组录制乙 · 房间号 1003 · 00:00:11', QToolTip.text())
         QToolTip.hideText()
         self.assertEqual(panel.rows.itemAt(4).widget().status.text(), '录制启动失败')
-        monitored_group = panel.rows.itemAt(5).widget()
-        self.assertIn('监控示例 0 · 房间号 fixture:0 · 直播中', monitored_group.toolTip())
-        self.assertIn('监控示例 1 · 房间号 fixture:1 · 未开播', monitored_group.toolTip())
-        stack = monitored_group.findChild(QWidget, 'TrayMonitorAvatars')
+        live_group = panel.rows.itemAt(5).widget()
+        self.assertEqual(live_group.status.text(), '● 直播中')
+        self.assertEqual(list(live_group.avatars), ['fixture:0', 'fixture:1'])
+        self.assertIn('监控示例 0 · 房间号 fixture:0 · 直播中', live_group.toolTip())
+        offline_group = panel.rows.itemAt(6).widget()
+        self.assertEqual(offline_group.status.text(), '监控中 · 未开播')
+        self.assertIn('监控示例 2 · 房间号 fixture:2 · 未开播', offline_group.toolTip())
+        stack = offline_group.findChild(QWidget, 'TrayMonitorAvatars')
         rims = stack.findChildren(QWidget, 'TrayMonitorAvatarRim')
         self.assertEqual(len(rims), 5)
         self.assertTrue(rims[0].geometry().intersects(rims[1].geometry()))
-        self.assertEqual(stack.findChild(QLabel, 'BadgeOff').text(), '+3')
-        self.assertEqual(panel.rows.itemAt(6).widget().name.accessibleName(), '其他分类')
-        self.assertEqual(panel.rows.itemAt(6).widget().avatar.width(), 24)
+        self.assertEqual(stack.findChild(QLabel, 'BadgeOff').text(), '+1')
+        self.assertEqual(panel.rows.itemAt(7).widget().name.accessibleName(), '其他分类')
+        self.assertEqual(panel.rows.itemAt(7).widget().avatar.width(), 24)
         picture = QPixmap(28, 28)
         picture.fill(QColor('red'))
         panel.set_room_avatar('fixture:0', picture)
