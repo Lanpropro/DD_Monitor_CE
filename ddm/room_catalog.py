@@ -39,7 +39,8 @@ class RoomCatalog:
             getattr(host.sidebar, "set_" + key)(saved[key])
         host.sidebar.apply_pins(saved["pinned"])
         host.sidebar.set_folders(saved.get("follow_folders") or [])
-        for index, room in enumerate(wall):
+        capacity = host.wall._capacity()
+        for index, room in enumerate(wall[:capacity or None]):
             if index >= len(host.wall.tiles):
                 host.wall.add_room(host.room_placement.prepare_wall_entry(room))
                 continue
@@ -336,8 +337,10 @@ class RoomCatalog:
     def place_in_target(self, target, room):
         from . import layouts
         host = self.host
+        if target is None:
+            return False
         destinations = (host.wall.visible_tiles() if layouts.snap_grid_size(getattr(host.wall, 'layout_id', ''))
-                        else host.wall.tiles)
+                        else host.wall.video_slots())
         if (target in destinations and (self._is_replacement(target) or not target.room.get('room_id'))
                 and host._tile_of(str(room['room_id'])) is None):
             host.room_placement.drop_room(target, str(room['room_id']), room=room)

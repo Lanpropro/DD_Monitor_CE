@@ -441,7 +441,7 @@ class AddRoomEntryTests(unittest.TestCase):
         host = self.host()
         target = SimpleNamespace(room={})
         host.sidebar.add_room = Mock(return_value=False)
-        host.wall = SimpleNamespace(tiles=[target])
+        host.wall = SimpleNamespace(tiles=[target], video_slots=lambda: [target])
         host._tile_of = Mock(return_value=None)
         host.room_placement = SimpleNamespace(drop_room=Mock())
         host.add_to_wall = Mock()
@@ -452,6 +452,12 @@ class AddRoomEntryTests(unittest.TestCase):
         catalog.on_room_added(room, max_tiles=1, target_tile=target, notify=False)
         host.room_placement.drop_room.assert_called_once_with(target, 'new', room=room)
         target.room = dict(room_id='occupied')
+        catalog.on_room_added(room, max_tiles=1, target_tile=target, notify=False)
+        host.add_to_wall.assert_called_once_with(room)
+        host.room_placement.drop_room.assert_called_once()
+        target.room = {}
+        host.wall.video_slots = lambda: []
+        host.add_to_wall.reset_mock()
         catalog.on_room_added(room, max_tiles=1, target_tile=target, notify=False)
         host.add_to_wall.assert_called_once_with(room)
         host.room_placement.drop_room.assert_called_once()

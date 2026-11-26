@@ -957,9 +957,6 @@ class MainWindow(QMainWindow):
                 thread.wait()
         self._platform_info_running.clear()
 
-    def _clear_expanded_slots(self, layout_id: str) -> None:
-        return self.window_layout.clear_expanded_slots(layout_id)
-
     def _prioritize_live_tiles(self, layout_id: str) -> None:
         """缩小布局时，用后面的开播格子填前面的未开播位置。"""
         return self.window_layout.prioritize_live_tiles(layout_id)

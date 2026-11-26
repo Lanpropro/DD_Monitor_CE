@@ -1617,9 +1617,9 @@ class MainNoticesTests(unittest.TestCase):
         self.stack.enter_context(patch('ddm.images.load_room_avatar', return_value=None))
         self.stack.enter_context(patch('ddm.images.load_cached_avatar', return_value=None))
 
-    def window(self, rooms, *, offscreen=False):
+    def window(self, rooms, *, offscreen=False, layout_id='2x2'):
         window = MainWindow([dict(room) for room in rooms], [dict(room) for room in rooms],
-                            layout_id='2x2', state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
+                            layout_id=layout_id, state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
         window.resize(1000, 700)
         if offscreen:
             window.move(-10000, -10000)
@@ -1894,6 +1894,57 @@ class MainNoticesTests(unittest.TestCase):
         self.assertTrue({widget for widget in QApplication.topLevelWidgets() if widget.isVisible()} <= visible_windows)
         saved = window.current_state()
         self.assertEqual([room['room_id'] for room in saved['wall'] if room.get('room_id')], ['1003'])
+
+    def test_full_wall_adds_to_follows_without_creating_an_outside_slot(self):
+        rooms = [dict(room_id=str(index), uname=f'主播 {index}', live=False) for index in range(1, 7)]
+        window = self.window(rooms, layout_id='corner')
+        slots = list(window.wall.tiles)
+        added = dict(room_id='7', uname='新主播', live=True)
+        window.start_tile.reset_mock()
+        window._on_room_added(added, notify=False)
+        self.assertEqual(window.wall.tiles, slots)
+        self.assertEqual([tile.room['room_id'] for tile in slots], [room['room_id'] for room in rooms])
+        self.assertIn('7', window.current_state()['rooms'])
+        self.assertIsNone(window._tile_of('7'))
+        window.start_tile.assert_not_called()
+
+        window._clear_tile_room(slots[3])
+        window._on_room_added(added, notify=False)
+        self.assertEqual(window.wall.tiles, slots)
+        self.assertIs(window._tile_of('7'), slots[3])
+        window.start_tile.assert_called_once_with(slots[3])
+
+        window.sidebar.clear_wall_button.click()
+        menu = window.wall_removal.menu
+        window.wall_removal.select('all')
+        self.assertTrue(window.wall_removal.remove_selected())
+        self.assertFalse(menu.extra_panes)
+        self.assertTrue(all(not tile.room.get('room_id') for tile in slots))
+        self.assertIn('7', window.current_state()['rooms'])
+
+    def test_restart_and_smaller_layout_keep_excess_rooms_only_in_follows(self):
+        rooms = [dict(room_id=str(index), uname=f'主播 {index}', live=index == 2) for index in range(1, 6)]
+        window = self.window(rooms)
+        self.assertEqual([tile.room['room_id'] for tile in window.wall.tiles], ['1', '2', '3', '4'])
+        window._on_layout_changed('1x1')
+        self.assertEqual([tile.room['room_id'] for tile in window.wall.tiles], ['2'])
+        saved = window.current_state()
+        self.assertEqual(saved['rooms'], ['1', '2', '3', '4', '5'])
+        self.assertEqual([slot['room_id'] for slot in saved['wall']], ['2'])
+        window._on_layout_changed('2x2')
+        self.assertEqual([tile.room.get('room_id', '') for tile in window.wall.tiles], ['2', '', '', ''])
+
+        restored = 'fixture:6'
+        window.state['suspended_platform_rooms'] = {'fixture': {
+            'rooms': [{'index': 5, 'room_id': restored}],
+            'wall': [{'index': 5, 'slot': {'room_id': restored}}],
+        }}
+        window.plugins.enabled = {'fixture'}
+        window.plugins._platform_owner['fixture'] = 'fixture'
+        window._sync_platform_rooms()
+        self.assertIn(restored, window.current_state()['rooms'])
+        self.assertIsNone(window._tile_of(restored))
+        self.assertEqual(len(window.wall.tiles), 4)
 
     def test_clear_wall_removes_immediately_without_confirmation_and_empty_wall_is_a_noop(self):
         window = self.window([{'room_id': '1001', 'live': False}])

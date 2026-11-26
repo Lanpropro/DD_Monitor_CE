@@ -1182,7 +1182,7 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertIs(wall.pane_danmaku.target(panel), tiles[4])
         self.assertFalse(tiles[1].room.get('room_id'))
 
-    def test_hidden_video_overflow_remains_eligible_for_automatic_placement(self):
+    def test_hidden_video_overflow_is_not_eligible_for_automatic_placement(self):
         window = self.wall_window()
         window.wall.set_layout('corner')
         overflow = window.wall.tiles[4]
@@ -1193,8 +1193,9 @@ class PaneDanmakuTests(unittest.TestCase):
         room = dict(room_id='1005', uname='Overflow', live=False)
         with patch.object(window, 'start_tile') as start:
             window.add_to_wall(room)
-        self.assertIs(window._tile_of('1005'), overflow)
-        start.assert_called_once_with(overflow)
+        self.assertIsNone(window._tile_of('1005'))
+        self.assertFalse(overflow.room.get('room_id'))
+        start.assert_not_called()
 
     def test_default_pane_starts_with_empty_main_and_occupied_secondary(self):
         room = dict(room_id='1002', uname='Secondary fixture', live=False)
