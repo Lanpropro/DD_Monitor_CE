@@ -388,7 +388,7 @@ class InlineRoomAddTests(unittest.TestCase):
         self.assertEqual(panel.followed_toggle.y(), panel.import_button.y())
         self.assertGreater(panel.followed_toggle.x(), panel.import_button.x())
         self.assertEqual(panel.followed_toggle.accessibleName(), '从关注列表选择')
-        self.assertTrue(panel.followed.isHidden())
+        self.assertIsNone(panel.followed)
         panel.entry.setPlainText('https://live.bilibili.com/1003')
         collapsed = self.panel_geometry(panel)
         QTest.mouseClick(panel.followed_toggle, Qt.LeftButton)
@@ -483,9 +483,11 @@ class InlineRoomAddTests(unittest.TestCase):
         panel.entry.setPlainText(draft)
         self.pump()
         compact = self.panel_geometry(panel)
-        for toggle, picker in ((panel.followed_toggle, panel.followed), (panel.preset_button, panel.presets)):
+        for toggle, name in ((panel.followed_toggle, 'followed'), (panel.preset_button, 'presets')):
             with self.subTest(picker=toggle.accessibleName()):
+                self.assertIsNone(getattr(panel, name))
                 QTest.mouseClick(toggle, Qt.LeftButton)
+                picker = getattr(panel, name)
                 self.pump()
                 self.assertTrue(picker.isVisible())
                 self.assertGreater(panel.height(), compact.height())
@@ -705,12 +707,14 @@ class InlineRoomAddTests(unittest.TestCase):
         menu = panel.folder_button.menu()
         self.assertFalse(menu.actions())
         opened = QSignalSpy(menu.aboutToShow)
-        QTimer.singleShot(80, menu, menu.hide)
+        def choose_folder():
+            menu.setActiveAction(next(a for a in menu.actions() if a.data() == folder))
+            QTest.keyClick(menu, Qt.Key_Return)
+
+        menu.aboutToShow.connect(lambda: QTimer.singleShot(0, menu, choose_folder))
         QTest.mouseClick(panel.folder_button, Qt.LeftButton)
+        self.pump()
         self.assertEqual(opened.count(), 1)
-        action = next(a for a in menu.actions() if a.data() == folder)
-        action.trigger()
-        menu.hide()
         self.assertEqual(panel.folder_id, folder)
         imports = []
         self.host.sidebar.importFollowsClicked.connect(lambda: imports.append(True))
@@ -719,6 +723,7 @@ class InlineRoomAddTests(unittest.TestCase):
         panel.import_button.click()
         self.assertEqual(imports, [True])
         self.assertFalse(panel.isVisible())
+        self.host.activateWindow()
         self.open()
         self.assertEqual(panel.folder_id, folder)
         self.host.sidebar.delete_folder(folder)
@@ -726,6 +731,19 @@ class InlineRoomAddTests(unittest.TestCase):
         self.assertEqual(panel.folder_id, '')
         QTest.keyClick(panel.entry, Qt.Key_Escape)
         self.assertFalse(panel.isVisible())
+
+    def test_closed_entry_stops_observing_host_events(self):
+        panel = self.open()
+        with patch.object(panel, 'eventFilter', wraps=panel.eventFilter) as observe:
+            for visible in (True, False, True):
+                if not visible:
+                    panel.close_editor()
+                elif panel.isHidden():
+                    self.open()
+                observe.reset_mock()
+                event = QEvent(QEvent.User)
+                QApplication.sendEvent(self.host, event)
+                self.assertEqual(any(args == (self.host, event) for args, _ in observe.call_args_list), visible)
 
     def test_input_validation_is_shared_and_preserves_original_line_numbers(self):
         normalize = lambda text: normalize_room_text(text, None)

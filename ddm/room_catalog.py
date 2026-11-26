@@ -89,14 +89,13 @@ class RoomCatalog:
         from .room_add_panel import RoomAddPanel
         host = self.host
         if self._add_panel is None:
-            self._add_panel = RoomAddPanel(host.sidebar)
+            self._add_panel = RoomAddPanel(host.sidebar, followed_live_only=self.followed_live_only)
             self._add_panel.submitted.connect(self._submit_inline)
             self._add_panel.followed_requested.connect(self._load_followed)
             self._add_panel.followed_selected.connect(self._select_followed)
             self._add_panel.preset_selected.connect(self._select_preset)
             self._add_panel.dismissed.connect(self._clear_add_target)
-            self._add_panel.followed.live_only.setChecked(self.followed_live_only)
-            self._add_panel.followed.live_only.toggled.connect(self._remember_followed_live_only)
+            self._add_panel.followed_filter_changed.connect(self._remember_followed_live_only)
         if not self._add_panel.busy:
             self._add_target = target_tile
             self._replacement_room = (target_tile.room if target_tile is not None and target_tile.can_replace_room()

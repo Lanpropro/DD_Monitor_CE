@@ -217,7 +217,7 @@ class AddRoomEntryTests(unittest.TestCase):
         host.show()
         catalog.open_add_room(resolver_type=Resolver)
         panel = catalog._add_panel
-        self.assertTrue(panel.presets.isHidden())
+        self.assertIsNone(panel.presets)
         self.assertTrue(panel.preset_button.isVisible())
         self.assertTrue(panel.preset_button.isCheckable())
         panel.preset_button.click()
