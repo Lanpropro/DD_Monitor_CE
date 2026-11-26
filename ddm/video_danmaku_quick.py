@@ -331,6 +331,7 @@ class QuickDanmakuLayer(QObject):
         self._occlusion_timer.setSingleShot(True)
         self._occlusion_timer.timeout.connect(self.show)
         self._floating_stacked = False
+        self._child_occlusion = QRegion()
         QApplication.instance().installEventFilter(self)
         parent.window().windowHandle().screenChanged.connect(self.reset_surface)
 
@@ -428,6 +429,12 @@ class QuickDanmakuLayer(QObject):
             self.window.show()
             self.raise_()
 
+    def set_child_occlusion(self, region):
+        """Clip native children using a region in the layer parent's coordinates."""
+        if region != self._child_occlusion:
+            self._child_occlusion = QRegion(region)
+            self.show()
+
     def _update_occlusion(self):
         # Owned native windows can be raised above sibling dialogs and notices.
         # Clip their regions out so comments cannot paint over application UI.
@@ -439,6 +446,8 @@ class QuickDanmakuLayer(QObject):
         clip = clip_owner.property('presentationMask') or clip_owner.mask()
         if not clip.isEmpty():
             region &= clip.translated(clip_owner.mapToGlobal(QPoint()) - origin)
+        if not self._child_occlusion.isEmpty():
+            region -= self._child_occlusion.translated(self.parent.mapToGlobal(QPoint()) - origin)
         widgets = self._occluding_widgets()
         settings = getattr(owner, '_settings_process', None)
         self._floating_stacked = self._stack_below_floats(widgets, settings)
