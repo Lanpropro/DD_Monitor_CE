@@ -908,6 +908,54 @@ class MainNoticesTests(unittest.TestCase):
             center.entries[-1].secondary_callback()
             settings.assert_called_once_with('updates')
 
+    def test_manually_closed_update_versions_stay_quiet_after_restart(self):
+        from ddm import config
+        from ddm.update_version import update_identity
+
+        window = self.window([])
+        app_offer = dict(version='9.0', revision=1)
+        plugin = dict(id='fixture', name='测试插件', version='2.0', available=True)
+        window.settings['auto_update'] = True
+        window._set_app_update(app_offer)
+        window._plugin_update_offers = [plugin]
+        window._show_update_notice()
+        notice = window._update_notice
+        notice.timer.timeout.emit()
+        self.assertFalse(notice.isVisible())
+        self.assertNotIn('dismissed_update_versions', window.settings)
+        window._show_update_notice()
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            config, 'CONFIG_PATH', str(Path(directory) / 'config.json')
+        ):
+            with patch.dict(os.environ):
+                os.environ.pop('DDM_NO_SAVE', None)
+                notice.findChild(QPushButton, 'NoticeClose').click()
+            saved = config.load()
+        self.assertEqual(saved['settings']['dismissed_update_versions'],
+                         {'app': update_identity(app_offer), 'fixture': '2.0'})
+        self.assertTrue(all(not entry.unread for entry in window.sidebar.notification_button.center.entries))
+
+        reopened = MainWindow([], [], layout_id='2x2', state=saved)
+        self.addCleanup(self.close_window, reopened)
+        reopened.show()
+        self.app.processEvents()
+        installed = [dict(id='fixture', version='1.0')]
+        with patch.object(reopened.plugins, 'catalog', return_value=installed):
+            reopened._startup_update_ready((None, app_offer))
+            reopened._startup_plugins_ready((None, [plugin]))
+            self.assertIsNone(reopened._update_notice)
+            self.assertEqual(reopened.sidebar.notification_button.center.entries, [])
+            self.assertEqual(reopened._available_update, app_offer)
+            self.assertEqual(reopened._plugin_update_offers, [plugin])
+            reopened._startup_update_ready((None, dict(app_offer, revision=2)))
+            notice = reopened._update_notice
+            self.assertEqual(list(notice._update_rows), ['app'])
+            notice.findChild(QPushButton, 'NoticeClose').click()
+            reopened._startup_plugins_ready((None, [dict(plugin, version='2.1')]))
+            self.assertTrue(notice.isVisible())
+            self.assertEqual(list(notice._update_rows), ['fixture'])
+
     def test_closed_update_notice_can_resume_from_history_without_duplicate_or_lost_progress(self):
         window = self.window([])
         center = window.sidebar.notification_button.center

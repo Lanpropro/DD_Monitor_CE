@@ -56,6 +56,7 @@ class Task(QObject):
 
 class Notice(QObject):
     activated = Signal()
+    dismissed = Signal(object)
     updateRequested = Signal(str)
 
     def __init__(self, parent):
