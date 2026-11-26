@@ -13,7 +13,7 @@ from .ui.labels import ElidedLabel
 
 
 STATUS_LABELS = {
-    'recording': '正在录制',
+    'recording': '录制中',
     'reconnecting': '等待重连',
     'preparing': '准备录制',
     'stopping': '正在收尾',
@@ -33,18 +33,30 @@ def monitor_platform_badge(parent, platform, size=16):
 
 
 def monitor_status_badge(state, *, live=None):
-    label = STATUS_LABELS[state]
-    if live_label := monitored_live_label(state, live):
-        label = f'{label} · {live_label}'
-    live_monitor = state == 'monitoring' and live is True
-    badge = QLabel('● 直播中' if live_monitor else label,
-                   objectName='BadgeLive' if state == 'recording' else 'BadgeOff')
-    if state == 'monitoring':
-        background = theme.mix(theme.SUCCESS, '#000000', .36) if live_monitor else '#006fa3'
-        badge.setAccessibleName(label)
-        badge.setStyleSheet(f'background: {background}; color: white; border: none; '
-                            f'border-radius: {theme.RADIUS_MD}px;')
+    badge = QLabel(objectName='BadgeLive' if state == 'recording' else 'BadgeOff')
+    apply_monitor_status_badge(badge, state, live=live)
     return badge
+
+
+def apply_monitor_status_badge(badge, state, *, live=None):
+    """Apply the shared monitor status to a label or a plugin action button."""
+    label = STATUS_LABELS[state]
+    live_label = monitored_live_label(state, live)
+    detail = f'{label} · {live_label}' if live_label else label
+    badge.setAccessibleDescription(detail)
+    if state == 'monitoring':
+        badge.setText('直播中' if live is True else label)
+        background, foreground = ('#48549a' if live is True else '#006fa3'), '#ffffff'
+    elif state == 'recording':
+        badge.setText(label)
+        background, foreground = theme.PINK, '#3a0d1c'
+    else:
+        badge.setText(detail)
+        return
+    badge.setStyleSheet(f'QLabel, QPushButton {{ background: {background}; color: {foreground}; '
+                        f'border: 1px solid transparent; border-radius: {theme.RADIUS_MD}px; '
+                        f'padding: 0px 5px; font-size: 11px; font-weight: 700; }} '
+                        f'QPushButton:hover, QPushButton:focus {{ border-color: {foreground}; }}')
 
 
 def monitor_elapsed(started_at, now):

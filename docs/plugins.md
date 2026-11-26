@@ -58,6 +58,8 @@ YouTube和Twitch导入页提供“重新读取”，重新请求当前账号的�
 `control(source_id, action, session_id=...)` 支持 `record`、`stop`、`buffer`、
 `stop_buffer`、`save_replay`，沿用本体画质/设置流程。传入 `session_id` 时会核对当前会话，变化后拒绝旧操作；省略时不做会话代次校验。
 主播监控的后台来源可通过 `sources()` 的 `recording_mode` 获取会话启动时的选项（`normal`、`clip`、`None` 表示沿用全局）。录制启停由主播监控管理。
+
+`monitoring_status()` 返回与本体主播监控一致的状态快照，包含 `room_id`、`name`、`platform`、`state`、`display_room_id` 和 `live`。`live` 为 `True`（直播中）、`False`（未开播）或 `None`（未知）。插件兼容旧宿主时可先检查该方法和 `live` 字段是否存在。
 `open_settings()` 打开本体录制设置。
 
 `register_backend(RecordingSessionSubclass, enabled=True)` 将本体后续新建的录制/缓存会话交给插件，

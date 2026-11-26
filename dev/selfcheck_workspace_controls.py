@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import QAbstractAnimation, QEvent, QObject, QPoint, QPointF, Qt
-from PySide6.QtGui import (QAction, QEnterEvent, QFocusEvent, QIcon, QInputDevice, QMouseEvent, QPainter,
+from PySide6.QtGui import (QAction, QColor, QEnterEvent, QFocusEvent, QIcon, QInputDevice, QMouseEvent, QPainter,
                           QPixmap, QPointingDevice, QTransform, QWheelEvent)
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStyle, QToolButton, QVBoxLayout, QWidget
@@ -587,13 +587,13 @@ class WorkspaceControlTests(unittest.TestCase):
         first_row = panel.rows.itemAt(0).widget()
         self.assertEqual(first_row.name.accessibleName(), '一位主播')
         self.assertEqual(first_row.identifier.text(), 'ID 1024')
-        self.assertEqual(first_row.status.text(), '● 直播中')
-        self.assertEqual(first_row.status.accessibleName(), '监控中 · 直播中')
+        self.assertEqual(first_row.status.text(), '直播中')
+        self.assertEqual(first_row.status.accessibleDescription(), '监控中 · 直播中')
         badge = first_row.status.grab().toImage()
-        green = badge.pixelColor(badge.width() - 6, badge.height() // 2)
-        self.assertGreater(green.green(), max(green.red(), green.blue()))
+        self.assertEqual(badge.pixelColor(badge.width() - 5, badge.height() // 2), QColor('#48549a'))
         offline = panel.rows.itemAt(2).widget().status
-        self.assertEqual(offline.text(), '监控中 · 未开播')
+        self.assertEqual(offline.text(), '监控中')
+        self.assertEqual(offline.accessibleDescription(), '监控中 · 未开播')
         badge = offline.grab().toImage()
         blue = badge.pixelColor(badge.width() - 6, badge.height() // 2)
         self.assertGreater(blue.blue(), max(blue.red(), blue.green()))
@@ -615,7 +615,9 @@ class WorkspaceControlTests(unittest.TestCase):
             panel._timer.timeout.emit()
             settle()
         first_row = panel.rows.itemAt(0).widget()
-        self.assertEqual(first_row.status.text(), '正在录制')
+        self.assertEqual(first_row.status.text(), '录制中')
+        badge = first_row.status.grab().toImage()
+        self.assertEqual(badge.pixelColor(badge.width() - 5, badge.height() // 2), QColor(theme.PINK))
         self.assertTrue(first_row.elapsed.isVisible())
         self.assertEqual(first_row.elapsed.text(), '01:01:01')
         self.assertEqual(first_row.avatar.recording_state, 'recording')
