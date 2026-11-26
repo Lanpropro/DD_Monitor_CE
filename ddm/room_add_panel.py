@@ -68,6 +68,9 @@ class RoomAddPanel(QFrame):
         self.folder_button = ActionButton()
         self.folder_button.setMaximumWidth(120)
         self.folder_button.setToolTip('添加到文件夹')
+        menu = QMenu(self.folder_button)
+        menu.aboutToShow.connect(self._populate_folders)
+        self.folder_button.setMenu(menu)
         footer.addWidget(self.folder_button)
         self.import_button = NavigationButton('从平台账号导入关注', 'import_follows')
         self.import_button.setFixedSize(24, 24)
@@ -141,22 +144,11 @@ class RoomAddPanel(QFrame):
             self.followed.search.clear()
             self.preset_button.setChecked(False)
             self.presets.search.clear()
-            folders = self.sidebar.folder_state()
-            selected = self.folder_id
-            self.folder_names = {folder['name'] for folder in folders}
-            old = self.folder_button.menu()
-            if old is not None:
-                old.deleteLater()
-            menu = QMenu(self.folder_button)
-            self.folder_button.setMenu(menu)
-            _add_folder_option(self, menu, '', default_folder(folders)['name'])
-            for folder in folders:
-                if folder.get('type', 'normal') == 'normal':
-                    _add_folder_option(self, menu, folder['id'], folder['name'])
-            action = next((action for action in menu.actions() if action.data() == selected), menu.actions()[0])
-            self._select_folder(action)
-            menu.addSeparator()
-            menu.addAction('新建文件夹…').triggered.connect(lambda: _create_folder_for_dialog(self, self.folder_creator))
+            selected = self.sidebar.get_folder(self.folder_id)
+            if selected is None or selected.get('type', 'normal') != 'normal':
+                self.folder_id = ''
+                selected = self.sidebar.default_folder()
+            self._set_folder_label(selected['name'])
         self.fit_to_search()
         self.ensurePolished()
         self.layout().activate()
@@ -190,11 +182,29 @@ class RoomAddPanel(QFrame):
             else:
                 self.preset_button.setFocus(Qt.OtherFocusReason)
 
+    def _populate_folders(self):
+        menu = self.folder_button.menu()
+        menu.clear()
+        folders = self.sidebar.folder_state()
+        self.folder_names = {folder['name'] for folder in folders}
+        selected = _add_folder_option(self, menu, '', default_folder(folders)['name'])
+        for folder in folders:
+            if folder.get('type', 'normal') == 'normal':
+                action = _add_folder_option(self, menu, folder['id'], folder['name'])
+                if folder['id'] == self.folder_id:
+                    selected = action
+        self._select_folder(selected)
+        menu.addSeparator()
+        menu.addAction('新建文件夹…').triggered.connect(lambda: _create_folder_for_dialog(self, self.folder_creator))
+
+    def _set_folder_label(self, name):
+        self._folder_name = name
+        self.folder_button.setText(name)
+        self.folder_button.setToolTip('添加到：' + name)
+
     def _select_folder(self, action):
         self.folder_id = action.data()
-        self._folder_name = action.text()
-        self.folder_button.setText(action.text())
-        self.folder_button.setToolTip('添加到：' + action.text())
+        self._set_folder_label(action.text())
         for option in self.folder_button.menu().actions():
             if option.isCheckable():
                 option.setChecked(option is action)

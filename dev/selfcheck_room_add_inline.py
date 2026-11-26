@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, QRect, Qt
+from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QWidget
@@ -702,8 +702,15 @@ class InlineRoomAddTests(unittest.TestCase):
     def test_folder_selection_import_and_escape_reuse_original_actions(self):
         folder = self.host.sidebar.create_folder('赛事')
         panel = self.open()
-        action = next(a for a in panel.folder_button.menu().actions() if a.data() == folder)
+        menu = panel.folder_button.menu()
+        self.assertFalse(menu.actions())
+        opened = QSignalSpy(menu.aboutToShow)
+        QTimer.singleShot(80, menu, menu.hide)
+        QTest.mouseClick(panel.folder_button, Qt.LeftButton)
+        self.assertEqual(opened.count(), 1)
+        action = next(a for a in menu.actions() if a.data() == folder)
         action.trigger()
+        menu.hide()
         self.assertEqual(panel.folder_id, folder)
         imports = []
         self.host.sidebar.importFollowsClicked.connect(lambda: imports.append(True))
@@ -713,6 +720,10 @@ class InlineRoomAddTests(unittest.TestCase):
         self.assertEqual(imports, [True])
         self.assertFalse(panel.isVisible())
         self.open()
+        self.assertEqual(panel.folder_id, folder)
+        self.host.sidebar.delete_folder(folder)
+        self.open()
+        self.assertEqual(panel.folder_id, '')
         QTest.keyClick(panel.entry, Qt.Key_Escape)
         self.assertFalse(panel.isVisible())
 
