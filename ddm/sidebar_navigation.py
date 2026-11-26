@@ -122,7 +122,7 @@ class AddRoomButton(NavigationButton):
         self._turn.setDuration(motion.CONTROL_FEEDBACK_MS)
         self._turn.setEasingCurve(motion.THEME_WAVE_EASING)
         self._turn.valueChanged.connect(self._set_angle)
-        self._turn.finished.connect(self._finish_open)
+        self._turn.finished.connect(self.cancel_open)
         self.clicked.connect(self._toggle_panel)
 
     def mousePressEvent(self, event):
@@ -139,20 +139,13 @@ class AddRoomButton(NavigationButton):
             self._pointer_click = False
 
     def _toggle_panel(self):
+        if self._opening and self._pointer_click:
+            return
         if self.panel_open:
             self.closeRequested.emit()
             return
-        if self._opening and self._pointer_click:
-            return
-        self._opening = True
         self._rotate_to(self._OPEN_ANGLE, animate=self._pointer_click)
-        if self._turn.state() == QAbstractAnimation.Stopped:
-            self._finish_open()
-
-    def _finish_open(self):
-        if not self._opening:
-            return
-        self._opening = False
+        self._opening = self._turn.state() != QAbstractAnimation.Stopped
         self.panel_open = True
         self.openRequested.emit()
 
@@ -170,12 +163,11 @@ class AddRoomButton(NavigationButton):
             self._set_angle(angle)
 
     def cancel_open(self):
-        if self._opening:
-            self._opening = False
-            self._rotate_to(0.0, animate=False)
+        self._opening = False
 
     def panel_dismissed(self):
         if self.panel_open:
+            self.cancel_open()
             self.panel_open = False
             self._rotate_to(0.0, animate=True)
 

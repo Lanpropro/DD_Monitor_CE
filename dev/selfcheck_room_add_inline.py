@@ -174,7 +174,7 @@ class InlineRoomAddTests(unittest.TestCase):
         self.assertFalse(panel.isVisible())
         self.assertIs(self.app.focusWidget(), sidebar.search)
 
-    def test_sidebar_plus_turns_clockwise_before_opening_once(self):
+    def test_sidebar_plus_turns_clockwise_while_opening_once(self):
         sidebar = self.host.sidebar
         button = sidebar.navigation.add_button
         sidebar.addRoomClicked.connect(lambda: self.catalog.open_add_room(resolver_type=Resolver))
@@ -184,7 +184,9 @@ class InlineRoomAddTests(unittest.TestCase):
         with patch.object(motion, 'enabled', return_value=True):
             QTest.mouseClick(button, Qt.LeftButton)
             self.assertEqual(turn.state(), QAbstractAnimation.Running)
-            self.assertIsNone(self.catalog._add_panel)
+            panel = self.catalog._add_panel
+            self.assertTrue(panel.isVisible())
+            self.assertEqual(requests.count(), 1)
             start = button.grab().toImage()
             turn.setCurrentTime(turn.duration() // 4)
             self.assertGreater(button._angle, 0)
@@ -193,14 +195,13 @@ class InlineRoomAddTests(unittest.TestCase):
             elapsed = turn.currentTime()
             QTest.mouseClick(button, Qt.LeftButton)
             self.assertEqual(turn.currentTime(), elapsed)
-            self.assertEqual(requests.count(), 0)
+            self.assertEqual(requests.count(), 1)
             QTest.mousePress(button, Qt.LeftButton)
             QTest.qWait(turn.duration() + 60)
             QTest.mouseRelease(button, Qt.LeftButton)
             self.assertEqual(turn.state(), QAbstractAnimation.Stopped)
             self.assertEqual(button._angle, 45)
             self.assertEqual(requests.count(), 1)
-            panel = self.catalog._add_panel
             self.assertTrue(panel.isVisible())
             self.assertGreaterEqual(self.panel_geometry(panel).left(), sidebar.geometry().right())
             self.assertIs(self.app.focusWidget(), panel.entry)
@@ -212,7 +213,8 @@ class InlineRoomAddTests(unittest.TestCase):
             self.assertLess(returning_angle, 45)
             QTest.mouseClick(button, Qt.LeftButton)
             self.assertAlmostEqual(button._angle, returning_angle)
-            self.assertFalse(panel.isVisible())
+            self.assertTrue(panel.isVisible())
+            self.assertEqual(turn.state(), QAbstractAnimation.Running)
             turn.setCurrentTime(turn.duration())
             self.assertTrue(panel.isVisible())
             self.assertEqual(button._angle, 45)
@@ -273,15 +275,20 @@ class InlineRoomAddTests(unittest.TestCase):
             turn.setCurrentTime(turn.duration())
             for method, cancel in (
                     ('outside click', lambda: QTest.mouseClick(sidebar.search, Qt.LeftButton)),
-                    ('Escape', lambda: QTest.keyClick(button, Qt.Key_Escape)),
+                    ('Escape', lambda: QTest.keyClick(panel.entry, Qt.Key_Escape)),
                     ('hide', self.host.hide)):
                 with self.subTest(method=method):
+                    before = requests.count()
                     QTest.mouseClick(button, Qt.LeftButton)
                     self.assertEqual(turn.state(), QAbstractAnimation.Running)
+                    self.assertTrue(panel.isVisible())
                     cancel()
+                    self.assertFalse(panel.isVisible())
+                    if turn.state() == QAbstractAnimation.Running:
+                        turn.setCurrentTime(turn.duration())
                     self.assertEqual(turn.state(), QAbstractAnimation.Stopped)
                     self.assertEqual(button._angle, 0)
-                    self.assertEqual(requests.count(), 2)
+                    self.assertEqual(requests.count(), before + 1)
 
     def test_native_panel_composes_on_an_owned_surface_with_complete_border(self):
         if self.app.platformName() != 'windows':
