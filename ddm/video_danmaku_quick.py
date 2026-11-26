@@ -556,7 +556,12 @@ class QuickDanmakuLayer(QObject):
             old = QRect(int(group.x()), int(group.y()), int(group.width()), int(group.height()))
             target = QRect(x, y, width, height)
             if old != target:
-                self.window.begin_move(identifier, QRegion(old) | QRegion(target))
+                covered = QRegion(old) | QRegion(target)
+                if (self.property('matchWindowedDanmaku') and old.topLeft() == target.topLeft()
+                        and old.width() == target.width()):
+                    # A vertical splitter resize leaves the shared upper lanes in place.
+                    covered -= QRegion(old.intersected(target))
+                self.window.begin_move(identifier, covered)
 
     def set_group_visible(self, identifier, visible):
         group = self.groups.get(identifier)

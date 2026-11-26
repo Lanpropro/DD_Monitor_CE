@@ -25,6 +25,22 @@ def main():
             assert layer._update_occlusion()
             assert layer.window.mask().contains(QPoint(40, 40)) == old_visible
             assert layer.window.mask().contains(QPoint(120, 40)) == new_visible
+        layer.setProperty('matchWindowedDanmaku', True)
+        group = layer.create_group(0, 0, 400, 250)
+        layer.set_child_occlusion(clip)
+        assert layer._update_occlusion()
+        for height in (170, 250):
+            layer.begin_group_move(group, 0, 0, 400, height)
+            assert layer.window.mask().contains(QPoint(120, 40)), 'Stable lanes must remain exposed'
+            assert not layer.window.mask().contains(QPoint(40, 40)), 'Keep the child cutout'
+            assert not layer.window.mask().contains(QPoint(120, 210)), 'Clip the changing strip'
+            layer.set_group_geometry(group, 0, 0, 400, height)
+            epoch = layer.window._move_epoch
+            layer.window._after_move_sync(epoch)
+            layer.window._after_move_frame(epoch)
+        layer.begin_group_move(group, 10, 0, 400, 250)
+        assert not layer.window.mask().contains(QPoint(120, 40)), 'A translated group still needs full clipping'
+        layer.window.cancel_move(group)
         print('PASS: moving child mask, restored background, and no comment texture changes.')
     finally:
         layer.window.close()
