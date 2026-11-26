@@ -1,9 +1,10 @@
 """Check moving native child holes on a Quick overlay without showing a video."""
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -41,6 +42,24 @@ def main():
         layer.begin_group_move(group, 10, 0, 400, 250)
         assert not layer.window.mask().contains(QPoint(120, 40)), 'A translated group still needs full clipping'
         layer.window.cancel_move(group)
+        dialog = QWidget(owner, Qt.Tool)
+        dialog.setProperty('settingsGlassWindow', True)
+        dialog.resize(70, 50)
+        dialog.move(owner.mapToGlobal(QPoint(110, 30)))
+        with patch.object(layer, '_occluding_widgets', return_value=[dialog]), patch(
+                'ddm.video_danmaku_quick._stack_below', return_value=True) as stack, patch(
+                'ddm.video_danmaku_quick.QApplication.platformName', return_value='windows'):
+            assert layer._update_occlusion()
+            stack.assert_called_once_with(layer.window, [int(dialog.winId())])
+            layer._occlusion_timer.stop()
+            layer.eventFilter(dialog, QEvent(QEvent.Move))
+            assert not layer._occlusion_timer.isActive()
+            stack.return_value = False
+            assert layer._update_occlusion()
+            inside = owner.mapFromGlobal(dialog.frameGeometry().center())
+            assert not layer.window.mask().contains(inside), 'Fallback clips the dialog'
+            layer.eventFilter(dialog, QEvent(QEvent.Move))
+            assert layer._occlusion_timer.isActive()
         print('PASS: moving child mask, restored background, and no comment texture changes.')
     finally:
         layer.window.close()

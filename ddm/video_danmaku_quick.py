@@ -21,6 +21,11 @@ def _owned_by(widget, owner):
     return False
 
 
+def _native_occluder(layer, widget):
+    return widget.property('floatingDanmaku') or (
+        widget.property('settingsGlassWindow') and layer.property('matchWindowedDanmaku'))
+
+
 def _stack_below(window, anchors):
     """Leave an owned overlay behind the lowest of its native occluders."""
     import ctypes
@@ -367,7 +372,7 @@ class QuickDanmakuLayer(QObject):
                     and _owned_by(watched, self.parent.window())
                     and (kind in (QEvent.Show, QEvent.Hide, QEvent.Move, QEvent.Resize, QEvent.Close)
                          or (kind == QEvent.DynamicPropertyChange and bytes(event.propertyName()) == b'behindFullscreen'))):
-                if not (self._floating_stacked and watched.property('floatingDanmaku')
+                if not (self._floating_stacked and _native_occluder(self, watched)
                         and kind in (QEvent.Move, QEvent.Resize)):
                     self._occlusion_timer.start(0)
             return False
@@ -452,7 +457,7 @@ class QuickDanmakuLayer(QObject):
         settings = getattr(owner, '_settings_process', None)
         self._floating_stacked = self._stack_below_floats(widgets, settings)
         for widget in widgets:
-            if self._floating_stacked and widget.property('floatingDanmaku'):
+            if self._floating_stacked and _native_occluder(self, widget):
                 continue
             geometry = widget.frameGeometry()
             region -= QRegion(QRect(geometry.topLeft() - origin, geometry.size()))
@@ -476,7 +481,7 @@ class QuickDanmakuLayer(QObject):
     def _stack_below_floats(self, widgets, settings):
         if QApplication.platformName() != 'windows':
             return False
-        anchors = [int(widget.winId()) for widget in widgets if widget.property('floatingDanmaku')]
+        anchors = [int(widget.winId()) for widget in widgets if _native_occluder(self, widget)]
         if not anchors:
             return False
         if settings is not None and settings.visible and not settings.closing and settings.window_hwnd:
