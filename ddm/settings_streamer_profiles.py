@@ -94,7 +94,9 @@ class StreamerProfileCard(QFrame):
             button.setFixedSize(size, size)
             button.setStyleSheet('QPushButton {border: 1px solid palette(mid); border-radius: 17px;'
                                  'background: palette(window);} QPushButton:checked, QPushButton:focus '
-                                 '{border: 2px solid palette(highlight);}')
+                                 '{border: 2px solid palette(highlight);} '
+                                 'QPushButton:hover {background: palette(light);} '
+                                 'QPushButton:pressed {background: palette(highlight);}')
             description = ' · '.join(part for part in (room['name'], room.get('platform'), key) if part)
             button.setAccessibleName(description)
             button.setToolTip(description)

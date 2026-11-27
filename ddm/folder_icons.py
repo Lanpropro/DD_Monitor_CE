@@ -322,6 +322,14 @@ class FolderIconDialog(QDialog):
             #FolderIconDialog #IconReset, #FolderIconDialog #IconClose {{background: transparent; border: none; color: {secondary};}}
             #FolderIconDialog #IconClose {{padding: 0; font-size: 20px;}}
             #FolderIconDialog #IconDropArea {{border-style: dashed;}}
+            #FolderIconDialog #IconChoice:hover, #FolderIconDialog #IconDropArea:hover,
+            #FolderIconDialog #IconReset:hover, #FolderIconDialog #IconClose:hover {{
+                background: {theme.mix(card, theme.ACCENT, .18)}; color: {text};
+            }}
+            #FolderIconDialog #IconChoice:pressed, #FolderIconDialog #IconDropArea:pressed,
+            #FolderIconDialog #IconReset:pressed, #FolderIconDialog #IconClose:pressed {{
+                background: {theme.mix(card, theme.ACCENT, .40)}; color: {text};
+            }}
             #FolderIconDialog #IconDropArea[dragging="true"] {{border-color: #00A1D6; background: {'#243A44' if dark else '#ECF7FC'};}}
             #FolderIconDialog #IconError {{color: #E5484D;}}
         ''')

@@ -1268,6 +1268,8 @@ QPushButton#CalendarImageRemove:hover, QPushButton#CalendarImageRemove:focus {{
     border: 1px solid {ACCENT};
     background: {CONTENT_HOVER};
 }}
+#Search[inSettingsHeader="true"]:hover {{background: {CONTENT_HOVER};}}
+#Search[inSettingsHeader="true"]:focus:hover {{background: {ACCENT_SOFT};}}
 /* 搜索没有匹配（或关注列表本来就空）时顶在列表位置上的提示 */
 #FilterHint {{
     color: {TEXT3};
@@ -1708,7 +1710,6 @@ QLineEdit#ShortcutEdit[mouseShortcut="true"]:focus {{
     border-radius: {RADIUS_LG}px;
 }}
 #LayoutPresetBoard #LayoutCard:checked {{
-    background: {CONTENT_HOVER};
     border-color: {ACCENT};
 }}
 #LayoutPresetBoard #LayoutCard:focus {{border-color: {ACCENT};}}
@@ -1719,6 +1720,11 @@ QLineEdit#ShortcutEdit[mouseShortcut="true"]:focus {{
 }}
 #PipRoomChoice:hover, #PipRoomChoice:checked {{background: {CONTENT_HOVER};}}
 #PipRoomChoice:checked, #PipRoomChoice:focus {{border: 1px solid {ACCENT}; outline: none;}}
+#LayoutCard:checked:hover, #PipRoomChoice:checked:hover {{background: {ACCENT_SOFT};}}
+#LayoutCard:pressed, #LayoutCard:checked:pressed,
+#PipRoomChoice:pressed, #PipRoomChoice:checked:pressed {{
+    background: {style_mix("CONTENT", "#000000", .12)};
+}}
 #PipChoiceBadge {{background: {ACCENT}; color: white; border: none; border-radius: 8px;}}
 #PluginCard[pipDropTarget="true"] {{border: 1px solid {ACCENT};}}
 #LayoutCard:focus {{
