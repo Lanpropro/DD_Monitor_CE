@@ -397,12 +397,26 @@ class SettingsNavigationTests(unittest.TestCase):
     def test_calendar_import_reviews_and_saves_selected_rows(self):
         from ddm.recording_calendar import CalendarEntry
 
-        editor = RecordingScheduleDialog(None, ((0, 600, 720),))
+        editor = RecordingScheduleDialog(None, ((0, 600, 720),), ('123',))
         self.addCleanup(editor.deleteLater)
         editor.setAttribute(Qt.WA_ShowWithoutActivating)
         editor.show()
+        tags = editor.keyword_tags
+        self.assertEqual(editor.import_calendar.text(), '周表识别')
         self.assertTrue(editor.calendar.isHidden())
         editor.import_calendar.click()
+        APP.processEvents()
+        self.assertEqual(editor.import_calendar.text(), '收起周表识别')
+        self.assertEqual(tags.tag_area.height(), tags.tags['123'][0].height())
+        for word in ('recording title A ' * 3, 'recording title B ' * 3, 'recording title C ' * 3):
+            tags.input.setText(word)
+            QTest.keyClick(tags.input, Qt.Key_Return)
+        for expanded in (True, False, True):
+            editor.import_calendar.setChecked(expanded)
+            APP.processEvents()
+            last_tag_bottom = max(tag.geometry().bottom() + 1 for tag, _ in tags.tags.values())
+            self.assertGreater(last_tag_bottom, tags.tags['123'][0].height())
+            self.assertEqual(tags.tag_area.height(), last_tag_bottom)
         calendar = editor.calendar
         self.assertTrue(calendar.isVisible())
         self.assertIs(calendar.window(), editor)

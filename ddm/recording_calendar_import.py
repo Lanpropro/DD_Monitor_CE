@@ -76,7 +76,7 @@ class RecordingCalendarImport(QWidget):
         self.preview.toggled.connect(self._update_preview)
         self.preview.dropped.connect(self.load_image)
         preview_layout.addWidget(self.preview, 0, 0)
-        self.remove_image = NavigationButton('删除日历图片', 'close', self.preview_box)
+        self.remove_image = NavigationButton('删除周表图片', 'close', self.preview_box)
         self.remove_image.setAutoDefault(False)
         self.remove_image.setObjectName('CalendarImageRemove')
         self.remove_image.setFixedSize(26, 26)
@@ -143,7 +143,7 @@ class RecordingCalendarImport(QWidget):
 
     def _choose_image(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, '选择直播日历图片', '', CALENDAR_IMAGE_FILTER)
+            self, '选择直播周表图片', '', CALENDAR_IMAGE_FILTER)
         if path:
             self.load_image(QUrl.fromLocalFile(path))
 
@@ -170,7 +170,7 @@ class RecordingCalendarImport(QWidget):
         self._update_preview(False)
         self.drop_area.hide()
         self.preview_box.show()
-        self._status('正在使用本机 Windows OCR 识别日历…')
+        self._status('正在使用本机 Windows OCR 识别周表…')
         program, arguments, environment = calendar_ocr_command(path)
         self.process.setProcessEnvironment(environment)
         self.timeout.start()
@@ -182,7 +182,7 @@ class RecordingCalendarImport(QWidget):
         self.preview.setIcon(QIcon(pixmap))
         self.preview.setIconSize(pixmap.size())
         self.preview.setFixedSize(pixmap.size() + QSize(6, 6))
-        text = '缩小日历原图' if full else '放大日历原图'
+        text = '缩小周表原图' if full else '放大周表原图'
         self.preview.setAccessibleName(text)
         self.preview.setToolTip(text)
 

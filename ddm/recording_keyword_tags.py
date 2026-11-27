@@ -47,6 +47,9 @@ class _TagLayout(QLayout):
     def hasHeightForWidth(self):
         return True
 
+    def expandingDirections(self):
+        return Qt.Horizontal
+
     def heightForWidth(self, width):
         return self._arrange(QRect(0, 0, width, 0), measure=True)
 

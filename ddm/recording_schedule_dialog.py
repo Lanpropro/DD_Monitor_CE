@@ -71,7 +71,7 @@ class RecordingScheduleDialog(QDialog):
         column_header = QHBoxLayout()
         column_header.addWidget(QLabel('录制时段', objectName='SettingsSectionTitle'), 1)
         if sys.platform == 'win32':
-            self.import_calendar = ActionButton('识别直播日历', card)
+            self.import_calendar = ActionButton('周表识别', card)
             self.import_calendar.setAutoDefault(False)
             self.import_calendar.setCheckable(True)
             self.import_calendar.toggled.connect(self._show_calendar)
@@ -124,7 +124,7 @@ class RecordingScheduleDialog(QDialog):
 
     def _show_calendar(self, expanded):
         self.calendar.setVisible(expanded)
-        self.import_calendar.setText('收起日历识别' if expanded else '识别直播日历')
+        self.import_calendar.setText('收起周表识别' if expanded else '周表识别')
         bounds = self.screen().availableGeometry()
         height = min(660, bounds.height() - 32) if expanded else self.compact_height
         self.resize(self.width(), height)
