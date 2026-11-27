@@ -48,6 +48,15 @@ def main():
         assert catalog["broken"]["status"] == "加载失败"
 
         dialog = SettingsDialog({}, {}, plugin_manager=manager)
+        assert not dialog.update_page.plugin_preview.isChecked()
+        assert not dialog.plugin_page.store_page.include_preview
+        dialog.update_page.plugin_preview.setChecked(True)
+        with_preview = SettingsDialog(dialog.settings(), {}, plugin_manager=manager)
+        assert with_preview.update_page.plugin_preview.isChecked()
+        assert with_preview.plugin_page.store_page.include_preview
+        assert with_preview.plugin_page.store_page.cache_path != dialog.plugin_page.store_page.cache_path
+        with_preview.close()
+        dialog.update_page.plugin_preview.setChecked(False)
         assert dialog.nav.item(SettingsDialog.PAGE_INDEX['plugins']).text() == "插件"
         for index in (6, 0, 6, 1, 2, 3, 4, 5):
             dialog.nav.setCurrentRow(index)
@@ -99,7 +108,7 @@ def main():
         assert installed.pop("icon_png")
         assert installed == {
             "id": "new_plugin", "name": "新插件", "description": "来自清单",
-            "version": "2.0", "enabled": True, "status": "待重启", "reason": ""}
+            "version": "2.0", "icon_png": "", "enabled": True, "status": "待重启", "reason": ""}
         assert "new_plugin" in manager.enabled
         restarted = plugin_api.PluginManager(plugins_dir=root, enabled=manager.enabled)
         restarted.load()

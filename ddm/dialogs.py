@@ -107,7 +107,8 @@ class SettingsDialog(SettingsWindow):
             4: lambda: NotificationSettingsPage(settings),
             5: lambda: ShortcutSettingsPage(self._initial_shortcuts, settings=settings),
             PAGE_INDEX['tray']: lambda: TraySettingsPage(settings),
-            PAGE_INDEX['plugins']: lambda: PluginSettingsPage(plugin_manager),
+            PAGE_INDEX['plugins']: lambda: PluginSettingsPage(
+                plugin_manager, include_preview=bool(settings.get('plugin_preview_updates', False))),
             PAGE_INDEX['updates']: lambda: update_page_factory(settings) if update_page_factory else AppUpdatePage(settings),
         }
         self._loaded_pages = {}

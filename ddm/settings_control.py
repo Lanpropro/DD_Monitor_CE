@@ -133,6 +133,7 @@ class SettingsControl:
             host._app_update_page.transferChanged.connect(host.app_updates.app_transfer_changed)
         page = host._app_update_page
         page.auto.setChecked(bool(settings.get('auto_update', False)))
+        page.plugin_preview.setChecked(bool(settings.get('plugin_preview_updates', False)))
         return page
 
     def create_settings_dialog(self, settings=None, shortcuts=None, *, dialog_class, hosted=False):

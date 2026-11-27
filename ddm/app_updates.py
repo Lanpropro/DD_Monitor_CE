@@ -131,8 +131,9 @@ class AppUpdates:
     def set_plugin_updates(self, offers):
         host = self.host
         from .online_ui import plugin_update_offers
-        host._plugin_catalog_offers = list(offers)
-        host._plugin_update_offers = plugin_update_offers(host.plugins, offers)
+        include_preview = host.settings.get('plugin_preview_updates', False)
+        host._plugin_catalog_offers = [offer for offer in offers if include_preview or not offer.get('prerelease')]
+        host._plugin_update_offers = plugin_update_offers(host.plugins, host._plugin_catalog_offers)
         host._mark_updates()
 
     def mark_updates(self):
@@ -178,12 +179,15 @@ class AppUpdates:
         host._startup_plugin_checked = True
         if not host.plugins.catalog():
             return
-        from pathlib import Path
         from . import online
         from .online_ui import OnlineTask
-        path = Path(config_module.data_root()) / 'cache' / 'plugin-catalog.json'
+        from .plugin_catalog_api import plugin_catalog_path
+        include_preview = bool(host.settings.get('plugin_preview_updates', False))
+        path = plugin_catalog_path(config_module.data_root(), include_preview)
         def check(cancelled, progress):
             with online.session() as client:
+                if include_preview:
+                    return online.cached_plugin_catalog(client, version_module.VERSION, path, include_preview=True)
                 return online.cached_plugin_catalog(client, version_module.VERSION, path)
         task = OnlineTask(check, None, host)
         host._startup_plugin_task = task

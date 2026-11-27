@@ -1,5 +1,6 @@
 """Installed plugin update comparison and release-note selection."""
-from . import online, plugin_updates
+from . import plugin_updates
+from .update_version import plugin_version_key
 
 
 def plugin_update_offers(manager, offers):
@@ -11,7 +12,7 @@ def plugin_update_offers(manager, offers):
         if not existing or offer['id'] in pending or not offer.get('available'):
             continue
         try:
-            newer = online.version_key(offer['version']) > online.version_key(existing['version'])
+            newer = plugin_version_key(offer['version']) > plugin_version_key(existing['version'])
         except (ValueError, KeyError):
             newer = False
         if newer:

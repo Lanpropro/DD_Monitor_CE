@@ -1,15 +1,16 @@
 """Plugin catalog browsing, details and install/update actions."""
-from pathlib import Path
 import time
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 from .plugin_card_layout import PluginCardLayout
+from .plugin_catalog_api import plugin_catalog_path
 from .plugin_icons import decode_catalog_icon
 from . import config, online, plugin_updates, theme, version
 from .ui import ActionButton, SelectControl, SettingsSurface, DisclosureButton, ElidedLabel
 from .update_notice import set_update_dot
 from .update_offers import plugin_update_offers
+from .update_version import plugin_version_key
 from .online_tasks import OnlinePage
 from .plugin_details_ui import PluginDetailsPanel
 from .search import matches_query
@@ -76,7 +77,7 @@ class PluginStorePage(OnlinePage):
     offersChanged = Signal(object)
     controlsChanged = Signal()
 
-    def __init__(self, manager, parent=None):
+    def __init__(self, manager, parent=None, *, include_preview=False):
         super().__init__(parent)
         self.manager = manager
         from .plugin_downloads import PluginDownloads
@@ -94,7 +95,8 @@ class PluginStorePage(OnlinePage):
         self._installed_ids = set()
         self._update_ids = set()
         self.seen_versions = {}
-        self.cache_path = Path(config.data_root()) / 'cache' / 'plugin-catalog.json'
+        self.include_preview = include_preview
+        self.cache_path = plugin_catalog_path(config.data_root(), include_preview)
         self._checked_at = 0
         self._opened = False
         layout = QVBoxLayout(self)
@@ -218,10 +220,14 @@ class PluginStorePage(OnlinePage):
             self.status.setText('正在读取官方插件仓库…')
         def read(cancelled, progress):
             with online.session() as client:
+                if self.include_preview:
+                    return online.cached_plugin_catalog(client, version.VERSION, self.cache_path, force, include_preview=True)
                 return online.cached_plugin_catalog(client, version.VERSION, self.cache_path, force)
         self.start(read, self._catalog_ready)
 
     def _catalog_ready(self, offers):
+        if not self.include_preview:
+            offers = [offer for offer in offers if not offer.get('prerelease')]
         if offers != self.offers or not self.buttons:
             self.offers = [dict(offer) for offer in offers]
             self.show_offers(offers)
@@ -262,7 +268,8 @@ class PluginStorePage(OnlinePage):
             header.addWidget(PluginStoreLogo(offer, card), 0, Qt.AlignTop)
             header.addLayout(summary, 1)
             body.addLayout(header)
-            title = ElidedLabel(offer['name'] + ('  v' + offer['version'] if offer['version'] else ''))
+            title = ElidedLabel(offer['name'] + ('  v' + offer['version'] if offer['version'] else '')
+                                + (' · Preview' if offer.get('prerelease') else ''))
             title.setObjectName('PluginName')
             title.setTextFormat(Qt.PlainText)
             title.setToolTip(offer['name'])
@@ -282,7 +289,7 @@ class PluginStorePage(OnlinePage):
                 allowed = False
             elif existing:
                 try:
-                    newer = bool(offer['version']) and online.version_key(offer['version']) > online.version_key(existing['version'])
+                    newer = bool(offer['version']) and plugin_version_key(offer['version']) > plugin_version_key(existing['version'])
                 except ValueError:
                     newer = False
                 button.setText('更新' if newer else '已安装')

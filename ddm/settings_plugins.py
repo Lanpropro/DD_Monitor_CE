@@ -82,7 +82,7 @@ class PluginSettingsPage(QWidget):
 
     changed = Signal()
 
-    def __init__(self, manager=None, parent=None):
+    def __init__(self, manager=None, parent=None, *, include_preview=False):
         super().__init__(parent)
         self.manager = manager
         self.setAcceptDrops(True)
@@ -147,7 +147,7 @@ class PluginSettingsPage(QWidget):
             self._add_card(entry)
         scroll.setWidget(content)
         installed_page_layout.addWidget(scroll, 1)
-        self.store_page = PluginStorePage(manager)
+        self.store_page = PluginStorePage(manager, include_preview=include_preview)
         self.tabs = SlidingTabs()
         self.tabs.setObjectName("PluginTabs")
         self.tabs.tabBar().setCursor(Qt.PointingHandCursor)
