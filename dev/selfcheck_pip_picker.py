@@ -52,8 +52,10 @@ class PipPickerTests(unittest.TestCase):
         pip = window.picture_in_picture
         dialog = pip.dialog
         self.assertIsNotNone(dialog)
-        self.assertLessEqual(dialog.width(), 424)
-        self.assertLessEqual(dialog.height(), 516)
+        self.assertLessEqual(dialog.width(), dialog.COMPACT_SIZE.width())
+        self.assertLessEqual(dialog.height(), dialog.COMPACT_SIZE.height())
+        self.assertGreater(dialog.preview.height(), 150)
+        self.assertTrue(dialog.preview.rect().contains(dialog.preview.add_chat.geometry()))
         self.assertTrue(bounds().contains(dialog.geometry()))
         self.assertEqual(dialog.grab().toImage().pixelColor(0, 0).alpha(), 0)
         if anchor.right() + 8 + dialog.width() <= bounds().right():
@@ -544,9 +546,7 @@ class PipPickerTests(unittest.TestCase):
             window.sync_danmaku()
             shared = window._danmaku_clients['1']
             pip.manage()
-            self.assertFalse(pip.dialog.add_chat.isChecked())
-            pip.dialog.add_chat.click()
-            QTest.mouseClick(pip.dialog.preview, Qt.LeftButton, pos=QPoint(2, 2))
+            QTest.keyClick(pip.dialog.preview.add_chat, Qt.Key_Space)
             pip.dialog.reject()
             self.assertNotIn('chat_slots', pip.state())
 
@@ -558,8 +558,7 @@ class PipPickerTests(unittest.TestCase):
                     dialog.checks[1].setChecked(True)
                     dialog._primary = 0
                     dialog.parallel.setChecked(parallel)
-                    dialog.add_chat.click()
-                    QTest.mouseClick(dialog.preview, Qt.LeftButton, pos=QPoint(2, 2))
+                    QTest.keyClick(dialog.preview.add_chat, Qt.Key_Space)
                     dialog.start.click()
                     QTest.qWait(60)
                     panel, = pip.danmaku_panels.values()
@@ -627,6 +626,7 @@ class PipPickerTests(unittest.TestCase):
         from ddm.ui import NavigationButton
         from ddm.pip_composition import FREE_LAYOUT, PipChat, read_chat_slots
         from ddm.pip_geometry import pane_rectangles
+        from selfcheck_picture_in_picture import pointer
         from selfcheck_video_danmaku import Client, Snapshot
 
         rooms = [dict(room_id=str(index + 1), uname=f'Room {index + 1}', live=False)
@@ -645,14 +645,37 @@ class PipPickerTests(unittest.TestCase):
             self.assertEqual([pane.source for pane in imported], ['1', '5'])
             self.assertEqual([pane.name for pane in imported], ['Room 1', 'Room 5'])
             dialog.arrangements.buttons[FREE_LAYOUT].click()
+            preview = dialog.preview
+            button = preview.add_chat
+            icon_position = button.rect().center()
+            origin = button.mapToGlobal(icon_position)
+
+            def drag_chat_to(point):
+                target = preview.mapToGlobal(point)
+                pointer(button, QEvent.MouseButtonPress, icon_position, origin, Qt.LeftButton, Qt.LeftButton)
+                pointer(preview, QEvent.MouseMove, point, target, Qt.NoButton, Qt.LeftButton)
+                self.assertIsNotNone(preview._ghost)
+                return target
+
+            before = list(dialog._order)
+            QTest.mouseClick(button, Qt.LeftButton)
+            self.assertEqual(dialog._order, before)
+            outside = QPoint(-20, preview.height() // 2)
+            target = drag_chat_to(outside)
+            pointer(preview, QEvent.MouseButtonRelease, outside, target, Qt.LeftButton, Qt.NoButton)
+            self.assertEqual(dialog._order, before)
+
             index = dialog._order.index(3)
-            prior_rect = dialog.preview.placement[index]
-            dialog.add_chat.click()
-            QTest.keyClick(dialog.preview, Qt.Key_Escape)
-            self.assertFalse(dialog.add_chat.isChecked())
+            prior_rect = preview.placement[index]
+            point = preview.labels[index].geometry().center()
+            drag_chat_to(point)
+            QTest.keyClick(preview, Qt.Key_Escape)
+            self.assertIsNone(preview._ghost)
+            self.assertEqual(dialog._order, before)
             self.assertIs(pip.dialog, dialog)
-            dialog.add_chat.click()
-            QTest.mouseClick(dialog.preview.labels[index], Qt.LeftButton)
+            target = drag_chat_to(point)
+            self.assertIs(preview._drop_target, preview.labels[index])
+            pointer(preview, QEvent.MouseButtonRelease, point, target, Qt.LeftButton, Qt.NoButton)
             added = dialog._order[index]
             self.assertIsInstance(added, PipChat)
             self.assertFalse(dialog.checks[3].isChecked())
@@ -687,6 +710,29 @@ class PipPickerTests(unittest.TestCase):
             self.assertEqual(pip.dialog.preview.placement, placement)
             self.assertEqual([pane for pane in pip.dialog._order if isinstance(pane, PipChat)], imported)
             pip.dialog.reject()
+
+    def test_dragging_chat_to_empty_preview_space_keeps_the_video(self):
+        from ddm.pip_composition import PipChat
+        from selfcheck_picture_in_picture import pointer
+
+        window = self.window([dict(room_id='1', uname='Wall')], offscreen=True)
+        pip = window.picture_in_picture
+        pip.manage()
+        dialog = pip.dialog
+        preview = dialog.preview
+        self.assertGreater(preview.height(), 200)
+        button = preview.add_chat
+        pressed = button.rect().center()
+        blank = preview._pane_area().topLeft() + QPoint(5, 5)
+        self.assertFalse(preview.labels[0].geometry().contains(blank))
+        target = preview.mapToGlobal(blank)
+        pointer(button, QEvent.MouseButtonPress, pressed, button.mapToGlobal(pressed), Qt.LeftButton, Qt.LeftButton)
+        pointer(preview, QEvent.MouseMove, blank, target, Qt.NoButton, Qt.LeftButton)
+        self.assertIs(preview._drop_target, preview._ghost)
+        pointer(preview, QEvent.MouseButtonRelease, blank, target, Qt.LeftButton, Qt.NoButton)
+        self.assertEqual(dialog._selected(), [0])
+        self.assertIsInstance(dialog._order[1], PipChat)
+        dialog.reject()
 
     def test_vanity_room_search_survives_status_refresh_and_state_restore(self):
         from ddm import config

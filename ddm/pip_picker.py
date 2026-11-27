@@ -17,7 +17,7 @@ from .room_choice import RoomChoice
 
 
 class PictureInPictureDialog(QDialog):
-    COMPACT_SIZE = QSize(424, 516)
+    COMPACT_SIZE = QSize(456, 570)
 
     def __init__(self, controller, *, compact=False):
         parent = controller.host if compact else (controller.floating or controller.host)
@@ -75,12 +75,11 @@ class PictureInPictureDialog(QDialog):
         self.preview = CompositionPreview(self)
         if compact:
             self.titlebar.setMinimumHeight(42)
-            self.preview.setFixedHeight(106)
+            self.preview.setFixedHeight(176)
         self.preview.positionsSwapped.connect(self._swap_preview)
         self.preview.positionChanged.connect(self._place_preview)
         self.preview.slotPicked.connect(self._add_chat)
         self.preview.removeRequested.connect(self._remove_chat)
-        self.preview.placementCanceled.connect(lambda: self._pick_chat_slot(False))
         layout.addWidget(self.preview)
         options = QFrame(self)
         options.setObjectName('PluginCard')
@@ -114,10 +113,6 @@ class PictureInPictureDialog(QDialog):
         move_row.setVisible(self.parallel.isChecked())
         self.parallel.toggled.connect(move_row.setVisible)
         option_rows.addWidget(move_row)
-        self.add_chat = ActionButton('加入弹幕栏', options)
-        self.add_chat.setCheckable(True)
-        self.add_chat.clicked.connect(self._pick_chat_slot)
-        option_rows.addWidget(self.add_chat, 0, Qt.AlignLeft)
         layout.addWidget(options)
         self.search = QLineEdit(self)
         self.search.setObjectName('Search')
@@ -276,11 +271,6 @@ class PictureInPictureDialog(QDialog):
             if not self._compact:
                 button.badge.setVisible(checked)
 
-    def _pick_chat_slot(self, enabled):
-        self.add_chat.setChecked(enabled)
-        self.preview.pick_slot(enabled)
-        self._refresh()
-
     def _add_chat(self, index, point):
         keys = {pane.key for pane in self._order if isinstance(pane, PipChat)}
         while f'added:{self._next_chat}' in keys:
@@ -299,7 +289,7 @@ class PictureInPictureDialog(QDialog):
             if (rect := self.preview.free_slot_at(point, DANMAKU_ASPECT)) is not None:
                 self._placements[chat] = rect.getRect()
         self._vacant_index = None
-        self._pick_chat_slot(False)
+        self._refresh()
 
     def _remove_chat(self, index):
         chat = self._order.pop(index)
@@ -407,9 +397,7 @@ class PictureInPictureDialog(QDialog):
         self.preview.set_panes(names, mode, aspects, primary, placement=placement,
                                portraits=portraits, removable=chats)
         self.start.setEnabled(bool(selection))
-        if self.add_chat.isChecked():
-            hint = '点击预览空白处加入弹幕栏，或点击格子替换。'
-        elif mode == FREE_LAYOUT:
+        if mode == FREE_LAYOUT:
             hint = '拖动画面自由摆放，靠近其他画面的边缘时自动吸附对齐。'
         elif len(selection) > 1 or chats and selection:
             hint = '拖动预览中的格子可换位。'

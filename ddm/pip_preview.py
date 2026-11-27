@@ -13,14 +13,17 @@ class CompositionPreview(QFrame):
     positionChanged = Signal(int, tuple)
     slotPicked = Signal(int, object)
     removeRequested = Signal(int)
-    placementCanceled = Signal()
     SNAP_DISTANCE = 14
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('PluginCard')
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setFixedHeight(156)
+        self.setFixedHeight(220)
+        self.add_chat = NavigationButton('加入弹幕栏', 'danmaku', self)
+        self.add_chat.setCursor(Qt.OpenHandCursor)
+        self.add_chat.setToolTip('按住左键拖入预览，松手添加或替换弹幕栏')
+        self.add_chat.clicked.connect(lambda: self.slotPicked.emit(-1, None))
+        self.add_chat.installEventFilter(self)
         self.labels = []
         self.columns = 0
         self.aspect = 16 / 9
@@ -31,7 +34,6 @@ class CompositionPreview(QFrame):
         self._drag = None
         self._ghost = None
         self._drop_target = None
-        self._picking_slot = False
         self.setAccessibleName('拖动画面并吸附到目标位置')
 
     def set_panes(self, names, columns, aspects=None, primary=0, *, placement=(), portraits=(), removable=()):
@@ -66,10 +68,14 @@ class CompositionPreview(QFrame):
             label.installEventFilter(self)
             label.show()
         self._arrange()
-        self._sync_slot_cursor()
+
+    def _pane_area(self):
+        return self.rect().adjusted(8, 40, -8, -8)
 
     def _arrange(self):
-        area = self.rect().adjusted(8, 8, -8, -8)
+        area = self._pane_area()
+        self.add_chat.move(self.width() - self.add_chat.width() - 8, 4)
+        self.add_chat.raise_()
         if self.columns == FREE_LAYOUT and self.placement:
             rects, self._scale = fit_placement(self.placement, area)
         else:
@@ -81,35 +87,8 @@ class CompositionPreview(QFrame):
             if (close := label.findChild(NavigationButton)) is not None:
                 close.move(max(0, label.width() - close.width() - 2), 1)
 
-    def pick_slot(self, enabled):
-        self.cancel_drag()
-        self._picking_slot = enabled
-        self._sync_slot_cursor()
-        if enabled:
-            self.setFocus(Qt.OtherFocusReason)
-
-    def _sync_slot_cursor(self):
-        self.setCursor(Qt.CrossCursor if self._picking_slot else Qt.ArrowCursor)
-        for label in self.labels:
-            label.setCursor(Qt.CrossCursor if self._picking_slot else
-                            Qt.OpenHandCursor if len(self.labels) > 1 else Qt.ArrowCursor)
-
-    def mousePressEvent(self, event):
-        if self._picking_slot and event.button() == Qt.LeftButton:
-            self.slotPicked.emit(-1, event.position().toPoint())
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def keyPressEvent(self, event):
-        if self._picking_slot and event.key() == Qt.Key_Escape:
-            self.placementCanceled.emit()
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
     def free_slot_at(self, point, aspect):
-        if not self.placement:
+        if point is None or not self.placement:
             return None
         x, y, _, _ = self.placement[0]
         offset = point - self.labels[0].geometry().topLeft()
@@ -161,6 +140,21 @@ class CompositionPreview(QFrame):
         neighbors = [QRect(*rect) for index, rect in enumerate(self.placement) if index != source]
         return snap_position(moved, neighbors, round(self.SNAP_DISTANCE / self._scale))
 
+    def _chat_drop_index(self, point):
+        if not self._pane_area().contains(point):
+            return None
+        return next((index for index, label in enumerate(self.labels)
+                     if label.geometry().contains(point)), -1)
+
+    def _move_chat_preview(self, point):
+        index = self._chat_drop_index(point)
+        label = self.labels[index] if index is not None and index >= 0 else None
+        ghost = QRect(0, 0, 68, 60)
+        ghost.moveCenter(point)
+        self._ghost.setGeometry(label.geometry().adjusted(2, 2, -2, -2) if label is not None else ghost)
+        self._ghost.raise_()
+        self._highlight(self._ghost if index == -1 else label)
+
     def cancel_drag(self):
         self._drag = None
         QApplication.instance().removeEventFilter(self)
@@ -175,14 +169,11 @@ class CompositionPreview(QFrame):
     def eventFilter(self, watched, event):
         kind = event.type()
         if self._drag is None:
-            if (self._picking_slot and watched in self.labels and kind == QEvent.MouseButtonPress
-                    and event.button() == Qt.LeftButton):
-                self.slotPicked.emit(self.labels.index(watched), watched.mapTo(self, event.position().toPoint()))
-                return True
-            if (len(self.labels) > 1 and watched in self.labels
-                    and kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton):
+            if (kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton
+                    and (watched is self.add_chat or (len(self.labels) > 1 and watched in self.labels))):
                 position = event.globalPosition().toPoint()
-                self._drag = (self.labels.index(watched), position, watched.mapFromGlobal(position))
+                source = None if watched is self.add_chat else self.labels.index(watched)
+                self._drag = (source, position, watched.mapFromGlobal(position))
                 self.grabMouse(Qt.ClosedHandCursor)
                 QApplication.instance().installEventFilter(self)
                 return True
@@ -197,13 +188,20 @@ class CompositionPreview(QFrame):
                 self._ghost = QLabel(self)
                 self._ghost.setObjectName('PluginCard')
                 self._ghost.setAttribute(Qt.WA_TransparentForMouseEvents)
-                self._ghost.setPixmap(self.labels[source].grab())
-                self._ghost.setScaledContents(True)
-                if self.placement:
+                if source is None:
+                    self._ghost.setText('弹幕栏')
+                    self._ghost.setAlignment(Qt.AlignCenter)
+                else:
+                    self._ghost.setPixmap(self.labels[source].grab())
+                    self._ghost.setScaledContents(True)
+                if self.placement and source is not None:
                     self._ghost.setContentsMargins(2, 2, 2, 2)
                 self._ghost.show()
             if self._ghost is not None:
                 point = self.mapFromGlobal(position)
+                if source is None:
+                    self._move_chat_preview(point)
+                    return True
                 if self.placement:
                     placed = self._free_position(source, pressed, position)
                     if placed is None:
@@ -228,6 +226,13 @@ class CompositionPreview(QFrame):
         if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
             source, pressed, _offset = self._drag
             position = event.globalPosition().toPoint()
+            if source is None:
+                point = self.mapFromGlobal(position)
+                index = self._chat_drop_index(point) if self._ghost is not None else None
+                self.cancel_drag()
+                if index is not None:
+                    self.slotPicked.emit(index, point)
+                return True
             if self.placement:
                 placed = self._free_position(source, pressed, position) if self._ghost is not None else None
                 self.cancel_drag()
