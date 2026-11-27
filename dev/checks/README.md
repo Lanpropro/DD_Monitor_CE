@@ -363,6 +363,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_recording](../selfcheck_recording.py) | `offline`；FFmpeg 与临时合成视频、本机 HTTP 的功能回归，含手动回放停止/恢复、缓存升级、录制计时、画质请求取消及过期源恢复；不能作为真实性能改善依据 |
 | [selfcheck_recording_shutdown](../selfcheck_recording_shutdown.py) | `offline`；FFmpeg 功能回归：退出保存完整录制、等待重连的分段和主动导出的回放，清理未保存缓存；隔离账号和安装插件 |
 | [selfcheck_recording_service](../selfcheck_recording_service.py) | `offline`；会话边界、未封口尾段、分段租约、录制后端归属/卸载恢复及增长索引边界；临时文件/替身，无账号或外网 |
+| [selfcheck_recording_schedule](../selfcheck_recording_schedule.py) | `offline`；每周时段、跨天、相邻合并、文件夹继承、手动录制隔离及定时录制通知；可控时钟和录制替身 |
 | [selfcheck_wall_replay](../selfcheck_wall_replay.py) | `offline`；侧栏入口、确认与取消、缓存时长、换位与下墙、格内时间轴与输入区互换、悬停缩略图和历史弹幕。本地 FFmpeg 与 libmpv，无账号或外网 |
 | [selfcheck_recording_plugin_settings](../selfcheck_recording_plugin_settings.py) | 单项执行前核对；录制插件设置懒加载、Qt 父子归属与独立设置宿主页字段 |
 | [selfcheck_replay_scope](../selfcheck_replay_scope.py) | 单项执行前核对 |
