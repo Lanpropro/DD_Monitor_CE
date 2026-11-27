@@ -23,6 +23,7 @@ from ddm.room_placement import RoomPlacement
 from ddm.room_list_import import RoomListImport
 from ddm.plugin_types import RoomInfo, RoomList
 from ddm.wall_widgets import WallGrid
+from ddm.window_fullscreen import set_window_topmost
 from selfcheck_room_add_entry import Resolver
 
 
@@ -289,6 +290,46 @@ class InlineRoomAddTests(unittest.TestCase):
                     self.assertEqual(turn.state(), QAbstractAnimation.Stopped)
                     self.assertEqual(button._angle, 0)
                     self.assertEqual(requests.count(), before + 1)
+
+    def test_native_replacement_panel_stays_above_a_bar_that_lost_its_owner(self):
+        if self.app.platformName() != 'windows':
+            self.skipTest('requires Windows window composition')
+        tile = self.install_wall().tiles[0]
+        tile.set_room({'room_id': 'fixture', 'uname': '测试直播', 'live': True})
+        self.host.settings['windowed_transparent_controls'] = True
+        tile._layout_areas()
+        bar = tile.bottom
+        self.assertTrue(bar.qt_composited)
+        bar.hide()
+        panel = self.open(tile)
+        panel.followed_toggle.setChecked(True)
+        self.pump()
+        self.assertTrue(panel.followed.isVisible())
+        self.assertTrue(panel.frameGeometry().intersects(bar.geometry()))
+        bar.hide()
+
+        user32 = ctypes.windll.user32
+        get_window = user32.GetWindow
+        get_window.argtypes = (wintypes.HWND, wintypes.UINT)
+        get_window.restype = wintypes.HWND
+        set_window_long = user32.SetWindowLongPtrW
+        set_window_long.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t)
+        set_window_long.restype = ctypes.c_ssize_t
+        bar_handle = int(bar.winId())
+        set_window_long(bar_handle, -8, 0)  # GWLP_HWNDPARENT
+        set_window_topmost(bar, True)
+        self.assertIsNone(get_window(bar_handle, 4))  # GW_OWNER
+
+        bar.show()
+        self.pump()
+        self.assertEqual(get_window(bar_handle, 4), int(self.host.winId()))
+        above = get_window(bar_handle, 3)  # GW_HWNDPREV
+        while above and above != int(panel.winId()):
+            above = get_window(above, 3)
+        self.assertEqual(above, int(panel.winId()))
+        self.assertTrue(bar.isVisible())
+        panel.close_editor()
+        self.assertTrue(bar.isVisible())
 
     def test_native_panel_composes_on_an_owned_surface_with_complete_border(self):
         if self.app.platformName() != 'windows':

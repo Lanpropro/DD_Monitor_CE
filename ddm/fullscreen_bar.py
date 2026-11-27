@@ -246,7 +246,8 @@ class FullscreenBar(QWidget):
         settings = getattr(host, '_settings_process', None)
         if settings is not None and settings.visible and not settings.closing and settings.window_hwnd:
             anchors.append(settings.window_hwnd)
-        return raise_below_native_windows(self, anchors)
+        owner = self._owner_window if self.windowed_overlay else None
+        return raise_below_native_windows(self, anchors, owner=owner)
 
     def raise_(self):
         if not self._raise_below_owned_windows():
