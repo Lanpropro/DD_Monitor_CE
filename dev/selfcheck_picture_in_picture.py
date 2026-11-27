@@ -1419,21 +1419,23 @@ def exercise_parallel(app, window, directory):
         assert window.players[main] is main_player and main_player.state_generation == generation
         check_resize_handoff(pip.floating)
         retained = [window.players[pane] for pane in panes]
-        assert pip.start([0, '3199', '3198'], MAIN_LAYOUT, '3199', parallel=True, show_danmaku=True)
+        from ddm.pip_composition import PipChat
+        assert pip.start([0, '3199', '3198'], MAIN_LAYOUT, '3199', parallel=True,
+                         chat_slots=[(0, PipChat('fixture', None))])
         panes = list(pip.parallel_tiles)
         wait_for_players(panes)
-        panel = pip.danmaku_panel
+        panel, = pip.danmaku_panels.values()
         assert panel.isVisible() and panel.window() is pip.floating
         panel.add_message('Fixture', 'PiP chat alongside native video')
         assert panel.body.isVisible() and 'PiP chat alongside native video' in panel.body.toPlainText()
         check_resize_handoff(pip.floating)
-        assert pip.display_wall.geometry().right() + 1 == panel.x()
-        assert panel.height() == pip.floating.height()
+        assert pip.display_wall.rect().contains(panel.geometry())
+        assert all(not pane.geometry().intersects(panel.geometry()) for pane in panes)
         assert [window.players[pane] for pane in panes[:2]] == retained
         assert pip.display_wall.picture_in_picture_primary == 1
         assert panes[1].height() > panes[2].height()
         placement = ((0, 30, 320, 180), (320, 0, 152, 270), (0, 210, 286, 161))
-        assert pip.start([0, '3199', '3198'], FREE_LAYOUT, parallel=True, placement=placement)
+        assert pip.start([0, '3199', '3198'], FREE_LAYOUT, parallel=True, placement=placement, chat_slots=())
         QTest.qWait(80)
         assert [tile.geometry() for tile in pip.audio_tiles()] == pane_rectangles(
             3, pip.display_wall.rect(), FREE_LAYOUT, placement=placement)

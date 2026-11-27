@@ -27,15 +27,11 @@ class DanmakuLifecycle:
             self.recording_rooms = rooms
             self.sync_danmaku()
 
-    def _pip_panel(self):
-        return getattr(getattr(self.host, 'picture_in_picture', None), 'danmaku_panel', None)
-
     def panels(self, *, rendered=False):
         panes = self.host.wall.pane_danmaku
         yield from panes.rendered() if rendered else panes.all_panels()
-        panel = self._pip_panel()
-        if panel is not None:
-            yield panel
+        pip = getattr(self.host, 'picture_in_picture', None)
+        yield from getattr(pip, 'danmaku_panels', {}).values()
 
     def _video_tiles(self):
         pip = getattr(self.host, 'picture_in_picture', None)
@@ -57,11 +53,9 @@ class DanmakuLifecycle:
             if wall.has_danmaku or panel in panes.floating:
                 tile = panes.target(panel)
                 targets[panel] = tile.room if tile is not None else {}
-        pip_panel = self._pip_panel()
-        if pip_panel is not None:
-            room = host.picture_in_picture.danmaku_room()
-            if is_live_danmaku_source(room):
-                targets[pip_panel] = room
+        pip = getattr(host, 'picture_in_picture', None)
+        pip_targets = pip.danmaku_targets() if getattr(pip, 'danmaku_panels', None) else {}
+        targets.update(pip_targets)
         wanted = {str(tile.room['room_id']) for tile in self._video_tiles()
                   if (tile.isVisible() or tile.property('pictureInPictureIndependent'))
                   and (tile.danmaku_button.isChecked() or
@@ -80,10 +74,14 @@ class DanmakuLifecycle:
             room_id = str(room.get('room_id') or '')
             previous = getattr(panel, '_linked_room_id', '')
             panel._linked_room_id = room_id
-            panel.title.setText('弹幕')
+            source_name = room.get('uname') if panel in pip_targets else None
+            title = f'弹幕 · {source_name}' if source_name else '弹幕'
+            panel.title.setText(title)
+            if panel in pip_targets:
+                panel.title.setToolTip(title)
             if not room_id:
                 if previous or not panel._has_content:
-                    panel.set_placeholder('主画面没有可用的弹幕源' if panel is pip_panel
+                    panel.set_placeholder('没有可用的弹幕来源' if panel in pip_targets
                                           else '点击上方头像选择关联画面')
                 panel.set_status('未关联')
                 continue

@@ -544,10 +544,11 @@ class PipPickerTests(unittest.TestCase):
             window.sync_danmaku()
             shared = window._danmaku_clients['1']
             pip.manage()
-            self.assertFalse(pip.dialog.show_danmaku.isChecked())
-            pip.dialog.show_danmaku.setChecked(True)
+            self.assertFalse(pip.dialog.add_chat.isChecked())
+            pip.dialog.add_chat.click()
+            QTest.mouseClick(pip.dialog.preview, Qt.LeftButton, pos=QPoint(2, 2))
             pip.dialog.reject()
-            self.assertFalse(pip.state()['show_danmaku'])
+            self.assertNotIn('chat_slots', pip.state())
 
             for parallel in (False, True):
                 with self.subTest(parallel=parallel):
@@ -557,18 +558,19 @@ class PipPickerTests(unittest.TestCase):
                     dialog.checks[1].setChecked(True)
                     dialog._primary = 0
                     dialog.parallel.setChecked(parallel)
-                    dialog.show_danmaku.setChecked(True)
+                    dialog.add_chat.click()
+                    QTest.mouseClick(dialog.preview, Qt.LeftButton, pos=QPoint(2, 2))
                     dialog.start.click()
                     QTest.qWait(60)
-                    panel = pip.danmaku_panel
+                    panel, = pip.danmaku_panels.values()
                     video = pip.display_wall
                     self.assertIs(video.parentWidget(), pip.floating)
+                    self.assertIs(panel.parentWidget(), video)
                     self.assertIs(panel.window(), pip.floating)
                     self.assertTrue(panel.isVisible())
-                    self.assertEqual((video.geometry().right() + 1, video.height()), (panel.x(), panel.height()))
-                    self.assertEqual(panel.geometry().right(), pip.floating.rect().right())
+                    self.assertTrue(video.rect().contains(panel.geometry()))
                     for tile in video.picture_in_picture_tiles:
-                        self.assertAlmostEqual(tile.width() / tile.height(), 16 / 9, delta=0.02)
+                        self.assertFalse(tile.geometry().intersects(panel.geometry()))
                     self.assertEqual(panel._linked_room_id, '1')
                     self.assertEqual(set(window._danmaku_clients), {'1'})
                     self.assertIs(window._danmaku_clients['1'], shared)
@@ -582,7 +584,7 @@ class PipPickerTests(unittest.TestCase):
                     self.assertTrue(pip.start(choices, primary=choices[1], parallel=parallel))
                     QTest.qWait(60)
                     second = window._danmaku_clients['2']
-                    self.assertIs(pip.danmaku_panel, panel)
+                    self.assertIn(panel, pip.danmaku_panels.values())
                     self.assertEqual(panel._linked_room_id, '2')
                     self.assertNotIn('From first', panel.body.toPlainText())
                     self.assertFalse(panel.super_chats._events)
@@ -594,7 +596,7 @@ class PipPickerTests(unittest.TestCase):
                     self.assertTrue(pip.start([2], parallel=parallel))
                     QTest.qWait(60)
                     self.assertEqual(panel._linked_room_id, '')
-                    self.assertIn('主画面没有可用的弹幕源', panel.body.toPlainText())
+                    self.assertIn('没有可用的弹幕来源', panel.body.toPlainText())
                     self.assertTrue(second.stopped)
 
                     self.assertTrue(pip.start([0, 1], primary=1, parallel=parallel))
@@ -602,22 +604,89 @@ class PipPickerTests(unittest.TestCase):
                     second = window._danmaku_clients['2']
                     if parallel:
                         pip.restore(activate=True)
-                        self.assertTrue(pip.state()['show_danmaku'])
+                        self.assertTrue(pip.state()['chat_slots'])
                     else:
                         pip.manage()
-                        self.assertTrue(pip.dialog.show_danmaku.isChecked())
-                        pip.dialog.show_danmaku.setChecked(False)
+                        from ddm.ui import NavigationButton
+                        close, = [button for label in pip.dialog.preview.labels
+                                  for button in label.findChildren(NavigationButton)]
+                        close.click()
                         pip.dialog.start.click()
                         QTest.qWait(60)
                         self.assertEqual(pip.display_wall.width(), pip.floating.width())
-                        self.assertFalse(pip.state()['show_danmaku'])
+                        self.assertFalse(pip.state()['chat_slots'])
                         pip.restore(activate=True)
-                    self.assertIsNone(pip.danmaku_panel)
+                    self.assertFalse(pip.danmaku_panels)
                     self.assertNotIn('2', window._danmaku_clients)
                     self.assertTrue(second.stopped)
                     self.assertEqual(wall.pane_danmaku.state(), bindings)
                     self.assertTrue(window._danmaku_clients.get('1'))
                     shared = window._danmaku_clients['1']
+
+    def test_inherits_all_wall_chat_panes_and_edits_the_pip_layout_independently(self):
+        from ddm.ui import NavigationButton
+        from ddm.pip_composition import FREE_LAYOUT, PipChat, read_chat_slots
+        from ddm.pip_geometry import pane_rectangles
+        from selfcheck_video_danmaku import Client, Snapshot
+
+        rooms = [dict(room_id=str(index + 1), uname=f'Room {index + 1}', live=False)
+                 for index in range(6)]
+        with patch('ddm.app.DanmakuClient', Client), patch('ddm.app.SuperChatSnapshot', Snapshot), \
+                patch('ddm.bili._cookies', return_value={}):
+            window = self.window(rooms, layout_id='corner', offscreen=True)
+            wall, pip = window.wall, window.picture_in_picture
+            window.configure_wall_panes({1: wall.tiles[0], 2: wall.tiles[4]})
+            panes = wall.pane_danmaku
+            original = panes.state()
+            pip.manage()
+            dialog = pip.dialog
+            self.assertEqual(len(dialog.preview.labels), 6)
+            imported = [pane for pane in dialog._order if isinstance(pane, PipChat)]
+            self.assertEqual([pane.source for pane in imported], ['1', '5'])
+            self.assertEqual([pane.name for pane in imported], ['Room 1', 'Room 5'])
+            dialog.arrangements.buttons[FREE_LAYOUT].click()
+            index = dialog._order.index(3)
+            prior_rect = dialog.preview.placement[index]
+            dialog.add_chat.click()
+            QTest.keyClick(dialog.preview, Qt.Key_Escape)
+            self.assertFalse(dialog.add_chat.isChecked())
+            self.assertIs(pip.dialog, dialog)
+            dialog.add_chat.click()
+            QTest.mouseClick(dialog.preview.labels[index], Qt.LeftButton)
+            added = dialog._order[index]
+            self.assertIsInstance(added, PipChat)
+            self.assertFalse(dialog.checks[3].isChecked())
+            self.assertEqual(dialog.preview.placement[index], prior_rect)
+            dialog.preview.labels[index].findChild(NavigationButton).click()
+            self.assertNotIn(added, dialog._order)
+            dialog.checks[3].click()
+            self.assertEqual(dialog._order[index], 3)
+
+            moved_index = dialog._order.index(imported[0])
+            x = max(left + width for left, _, width, _ in dialog.preview.placement) + 20
+            _, y, width, height = dialog.preview.placement[moved_index]
+            dialog.preview.positionChanged.emit(moved_index, (x, y, width, height))
+            placement = dialog.preview.placement
+            with patch.object(window, 'sync_danmaku', side_effect=window.danmaku_lifecycle.sync_danmaku):
+                dialog.start.click()
+                QTest.qWait(60)
+                self.assertEqual(pip.state()['placement'], placement)
+                self.assertEqual(read_chat_slots(json.loads(json.dumps(pip.state()['chat_slots']))), pip.chat_slots)
+                panels = pip.danmaku_panels
+                self.assertEqual({panel._linked_room_id for panel in panels.values()}, {'1', '5'})
+                self.assertEqual(panels[imported[1].key].title.toolTip(), '弹幕 · Room 5')
+                expected = pane_rectangles(len(placement), wall.rect(), FREE_LAYOUT, placement=placement)
+                for slot, pane in pip.chat_slots:
+                    self.assertEqual(panels[pane.key].geometry(), expected[slot])
+                window._danmaku_clients['5'].message.emit(dict(kind='danmaku', uname='Fixture', text='Room five only'))
+                self.assertIn('Room five only', panels[imported[1].key].body.toPlainText())
+                self.assertNotIn('Room five only', panels[imported[0].key].body.toPlainText())
+                pip.restore()
+            self.assertEqual(panes.state(), original)
+            pip.manage()
+            self.assertEqual(pip.dialog.preview.placement, placement)
+            self.assertEqual([pane for pane in pip.dialog._order if isinstance(pane, PipChat)], imported)
+            pip.dialog.reject()
 
     def test_vanity_room_search_survives_status_refresh_and_state_restore(self):
         from ddm import config
@@ -668,7 +737,9 @@ class PipPickerTests(unittest.TestCase):
         pip.manage()
         dialog = pip.dialog
         self.assertEqual(dialog._selected(), [0])
-        self.assertEqual(len(dialog.preview.labels), 1)
+        chat_count = len(wall.pane_danmaku.rendered())
+        self.assertGreater(chat_count, 0)
+        self.assertEqual(len(dialog.preview.labels), 1 + chat_count)
         self.assertTrue(dialog.start.isEnabled())
         dialog.start.click()
         QTest.qWait(60)
@@ -679,7 +750,7 @@ class PipPickerTests(unittest.TestCase):
         dialog = pip.dialog
         dialog.checks['7'].setChecked(True)
         self.assertTrue(dialog.start.isEnabled())
-        self.assertEqual(len(dialog.preview.labels), 2)
+        self.assertEqual(len(dialog.preview.labels), 2 + chat_count)
         dialog.start.click()
         QTest.qWait(60)
         self.assertEqual([tile.room['room_id'] for tile in pip.audio_tiles()], ['1', '7'])

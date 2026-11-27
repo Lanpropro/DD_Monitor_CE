@@ -1,21 +1,25 @@
 """Picture-in-picture layout selection preview."""
-from PySide6.QtCore import QEvent, QRect, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, Signal
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QWidget
 from .pip_composition import FREE_LAYOUT
 from .pip_placement import fit_placement, snap_position
 from .room_choice import PreviewAvatar
-from .ui import ElidedLabel
+from .ui import ElidedLabel, NavigationButton
 from .pip_geometry import composition_ratio, pane_rectangles
 
 
 class CompositionPreview(QFrame):
     positionsSwapped = Signal(int, int)
     positionChanged = Signal(int, tuple)
+    slotPicked = Signal(int, object)
+    removeRequested = Signal(int)
+    placementCanceled = Signal()
     SNAP_DISTANCE = 14
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('PluginCard')
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setFixedHeight(156)
         self.labels = []
         self.columns = 0
@@ -27,14 +31,16 @@ class CompositionPreview(QFrame):
         self._drag = None
         self._ghost = None
         self._drop_target = None
+        self._picking_slot = False
         self.setAccessibleName('拖动画面并吸附到目标位置')
 
-    def set_panes(self, names, columns, aspects=None, primary=0, *, placement=(), portraits=()):
+    def set_panes(self, names, columns, aspects=None, primary=0, *, placement=(), portraits=(), removable=()):
         self.cancel_drag()
         for label in self.labels:
             label.hide()
             label.deleteLater()
-        self.labels = [ElidedLabel('' if portraits else name, self) for name in names]
+        self.labels = [ElidedLabel('' if portraits and portraits[index] is not None else name, self)
+                       for index, name in enumerate(names)]
         self.columns = columns
         self.primary = primary
         self.placement = placement
@@ -48,12 +54,19 @@ class CompositionPreview(QFrame):
             guide = '拖动以自由摆放和对齐' if placement else '靠近其他画面可吸附换位'
             label.setAccessibleName(name)
             label.setToolTip(name + '\n' + guide if len(names) > 1 else name)
-            if portraits:
+            if portraits and portraits[index] is not None:
                 uname, pixmap = portraits[index]
                 PreviewAvatar(uname, index, pixmap, label)
+            if index in removable:
+                label.setContentsMargins(4, 6, 4, 2)
+                close = NavigationButton('移除' + name, 'close', label)
+                close.setFixedSize(20, 20)
+                close.clicked.connect(lambda _checked=False, slot=index: self.removeRequested.emit(slot))
+                close.show()
             label.installEventFilter(self)
             label.show()
         self._arrange()
+        self._sync_slot_cursor()
 
     def _arrange(self):
         area = self.rect().adjusted(8, 8, -8, -8)
@@ -65,6 +78,46 @@ class CompositionPreview(QFrame):
             label.setGeometry(rect)
             if (avatar := label.findChild(PreviewAvatar)) is not None:
                 avatar.center_in(label.rect())
+            if (close := label.findChild(NavigationButton)) is not None:
+                close.move(max(0, label.width() - close.width() - 2), 1)
+
+    def pick_slot(self, enabled):
+        self.cancel_drag()
+        self._picking_slot = enabled
+        self._sync_slot_cursor()
+        if enabled:
+            self.setFocus(Qt.OtherFocusReason)
+
+    def _sync_slot_cursor(self):
+        self.setCursor(Qt.CrossCursor if self._picking_slot else Qt.ArrowCursor)
+        for label in self.labels:
+            label.setCursor(Qt.CrossCursor if self._picking_slot else
+                            Qt.OpenHandCursor if len(self.labels) > 1 else Qt.ArrowCursor)
+
+    def mousePressEvent(self, event):
+        if self._picking_slot and event.button() == Qt.LeftButton:
+            self.slotPicked.emit(-1, event.position().toPoint())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if self._picking_slot and event.key() == Qt.Key_Escape:
+            self.placementCanceled.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def free_slot_at(self, point, aspect):
+        if not self.placement:
+            return None
+        x, y, _, _ = self.placement[0]
+        offset = point - self.labels[0].geometry().topLeft()
+        height = round(sum(rect[3] for rect in self.placement) / len(self.placement))
+        rect = QRect(0, 0, max(1, round(height * aspect)), height)
+        rect.moveCenter(QPoint(x + round(offset.x() / self._scale), y + round(offset.y() / self._scale)))
+        return snap_position(rect, [QRect(*value) for value in self.placement],
+                             round(self.SNAP_DISTANCE / self._scale))
 
     def resizeEvent(self, event):
         self.cancel_drag()
@@ -122,6 +175,10 @@ class CompositionPreview(QFrame):
     def eventFilter(self, watched, event):
         kind = event.type()
         if self._drag is None:
+            if (self._picking_slot and watched in self.labels and kind == QEvent.MouseButtonPress
+                    and event.button() == Qt.LeftButton):
+                self.slotPicked.emit(self.labels.index(watched), watched.mapTo(self, event.position().toPoint()))
+                return True
             if (len(self.labels) > 1 and watched in self.labels
                     and kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton):
                 position = event.globalPosition().toPoint()

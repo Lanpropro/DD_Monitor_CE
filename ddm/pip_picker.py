@@ -8,7 +8,7 @@ from .search import matches_text
 from .settings_window import SettingsTitleBar
 from .ui import ActionButton, HintLabel, ToggleSwitch, page_header
 from .pip_arrangements import PipArrangements
-from .pip_composition import FOCUS_LAYOUT, FREE_LAYOUT, MAIN_LAYOUT
+from .pip_composition import DANMAKU_ASPECT, FOCUS_LAYOUT, FREE_LAYOUT, MAIN_LAYOUT, PipChat, insert_chat_slots
 from .pip_placement import initial_placement, placement_bounds
 from .pip_preview import CompositionPreview
 from .panel_resize import resize_edges
@@ -25,7 +25,10 @@ class PictureInPictureDialog(QDialog):
         self.controller = controller
         self.toolbar_panel = None
         self._compact = compact
-        self._order = list(controller.selected_choices())
+        selection = controller.selected_choices()
+        self._order = insert_chat_slots(selection, controller.picker_chat_slots(selection))
+        self._next_chat = 0
+        self._vacant_index = None
         self._primary = controller.primary_choice()
         self._placements = dict(zip(self._order, controller.placement)) if len(self._order) == len(controller.placement) else {}
         self._vacancies = []
@@ -75,6 +78,9 @@ class PictureInPictureDialog(QDialog):
             self.preview.setFixedHeight(106)
         self.preview.positionsSwapped.connect(self._swap_preview)
         self.preview.positionChanged.connect(self._place_preview)
+        self.preview.slotPicked.connect(self._add_chat)
+        self.preview.removeRequested.connect(self._remove_chat)
+        self.preview.placementCanceled.connect(lambda: self._pick_chat_slot(False))
         layout.addWidget(self.preview)
         options = QFrame(self)
         options.setObjectName('PluginCard')
@@ -108,15 +114,10 @@ class PictureInPictureDialog(QDialog):
         move_row.setVisible(self.parallel.isChecked())
         self.parallel.toggled.connect(move_row.setVisible)
         option_rows.addWidget(move_row)
-        danmaku_row = QHBoxLayout()
-        danmaku_label = QLabel('显示弹幕栏', options)
-        self.show_danmaku = ToggleSwitch(danmaku_label.text(), options)
-        self.show_danmaku.setChecked(controller.show_danmaku)
-        self.show_danmaku.setToolTip('在画中画右侧显示主画面的弹幕。')
-        danmaku_label.setBuddy(self.show_danmaku)
-        danmaku_row.addWidget(danmaku_label, 1)
-        danmaku_row.addWidget(self.show_danmaku)
-        option_rows.addLayout(danmaku_row)
+        self.add_chat = ActionButton('加入弹幕栏', options)
+        self.add_chat.setCheckable(True)
+        self.add_chat.clicked.connect(self._pick_chat_slot)
+        option_rows.addWidget(self.add_chat, 0, Qt.AlignLeft)
         layout.addWidget(options)
         self.search = QLineEdit(self)
         self.search.setObjectName('Search')
@@ -215,9 +216,12 @@ class PictureInPictureDialog(QDialog):
         super().mousePressEvent(event)
 
     def _selected(self):
+        return [key for key in self._pane_selection() if not isinstance(key, PipChat)]
+
+    def _pane_selection(self):
         checked = [index for index, check in self.checks.items() if check.isChecked()]
         previous = self._order
-        return ([index for index in previous if index in checked]
+        return ([index for index in previous if isinstance(index, PipChat) or index in checked]
                 + [index for index in checked if index not in previous])
 
     def _create_choice(self, key, room, holder, face, checked, folder_names=''):
@@ -259,11 +263,49 @@ class PictureInPictureDialog(QDialog):
         self._arrange_choices(top_only=True)
 
     def _toggle_choice(self, key, checked):
+        self._set_choice_checked(key, checked)
+        if checked and self._vacant_index is not None and key not in self._order:
+            self._order.insert(self._vacant_index, key)
+            self._vacant_index = None
+        self._refresh()
+
+    def _set_choice_checked(self, key, checked):
         for button in self.choice_buttons[key]:
             with QSignalBlocker(button):
                 button.setChecked(checked)
             if not self._compact:
                 button.badge.setVisible(checked)
+
+    def _pick_chat_slot(self, enabled):
+        self.add_chat.setChecked(enabled)
+        self.preview.pick_slot(enabled)
+        self._refresh()
+
+    def _add_chat(self, index, point):
+        keys = {pane.key for pane in self._order if isinstance(pane, PipChat)}
+        while f'added:{self._next_chat}' in keys:
+            self._next_chat += 1
+        chat = PipChat(f'added:{self._next_chat}', None)
+        self._next_chat += 1
+        if index >= 0:
+            replaced = self._order[index]
+            if replaced in self.checks:
+                self._set_choice_checked(replaced, False)
+            self._order[index] = chat
+            if replaced in self._placements:
+                self._placements[chat] = self._placements.pop(replaced)
+        else:
+            self._order.append(chat)
+            if (rect := self.preview.free_slot_at(point, DANMAKU_ASPECT)) is not None:
+                self._placements[chat] = rect.getRect()
+        self._vacant_index = None
+        self._pick_chat_slot(False)
+
+    def _remove_chat(self, index):
+        chat = self._order.pop(index)
+        self._vacant_index = index
+        if chat in self._placements:
+            self._vacancies.insert(0, self._placements.pop(chat))
         self._refresh()
 
     def _filter(self, value):
@@ -302,11 +344,12 @@ class PictureInPictureDialog(QDialog):
         return super().eventFilter(watched, event)
 
     def _swap_preview(self, first, second):
-        selection = self._selected()
-        primary = selection.index(self._primary)
+        selection = self._pane_selection()
+        primary = selection.index(self._primary) if self._primary in selection else None
         selection[first], selection[second] = selection[second], selection[first]
         self._order = selection
-        if self.arrangements.mode in (FOCUS_LAYOUT, MAIN_LAYOUT):
+        if (primary is not None and self.arrangements.mode in (FOCUS_LAYOUT, MAIN_LAYOUT)
+                and not isinstance(selection[primary], PipChat)):
             self._primary = selection[primary]
         self._refresh()
 
@@ -346,24 +389,31 @@ class PictureInPictureDialog(QDialog):
 
     def _refresh(self, *_args):
         selection = self._selected()
-        self._order = selection
+        self._order = self._pane_selection()
         self._sync_top_group(selection)
-        names = [self.checks[index].preview_name for index in selection]
         if self._primary not in selection:
             self._primary = selection[0] if selection else None
-        mode = self.arrangements.update_context(len(selection))
-        aspects = self.controller.aspects_for(selection)
-        primary = selection.index(self._primary) if selection else 0
-        placement = self._custom_placement(selection, aspects) if mode == FREE_LAYOUT else ()
-        portraits = [(str(self.rooms[key].get('uname') or self.rooms[key]['room_id']),
-                      self.checks[key].face) for key in selection]
-        self.preview.set_panes(names, mode, aspects, primary, placement=placement, portraits=portraits)
+        chats = [index for index, pane in enumerate(self._order) if isinstance(pane, PipChat)]
+        names = [(f'弹幕 · {pane.name}' if pane.name else '弹幕栏')
+                 if isinstance(pane, PipChat) else self.checks[pane].preview_name for pane in self._order]
+        mode = self.arrangements.update_context(len(self._order))
+        video_aspects = dict(zip(selection, self.controller.aspects_for(selection)))
+        aspects = [video_aspects.get(pane, DANMAKU_ASPECT) for pane in self._order]
+        primary = self._order.index(self._primary) if selection else 0
+        placement = self._custom_placement(self._order, aspects) if mode == FREE_LAYOUT else ()
+        portraits = [None if isinstance(key, PipChat) else (
+            str(self.rooms[key].get('uname') or self.rooms[key]['room_id']), self.checks[key].face)
+            for key in self._order]
+        self.preview.set_panes(names, mode, aspects, primary, placement=placement,
+                               portraits=portraits, removable=chats)
         self.start.setEnabled(bool(selection))
-        if mode == FREE_LAYOUT:
+        if self.add_chat.isChecked():
+            hint = '点击预览空白处加入弹幕栏，或点击格子替换。'
+        elif mode == FREE_LAYOUT:
             hint = '拖动画面自由摆放，靠近其他画面的边缘时自动吸附对齐。'
-        elif len(names) > 1:
-            hint = f'已选择 {len(names)} 路，拖到其他画面附近可吸附换位。'
-        elif names:
+        elif len(selection) > 1 or chats and selection:
+            hint = '拖动预览中的格子可换位。'
+        elif selection:
             hint = '已选择 1 路。'
         else:
             hint = '请选择直播间。' if self.checks else '暂无可选直播间，请先添加关注或画面。'
@@ -373,9 +423,10 @@ class PictureInPictureDialog(QDialog):
 
     def _apply(self):
         selected = self._selected()
+        chats = [(index, pane) for index, pane in enumerate(self._order) if isinstance(pane, PipChat)]
         if self.controller.start(selected, self.arrangements.mode, self._primary,
                                  parallel=self.parallel.isChecked(), placement=self.preview.placement,
-                                 show_danmaku=self.show_danmaku.isChecked(),
+                                 chat_slots=chats,
                                  move_wall_streams=self.move_wall_streams.isChecked()):
             self.accept()
         else:
