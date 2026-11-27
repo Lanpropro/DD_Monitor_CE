@@ -21,7 +21,7 @@ from ddm.danmaku_diagnostics import _LayeredPaintTrace, _QuickCadence
 from ddm.danmaku_float_window import DanmakuFloatWindow
 from ddm.video_danmaku import VideoDanmaku
 from ddm.video_danmaku_quick import QuickDanmakuLayer
-from dev.diagnose_danmaku_motion import MotionTrace
+from ddm.danmaku_diagnostics import MotionTrace
 from dev.match_gui_dispatch import install as install_match_gui_dispatch
 from dev.match_quick_trial import install_plugin_source
 
