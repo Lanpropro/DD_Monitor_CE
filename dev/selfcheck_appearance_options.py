@@ -396,6 +396,8 @@ class AppearanceOptionsTests(unittest.TestCase):
             editor.show()
             settle()
             try:
+                self.assertIn('背景图库', [label.text() for label in editor.findChildren(QLabel)])
+                self.assertEqual(editor.gallery_location.text(), '重复导入会保留副本。')
                 self.assertEqual(editor.gallery.count(), 3)
                 item = editor.gallery.item(1)
                 self.assertEqual(editor.gallery.visualItemRect(editor.gallery.item(0)).size(),
@@ -704,6 +706,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             self.assertNotIn('启用毛玻璃效果', material_labels)
             self.assertIn('设置窗口、公告详情和直播流信息使用系统模糊。'
                           '通知菜单和播放弹窗跟随底色不透明度。', material_labels)
+            self.assertIn('点选或拖动时滑动切换。关闭系统动画后直接切换。', material_labels)
             self.assertNotIn('关闭卡片外投影与选择控件的阴影。', material_labels)
             for slider, _label in editor.sliders.values():
                 self.assertTrue(editor.glass_parameters.isAncestorOf(slider))
