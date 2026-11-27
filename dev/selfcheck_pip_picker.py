@@ -343,6 +343,7 @@ class PipPickerTests(unittest.TestCase):
         self.assertFalse(dialog.checks['3'].isChecked())
         dialog.checks['3'].setChecked(True)
         dialog.parallel.setChecked(True)
+        dialog.move_wall_streams.setChecked(False)
         dialog.start.click()
         QTest.qWait(60)
         pip.restore()
@@ -361,6 +362,7 @@ class PipPickerTests(unittest.TestCase):
         dialog = pip.dialog
         self.assertFalse(dialog.parallel.isChecked())
         dialog.parallel.setChecked(True)
+        dialog.move_wall_streams.setChecked(False)
         dialog.checks['2'].setChecked(True)
         with patch.object(window, '_stop_tile', wraps=window._stop_tile) as stop:
             dialog.start.click()
@@ -397,7 +399,49 @@ class PipPickerTests(unittest.TestCase):
             self.assertNotIn(main, [call.args[0] for call in stop.call_args_list])
         pip.manage()
         self.assertTrue(pip.dialog.parallel.isChecked())
+        self.assertFalse(pip.dialog.move_wall_streams.isChecked())
         pip.dialog.reject()
+
+    def test_parallel_moves_to_picture_in_picture_and_returns_only_to_a_vacant_slot(self):
+        if self.app.platformName() != 'windows':
+            self.skipTest('Moving native playback panes between windows requires Windows Qt')
+        rooms = [dict(room_id='1', uname='Move', live=True, muted=False),
+                 dict(room_id='2', uname='Keep', live=True)]
+        window = self.window(rooms)
+        wall, pip = window.wall, window.picture_in_picture
+        moved, kept = wall.tiles[:2]
+        pip.manage()
+        dialog = pip.dialog
+        self.assertTrue(dialog.move_wall_streams.isChecked())
+        self.assertFalse(dialog.move_wall_streams.isVisibleTo(dialog))
+        dialog.parallel.setChecked(True)
+        self.assertTrue(dialog.move_wall_streams.isVisibleTo(dialog))
+        dialog.checks[1].setChecked(False)
+        dialog.start.click()
+        QTest.qWait(65)
+        slot = wall.tiles[0]
+        self.assertFalse(slot.room.get('room_id'))
+        self.assertIs(wall.tiles[1], kept)
+        self.assertEqual(pip.audio_tiles(), [moved])
+        self.assertIs(moved.parentWidget(), pip.display_wall)
+        self.assertTrue(moved.muted)
+        self.assertEqual(pip.selected_choices(), ['1'])
+        pip.restore()
+        QTest.qWait(25)
+        self.assertIs(wall.tiles[0], moved)
+        self.assertIs(moved.parentWidget(), wall)
+        self.assertFalse(moved.muted)
+        self.assertEqual(pip.selected_choices(), [0])
+
+        self.assertTrue(pip.start([0], parallel=True))
+        QTest.qWait(65)
+        slot = wall.tiles[0]
+        slot.set_room(dict(room_id='3', uname='Replacement', live=True))
+        pip.restore()
+        self.assertIs(wall.tiles[0], slot)
+        self.assertEqual(slot.room['room_id'], '3')
+        self.assertIs(wall.tiles[1], kept)
+        self.assertIsNone(window._tile_of('1'))
 
     def test_custom_layout_moves_a_portrait_view_without_swapping_and_reuses_vacancy(self):
         from ddm.pip_composition import FREE_LAYOUT
@@ -441,6 +485,7 @@ class PipPickerTests(unittest.TestCase):
             dialog.checks['3'].setChecked(True)
             self.assertEqual(preview.placement, after)
             dialog.parallel.setChecked(True)
+            dialog.move_wall_streams.setChecked(False)
             dialog.start.click()
             QTest.qWait(60)
             self.assertTrue(pip.active)

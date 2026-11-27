@@ -202,6 +202,10 @@ class WallReplay(QObject):
             self._timer.stop()
             return
         rooms = self._wall_rooms()
+        pip = self.host.picture_in_picture
+        moved = pip.moved_room_ids
+        rooms.update((room_id, tile) for tile in pip.parallel_tiles
+                     if (room_id := str(tile.room.get('room_id'))) in moved)
         removed = False
         for room_id, source in tuple(self.sources.items()):
             if room_id not in rooms:
@@ -236,7 +240,7 @@ class WallReplay(QObject):
                     self.recorder.start(source, recording=False)
                 else:
                     self.recorder.on_resolved(source)
-        self._sync_buttons(rooms[room_id] for room_id in self.sources)
+        self._sync_buttons(rooms[room_id] for room_id in self.sources if room_id not in moved)
         if not self.sources:
             self._timer.stop()
         if removed:

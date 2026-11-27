@@ -94,6 +94,20 @@ class PictureInPictureDialog(QDialog):
         parallel_row.addWidget(parallel_label, 1)
         parallel_row.addWidget(self.parallel)
         option_rows.addLayout(parallel_row)
+        move_row = QWidget(options)
+        move_layout = QHBoxLayout(move_row)
+        move_layout.setContentsMargins(0, 0, 0, 0)
+        move_label = QLabel('已上墙的直播移到画中画', move_row)
+        move_label.setWordWrap(True)
+        self.move_wall_streams = ToggleSwitch(move_label.text(), move_row)
+        self.move_wall_streams.setChecked(controller.move_wall_streams)
+        self.move_wall_streams.setToolTip('原格会空出。关闭画中画时，原格仍为空才恢复直播。')
+        move_label.setBuddy(self.move_wall_streams)
+        move_layout.addWidget(move_label, 1)
+        move_layout.addWidget(self.move_wall_streams)
+        move_row.setVisible(self.parallel.isChecked())
+        self.parallel.toggled.connect(move_row.setVisible)
+        option_rows.addWidget(move_row)
         danmaku_row = QHBoxLayout()
         danmaku_label = QLabel('显示弹幕栏', options)
         self.show_danmaku = ToggleSwitch(danmaku_label.text(), options)
@@ -353,7 +367,7 @@ class PictureInPictureDialog(QDialog):
             hint = '已选择 1 路。'
         else:
             hint = '请选择直播间。' if self.checks else '暂无可选直播间，请先添加关注或画面。'
-        if any(isinstance(key, str) for key in selection):
+        if any(isinstance(key, str) and key not in self.controller.moved_room_ids for key in selection):
             hint += '墙外直播仅在本次画中画中观看。'
         self.hint.setText(hint)
 
@@ -361,7 +375,8 @@ class PictureInPictureDialog(QDialog):
         selected = self._selected()
         if self.controller.start(selected, self.arrangements.mode, self._primary,
                                  parallel=self.parallel.isChecked(), placement=self.preview.placement,
-                                 show_danmaku=self.show_danmaku.isChecked()):
+                                 show_danmaku=self.show_danmaku.isChecked(),
+                                 move_wall_streams=self.move_wall_streams.isChecked()):
             self.accept()
         else:
             self.hint.setText('所选直播间已变化或下播，请重新选择。')

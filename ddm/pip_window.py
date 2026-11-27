@@ -174,7 +174,17 @@ class PictureInPictureWindow(QWidget):
                     widget.setMouseTracking(True)
 
     def forget_tile(self, tile):
-        self._surface_state = [entry for entry in self._surface_state if entry[0] not in (tile, tile.video)]
+        remaining = []
+        for widget, tracking, cursor in self._surface_state:
+            if widget not in (tile, tile.video):
+                remaining.append((widget, tracking, cursor))
+                continue
+            widget.setMouseTracking(tracking)
+            if cursor is None:
+                widget.unsetCursor()
+            else:
+                widget.setCursor(cursor)
+        self._surface_state = remaining
 
     def _poll_tools(self):
         if self._live_move is not None:

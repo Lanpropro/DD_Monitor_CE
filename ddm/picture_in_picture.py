@@ -48,6 +48,7 @@ class PictureInPicture(QObject):
         self._parallel = None
         self.parallel_preference = bool(saved.get('parallel', False))
         self.show_danmaku = bool(saved.get('show_danmaku', False))
+        self.move_wall_streams = bool(saved.get('move_wall_streams', True))
         self._start_serial = 0
         self._pending_start = None
         self.pinned = bool(saved.get('pinned', True))
@@ -98,6 +99,10 @@ class PictureInPicture(QObject):
         wall = self.display_wall
         tiles = wall.picture_in_picture_tiles
         return tiles[wall.picture_in_picture_primary].room if tiles else {}
+
+    @property
+    def moved_room_ids(self):
+        return self._parallel.moved.keys() if self._parallel is not None else ()
 
     def audio_tiles(self):
         if self._parallel is not None:
@@ -301,7 +306,8 @@ class PictureInPicture(QObject):
             self.primary = self.selection[primary]
         self.start(self.selection, self.columns, self.primary, placement=self.placement)
 
-    def start(self, selection, columns=0, primary=None, *, parallel=False, placement=(), show_danmaku=None):
+    def start(self, selection, columns=0, primary=None, *, parallel=False, placement=(),
+              show_danmaku=None, move_wall_streams=None):
         wall = self.host.wall
         candidates = {key: room for _title, entries in self.candidate_groups() for key, room in entries}
         if not selection:
@@ -315,11 +321,18 @@ class PictureInPicture(QObject):
         if columns == FREE_LAYOUT and not placement:
             columns = 0
         if self.active and parallel != (self._parallel is not None):
+            moved = set(self.moved_room_ids)
             self.restore(activate=parallel, keep_dialog=True)
+            matches = {str(room['room_id']): key for key, room in self._wall_candidates()
+                       if str(room['room_id']) in moved}
+            selection = [matches.get(key, key) for key in selection]
+            primary = matches.get(primary, primary)
         if show_danmaku is not None:
             self.show_danmaku = show_danmaku
         self.placement = placement
         if parallel:
+            if move_wall_streams is not None:
+                self.move_wall_streams = move_wall_streams
             self._start_parallel(selection, columns, primary, candidates)
             return True
         self.host._cancel_interactive_resize()
@@ -399,7 +412,9 @@ class PictureInPicture(QObject):
             self.floating.box.addWidget(self.display_wall, 1)
         pending = self._pending_start[1] if self._pending_start is not None else ()
         existing = set(self._parallel.tiles.values())
-        tiles = self._parallel.update(rooms, primary_id, self.floating)
+        wall_sources = {str(room['room_id']): self.host.wall.tiles[index]
+                        for index, room in self._wall_candidates()} if self.move_wall_streams else {}
+        tiles = self._parallel.update(rooms, primary_id, self.floating, wall_sources, self.move_wall_streams)
         starting = [tile for tile in tiles if tile not in existing or tile in pending]
         self.columns = columns
         self.parallel_preference = True
@@ -407,6 +422,7 @@ class PictureInPicture(QObject):
         self.floating.show()
         self.floating.audio_panel.hide()
         self.host.sidebar.picture_in_picture_button.setToolTip(f'管理画中画（{len(tiles)} 路）')
+        self.host._refresh_meta()
         self._queue_start(tiles, columns, aspects, list(rooms).index(primary_id), starting, False)
 
     def _queue_start(self, tiles, columns, aspects, composition_primary, starting, opened):
@@ -486,19 +502,20 @@ class PictureInPicture(QObject):
         self._aspect_timer.stop()
         self.floating = None
         if self._parallel is not None:
+            self._parallel.close(floating)
             self._choice_order = self.selected_choices()
             primary = self.primary_choice()
             self.selection = [key for key in self._choice_order if isinstance(key, int)]
             self.external_rooms = [key for key in self._choice_order if isinstance(key, str)]
             self.primary = primary if isinstance(primary, int) else None
             self.external_primary = primary if isinstance(primary, str) else ''
-            self._parallel.close(floating)
             self._parallel = None
             if floating.danmaku_panel is not None:
                 self.host.sync_danmaku()
             floating.hide()
             floating.deleteLater()
             self.host.sidebar.picture_in_picture_button.setToolTip('选择多路画面，组合为置顶小窗')
+            self.host._refresh_meta()
             self.host._save_timer.start()
             if activate:
                 self.host._tray.restore()
@@ -540,4 +557,5 @@ class PictureInPicture(QObject):
                     geometry=geometry, external_rooms=external,
                     external_primary=selected_primary if selected_primary in external else '',
                     choice_order=choices, parallel=self.parallel_preference, placement=self.placement,
-                    picker_size=self.picker_size, show_danmaku=self.show_danmaku)
+                    picker_size=self.picker_size, show_danmaku=self.show_danmaku,
+                    move_wall_streams=self.move_wall_streams)
