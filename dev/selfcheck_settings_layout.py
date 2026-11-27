@@ -229,6 +229,9 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertTrue(card.isAncestorOf(page.codec_editor))
         self.assertTrue(page.codec_editor.isVisible())
         self.assertTrue(page.codec_editor.decode_hint.isHidden())
+        self.assertIn('B站未提供所选格式或原画、或探测失败时，保留当前格式。'
+                      '其他平台 AV1 依次尝试 HEVC、H.264；HEVC 不可用时回退 H.264。',
+                      [label.text() for label in page.codec_editor.findChildren(QLabel)])
         self.assertLess(card.height(), page.sections.section('playback').height())
         with patch('ddm.dialogs.CodecSettingsDialog') as factory:
             page.codec_editor.source_buttons['hevc'].click()
