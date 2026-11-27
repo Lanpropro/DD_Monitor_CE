@@ -16,7 +16,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 @unittest.skipUnless(sys.platform == 'win32', 'Windows COM/OLE diagnostic')
 class DragDiagnosticsTests(unittest.TestCase):
     def test_locked_shared_log_continues_at_rotating_user_log(self):
-        from dev.diagnose_drag_windows import Recorder
+        from ddm.drag_diagnostics import Recorder
         with tempfile.TemporaryDirectory() as directory:
             shared = Path(directory) / 'drag.jsonl'
             fallback = Path(directory) / 'user' / shared.name
@@ -218,7 +218,7 @@ class DragDiagnosticsTests(unittest.TestCase):
         self.assertLess(len(json.dumps(probe.timing_summary())), 140)
 
     def test_trace_files_rotate_and_keep_only_three_backups(self):
-        from dev.diagnose_drag_windows import Recorder
+        from ddm.drag_diagnostics import Recorder
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'drag.jsonl'
             recorder = Recorder(path)
