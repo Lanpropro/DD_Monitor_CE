@@ -710,7 +710,7 @@ class UpdateDownloadTests(unittest.TestCase):
             self.assertIsInstance(page._detail_buttons[key], DisclosureButton)
             self.assertTrue(prompt.cancel_button.isDefault())
             self.assertFalse(prompt.delete_button.autoDefault())
-            self.assertEqual(prompt.delete_button.objectName(), 'PrimaryButton')
+            self.assertEqual(prompt.delete_button.objectName(), 'DangerButton')
             with patch('ddm.settings_plugins.QFileDialog.getOpenFileName', return_value=('', '')) as choose:
                 page.install_button.click()
                 choose.assert_called_once()
