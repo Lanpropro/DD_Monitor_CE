@@ -209,7 +209,10 @@ class VideoDanmaku(BadgeSurface):
                     and QApplication.activeModalWidget() is None and not QApplication.mouseButtons())
         if eligible and tile is not None:
             widgets = tuple(getattr(tile, name, None)
-                            for name in ('controls', 'stream_badge', 'title_badge', 'bottom'))
+                            for name in ('controls', 'stream_badge', 'title_badge'))
+            bottom = getattr(tile, 'bottom', None)
+            if bottom is not None and bottom.isVisible() and bottom.windowOpacity() > 0:
+                widgets += (bottom,)
             occluders = self.surface_control.windowed_occluders
             if occluders is not None:
                 widgets += tuple(occluders())
