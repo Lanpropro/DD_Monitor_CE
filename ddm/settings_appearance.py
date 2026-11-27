@@ -30,7 +30,7 @@ class AppearanceSettingsPage(QWidget):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(18)
-        layout.addLayout(_page_head("外观", "设置主题、应用图标、背景与界面分区样式。"))
+        layout.addLayout(_page_head("外观", ""))
         self.sections = SettingsColumns(content)
         colors = SettingsSection('主题')
         colors.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
