@@ -62,6 +62,11 @@ class UiPolishTests(unittest.TestCase):
             self.assertEqual(before.size(), after.size())
             changed = sum(abs(a - b) >= 8 for a, b in zip(before.constBits(), after.constBits()))
             self.assertGreater(changed, 40, (phase, button.accessibleName() or button.text()))
+            if button.objectName() in ('IconReset', 'IconClose', 'IconDropArea'):
+                for x in (0, after.width() - 1):
+                    for y in (0, after.height() - 1):
+                        self.assertEqual(before.pixel(x, y), after.pixel(x, y),
+                                         (button.objectName(), phase, x, y))
 
     def test_reported_controls_show_hover_and_press_in_both_selection_states(self):
         from ddm.folder_icons import FolderIconDialog
