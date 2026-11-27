@@ -128,6 +128,8 @@ class ImportPlatformTabs(QWidget):
             button.setVisible(key in visible)
             self.actions[key].setVisible(key not in visible)
         self.more.setVisible(len(visible) < len(self.buttons))
+        # 平台数量改变内层容器宽度，先更新外层布局再读取按钮坐标。
+        self.layout().activate()
         self._row.activate()
         self._selection.sync()
 

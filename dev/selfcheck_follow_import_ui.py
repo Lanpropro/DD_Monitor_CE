@@ -340,6 +340,29 @@ class FollowImportUITests(unittest.TestCase):
         page.sort_control.setCurrentIndex(page.sort_control.findData('original'))
         self.assertEqual(page.list.item(0).data(Qt.UserRole)['anchor_uid'], 'a')
 
+    def test_single_platform_login_aligns_selection_on_first_show(self):
+        from ddm.login import LoginWindow
+
+        owner = QWidget()
+        owner._accounts = {}
+        owner._on_login = Mock()
+        self.addCleanup(owner.deleteLater)
+        with patch.object(bili, 'SESSION_DATA', ''), patch.object(LoginWindow, 'start_login'), patch.object(
+                AccountPlatformDialog, '_center_on_owner'):
+            dialog = AccountPlatformDialog(owner, {})
+            self.addCleanup(dialog.deleteLater)
+            self.addCleanup(dialog.close)
+            dialog.setAttribute(Qt.WA_ShowWithoutActivating)
+            dialog.move(-10000, -10000)
+            dialog.show()
+            self.app.processEvents()
+
+        tabs = dialog.account_bar.platform
+        self.assertTrue(tabs.buttons['bilibili'].isVisible())
+        self.assertTrue(tabs.buttons['bilibili'].isChecked())
+        self.assertTrue(tabs.more.isHidden())
+        self.assertEqual(tabs._selection.rect, tabs._segment_rects()['bilibili'])
+
     def test_login_segments_switch_platform_and_keep_overflow_actions(self):
         from ddm import motion
         from ddm.settings_material import set_segment_motion
