@@ -9,12 +9,12 @@ from .plugin_card_layout import PluginCardLayout
 from . import theme
 from .motion import AnimatedDialog, SlidingTabs
 from .settings_window import SettingsTitleBar
-from .ui import ActionButton, SettingsSurface, DisclosureButton, ElidedLabel, HintLabel, ToggleSwitch, page_header as _page_head
+from .ui import ActionButton, SettingsSurface, DisclosureButton, ElidedLabel, HintLabel, TitleLabel, ToggleSwitch, page_header as _page_head
 from .search import matches_query
 
 
 class PluginRemovePrompt(AnimatedDialog):
-    def __init__(self, plugin_name, parent=None):
+    def __init__(self, plugin_name, parent=None, *, icon_png=''):
         super().__init__(parent)
         self.setWindowTitle('删除插件')
         self.setWindowFlag(Qt.FramelessWindowHint)
@@ -33,7 +33,21 @@ class PluginRemovePrompt(AnimatedDialog):
         self.titlebar.close_button.setAccessibleName('关闭删除插件确认')
         self.titlebar.close_button.setToolTip('取消删除')
         layout.addWidget(self.titlebar)
-        self.detail = HintLabel(f'将删除插件“{plugin_name}”及其文件。\n已加载的插件将在重启后停止运行。')
+        self.identity = QWidget(self)
+        identity_layout = QHBoxLayout(self.identity)
+        identity_layout.setContentsMargins(0, 0, 0, 0)
+        identity_layout.setSpacing(10)
+        if icon_png:
+            from .plugin_store_ui import PluginStoreLogo
+            icon = PluginStoreLogo({'icon_png': icon_png}, self.identity)
+            identity_layout.addWidget(icon)
+            icon.setVisible(not icon.pixmap.isNull())
+        self.plugin_title = TitleLabel(plugin_name, self.identity)
+        self.plugin_title.setTextFormat(Qt.PlainText)
+        self.plugin_title.setWordWrap(True)
+        identity_layout.addWidget(self.plugin_title, 1)
+        layout.addWidget(self.identity)
+        self.detail = HintLabel('将删除此插件及其文件。\n已加载的插件将在重启后停止运行。')
         self.detail.setTextFormat(Qt.PlainText)
         layout.addWidget(self.detail)
         buttons = QHBoxLayout()
@@ -55,6 +69,7 @@ class PluginRemovePrompt(AnimatedDialog):
         self.titlebar.breadcrumb.setText(self.windowTitle())
         self.titlebar.close_button.setAccessibleName('关闭删除失败提示')
         self.titlebar.close_button.setToolTip('关闭')
+        self.identity.hide()
         self.detail.setText(str(error))
         self.delete_button.hide()
         self.cancel_button.setText('关闭')
@@ -383,8 +398,8 @@ class PluginSettingsPage(QWidget):
     def _remove(self, plugin_id, card):
         if self.manager is None:
             return
-        name = next((entry['name'] for entry in self.manager.catalog() if entry['id'] == plugin_id), plugin_id)
-        prompt = PluginRemovePrompt(name, self)
+        entry = self._installed_entries[plugin_id]
+        prompt = PluginRemovePrompt(entry['name'], self, icon_png=entry.get('icon_png', ''))
         try:
             if prompt.exec() != PluginRemovePrompt.Accepted:
                 return

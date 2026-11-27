@@ -343,16 +343,20 @@ def check_installed_browser(app, root):
 def check_remove_prompt(app):
     for mode in ('dark', 'light'):
         theme.apply(mode)
+        app.setStyleSheet(theme.qss())
         for action, result in (('cancel', PluginRemovePrompt.Rejected),
                                ('escape', PluginRemovePrompt.Rejected),
                                ('close', PluginRemovePrompt.Rejected),
                                ('title-close', PluginRemovePrompt.Rejected),
                                ('enter', PluginRemovePrompt.Rejected),
                                ('delete', PluginRemovePrompt.Accepted)):
-            prompt = PluginRemovePrompt('国内直播平台')
+            name = '<b>国内直播平台</b>'
+            prompt = PluginRemovePrompt(name)
             assert prompt.minimumWidth() == 440
             assert prompt.windowTitle() == '删除插件'
-            assert any('国内直播平台' in label.text() for label in prompt.findChildren(QLabel))
+            assert prompt.plugin_title.text() == name
+            assert prompt.plugin_title.textFormat() == Qt.PlainText
+            assert name not in prompt.detail.text()
             assert prompt.cancel_button.text() == '取消' and prompt.cancel_button.isDefault()
             assert prompt.delete_button.text() == '删除'
             assert prompt.cancel_button.objectName() == 'IconButton'
@@ -364,6 +368,10 @@ def check_remove_prompt(app):
                 prompt.show()
                 app.processEvents()
                 assert prompt.titlebar.close_button.isVisible()
+                assert prompt.plugin_title.font().bold()
+                assert prompt.plugin_title.fontMetrics().height() > prompt.detail.fontMetrics().height()
+                assert prompt.plugin_title.x() == 0
+                assert prompt.identity.geometry().bottom() < prompt.detail.geometry().top()
                 image = prompt.grab().toImage()
                 assert image.pixelColor(0, 0).alpha() == 0
                 assert image.pixelColor(image.width() // 2, 5) == theme.qcolor(theme.BG)
@@ -381,6 +389,7 @@ def check_remove_prompt(app):
             prompt.deleteLater()
             app.processEvents()
     theme.apply('dark')
+    app.setStyleSheet(theme.qss())
 
 
 class Session:
