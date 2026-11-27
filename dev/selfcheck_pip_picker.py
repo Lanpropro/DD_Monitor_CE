@@ -22,8 +22,7 @@ class PipPickerTests(unittest.TestCase):
     def test_identical_automatic_and_custom_arrangements_fill_the_same_preview(self):
         from ddm.pip_composition import FREE_LAYOUT
 
-        window = self.window([dict(room_id=str(i), uname=f'Room {i}', live=True) for i in range(1, 7)])
-        window.wall.set_layout('3x2')
+        window = self.window([dict(room_id=str(i), uname=f'Room {i}', live=True) for i in range(1, 7)], layout_id='3x2')
         window.picture_in_picture.manage()
         dialog = window.picture_in_picture.dialog
         self.app.processEvents()
@@ -86,6 +85,35 @@ class PipPickerTests(unittest.TestCase):
         self.assertGreater(outer.verticalScrollBar().maximum(), 0)
         self.assertTrue(dialog.rect().contains(QRect(dialog.start.mapTo(dialog, QPoint()), dialog.start.size())))
         dialog.reject()
+
+    def test_toolbar_choices_paint_portraits_and_mirror_checked_rooms(self):
+        from ddm import theme
+        window = self.window([dict(room_id='1', uname='Wall', live=True)])
+        window.sidebar.add_room(dict(room_id='2', uname='Extra', live=True))
+        face = QPixmap(28, 28)
+        face.fill(QColor('red'))
+        with patch.object(window.sidebar.items()[0].thumb, 'face_pixmap', return_value=face):
+            window.sidebar.picture_in_picture_button.click()
+        dialog = window.picture_in_picture.dialog
+        wall = dialog.checks[0]
+        self.assertFalse(wall.findChildren(QWidget))
+        def color_at(button, x, y):
+            image = button.grab().toImage()
+            scale = image.devicePixelRatio()
+            return image.pixelColor(round(x * scale), round(y * scale))
+        self.assertEqual(color_at(wall, wall.width() // 2, 19), QColor('red'))
+        dialog.search.setText('Extra')
+        extra = dialog.checks['2']
+        self.assertFalse(extra.isHidden())
+        extra.click()
+        mirror, = [b for b in dialog.choice_buttons['2'] if b is not extra]
+        self.assertTrue(mirror.isChecked())
+        self.assertEqual(color_at(extra, extra.width() - 12, 6), QColor(theme.ACCENT))
+        mirror.click()
+        self.assertFalse(extra.isChecked())
+        self.assertNotEqual(color_at(extra, extra.width() - 12, 6), QColor(theme.ACCENT))
+        dialog.reject()
+        self.assertFalse(window.picture_in_picture.active)
 
     def test_toolbar_picker_dismisses_on_outside_click_or_lost_activation(self):
         from PySide6.QtWidgets import QApplication
@@ -617,9 +645,8 @@ class PipPickerTests(unittest.TestCase):
         from selfcheck_video_danmaku import Client, Snapshot
         with patch('ddm.app.DanmakuClient', Client), patch('ddm.app.SuperChatSnapshot', Snapshot), \
                 patch('ddm.bili._cookies', return_value={}):
-            window = self.window([dict(room_id=str(i + 1), uname=f'Room {i + 1}', live=False) for i in range(6)])
+            window = self.window([dict(room_id=str(i + 1), uname=f'Room {i + 1}', live=False) for i in range(6)], layout_id='corner')
             wall, pip = window.wall, window.picture_in_picture
-            wall.set_layout('corner')
             window.configure_wall_panes({1: wall.tiles[0], 2: wall.tiles[4]})
             window.danmaku_lifecycle.sync_danmaku()
             panes = wall.pane_danmaku
@@ -650,9 +677,8 @@ class PipPickerTests(unittest.TestCase):
 
     def test_focus_chat_preserves_shared_source_merged_document(self):
         from ddm.picture_in_picture import FOCUS_LAYOUT
-        window = self.window([dict(room_id=str(i + 1), live=False) for i in range(6)])
+        window = self.window([dict(room_id=str(i + 1), live=False) for i in range(6)], layout_id='corner')
         wall, pip = window.wall, window.picture_in_picture
-        wall.set_layout('corner')
         window.configure_wall_panes({1: wall.tiles[0], 2: wall.tiles[0]})
         panes = wall.pane_danmaku
         self.assertEqual(len(panes.rendered()), 1)
@@ -671,9 +697,8 @@ class PipPickerTests(unittest.TestCase):
 
     def test_old_six_slot_mode_accepts_other_video_counts(self):
         from ddm.picture_in_picture import FOCUS_LAYOUT
-        window = self.window([dict(room_id=str(i + 1), live=False) for i in range(6)])
+        window = self.window([dict(room_id=str(i + 1), live=False) for i in range(6)], layout_id='corner')
         wall, pip = window.wall, window.picture_in_picture
-        wall.set_layout('corner')
         window.configure_wall_panes({1: None, 2: None})
         window.sidebar.add_rooms([dict(room_id='7', live=True), dict(room_id='8', live=True)])
         window.start_tile.reset_mock()
@@ -688,9 +713,8 @@ class PipPickerTests(unittest.TestCase):
     def test_chat_backing_rooms_only_appear_in_follow_groups(self):
         rooms = [dict(room_id=str(index + 1), uname=f'Room {index + 1}', live=True)
                  for index in range(6)]
-        window = self.window(rooms)
+        window = self.window(rooms, layout_id='corner')
         wall, pip = window.wall, window.picture_in_picture
-        wall.set_layout('corner')
         window.configure_wall_panes({1: wall.tiles[0], 2: wall.tiles[4]})
         tiles = list(wall.tiles)
         bindings = wall.pane_danmaku.state()
@@ -713,9 +737,8 @@ class PipPickerTests(unittest.TestCase):
     def test_restored_chat_selection_is_not_checked_and_can_be_selected_as_live_follow(self):
         rooms = [dict(room_id=str(index + 1), uname=f'Room {index + 1}', live=True)
                  for index in range(6)]
-        window = self.window(rooms)
+        window = self.window(rooms, layout_id='corner')
         wall, pip = window.wall, window.picture_in_picture
-        wall.set_layout('corner')
         window.configure_wall_panes({1: None, 2: None})
         tiles = list(wall.tiles)
         bindings = wall.pane_danmaku.state()
@@ -737,9 +760,8 @@ class PipPickerTests(unittest.TestCase):
         self.assertTrue(tiles[1].isHidden() and tiles[2].isHidden())
 
     def test_managing_active_pip_keeps_unselected_video_cells_available(self):
-        window = self.window([dict(room_id=str(index + 1), live=True) for index in range(6)])
+        window = self.window([dict(room_id=str(index + 1), live=True) for index in range(6)], layout_id='corner')
         wall, pip = window.wall, window.picture_in_picture
-        wall.set_layout('corner')
         window.configure_wall_panes({1: None, 2: None})
         self.assertTrue(pip.start([0, 3]))
         self.app.processEvents()
@@ -843,9 +865,8 @@ class PipPickerTests(unittest.TestCase):
         from selfcheck_picture_in_picture import drag_preview, pointer
         from ddm.picture_in_picture import FOCUS_LAYOUT
         from ddm.pip_composition import GRID_LAYOUT, MAIN_LAYOUT
-        window = self.window([{'room_id': str(i), 'uname': f'Room {i}', 'live': False} for i in range(6)])
+        window = self.window([{'room_id': str(i), 'uname': f'Room {i}', 'live': False} for i in range(6)], layout_id='3x2')
         window.settings['close_behavior'] = 'exit'
-        window.wall.set_layout('3x2')
         pip = window.picture_in_picture
         pip.manage()
         dialog = pip.dialog
