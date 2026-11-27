@@ -4,12 +4,11 @@ from uuid import uuid4
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from .recording_schedule import normalize_schedule
 from .settings_layout import SettingsSection
 from .settings_streamer_picker import StreamerPicker
 from .settings_streamer_profiles import StreamerProfileCard
 from .settings_streamer_undo import StreamerRemovalNotice
-from .streamer_defaults import native_quality_options, recording_policy, room_defaults, streamer_profile_group
+from .streamer_defaults import native_quality_options, room_defaults, streamer_profile_group
 from .ui import ToggleSwitch, page_header
 
 
@@ -97,11 +96,7 @@ class StreamerDefaultsPage(QWidget):
             return [(room_id,) for room_id in self.entries]
         groups = {}
         for room_id, row in self.entries.items():
-            room = self.rooms[room_id]
-            inherited = (normalize_schedule(room.get('folder_recording_schedule'))
-                         if recording_policy(row) == 'inherit' else ())
-            origin = (room.get('recording_folder_name'), inherited) if inherited else None
-            groups.setdefault((streamer_profile_group(row), origin), []).append(room_id)
+            groups.setdefault(streamer_profile_group(row), []).append(room_id)
         return [tuple(group) for group in groups.values()]
 
     def _render_profiles(self):
@@ -211,17 +206,21 @@ class StreamerDefaultsPage(QWidget):
         self.changed.emit()
 
     def edit(self, field, values):
+        self.edit_fields({field: values})
+
+    def edit_fields(self, fields):
         changed = False
-        for room_id, value in values.items():
-            row = self.entries[room_id]
-            legacy = field == 'recording_policy' and row.pop('auto_record', None)
-            if row.get(field) == value and not legacy:
-                continue
-            if value is None:
-                row.pop(field, None)
-            else:
-                row[field] = value
-            changed = True
+        for field, values in fields.items():
+            for room_id, value in values.items():
+                row = self.entries[room_id]
+                legacy = field == 'recording_policy' and row.pop('auto_record', None)
+                if row.get(field) == value and not legacy:
+                    continue
+                if value is None:
+                    row.pop(field, None)
+                else:
+                    row[field] = value
+                changed = True
         if changed:
             self.regroup_timer.start(0)
             self.changed.emit()

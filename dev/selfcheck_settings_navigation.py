@@ -12,11 +12,12 @@ os.environ['DDM_NO_SAVE'] = '1'
 from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtGui import QColor, QCursor, QImage, QPainter, QRegion
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QWidget
 from shiboken6 import isValid
 from ddm.settings_pages import PAGE_INDEX
 from ddm import config, theme
 from ddm.dialogs import SettingsDialog
+from ddm.recording_schedule_dialog import RecordingScheduleDialog
 from ddm.settings_material_paint import glass_tint, window_background_tint
 from ddm.settings_navigation import SettingsNavigation
 from ddm.settings_streamer_defaults import StreamerDefaultsPage
@@ -164,7 +165,7 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertFalse(card.remove_button.text())
         self.assertFalse(any(widget.accessibleName() == '刷新画质' for widget in card.findChildren(QWidget)))
         self.assertIn('57%', card.summary_values['volume'].text())
-        self.assertEqual(card.auto_record.currentData(), 'inherit')
+        self.assertEqual(card.auto_record.currentData(), 'off')
         card.auto_record.setCurrentIndex(card.auto_record.findData('live'))
         APP.processEvents()
         card = page.cards[('huya:1001',)]
@@ -307,28 +308,49 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertTrue(card.live_notice.isEnabled() and card.windows_notice.isEnabled())
         self.assertEqual(card.auto_record_summary.text(), '自动录制')
 
-    def test_streamer_plan_can_override_or_inherit_folder_settings(self):
+    def test_merged_card_edits_recording_conditions_for_group_or_selected_room(self):
+        ids = ('1001', '1002')
         page = StreamerDefaultsPage(
-            {'streamer_defaults': {'1001': {'volume': 50}}},
-            {'1001': {'name': '主播', 'followed': True, 'folder_recording_schedule': ((4, 1380, 60),),
-                      'recording_folder_name': '赛事'}})
+            {'streamer_defaults_merge_identical': True,
+             'streamer_defaults': {room_id: {'monitor_live': True} for room_id in ids}},
+            {room_id: {'name': room_id, 'followed': True} for room_id in ids})
         self.addCleanup(page.deleteLater)
-        card = page.cards[('1001',)]
-        self.assertTrue(card.monitor_live.isChecked())
-        self.assertIn('赛事', card.schedule_hint.text())
-        self.assertTrue(card.schedule_edit.isHidden())
+        card = page.cards[ids]
+        self.assertEqual(card.auto_record.findData('inherit'), -1)
         card.auto_record.setCurrentIndex(card.auto_record.findData('schedule'))
-        self.assertFalse(card.schedule_edit.isHidden())
-        page.edit('recording_schedule', {'1001': ((6, 60, 180),)})
+        changes = []
+        page.changed.connect(lambda: changes.append(page.values()['streamer_defaults']))
+
+        def edit_group(dialog):
+            dialog.add_row(6, 60, 180)
+            dialog.keyword_input.setText('BO3，赛事复盘、bo3')
+            return QDialog.Accepted
+
+        with patch.object(RecordingScheduleDialog, 'exec', new=edit_group):
+            card.schedule_edit.click()
         APP.processEvents()
-        values = page.values()['streamer_defaults']['1001']
-        self.assertEqual(values['recording_policy'], 'schedule')
-        self.assertEqual(values['recording_schedule'], ((6, 60, 180),))
-        card = page.cards[('1001',)]
-        card.auto_record.setCurrentIndex(card.auto_record.findData('off'))
-        self.assertTrue(card.schedule_row.isHidden())
-        card.auto_record.setCurrentIndex(card.auto_record.findData('inherit'))
-        self.assertIn('赛事', card.schedule_hint.text())
+        self.assertEqual(len(changes), 1)
+        for row in changes[0].values():
+            self.assertEqual(row['recording_policy'], 'schedule')
+            self.assertEqual(row['recording_schedule'], ((6, 60, 180),))
+            self.assertEqual(row['recording_title_keywords'], ('bo3', '赛事复盘'))
+
+        card = page.cards[ids]
+        card.avatars['1002'].click()
+
+        def edit_selected(dialog):
+            dialog._remove(dialog.rows[0])
+            dialog.keyword_input.setText('决赛')
+            return QDialog.Accepted
+
+        with patch.object(RecordingScheduleDialog, 'exec', new=edit_selected):
+            card.schedule_edit.click()
+        APP.processEvents()
+        profiles = page.values()['streamer_defaults']
+        self.assertEqual(profiles['1001'], changes[0]['1001'])
+        self.assertNotIn('recording_schedule', profiles['1002'])
+        self.assertEqual(profiles['1002']['recording_title_keywords'], ('决赛',))
+        self.assertEqual(page.cards[('1002',)].schedule_hint.text(), '按标题匹配')
 
     def test_streamer_monitor_card_groups_and_fits_wide_and_narrow_windows(self):
         settings = {'notice_windows_recording': True, 'streamer_defaults': {

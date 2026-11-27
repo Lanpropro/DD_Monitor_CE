@@ -1,28 +1,33 @@
-"""Shared editor for room and follow-folder recording schedules."""
+"""Recording conditions for a streamer or a merged monitoring card."""
 from PySide6.QtCore import QTime
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+    QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
     QTimeEdit, QVBoxLayout, QWidget,
 )
 
-from .recording_schedule import WEEKDAYS, normalize_schedule
+from .recording_schedule import WEEKDAYS, normalize_schedule, normalize_title_keywords
 from .ui import SelectControl
 
 
 class RecordingScheduleDialog(QDialog):
-    def __init__(self, parent, schedule, *, hint=''):
+    def __init__(self, parent, schedule, keywords=()):
         super().__init__(parent)
         self.setWindowTitle('编辑录制计划')
-        self.resize(500, 350)
+        self.resize(520, 420)
         self.rows = []
         outer = QVBoxLayout(self)
-        description = QLabel('每周重复，按电脑本地时间执行。结束早于开始时，录制至次日。')
+        description = QLabel('时段和关键词可只填一项。都填写时，直播须在时段内且标题包含任一关键词才开录。')
         description.setWordWrap(True)
         outer.addWidget(description)
-        if hint:
-            scope = QLabel(hint)
-            scope.setWordWrap(True)
-            outer.addWidget(scope)
+        keyword_label = QLabel('直播间标题关键词')
+        self.keyword_input = QLineEdit('、'.join(keywords))
+        self.keyword_input.setPlaceholderText('多个关键词用逗号或顿号分隔')
+        keyword_label.setBuddy(self.keyword_input)
+        outer.addWidget(keyword_label)
+        outer.addWidget(self.keyword_input)
+        timing = QLabel('每周录制时段（电脑本地时间，结束早于开始时跨至次日）')
+        timing.setWordWrap(True)
+        outer.addWidget(timing)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         body = QWidget(scroll)
@@ -91,3 +96,6 @@ class RecordingScheduleDialog(QDialog):
 
         return normalize_schedule([(weekday.currentIndex(), minutes(opening), minutes(closing))
                                    for _, weekday, opening, closing, _ in self.rows])
+
+    def title_keywords(self):
+        return normalize_title_keywords(self.keyword_input.text())

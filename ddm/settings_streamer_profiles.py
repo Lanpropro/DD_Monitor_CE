@@ -186,7 +186,7 @@ class StreamerProfileCard(QFrame):
         capture_form.addRow(QLabel('自动录制', objectName='SettingsSectionTitle'))
         self.auto_record = SelectControl()
         self.auto_record.setAccessibleName('自动录制策略')
-        for label, policy in (('跟随文件夹', 'inherit'), ('关闭', 'off'),
+        for label, policy in (('关闭', 'off'),
                               ('开播即录', 'live'), ('按计划录制', 'schedule')):
             self.auto_record.addItem(label, policy)
         self.auto_record.setToolTip('自动录制须开启「设置 → 录制」中的录制功能。')
@@ -247,15 +247,18 @@ class StreamerProfileCard(QFrame):
 
     def _edit_recording_policy(self):
         policy = self.auto_record.currentData()
-        self.page.edit('recording_policy', dict.fromkeys(
-            self.editing_rooms, None if policy == 'inherit' else policy))
+        self.page.edit('recording_policy', dict.fromkeys(self.editing_rooms, policy))
         self.update_summary()
 
     def _edit_schedule(self):
         row = self.page.entries[self.editing_rooms[0]]
-        dialog = RecordingScheduleDialog(self, row.get('recording_schedule', ()))
+        dialog = RecordingScheduleDialog(self, row.get('recording_schedule', ()),
+                                         row.get('recording_title_keywords', ()))
         if dialog.exec() == QDialog.Accepted:
-            self.page.edit('recording_schedule', dict.fromkeys(self.editing_rooms, dialog.schedule() or None))
+            self.page.edit_fields({
+                'recording_schedule': dict.fromkeys(self.editing_rooms, dialog.schedule() or None),
+                'recording_title_keywords': dict.fromkeys(self.editing_rooms, dialog.title_keywords() or None),
+            })
             self.update_summary()
         dialog.deleteLater()
 
@@ -314,12 +317,10 @@ class StreamerProfileCard(QFrame):
         first = self.editing_rooms[0]
         values = self.page.entries[first]
         policy = recording_policy(values)
-        room = self.page.rooms[first]
-        inherited = policy == 'inherit'
-        schedule = normalize_schedule(room.get('folder_recording_schedule') if inherited
-                                      else values.get('recording_schedule') if policy == 'schedule' else None)
-        monitoring = monitors_live(values) or (bool(schedule) and values.get('monitor_live') is not False)
-        auto_record = policy in ('live', 'schedule') or bool(schedule)
+        schedule = normalize_schedule(values.get('recording_schedule'))
+        keywords = values.get('recording_title_keywords', ())
+        monitoring = monitors_live(values)
+        auto_record = policy == 'live' or (policy == 'schedule' and bool(schedule or keywords))
         windows_notice = bool(values.get('windows_recording_notice'))
         live_notice = bool(values.get('windows_live_notice'))
         windows_available = self.page.windows_notice_available
@@ -328,11 +329,8 @@ class StreamerProfileCard(QFrame):
             self.monitor_live.setChecked(monitoring)
         with QSignalBlocker(self.auto_record):
             self.auto_record.setCurrentIndex(self.auto_record.findData(policy))
-        self.schedule_row.setVisible(bool(schedule) or policy == 'schedule')
-        self.schedule_edit.setVisible(policy == 'schedule')
-        self.schedule_hint.setText(
-            f'{room.get("recording_folder_name", "文件夹")} · {plan_hint(schedule)}' if inherited and schedule
-            else plan_hint(schedule))
+        self.schedule_row.setVisible(policy == 'schedule')
+        self.schedule_hint.setText(plan_hint(schedule, keywords=keywords))
         with QSignalBlocker(self.windows_notice):
             self.windows_notice.setChecked(windows_notice)
         with QSignalBlocker(self.live_notice):

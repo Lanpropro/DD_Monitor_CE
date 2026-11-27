@@ -62,6 +62,7 @@ from .room_status import RoomStatus
 from .room_images import RoomImages
 from .capture_control import CaptureControl
 from .auto_recording import AutoRecording
+from .streamer_defaults import migrate_folder_recording_plans
 from .danmaku_lifecycle import DanmakuLifecycle
 from .sidebar_widgets import Sidebar
 from .tile_widgets import Tile
@@ -218,6 +219,10 @@ class MainWindow(QMainWindow):
         self.settings = dict(config_module.DEFAULT_SETTINGS)
         saved_settings = self.state.get("settings") or {}
         self.settings.update(saved_settings)
+        if folders := self.state.get("follow_folders"):
+            suspended = (self.state.get("suspended_platform_rooms") or {}).values()
+            self.state["follow_folders"] = migrate_folder_recording_plans(
+                self.settings, rooms, folders, suspended=suspended)
         self.settings.pop('settings_playback_control_color', None)
         from .settings_material import set_segment_motion
         set_segment_motion(self, self.settings['settings_segment_motion'])
@@ -342,7 +347,7 @@ class MainWindow(QMainWindow):
         self.sidebar.pinChanged.connect(self._on_pin_changed)
         self.sidebar.sortChanged.connect(self._on_sort_changed)
         self.sidebar.orderChanged.connect(self._on_order_changed)
-        self.sidebar.foldersChanged.connect(self._on_follow_folders_changed)
+        self.sidebar.foldersChanged.connect(self._on_order_changed)
         self.sidebar.refreshRequested.connect(self.refresh_follow)
         self.sidebar.settingsRequested.connect(self._open_sidebar_settings)
         self.sidebar.clearWallRequested.connect(self._clear_wall)
@@ -1002,10 +1007,6 @@ class MainWindow(QMainWindow):
 
     def _on_order_changed(self) -> None:
         config_module.save(self.current_state())
-
-    def _on_follow_folders_changed(self) -> None:
-        self._on_order_changed()
-        self.auto_recording.settings_changed()
 
     def _tick_watch_history(self):
         return self.room_placement.tick_watch_history()

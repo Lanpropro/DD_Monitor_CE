@@ -1,4 +1,4 @@
-"""Offline checks for weekly windows, folder inheritance and recording ownership."""
+"""Offline checks for planned recording triggers, migration and ownership."""
 from datetime import datetime
 from types import SimpleNamespace
 import unittest
@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 from ddm.app_notices import AppNotices
 from ddm.auto_recording import AutoRecording
-from ddm.follow_folders import normalize_folders
 from ddm.recording_schedule import normalize_schedule, window_at_or_after
+from ddm.streamer_defaults import migrate_folder_recording_plans
 
 
 def at(day, hour, minute=0):
@@ -37,19 +37,13 @@ class Recorder:
 class RecordingScheduleTests(unittest.TestCase):
     def setUp(self):
         self.recorder = Recorder()
-        rooms = [{'room_id': '1001', 'uname': '计划主播'}, {'room_id': '1002', 'uname': '例外主播'}]
-        folders = normalize_folders([
-            {'id': 'event', 'name': '赛事', 'rooms': ['1001', '1002'],
-             'recording_schedule': [[4, 23 * 60, 60], [5, 60, 75], [5, 120, 150]]},
-            {'id': 'smart', 'name': '直播中', 'type': 'smart',
-             'rule': {'display': 'move', 'status': 'live'},
-             'recording_schedule': [[0, 0, 60]]},
-        ])
-        self.assertNotIn('recording_schedule', folders[1])
         self.refreshes = []
         self.host = SimpleNamespace(
-            settings={'streamer_defaults': {'1002': {'recording_policy': 'off'}}},
-            sidebar=SimpleNamespace(rooms=lambda: rooms, folders=folders),
+            settings={'streamer_defaults': {
+                '1001': {'recording_policy': 'schedule',
+                         'recording_schedule': [[4, 1380, 60], [5, 60, 75], [5, 120, 150]]},
+                '1002': {'recording_policy': 'off'},
+            }},
             recorder=self.recorder, _closing=False, _pending_capture={},
             refresh_status=lambda **options: self.refreshes.append(options))
         self.auto = AutoRecording(self.host)
@@ -63,7 +57,7 @@ class RecordingScheduleTests(unittest.TestCase):
                                        for start, end in ((0, 720), (720, 0))])
         self.assertEqual(window_at_or_after(all_days, at(28, 3)), (datetime.min, datetime.max))
 
-    def test_inherited_plan_startup_cross_midnight_and_second_window_without_rebroadcast(self):
+    def test_time_only_plan_startup_cross_midnight_and_second_window_without_rebroadcast(self):
         live = {room_id: {'live': True, 'live_start_ts': 10} for room_id in ('1001', '1002')}
         self.auto.apply_status(live, now=at(27, 22))
         self.assertFalse(self.recorder.started)
@@ -103,6 +97,80 @@ class RecordingScheduleTests(unittest.TestCase):
         self.assertIn(self.recorder.started[-1], self.recorder.sessions)
         self.auto.tick(now=at(28, 2, 30))
         self.assertFalse(self.recorder.sessions)
+
+    def test_folder_plan_migrates_to_room_cards_without_replacing_overrides(self):
+        plan = ((4, 1380, 60),)
+        folders = [{'id': 'event', 'name': '赛事', 'rooms': ['1', '2', '3', '4', 'fixture:6'],
+                    'recording_schedule': plan},
+                   {'id': 'smart', 'name': '直播中', 'type': 'smart',
+                    'rule': {'sources': ['event'], 'status': 'live'}, 'recording_schedule': plan}]
+        rooms = [{'room_id': room_id, 'uname': room_id} for room_id in ('1', '2', '3', '4', '5')]
+        settings = {'streamer_defaults': {'2': {'recording_policy': 'off'},
+                                          '3': {'auto_record': True},
+                                          '4': {'monitor_live': False, 'volume': 40}}}
+        suspended = [{'rooms': [{'room_id': 'fixture:6'}],
+                      'platform_rooms': {'fixture:6': {'uname': '暂存主播'}}}]
+        migrated = migrate_folder_recording_plans(settings, rooms, folders, suspended=suspended)
+        profiles = settings['streamer_defaults']
+        self.assertEqual(profiles['1']['recording_schedule'], plan)
+        self.assertEqual(profiles['1']['recording_policy'], 'schedule')
+        self.assertEqual(profiles['2'], {'recording_policy': 'off'})
+        self.assertEqual(profiles['3'], {'auto_record': True})
+        self.assertEqual(profiles['4']['recording_schedule'], plan)
+        self.assertFalse(profiles['4']['monitor_live'])
+        self.assertEqual(profiles['4']['volume'], 40)
+        self.assertNotIn('5', profiles)
+        self.assertEqual(profiles['fixture:6']['recording_schedule'], plan)
+        self.assertEqual(profiles['fixture:6']['name'], '暂存主播')
+        self.assertTrue(all('recording_schedule' not in folder for folder in migrated))
+        self.assertIs(migrate_folder_recording_plans(settings, rooms, migrated), migrated)
+
+    def test_title_only_matches_words_in_full_title_and_starts_after_title_changes(self):
+        self.host.settings['streamer_defaults']['1001'] = {
+            'recording_policy': 'schedule', 'recording_title_keywords': ['赛事复盘', 'BO3']}
+        live = {'live': True, 'live_start_ts': 17}
+        self.auto.apply_status({'1001': live}, now=at(27, 15))
+        self.auto.apply_status({'1001': dict(live, title='日常聊天')}, now=at(27, 16))
+        self.assertFalse(self.recorder.started)
+        self.assertNotIn('1001', self.auto.attempted)
+        self.auto.apply_status({'1001': dict(live, title='赛后赛事复盘 · 第二局')}, now=at(27, 17))
+        first, = self.recorder.started
+        self.assertEqual(first.scheduled_end, datetime.max)
+        self.auto.apply_status({'1001': dict(live, title='赛后闲聊')}, now=at(27, 18))
+        self.assertIn(first, self.recorder.sessions)
+        self.auto.apply_status({'1001': {'live': False}}, now=at(27, 19))
+        self.assertEqual(self.recorder.stopped, [(first, {'confirmed_offline': True})])
+        self.auto.apply_status({'1001': dict(live, title='晚间 bO3 决赛')}, now=at(27, 20))
+        self.assertEqual(len(self.recorder.started), 2)
+
+    def test_time_and_title_together_require_both_conditions(self):
+        self.host.settings['streamer_defaults']['1001']['recording_title_keywords'] = ['决赛']
+        live = {'live': True, 'live_start_ts': 17}
+        match = {'1001': dict(live, title='今晚决赛')}
+        self.auto.apply_status(match, now=at(27, 22))
+        self.auto.apply_status({'1001': dict(live, title='赛前闲聊')}, now=at(27, 23))
+        self.assertFalse(self.recorder.started)
+        self.auto.apply_status(match, now=at(28, 0))
+        first, = self.recorder.started
+        self.auto.apply_status(match, now=at(28, 1, 15))
+        self.assertEqual(self.recorder.stopped, [(first, {})])
+        self.assertEqual(len(self.recorder.started), 1)
+
+    def test_switching_live_recording_to_title_plan_can_start_in_same_broadcast(self):
+        profile = self.host.settings['streamer_defaults']['1001']
+        profile['recording_policy'] = 'live'
+        live = {'1001': {'live': True, 'live_start_ts': 17, 'title': '今晚决赛'}}
+        self.auto.apply_status(live, now=at(27, 20))
+        first, = self.recorder.started
+        profile['recording_policy'] = 'schedule'
+        profile.pop('recording_schedule')
+        profile['recording_title_keywords'] = ['决赛']
+        with patch('ddm.auto_recording.datetime', wraps=datetime) as clock:
+            clock.now.return_value = at(27, 20, 2)
+            self.auto.settings_changed()
+        self.assertEqual(self.recorder.stopped, [(first, {})])
+        self.auto.apply_status(live, now=at(27, 20, 3))
+        self.assertEqual(len(self.recorder.started), 2)
 
     def test_scheduled_windows_notification_has_its_own_tag(self):
         notices = AppNotices(self.host)

@@ -8,9 +8,7 @@ from PySide6.QtWidgets import (
 )
 from . import follow_folders, motion
 from .folder_icons import FolderIconDialog, folder_icon
-from .recording_schedule_dialog import RecordingScheduleDialog
 from .sidebar_drag import FOLDER_MIME, NAV_MIME, ROOM_MIME
-from .streamer_defaults import recording_policy, room_defaults
 from .watch_history import SORT_TIP
 
 
@@ -349,7 +347,6 @@ class FollowFolderButton(QToolButton):
         else:
             menu.addAction("重命名文件夹…").triggered.connect(
                 self.begin_rename)
-            menu.addAction("录制计划…").triggered.connect(self._edit_recording_schedule)
             default = menu.addAction("设为默认文件夹")
             default.setCheckable(True)
             default.setChecked(folder["type"] == "unclassified")
@@ -370,26 +367,6 @@ class FollowFolderButton(QToolButton):
             delete.setToolTip("至少保留一个普通文件夹，用于接收新增关注")
         delete.triggered.connect(lambda: self.sidebar.delete_folder(self.folder_id))
         return menu
-
-    def _edit_recording_schedule(self):
-        folder = self.sidebar.get_folder(self.folder_id)
-        rooms = [str(room['room_id']) for room in self.sidebar.rooms() if room.get('room_id')]
-        settings = getattr(self.sidebar.window(), 'settings', {})
-        count = sum(origin['id'] == folder['id']
-                    and recording_policy(profile := room_defaults(settings, room_id)) == 'inherit'
-                    and profile.get('monitor_live') is not False
-                    for room_id, origin in follow_folders.recording_folders(self.sidebar.folders, rooms).items())
-        dialog = RecordingScheduleDialog(
-            self, folder.get('recording_schedule', ()),
-            hint=f'「{folder["name"]}」有 {count} 位主播会使用此计划。清空时段可关闭文件夹定时录制。')
-        if dialog.exec() == QDialog.Accepted:
-            schedule = dialog.schedule()
-            if schedule:
-                folder['recording_schedule'] = schedule
-            else:
-                folder.pop('recording_schedule', None)
-            self.sidebar._refresh_folders()
-        dialog.deleteLater()
 
     def _edit_icon(self):
         folder = self.sidebar.get_folder(self.folder_id)

@@ -4,8 +4,7 @@ from datetime import datetime
 
 from . import media_sources
 from .bili_workers import RecordingStreamResolver
-from .follow_folders import recording_folders
-from .recording_schedule import normalize_schedule, window_at_or_after
+from .recording_schedule import ALL_WEEK, matches_recording_title, window_at_or_after
 from .recording_session import BackgroundRecordingSource
 from .streamer_defaults import monitored_streamers, recording_policy, room_defaults
 
@@ -23,27 +22,13 @@ class AutoRecording:
         self._last_minute = None
 
     def _read_planned_rooms(self):
-        host = self.host
-        saved = host.settings.get('streamer_defaults')
-        sidebar = getattr(host, 'sidebar', None)
-        followed = {str(room['room_id']): room for room in sidebar.rooms() if room.get('room_id')} if sidebar else {}
-        folders = recording_folders(getattr(sidebar, 'folders', ()), followed)
+        settings = self.host.settings
         result = {}
-        for room_id in dict.fromkeys((*followed, *(saved if isinstance(saved, dict) else ()))):
-            profile = room_defaults(host.settings, room_id)
-            if profile.get('monitor_live') is False:
-                continue
-            policy = recording_policy(profile)
-            if policy == 'schedule':
-                schedule = profile.get('recording_schedule')
-            elif policy == 'inherit':
-                schedule = folders.get(room_id, {}).get('recording_schedule')
-            else:
-                continue
-            if schedule := normalize_schedule(schedule):
-                stored = saved.get(room_id) if isinstance(saved, dict) else None
-                name = followed.get(room_id, {}).get('uname') or (stored.get('name') if isinstance(stored, dict) else None)
-                result[room_id] = {**profile, 'name': name, 'recording_schedule': schedule}
+        for room_id, row in monitored_streamers(settings).items():
+            if recording_policy(row) == 'schedule':
+                profile = room_defaults(settings, room_id)
+                if profile.get('recording_schedule') or profile.get('recording_title_keywords'):
+                    result[room_id] = {**profile, 'name': row.get('name')}
         self.planned_rooms = result
 
     def tick(self, *, now=None, refresh=True, config_changed=False):
@@ -52,6 +37,7 @@ class AutoRecording:
             return
         now = now or datetime.now()
         minute = now.replace(second=0, microsecond=0)
+        previous_plans = self.planned_rooms
         if config_changed:
             self._read_planned_rooms()
         elif minute == self._last_minute:
@@ -61,10 +47,15 @@ class AutoRecording:
         active = {}
         if enabled:
             for room_id, profile in self.planned_rooms.items():
-                window = window_at_or_after(profile['recording_schedule'], now)
-                if window[0] <= now:
+                schedule = profile.get('recording_schedule')
+                window = window_at_or_after(schedule, now) if schedule else ALL_WEEK
+                if window is not None and window[0] <= now:
                     active[room_id] = window
-        changed = active.keys() != self.active_windows.keys()
+        changed = (active.keys() != self.active_windows.keys()
+                   or any(previous_plans.get(room_id) != self.planned_rooms[room_id] for room_id in active))
+        for room_id in active.keys() - self.active_windows.keys():
+            self.attempted.pop(room_id, None)
+            self.failed_to_start.discard(room_id)
         for room_id, window in self.active_windows.items():
             if room_id not in active or now >= window[1] or now < window[0]:
                 self.attempted.pop(room_id, None)
@@ -213,6 +204,8 @@ class AutoRecording:
                     host.recorder.stop(source, confirmed_offline=True)
             existing = tuple(host.recorder.sessions.values())
             if any(session.room_id == room_id and session.recording and session.stopping for session in existing):
+                continue
+            if not matches_recording_title(info.get('title'), profile.get('recording_title_keywords', ())):
                 continue
             self.attempted[room_id] = started
             self.failed_to_start.discard(room_id)

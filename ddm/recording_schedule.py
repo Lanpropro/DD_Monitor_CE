@@ -1,9 +1,24 @@
-"""Weekly recording plans in the computer's local time."""
+"""Time windows and title filters for automatic recording plans."""
 from datetime import datetime, timedelta
+import re
 
 
 WEEKDAYS = ('周一', '周二', '周三', '周四', '周五', '周六', '周日')
 DAY_MINUTES = 1440
+ALL_WEEK = datetime.min, datetime.max
+
+
+def normalize_title_keywords(value):
+    if isinstance(value, str):
+        value = re.split(r'[,，、;；\n]', value)
+    if not isinstance(value, (tuple, list)):
+        return ()
+    return tuple(sorted({word.strip().casefold() for word in value if isinstance(word, str) and word.strip()}))
+
+
+def matches_recording_title(title, keywords):
+    folded_title = title.casefold() if isinstance(title, str) else ''
+    return not keywords or any(word in folded_title for word in keywords)
 
 
 def normalize_schedule(rows):
@@ -32,16 +47,19 @@ def window_at_or_after(schedule, now):
                 windows.append((opening, closing))
     window = next((window for window in windows if now < window[1]), None)
     if window and window[1] - window[0] >= timedelta(days=7):
-        return datetime.min, datetime.max
+        return ALL_WEEK
     return window
 
 
-def plan_hint(schedule, *, now=None):
+def plan_hint(schedule, *, now=None, keywords=()):
+    if not schedule and keywords:
+        return '按标题匹配'
     window = window_at_or_after(schedule, now := now or datetime.now())
     if window is None:
-        return '未设置时段'
+        return '未设置录制条件'
+    suffix = ' · 标题匹配' if keywords else ''
     if window[1] == datetime.max:
-        return '每周全天'
+        return '每周全天' + suffix
     if window[0] <= now:
-        return f'当前时段至 {WEEKDAYS[window[1].weekday()]} {window[1]:%H:%M}'
-    return f'下次计划 {WEEKDAYS[window[0].weekday()]} {window[0]:%H:%M}'
+        return f'当前时段至 {WEEKDAYS[window[1].weekday()]} {window[1]:%H:%M}' + suffix
+    return f'下次计划 {WEEKDAYS[window[0].weekday()]} {window[0]:%H:%M}' + suffix

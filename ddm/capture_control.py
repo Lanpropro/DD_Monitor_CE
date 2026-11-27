@@ -305,12 +305,13 @@ class CaptureControl:
             group = (streamer_profile_group(room_defaults(host.settings, room_id))
                      if isinstance(profiles.get(room_id), dict) else None)
             hint = ''
+            plan = planned.get(room_id, {})
             if scheduled_end == datetime.max:
-                hint = '计划录制 · 每周全天'
+                hint = '按标题录制中' if plan and not plan.get('recording_schedule') else '计划录制中'
             elif scheduled_end is not None:
                 hint = f'计划录制至 {WEEKDAYS[scheduled_end.weekday()]} {scheduled_end:%H:%M}'
             elif state in ('monitoring', 'failed') and room_id in planned:
-                hint = plan_hint(planned[room_id]['recording_schedule'])
+                hint = plan_hint(plan.get('recording_schedule', ()), keywords=plan.get('recording_title_keywords', ()))
             return MonitorEntry(room_id, str(details.get('uname') or name or room_id), state,
                                 room_platform(details), str(details.get('anchor_uid') or details.get('uid') or ''),
                                 str(details.get('display_room_id') or room_id.split(':', 1)[-1]), started_at,
