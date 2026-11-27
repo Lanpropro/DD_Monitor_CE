@@ -313,12 +313,12 @@ class StreamerProfileCard(QFrame):
     def update_summary(self):
         first = self.editing_rooms[0]
         values = self.page.entries[first]
-        monitoring = monitors_live(values)
         policy = recording_policy(values)
         room = self.page.rooms[first]
         inherited = policy == 'inherit'
         schedule = normalize_schedule(room.get('folder_recording_schedule') if inherited
                                       else values.get('recording_schedule') if policy == 'schedule' else None)
+        monitoring = monitors_live(values) or (bool(schedule) and values.get('monitor_live') is not False)
         auto_record = policy in ('live', 'schedule') or bool(schedule)
         windows_notice = bool(values.get('windows_recording_notice'))
         live_notice = bool(values.get('windows_live_notice'))

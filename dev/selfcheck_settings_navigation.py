@@ -309,11 +309,12 @@ class SettingsNavigationTests(unittest.TestCase):
 
     def test_streamer_plan_can_override_or_inherit_folder_settings(self):
         page = StreamerDefaultsPage(
-            {'streamer_defaults': {'1001': {'monitor_live': True}}},
+            {'streamer_defaults': {'1001': {'volume': 50}}},
             {'1001': {'name': '主播', 'followed': True, 'folder_recording_schedule': ((4, 1380, 60),),
                       'recording_folder_name': '赛事'}})
         self.addCleanup(page.deleteLater)
         card = page.cards[('1001',)]
+        self.assertTrue(card.monitor_live.isChecked())
         self.assertIn('赛事', card.schedule_hint.text())
         self.assertTrue(card.schedule_edit.isHidden())
         card.auto_record.setCurrentIndex(card.auto_record.findData('schedule'))
