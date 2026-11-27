@@ -37,6 +37,10 @@ class DanmakuLifecycle:
         if panel is not None:
             yield panel
 
+    def _video_tiles(self):
+        pip = getattr(self.host, 'picture_in_picture', None)
+        return (*self.host.wall.tiles, *getattr(pip, 'moved_tiles', ()))
+
     def sync_danmaku(self) -> None:
         """弹幕格与每路画面按需订阅；同房间共用连接，隐藏的画面不另开连接。"""
         host = self.host
@@ -58,8 +62,9 @@ class DanmakuLifecycle:
             room = host.picture_in_picture.danmaku_room()
             if is_live_danmaku_source(room):
                 targets[pip_panel] = room
-        wanted = {str(tile.room['room_id']) for tile in wall.tiles
-                  if tile.isVisible() and (tile.danmaku_button.isChecked() or
+        wanted = {str(tile.room['room_id']) for tile in self._video_tiles()
+                  if (tile.isVisible() or tile.property('pictureInPictureIndependent'))
+                  and (tile.danmaku_button.isChecked() or
                       (wall.has_danmaku or panes.floating) and host.settings.get('super_chat_enabled', True))
                   and is_live_danmaku_source(tile.room) and (tile.room.get('live') or tile._player_active)}
         wanted.update(str(room['room_id']) for room in targets.values() if room.get('room_id'))
@@ -123,7 +128,7 @@ class DanmakuLifecycle:
                 platform = host.plugins.platform_for(room_id)
                 client = platform.danmaku_client(room_id, host) if platform is not None else None
             if client is None:
-                for tile in host.wall.tiles:
+                for tile in self._video_tiles():
                     if str(tile.room.get("room_id") or "") == room_id:
                         tile.danmaku_button.setToolTip("此平台弹幕尚未接入")
                 return None
@@ -196,7 +201,7 @@ class DanmakuLifecycle:
         host._danmaku, host._danmaku_room = None, ""
         for room_id in list(host._danmaku_clients):
             host._stop_danmaku_client(room_id)
-        for tile in host.wall.tiles:
+        for tile in self._video_tiles():
             tile.video_danmaku.clear()
 
     def _stop_danmaku_client(self, room_id: str) -> None:
@@ -290,7 +295,7 @@ class DanmakuLifecycle:
                               int(host.settings.get("danmaku_font_size") or 13))
             panel.set_max_blocks(int(host.settings.get("danmaku_max_blocks") or 3000))
             panel.apply_super_chat_settings(host.settings)
-        for tile in host.wall.tiles:
+        for tile in self._video_tiles():
             tile.apply_video_danmaku_settings(host.settings)
         host.danmaku_blocking.apply()
 
@@ -330,7 +335,7 @@ class DanmakuLifecycle:
             for panel in self.panels(rendered=True):
                 if getattr(panel, "_linked_room_id", "") == room_id:
                     panel.add_event(event)
-        for tile in host.wall.tiles:
+        for tile in self._video_tiles():
             if str(tile.room.get("room_id") or "") == room_id:
                 view = getattr(tile, '_replay_view', None)
                 if kind == "danmaku" and (view is None or not view.in_history):
@@ -342,7 +347,7 @@ class DanmakuLifecycle:
         host = self.host
         store = host._super_chats.get(room_id)
         if store is not None:
-            for tile in host.wall.tiles:
+            for tile in self._video_tiles():
                 if str(tile.room.get('room_id') or '') == room_id:
                     tile.video_danmaku.super_chat_overlay.animate_dismiss(chat_id)
             for panel in self.panels(rendered=True):
@@ -356,7 +361,7 @@ class DanmakuLifecycle:
         store = host._super_chats.get(room_id)
         chats = store.active() if store is not None else []
         chats = [chat for chat in chats if not event_blocked(chat, room_id, host.settings)]
-        for tile in host.wall.tiles:
+        for tile in self._video_tiles():
             view = getattr(tile, '_replay_view', None)
             if str(tile.room.get("room_id") or "") == room_id and (view is None or not view.in_history):
                 tile.video_danmaku.set_super_chats(chats)
@@ -374,7 +379,7 @@ class DanmakuLifecycle:
         if changed or any(store.items for store in host._super_chats.values()):
             for panel in self.panels():
                 panel.super_chats.tick()
-            for tile in host.wall.tiles:
+            for tile in self._video_tiles():
                 if tile.video_danmaku.super_chats:
                     tile.video_danmaku.super_chat_overlay.set_chats(
                         tile.video_danmaku.super_chats,
@@ -393,7 +398,7 @@ class DanmakuLifecycle:
         if text == "已连接" and host.state.get("buvid3", "") != bili.BUVID3:
             host.state["buvid3"] = bili.BUVID3
             host._save_timer.start()  # 旧配置首次补齐设备身份后自动持久化。
-        for tile in host.wall.tiles:
+        for tile in self._video_tiles():
             if str(tile.room.get("room_id") or "") == room_id:
                 tile.danmaku_button.setToolTip(
                     f"画面弹幕：{text}\n显示参数在「设置 → 弹幕」调整")

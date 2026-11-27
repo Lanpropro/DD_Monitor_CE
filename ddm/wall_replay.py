@@ -204,8 +204,7 @@ class WallReplay(QObject):
         rooms = self._wall_rooms()
         pip = self.host.picture_in_picture
         moved = pip.moved_room_ids
-        rooms.update((room_id, tile) for tile in pip.parallel_tiles
-                     if (room_id := str(tile.room.get('room_id'))) in moved)
+        rooms.update((str(tile.room['room_id']), tile) for tile in pip.moved_tiles)
         removed = False
         for room_id, source in tuple(self.sources.items()):
             if room_id not in rooms:

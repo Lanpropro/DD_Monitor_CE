@@ -104,6 +104,11 @@ class PictureInPicture(QObject):
     def moved_room_ids(self):
         return self._parallel.moved.keys() if self._parallel is not None else ()
 
+    @property
+    def moved_tiles(self):
+        moved = self.moved_room_ids
+        return tuple(tile for tile in self.parallel_tiles if str(tile.room.get('room_id')) in moved)
+
     def audio_tiles(self):
         if self._parallel is not None:
             return list(self.display_wall.picture_in_picture_tiles or ())
