@@ -97,9 +97,11 @@ class StreamerDefaultsPage(QWidget):
             return [(room_id,) for room_id in self.entries]
         groups = {}
         for room_id, row in self.entries.items():
-            inherited = (normalize_schedule(self.rooms[room_id].get('folder_recording_schedule'))
+            room = self.rooms[room_id]
+            inherited = (normalize_schedule(room.get('folder_recording_schedule'))
                          if recording_policy(row) == 'inherit' else ())
-            groups.setdefault((streamer_profile_group(row), inherited), []).append(room_id)
+            origin = (room.get('recording_folder_name'), inherited) if inherited else None
+            groups.setdefault((streamer_profile_group(row), origin), []).append(room_id)
         return [tuple(group) for group in groups.values()]
 
     def _render_profiles(self):

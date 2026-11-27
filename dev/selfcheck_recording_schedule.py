@@ -2,7 +2,9 @@
 from datetime import datetime
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+from ddm.app_notices import AppNotices
 from ddm.auto_recording import AutoRecording
 from ddm.follow_folders import normalize_folders
 from ddm.recording_schedule import normalize_schedule, window_at_or_after
@@ -101,6 +103,19 @@ class RecordingScheduleTests(unittest.TestCase):
         self.assertIn(self.recorder.started[-1], self.recorder.sessions)
         self.auto.tick(now=at(28, 2, 30))
         self.assertFalse(self.recorder.sessions)
+
+    def test_scheduled_windows_notification_has_its_own_tag(self):
+        notices = AppNotices(self.host)
+        self.host.settings.update(notice_windows_recording=True,
+                                  streamer_defaults={'1001': {'windows_recording_notice': True}})
+        notices._windows_live['1001'] = True, 'old-live-reminder'
+        room = {'room_id': '1001', 'scheduled_recording': True}
+        with patch('ddm.windows_recording_notifications.send_recording_notification') as send:
+            notices.background_recording_transition('started', room)
+            self.assertIsNone(send.call_args.kwargs['tag'])
+            self.assertFalse(send.call_args.kwargs['suppress_popup'])
+            notices.background_recording_transition('stopped_schedule', room)
+            self.assertIn('时段已结束', send.call_args.args[0])
 
 
 if __name__ == '__main__':

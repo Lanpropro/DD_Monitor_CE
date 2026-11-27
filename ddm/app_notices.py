@@ -77,7 +77,7 @@ class AppNotices:
         name = str(room.get('uname') or room_id)
         _, live_tag = self._windows_live.get(room_id, (None, None))
         # Update the existing opening toast without popping it up a second time.
-        tag = live_tag if event == 'started' else None
+        tag = live_tag if event == 'started' and not room.get('scheduled_recording') else None
         send_recording_notification(title, name, room_id=room_id, room_title=room.get('title') or '',
                                     tag=tag, suppress_popup=tag is not None)
 
