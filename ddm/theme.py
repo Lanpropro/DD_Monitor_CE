@@ -992,6 +992,42 @@ QLabel#SettingsHint[settingsTextContrast="true"] {{color: #d9dde4;}}
 #PluginCard:hover {{
     border-color: {BORDER_STRONG};
 }}
+QFrame#RecordingKeywordTag {{
+    background: {CONTENT};
+    border: 1px solid {BORDER};
+    border-radius: {RADIUS_MD}px;
+}}
+QPushButton#CalendarImageDrop {{
+    background: {CONTENT};
+    color: {TEXT2};
+    border: 1px dashed {BORDER_STRONG};
+    border-radius: {RADIUS_MD}px;
+    padding: 6px 10px;
+}}
+QPushButton#CalendarImageDrop:hover, QPushButton#CalendarImageDrop:focus,
+QPushButton#CalendarImageDrop[dropActive="true"] {{
+    background: {CONTENT_HOVER};
+    border: 1px dashed {ACCENT};
+    color: {TEXT1};
+}}
+QPushButton#CalendarImagePreview {{
+    background: {CONTENT};
+    border: 1px solid {BORDER_STRONG};
+    border-radius: {RADIUS_MD}px;
+    padding: 0;
+}}
+QPushButton#CalendarImagePreview:focus, QPushButton#CalendarImagePreview[dropActive="true"] {{
+    border-color: {ACCENT};
+}}
+QPushButton#CalendarImageRemove {{
+    background: {BG};
+    border: 1px solid {BORDER_STRONG};
+    border-radius: 13px;
+}}
+QPushButton#CalendarImageRemove:hover, QPushButton#CalendarImageRemove:focus {{
+    background: {CONTENT_HOVER};
+    border-color: {ACCENT};
+}}
 #PluginScroll, #PluginScroll > QWidget > QWidget {{
     background: transparent;
 }}

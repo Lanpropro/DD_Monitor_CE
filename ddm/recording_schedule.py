@@ -8,12 +8,16 @@ DAY_MINUTES = 1440
 ALL_WEEK = datetime.min, datetime.max
 
 
-def normalize_title_keywords(value):
+def split_title_keywords(value):
     if isinstance(value, str):
         value = re.split(r'[,，、;；\n]', value)
     if not isinstance(value, (tuple, list)):
         return ()
-    return tuple(sorted({word.strip().casefold() for word in value if isinstance(word, str) and word.strip()}))
+    return tuple(word.strip() for word in value if isinstance(word, str) and word.strip())
+
+
+def normalize_title_keywords(value):
+    return tuple(sorted({word.casefold() for word in split_title_keywords(value)}))
 
 
 def matches_recording_title(title, keywords):

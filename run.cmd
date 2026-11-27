@@ -621,7 +621,7 @@ exit /b %errorlevel%
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_recording_schedule
 if errorlevel 1 exit /b %errorlevel%
-"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_settings_navigation -- SettingsNavigationTests.test_recording_plan_editor_uses_settings_controls_and_marks_only_overnight_rows SettingsNavigationTests.test_calendar_import_reviews_and_saves_selected_rows SettingsNavigationTests.test_merged_card_edits_recording_conditions_for_group_or_selected_room
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_settings_navigation -- SettingsNavigationTests.test_recording_plan_editor_uses_settings_controls_and_marks_only_overnight_rows SettingsNavigationTests.test_calendar_import_reviews_and_saves_selected_rows SettingsNavigationTests.test_calendar_accepts_image_drops_from_file_and_browser SettingsNavigationTests.test_recording_keywords_add_with_enter_and_save_pending_text SettingsNavigationTests.test_merged_card_edits_recording_conditions_for_group_or_selected_room
 exit /b %errorlevel%
 
 :settingsSearchCheck

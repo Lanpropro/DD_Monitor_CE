@@ -1,43 +1,97 @@
-"""Review a local schedule image before adding its recording times."""
+"""Inline image import and OCR review in the recording plan editor."""
 from datetime import date, timedelta
 import json
 
-from PySide6.QtCore import QDate, QProcess, QRectF, Qt, QTime, QTimer
-from PySide6.QtGui import QImageReader, QPainter, QPen, QPixmap
+from PySide6.QtCore import QDate, QProcess, QSignalBlocker, QSize, QTemporaryFile, Qt, QTime, QTimer, QUrl, Signal
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QCheckBox, QDateEdit, QDialog, QFrame, QHBoxLayout, QLabel,
-    QLayout, QScrollArea, QTimeEdit, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QCheckBox, QDateEdit, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QTimeEdit, QVBoxLayout, QWidget,
 )
 
 from . import theme
-from .corner_geometry import continuous_path
 from .recording_calendar import CalendarEntry, extract_calendar, next_monday
-from .settings_window import SettingsTitleBar
-from .ui import ActionButton, HintLabel, SelectControl, page_header
+from .recording_calendar_image import CALENDAR_IMAGE_FILTER, CalendarImageLoader, dropped_calendar_image
+from .ui import ActionButton, HintLabel, NavigationButton, SelectControl
 from .windows_calendar_ocr import calendar_ocr_command
 
 
-class RecordingCalendarDialog(QDialog):
-    def __init__(self, parent, path, *, today=None):
-        super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
-        self.setWindowTitle('识别直播日历')
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setProperty('customControlSurface', True)
-        theme.signals().changed.connect(self.update)
+class _CalendarDropButton(ActionButton):
+    dropped = Signal(object)
+
+    def __init__(self, text, parent):
+        super().__init__(text, parent)
+        self.setAutoDefault(False)
+        self.setAcceptDrops(True)
+
+    def _highlight(self, enabled):
+        self.setProperty('dropActive', enabled)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def dragEnterEvent(self, event):
+        if dropped_calendar_image(event.mimeData()) is not None:
+            self._highlight(True)
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+
+    def dragLeaveEvent(self, event):
+        self._highlight(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event):
+        self._highlight(False)
+        source = dropped_calendar_image(event.mimeData())
+        if source is not None:
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+            self.dropped.emit(source)
+
+
+class RecordingCalendarImport(QWidget):
+    applyRequested = Signal()
+
+    def __init__(self, parent, *, today=None):
+        super().__init__(parent)
         self.today = today or date.today()
         self.rows = []
-        screen = self.screen().availableGeometry()
-        self.resize(min(900, screen.width() - 32), min(610, screen.height() - 32))
+        self.image_file = None
+        self.preview_image = QPixmap()
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 16, 20, 16)
-        bar = SettingsTitleBar(self)
-        bar.row.setContentsMargins(0, 0, 0, 0)
-        bar.breadcrumb.hide()
-        bar.row.takeAt(1)
-        bar.row.insertLayout(0, page_header(self.windowTitle(), '对照原图核对日期和时间，勾选要加入计划的场次。'), 1)
-        bar.close_button.setAccessibleName('关闭日历导入')
-        outer.addWidget(bar)
+        outer.setContentsMargins(0, 4, 0, 4)
+        self.drop_area = _CalendarDropButton('拖入本地或网页图片，也可点击选择', self)
+        self.drop_area.setObjectName('CalendarImageDrop')
+        self.drop_area.setMinimumHeight(46)
+        self.drop_area.clicked.connect(self._choose_image)
+        self.drop_area.dropped.connect(self.load_image)
+        outer.addWidget(self.drop_area)
+        self.preview_box = QWidget(self)
+        preview_layout = QGridLayout(self.preview_box)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        self.preview = _CalendarDropButton('', self.preview_box)
+        self.preview.setObjectName('CalendarImagePreview')
+        self.preview.setCheckable(True)
+        self.preview.toggled.connect(self._update_preview)
+        self.preview.dropped.connect(self.load_image)
+        preview_layout.addWidget(self.preview, 0, 0)
+        self.remove_image = NavigationButton('删除日历图片', 'close', self.preview_box)
+        self.remove_image.setAutoDefault(False)
+        self.remove_image.setObjectName('CalendarImageRemove')
+        self.remove_image.setFixedSize(26, 26)
+        self.remove_image.clicked.connect(self._remove_image)
+        preview_layout.addWidget(self.remove_image, 0, 0, Qt.AlignTop | Qt.AlignRight)
+        self.preview_box.hide()
+        outer.addWidget(self.preview_box, 0, Qt.AlignHCenter)
+        self.hint = HintLabel()
+        self.hint.hide()
+        outer.addWidget(self.hint)
+        self.review = QWidget(self)
+        self.review.hide()
+        content = QVBoxLayout(self.review)
+        content.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.review)
 
         options = QHBoxLayout()
         options.addWidget(QLabel('录制频率'))
@@ -58,79 +112,97 @@ class RecordingCalendarDialog(QDialog):
         self.week.dateChanged.connect(self._move_week)
         options.addWidget(self.week)
         options.addStretch()
-        outer.addLayout(options)
+        content.addLayout(options)
 
-        body = QHBoxLayout()
-        preview = QLabel(alignment=Qt.AlignCenter)
-        preview.setAccessibleName('直播日历原图')
-        reader = QImageReader(str(path))
-        reader.setAutoTransform(True)
-        size = reader.size()
-        if size.isValid():
-            size.scale(max(140, self.width() // 3), max(160, self.height() - 170), Qt.KeepAspectRatio)
-            reader.setScaledSize(size)
-        image = reader.read()
-        if image.isNull():
-            preview.setText('无法预览图片')
-        else:
-            preview.setPixmap(QPixmap.fromImage(image))
-        body.addWidget(preview)
-        scroll = QScrollArea()
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.viewport().setAutoFillBackground(False)
-        content = QWidget()
-        content.setAutoFillBackground(False)
-        self.list = QVBoxLayout(content)
-        self.list.setContentsMargins(0, 0, 6, 0)
-        self.list.setSizeConstraint(QLayout.SetMinimumSize)
-        self.list.addStretch()
-        scroll.setWidget(content)
-        body.addWidget(scroll, 1)
-        outer.addLayout(body, 1)
-
-        self.hint = HintLabel('正在使用本机 Windows OCR 识别日历…')
-        outer.addWidget(self.hint)
+        self.list = QVBoxLayout()
+        content.addLayout(self.list)
         self.warning = HintLabel('选中的单周场次日期已过，或开始与结束时间相同。')
         self.warning.hide()
-        outer.addWidget(self.warning)
+        content.addWidget(self.warning)
         actions = QHBoxLayout()
         add = ActionButton('补录一场', self)
         add.setAutoDefault(False)
         add.clicked.connect(lambda: self._add_row(CalendarEntry(None, 20 * 60, None, '', True)))
         actions.addWidget(add)
         actions.addStretch()
-        cancel = ActionButton('取消', self)
-        cancel.setAutoDefault(False)
-        cancel.clicked.connect(self.reject)
-        actions.addWidget(cancel)
         self.confirm = ActionButton('加入已选场次', self)
-        self.confirm.setObjectName('PrimaryButton')
-        self.confirm.setDefault(True)
-        self.confirm.clicked.connect(self.accept)
+        self.confirm.setAutoDefault(False)
+        self.confirm.clicked.connect(self.applyRequested)
         actions.addWidget(self.confirm)
-        outer.addLayout(actions)
+        content.addLayout(actions)
         self._validate()
 
+        self.loader = CalendarImageLoader(self)
+        self.loader.loaded.connect(self._start_ocr)
+        self.loader.failed.connect(self._status)
         self.process = QProcess(self)
         self.timeout = QTimer(self, singleShot=True, interval=20000)
         self.timeout.timeout.connect(self.process.kill)
         self.process.finished.connect(self._recognized)
         self.process.errorOccurred.connect(self._ocr_error)
-        self.finished.connect(self._cancel_ocr)
+
+    def _choose_image(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, '选择直播日历图片', '', CALENDAR_IMAGE_FILTER)
+        if path:
+            self.load_image(QUrl.fromLocalFile(path))
+
+    def _status(self, text):
+        self.hint.setText(text)
+        self.hint.show()
+
+    def load_image(self, source):
+        self.stop()
+        self._status('正在读取图片…')
+        self.loader.load(source)
+
+    def _start_ocr(self, image):
+        self.image_file = QTemporaryFile()
+        if not self.image_file.open() or not image.save(self.image_file, 'PNG'):
+            self.image_file = None
+            self._status('无法准备图片识别，请重新导入。')
+            return
+        path = self.image_file.fileName()
+        self.image_file.close()
+        self._clear_review()
+        self.preview_image = QPixmap.fromImage(image).scaled(QSize(410, 440), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.preview.setChecked(False)
+        self._update_preview(False)
+        self.drop_area.hide()
+        self.preview_box.show()
+        self._status('正在使用本机 Windows OCR 识别日历…')
         program, arguments, environment = calendar_ocr_command(path)
         self.process.setProcessEnvironment(environment)
-        self.process.start(program, arguments)
         self.timeout.start()
+        self.process.start(program, arguments)
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        path = continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 22)
-        painter.fillPath(path, theme.qcolor(theme.BG))
-        painter.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
-        painter.drawPath(path)
+    def _update_preview(self, full):
+        size = self.preview_image.size() if full else self.preview_image.size().boundedTo(QSize(240, 135))
+        pixmap = self.preview_image.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self.preview.setIcon(QIcon(pixmap))
+        self.preview.setIconSize(pixmap.size())
+        self.preview.setFixedSize(pixmap.size() + QSize(6, 6))
+        text = '缩小日历原图' if full else '放大日历原图'
+        self.preview.setAccessibleName(text)
+        self.preview.setToolTip(text)
+
+    def _clear_review(self):
+        while self.list.count():
+            widget = self.list.takeAt(0).widget()
+            widget.hide()
+            widget.deleteLater()
+        self.rows.clear()
+        self._validate()
+        self.review.hide()
+
+    def _remove_image(self):
+        self.stop()
+        self._clear_review()
+        self.preview_image = QPixmap()
+        self.preview.setIcon(QIcon())
+        self.preview_box.hide()
+        self.hint.hide()
+        self.drop_area.show()
 
     def _add_row(self, entry):
         card = QFrame(objectName='PluginCard')
@@ -173,7 +245,7 @@ class RecordingCalendarDialog(QDialog):
         for signal in (selected.toggled, when.dateChanged, start.timeChanged, end.timeChanged, until_offline.toggled):
             signal.connect(self._validate)
         self.rows.append(row)
-        self.list.insertWidget(self.list.count() - 1, card)
+        self.list.addWidget(card)
         self._validate()
 
     def _move_week(self, value):
@@ -211,15 +283,20 @@ class RecordingCalendarDialog(QDialog):
                       None if until_offline.isChecked() else end.time().hour() * 60 + end.time().minute())
                      for selected, when, start, end, until_offline, _, _ in self.rows if selected.isChecked())
 
+    def clear_selection(self):
+        for selected, *_ in self.rows:
+            selected.setChecked(False)
+
     def _ocr_error(self, error):
         if error == QProcess.FailedToStart:
             self.timeout.stop()
-            self.hint.setText('无法启动 Windows OCR，可以手动补录。')
+            self.image_file = None
+            self._status('无法启动 Windows OCR，可以手动补录。')
+            self.review.show()
 
     def _recognized(self, code, _status):
         self.timeout.stop()
-        if not self.isVisible():
-            return
+        self.image_file = None
         try:
             result = json.loads(bytes(self.process.readAllStandardOutput())) if code == 0 else {}
         except (UnicodeError, ValueError):
@@ -236,10 +313,14 @@ class RecordingCalendarDialog(QDialog):
                            else '未读出明确的直播时间，可以对照原图补录。')
             if any(type(entry.day) is int for entry in entries):
                 result_hint += ' 日期未识别的场次请核对参考周。'
-        self.hint.setText(result_hint)
+        self._status(result_hint)
+        self.review.show()
 
-    def _cancel_ocr(self):
+    def stop(self):
+        self.loader.cancel()
         self.timeout.stop()
         if self.process.state() != QProcess.NotRunning:
-            self.process.kill()
-            self.process.waitForFinished(1000)
+            with QSignalBlocker(self.process):
+                self.process.kill()
+                self.process.waitForFinished(1000)
+        self.image_file = None

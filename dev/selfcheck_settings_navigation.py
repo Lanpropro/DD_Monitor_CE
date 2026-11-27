@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ['DDM_NO_SAVE'] = '1'
-from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, Qt
-from PySide6.QtGui import QColor, QCursor, QImage, QPainter, QRegion
+from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QMimeData, QPoint, QPointF, QUrl, Qt
+from PySide6.QtGui import QColor, QContextMenuEvent, QCursor, QDragEnterEvent, QDropEvent, QImage, QPainter, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QWidget
 from shiboken6 import isValid
@@ -318,7 +318,13 @@ class SettingsNavigationTests(unittest.TestCase):
         self.addCleanup(page.deleteLater)
         card = page.cards[ids]
         self.assertEqual(card.auto_record.findData('inherit'), -1)
+        self.assertTrue(card.schedule_edit.isHidden())
         card.auto_record.setCurrentIndex(card.auto_record.findData('schedule'))
+        self.assertFalse(card.schedule_edit.isHidden())
+        self.assertEqual(card.schedule_edit.text(), '')
+        self.assertEqual(card.schedule_edit.toolTip(), '编辑计划')
+        strategy = card.auto_record.parentWidget().layout()
+        self.assertEqual(strategy.indexOf(card.schedule_edit), strategy.indexOf(card.auto_record) + 1)
         changes = []
         page.changed.connect(lambda: changes.append(page.values()['streamer_defaults']))
 
@@ -341,6 +347,9 @@ class SettingsNavigationTests(unittest.TestCase):
 
         def edit_selected(dialog):
             dialog._remove(dialog.rows[0])
+            for tag, remove in tuple(dialog.keyword_tags.tags.values()):
+                tag.customContextMenuRequested.emit(tag.rect().center())
+                remove.click()
             dialog.keyword_input.setText('决赛')
             return QDialog.Accepted
 
@@ -352,6 +361,9 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertNotIn('recording_schedule', profiles['1002'])
         self.assertEqual(profiles['1002']['recording_title_keywords'], ('决赛',))
         self.assertEqual(page.cards[('1002',)].schedule_hint.text(), '按标题匹配')
+        selected = page.cards[('1002',)]
+        selected.auto_record.setCurrentIndex(selected.auto_record.findData('live'))
+        self.assertTrue(selected.schedule_edit.isHidden())
 
     def test_recording_plan_editor_uses_settings_controls_and_marks_only_overnight_rows(self):
         from ddm.settings_window import SettingsTitleBar
@@ -384,37 +396,115 @@ class SettingsNavigationTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == 'win32', 'Windows OCR entry')
     def test_calendar_import_reviews_and_saves_selected_rows(self):
         from ddm.recording_calendar import CalendarEntry
-        from ddm.recording_calendar_dialog import RecordingCalendarDialog
 
         editor = RecordingScheduleDialog(None, ((0, 600, 720),))
         self.addCleanup(editor.deleteLater)
-        image = str(Path(tempfile.gettempdir()) / 'schedule-test.png')
-
-        def review(dialog):
-            dialog.today = date(2026, 11, 28)
-            dialog._add_row(CalendarEntry(date(2026, 11, 25), 900, None, '15:00'))
-            dialog._add_row(CalendarEntry(date(2026, 12, 1), 1200, None, '20:00'))
-            past, chosen = dialog.rows
-            self.assertFalse(dialog.confirm.isEnabled())
-            past[0].setChecked(True)
-            self.assertFalse(dialog.confirm.isEnabled())
-            dialog.frequency.setCurrentIndex(1)
-            self.assertEqual(dialog.schedule(), ((2, 900, None),))
-            past[0].setChecked(False)
-            dialog.frequency.setCurrentIndex(0)
-            chosen[0].setChecked(True)
-            self.assertTrue(dialog.confirm.isEnabled())
-            return QDialog.Accepted
-
-        with patch('ddm.recording_calendar_dialog.QProcess.start'), \
-             patch('ddm.recording_schedule_dialog.QFileDialog.getOpenFileName', return_value=(image, '')), \
-             patch.object(RecordingCalendarDialog, 'exec', new=review):
-            editor.import_calendar.click()
+        editor.setAttribute(Qt.WA_ShowWithoutActivating)
+        editor.show()
+        self.assertTrue(editor.calendar.isHidden())
+        editor.import_calendar.click()
+        calendar = editor.calendar
+        self.assertTrue(calendar.isVisible())
+        self.assertIs(calendar.window(), editor)
+        self.assertTrue(calendar.drop_area.isVisible())
+        self.assertGreater(editor.height(), editor.compact_height)
+        image = QImage(100, 140, QImage.Format_RGB32)
+        image.fill(Qt.white)
+        with patch.object(calendar.process, 'start'):
+            calendar.load_image(image)
+        APP.processEvents()
+        self.assertTrue(calendar.drop_area.isHidden())
+        self.assertTrue(calendar.preview.isVisible())
+        self.assertTrue(calendar.remove_image.isVisible())
+        self.assertEqual(calendar.remove_image.geometry().topRight(), calendar.preview.geometry().topRight())
+        calendar.today = date(2026, 11, 28)
+        calendar._add_row(CalendarEntry(date(2026, 11, 25), 900, None, '15:00'))
+        calendar._add_row(CalendarEntry(date(2026, 12, 1), 1200, None, '20:00'))
+        calendar.review.show()
+        past, chosen = calendar.rows
+        self.assertFalse(calendar.confirm.isEnabled())
+        past[0].setChecked(True)
+        self.assertFalse(calendar.confirm.isEnabled())
+        calendar.frequency.setCurrentIndex(1)
+        self.assertEqual(calendar.schedule(), ((2, 900, None),))
+        past[0].setChecked(False)
+        calendar.frequency.setCurrentIndex(0)
+        chosen[0].setChecked(True)
+        self.assertTrue(calendar.confirm.isEnabled())
+        calendar.confirm.click()
+        self.assertEqual(editor.schedule(), ((0, 600, 720), ('2026-12-01', 1200, None)))
+        calendar.rows[0][0].setChecked(True)
+        calendar.remove_image.click()
+        self.assertTrue(calendar.drop_area.isVisible())
+        self.assertFalse(calendar.preview.isVisible())
+        self.assertFalse(calendar.rows)
+        editor.save.click()
+        self.assertEqual(editor.result(), QDialog.Accepted)
         self.assertEqual(editor.schedule(), ((0, 600, 720), ('2026-12-01', 1200, None)))
         reopened = RecordingScheduleDialog(None, editor.schedule())
         self.addCleanup(reopened.deleteLater)
         self.assertEqual(reopened.schedule(), editor.schedule())
         self.assertEqual(reopened.rows[1][3].text(), '至下播')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows OCR entry')
+    def test_calendar_accepts_image_drops_from_file_and_browser(self):
+        editor = RecordingScheduleDialog(None, ())
+        self.addCleanup(editor.deleteLater)
+        editor.setAttribute(Qt.WA_ShowWithoutActivating)
+        editor.show()
+        APP.processEvents()
+
+        def drop(widget, mime):
+            pos = widget.rect().center()
+            enter = QDragEnterEvent(pos, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            APP.sendEvent(widget, enter)
+            self.assertTrue(enter.isAccepted())
+            event = QDropEvent(QPointF(pos), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            APP.sendEvent(widget, event)
+            self.assertTrue(event.isAccepted())
+
+        with tempfile.TemporaryDirectory() as workspace, patch.object(editor.calendar.loader, 'load') as load:
+            file = QUrl.fromLocalFile(str(Path(workspace) / '周表.png'))
+            image = QImage(10, 10, QImage.Format_RGB32)
+            image.fill(Qt.white)
+            self.assertTrue(image.save(file.toLocalFile()))
+            local = QMimeData()
+            local.setUrls([file])
+            drop(editor, local)
+            self.assertTrue(editor.calendar.isVisible())
+            load.assert_called_with(file)
+
+            web = QMimeData()
+            web.setUrls([QUrl('https://example.com/dynamic/1')])
+            web.setHtml('<a href="/dynamic/1"><img src="//cdn.example.com/calendar.webp"></a>')
+            drop(editor.calendar.drop_area, web)
+            load.assert_called_with(QUrl('https://cdn.example.com/calendar.webp'))
+            bitmap = QMimeData()
+            bitmap.setImageData(image)
+            drop(editor.calendar.drop_area, bitmap)
+            self.assertEqual(load.call_args.args[0].size(), image.size())
+
+    def test_recording_keywords_add_with_enter_and_save_pending_text(self):
+        editor = RecordingScheduleDialog(None, (), ('existing',))
+        self.addCleanup(editor.deleteLater)
+        editor.setAttribute(Qt.WA_ShowWithoutActivating)
+        editor.show()
+        editor.keyword_input.setText('BO3')
+        QTest.keyClick(editor.keyword_input, Qt.Key_Return)
+        self.assertTrue(editor.isVisible())
+        self.assertEqual(editor.keyword_input.text(), '')
+        tag, remove = editor.keyword_tags.tags['bo3']
+        self.assertTrue(remove.isHidden())
+        pos = tag.rect().center()
+        APP.sendEvent(tag, QContextMenuEvent(QContextMenuEvent.Mouse, pos, tag.mapToGlobal(pos)))
+        self.assertTrue(remove.isVisible())
+        remove.click()
+        self.assertEqual(editor.title_keywords(), ('existing',))
+        editor.keyword_input.setText('决赛复盘')
+        editor.save.click()
+        self.assertEqual(editor.result(), QDialog.Accepted)
+        self.assertEqual(editor.title_keywords(), ('existing', '决赛复盘'))
+        self.assertIn('决赛复盘', editor.keyword_tags.tags)
 
     def test_streamer_monitor_card_groups_and_fits_wide_and_narrow_windows(self):
         settings = {'notice_windows_recording': True, 'streamer_defaults': {
@@ -427,7 +517,8 @@ class SettingsNavigationTests(unittest.TestCase):
         card = page.cards[('1001',)]
         card.toggle.click()
         left, right = card.details.section('playback'), card.details.section('capture')
-        capture_fields = (card.auto_record, card.recording, card.auto_record_mode, card.windows_notice)
+        strategy = card.auto_record.parentWidget()
+        capture_fields = (strategy, card.recording, card.auto_record_mode, card.windows_notice)
         for size, columns in (((1040, 700), 2), ((480, 760), 1)):
             page.resize(*size)
             # Resizing the outer scroll area and switching the column layout
@@ -449,7 +540,7 @@ class SettingsNavigationTests(unittest.TestCase):
                                  recording_label.mapTo(card.details, recording_label.rect().center()).y())
             self.assertEqual(live_label.text(), '开播时发送 Windows 通知')
             self.assertEqual(recording_label.text(), '录制时发送 Windows 通知')
-            self.assertLess(card.auto_record.y(), card.windows_notice.y())
+            self.assertLess(strategy.y(), card.windows_notice.y())
             self.assertLess(card.windows_notice.y(), card.recording.y())
             for control in capture_fields:
                 self.assertIs(control.parentWidget(), right)
