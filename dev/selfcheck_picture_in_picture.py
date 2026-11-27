@@ -1001,6 +1001,66 @@ def exercise(app, window, native, directory):
     assert not pip.active and all(player._released for player in players)
 
 
+def check_transparent_gaps(pip, native):
+    assert pip.start([0, 1, 2], GRID_LAYOUT)
+    QTest.qWait(100)
+    floating = pip.floating
+    panes = pip.display_wall.visible_tiles()
+
+    def check_mask(mask, size):
+        assert not mask.isEmpty(), 'The native window must be clipped to the visible panes'
+        assert mask.contains(QPoint(size.width() // 2, size.height() * 3 // 4))
+        for x in (size.width() // 8, size.width() * 7 // 8):
+            assert not mask.contains(QPoint(x, size.height() * 3 // 4)), 'Empty lower corners must pass through'
+
+    check_mask(floating.mask(), floating.size())
+    assert floating.property('presentationMask') == floating.mask()
+    assert all(floating.mask().contains(tile.geometry().center()) for tile in panes)
+    lower = panes[-1].geometry()
+    assert floating._resize_edges(lower.bottomLeft() + QPoint(3, -3)) == Qt.LeftEdge | Qt.BottomEdge
+    with patch.object(floating, '_pointer_over', return_value=True):
+        floating._poll_tools()
+    assert floating.tools.isVisible() and floating.audio_tools.isVisible()
+    for control in (floating.tools, floating.audio_tools):
+        local = QRect(floating.mapFromGlobal(control.pos()), control.size())
+        assert QRegion(local).subtracted(floating.mask()).isEmpty()
+    if native:
+        from ddm.picture_in_picture_resize import LiveMove, LiveResize
+        for preview in (LiveMove, LiveResize):
+            live = preview(floating)
+            assert live.begin()
+            try:
+                rect = live.preview.geometry()
+                if preview is LiveResize:
+                    width = rect.width() + 96
+                    rect.setSize(QSize(width, round(width / floating.aspect)))
+                live.set_geometry(rect.translated(8, 6))
+                check_mask(live.preview.mask(), live.preview.size())
+            finally:
+                live.finish(immediate=True)
+            check_mask(floating.mask(), floating.size())
+    floating.resize_to_width(floating.width() + 65)
+    QTest.qWait(30)
+    check_mask(floating.mask(), floating.size())
+    assert pip.start([0, 1, 2], 0)
+    QTest.qWait(100)
+    lower = pip.display_wall.visible_tiles()[-1].geometry()
+    assert abs(lower.width() - floating.width()) <= 1
+    assert abs(lower.bottom() - floating.rect().bottom()) <= 1
+    assert abs(lower.width() - lower.height() * 16 / 9) <= 2
+    assert floating.property('presentationMask').contains(QPoint(12, floating.height() * 3 // 4))
+    assert floating._tool_position(floating.audio_tools.size(), bottom=True) == (
+        QPoint(floating.width() - 32, floating.height() - 32))
+    assert pip.start([0, 1], 0)
+    QTest.qWait(100)
+    assert floating.property('presentationMask').contains(floating.rect().bottomLeft() + QPoint(15, -15))
+    if floating._native_rounding:
+        assert floating.mask().isEmpty(), 'Filled layouts must return to native rounded corners'
+    pip.restore()
+    QTest.qWait(80)
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
 def check_focus_geometry():
     profiles = ([16 / 9] * 6, [9 / 16] * 6,
                 [16 / 9, 9 / 16, 4 / 3, 1, 9 / 16, 32 / 9])
@@ -1502,7 +1562,7 @@ def main():
                 rectangles = pane_rectangles(count, area, columns, aspects)
                 assert len(rectangles) == count and all(area.contains(rect) and not rect.isEmpty() for rect in rectangles)
                 assert not any(first.intersects(second) for index, first in enumerate(rectangles) for second in rectangles[index + 1:])
-                if columns or count <= 2:
+                if columns or count <= 3:
                     assert sum(rect.width() * rect.height() for rect in rectangles) >= area.width() * area.height() - area.width() - area.height()
                     assert all(abs(rect.width() - rect.height() * ratio) <= 2 for rect, ratio in zip(rectangles, aspects))
                 else:
@@ -1561,7 +1621,7 @@ def main():
             QTest.qWait(100)
             return window
 
-        if native:
+        if native and '--gaps-only' not in sys.argv:
             parallel_window = make_window()
             try:
                 exercise_parallel(app, parallel_window, directory)
@@ -1574,6 +1634,10 @@ def main():
 
         window = make_window()
         try:
+            if '--gaps-only' in sys.argv:
+                check_transparent_gaps(window.picture_in_picture, native)
+                print('PASS: PiP layout gaps pass through, including during native move and resize')
+                return
             if shortcuts_only:
                 pip = window.picture_in_picture
                 assert pip.start([0, 1])
@@ -1584,6 +1648,12 @@ def main():
             exercise(app, window, native, directory)
         finally:
             window.close()
+            app.processEvents()
+        gaps_window = make_window()
+        try:
+            check_transparent_gaps(gaps_window.picture_in_picture, native)
+        finally:
+            gaps_window.close()
             app.processEvents()
         exercise_focus(app, native, directory)
         if native:

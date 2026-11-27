@@ -128,6 +128,9 @@ class PictureInPictureWindow(QWidget):
         self._native_rounding = False
         self._rounding_hwnd = None
         self._fitting = False
+        self._pane_rectangles = ()
+        self._pane_region = QRegion()
+        self._has_pane_gaps = False
         self.resize(640, 360)
         self.box = QHBoxLayout(self)
         self.box.setContentsMargins(0, 0, 0, 0)
@@ -204,8 +207,7 @@ class PictureInPictureWindow(QWidget):
                       for button in (*self.tools.findChildren(PictureInPictureButton), self.audio_button))
         visible = (self.isVisible() and not self.isMinimized()
                    and self.controller.dialog is None and (hovered or focused or self.audio_panel.isVisible()))
-        video_width = self.width()
-        position = self.mapToGlobal(QPoint(video_width - self.tools.width() - 8, 8))
+        position = self.mapToGlobal(self._tool_position(self.tools.size()))
         moved = self.tools.pos() != position
         was_visible = self.tools.isVisible()
         if moved:
@@ -214,7 +216,7 @@ class PictureInPictureWindow(QWidget):
             self.tools.setVisible(visible)
         if visible and (not was_visible or moved):
             self.tools.raise_()
-        audio_position = self.mapToGlobal(QPoint(8 if self.height() < 64 else video_width - 32, self.height() - 32))
+        audio_position = self.mapToGlobal(self._tool_position(self.audio_tools.size(), bottom=True))
         audio_moved = self.audio_tools.pos() != audio_position
         audio_visible = self.audio_tools.isVisible()
         if audio_moved:
@@ -224,6 +226,22 @@ class PictureInPictureWindow(QWidget):
             self.audio_tools.raise_()
         if self.controller.dialog is not None:
             self.audio_panel.hide()
+
+    def _tool_position(self, size, *, bottom=False):
+        preferred = QPoint(8 if bottom and self.height() < 64 else self.width() - size.width() - 8,
+                           self.height() - size.height() - 8 if bottom else 8)
+        if not self._has_pane_gaps or QRegion(QRect(preferred, size)).subtracted(self._pane_region).isEmpty():
+            return preferred
+        panes = sorted(self._pane_rectangles,
+                       key=lambda rect: (-rect.bottom() if bottom else rect.top(), -rect.right()))
+        # The toolbar can also span adjoining panes if they occupy the whole row.
+        for pane in panes:
+            position = QPoint(max(0, pane.right() + 1 - size.width() - 8),
+                              pane.bottom() + 1 - size.height() - 8 if bottom else pane.top() + 8)
+            if QRegion(QRect(position, size)).subtracted(self._pane_region).isEmpty():
+                return position
+        return QPoint(min(max(0, self.width() - size.width()), panes[0].x()),
+                      max(0, min(panes[0].y(), self.height() - size.height())))
 
     def _pointer_over(self):
         if sys.platform == 'win32' and QApplication.platformName() == 'windows':
@@ -302,13 +320,27 @@ class PictureInPictureWindow(QWidget):
         self.resize(width, round(width / self.aspect))
         self._fitting = False
 
+    def set_pane_rectangles(self, rectangles):
+        rectangles = tuple(rectangles)
+        if rectangles == self._pane_rectangles:
+            return
+        self._pane_rectangles = rectangles
+        self._pane_region = QRegion()
+        for rect in rectangles:
+            self._pane_region |= QRegion(rect)
+        self._apply_rounding()
+
     def _apply_rounding(self):
         path = QPainterPath()
         path.addRoundedRect(QRectF(self.rect()), 8, 8)
         region = QRegion(path.toFillPolygon().toPolygon())
-        # Keep comment clipping separate: a hard native region disables DWM's
-        # antialiased window corners, especially visible at fractional DPI.
-        self.setProperty('presentationMask', region)
+        # Allow for the one-pixel remainder when fitting a rectangular layout.
+        self._has_pane_gaps = bool(self._pane_rectangles) and not QRegion(
+            self.rect().adjusted(1, 1, -1, -1)).subtracted(self._pane_region).isEmpty()
+        if self._has_pane_gaps:
+            region &= self._pane_region
+        if self.property('presentationMask') != region:
+            self.setProperty('presentationMask', region)
         if sys.platform == 'win32' and QApplication.platformName() == 'windows':
             from .window_fullscreen import _dwm_set
             hwnd = int(self.winId())
@@ -316,10 +348,11 @@ class PictureInPictureWindow(QWidget):
                 self._rounding_hwnd = hwnd
                 self._native_rounding = _dwm_set(hwnd, 33, 2) == 0
                 _dwm_set(hwnd, 34, 0xFFFFFFFE)
-        if self._native_rounding:
+        # A filled rectangular layout can use DWM's antialiased corners.
+        if self._native_rounding and not self._has_pane_gaps:
             if not self.mask().isEmpty():
                 self.clearMask()
-        else:
+        elif self.mask() != region:
             self.setMask(region)
 
     def showEvent(self, event):
@@ -352,20 +385,26 @@ class PictureInPictureWindow(QWidget):
         self.audio_feedback.hide()
 
     def _resize_edges(self, point):
-        edges = Qt.Edges()
-        # Larger corner targets, narrow edge targets: no visible resize frame.
-        corner = ((point.x() < 18 or point.x() >= self.width() - 18)
-                  and (point.y() < 18 or point.y() >= self.height() - 18))
-        margin = 18 if corner else 6
-        if point.x() < margin:
-            edges |= Qt.LeftEdge
-        elif point.x() >= self.width() - margin:
-            edges |= Qt.RightEdge
-        if point.y() < margin:
-            edges |= Qt.TopEdge
-        elif point.y() >= self.height() - margin:
-            edges |= Qt.BottomEdge
-        return edges
+        surface = self._pane_region if self._has_pane_gaps else self.rect()
+
+        def edges_at(margin):
+            horizontal = Qt.Edges()
+            vertical = Qt.Edges()
+            if not surface.contains(point - QPoint(margin, 0)):
+                horizontal = Qt.LeftEdge
+            elif not surface.contains(point + QPoint(margin, 0)):
+                horizontal = Qt.RightEdge
+            if not surface.contains(point - QPoint(0, margin)):
+                vertical = Qt.TopEdge
+            elif not surface.contains(point + QPoint(0, margin)):
+                vertical = Qt.BottomEdge
+            return horizontal, vertical
+
+        # Larger corner targets, narrow edge targets, including exposed pane edges.
+        horizontal, vertical = edges_at(18)
+        if not (horizontal and vertical):
+            horizontal, vertical = edges_at(6)
+        return horizontal | vertical
 
     def _resize_geometry(self, bounds, edges, delta):
         rect = QRect(bounds)

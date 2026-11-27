@@ -65,6 +65,7 @@ class WallPresentation:
     def relayout_picture_in_picture(self):
         host = self.host
         from .pip_geometry import pane_rectangles
+        from .pip_window import PictureInPictureWindow
         host.setMinimumSize(0, 0)
         for widget in host.pane_danmaku.wall_widgets():
             widget.hide()
@@ -85,6 +86,9 @@ class WallPresentation:
         try:
             rectangles = pane_rectangles(len(widgets), host.rect(), host.picture_in_picture_columns,
                                          aspects, primary, placement=self._pip_placement)
+            floating = host.window()
+            if isinstance(floating, PictureInPictureWindow):
+                floating.set_pane_rectangles(rectangles)
             for widget, rect in zip(widgets, rectangles):
                 widget.setGeometry(rect)
             for _, panel in self._pip_chat_widgets:
