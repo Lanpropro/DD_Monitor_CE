@@ -25,6 +25,7 @@ if /i "%~1"=="--check-danmaku-color" goto danmakuColorCheck
 if /i "%~1"=="--check-danmaku-settings" goto danmakuSettingsCheck
 if /i "%~1"=="--check-settings-search" goto settingsSearchCheck
 if /i "%~1"=="--check-settings-controls" goto settingsControlsCheck
+if /i "%~1"=="--check-recording-schedule" goto recordingScheduleCheck
 if /i "%~1"=="--check-update-settings" goto updateSettingsCheck
 if /i "%~1"=="--check-background-switch" goto backgroundSwitchCheck
 if /i "%~1"=="--check-portrait-ui" goto portraitUiCheck
@@ -614,6 +615,13 @@ if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_super_chat
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_sc_simulator
+exit /b %errorlevel%
+
+:recordingScheduleCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_recording_schedule
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_settings_navigation -- SettingsNavigationTests.test_recording_plan_editor_uses_settings_controls_and_marks_only_overnight_rows SettingsNavigationTests.test_calendar_import_reviews_and_saves_selected_rows SettingsNavigationTests.test_merged_card_edits_recording_conditions_for_group_or_selected_room
 exit /b %errorlevel%
 
 :settingsSearchCheck

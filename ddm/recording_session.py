@@ -19,6 +19,7 @@ class BackgroundRecordingSource:
     recording_mode: str | None = None
     scheduled_end: datetime | None = None
     schedule_completed: bool = False
+    scheduled_start: datetime | None = None
 
 
 class _Session:

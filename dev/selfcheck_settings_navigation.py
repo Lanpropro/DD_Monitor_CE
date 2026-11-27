@@ -1,5 +1,6 @@
 """Manual settings navigation, search, interruption and lifetime regressions."""
 from copy import deepcopy
+from datetime import date
 import os
 from pathlib import Path
 import sys
@@ -379,6 +380,41 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertFalse(dialog.error.isVisible())
         dialog.save.click()
         self.assertEqual(accepted, [((5, 1380, 60),)])
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows OCR entry')
+    def test_calendar_import_reviews_and_saves_selected_rows(self):
+        from ddm.recording_calendar import CalendarEntry
+        from ddm.recording_calendar_dialog import RecordingCalendarDialog
+
+        editor = RecordingScheduleDialog(None, ((0, 600, 720),))
+        self.addCleanup(editor.deleteLater)
+        image = str(Path(tempfile.gettempdir()) / 'schedule-test.png')
+
+        def review(dialog):
+            dialog.today = date(2026, 11, 28)
+            dialog._add_row(CalendarEntry(date(2026, 11, 25), 900, None, '15:00'))
+            dialog._add_row(CalendarEntry(date(2026, 12, 1), 1200, None, '20:00'))
+            past, chosen = dialog.rows
+            self.assertFalse(dialog.confirm.isEnabled())
+            past[0].setChecked(True)
+            self.assertFalse(dialog.confirm.isEnabled())
+            dialog.frequency.setCurrentIndex(1)
+            self.assertEqual(dialog.schedule(), ((2, 900, None),))
+            past[0].setChecked(False)
+            dialog.frequency.setCurrentIndex(0)
+            chosen[0].setChecked(True)
+            self.assertTrue(dialog.confirm.isEnabled())
+            return QDialog.Accepted
+
+        with patch('ddm.recording_calendar_dialog.QProcess.start'), \
+             patch('ddm.recording_schedule_dialog.QFileDialog.getOpenFileName', return_value=(image, '')), \
+             patch.object(RecordingCalendarDialog, 'exec', new=review):
+            editor.import_calendar.click()
+        self.assertEqual(editor.schedule(), ((0, 600, 720), ('2026-12-01', 1200, None)))
+        reopened = RecordingScheduleDialog(None, editor.schedule())
+        self.addCleanup(reopened.deleteLater)
+        self.assertEqual(reopened.schedule(), editor.schedule())
+        self.assertEqual(reopened.rows[1][3].text(), '至下播')
 
     def test_streamer_monitor_card_groups_and_fits_wide_and_narrow_windows(self):
         settings = {'notice_windows_recording': True, 'streamer_defaults': {

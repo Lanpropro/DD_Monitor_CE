@@ -297,7 +297,7 @@ class CaptureControl:
         profiles = saved if isinstance(saved, dict) else {}
         entries = {}
 
-        def entry(room_id, name, state, room, started_at=0.0, scheduled_end=None):
+        def entry(room_id, name, state, room, started_at=0.0, scheduled_end=None, scheduled_start=None):
             observed = host.auto_recording.room_details.get(room_id, {})
             details = {**room, **observed}
             details.update({key: value for key, value in followed.get(room_id, {}).items() if value})
@@ -306,7 +306,9 @@ class CaptureControl:
                      if isinstance(profiles.get(room_id), dict) else None)
             hint = ''
             plan = planned.get(room_id, {})
-            if scheduled_end == datetime.max:
+            if scheduled_start is not None:
+                hint = '计划录制至下播'
+            elif scheduled_end == datetime.max:
                 hint = '按标题录制中' if plan and not plan.get('recording_schedule') else '计划录制中'
             elif scheduled_end is not None:
                 hint = f'计划录制至 {WEEKDAYS[scheduled_end.weekday()]} {scheduled_end:%H:%M}'
@@ -330,7 +332,8 @@ class CaptureControl:
             if previous is None or MONITOR_STATES.index(state) < MONITOR_STATES.index(previous.state):
                 started = (session.recording_started_at or session.started_at) if state == 'recording' else 0.0
                 entries[session.room_id] = entry(session.room_id, session.name, state, session.room, started,
-                                                 getattr(session.tile, 'scheduled_end', None))
+                                                 getattr(session.tile, 'scheduled_end', None),
+                                                 getattr(session.tile, 'scheduled_start', None))
 
         for tile, recording in host._pending_capture.items():
             room_id = str(tile.room.get('room_id') or '')

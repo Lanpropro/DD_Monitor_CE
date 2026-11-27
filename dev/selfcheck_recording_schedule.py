@@ -1,17 +1,23 @@
 """Offline checks for planned recording triggers, migration and ownership."""
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from ddm.app_notices import AppNotices
 from ddm.auto_recording import AutoRecording
+from ddm.recording_calendar import extract_calendar
 from ddm.recording_schedule import normalize_schedule, window_at_or_after
 from ddm.streamer_defaults import migrate_folder_recording_plans
 
 
 def at(day, hour, minute=0):
     return datetime(2026, 11, day, hour, minute)
+
+
+def scan(*lines):
+    return dict(lines=[dict(words=[dict(text=text, x=x, y=y, width=20, height=12)
+                                   for x, y, text in words]) for words in lines])
 
 
 class Recorder:
@@ -56,6 +62,78 @@ class RecordingScheduleTests(unittest.TestCase):
         all_days = normalize_schedule([(day, start, end) for day in range(7)
                                        for start, end in ((0, 720), (720, 0))])
         self.assertEqual(window_at_or_after(all_days, at(28, 3)), (datetime.min, datetime.max))
+
+    def test_ocr_uses_positions_for_multiple_rows_and_ignores_program_version(self):
+        reference = date(2026, 11, 30)
+        entries = extract_calendar([scan(
+            [(20, 70, '11.9')],
+            [(20, 120, '11.10')],
+            [(20, 170, '11.11')],
+            [(20, 220, '11.12')],
+            [(120, 123, '15'), (140, 123, '：'), (152, 123, '00')],
+            [(245, 125, '21:00')],
+            [(120, 165, '版本 3.8')],
+            [(120, 175, '18:00')],
+            [(120, 223, '20:00')],
+        ), scan([(125, 124, '15:00')])], reference)
+        self.assertEqual([(item.day.isoformat(), item.start, item.end) for item in entries], [
+            ('2026-11-10', 900, None), ('2026-11-10', 1260, None),
+            ('2026-11-11', 1080, None), ('2026-11-12', 1200, None)])
+
+    def test_ocr_handles_separate_columns_tentative_slots_and_extended_hours(self):
+        entries = extract_calendar([scan(
+            [(25, 70, 'Mon')], [(25, 120, 'Tue')], [(25, 170, 'Wed')],
+            [(290, 120, 'Sat')], [(290, 170, 'Sun')],
+            [(95, 81, '24:00–26:00')], [(96, 133, '待定 22：00 一 00：00')],
+            [(355, 134, '22:00–00:00')], [(355, 184, '20:00')],
+        )], date(2026, 11, 30))
+        self.assertEqual([(item.day, item.start, item.end, item.review) for item in entries], [
+            (1, 0, 120, False), (1, 1320, 0, True), (5, 1320, 0, False), (6, 1200, None, False)])
+
+    def test_weekday_labels_use_explicit_date_range_when_recognized(self):
+        entries = extract_calendar([scan(
+            [(98, 30, '11月23日–11月29日')], [(25, 70, 'MON:')], [(25, 120, 'TUE:')],
+            [(100, 76, '20:00')], [(100, 126, '21:00')],
+        )], date(2026, 11, 30))
+        self.assertEqual([(item.day, item.start) for item in entries], [
+            (date(2026, 11, 23), 1200), (date(2026, 11, 24), 1260)])
+
+    def test_single_date_start_only_records_until_confirmed_offline_across_midnight(self):
+        self.host.settings['streamer_defaults']['1001']['recording_schedule'] = [['2026-11-27', 1200, None]]
+        live = {'1001': {'live': True, 'live_start_ts': 10}}
+        self.auto.apply_status(live, now=at(27, 19, 59))
+        self.assertFalse(self.recorder.started)
+        self.auto.apply_status(live, now=at(27, 20, 12))
+        first, = self.recorder.started
+        self.assertEqual(first.scheduled_start, at(27, 20))
+        self.auto.apply_status({'1001': {'live': False, 'live_known': False}}, now=at(28, 0, 2))
+        self.assertIn(first, self.recorder.sessions)
+        self.auto.apply_status({'1001': {'live': False}}, now=at(28, 1, 20))
+        self.assertEqual(self.recorder.stopped, [(first, {'confirmed_offline': True})])
+        self.auto.apply_status(live, now=datetime(2026, 12, 4, 21))
+        self.assertEqual(self.recorder.started, [first])
+
+    def test_repeating_start_only_waits_for_next_occurrence_after_offline(self):
+        self.host.settings['streamer_defaults']['1001']['recording_schedule'] = [[4, 1200, None]]
+        self.auto.apply_status({'1001': {'live': True, 'live_start_ts': 10}}, now=at(27, 20))
+        self.auto.apply_status({'1001': {'live': False}}, now=at(27, 20, 30))
+        next_live = {'1001': {'live': True, 'live_start_ts': 20}}
+        self.auto.apply_status(next_live, now=at(27, 21))
+        self.assertEqual(len(self.recorder.started), 1)
+        self.auto.apply_status(next_live, now=datetime(2026, 12, 4, 20))
+        self.assertEqual(len(self.recorder.started), 2)
+
+    def test_open_start_extends_current_plan_and_does_not_mask_a_later_timed_slot(self):
+        self.host.settings['streamer_defaults']['1001']['recording_schedule'] = [
+            ['2026-11-27', 1140, 1230], ['2026-11-27', 1200, None], ['2026-11-27', 1320, 1380]]
+        self.auto.apply_status({'1001': {'live': True, 'live_start_ts': 10}}, now=at(27, 19))
+        first, = self.recorder.started
+        self.auto.apply_status({'1001': {'live': True, 'live_start_ts': 10}}, now=at(27, 20))
+        self.assertEqual(first.scheduled_start, at(27, 20))
+        self.auto.apply_status({'1001': {'live': False}}, now=at(27, 21))
+        self.auto.apply_status({'1001': {'live': True, 'live_start_ts': 20}}, now=at(27, 22))
+        self.assertEqual(len(self.recorder.started), 2)
+        self.assertEqual(self.recorder.started[-1].scheduled_end, at(27, 23))
 
     def test_time_only_plan_startup_cross_midnight_and_second_window_without_rebroadcast(self):
         live = {room_id: {'live': True, 'live_start_ts': 10} for room_id in ('1001', '1002')}

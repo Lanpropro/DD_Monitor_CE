@@ -4,7 +4,7 @@ from datetime import datetime
 
 from . import media_sources
 from .bili_workers import RecordingStreamResolver
-from .recording_schedule import ALL_WEEK, matches_recording_title, window_at_or_after
+from .recording_schedule import ALL_WEEK, has_open_start, matches_recording_title, plan_window
 from .recording_session import BackgroundRecordingSource
 from .streamer_defaults import monitored_streamers, recording_policy, room_defaults
 
@@ -19,6 +19,7 @@ class AutoRecording:
         self._watched_ids = set()
         self.planned_rooms = {}
         self.active_windows = {}
+        self.started_open_windows = {}
         self._last_minute = None
 
     def _read_planned_rooms(self):
@@ -43,12 +44,15 @@ class AutoRecording:
         elif minute == self._last_minute:
             return
         self._last_minute = minute
+        self.started_open_windows = {room: opening for room, opening in self.started_open_windows.items()
+                                     if opening.date() >= now.date()}
         enabled = host.settings.get('recording_enabled', True)
         active = {}
         if enabled:
             for room_id, profile in self.planned_rooms.items():
                 schedule = profile.get('recording_schedule')
-                window = window_at_or_after(schedule, now) if schedule else ALL_WEEK
+                window = (plan_window(schedule, now, consumed_start=self.started_open_windows.get(room_id))
+                          if schedule else (*ALL_WEEK, False))
                 if window is not None and window[0] <= now:
                     active[room_id] = window
         changed = (active.keys() != self.active_windows.keys()
@@ -66,10 +70,17 @@ class AutoRecording:
             if not isinstance(source, BackgroundRecordingSource) or source.scheduled_end is None or session.stopping:
                 continue
             window = active.get(session.room_id)
-            if enabled and now < source.scheduled_end and window:
+            profile = self.planned_rooms.get(session.room_id, {})
+            monitoring = room_defaults(host.settings, session.room_id).get('monitor_live') is not False
+            if source.scheduled_start is not None:
+                if not enabled or (monitoring and not has_open_start(
+                        profile.get('recording_schedule', ()), source.scheduled_start)):
+                    host.recorder.stop(source)
+                continue
+            if enabled and now < source.scheduled_end and window and not window[2]:
                 source.scheduled_end = window[1]
             elif not enabled or now >= source.scheduled_end or (
-                    not window and room_defaults(host.settings, session.room_id).get('monitor_live') is not False):
+                    not window and monitoring):
                 source.schedule_completed = enabled
                 host.recorder.stop(source)
         if refresh and changed:
@@ -184,6 +195,7 @@ class AutoRecording:
                     host.recorder.stop(source, confirmed_offline=True)
                 continue
             window = self.active_windows.get(room_id)
+            until_offline = window is not None and window[2]
             if window is not None and (
                     any(session.room_id == room_id and session.recording
                         and not isinstance(session.tile, BackgroundRecordingSource)
@@ -191,6 +203,16 @@ class AutoRecording:
                     or any(recording and str(tile.room.get('room_id')) == room_id
                            for tile, recording in host._pending_capture.items())):
                 continue
+            if until_offline:
+                source = self.source_for(room_id)
+                session = host.recorder.sessions.get(source)
+                if (session is not None and session.recording and not session.stopping
+                        and matches_recording_title(info.get('title'), profile.get('recording_title_keywords', ()))):
+                    if source.scheduled_start is None:
+                        source.scheduled_start = window[0]
+                        source.scheduled_end = datetime.max
+                    self.started_open_windows[room_id] = window[0]
+                    continue
             started = info.get('live_start_ts')
             started = started if type(started) is int and started > 0 else 0
             if room_id in self.attempted:
@@ -218,9 +240,13 @@ class AutoRecording:
             if window:
                 room['scheduled_recording'] = True
             quality = profile.get('recording')
-            if not host.recorder.start_background(BackgroundRecordingSource(
+            if host.recorder.start_background(BackgroundRecordingSource(
                     room, quality, recording_mode=profile.get('auto_record_mode'),
-                    scheduled_end=window[1] if window else None)):
+                    scheduled_end=(datetime.max if until_offline else window[1]) if window else None,
+                    scheduled_start=window[0] if until_offline else None)):
+                if until_offline:
+                    self.started_open_windows[room_id] = window[0]
+            else:
                 self.failed_to_start.add(room_id)
         return faces
 

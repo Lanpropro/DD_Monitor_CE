@@ -783,18 +783,18 @@ QCheckBox::indicator:checked {{
     background: {ACCENT};
     border: 1px solid {ACCENT};
 }}
-QSpinBox, QDoubleSpinBox, QTimeEdit {{
+QSpinBox, QDoubleSpinBox, QTimeEdit, QDateEdit {{
     background: {CONTENT};
     border: 1px solid {BORDER};
     border-radius: {RADIUS_MD}px;
     padding: 5px 8px;
     color: {TEXT1};
 }}
-QSpinBox:focus, QDoubleSpinBox:focus, QTimeEdit:focus {{
+QSpinBox:focus, QDoubleSpinBox:focus, QTimeEdit:focus, QDateEdit:focus {{
     border: 1px solid {ACCENT};
     background: {CONTENT_HOVER};
 }}
-QTimeEdit QLineEdit, QTimeEdit QLineEdit:focus {{
+QTimeEdit QLineEdit, QTimeEdit QLineEdit:focus, QDateEdit QLineEdit, QDateEdit QLineEdit:focus {{
     background: transparent;
     border: none;
     padding: 0;

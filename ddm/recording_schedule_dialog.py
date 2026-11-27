@@ -1,13 +1,16 @@
 """Recording conditions for a streamer or a merged monitoring card."""
-from PySide6.QtCore import QRectF, Qt, QTime
+import sys
+
+from PySide6.QtCore import QDate, QRectF, Qt, QTime
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (
-    QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
+    QDateEdit, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
     QTimeEdit, QVBoxLayout, QWidget,
 )
 
 from . import theme
 from .corner_geometry import continuous_path
+from .recording_calendar_dialog import RecordingCalendarDialog
 from .recording_schedule import WEEKDAYS, normalize_schedule, normalize_title_keywords
 from .settings_window import SettingsTitleBar
 from .ui import ActionButton, HintLabel, NavigationButton, SelectControl, page_header
@@ -53,7 +56,12 @@ class RecordingScheduleDialog(QDialog):
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(12, 10, 12, 10)
         column_header = QHBoxLayout()
-        column_header.addWidget(QLabel('每周录制时段', objectName='SettingsSectionTitle'), 1)
+        column_header.addWidget(QLabel('录制时段', objectName='SettingsSectionTitle'), 1)
+        if sys.platform == 'win32':
+            self.import_calendar = ActionButton('识别直播日历', card)
+            self.import_calendar.setAutoDefault(False)
+            self.import_calendar.clicked.connect(self._import_calendar)
+            column_header.addWidget(self.import_calendar)
         add = ActionButton('添加时段', card)
         add.setAutoDefault(False)
         add.clicked.connect(lambda: self.add_row())
@@ -102,16 +110,40 @@ class RecordingScheduleDialog(QDialog):
         painter.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
         painter.drawPath(path)
 
+    def _import_calendar(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, '选择直播日历图片', '', '图片 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff)')
+        if path:
+            dialog = RecordingCalendarDialog(self, path)
+            try:
+                if dialog.exec() == QDialog.Accepted:
+                    existing = set(self.schedule())
+                    for entry in dialog.schedule():
+                        if entry not in existing:
+                            self.add_row(*entry)
+                            existing.add(entry)
+            finally:
+                dialog.deleteLater()
+
     def add_row(self, day=0, start=20 * 60, end=22 * 60):
         row = QWidget(self)
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
-        weekday = SelectControl()
-        weekday.setAccessibleName('星期')
-        weekday.addItems(WEEKDAYS)
-        weekday.setCurrentIndex(day)
-        opening, closing = (QTimeEdit(QTime(*divmod(value, 60))) for value in (start, end))
-        for field, label in ((opening, '开始时间'), (closing, '结束时间')):
+        if isinstance(day, str):
+            weekday = QDateEdit(QDate.fromString(day, Qt.ISODate))
+            weekday.setDisplayFormat('yyyy/MM/dd')
+            weekday.setCalendarPopup(True)
+            weekday.setAccessibleName('单次录制日期')
+            weekday.setFixedHeight(theme.CONTROL_HEIGHT)
+        else:
+            weekday = SelectControl()
+            weekday.setAccessibleName('星期')
+            weekday.addItems(WEEKDAYS)
+            weekday.setCurrentIndex(day)
+        opening = QTimeEdit(QTime(*divmod(start, 60)))
+        closing = QTimeEdit(QTime(*divmod(end, 60))) if end is not None else HintLabel('至下播')
+        fields = ((opening, '开始时间'),) if end is None else ((opening, '开始时间'), (closing, '结束时间'))
+        for field, label in fields:
             field.setDisplayFormat('HH:mm')
             field.setAccessibleName(label)
             field.setFixedHeight(theme.CONTROL_HEIGHT)
@@ -138,6 +170,9 @@ class RecordingScheduleDialog(QDialog):
     def _validate(self):
         valid = True
         for _, _, opening, closing, next_day in self.rows:
+            if not isinstance(closing, QTimeEdit):
+                next_day.clear()
+                continue
             next_day.setText('次日' if closing.time() < opening.time() else '')
             valid = valid and opening.time() != closing.time()
         self.error.setVisible(not valid)
@@ -147,8 +182,11 @@ class RecordingScheduleDialog(QDialog):
         def minutes(field):
             return field.time().hour() * 60 + field.time().minute()
 
-        return normalize_schedule([(weekday.currentIndex(), minutes(opening), minutes(closing))
-                                   for _, weekday, opening, closing, _ in self.rows])
+        return normalize_schedule([
+            (weekday.date().toPython().isoformat() if isinstance(weekday, QDateEdit) else weekday.currentIndex(),
+             minutes(opening), minutes(closing) if isinstance(closing, QTimeEdit) else None)
+            for _, weekday, opening, closing, _ in self.rows
+        ])
 
     def title_keywords(self):
         return normalize_title_keywords(self.keyword_input.text())
