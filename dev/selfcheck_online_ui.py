@@ -729,6 +729,7 @@ def main():
                 return self.result()
         with patch.object(app_module.MainWindow, 'refresh_status'), \
                 patch.object(app_module.MainWindow, 'refresh_stats'), \
+                patch.dict(os.environ, {'DDM_SETTINGS_PROCESS': '0'}), \
                 patch.object(app_module, 'SettingsDialog', InstallDialog), patch.object(config, 'save') as save:
             window = app_module.MainWindow([], [], state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
             shutdown = window.recorder.shutdown
