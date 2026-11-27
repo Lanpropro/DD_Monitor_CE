@@ -1,6 +1,7 @@
 """Host-side followed-room snapshot and asynchronous platform quality lookup."""
 from PySide6.QtCore import QObject
 
+from .follow_folders import recording_folders
 from .images import room_avatar_path
 from .online_tasks import OnlineTask
 from .streamer_defaults import native_quality_options
@@ -13,6 +14,7 @@ def room_choices(host):
                for index, folder in enumerate(getattr(sidebar, 'folders', ()))}
     default_folder = sidebar.default_folder()['id'] if folders else ''
     rooms = {str(room['room_id']): room for room in sidebar.rooms() if room.get('room_id')}
+    schedule_folders = recording_folders(getattr(sidebar, 'folders', ()), rooms)
     saved = host.settings.get('streamer_defaults')
     clip_recording_available = getattr(getattr(host, 'recorder', None), 'background_clip_factory', None) is not None
     choices = {}
@@ -34,6 +36,8 @@ def room_choices(host):
             'display_room_id': str((room or {}).get('display_room_id') or ''),
             'live': bool(room and room.get('live') and room.get('live_known', True)),
             'followed': room is not None, 'avatar': room_avatar_path(room_id),
+            'folder_recording_schedule': schedule_folders.get(room_id, {}).get('recording_schedule', ()),
+            'recording_folder_name': schedule_folders.get(room_id, {}).get('name', ''),
             'clip_recording_available': clip_recording_available,
         }
     return choices

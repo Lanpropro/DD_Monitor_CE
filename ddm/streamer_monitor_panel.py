@@ -118,6 +118,11 @@ class _MonitorRow(QWidget):
         self.identifier.setToolTip(identifier)
         self.identifier.setObjectName('AppSubtitle')
         identity.addWidget(self.identifier)
+        if entry.schedule_hint:
+            schedule = ElidedLabel(entry.schedule_hint)
+            schedule.setObjectName('AppSubtitle')
+            schedule.setToolTip(entry.schedule_hint)
+            identity.addWidget(schedule)
         box.addLayout(identity, 1)
 
         status_box = QVBoxLayout()

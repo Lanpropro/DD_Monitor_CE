@@ -1,10 +1,13 @@
 """Run opted-in room recordings independently of the playback wall."""
 import sys
+from datetime import datetime
 
 from . import media_sources
 from .bili_workers import RecordingStreamResolver
+from .follow_folders import recording_folders
+from .recording_schedule import normalize_schedule, window_at_or_after
 from .recording_session import BackgroundRecordingSource
-from .streamer_defaults import monitored_streamers, room_defaults
+from .streamer_defaults import monitored_streamers, recording_policy, room_defaults
 
 
 class AutoRecording:
@@ -15,30 +18,97 @@ class AutoRecording:
         self.failed_to_start = set()
         self.room_details = {}
         self._watched_ids = set()
+        self.planned_rooms = {}
+        self.active_windows = {}
+        self._last_minute = None
+
+    def _read_planned_rooms(self):
+        host = self.host
+        saved = host.settings.get('streamer_defaults')
+        sidebar = getattr(host, 'sidebar', None)
+        followed = {str(room['room_id']): room for room in sidebar.rooms() if room.get('room_id')} if sidebar else {}
+        folders = recording_folders(getattr(sidebar, 'folders', ()), followed)
+        result = {}
+        for room_id in dict.fromkeys((*followed, *(saved if isinstance(saved, dict) else ()))):
+            profile = room_defaults(host.settings, room_id)
+            if profile.get('monitor_live') is False:
+                continue
+            policy = recording_policy(profile)
+            if policy == 'schedule':
+                schedule = profile.get('recording_schedule')
+            elif policy == 'inherit':
+                schedule = folders.get(room_id, {}).get('recording_schedule')
+            else:
+                continue
+            if schedule := normalize_schedule(schedule):
+                stored = saved.get(room_id) if isinstance(saved, dict) else None
+                name = followed.get(room_id, {}).get('uname') or (stored.get('name') if isinstance(stored, dict) else None)
+                result[room_id] = {**profile, 'name': name, 'recording_schedule': schedule}
+        self.planned_rooms = result
+
+    def tick(self, *, now=None, refresh=True, config_changed=False):
+        host = self.host
+        if host._closing:
+            return
+        now = now or datetime.now()
+        minute = now.replace(second=0, microsecond=0)
+        if config_changed:
+            self._read_planned_rooms()
+        elif minute == self._last_minute:
+            return
+        self._last_minute = minute
+        enabled = host.settings.get('recording_enabled', True)
+        active = {}
+        if enabled:
+            for room_id, profile in self.planned_rooms.items():
+                window = window_at_or_after(profile['recording_schedule'], now)
+                if window[0] <= now:
+                    active[room_id] = window
+        changed = active.keys() != self.active_windows.keys()
+        for room_id, window in self.active_windows.items():
+            if room_id not in active or now >= window[1] or now < window[0]:
+                self.attempted.pop(room_id, None)
+                self.failed_to_start.discard(room_id)
+                changed = True
+        self.active_windows = active
+        for source, session in tuple(host.recorder.sessions.items()):
+            if not isinstance(source, BackgroundRecordingSource) or source.scheduled_end is None or session.stopping:
+                continue
+            window = active.get(session.room_id)
+            if enabled and now < source.scheduled_end and window:
+                source.scheduled_end = window[1]
+            elif not enabled or now >= source.scheduled_end or (
+                    not window and room_defaults(host.settings, session.room_id).get('monitor_live') is not False):
+                source.schedule_completed = enabled
+                host.recorder.stop(source)
+        if refresh and changed:
+            host.refresh_status(force=True)
+        return changed
 
     def configured_rooms(self):
         return {room_id: {'name': row.get('name'), **room_defaults(self.host.settings, room_id)}
                 for room_id, row in monitored_streamers(self.host.settings).items()
-                if row.get('auto_record') is True}
+                if recording_policy(row) == 'live'}
 
     def monitored_rooms(self):
         return self.configured_rooms() if self.host.settings.get('recording_enabled', True) else {}
 
     def controls_room(self, room_id):
         profile = room_defaults(self.host.settings, room_id)
-        return ((profile.get('monitor_live') is True and profile.get('auto_record') is True)
+        return ((profile.get('monitor_live') is True and recording_policy(profile) == 'live')
                 or self.source_for(str(room_id)) is not None)
 
     def watched_rooms(self):
         # A capture already on disk still needs a confirmed offline status after monitoring is paused.
         return dict.fromkeys((*monitored_streamers(self.host.settings),
+                              *self.planned_rooms,
                               *(session.room_id for source, session in self.host.recorder.sessions.items()
                                 if isinstance(source, BackgroundRecordingSource))))
 
     def _finishing_paused_capture(self, session):
         profile = room_defaults(self.host.settings, session.room_id)
         return (self.host.settings.get('recording_enabled', True) and session.recording_started_at
-                and profile.get('monitor_live') is False and profile.get('auto_record') is True)
+                and profile.get('monitor_live') is False and recording_policy(profile) == 'live')
 
     def _settings_key(self, rooms):
         recorder = self.host.recorder
@@ -59,6 +129,7 @@ class AutoRecording:
 
     def settings_changed(self):
         host = self.host
+        schedule_changed = self.tick(config_changed=True, refresh=False)
         rooms = self.monitored_rooms()
         for tile, recording in tuple(host._pending_capture.items()):
             if recording and str(tile.room.get('room_id')) in rooms:
@@ -66,13 +137,15 @@ class AutoRecording:
                 host._restore_capture_quality(tile)
         for source, session in tuple(host.recorder.sessions.items()):
             background = isinstance(source, BackgroundRecordingSource)
-            if (background and session.room_id not in rooms and not self._finishing_paused_capture(session)
+            if (background and source.scheduled_end is None and session.room_id not in rooms
+                    and not self._finishing_paused_capture(session)
                     or not background and session.recording and session.room_id in rooms):
                 host.recorder.stop(source)
-        self.attempted = {room: started for room, started in self.attempted.items() if room in rooms}
+        self.attempted = {room: started for room, started in self.attempted.items()
+                          if room in rooms or room in self.active_windows}
         watched = set(self.watched_rooms())
         self.room_details = {room: details for room, details in self.room_details.items() if room in watched}
-        changed = self._sync_settings_key(rooms) or watched != self._watched_ids
+        changed = self._sync_settings_key(rooms) or watched != self._watched_ids or schedule_changed
         self._watched_ids = watched
         if changed and watched and not host._closing:
             host.refresh_status(force=True)
@@ -82,11 +155,13 @@ class AutoRecording:
                      if isinstance(source, BackgroundRecordingSource)
                      and source.room['room_id'] == room_id), None)
 
-    def apply_status(self, status):
+    def apply_status(self, status, *, now=None):
         host = self.host
         if host._closing:
             return {}
-        rooms = self.monitored_rooms()
+        self.tick(now=now, refresh=False, config_changed=True)
+        rooms = {**self.monitored_rooms(),
+                 **{room_id: self.planned_rooms[room_id] for room_id in self.active_windows}}
         self._sync_settings_key(rooms)
         faces = {}
         watched = self.watched_rooms()
@@ -117,6 +192,14 @@ class AutoRecording:
                 if source is not None:
                     host.recorder.stop(source, confirmed_offline=True)
                 continue
+            window = self.active_windows.get(room_id)
+            if window is not None and (
+                    any(session.room_id == room_id and session.recording
+                        and not isinstance(session.tile, BackgroundRecordingSource)
+                        for session in host.recorder.sessions.values())
+                    or any(recording and str(tile.room.get('room_id')) == room_id
+                           for tile, recording in host._pending_capture.items())):
+                continue
             started = info.get('live_start_ts')
             started = started if type(started) is int and started > 0 else 0
             if room_id in self.attempted:
@@ -139,9 +222,12 @@ class AutoRecording:
                 continue
             room = {'room_id': room_id, 'uname': info.get('uname') or profile.get('name') or room_id,
                     'title': info.get('title', ''), 'live': True}
+            if window:
+                room['scheduled_recording'] = True
             quality = profile.get('recording')
             if not host.recorder.start_background(BackgroundRecordingSource(
-                    room, quality, recording_mode=profile.get('auto_record_mode'))):
+                    room, quality, recording_mode=profile.get('auto_record_mode'),
+                    scheduled_end=window[1] if window else None)):
                 self.failed_to_start.add(room_id)
         return faces
 

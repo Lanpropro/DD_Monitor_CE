@@ -309,6 +309,8 @@ class RecordingManager(QObject):
             discard(session.tile.stream_url)
             if session.stopped_on_offline and session.started_at:
                 self.backgroundTransition.emit('stopped_offline', session.room)
+            elif session.tile.schedule_completed and session.started_at:
+                self.backgroundTransition.emit('stopped_schedule', session.room)
         self.changed.emit(session.tile)
         if session.recording:
             parts = session.finished_parts()

@@ -164,8 +164,8 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertFalse(card.remove_button.text())
         self.assertFalse(any(widget.accessibleName() == '刷新画质' for widget in card.findChildren(QWidget)))
         self.assertIn('57%', card.summary_values['volume'].text())
-        self.assertFalse(card.auto_record.isChecked())
-        card.auto_record.click()
+        self.assertEqual(card.auto_record.currentData(), 'inherit')
+        card.auto_record.setCurrentIndex(card.auto_record.findData('live'))
         APP.processEvents()
         card = page.cards[('huya:1001',)]
         card.windows_notice.click()
@@ -178,7 +178,7 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertEqual(set(saved), {'1001', 'huya:1001'})
         self.assertEqual(saved['1001']['playback']['qn'], 10000)
         self.assertEqual(saved['huya:1001']['playback']['qn'], 1)
-        self.assertIs(saved['huya:1001']['auto_record'], True)
+        self.assertEqual(saved['huya:1001']['recording_policy'], 'live')
         self.assertIs(saved['huya:1001']['windows_recording_notice'], True)
         self.assertEqual(saved['huya:1001']['auto_record_mode'], 'clip')
         self.assertNotIn('auto_record', saved['1001'])
@@ -290,7 +290,9 @@ class SettingsNavigationTests(unittest.TestCase):
         card.monitor_live.click()
         APP.processEvents()
         self.assertEqual(card.auto_record_summary.text(), '自动录制已暂停')
-        for toggle in (card.auto_record, card.live_notice, card.windows_notice):
+        self.assertFalse(card.auto_record.isEnabled())
+        self.assertEqual(card.auto_record.currentData(), 'live')
+        for toggle in (card.live_notice, card.windows_notice):
             self.assertFalse(toggle.isEnabled())
             self.assertTrue(toggle.isChecked())
         paused = dialog.settings()['streamer_defaults']['1001']
@@ -304,6 +306,28 @@ class SettingsNavigationTests(unittest.TestCase):
         APP.processEvents()
         self.assertTrue(card.live_notice.isEnabled() and card.windows_notice.isEnabled())
         self.assertEqual(card.auto_record_summary.text(), '自动录制')
+
+    def test_streamer_plan_can_override_or_inherit_folder_settings(self):
+        page = StreamerDefaultsPage(
+            {'streamer_defaults': {'1001': {'monitor_live': True}}},
+            {'1001': {'name': '主播', 'followed': True, 'folder_recording_schedule': ((4, 1380, 60),),
+                      'recording_folder_name': '赛事'}})
+        self.addCleanup(page.deleteLater)
+        card = page.cards[('1001',)]
+        self.assertIn('赛事', card.schedule_hint.text())
+        self.assertTrue(card.schedule_edit.isHidden())
+        card.auto_record.setCurrentIndex(card.auto_record.findData('schedule'))
+        self.assertFalse(card.schedule_edit.isHidden())
+        page.edit('recording_schedule', {'1001': ((6, 60, 180),)})
+        APP.processEvents()
+        values = page.values()['streamer_defaults']['1001']
+        self.assertEqual(values['recording_policy'], 'schedule')
+        self.assertEqual(values['recording_schedule'], ((6, 60, 180),))
+        card = page.cards[('1001',)]
+        card.auto_record.setCurrentIndex(card.auto_record.findData('off'))
+        self.assertTrue(card.schedule_row.isHidden())
+        card.auto_record.setCurrentIndex(card.auto_record.findData('inherit'))
+        self.assertIn('赛事', card.schedule_hint.text())
 
     def test_streamer_monitor_card_groups_and_fits_wide_and_narrow_windows(self):
         settings = {'notice_windows_recording': True, 'streamer_defaults': {

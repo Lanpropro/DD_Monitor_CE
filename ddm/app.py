@@ -342,7 +342,7 @@ class MainWindow(QMainWindow):
         self.sidebar.pinChanged.connect(self._on_pin_changed)
         self.sidebar.sortChanged.connect(self._on_sort_changed)
         self.sidebar.orderChanged.connect(self._on_order_changed)
-        self.sidebar.foldersChanged.connect(self._on_order_changed)
+        self.sidebar.foldersChanged.connect(self._on_follow_folders_changed)
         self.sidebar.refreshRequested.connect(self.refresh_follow)
         self.sidebar.settingsRequested.connect(self._open_sidebar_settings)
         self.sidebar.clearWallRequested.connect(self._clear_wall)
@@ -1003,6 +1003,10 @@ class MainWindow(QMainWindow):
     def _on_order_changed(self) -> None:
         config_module.save(self.current_state())
 
+    def _on_follow_folders_changed(self) -> None:
+        self._on_order_changed()
+        self.auto_recording.settings_changed()
+
     def _tick_watch_history(self):
         return self.room_placement.tick_watch_history()
 
@@ -1373,6 +1377,7 @@ class MainWindow(QMainWindow):
         return self.capture_control.record_state_changed(tile)
 
     def _tick_record_clock(self) -> None:
+        self.auto_recording.tick()
         return self.capture_control.tick_record_clock()
 
     def _record_notice(self, message: str, room=None) -> None:

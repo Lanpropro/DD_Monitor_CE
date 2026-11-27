@@ -1,6 +1,8 @@
 """Saved room defaults and resolution matching for playback and recording."""
 import re
 
+from .recording_schedule import normalize_schedule
+
 
 QUALITY_LEVELS = ((0, '最高可用'), (2160, '4K · 2160P'), (1440, '2K · 1440P'),
                   (1080, '1080P'), (720, '720P'), (540, '540P'), (480, '480P'), (360, '360P'))
@@ -17,6 +19,10 @@ def room_defaults(settings, room_id):
         return {}
     values = {key: True for key in ('auto_record', 'windows_recording_notice', 'windows_live_notice')
               if row.get(key) is True}
+    if row.get('recording_policy') in ('off', 'live', 'schedule'):
+        values['recording_policy'] = row['recording_policy']
+    if schedule := normalize_schedule(row.get('recording_schedule')):
+        values['recording_schedule'] = schedule
     if isinstance(row.get('monitor_live'), bool) or monitors_live(row):
         values['monitor_live'] = monitors_live(row)
     mode = row.get('auto_record_mode')
@@ -40,7 +46,13 @@ def monitors_live(row):
     enabled = row.get('monitor_live')
     if isinstance(enabled, bool):
         return enabled
-    return row.get('auto_record') is True or row.get('windows_live_notice') is True
+    return recording_policy(row) in ('live', 'schedule') or row.get('windows_live_notice') is True
+
+
+def recording_policy(row):
+    policy = row.get('recording_policy')
+    return policy if policy in ('off', 'live', 'schedule') else (
+        'live' if row.get('auto_record') is True else 'inherit')
 
 
 def monitored_streamers(settings):
@@ -58,7 +70,8 @@ def streamer_profile_group(row):
         value = row.get(key)
         label = value['label'] if isinstance(value, dict) else QUALITY_LABELS.get(value, '继承')
         qualities.append(label.strip().casefold() if key in row else None)
-    return (*qualities, row.get('volume'), monitors_live(row), bool(row.get('auto_record')),
+    return (*qualities, row.get('volume'), monitors_live(row), recording_policy(row),
+            normalize_schedule(row.get('recording_schedule')),
             bool(row.get('windows_recording_notice')), bool(row.get('windows_live_notice')),
             row.get('auto_record_mode'))
 

@@ -93,6 +93,7 @@
       "selfcheck_match_sync_host_release",
       "selfcheck_recording_service",
       "selfcheck_wall_replay",
+      "selfcheck_recording_schedule",
       "selfcheck_recording",
       "selfcheck_recording_shutdown",
       "selfcheck_bili_plugin_boundary",
