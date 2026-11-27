@@ -156,12 +156,10 @@ class GeneralSettingsPage(QWidget):
 
     ITEMS = [
         ("default_muted", "新建格子初始静音"),
-        ("audio_follows_room", "交换格子时声音跟随直播间"),
-        ("fullscreen_solo_audio", "全屏只播放该路声音"),
+        ("audio_follows_room", "交换时声音跟随"),
+        ("fullscreen_solo_audio", "全屏独享"),
         ("volume_normalization", "音量均衡（减小直播间音量差异）"),
-        ("fullscreen_auto_hide_controls", "全屏时自动收起底部控制条"),
-        ("windowed_transparent_controls", "普通直播格使用透明控制栏"),
-        ("windowed_auto_hide_controls", "闲置时自动隐藏普通直播格透明控制栏"),
+        ("fullscreen_auto_hide_controls", "全屏时自动收起控制栏"),
         ("sidebar_auto_compact", "自动切换紧凑列表"),
         ("sidebar_compact_background", "紧凑关注卡片显示背景图（Banner／封面）"),
         ("preview_on_hover", "关注栏直播预览"),
@@ -182,7 +180,7 @@ class GeneralSettingsPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
-        layout.addLayout(_page_head("常规", "这里设置全局默认；单窗画质、声音和编解码可在窗口右键菜单中调整"))
+        layout.addLayout(_page_head("常规", ""))
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
@@ -248,14 +246,10 @@ class GeneralSettingsPage(QWidget):
                 box.toggled.connect(self.compact_threshold_stepper.setEnabled)
                 self.compact_threshold_stepper.setEnabled(box.isChecked())
                 row += 1
-        transparent_bar = self._checks['windowed_transparent_controls']
-        auto_hide_bar = self._checks['windowed_auto_hide_controls']
-        transparent_bar.toggled.connect(auto_hide_bar.setEnabled)
-        auto_hide_bar.setEnabled(transparent_bar.isChecked())
         from .settings_codec_editor import InlineCodecEditor
         self.codec_editor = InlineCodecEditor(settings)
         self.codec_editor.setAccessibleName("编解码设置")
-        grid.addWidget(QLabel("新建格子的初始音量"), row, 0)
+        grid.addWidget(QLabel("格子初始音量"), row, 0)
         volume_box = QHBoxLayout()
         volume_box.setSpacing(10)
         self.volume_slider = SettingsSlider()
@@ -275,9 +269,9 @@ class GeneralSettingsPage(QWidget):
         self.normalization_editor = AudioNormalizationEditor(settings.get('volume_normalization_curve'))
         grid.addWidget(self.normalization_editor, row, 0, 1, 2)
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (1, 14, 2, 3, 5, 6, 7, 13), False),
-            ('following', '关注与预览', (0, 8, 9, 10, 11), False),
-            ('codecs', '编解码', (15,), False),
+            ('playback', '播放与声音', (1, 12, 2, 3, 5, 11), False),
+            ('following', '关注与预览', (0, 6, 7, 8, 9), False),
+            ('codecs', '编解码', (13,), False),
             ('normalization', '音量均衡', (4, row), True),
         ), anchor=self._checks['sidebar_platform_logos'])
         following = self.sections.section('following').grid
@@ -295,10 +289,12 @@ class GeneralSettingsPage(QWidget):
         collapse_row = following.rowCount()
         following.addWidget(collapse_label, collapse_row, 0)
         following.addWidget(self.folder_collapse_mode, collapse_row, 1, Qt.AlignRight)
-        collapse_hint = QLabel('恢复原状：仅收起本次全部展开前已收起的文件夹；无记录时收起全部。')
-        collapse_hint.setObjectName('SettingsHint')
-        collapse_hint.setWordWrap(True)
-        following.addWidget(collapse_hint, collapse_row + 1, 0, 1, 2)
+        self.folder_collapse_hint = QLabel('恢复原状：仅收起本次全部展开前已收起的文件夹；无记录时收起全部。')
+        self.folder_collapse_hint.setObjectName('SettingsHint')
+        self.folder_collapse_hint.setWordWrap(True)
+        following.addWidget(self.folder_collapse_hint, collapse_row + 1, 0, 1, 2)
+        self.folder_collapse_mode.valueChanged.connect(self._show_folder_collapse_hint)
+        self._show_folder_collapse_hint(self.folder_collapse_mode.value())
         for key in ('playback', 'following', 'codecs'):
             self.sections.section(key).setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         self.sections._arrange()
@@ -306,6 +302,9 @@ class GeneralSettingsPage(QWidget):
         layout.addStretch(1)
         from .settings_contributions import GeneralContributions
         self.contributions = GeneralContributions(self, grid)
+
+    def _show_folder_collapse_hint(self, mode):
+        self.folder_collapse_hint.setVisible(mode == 'previous')
 
     def plugin_controls(self):
         return self.contributions.checks()

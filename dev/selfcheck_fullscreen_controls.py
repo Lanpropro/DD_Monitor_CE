@@ -15,6 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QPushButton, QWidget
 from ddm import app as app_module, skin_parts, theme
 from ddm.dialogs import GeneralSettingsPage
+from ddm.settings_appearance import AppearanceSettingsPage
 from ddm.widgets import TimeBadge
 from dev.selfcheck_tile_fullscreen import SilentPoller
 
@@ -320,7 +321,9 @@ def check_windowed_overlay(app):
     window.move(-10000, -10000)
     window.resize(1280, 800)
     window.show()
-    page = GeneralSettingsPage(window.settings)
+    page = AppearanceSettingsPage(window.settings)
+    transparent_switch = page.windowed_transparent_controls
+    auto_hide_switch = page.windowed_auto_hide_controls
     first, second, empty = window.wall.tiles[:3]
     original_video = QRect(first.video.geometry())
     video_handles = [tile.video.winId() for tile in (first, second)]
@@ -344,10 +347,10 @@ def check_windowed_overlay(app):
     try:
         assert original_video.bottom() < first.bottom.tile_y()
         assert not page.values()[key]
-        assert page.sections.section('playback').isAncestorOf(page._checks[key])
-        assert not page.values()[auto_hide] and not page._checks[auto_hide].isEnabled()
-        page._checks[key].click()
-        assert page._checks[auto_hide].isEnabled()
+        assert page.sections.section('controls').isAncestorOf(transparent_switch)
+        assert not page.values()[auto_hide] and not auto_hide_switch.isEnabled()
+        transparent_switch.click()
+        assert auto_hide_switch.isEnabled()
         with patch.object(window, '_restart_codec_tile') as restart:
             apply_changes(window, {'settings': {key: page.values()[key]}})
             app.processEvents()
@@ -520,7 +523,7 @@ def check_windowed_overlay(app):
             check_bar(second)
 
         geometry = QRect(first.video.geometry())
-        page._checks[auto_hide].click()
+        auto_hide_switch.click()
         apply_changes(window, {'settings': {auto_hide: page.values()[auto_hide]}})
         assert window.current_state()['settings'][auto_hide]
         with patch('ddm.tile_controls.QCursor.pos') as pointer, \
@@ -588,7 +591,7 @@ def check_windowed_overlay(app):
                 window._exit_fullscreen()
                 assert first.bottom.windowed_overlay
 
-        page._checks[auto_hide].click()
+        auto_hide_switch.click()
         apply_changes(window, {'settings': {auto_hide: page.values()[auto_hide]}})
         first.set_controls_visible(False)
         check_bar(first)

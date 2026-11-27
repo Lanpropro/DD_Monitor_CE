@@ -228,9 +228,11 @@ class SettingsLayoutTests(unittest.TestCase):
         card = page.sections.section('codecs')
         self.assertTrue(card.isAncestorOf(page.codec_editor))
         self.assertTrue(page.codec_editor.isVisible())
+        self.assertTrue(page.codec_editor.decode_hint.isHidden())
         self.assertLess(card.height(), page.sections.section('playback').height())
         with patch('ddm.dialogs.CodecSettingsDialog') as factory:
             page.codec_editor.source_buttons['hevc'].click()
+            self.assertTrue(page.codec_editor.decode_hint.isHidden())
             page.codec_editor.decode_control.setCurrentIndex(page.codec_editor.decode_control.findData('none'))
             factory.assert_not_called()
         for width in (760, 1200):
@@ -242,8 +244,13 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertEqual(self.dialog.settings()['decode_mode'], 'none')
             select = page.codec_editor.decode_control
             self.assertLessEqual(select.geometry().right(), page.codec_editor.width())
+            self.assertTrue(page.codec_editor.decode_hint.isVisible())
             self.assertEqual(page.codec_editor.decode_hint.text(), config.DECODE_HINTS['none'])
+        select.setCurrentIndex(select.findData('auto'))
+        self.assertTrue(page.codec_editor.decode_hint.isVisible())
+        self.assertEqual(page.codec_editor.decode_hint.text(), config.DECODE_HINTS['auto'])
         self.dialog._reset_current()
+        self.assertTrue(page.codec_editor.decode_hint.isHidden())
         self.assertEqual(page.values()['bili_codec'], config.DEFAULT_SETTINGS['bili_codec'])
         self.assertEqual(page.values()['decode_mode'], config.DEFAULT_SETTINGS['decode_mode'])
 
@@ -261,6 +268,7 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertEqual(restored.settings()['bili_codec'], 'av1')
             self.assertEqual(restored.settings()['decode_mode'], 'dxva2')
             self.assertFalse(restored.general_page.codec_editor.isHidden())
+            self.assertTrue(restored.general_page.codec_editor.decode_hint.isHidden())
         finally:
             for dialog in (draft, restored):
                 if dialog is not None:
@@ -404,6 +412,57 @@ class SettingsLayoutTests(unittest.TestCase):
             else:
                 self.assertLess(theme_card.geometry().bottom(), material_card.y())
             self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
+
+    def test_appearance_control_bar_switches_save_and_reload(self):
+        transparent_key = 'windowed_transparent_controls'
+        auto_hide_key = 'windowed_auto_hide_controls'
+        general = self.page(0)
+        self.assertNotIn(transparent_key, general.values())
+        self.assertNotIn(auto_hide_key, general.values())
+        self.dialog.auto_save.start()
+        requests = []
+        self.dialog.auto_save.requested.connect(requests.append)
+        page = self.page(self.dialog.PAGE_INDEX['appearance'])
+        self.assertTrue(self.dialog.auto_save.flush())
+        self.assertEqual(requests, [])
+        card = page.sections.section('controls')
+        transparent = page.windowed_transparent_controls
+        auto_hide = page.windowed_auto_hide_controls
+        self.assertEqual([label.text() for label in card.findChildren(QLabel)],
+                         ['控制栏', '使用透明控制栏', '非全屏时自动收起控制栏'])
+        self.assertFalse(auto_hide.isEnabled())
+        for width in (760, 1200):
+            self.dialog.resize(width, 800)
+            settle()
+            for switch in (transparent, auto_hide):
+                self.assertTrue(card.isAncestorOf(switch))
+                self.assertLessEqual(switch.geometry().right(), card.width())
+            self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
+
+        transparent.click()
+        self.assertTrue(auto_hide.isEnabled())
+        auto_hide.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requests[-1], {'settings': {transparent_key: True, auto_hide_key: True}})
+        self.dialog.auto_save.acknowledge()
+        restored = SettingsDialog(self.dialog.settings(), {}, preview=True)
+        try:
+            self.assertTrue(restored.settings()[transparent_key])
+            self.assertTrue(restored.settings()[auto_hide_key])
+            restored_page = restored.appearance_page
+            self.assertTrue(restored_page.windowed_transparent_controls.isChecked())
+            self.assertTrue(restored_page.windowed_auto_hide_controls.isChecked())
+            self.assertTrue(restored_page.windowed_auto_hide_controls.isEnabled())
+        finally:
+            restored.close()
+            restored.deleteLater()
+        transparent.click()
+        self.assertFalse(auto_hide.isEnabled())
+        self.assertTrue(auto_hide.isChecked())
+        transparent.click()
+        self.dialog._reset_current()
+        self.assertEqual(requests[-1], {'settings': {transparent_key: False, auto_hide_key: False}})
+        self.dialog.auto_save.acknowledge()
 
     def test_material_blur_strength_changes_cached_background_pixels(self):
         import tempfile
