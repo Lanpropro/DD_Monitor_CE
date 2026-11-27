@@ -346,6 +346,7 @@ def check_remove_prompt(app):
         for action, result in (('cancel', PluginRemovePrompt.Rejected),
                                ('escape', PluginRemovePrompt.Rejected),
                                ('close', PluginRemovePrompt.Rejected),
+                               ('title-close', PluginRemovePrompt.Rejected),
                                ('enter', PluginRemovePrompt.Rejected),
                                ('delete', PluginRemovePrompt.Accepted)):
             prompt = PluginRemovePrompt('国内直播平台')
@@ -355,12 +356,24 @@ def check_remove_prompt(app):
             assert prompt.cancel_button.text() == '取消' and prompt.cancel_button.isDefault()
             assert prompt.delete_button.text() == '删除'
             assert prompt.cancel_button.objectName() == 'IconButton'
-            assert prompt.delete_button.objectName() == 'PrimaryButton'
+            assert prompt.delete_button.objectName() == 'DangerButton'
+            assert prompt.windowFlags() & Qt.FramelessWindowHint
+            if action == 'cancel':
+                prompt.setAttribute(Qt.WA_ShowWithoutActivating)
+                prompt.move(-10000, -10000)
+                prompt.show()
+                app.processEvents()
+                assert prompt.titlebar.close_button.isVisible()
+                image = prompt.grab().toImage()
+                assert image.pixelColor(0, 0).alpha() == 0
+                assert image.pixelColor(image.width() // 2, 5) == theme.qcolor(theme.BG)
             if action in ('escape', 'enter'):
                 key = Qt.Key_Escape if action == 'escape' else Qt.Key_Return
                 QTimer.singleShot(0, lambda prompt=prompt, key=key: QTest.keyClick(prompt, key))
             elif action == 'close':
                 QTimer.singleShot(0, prompt.close)
+            elif action == 'title-close':
+                QTimer.singleShot(0, prompt.titlebar.close_button.click)
             else:
                 button = prompt.cancel_button if action == 'cancel' else prompt.delete_button
                 QTimer.singleShot(0, button.click)

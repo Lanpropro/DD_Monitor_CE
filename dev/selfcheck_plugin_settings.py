@@ -89,7 +89,7 @@ def main():
         assert dialog.plugin_page.checks["new_plugin"].isChecked()
         assert next(item for item in manager.catalog() if item["id"] == "new_plugin") == {
             "id": "new_plugin", "name": "新插件", "description": "来自清单",
-            "version": "2.0", "enabled": True, "status": "待重启", "reason": ""}
+            "version": "2.0", "icon_png": "", "enabled": True, "status": "待重启", "reason": ""}
         assert "new_plugin" in manager.enabled
         restarted = plugin_api.PluginManager(plugins_dir=root, enabled=manager.enabled)
         restarted.load()
@@ -131,6 +131,16 @@ def main():
         with patch.object(PluginRemovePrompt, 'exec', return_value=PluginRemovePrompt.Rejected):
             delete.click()
         assert os.path.isdir(os.path.join(root, "new_plugin")), "取消删除应保留插件"
+        with patch.object(PluginRemovePrompt, 'exec', return_value=PluginRemovePrompt.Accepted) as execute, \
+                patch.object(manager, 'remove_plugin', side_effect=OSError('文件被占用')):
+            delete.click()
+            assert execute.call_count == 2
+            prompt = next(prompt for prompt in dialog.plugin_page.findChildren(PluginRemovePrompt)
+                          if prompt.windowTitle() == '删除插件失败')
+            assert prompt.detail.text() == '文件被占用'
+            assert prompt.delete_button.isHidden() and prompt.cancel_button.text() == '关闭'
+        assert 'new_plugin' in dialog.plugin_page.checks
+        assert os.path.isdir(os.path.join(root, 'new_plugin'))
         with patch.object(PluginRemovePrompt, 'exec', return_value=PluginRemovePrompt.Accepted):
             delete.click()
         assert not os.path.exists(os.path.join(root, "new_plugin"))

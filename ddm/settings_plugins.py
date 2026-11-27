@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (
 from .plugin_card_layout import PluginCardLayout
 from . import theme
 from .motion import AnimatedDialog, SlidingTabs
-from .ui import ActionButton, SettingsSurface, DisclosureButton, ElidedLabel, ToggleSwitch, page_header as _page_head
+from .settings_window import SettingsTitleBar
+from .ui import ActionButton, SettingsSurface, DisclosureButton, ElidedLabel, HintLabel, ToggleSwitch, page_header as _page_head
 from .search import matches_query
 
 
@@ -16,12 +17,25 @@ class PluginRemovePrompt(AnimatedDialog):
     def __init__(self, plugin_name, parent=None):
         super().__init__(parent)
         self.setWindowTitle('删除插件')
+        self.setWindowFlag(Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setObjectName('PluginRemovePrompt')
+        self.setStyleSheet('#PluginRemovePrompt {background: palette(window); '
+                           'border: 1px solid palette(dark); border-radius: 22px;}')
         self.setMinimumWidth(440)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
-        layout.setSpacing(20)
-        layout.addLayout(_page_head('删除这个插件？',
-            f'将删除插件“{plugin_name}”及其文件。\n已加载的插件将在重启后停止运行。'))
+        layout.setContentsMargins(20, 12, 20, 18)
+        layout.setSpacing(14)
+        self.titlebar = SettingsTitleBar(self)
+        self.titlebar.setMinimumHeight(38)
+        self.titlebar.row.setContentsMargins(0, 0, 0, 0)
+        self.titlebar.breadcrumb.setText(self.windowTitle())
+        self.titlebar.close_button.setAccessibleName('关闭删除插件确认')
+        self.titlebar.close_button.setToolTip('取消删除')
+        layout.addWidget(self.titlebar)
+        self.detail = HintLabel(f'将删除插件“{plugin_name}”及其文件。\n已加载的插件将在重启后停止运行。')
+        self.detail.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.detail)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
         self.cancel_button = ActionButton('取消')
@@ -29,12 +43,23 @@ class PluginRemovePrompt(AnimatedDialog):
         self.cancel_button.clicked.connect(self.reject)
         buttons.addWidget(self.cancel_button)
         self.delete_button = ActionButton('删除')
-        self.delete_button.setObjectName('PrimaryButton')
+        self.delete_button.setObjectName('DangerButton')
         self.delete_button.setAutoDefault(False)
         self.delete_button.clicked.connect(self.accept)
         buttons.addWidget(self.delete_button)
         layout.addLayout(buttons)
         self.cancel_button.setFocus()
+
+    def show_error(self, error):
+        self.setWindowTitle('删除插件失败')
+        self.titlebar.breadcrumb.setText(self.windowTitle())
+        self.titlebar.close_button.setAccessibleName('关闭删除失败提示')
+        self.titlebar.close_button.setToolTip('关闭')
+        self.detail.setText(str(error))
+        self.delete_button.hide()
+        self.cancel_button.setText('关闭')
+        self.cancel_button.setFocus()
+        self.exec()
 
 
 class PluginSettingsPage(QWidget):
@@ -65,6 +90,10 @@ class PluginSettingsPage(QWidget):
         self.install_button.clicked.connect(self._install)
         actions = QHBoxLayout()
         actions.addWidget(self.install_button)
+        self.drop_feedback = HintLabel('松开鼠标安装插件包')
+        self.drop_feedback.setStyleSheet('color: palette(highlight); font-weight: 600;')
+        self.drop_feedback.hide()
+        actions.addWidget(self.drop_feedback)
         actions.addStretch(1)
         layout.addLayout(actions)
 
@@ -115,7 +144,11 @@ class PluginSettingsPage(QWidget):
         self.store_page.controlsChanged.connect(self._sync_update_buttons)
         self._show_update_notes(self.store_page.offers)
         layout.addWidget(self.tabs, 1)
-        self.installed_scroll.viewport().installEventFilter(self)
+        self._package_drop_targets = (self.installed_scroll.viewport(), self.store_page.scroll.viewport(),
+                                      self.installed_browser.search, self.store_page.search)
+        for target in self._package_drop_targets:
+            target.setAcceptDrops(True)
+            target.installEventFilter(self)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -220,9 +253,20 @@ class PluginSettingsPage(QWidget):
         self.installed_scroll.verticalScrollBar().setValue(0 if reset_scroll else position)
 
     def eventFilter(self, watched, event):
-        if watched is self.installed_scroll.viewport() and event.type() == QEvent.Resize:
+        kind = event.type()
+        if watched is self.installed_scroll.viewport() and kind == QEvent.Resize:
             if event.size().width() != event.oldSize().width():
                 self._filter_installed(reset_scroll=False)
+        elif watched in self._package_drop_targets:
+            if kind == QEvent.DragLeave and not self.drop_feedback.isHidden():
+                self.dragLeaveEvent(event)
+                return True
+            if kind in (QEvent.DragEnter, QEvent.DragMove, QEvent.Drop) and event.mimeData().hasUrls():
+                if kind == QEvent.Drop:
+                    self.dropEvent(event)
+                else:
+                    self.dragEnterEvent(event)
+                return True
         return super().eventFilter(watched, event)
 
     def _installed_selection_changed(self, _checked):
@@ -344,13 +388,13 @@ class PluginSettingsPage(QWidget):
         try:
             if prompt.exec() != PluginRemovePrompt.Accepted:
                 return
+            try:
+                self.manager.remove_plugin(plugin_id)
+            except (OSError, ValueError) as error:
+                prompt.show_error(error)
+                return
         finally:
             prompt.deleteLater()
-        try:
-            self.manager.remove_plugin(plugin_id)
-        except (OSError, ValueError) as error:
-            QMessageBox.warning(self, "删除插件失败", str(error))
-            return
         del self.checks[plugin_id]
         self.card_details.pop(plugin_id, None)
         self.update_buttons.pop(plugin_id, None)
@@ -368,24 +412,38 @@ class PluginSettingsPage(QWidget):
         self.changed.emit()
         self._filter_installed(reset_scroll=False)
 
+    def _package_paths(self, event):
+        if self.manager is None or not event.possibleActions() & Qt.CopyAction:
+            return []
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        return [path for path in paths if path.lower().endswith(('.zip', '.exe'))]
+
     def dragEnterEvent(self, event):
-        urls = event.mimeData().urls()
-        if (self.manager is not None and urls and all(
-                url.isLocalFile() and url.toLocalFile().lower().endswith((".zip", ".exe"))
-                for url in urls)):
-            event.acceptProposedAction()
+        accepted = bool(self._package_paths(event))
+        self.drop_feedback.setVisible(accepted)
+        self._accept_package_drop(event, accepted)
+
+    def dropEvent(self, event):
+        paths = self._package_paths(event)
+        self.drop_feedback.hide()
+        self._accept_package_drop(event, bool(paths))
+        for path in paths:
+            self._install_archive(path)
+
+    @staticmethod
+    def _accept_package_drop(event, accepted):
+        if accepted:
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
         else:
             event.ignore()
 
-    def dropEvent(self, event):
-        self.dragEnterEvent(event)
-        if not event.isAccepted():
-            return
-        for url in event.mimeData().urls():
-            self._install_archive(url.toLocalFile())
-
     def dragMoveEvent(self, event):
         self.dragEnterEvent(event)
+
+    def dragLeaveEvent(self, event):
+        self.drop_feedback.hide()
+        event.accept()
 
     def _install(self):
         archive, _ = QFileDialog.getOpenFileName(self, "装载插件", "", "插件包 (*.zip *.exe)")
