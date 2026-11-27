@@ -1406,7 +1406,7 @@ def exercise_parallel(app, window, directory):
         ready(app, main_player)
         handle, generation = int(main.video.winId()), main_player.state_generation
         main_parent = wall.parentWidget()
-        assert pip.start([0, '3199'], parallel=True)
+        assert pip.start([0, '3199'], parallel=True, move_wall_streams=False)
         panes = list(pip.parallel_tiles)
         assert len(panes) == 2
         wait_for_players(panes)
@@ -1445,6 +1445,20 @@ def exercise_parallel(app, window, directory):
         assert window.players[main] is main_player and main_player.state_generation == generation
         assert int(main.video.winId()) == handle and wall.parentWidget() is main_parent
         assert wall.isVisible() and window.isVisible() and not window.isMinimized()
+
+        assert pip.start([0], parallel=True, move_wall_streams=True)
+        assert not wall.tiles[0].room.get('room_id')
+        assert list(pip.parallel_tiles) == [main]
+        wait_for_players([main])
+        moved_player = window.players[main]
+        ready(app, moved_player)
+        assert moved_player is not main_player
+        assert main.window() is pip.floating and list(window.players) == [main]
+        pip.floating.close()
+        wait_for_players([main])
+        ready(app, window.players[main])
+        assert window.players[main] is not moved_player
+        assert wall.tiles[0] is main and main.window() is window
 
 
 def main():
