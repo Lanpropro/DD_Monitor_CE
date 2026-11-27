@@ -484,6 +484,27 @@ class SettingsNavigationTests(unittest.TestCase):
             drop(editor.calendar.drop_area, bitmap)
             self.assertEqual(load.call_args.args[0].size(), image.size())
 
+            thumbnail = 'https://i1.hdslb.com/bfs/new_dyn/calendar.png@264w_264h_1e_1c.avif'
+            web.setHtml(f'<img src="{thumbnail}">')
+            web.setImageData(image)
+            drop(editor.calendar.drop_area, web)
+            load.assert_called_with(QUrl(thumbnail))
+
+            enlarged = QMimeData()
+            enlarged.setHtml('<img src="//i1.hdslb.com/bfs/new_dyn/calendar.png@1052w_!web-dynamic.avif">')
+            drop(editor.calendar.drop_area, enlarged)
+            load.assert_called_with(QUrl('https://i1.hdslb.com/bfs/new_dyn/calendar.png@1052w_!web-dynamic.avif'))
+
+        loader = editor.calendar.loader
+        with patch.object(loader, '_get') as get:
+            loader.load(QUrl(thumbnail))
+            get.assert_called_once_with(QUrl('https://i1.hdslb.com/bfs/new_dyn/calendar.png@2560w.webp'),
+                                        QUrl('https://i1.hdslb.com/bfs/new_dyn/calendar.png'))
+            get.reset_mock()
+            direct = QUrl('https://example.com/calendar@256w.webp')
+            loader.load(direct)
+            get.assert_called_once_with(direct)
+
     def test_recording_keywords_add_with_enter_and_save_pending_text(self):
         editor = RecordingScheduleDialog(None, (), ('existing',))
         self.addCleanup(editor.deleteLater)
