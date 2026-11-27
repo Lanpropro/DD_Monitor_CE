@@ -783,16 +783,21 @@ QCheckBox::indicator:checked {{
     background: {ACCENT};
     border: 1px solid {ACCENT};
 }}
-QSpinBox, QDoubleSpinBox {{
+QSpinBox, QDoubleSpinBox, QTimeEdit {{
     background: {CONTENT};
     border: 1px solid {BORDER};
     border-radius: {RADIUS_MD}px;
     padding: 5px 8px;
     color: {TEXT1};
 }}
-QSpinBox:focus, QDoubleSpinBox:focus {{
+QSpinBox:focus, QDoubleSpinBox:focus, QTimeEdit:focus {{
     border: 1px solid {ACCENT};
     background: {CONTENT_HOVER};
+}}
+QTimeEdit QLineEdit, QTimeEdit QLineEdit:focus {{
+    background: transparent;
+    border: none;
+    padding: 0;
 }}
 QSpinBox::up-button, QSpinBox::down-button,
 QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
@@ -1393,6 +1398,9 @@ QPushButton#IconButton[cacheRefreshing="true"]:disabled {{
     padding: 0 14px;
     color: #04161f;
     font-weight: 700;
+}}
+#RecordingScheduleDialog #PrimaryButton:disabled {{
+    background: {CONTENT}; color: {TEXT3}; border: 1px solid {BORDER_STRONG};
 }}
 #PrimaryButton:hover {{
     background: {style_mix("ACCENT", "#ffffff", 0.12)};

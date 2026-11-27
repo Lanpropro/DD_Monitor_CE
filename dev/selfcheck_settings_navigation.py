@@ -352,6 +352,34 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertEqual(profiles['1002']['recording_title_keywords'], ('决赛',))
         self.assertEqual(page.cards[('1002',)].schedule_hint.text(), '按标题匹配')
 
+    def test_recording_plan_editor_uses_settings_controls_and_marks_only_overnight_rows(self):
+        from ddm.settings_window import SettingsTitleBar
+        from ddm.ui import NavigationButton
+
+        dialog = RecordingScheduleDialog(None, ((4, 1200, 1320), (5, 1380, 60)), ('决赛',))
+        self.addCleanup(dialog.deleteLater)
+        dialog.setAttribute(Qt.WA_ShowWithoutActivating)
+        accepted = []
+        dialog.accepted.connect(lambda: accepted.append(dialog.schedule()))
+        dialog.show()
+        APP.processEvents()
+        self.assertIsInstance(dialog.titlebar, SettingsTitleBar)
+        self.assertTrue(dialog.windowFlags() & Qt.FramelessWindowHint)
+        self.assertEqual(dialog.save.objectName(), 'PrimaryButton')
+        self.assertEqual(dialog.keyword_input.accessibleName(), '直播间标题关键词')
+        same_day, overnight = dialog.rows
+        self.assertEqual(same_day[-1].text(), '')
+        self.assertEqual(overnight[-1].text(), '次日')
+        self.assertEqual(same_day[1].height(), same_day[2].height())
+        same_day[3].setTime(same_day[2].time())
+        self.assertFalse(dialog.save.isEnabled())
+        self.assertTrue(dialog.error.isVisible())
+        same_day[0].findChild(NavigationButton).click()
+        self.assertTrue(dialog.save.isEnabled())
+        self.assertFalse(dialog.error.isVisible())
+        dialog.save.click()
+        self.assertEqual(accepted, [((5, 1380, 60),)])
+
     def test_streamer_monitor_card_groups_and_fits_wide_and_narrow_windows(self):
         settings = {'notice_windows_recording': True, 'streamer_defaults': {
             '1001': {'name': '布局示例', 'monitor_live': True, 'auto_record': True}}}

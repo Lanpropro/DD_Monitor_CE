@@ -1,56 +1,106 @@
 """Recording conditions for a streamer or a merged monitoring card."""
-from PySide6.QtCore import QTime
+from PySide6.QtCore import QRectF, Qt, QTime
+from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+    QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
     QTimeEdit, QVBoxLayout, QWidget,
 )
 
+from . import theme
+from .corner_geometry import continuous_path
 from .recording_schedule import WEEKDAYS, normalize_schedule, normalize_title_keywords
-from .ui import SelectControl
+from .settings_window import SettingsTitleBar
+from .ui import ActionButton, HintLabel, NavigationButton, SelectControl, page_header
 
 
 class RecordingScheduleDialog(QDialog):
     def __init__(self, parent, schedule, keywords=()):
-        super().__init__(parent)
+        super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
         self.setWindowTitle('编辑录制计划')
-        self.resize(520, 420)
+        self.setObjectName('RecordingScheduleDialog')
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setProperty('customControlSurface', True)
+        theme.signals().changed.connect(self.update)
+        bounds = self.screen().availableGeometry()
+        self.resize(min(520, bounds.width() - 32), min(390, bounds.height() - 32))
         self.rows = []
         outer = QVBoxLayout(self)
-        description = QLabel('时段和关键词可只填一项。都填写时，直播须在时段内且标题包含任一关键词才开录。')
-        description.setWordWrap(True)
-        outer.addWidget(description)
-        keyword_label = QLabel('直播间标题关键词')
+        outer.setContentsMargins(20, 16, 20, 16)
+        outer.setSpacing(12)
+
+        self.titlebar = SettingsTitleBar(self)
+        header = self.titlebar.row
+        header.setContentsMargins(0, 0, 0, 0)
+        self.titlebar.breadcrumb.hide()
+        header.takeAt(1)
+        header.insertLayout(0, page_header(
+            self.windowTitle(), '时段和关键词可只填一项。都填写时，须在时段内且标题包含任一关键词才开录。'), 1)
+        close = self.titlebar.close_button
+        close.setAccessibleName('关闭录制计划')
+        close.setToolTip('取消编辑')
+        header.setAlignment(close, Qt.AlignTop)
+        outer.addWidget(self.titlebar)
+
+        keyword_label = QLabel('直播间标题关键词', objectName='SettingsSectionTitle')
         self.keyword_input = QLineEdit('、'.join(keywords))
         self.keyword_input.setPlaceholderText('多个关键词用逗号或顿号分隔')
+        self.keyword_input.setAccessibleName(keyword_label.text())
         keyword_label.setBuddy(self.keyword_input)
         outer.addWidget(keyword_label)
         outer.addWidget(self.keyword_input)
-        timing = QLabel('每周录制时段（电脑本地时间，结束早于开始时跨至次日）')
-        timing.setWordWrap(True)
-        outer.addWidget(timing)
-        scroll = QScrollArea(self)
+
+        card = QFrame(self, objectName='PluginCard')
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(12, 10, 12, 10)
+        column_header = QHBoxLayout()
+        column_header.addWidget(QLabel('每周录制时段', objectName='SettingsSectionTitle'), 1)
+        add = ActionButton('添加时段', card)
+        add.setAutoDefault(False)
+        add.clicked.connect(lambda: self.add_row())
+        column_header.addWidget(add)
+        card_layout.addLayout(column_header)
+        card_layout.addWidget(HintLabel('按电脑本地时间执行，结束早于开始时跨至次日。'))
+        scroll = QScrollArea(card)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidgetResizable(True)
-        body = QWidget(scroll)
+        scroll.viewport().setAutoFillBackground(False)
+        body = QWidget()
+        body.setAutoFillBackground(False)
         self.row_layout = QVBoxLayout(body)
+        self.row_layout.setContentsMargins(0, 4, 4, 0)
+        self.row_layout.setSpacing(8)
         self.row_layout.addStretch()
         scroll.setWidget(body)
-        outer.addWidget(scroll, 1)
-        add = QPushButton('添加时段')
-        add.clicked.connect(lambda: self.add_row())
-        outer.addWidget(add)
-        self.error = QLabel('开始与结束时间相同，请修改或删除该时段。')
-        self.error.setWordWrap(True)
+        card_layout.addWidget(scroll, 1)
+        outer.addWidget(card, 1)
+        self.error = HintLabel('开始与结束时间相同，请修改或删除该时段。')
         outer.addWidget(self.error)
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        self.save = buttons.button(QDialogButtonBox.Save)
-        self.save.setText('保存')
-        buttons.button(QDialogButtonBox.Cancel).setText('取消')
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        outer.addWidget(buttons)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        cancel = ActionButton('取消', self)
+        cancel.setAutoDefault(False)
+        cancel.clicked.connect(self.reject)
+        self.save = ActionButton('保存', self)
+        self.save.setObjectName('PrimaryButton')
+        self.save.setDefault(True)
+        self.save.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(self.save)
+        outer.addLayout(buttons)
         for row in schedule:
             self.add_row(*row)
         self._validate()
+        self.keyword_input.setFocus(Qt.OtherFocusReason)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        path = continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 22)
+        painter.fillPath(path, theme.qcolor(theme.BG))
+        painter.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
+        painter.drawPath(path)
 
     def add_row(self, day=0, start=20 * 60, end=22 * 60):
         row = QWidget(self)
@@ -64,9 +114,12 @@ class RecordingScheduleDialog(QDialog):
         for field, label in ((opening, '开始时间'), (closing, '结束时间')):
             field.setDisplayFormat('HH:mm')
             field.setAccessibleName(label)
+            field.setFixedHeight(theme.CONTROL_HEIGHT)
             field.timeChanged.connect(self._validate)
-        next_day = QLabel('次日')
-        remove = QPushButton('删除')
+        next_day = HintLabel('次日')
+        next_day.setFixedWidth(next_day.sizeHint().width())
+        remove = NavigationButton('删除时段', 'clear', row)
+        remove.setAutoDefault(False)
         item = (row, weekday, opening, closing, next_day)
         remove.clicked.connect(lambda: self._remove(item))
         for widget in (weekday, opening, closing, next_day, remove):
@@ -85,7 +138,7 @@ class RecordingScheduleDialog(QDialog):
     def _validate(self):
         valid = True
         for _, _, opening, closing, next_day in self.rows:
-            next_day.setEnabled(closing.time() < opening.time())
+            next_day.setText('次日' if closing.time() < opening.time() else '')
             valid = valid and opening.time() != closing.time()
         self.error.setVisible(not valid)
         self.save.setEnabled(valid)
