@@ -262,7 +262,12 @@ class NotificationTests(unittest.TestCase):
             self.assertEqual(control.toolTip(), text)
             self.assertEqual(background_labels[title].toolTip(), text)
         self.assertIsNone(background.findChild(QLabel, 'SettingsHint'))
+        reception = page.sections.section('live')
+        self.assertEqual(reception.grid.itemAtPosition(2, 0).widget().text(), '全屏时隐藏弹窗')
+        self.assertEqual(reception.grid.itemAtPosition(4, 0).widget().text(),
+                         '在「主播监控」按主播设置开播和录制通知。')
         retention = page.sections.section('persistence')
+        self.assertEqual(retention.grid.itemAtPosition(4, 0).widget().text(), '操作结果')
         self.assertEqual(retention.grid.itemAtPosition(5, 0).widget().text(),
                          '两种方式都可在通知菜单查看记录。')
         for mode in ('light', 'dark'):

@@ -96,13 +96,13 @@ class NotificationSettingsPage(QWidget):
     ITEMS = [
         ('notifications_enabled', '显示应用内通知'),
         ('live_alert', '启用开播提醒（顶部提示与关注栏动效）'),
-        ('notice_hide_fullscreen', '全屏时不弹出通知'),
+        ('notice_hide_fullscreen', '全屏时隐藏弹窗'),
         ('notice_windows_recording', '使用 Windows 通知'),
         ('notice_persist_updates', '软件和插件更新'),
         ('notice_persist_pinned_live', '置顶主播开播'),
         ('notice_persist_live', '其他主播开播'),
         ('notice_persist_warning', '警告和失败提示'),
-        ('notice_persist_info', '普通操作结果'),
+        ('notice_persist_info', '操作结果'),
     ]
 
     def __init__(self, settings, parent=None):
@@ -176,7 +176,7 @@ class NotificationSettingsPage(QWidget):
             self._states[key] = state
         self.windows_recording_notice = self._checks['notice_windows_recording']
         for card, row, text in (
-                (reception, reception_count, '在「主播监控」为指定主播设置开播提醒方式和自动录制状态通知。'),
+                (reception, reception_count, '在「主播监控」按主播设置开播和录制通知。'),
                 (persistence, 5, '两种方式都可在通知菜单查看记录。')):
             hint = QLabel(text)
             hint.setObjectName('SettingsHint')
