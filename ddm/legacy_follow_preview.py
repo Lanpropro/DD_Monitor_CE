@@ -1,7 +1,7 @@
 """Asynchronous room lookup and duplicate display for original DD Monitor exports."""
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import Qt, QThread, Signal, Slot
+from PySide6.QtCore import QThread, Signal, Slot
 from PySide6.QtWidgets import QLabel
 
 from . import bili
@@ -90,8 +90,7 @@ class LegacyFollowPreview(FollowImportDialog):
         super().__init__(rooms, self.followed.keys(), owner, folders=folders,
                          folder_creator=self.sidebar.create_folder, sidebar_avatars=sidebar_avatars)
         self.search_edit.setPlaceholderText("搜索主播名称或房间号")
-        self.hide_existing.setText("隐藏已关注")
-        self.hide_existing.setToolTip("隐藏已经在本机关注列表里的主播")
+        self.hide_existing.setToolTip("隐藏已添加到本机关注栏的主播")
         self.status = QLabel(self)
         self.status.setObjectName("SettingsHint")
         self.status.setWordWrap(True)
@@ -191,9 +190,8 @@ class LegacyFollowPreview(FollowImportDialog):
         if room_id != canonical:
             tooltip += f"（旧版房间号 {room_id}）"
         if room_id in self.existing:
-            item.setData(Qt.AccessibleDescriptionRole, "已关注")
             folder = self.followed_folders.get(canonical) or self.followed_folders[room_id]
-            tooltip += f"\n已在本机关注 · {folder['name']}"
+            tooltip += f"\n已添加到本机关注栏 · {folder['name']}"
         item.setToolTip(tooltip)
 
     def import_rooms(self):
