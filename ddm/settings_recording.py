@@ -92,7 +92,7 @@ class RecordingSettingsPage(QWidget):
             self.format.setItemData(self.format.count() - 1, hint, Qt.ToolTipRole)
         self.codec = SelectControl()
         for label, value, hint in (
-                ('原始流直存', 'copy', '直接保存原始流，画质不变、负载低；改动码率或帧率会自动切换为 H.264 重编码。'),
+                ('原始流直存', 'copy', '直接保存原始流，画质不变、负载低。'),
                 ('H.264 重编码', 'h264', '重新编码为 H.264 视频和 AAC 音频；下方码率、帧率与编码器设置生效。')):
             self.codec.addItem(label, value)
             self.codec.setItemData(self.codec.count() - 1, hint, Qt.ToolTipRole)
@@ -118,7 +118,7 @@ class RecordingSettingsPage(QWidget):
         self.segment_minutes = QSpinBox()
         self.segment_minutes.setRange(1, 1440)
         self.segment_minutes.setAccessibleName('自动分段时长')
-        self.segment_minutes.setToolTip('达到设定时长后保存当前文件，并继续录制下一个文件。')
+        self.segment_minutes.setToolTip('每隔设定时长保存一段，继续录制。')
         self.segment_stepper = StepperControl(self.segment_minutes)
         for row, (title, control, unit) in enumerate((
                 ('输出格式', self.format, ''), ('编码方式', self.codec, ''),
@@ -139,7 +139,7 @@ class RecordingSettingsPage(QWidget):
         self.replay_max.setRange(0, 99)
         self.replay_max.setSpecialValueText('不限制')
         self.replay_max.setAccessibleName('缓存格子数上限')
-        self.replay_max.setToolTip('所有播放格子模式下最多创建几个缓存；0 表示不限制。每格额外拉取一路直播流，手动开启模式不使用此上限。')
+        self.replay_max.setToolTip('仅对「所有播放格子」生效。0 表示不限制。')
         self.replay_max_stepper = StepperControl(self.replay_max)
         self.replay_minutes = QSpinBox()
         self.replay_minutes.setRange(1, 60)
