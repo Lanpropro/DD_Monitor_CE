@@ -110,7 +110,7 @@ class UpdateSettingsTests(unittest.TestCase):
 
     def test_source_and_exe_idle_busy_and_release_states(self):
         source = self.page(frozen=False)
-        self.assertIn('源码', source.status.text())
+        self.assertEqual(source.status.text(), '源码版可检查更新，需从仓库获取新版。')
         self.assertFalse(source.action.isEnabled())
         source._release_ready(self.offer())
         self.assertIn('源码', source.status.text())
@@ -119,6 +119,7 @@ class UpdateSettingsTests(unittest.TestCase):
             source.download_update()
             start.assert_not_called()
         exe = self.page()
+        self.assertEqual(exe.status.text(), '')
         self.assertFalse(exe.action.isEnabled())
         self.assertTrue(exe.check.isEnabled())
         exe._busy(True)
@@ -173,7 +174,8 @@ class UpdateSettingsTests(unittest.TestCase):
         self.assertEqual(page.action.text(), '重启并更新')
         self.assertTrue(page.action.property('updateReady'))
         self.assertFalse(page.action.icon().isNull())
-        self.assertIn('管理员授权', page.status.text())
+        self.assertEqual(page.status.text(), '更新包已就绪。重启前会保存设置并结束录制。'
+                         ' 更新程序文件时将请求管理员授权；取消授权会保留原版本。')
         saved.assert_not_called()
         self.assertFalse(page.install_requested)
         page.download_update()

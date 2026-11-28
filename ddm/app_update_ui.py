@@ -118,8 +118,8 @@ class AppUpdatePage(OnlinePage):
         self.data_page = DataSettingsPage()
         layout.addWidget(self.data_page)
         layout.addStretch(1)
-        self.status.setText('点击“检查更新”查询可下载的新版。' if getattr(sys, 'frozen', False) else
-                            '源码运行可检查版本；自动替换仅适用于 Windows EXE 版。')
+        if not getattr(sys, 'frozen', False):
+            self.status.setText('源码版可检查更新，需从仓库获取新版。')
         message = update_install.result_message(config.REPO, config.data_root(), version.VERSION)
         if message:
             self.status.setText(message)
@@ -158,7 +158,7 @@ class AppUpdatePage(OnlinePage):
                 path = Path(config.REPO) / filename
             notes = path.read_text(encoding='utf-8-sig')
         except OSError:
-            notes = '本地未附带当前版本的更新说明，可点击“打开发布页面”查看。'
+            notes = '本地无更新说明，可打开发布页面查看。'
         self.notes.setMarkdown(notes)
 
     def stop(self):
@@ -255,4 +255,4 @@ class AppUpdatePage(OnlinePage):
         self._transfer_progress(dict(self.download_state, phase='ready', percent=100))
         self.action.setText('重启并更新')
         permission = ' 更新程序文件时将请求管理员授权；取消授权会保留原版本。' if plan.get('elevate') else ''
-        self.status.setText('下载和校验完成。点击重启并更新，将先保存设置并收尾录制。' + permission)
+        self.status.setText('更新包已就绪。重启前会保存设置并结束录制。' + permission)
