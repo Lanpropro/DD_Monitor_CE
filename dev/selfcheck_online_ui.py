@@ -13,13 +13,51 @@ import zipfile
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtTest import QTest
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QTimer, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QTimer, Qt
+from PySide6.QtGui import QHoverEvent
 from PySide6.QtWidgets import QApplication, QFrame, QLabel
 from ddm import app as app_module, config, online, theme, update_install
 from ddm.dialogs import PluginRemovePrompt, SettingsDialog
 from ddm.online_ui import OnlinePage, PluginStorePage
 from ddm.version import VERSION, VERSION_TAG
 from ddm.plugins import PluginManager, read_manifest
+from ddm.settings_plugins import PluginSettingsPage
+
+
+def check_plugin_tab_hover(app):
+    with patch.object(PluginStorePage, 'open_catalog'):
+        page = PluginSettingsPage()
+        page.resize(620, 440)
+        page.setAttribute(Qt.WA_ShowWithoutActivating)
+        page.move(-10000, -10000)
+        page.show()
+        bar = page.tabs.tabBar()
+        outside = QPointF(-1, -1)
+        try:
+            for mode in ('dark', 'light'):
+                theme.apply(mode)
+                app.setStyleSheet(theme.qss())
+                for index in (0, 1):
+                    page.tabs.setCurrentIndex(1 - index)
+                    app.processEvents()
+                    tab = bar.tabRect(index)
+                    center = QPointF(tab.center())
+                    before = bar.grab().toImage()
+                    app.sendEvent(bar, QHoverEvent(QEvent.HoverMove, center, center, outside))
+                    hovered = bar.grab().toImage()
+                    scale = hovered.devicePixelRatio()
+                    edge_x = tab.left() + 4 if index == 0 else tab.right() - 4
+                    corner = QPoint(round(edge_x * scale), round((tab.top() + 4) * scale))
+                    middle = QPoint(round(edge_x * scale), round(tab.center().y() * scale))
+                    assert hovered.pixelColor(corner) == before.pixelColor(corner), (mode, index)
+                    assert hovered.pixelColor(middle) != before.pixelColor(middle), (mode, index)
+                    assert bar.currentIndex() == 1 - index
+                    app.sendEvent(bar, QHoverEvent(QEvent.HoverLeave, outside, outside, center))
+                    assert bar.grab().toImage() == before, (mode, index)
+        finally:
+            page.close()
+            theme.apply('dark')
+            app.setStyleSheet(theme.qss())
 
 
 def check_store_scroll(app, root):
@@ -514,6 +552,7 @@ def check_download_reopen(app, root):
 def main():
     app = QApplication([])
     app.setStyleSheet(theme.qss())
+    check_plugin_tab_hover(app)
     check_remove_prompt(app)
     ui_thread = threading.get_ident()
     with tempfile.TemporaryDirectory(prefix='ddm-online-ui-') as temporary, patch.object(config, 'REPO', temporary), \
