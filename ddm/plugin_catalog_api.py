@@ -1,5 +1,6 @@
 """Discover official Release ZIPs, inspect their manifests and cache verified offers."""
 from pathlib import Path
+import math
 import re
 import json
 import tempfile
@@ -14,12 +15,14 @@ from .plugin_manifest import PLUGIN_ID, RETIRED_BUNDLED_PLUGINS, read_manifest
 from .plugin_icons import package_icon
 from .plugin_packages import PluginPackages
 from .file_ops import replace_directory
+from .release_repository import GitHubRateLimit
 
 
 CATALOG_CHECK_SECONDS = 15 * 60
 CATALOG_CACHE_VERSION = 2
 PLUGIN_ARCHIVE = re.compile(r'([a-z][a-z0-9_-]*)-v?(' + PLUGIN_VERSION_PATTERN + r')\.zip')
 _PACKAGE_METADATA = ('name', 'description', 'min_app_version', 'author', 'icon_png')
+_retry_deadlines = {}
 
 
 def _package_metadata(path, plugin_id, plugin_version):
@@ -50,7 +53,9 @@ def plugin_catalog(client, current_version, cache=None, *, include_preview=False
     try:
         published = (api.releases(api.PLUGIN_REPOSITORY, client, cache=cache, include_preview=True)
                      if include_preview else api.releases(api.PLUGIN_REPOSITORY, client, cache=cache))
-    except requests.RequestException:
+    except requests.RequestException as error:
+        if isinstance(error, GitHubRateLimit) and cache is not None:
+            cache['retry_at'] = error.retry_at
         saved = [offer for offer in (cache or {}).get('offers', []) if include_preview or not offer.get('prerelease')]
         if not saved:
             raise
@@ -168,21 +173,44 @@ def plugin_catalog_path(root, include_preview=False):
     return Path(root) / 'cache' / filename
 
 
+def plugin_catalog_retry_at(path, cache):
+    saved = cache.get('retry_at', 0)
+    if not isinstance(saved, (int, float)) or not math.isfinite(saved):
+        saved = 0
+    return max(saved, _retry_deadlines.get(Path(path).absolute().parent, 0))
+
+
 def cached_plugin_catalog(client, current_version, path, force=False, *, include_preview=False):
     from . import online as api
     stamp = image_cache.ticket()
     cache = api.load_plugin_cache(path)
     now = time.time()
-    if (not force and cache and cache.get('include_preview', False) == include_preview
+    retry_at = plugin_catalog_retry_at(path, cache)
+    if retry_at > now:
+        saved = [offer for offer in cache.get('offers', []) if include_preview or not offer.get('prerelease')]
+        if not saved:
+            raise GitHubRateLimit(retry_at)
+        return [dict(offer, cached=True) for offer in _compatible_offers(saved, current_version)]
+    if (not force and cache and not cache.get('retry_at') and cache.get('include_preview', False) == include_preview
             and 0 <= now - cache['checked_at'] < api.CATALOG_CHECK_SECONDS):
         return api._compatible_offers(cache['offers'], current_version)
-    offers = (api.plugin_catalog(client, current_version, cache=cache, include_preview=True)
-              if include_preview else api.plugin_catalog(client, current_version, cache=cache))
-    cache.update(repository=api.PLUGIN_REPOSITORY, catalog_version=CATALOG_CACHE_VERSION,
-                 offers=offers, checked_at=now, include_preview=include_preview)
-    path = Path(path)
+    cache.pop('retry_at', None)
+    offers = None
     try:
-        store_catalog(path, json.dumps(cache, ensure_ascii=False).encode('utf-8'), stamp)
-    except OSError:
-        pass
+        offers = (api.plugin_catalog(client, current_version, cache=cache, include_preview=True)
+                  if include_preview else api.plugin_catalog(client, current_version, cache=cache))
+        if not cache.get('retry_at'):
+            cache.update(offers=offers, checked_at=now)
+    finally:
+        if cache.get('retry_at') or offers is not None:
+            if cache.get('retry_at'):
+                _retry_deadlines[Path(path).absolute().parent] = cache['retry_at']
+            cache.update(repository=api.PLUGIN_REPOSITORY, catalog_version=CATALOG_CACHE_VERSION,
+                         include_preview=include_preview)
+            cache.setdefault('checked_at', 0)
+            cache.setdefault('offers', [])
+            try:
+                store_catalog(path, json.dumps(cache, ensure_ascii=False).encode('utf-8'), stamp)
+            except OSError:
+                pass
     return offers
