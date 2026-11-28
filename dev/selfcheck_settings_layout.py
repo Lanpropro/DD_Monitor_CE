@@ -693,6 +693,15 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_danmaku_sc_options_share_one_card_with_the_preview(self):
         page = self.page(2)
+        self.assertIn('屏蔽词', [label.text() for label in
+                                page.sections.section('blocking').findChildren(QLabel)])
+        self.assertEqual(page.block_edit.placeholderText(), '每行输入一个屏蔽词')
+        self.assertEqual([label.text() for label in page.video_parameters.findChildren(QLabel)],
+                         ['弹幕随画面缩放', '随画面高度调整弹幕大小。关闭后保留曲线。'])
+        self.assertEqual([label.text() for label in page.sc_preview.findChildren(QLabel)],
+                         ['同步画面与弹幕栏的 SC 位置'])
+        self.assertEqual(page.super_chat_placement.toolTip(),
+                         '拖动卡片调整位置，拖动右下角调整大小。双击恢复当前布局的默认位置和大小。')
         self.assertEqual([key for key, _card, _wide in page.sections.entries],
                          ['font_filter', 'danmaku_float', 'danmaku_curve', 'danmaku_drag',
                           'blocking', 'sc_placement'])
