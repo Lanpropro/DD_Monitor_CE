@@ -88,7 +88,7 @@ class DiagnosticsPage(QWidget):
         self.dump_enabled = ToggleSwitch('记录增强崩溃转储')
         self.dump_enabled.setChecked(bool(settings.get('native_crash_dump', False)))
         self._switch_row(collection.grid, 1, '记录增强崩溃转储', self.dump_enabled)
-        self.dump_enabled.setToolTip('保存设置后用于后续崩溃，无法补回过去的进程内存。')
+        self.dump_enabled.setToolTip('仅对保存设置后的崩溃生效。')
         self.include_dumps = ToggleSwitch('本次包含已有内存转储')
         self.include_dumps.setChecked(False)
         self._switch_row(collection.grid, 2, '本次包含已有内存转储', self.include_dumps)
@@ -150,7 +150,7 @@ class DiagnosticsPage(QWidget):
         self.summary = ActionButton('查看摘要')
         self.open_folder = ActionButton('打开保存位置')
         self.open_issue = ActionButton('打开 Issue')
-        self.open_issue.setToolTip('在浏览器中选择 GitHub 问题模板，可手动添加诊断包')
+        self.open_issue.setToolTip('打开 GitHub 问题模板，可手动附上诊断包。')
         self.open_issue.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(ISSUE_URL)))
         self.generate = ActionButton('导出诊断包')
         self.generate.setObjectName('PrimaryButton')
@@ -265,7 +265,7 @@ class DiagnosticsPage(QWidget):
     def _completed(self, path):
         self.zip_path = path
         self.progress.setValue(100)
-        self.status.setText('诊断包已生成。请检查内容后手动发送，软件不会自动上传。')
+        self.status.setText('诊断包已生成，请检查后手动发送。')
         self.summary.setEnabled(True)
         self.open_folder.setEnabled(True)
 

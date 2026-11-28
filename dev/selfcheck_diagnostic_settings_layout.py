@@ -78,6 +78,7 @@ class DiagnosticLayoutTests(unittest.TestCase):
         self.assertIsInstance(page.dump_enabled, ToggleSwitch)
         self.assertIsInstance(page.progress, SettingsProgressBar)
         self.assertTrue(page.dump_enabled.isChecked())
+        self.assertEqual(page.dump_enabled.toolTip(), '仅对保存设置后的崩溃生效。')
         self.assertFalse(page.include_dumps.isChecked())
         privacy_hint = next(label for label in page.findChildren(QLabel) if '无法自动脱敏' in label.text())
         self.assertTrue(privacy_hint.isHidden())
@@ -144,6 +145,7 @@ class DiagnosticLayoutTests(unittest.TestCase):
     def test_issue_button_opens_the_template_picker_without_exporting(self):
         _host, page = self.page(500, 850)
         self.assertEqual(page.actions.indexOf(page.open_issue), 3)
+        self.assertEqual(page.open_issue.toolTip(), '打开 GitHub 问题模板，可手动附上诊断包。')
         page.description.setPlainText('本地填写的诊断内容')
         with patch('ddm.settings_diagnostics.QDesktopServices.openUrl') as browser, patch.object(page.export, 'start') as export:
             page.open_issue.click()
