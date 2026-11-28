@@ -306,6 +306,40 @@ def check_control_contrast(app, tile):
         composer.deleteLater()
 
 
+def check_native_child_panel_occludes_bar(app, window, tile):
+    bar = tile.bottom
+    panel = QWidget(window)
+    # The translation plugin uses a native child of the main window.
+    panel.setAttribute(Qt.WA_DontCreateNativeAncestors)
+    panel.setAttribute(Qt.WA_NativeWindow)
+    panel.setAttribute(Qt.WA_ShowWithoutActivating)
+    panel.resize(80, 90)
+    y = bar.height() // 2
+    left, right = QPoint(45, y), QPoint(155, y)
+
+    def place(point):
+        panel.move(window.mapFromGlobal(bar.mapToGlobal(point)) - QPoint(35, 40))
+
+    try:
+        assert bar.mask().contains(left) and bar.mask().contains(right)
+        place(left)
+        panel.show()
+        QTest.qWait(30)
+        assert not bar.mask().contains(left) and bar.mask().contains(right)
+        tile.raise_overlays()
+        assert not bar.mask().contains(left)
+        place(right)
+        QTest.qWait(30)
+        assert bar.mask().contains(left) and not bar.mask().contains(right)
+        panel.hide()
+        QTest.qWait(30)
+        assert bar.mask().contains(left) and bar.mask().contains(right)
+    finally:
+        panel.hide()
+        panel.deleteLater()
+    print('PASS: windowed native control bar clears the plugin child panel hit region')
+
+
 def check_windowed_overlay(app):
     from ddm.playback_controls import _icon_color
     from ddm.settings_autosave_apply import apply_changes
@@ -358,6 +392,8 @@ def check_windowed_overlay(app):
         assert window.current_state()['settings'][key]
         for tile in (first, second, empty):
             check_bar(tile)
+        if app.platformName() == 'windows':
+            check_native_child_panel_occludes_bar(app, window, first)
         with patch.object(window.room_placement, 'open_add_room') as add_room:
             assert empty.add_room_button.isVisible()
             assert (empty.add_room_button.geometry().center() - empty.video.rect().center()).manhattanLength() <= 2

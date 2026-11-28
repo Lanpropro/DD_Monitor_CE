@@ -6,7 +6,7 @@ import os
 import sys
 import time
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QTimer, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QTimer, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
@@ -14,6 +14,44 @@ from .badge_surface import BadgeSurface
 from .corner_geometry import continuous_path
 from .theme import VIDEO_CONTROL_BACKING, VIDEO_CONTROL_RADIUS
 from .window_fullscreen import raise_below_native_windows
+
+
+class ChildPanelOcclusion(QObject):
+    """Clip owned tool-window bars around native child panels of the host."""
+
+    def __init__(self, wall):
+        super().__init__(wall)
+        self.wall = wall
+        self.region = QRegion()
+        self.timer = QTimer(self, singleShot=True)
+        self.timer.timeout.connect(self.refresh)
+        QApplication.instance().installEventFilter(self)
+
+    def is_panel(self, widget, owner):
+        return (isinstance(widget, QWidget) and not widget.isWindow()
+                and widget.parentWidget() is owner and widget is not self.wall
+                and widget.testAttribute(Qt.WA_NativeWindow)
+                and widget.testAttribute(Qt.WA_DontCreateNativeAncestors)
+                and not widget.testAttribute(Qt.WA_TransparentForMouseEvents))
+
+    def eventFilter(self, watched, event):
+        if (event.type() in (QEvent.Show, QEvent.Hide, QEvent.Move, QEvent.Resize, QEvent.ParentChange)
+                and self.is_panel(watched, self.wall.window())):
+            self.timer.start(0)
+        return False
+
+    def refresh(self):
+        owner = self.wall.window()
+        region = QRegion()
+        for child in owner.children():
+            if self.is_panel(child, owner) and child.isVisible():
+                mask = child.mask()
+                region |= (mask if not mask.isEmpty() else QRegion(child.rect())).translated(child.pos())
+        if self.region != region:
+            self.region = region
+            for tile in self.wall.tiles:
+                if tile.isVisible() and tile.bottom.windowed_overlay:
+                    tile.bottom.sync_windowed_visibility()
 
 
 class FullscreenBar(QWidget):
@@ -199,6 +237,10 @@ class FullscreenBar(QWidget):
                 region = QRegion(outline.toFillPolygon().toPolygon())
             region &= self._tile_rect
             region.translate(-self._tile_rect.topLeft())
+            panels = getattr(tile.parentWidget(), 'control_bar_occlusion', None) if composited else None
+            if panels is not None and not panels.region.isEmpty():
+                origin = owner.mapFromGlobal(self.geometry().topLeft())
+                region -= panels.region.translated(-origin)
             if settings is not None and settings.visible and not settings.closing:
                 if settings.window_hwnd:
                     region -= QRegion(settings.occlusion.translated(-self.geometry().topLeft()))
