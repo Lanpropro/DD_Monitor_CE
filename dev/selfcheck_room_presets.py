@@ -895,8 +895,10 @@ def check_portrait_live_defaults(app):
                 index = next(i for i in range(size * size) if i not in grid.occupied())
                 enlarged = snap_grid.place(size, grid.cells(), index, (2, 2, 2, 2), grid.occupied())
                 grid._commit(enlarged)
-                window.add_to_wall(dict(room_id='807', uname='竖屏直播', live=False))
-                tile = window._tile_of('807')
+                tile = wall.pane_danmaku.cell_tiles()[index]
+                window.room_placement.drop_room(
+                    tile, '807', room=dict(room_id='807', uname='竖屏直播', live=False))
+                assert window._tile_of('807') is tile
                 assert wall.layout_control.cell_of(tile) == (2, 2, 2, 2)
                 first_frame(tile, portrait)
                 assert wall.layout_control.cell_of(tile) == (2, 2, 2, 1)
