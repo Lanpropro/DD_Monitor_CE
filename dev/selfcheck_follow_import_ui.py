@@ -1,6 +1,8 @@
 """导入关注紧凑界面：真实控件、假账号数据，不调用平台协议。"""
+import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -542,6 +544,92 @@ class FollowImportUITests(unittest.TestCase):
             dialog.import_bar.titlebar.close_button.click()
             self.assertFalse(dialog.isVisible())
         owner.close()
+
+    def test_legacy_roomid_formats(self):
+        from ddm.room_configuration import read_legacy_follows
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / '旧版配置.json'
+            path.write_text(json.dumps({'roomid': [23, '023', '65', 0, True, '１２', 'bad'],
+                                        'player': ['456'], 'sessionData': 'fixture-secret'}), encoding='utf-8-sig')
+            self.assertEqual(read_legacy_follows(path), {'23': False, '65': False})
+            path.write_text('{"roomid":{"23":false,"023":true,"65":false,"0":true,"bad":true}}', encoding='utf-8')
+            self.assertEqual(read_legacy_follows(path), {'23': True, '65': False})
+            path.write_text('{"player":["456"]}', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                read_legacy_follows(path)
+
+    def test_legacy_import_previews_and_pins_only_new_selected_rooms(self):
+        from ddm.app import MainWindow
+        from ddm.login import LoginWindow
+        from ddm.ui.basics import ActionButton
+
+        with patch('ddm.app.QTimer.singleShot'):
+            window = MainWindow([], [], state={'plugins_enabled': [],
+                                'settings': {'close_behavior': 'exit', 'auto_update': False}})
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window.close)
+        window.sidebar.add_rooms(ROOMS[:2])
+        window.sidebar.apply_pins(['100'])
+        original_wall = window.current_state()['wall']
+
+        def choose_file(account, path):
+            button = next(button for button in account.page.findChildren(ActionButton)
+                          if button.text() == '选择旧版配置文件…')
+            with patch('ddm.account_dialog.QFileDialog.getOpenFileName', return_value=(path, '')):
+                button.click()
+
+        with TemporaryDirectory() as directory:
+            exported = Path(directory) / 'config.json'
+            exported.write_text(json.dumps({'roomid': {'200': True, '300': True, '400': False, '500': True},
+                                            'player': ['700'], 'layout': [[0, 0, 1, 1]],
+                                            'sessionData': 'fixture-secret'}), encoding='utf-8')
+            invalid = Path(directory) / 'invalid.json'
+            invalid.write_text('{broken fixture-secret', encoding='utf-8')
+
+            def confirm(account):
+                self.assertEqual(account.platform_buttons['legacy_config'].text(), '从旧版配置导入')
+                account.platform_buttons['legacy_config'].click()
+                choose_file(account, '')
+                choose_file(account, str(invalid))
+                self.assertNotIsInstance(account.page, FollowImportDialog)
+                choose_file(account, str(exported))
+                page = account.page
+                self.assertEqual(page.list.count(), 4)
+                self.assertFalse(page.import_button.isEnabled())
+                self.assertTrue(account.import_bar.account.isHidden())
+                self.assertTrue(account.import_bar.refresh.isHidden())
+                duplicate = page._avatar_items['200']
+                self.assertEqual(duplicate.data(Qt.AccessibleDescriptionRole), '已添加')
+                self.assertFalse(duplicate.flags() & Qt.ItemIsUserCheckable)
+                self.assertIn('原版置顶', page._avatar_items['300'].text())
+                self.assertEqual([room['room_id'] for room in window.sidebar.rooms()], ['100', '200'])
+                choose_file(account, str(invalid))
+                self.assertIs(account.page, page)
+                page.search_edit.setText('300')
+                page.filter_buttons[0].click()
+                page.search_edit.setText('400')
+                page.filter_buttons[0].click()
+                self.assertCountEqual([room['room_id'] for room in page.selected()], ['300', '400'])
+                page.import_button.click()
+                return account.result()
+
+            with patch.object(bili, 'SESSION_DATA', ''), patch.object(LoginWindow, 'start_login'), \
+                    patch.object(AccountPlatformDialog, 'exec', confirm), \
+                    patch.object(window, 'refresh_status') as refresh, \
+                    patch.object(window, '_on_login') as login, \
+                    patch.object(window, 'load_avatars_for'), patch.object(window, '_refresh_meta'):
+                window.open_import_follows()
+                refresh.assert_called_once_with(force=True)
+                login.assert_not_called()
+                self.assertEqual(bili.SESSION_DATA, '')
+
+        saved = window.current_state()
+        self.assertEqual(saved['pinned'], ['100', '300'])
+        self.assertCountEqual(saved['rooms'], ['100', '200', '300', '400'])
+        self.assertEqual(saved['wall'], original_wall)
+        self.assertNotIn('fixture-secret', json.dumps(saved))
+        self.assertTrue(all('legacy_pin' not in room for room in window.sidebar.rooms()))
 
     def test_import_actions_use_shared_buttons(self):
         from ddm.ui import ActionButton

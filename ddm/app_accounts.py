@@ -282,6 +282,9 @@ class AppAccounts:
         host = self.host
         if host._closing or getattr(host, "_follow_import_timer", None) is not None:
             return
+        legacy_pins = {str(room["room_id"]): room["legacy_pin"] for room in selected if "legacy_pin" in room}
+        if legacy_pins:
+            selected = [{key: value for key, value in room.items() if key != "legacy_pin"} for room in selected]
         # Small imports finish immediately; large imports yield between bounded batches.
         added_rooms = []
         offset = 0
@@ -303,7 +306,13 @@ class AppAccounts:
             timer.stop()
             timer.deleteLater()
             host._follow_import_timer = None
+            legacy_added = [str(room["room_id"]) for room in added_rooms if str(room["room_id"]) in legacy_pins]
+            pinned = [room_id for room_id in legacy_added if legacy_pins[room_id]]
+            if pinned:
+                host.sidebar.apply_pins(list(dict.fromkeys((*host.sidebar.pinned, *pinned))))
             host._finish_follow_import(selected, added_rooms, folder_id=folder_id, pending_count=pending_count)
+            if legacy_added:
+                host.refresh_status(force=True)
             if on_complete is not None:
                 on_complete()
 

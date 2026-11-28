@@ -4,11 +4,12 @@ from copy import deepcopy
 
 from PySide6.QtCore import QRectF, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QRegion
-from PySide6.QtWidgets import (QDialog, QLabel,
+from PySide6.QtWidgets import (QDialog, QFileDialog, QLabel,
                               QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import bili, theme
 from .bili import FollowLoader
+from .room_configuration import read_legacy_follows
 from .room_dialogs import FollowImportDialog
 from .account_widgets import AccountRow
 from .corner_geometry import continuous_path
@@ -17,6 +18,9 @@ from .ui.basics import ActionButton
 
 from .account_workers import (FollowAccountResolver)
 from .follow_import_ui import AccountImportBar, paint_import_surface
+
+
+_LEGACY_SOURCE = "legacy_config"
 
 
 class AccountPlatformDialog(QDialog):
@@ -52,6 +56,8 @@ class AccountPlatformDialog(QDialog):
         self.layout_box.setSpacing(8)
         labels = [("bilibili", "哔哩哔哩" if import_follows else "B站")]
         labels.extend((p.kind, p.label) for p in self.providers.values() if p.kind != "bilibili")
+        if import_follows:
+            labels.append((_LEGACY_SOURCE, "从旧版配置导入"))
         self.account_bar = AccountImportBar(labels, self, login_only=not import_follows)
         self.account_bar.platform.selectionRequested.connect(self.select_platform)
         self.layout_box.addWidget(self.account_bar)
@@ -72,8 +78,12 @@ class AccountPlatformDialog(QDialog):
         if self.import_follows:
             account = self.owner._accounts.get(self.kind, {})
             logged = bool(bili.SESSION_DATA) if self.kind == "bilibili" else bool(account) and not account.get("_login_expired")
-            self.import_bar.set_account((account or {"uname": "已登录"}) if logged else {}, self.kind)
-            self.import_bar.refresh.setEnabled(isinstance(self.page, FollowImportDialog)
+            local_file = self.kind == _LEGACY_SOURCE
+            self.import_bar.account.setVisible(not local_file)
+            self.import_bar.refresh.setVisible(not local_file)
+            if not local_file:
+                self.import_bar.set_account((account or {"uname": "已登录"}) if logged else {}, self.kind)
+            self.import_bar.refresh.setEnabled(not local_file and isinstance(self.page, FollowImportDialog)
                                                and not self.page.property("loading"))
             return
         for kind, button in self.platform_buttons.items():
@@ -93,7 +103,8 @@ class AccountPlatformDialog(QDialog):
         can_switch = page is not None and page._interactive_read and self._closing_result is None
         self.account_bar.platform.setEnabled(not busy or can_switch)
         if self.import_follows:
-            self.import_bar.refresh.setEnabled(not busy and isinstance(self.page, FollowImportDialog)
+            self.import_bar.refresh.setEnabled(not busy and self.kind != _LEGACY_SOURCE
+                                               and isinstance(self.page, FollowImportDialog)
                                                and not self.page.property("loading"))
         if not busy and self._pending_platform and self._closing_result is None:
             kind, self._pending_platform = self._pending_platform, ""
@@ -238,6 +249,9 @@ class AccountPlatformDialog(QDialog):
             return
         if self.import_follows and not reread and kind in self._follow_pages:
             self._set_page(self._follow_pages[kind])
+            return
+        if self.import_follows and kind == _LEGACY_SOURCE:
+            self._show_legacy_source()
             return
         if self.import_follows and kind == "douyin" and not reread:
             cache = getattr(self.owner, "_douyin_follow_cache", None)
@@ -418,6 +432,44 @@ class AccountPlatformDialog(QDialog):
         if self._pending_rooms is not None:
             self._show_rooms(self._pending_rooms)
 
+    def _legacy_file_button(self, message):
+        button = ActionButton("选择旧版配置文件…")
+        button.setAutoDefault(False)
+        button.clicked.connect(lambda: self._choose_legacy_file(message))
+        return button
+
+    def _show_legacy_source(self):
+        page = QWidget()
+        page.resize(660, 620)
+        layout = QVBoxLayout(page)
+        layout.addStretch(1)
+        message = QLabel("选择原版 DD 监控室导出的 JSON 文件，然后勾选要添加的主播。")
+        message.setObjectName("SettingsHint")
+        message.setWordWrap(True)
+        message.setAlignment(Qt.AlignCenter)
+        layout.addWidget(message)
+        layout.addWidget(self._legacy_file_button(message), 0, Qt.AlignHCenter)
+        layout.addStretch(1)
+        self._set_page(page)
+
+    def _choose_legacy_file(self, message):
+        path, _ = QFileDialog.getOpenFileName(self, "选择旧版配置", "", "JSON 文件 (*.json)")
+        if not path:
+            return
+        try:
+            entries = read_legacy_follows(path)
+        except (OSError, ValueError, RecursionError):
+            message.setText("无法读取旧版关注列表。请选择原版 DD 监控室导出的 JSON 文件。")
+            return
+        if not entries:
+            message.setText("这份配置里没有有效的关注房间号。")
+            return
+        self._follow_pages.pop(_LEGACY_SOURCE, None)
+        self._show_rooms([
+            dict(room_id=room_id, uname=f"房间 {room_id}", live=False, live_known=False, legacy_pin=pinned)
+            for room_id, pinned in entries.items()
+        ])
+
     def _show_rooms(self, rooms):
         sidebar = self.owner.sidebar
         existing = {str(room.get("room_id")) for room in sidebar.rooms()}
@@ -451,7 +503,15 @@ class AccountPlatformDialog(QDialog):
         page = FollowImportDialog(rooms, existing, self.owner, folders=sidebar.folder_state(),
                                   folder_creator=sidebar.create_folder, room_menu=self.kind == "douyin",
                                   sidebar_avatars=sidebar_avatars)
-        if self.kind in ("douyin", "youtube", "twitch"):
+        if self.kind == _LEGACY_SOURCE:
+            page.search_edit.setPlaceholderText("搜索房间号")
+            page.filter_buttons[-1].hide()  # The export has no live status.
+            message = QLabel("添加后刷新主播资料", page)
+            message.setObjectName("SettingsHint")
+            message.setWordWrap(True)
+            page.secondary_actions.addWidget(self._legacy_file_button(message))
+            page.secondary_actions.addWidget(message, 1)
+        elif self.kind in ("douyin", "youtube", "twitch"):
             page.reread_button = self.import_bar.refresh
         if self.kind == "douyin":
             uid = self.owner._accounts.get(self.kind, {}).get("uid")

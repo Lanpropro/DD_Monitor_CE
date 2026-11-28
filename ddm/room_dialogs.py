@@ -399,6 +399,8 @@ class FollowImportDialog(QDialog):
         status = ("直播间待识别" if not room.get("room_id") else
                   "直播状态待刷新" if room.get("live_known") is False else
                   "直播中" if room["live"] else "未开播")
+        if room.get("legacy_pin"):
+            status += "（原版置顶）"
         if room.get("follow_account_ref"):
             status += "（账号关注）"
         if room.get("follow_resolve_error"):
