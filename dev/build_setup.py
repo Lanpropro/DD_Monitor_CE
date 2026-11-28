@@ -162,11 +162,13 @@ Name: desktopicon; Description: "创建桌面快捷方式"; Flags: unchecked
 {chr(10).join(entries)}
 
 [Icons]
-Name: "{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Check: CanCreateShortcut('{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}.lnk')
-Name: "{{autodesktop}}\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Tasks: desktopicon; Check: CanCreateShortcut('{{autodesktop}}\\{DISPLAY_NAME}.lnk')
+Name: "{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; IconFilename: "{{app}}\\assets\\favicon.ico"; Check: CanCreateShortcut('{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}.lnk')
+Name: "{{autodesktop}}\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; IconFilename: "{{app}}\\assets\\favicon.ico"; Tasks: desktopicon; Check: CanCreateShortcut('{{autodesktop}}\\{DISPLAY_NAME}.lnk')
 Name: "{{autoprograms}}\\DDMonitorCE\\卸载 {DISPLAY_NAME}"; Filename: "{{uninstallexe}}"; Check: CanCreateShortcut('{{autoprograms}}\\DDMonitorCE\\卸载 {DISPLAY_NAME}.lnk')
 
 [Run]
+Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Parameters: "--refresh-shortcut-icons common"; Flags: runhidden; Check: IsAdminInstallMode
+Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Parameters: "--refresh-shortcut-icons"; Flags: runhidden runasoriginaluser
 Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Description: "启动 {DISPLAY_NAME}"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]

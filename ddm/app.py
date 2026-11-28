@@ -237,6 +237,9 @@ class MainWindow(QMainWindow):
             self.settings.pop("video_danmaku_outline", None)
         self.settings["appearance_mode"] = theme.normalize_mode(self.settings.get("appearance_mode"))
         self.settings["app_icon_style"] = app_icon.normalize_style(self.settings.get("app_icon_style"))
+        icon = app_icon.load_icon(self.settings["app_icon_style"])
+        if not icon.isNull():
+            self.setWindowIcon(icon)
         if not isinstance(self.settings.get('skin_background'), str):
             self.settings['skin_background'] = ''
         theme.configure_appearance(self.settings)

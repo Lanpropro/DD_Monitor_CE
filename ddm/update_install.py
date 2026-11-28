@@ -264,6 +264,8 @@ def run_helper(plan_path):
             entry = str(destination(root, plan['new_exe']))
         else:
             entry = apply_plan(plan_path)
+        from .windows_shortcut_icons import refresh_shortcut_icons
+        refresh_shortcut_icons(entry)
         result = {'ok': True, 'message': '软件更新完成', 'stage': plan['stage'],
                   'root': str(root), 'helper_pid': os.getpid()}
     except Exception as error:
@@ -304,7 +306,9 @@ def run_elevated_helper(plan_path):
     """Only replace program files; the unelevated helper restarts the application."""
     stage = Path(plan_path).resolve().parent
     try:
-        apply_plan(plan_path)
+        entry = apply_plan(plan_path)
+        from .windows_shortcut_icons import refresh_shortcut_icons
+        refresh_shortcut_icons(entry, common_only=True)
         result = {'ok': True, 'message': ''}
     except Exception as error:
         result = {'ok': False, 'message': str(error), 'winerror': getattr(error, 'winerror', None)}

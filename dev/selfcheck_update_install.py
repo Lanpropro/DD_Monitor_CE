@@ -226,9 +226,11 @@ def main():
         plan = json.loads(Path(next_plan).read_text(encoding='utf-8'))
         plan['parent_pid'] = child.pid
         Path(next_plan).write_text(json.dumps(plan), encoding='utf-8')
-        with patch.object(updater.subprocess, 'Popen') as launch:
+        with patch.object(updater.subprocess, 'Popen') as launch, \
+                patch('ddm.windows_shortcut_icons.refresh_shortcut_icons') as icons:
             assert updater.run_helper(next_plan) == 0
             launch.assert_called_once_with([next_entry], cwd=install.resolve())
+            icons.assert_called_once_with(next_entry)
         result = json.loads((install / updater.RESULT).read_text(encoding='utf-8'))
         assert result['ok']
         assert result['target_version'] == '0.3.2' and result['target_revision'] == 0

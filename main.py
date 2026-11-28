@@ -48,6 +48,11 @@ if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--apply-upd
     from ddm.update_install import run_elevated_helper
     raise SystemExit(run_elevated_helper(sys.argv[2]))
 
+if __name__ == "__main__" and sys.argv[1:] in (["--refresh-shortcut-icons"], ["--refresh-shortcut-icons", "common"]):
+    from ddm.windows_shortcut_icons import refresh_shortcut_icons
+    refresh_shortcut_icons(sys.executable, common_only=len(sys.argv) == 3)
+    raise SystemExit(0)
+
 if __name__ == "__main__" and sys.argv[1:] == ["--settings-worker"]:
     from ddm.native_diagnostics import start_worker
     start_worker(os.environ.get('DDM_DIAGNOSTIC_LOG_DIR'))
