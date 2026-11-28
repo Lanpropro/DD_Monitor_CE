@@ -251,6 +251,20 @@ class NotificationTests(unittest.TestCase):
         dialog.nav.setCurrentRow(4)
         dialog.show()
         page = dialog.notification_page
+        header = page.layout().itemAt(0).layout()
+        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['通知'])
+        background = page.sections.section('background')
+        background_labels = {label.text(): label for label in background.findChildren(QLabel)}
+        for title, control, text in (
+            ('显示通知背景图', page.banner_enabled, '关闭后使用纯色通知背景。'),
+            ('背景模糊强度', page.banner_blur, '设为 0 时保留清晰背景图。'),
+        ):
+            self.assertEqual(control.toolTip(), text)
+            self.assertEqual(background_labels[title].toolTip(), text)
+        self.assertIsNone(background.findChild(QLabel, 'SettingsHint'))
+        retention = page.sections.section('persistence')
+        self.assertEqual(retention.grid.itemAtPosition(5, 0).widget().text(),
+                         '两种方式都可在通知菜单查看记录。')
         for mode in ('light', 'dark'):
             theme.apply(mode)
             for size in ((720, 500), (900, 650)):
