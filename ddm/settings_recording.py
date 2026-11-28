@@ -33,7 +33,7 @@ class RecordingSettingsPage(QWidget):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 6, 0)
         layout.setSpacing(14)
-        layout.addLayout(_page_head("录制与即时回放", "每个格子独立录制直播流；画面墙控件和弹幕不会进入文件。"))
+        layout.addLayout(_page_head("录制与即时回放", ""))
         self.management_card = SettingsSection('')
         self.management_title = self.management_card.findChild(QLabel, 'SettingsSectionTitle')
         self.management_title.setWordWrap(True)
@@ -72,12 +72,9 @@ class RecordingSettingsPage(QWidget):
         storage.grid.addLayout(directory_row, 0, 1, 1, 2)
         self.recording_enabled = ToggleSwitch("启用录制功能")
         self.recording_enabled.setToolTip(
-            "录制功能的总开关。关掉之后：\n"
-            "  1) 每格底栏不再有「● 录制」按钮，右键菜单里也没有开始/停止录制；\n"
-            "  2) 正在录制的会话会正常收尾并导出（已经录到的部分不丢）；\n"
-            "  3) 本体录制参数一起置灰。即时回放是另一个开关，不受影响。")
+            "关闭后隐藏底栏和右键菜单中的录制入口。正在录制的内容会正常保存，即时回放不受影响。")
         self.lock_quality = ToggleSwitch('录制时锁定可用最高分辨率')
-        self.lock_quality.setToolTip('录制时锁定可用最高分辨率；实际可用档位由直播源、平台和账号权限决定，结束后恢复录制前的画质。')
+        self.lock_quality.setToolTip('可用档位由直播源、平台和账号权限决定。录制结束后恢复录制前的画质。')
         self._field(storage.grid, 1, '格子录制按钮', self.recording_enabled)
         self._field(storage.grid, 2, '录制时锁定可用最高分辨率', self.lock_quality)
         self.min_free = QSpinBox()
@@ -100,13 +97,17 @@ class RecordingSettingsPage(QWidget):
             self.codec.addItem(label, value)
             self.codec.setItemData(self.codec.count() - 1, hint, Qt.ToolTipRole)
         self.encoder = SelectControl()
-        short_encoders = {'auto': '自动', 'cpu': 'CPU', 'nvenc': 'NVIDIA NVENC',
-                          'qsv': 'Intel QSV', 'amf': 'AMD AMF'}
+        encoder_options = {
+            'auto': ('自动', '优先使用可用的显卡编码器。不可用或编码失败时回退 CPU。'),
+            'cpu': ('CPU', '使用 libx264 软件编码，兼容性最好。'),
+            'nvenc': ('NVIDIA NVENC', '使用支持 NVENC 的 NVIDIA 显卡编码。不可用时回退 CPU。'),
+            'qsv': ('Intel QSV', '使用 Intel Quick Sync 硬件编码。不可用时回退 CPU。'),
+            'amf': ('AMD AMF', '使用支持 AMF 的 AMD 显卡编码。不可用时回退 CPU。'),
+        }
         for value, label in ENCODER_CHOICES:
-            self.encoder.addItem(short_encoders.get(value, label), value)
-            self.encoder.setItemData(self.encoder.count() - 1, label + '\n'
-                '重编码时自动模式优先显卡编码，不可用或失败时回退 CPU。硬件方案要求显卡、驱动和 FFmpeg 支持；'
-                '后台会编码一帧进行探测。H.264 重编码统一使用 8-bit YUV420 输出。', Qt.ToolTipRole)
+            title, hint = encoder_options.get(value, (label, label))
+            self.encoder.addItem(title, value)
+            self.encoder.setItemData(self.encoder.count() - 1, hint, Qt.ToolTipRole)
         self.bitrate = QSpinBox()
         self.bitrate.setRange(500, 50000)
         self.bitrate.setAccessibleName('视频码率')

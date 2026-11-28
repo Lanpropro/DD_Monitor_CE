@@ -870,11 +870,15 @@ class SettingsLayoutTests(unittest.TestCase):
         from ddm.ui import SelectControl, StepperControl, ToggleSwitch
         page = self.page(3)
         self.assertEqual(page.values(), {key: config.DEFAULT_SETTINGS[key] for key in page.values()})
+        header = page.scroll.widget().layout().itemAt(0).layout()
+        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['录制与即时回放'])
         for control in (page.recording_enabled, page.lock_quality, page.replay_enabled):
             self.assertIsInstance(control, ToggleSwitch)
         self.assertEqual(page.lock_quality.accessibleName(), '录制时锁定可用最高分辨率')
         self.assertIn('录制时锁定可用最高分辨率', {label.text() for label in page.findChildren(QLabel)})
-        self.assertIn('录制时锁定可用最高分辨率', page.lock_quality.toolTip())
+        self.assertEqual(page.recording_enabled.toolTip(),
+                         '关闭后隐藏底栏和右键菜单中的录制入口。正在录制的内容会正常保存，即时回放不受影响。')
+        self.assertNotIn('录制时锁定可用最高分辨率', page.lock_quality.toolTip())
         self.assertIn('账号权限', page.lock_quality.toolTip())
         self.assertIn('恢复录制前的画质', page.lock_quality.toolTip())
         for control in (page.format, page.codec, page.encoder, page.fps, page.replay_scope):
@@ -897,8 +901,18 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.codec.currentData(), 'h264')
         page.encoder.setCurrentIndex(page.encoder.findData('cpu'))
         self.assertEqual(page.encoder.currentText(), 'CPU')
-        self.assertIn('libx264', page.encoder.toolTip())
-        self.assertIn('FFmpeg', page.encoder.toolTip())
+        encoder_hints = {
+            'auto': '优先使用可用的显卡编码器。不可用或编码失败时回退 CPU。',
+            'cpu': '使用 libx264 软件编码，兼容性最好。',
+            'nvenc': '使用支持 NVENC 的 NVIDIA 显卡编码。不可用时回退 CPU。',
+            'qsv': '使用 Intel Quick Sync 硬件编码。不可用时回退 CPU。',
+            'amf': '使用支持 AMF 的 AMD 显卡编码。不可用时回退 CPU。',
+        }
+        for key, hint in encoder_hints.items():
+            index = page.encoder.findData(key)
+            page.encoder.setCurrentIndex(index)
+            self.assertEqual(page.encoder.itemData(index, Qt.ToolTipRole), hint)
+            self.assertEqual(page.encoder.toolTip(), hint)
         page.recording_enabled.setChecked(False)
         for control in (page.directory, page.browse, page.format, page.codec, page.encoder,
                         page.bitrate, page.bitrate_stepper.plus, page.fps, page.segment_minutes,
