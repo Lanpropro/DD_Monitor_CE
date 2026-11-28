@@ -174,7 +174,7 @@ class StreamerProfileCard(QFrame):
         self.details.add_section('capture', capture_options)
         playback_form.addRow(QLabel('开播监控', objectName='SettingsSectionTitle'))
         self.monitor_live = ToggleSwitch('监控开播状态')
-        self.monitor_live.setToolTip('关闭后暂停 Windows 开播通知和后续自动录制，保留原有选项。')
+        self.monitor_live.setToolTip('关闭后暂停 Windows 开播通知及后续自动录制，保留设置。')
         self.monitor_live.toggled.connect(lambda enabled: page.edit(
             'monitor_live', dict.fromkeys(self.editing_rooms, enabled)))
         playback_form.addRow('监控开播状态', self.monitor_live)
@@ -207,7 +207,7 @@ class StreamerProfileCard(QFrame):
         self.schedule_hint = QLabel(objectName='SettingsHint')
         self.schedule_hint.setWordWrap(True)
         self.windows_notice = ToggleSwitch('录制时发送 Windows 通知')
-        self.windows_notice.setToolTip('自动开录、确认下播或计划到点收尾时发送 Windows 通知。')
+        self.windows_notice.setToolTip('自动开录、确认下播或计划结束时通知。')
         self.windows_notice.setAccessibleDescription(self.windows_notice.toolTip())
         self.windows_notice.toggled.connect(lambda enabled: page.edit(
             'windows_recording_notice', dict.fromkeys(self.editing_rooms, True if enabled else None)))

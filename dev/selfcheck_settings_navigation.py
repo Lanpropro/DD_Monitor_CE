@@ -550,6 +550,12 @@ class SettingsNavigationTests(unittest.TestCase):
         page.setAttribute(Qt.WA_ShowWithoutActivating)
         page.show()
         card = page.cards[('1001',)]
+        header = page.scroll.widget().layout().itemAt(0).layout()
+        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['主播监控'])
+        self.assertEqual(page.merge.toolTip(), '未选头像时编辑整组，选中后单独编辑。')
+        self.assertEqual(card.monitor_live.toolTip(), '关闭后暂停 Windows 开播通知及后续自动录制，保留设置。')
+        self.assertEqual(card.windows_notice.toolTip(), '自动开录、确认下播或计划结束时通知。')
+        self.assertEqual(card.windows_notice.accessibleDescription(), card.windows_notice.toolTip())
         card.toggle.click()
         left, right = card.details.section('playback'), card.details.section('capture')
         strategy = card.auto_record.parentWidget()
