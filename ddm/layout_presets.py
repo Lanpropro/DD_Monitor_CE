@@ -74,7 +74,7 @@ class LayoutPresets:
             wall = self.host.wall
             wall.snap_grid.cancel_aspect_requests(base)
             wall.layout_control.set_preset_ratios(base, ratios)
-            self.overrides.setdefault(base, {'shortcut': ''})['grid_edited'] = True
+            self.overrides.setdefault(base, {'shortcut': ''})['grid_edited'] = bool(ratios)
         else:
             self.overrides.setdefault(base, {'shortcut': ''})['ratios'] = ratios
         if base == self.host.wall.layout_id:

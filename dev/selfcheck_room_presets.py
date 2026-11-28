@@ -701,7 +701,17 @@ def check_custom_grid_inheritance(app):
     from ddm.settings_general import GeneralSettingsPage
     from ddm.settings_autosave_apply import apply_changes
 
+    from ddm import snap_grid
+
     key = 'inherit_custom_grid_layout'
+    source = layouts.BY_ID['corner']['spec']
+    # Screenshot: the two right-hand small slots are empty.
+    occupied = {0, 3, 4}
+    for size in (3, 4):
+        cells = snap_grid.entry_cells(size, occupied, source, range(6))
+        assert [cells[index] for index in sorted(occupied)] == [
+            (0, 0, 2, 2), (2, 0, 1, 1), (2, 1, 1, 1)]
+        assert snap_grid.validate(size, cells) == cells
     rooms = [dict(room_id=str(i), uname=str(i), live=False) for i in range(881, 887)]
     for base, size in (('custom_grid9', 3), ('custom_grid16', 4)):
         state = {'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}}
@@ -719,8 +729,7 @@ def check_custom_grid_inheritance(app):
             apply_changes(window, {'settings': {key: page.values()[key]}})
             presets.select_builtin(base)
             cells = wall.snap_grid.cells()
-            corner_main = 2 if size == 3 else 3
-            assert cells[0] == (0, 0, corner_main, corner_main)
+            assert cells[:6] == source[2]
             assert len(wall.visible_tiles()) == 6
             assert len(wall.snap_grid.occupied()) == 6
             assert window.layout_presets.override_state()[base]['grid_edited'] is False
@@ -758,6 +767,15 @@ def check_custom_grid_inheritance(app):
                 restored.layout_presets.select_builtin(base)
                 assert restored.wall.snap_grid.cells() == expected
                 assert len(restored.wall.visible_tiles()) == 6
+                if restored_state is legacy:
+                    editor = restored.layout_presets.edit(base)
+                    editor.preview.reset_to_default()
+                    editor.accept()
+                    assert not restored.layout_presets.override_state()[base]['grid_edited']
+                    restored.settings[key] = True
+                    restored.layout_presets.select_builtin('corner')
+                    restored.layout_presets.select_builtin(base)
+                    assert restored.wall.snap_grid.cells()[:6] == source[2]
             finally:
                 restored.close()
                 app.processEvents()

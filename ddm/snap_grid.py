@@ -56,12 +56,13 @@ def entry_cells(size, occupied, source, source_order):
     used = set()
     if source is not None:
         rows, columns, slots = source
+        target_rows, target_columns = min(rows, size), min(columns, size)
         for index, source_slot in enumerate(source_order):
             if index not in occupied:
                 continue
             row, column, height, width = slots[source_slot]
-            top, bottom = (round(edge * size / rows) for edge in (row, row + height))
-            left, right = (round(edge * size / columns) for edge in (column, column + width))
+            top, bottom = (round(edge * target_rows / rows) for edge in (row, row + height))
+            left, right = (round(edge * target_columns / columns) for edge in (column, column + width))
             if top < bottom and left < right:
                 cells[index] = top, left, bottom - top, right - left
                 used.update(tiles_in(cells[index]))
