@@ -653,6 +653,80 @@ class TrayMenuChoicesTests(unittest.TestCase):
             self.assertTrue(tray.exit_requested)
             close.assert_called_once()
 
+    def test_preview_audio_follows_layout_preview_and_keeps_its_value(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtTest import QTest
+
+        settings = {'tray_context_menu': [{'id': 'layout_preview', 'enabled': False}],
+                    'tray_preview_audio': True}
+        page = TraySettingsPage(settings)
+        self.addCleanup(page.deleteLater)
+        page.resize(950, 700)
+        page.show()
+        self.app.processEvents()
+        editor = page.tray_menu
+        layout_switch = editor.checks['layout_preview']
+        audio = page.preview_audio
+        audio_row = audio.parentWidget()
+        self.assertTrue(audio_row.isHidden())
+        self.assertTrue(page.values()['tray_preview_audio'])
+
+        layout_switch.click()
+        self.app.processEvents()
+        self.assertFalse(audio_row.isHidden())
+        self.assertTrue(audio.isChecked())
+        self.assertGreater(audio_row.y(), layout_switch.geometry().bottom())
+        self.assertEqual(audio_row.geometry().right(), editor.items.rect().right())
+        self.assertLess(audio_row.geometry().bottom(), editor.checks['streamer_monitor'].y())
+
+        order = editor.items
+        page.scroll.ensureWidgetVisible(order, 0, 0)
+        start = QPoint(10, layout_switch.geometry().center().y())
+        end = QPoint(10, order.height() - 2)
+        QTest.mousePress(order, Qt.LeftButton, pos=start)
+        QTest.mouseMove(order, end)
+        QTest.mouseRelease(order, Qt.LeftButton, pos=end)
+        self.app.processEvents()
+        self.assertEqual(editor.values()[-1]['id'], 'layout_preview')
+        self.assertGreater(audio_row.y(), layout_switch.geometry().bottom())
+        self.assertEqual(audio_row.geometry().bottom(), editor.items.height() - 1)
+        self.assertNotIn('tray_preview_audio', [row['id'] for row in editor.values()])
+
+        audio.click()
+        layout_switch.click()
+        self.assertTrue(audio_row.isHidden())
+        self.assertFalse(page.values()['tray_preview_audio'])
+        layout_switch.click()
+        self.assertFalse(audio_row.isHidden())
+        self.assertFalse(audio.isChecked())
+
+    def test_preview_audio_does_not_overlap_menu_when_the_window_narrows(self):
+        from PySide6.QtWidgets import QBoxLayout
+        from PySide6.QtTest import QTest
+
+        dialog = SettingsDialog({'tray_context_menu': [{'id': 'streamer_monitor', 'enabled': True}]},
+                                {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        index = dialog.PAGE_INDEX['tray']
+        dialog.nav.setCurrentRow(index)
+        dialog.resize(1200, 800)
+        dialog.show()
+        QTest.qWait(30)
+        page = dialog._loaded_pages[index]
+        editor = page.tray_menu
+        layout_switch = editor.checks['layout_preview']
+        layout_switch.setChecked(False)
+        QTest.qWait(30)
+        dialog.resize(690, 850)
+        layout_switch.setChecked(True)
+        QTest.qWait(30)
+
+        self.assertEqual(editor.columns.direction(), QBoxLayout.TopToBottom)
+        self.assertLess(editor.preview.geometry().bottom(), editor.items.geometry().top())
+        self.assertGreaterEqual(editor.height(), editor.minimumSizeHint().height())
+        self.assertTrue(page.preview_audio.isVisible())
+        dialog.reject()
+
     def test_choices_roundtrip_uses_only_temporary_configuration(self):
         from ddm.tray_menu import tray_menu_choices
         choices = tray_menu_choices([dict(id='exit', enabled=False), dict(id='streamer_monitor', enabled=True),

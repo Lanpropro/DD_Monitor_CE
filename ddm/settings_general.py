@@ -397,22 +397,30 @@ class TraySettingsPage(QWidget):
         tray = SettingsSection('托盘菜单')
         tray.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         self.sections.add_section('tray_menu', tray, wide=True)
-        self.tray_menu = TileMenuEditor(settings.get('tray_context_menu'), items=TRAY_MENU_ITEMS,
-                                       normalize=tray_menu_choices, preview_factory=TrayMenuPreview)
         menu.grid.addWidget(self.tile_menu, 0, 0, 1, 2)
+        audio_row = QWidget()
+        audio_layout = QHBoxLayout(audio_row)
+        audio_layout.setContentsMargins(40, 0, 8, 0)
+        preview_audio_label = QLabel('分路音量')
         self.preview_audio = ToggleSwitch('在布局示意中控制分路音量')
         self.preview_audio.setChecked(bool(settings.get('tray_preview_audio', False)))
-        self.preview_audio.setToolTip('开启布局示意后，点选直播格可调节该路音量或静音。')
-        preview_audio_label = QLabel('布局示意分路音量')
+        self.preview_audio.setToolTip('点选直播格可调节该路音量或静音。')
         preview_audio_label.setBuddy(self.preview_audio)
-        preview_audio_label.setWordWrap(True)
-        tray.grid.setColumnStretch(0, 1)
-        tray.grid.addWidget(preview_audio_label, 0, 0)
-        tray.grid.addWidget(self.preview_audio, 0, 1, Qt.AlignRight)
-        tray.grid.addWidget(self.tray_menu, 1, 0, 1, 2)
+        audio_layout.addWidget(preview_audio_label, 1)
+        audio_layout.addWidget(self.preview_audio)
+        self.tray_menu = TileMenuEditor(settings.get('tray_context_menu'), items=TRAY_MENU_ITEMS,
+                                       normalize=tray_menu_choices, preview_factory=TrayMenuPreview,
+                                       row_detail=('layout_preview', audio_row))
+        QWidget.setTabOrder(self.tray_menu.checks['layout_preview'], self.preview_audio)
+        tray.grid.addWidget(self.tray_menu, 0, 0, 1, 2)
         self.tile_menu.layoutChanged.connect(lambda: self.sections.refresh_section('menu'))
-        self.tray_menu.layoutChanged.connect(lambda: self.sections.refresh_section('tray_menu'))
+        self.tray_menu.layoutChanged.connect(self._refresh_tray_menu)
+        self.tray_menu.changed.connect(self._refresh_tray_menu)
         layout.addStretch(1)
+
+    def _refresh_tray_menu(self):
+        # Wait for the editor's new size hints before rebuilding the card's layout item.
+        QTimer.singleShot(0, self, lambda: self.sections.refresh_section('tray_menu'))
 
     def values(self):
         return {"close_behavior": self.close_behavior_combo.currentData(),
