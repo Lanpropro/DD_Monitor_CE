@@ -1057,6 +1057,14 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_tray_retains_menu_order_and_visibility(self):
         page = self.page(self.dialog.PAGE_INDEX['tray'])
+        header = page.layout().itemAt(0).layout()
+        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['托盘行为'])
+        close_card = page.sections.section('close')
+        self.assertIsNone(close_card.grid.itemAtPosition(3, 0))
+        pause_hint = '仅隐藏到托盘时暂停播放。恢复窗口后继续播放，录制不受影响。'
+        self.assertEqual(page.pause_playback.toolTip(), pause_hint)
+        self.assertEqual(close_card.grid.itemAtPosition(2, 0).widget().toolTip(), pause_hint)
+        self.assertEqual(page.tray_menu.checks['toggle'].toolTip(), '在托盘菜单中提供显示和隐藏窗口的入口。')
         editor = page.tile_menu
         editor.move_before('reload', 'mute')
         editor.checks['reload'].setChecked(False)
