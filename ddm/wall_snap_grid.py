@@ -105,19 +105,16 @@ class WallSnapGrid:
         saved = wall._layout_ratios[wall.layout_id].get('grid', wall._cells())
         return snap_grid.with_occupied(saved, self.occupied())
 
-    def initialize_from_tiles(self):
+    def prepare_entry(self, base, *, inherit):
         wall = self.wall
-        if 'grid' in wall._layout_ratios[wall.layout_id] or wall.pane_danmaku.bindings():
-            return
-        wall.ensure_slots()
-        defaults = wall._cells()
-        occupied = self.occupied()
-        # Move the grid positions, keeping the live widgets and their room order.
-        order = sorted(range(len(defaults)), key=lambda index: index not in occupied)
-        cells = list(defaults)
-        for index, position in zip(order, defaults):
-            cells[index] = position
-        self.set_cells(cells)
+        size = layouts.snap_grid_size(base)
+        chat = set(wall.pane_danmaku.settings.get(base, ()))
+        occupied = chat | {index for index, tile in enumerate(wall.tiles[:size * size])
+                           if tile.room.get('room_id')}
+        source = layouts.BY_ID.get(wall.layout_id, {}).get('spec') if inherit else None
+        cells = snap_grid.entry_cells(size, occupied, source, wall._cell_order())
+        self.cancel_aspect_requests(base)
+        wall.layout_control.set_preset_ratios(base, {'grid': cells})
 
     def free_tiles(self):
         occupied = self.occupied()

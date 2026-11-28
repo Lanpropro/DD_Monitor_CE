@@ -80,6 +80,7 @@ DEFAULT_SETTINGS = {
     "windowed_transparent_controls": False,
     "windowed_auto_hide_controls": False,
     "wall_seamless": False,
+    "inherit_custom_grid_layout": False,
     "default_volume": DEFAULT_VOLUME,
     "streamer_defaults": {},
     "streamer_defaults_merge_identical": False,

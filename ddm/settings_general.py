@@ -165,6 +165,7 @@ class GeneralSettingsPage(QWidget):
         ("preview_on_hover", "关注栏直播预览"),
         ("sidebar_platform_logos", "显示关注栏平台 Logo"),
         ("wall_seamless", "无边界布局"),
+        ("inherit_custom_grid_layout", "切入自定义网格时沿用原布局"),
     ]
 
     def __init__(self, settings: dict, parent=None):
@@ -225,6 +226,8 @@ class GeneralSettingsPage(QWidget):
                 box.setToolTip("自动调整偏轻或偏响的声音；保存后应用于所有播放格子，仍可独立调节音量。")
             if key == "wall_seamless":
                 box.setToolTip("移除画面墙格子之间的间距")
+            if key == "inherit_custom_grid_layout":
+                box.setToolTip("开启时尽量沿用原布局的格子形状；关闭时按顺序填入单格。手动保存的目标预设优先。")
             self._checks[key] = box
             if key == "sidebar_platform_logos":
                 # Retain the saved master value and insertion anchor for plugin controls.
@@ -269,9 +272,9 @@ class GeneralSettingsPage(QWidget):
         self.normalization_editor = AudioNormalizationEditor(settings.get('volume_normalization_curve'))
         grid.addWidget(self.normalization_editor, row, 0, 1, 2)
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (1, 12, 2, 3, 5, 11), False),
+            ('playback', '播放与声音', (1, 13, 2, 3, 5, 11, 12), False),
             ('following', '关注与预览', (0, 6, 7, 8, 9), False),
-            ('codecs', '编解码', (13,), False),
+            ('codecs', '编解码', (14,), False),
             ('normalization', '音量均衡', (4, row), True),
         ), anchor=self._checks['sidebar_platform_logos'])
         following = self.sections.section('following').grid

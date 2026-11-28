@@ -659,12 +659,10 @@ def check_custom_grid_entry_and_double_click_order(app):
         assert window.wall.tiles[:6] == original
         assert [int(tile.video.winId()) for tile in tiles] == handles
         assert len(window.wall.visible_tiles()) == 4
-        saved_entry = window.wall.snap_grid.cells()
         window.layout_presets.select_builtin('corner')
         window.room_placement.on_close_tile(tiles[0].room)
         window.layout_presets.select_builtin(layout)
-        assert window.wall.snap_grid.cells() == saved_entry
-        assert window.wall.layout_control.cell_of(tiles[1]) == defaults[1]
+        assert window.wall.layout_control.cell_of(tiles[1]) == defaults[0]
     finally:
         window.close()
         app.processEvents()
@@ -697,6 +695,73 @@ def check_custom_grid_entry_and_double_click_order(app):
         window.close()
         app.processEvents()
     print('PASS: first custom 4x4 entry, saved grid geometry and visual double-click order')
+
+
+def check_custom_grid_inheritance(app):
+    from ddm.settings_general import GeneralSettingsPage
+    from ddm.settings_autosave_apply import apply_changes
+
+    key = 'inherit_custom_grid_layout'
+    rooms = [dict(room_id=str(i), uname=str(i), live=False) for i in range(881, 887)]
+    for base, size in (('custom_grid9', 3), ('custom_grid16', 4)):
+        state = {'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}}
+        window = MainWindow(rooms, deepcopy(rooms), layout_id='corner', state=state)
+        window.setAttribute(Qt.WA_ShowWithoutActivating)
+        window.move(-10000, -10000)
+        window.show()
+        app.processEvents()
+        page = GeneralSettingsPage(window.settings)
+        toggle = page._checks[key]
+        presets, wall = window.layout_presets, window.wall
+        try:
+            assert not toggle.isChecked()
+            toggle.click()
+            apply_changes(window, {'settings': {key: page.values()[key]}})
+            presets.select_builtin(base)
+            cells = wall.snap_grid.cells()
+            corner_main = 2 if size == 3 else 3
+            assert cells[0] == (0, 0, corner_main, corner_main)
+            assert len(wall.visible_tiles()) == 6
+            assert len(wall.snap_grid.occupied()) == 6
+            assert window.layout_presets.override_state()[base]['grid_edited'] is False
+
+            automatic = deepcopy(window.current_state())
+            toggle.click()
+            apply_changes(window, {'settings': {key: page.values()[key]}})
+            presets.select_builtin('corner')
+            presets.select_builtin(base)
+            assert wall.snap_grid.cells() == layouts.even_cells(size, size)
+            assert not GeneralSettingsPage(window.current_state()['settings']).values()[key]
+            presets.select_builtin('corner')
+            presets.save_override(base, {'grid': cells})
+            # Go through the same serialization path used on restart.
+            import json
+            saved = json.loads(json.dumps(window.current_state()))
+            assert saved['ui']['layout_preset_overrides'][base]['grid_edited'] is True
+        finally:
+            page.close()
+            window.close()
+            app.processEvents()
+        reopened_states = [(saved, cells)]
+        automatic['settings'][key] = False
+        reopened_states.append((automatic, layouts.even_cells(size, size)))
+        legacy = deepcopy(automatic)
+        legacy['ui']['layout_preset_overrides'].pop(base)
+        reopened_states.append((legacy, cells))
+        for restored_state, expected in reopened_states:
+            restored = MainWindow(rooms, deepcopy(rooms), layout_id='corner', state=restored_state)
+            restored.setAttribute(Qt.WA_ShowWithoutActivating)
+            restored.move(-10000, -10000)
+            restored.show()
+            app.processEvents()
+            try:
+                restored.layout_presets.select_builtin(base)
+                assert restored.wall.snap_grid.cells() == expected
+                assert len(restored.wall.visible_tiles()) == 6
+            finally:
+                restored.close()
+                app.processEvents()
+    print('PASS: inherited geometry, compact reset, setting persistence and editor precedence for custom grids')
 
 
 def check_full_snap_grid_swaps(app):
@@ -762,9 +827,6 @@ def check_auto_portrait_owner_on_layout_switch(app):
             assert wall.layout_control.cell_of(first) == (0, 0, size - 1, 1)
             assert wall.layout_control.cell_of(second) == (0, 1, 2, 1)
             window.layout_presets.select_builtin('corner')
-            window.layout_presets.select_builtin(layout)
-            assert wall.layout_control.cell_of(first) == (0, 0, size - 1, 1)
-            window.layout_presets.select_builtin('corner')
             window.room_placement.drop_room(first, '803', room=rooms[2])
             saved = json.loads(json.dumps(window.current_state()))
             assert saved['ui']['snap_grid_auto_portraits'] == {layout: {'0': '801'}}
@@ -777,13 +839,12 @@ def check_auto_portrait_owner_on_layout_switch(app):
             if legacy:
                 state['ui'].pop('snap_grid_auto_portraits')
             _, wall_rooms = config.build_rooms(state)
-            restored = MainWindow(rooms, wall_rooms, layout_id='corner', state=state)
+            restored = MainWindow(rooms, wall_rooms, layout_id=layout, state=state)
             restored.setAttribute(Qt.WA_ShowWithoutActivating)
             restored.move(-10000, -10000)
             restored.show()
             app.processEvents()
             try:
-                restored.layout_presets.select_builtin(layout)
                 wall = restored.wall
                 first, second = restored._tile_of('803'), restored._tile_of('802')
                 assert wall.layout_control.cell_of(first) == (0, 0, size - 1 if legacy else 1, 1)
@@ -1062,6 +1123,7 @@ def main():
         check_layout_only_presets(app, Path(temporary))
         check_snap_grid_and_other_presets(app)
         check_custom_grid_entry_and_double_click_order(app)
+        check_custom_grid_inheritance(app)
         check_full_snap_grid_swaps(app)
         check_portrait_live_defaults(app)
         check_auto_portrait_owner_on_layout_switch(app)

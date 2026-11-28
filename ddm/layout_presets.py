@@ -24,6 +24,11 @@ class LayoutPresets:
                 self.overrides[base] = dict(shortcut=_shortcut(record.get('shortcut')))
                 if 'ratios' in record:
                     self.overrides[base]['ratios'] = validate_ratios(base, record['ratios'])
+                if layouts.snap_grid_size(base):
+                    if 'ratios' in record:
+                        self.overrides[base]['grid_edited'] = True
+                    elif isinstance(record.get('grid_edited'), bool):
+                        self.overrides[base]['grid_edited'] = record['grid_edited']
             except ValueError:
                 self.overrides.pop(base, None)
         self.items = {}
@@ -45,7 +50,11 @@ class LayoutPresets:
         return deepcopy(list(self.items.values()))
 
     def override_state(self):
-        return deepcopy(self.overrides)
+        state = deepcopy(self.overrides)
+        for base, ratios in self.host.wall.layout_ratios().items():
+            if layouts.snap_grid_size(base) and 'grid' in ratios:
+                state.setdefault(base, {'shortcut': ''}).setdefault('grid_edited', False)
+        return state
 
     def restore_wall_ratios(self, saved):
         ratios = dict(saved) if isinstance(saved, dict) else {}
@@ -53,6 +62,10 @@ class LayoutPresets:
             if layouts.snap_grid_size(base) and 'ratios' in record:
                 old = record.pop('ratios')
                 ratios.setdefault(base, old)
+        for base, record in ratios.items():
+            if layouts.snap_grid_size(base) and isinstance(record, dict) and 'grid' in record:
+                # Older saves cannot distinguish editor changes from runtime geometry.
+                self.overrides.setdefault(base, {'shortcut': ''}).setdefault('grid_edited', True)
         return ratios
 
     def save_override(self, base, ratios):
@@ -61,6 +74,7 @@ class LayoutPresets:
             wall = self.host.wall
             wall.snap_grid.cancel_aspect_requests(base)
             wall.layout_control.set_preset_ratios(base, ratios)
+            self.overrides.setdefault(base, {'shortcut': ''})['grid_edited'] = True
         else:
             self.overrides.setdefault(base, {'shortcut': ''})['ratios'] = ratios
         if base == self.host.wall.layout_id:
@@ -135,6 +149,6 @@ class LayoutPresets:
         base = item.get('base', key)
         if 'ratios' in item:
             host.wall.layout_control.set_preset_ratios(base, item['ratios'])
-        host.window_layout.on_layout_changed(base, preserve_rooms=True)
+        host.window_layout.on_layout_changed(base, preserve_rooms=True, preserve_grid='ratios' in item)
         host._save_timer.start()
         return True
