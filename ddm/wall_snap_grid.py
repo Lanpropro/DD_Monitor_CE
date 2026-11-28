@@ -129,6 +129,7 @@ class WallSnapGrid:
         return tile.state_control.pending_grid_aspect is not None
 
     def cancel_aspect_requests(self, base):
+        self.clear_auto_portraits(base)
         if base == self.wall.layout_id:
             self.cancel_pending_drops()
         for tile in self.wall.tiles:

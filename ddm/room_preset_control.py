@@ -166,7 +166,7 @@ class RoomPresetController:
             if identifier == "corner":
                 host.wall.restore_corner_ratios(snapshot["layout"]["ratios"])
             else:
-                host.wall.layout_control.set_preset_ratios(identifier, snapshot["layout"]["ratios"])
+                host.wall._layout_ratios[identifier] = deepcopy(snapshot["layout"]["ratios"])
             if portrait != (host.orientation == "portrait"):
                 host._reshape_window(portrait)
                 if previous_orientation:
