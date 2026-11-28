@@ -56,7 +56,7 @@ class ShortcutSettingsPage(QWidget):
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 6, 0)
         layout.setSpacing(14)
-        layout.addLayout(_page_head('快捷键', '启用、修改或恢复播放器快捷键。'))
+        layout.addLayout(_page_head('快捷键', ''))
 
         self.search = QLineEdit()
         self.search.setPlaceholderText('搜索功能、按键或拼音')
@@ -115,7 +115,8 @@ class ShortcutSettingsPage(QWidget):
                 if group == 'pip':
                     edit.setMaximumSequenceLength(1)
             edit.setFixedWidth(150)
-            edit.setToolTip(description + ('；输入鼠标组合，如 Shift+WheelUp' if special_mouse else '；点击后按下新的按键组合'))
+            edit.setToolTip('输入滚轮组合键，例如 Shift+WheelUp。' if special_mouse else
+                            '点击输入框，再按下新快捷键。')
             edit.setAccessibleName(label.text() + '快捷键')
             edit.setAccessibleDescription(description)
             label.setBuddy(edit)
