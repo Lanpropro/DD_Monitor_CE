@@ -27,6 +27,7 @@ from ddm.settings_plugins import PluginSettingsPage
 def check_plugin_tab_hover(app):
     with patch.object(PluginStorePage, 'open_catalog'):
         page = PluginSettingsPage()
+        assert page.empty.text() == '暂无已安装插件。'
         page.resize(620, 440)
         page.setAttribute(Qt.WA_ShowWithoutActivating)
         page.move(-10000, -10000)
@@ -223,6 +224,8 @@ def check_store_browser(app, root):
             page.show_offers(offers[:1])
             app.processEvents()
             assert page.count.text() == '1 / 1 个插件'
+            page._catalog_ready([dict(offers[0], cached=True)])
+            assert page.status.text() == '暂时无法刷新，正在显示缓存目录。'
             page.close()
             page.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
@@ -322,7 +325,8 @@ def check_installed_browser(app, root):
             browser.filter.setCurrentIndex(2)
             assert browser.count.text() == '9 / 16 个插件'
             assert page.checks['installed_00'] is check and not check.isChecked()
-            assert '重启后生效' in page.card_details['installed_00'][1].text()
+            status = page.card_details['installed_00'][1]
+            assert status.text() == status.toolTip() == '加载失败 · 重启后禁用'
             check.setChecked(True)
             assert not page.needs_restart() and dialog.confirm_button.isHidden()
             browser.filter.setCurrentIndex(3)
@@ -351,6 +355,7 @@ def check_installed_browser(app, root):
             assert page.empty.isVisible() and browser.count.text() == '0 / 16 个插件'
             hidden_card = page._installed_cards['installed_00']
             page.checks['installed_01'].setChecked(True)
+            assert page.card_details['installed_01'][1].toolTip() == '未启用 · 重启后启用'
             page._store_installed('installed_02')
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
             import shiboken6

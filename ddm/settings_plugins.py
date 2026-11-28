@@ -133,7 +133,7 @@ class PluginSettingsPage(QWidget):
         self.cards = PluginCardLayout()
         self.cards.setContentsMargins(0, 0, 0, 0)
         installed_layout.addLayout(self.cards)
-        self.empty = QLabel('未发现插件。可装载 ZIP 插件包', content)
+        self.empty = QLabel('暂无已安装插件。', content)
         self.empty.setObjectName('SettingsHint')
         self.empty.setWordWrap(True)
         installed_layout.addWidget(self.empty)
@@ -249,7 +249,7 @@ class PluginSettingsPage(QWidget):
             self._installed_cards[plugin_id].setVisible(matches)
             status = entry['status']
             if enabled != self._initial_enabled.get(plugin_id, entry['enabled']):
-                status += ' · 已选择' + ('启用' if enabled else '禁用') + '，重启后生效'
+                status += ' · 重启后' + ('启用' if enabled else '禁用')
             self.card_details[plugin_id][1].setText(status)
             self.card_details[plugin_id][1].setToolTip(status)
             if matches:
@@ -266,7 +266,7 @@ class PluginSettingsPage(QWidget):
             self.cards.addWidget(self._installed_cards[entry['id']])
         self.cards.fit_columns(self.installed_scroll.viewport().width() - 4)
         self.installed_browser.count.setText(f'{len(visible)} / {len(self._installed_entries)} 个插件')
-        self.empty.setText('没有符合条件的已安装插件。' if self._installed_entries else '未发现插件。可装载 ZIP 插件包')
+        self.empty.setText('没有符合条件的已安装插件。' if self._installed_entries else '暂无已安装插件。')
         self.empty.setVisible(not visible)
         self.installed_scroll.verticalScrollBar().setValue(0 if reset_scroll else position)
 

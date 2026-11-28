@@ -701,7 +701,7 @@ class UpdateDownloadTests(unittest.TestCase):
             self.assertEqual(states, [Qt.Checked.value if check.isChecked() else Qt.Unchecked.value])
             self.assertEqual(toggled, [not before])
             self.assertEqual(page_changes, [not before])
-            self.assertIn('重启后生效', page.card_details[key][1].text())
+            self.assertIn('重启后' + ('禁用' if before else '启用'), page.card_details[key][1].text())
             for control in (page.install_button, page.update_buttons[key], store.refresh,
                             *store.buttons.values(), prompt.cancel_button, prompt.delete_button):
                 self.assertIsInstance(control, ActionButton)

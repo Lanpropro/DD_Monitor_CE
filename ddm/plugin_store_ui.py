@@ -232,7 +232,7 @@ class PluginStorePage(OnlinePage):
             self.offers = [dict(offer) for offer in offers]
             self.show_offers(offers)
         self._checked_at = online.load_plugin_cache(self.cache_path).get('checked_at', self._checked_at)
-        self.status.setText('暂时无法查询最新版本，显示已缓存的官方插件目录。' if any(
+        self.status.setText('暂时无法刷新，正在显示缓存目录。' if any(
             offer.get('cached') for offer in offers) else '')
         self.offersChanged.emit(self.offers)
 
