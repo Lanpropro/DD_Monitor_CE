@@ -143,8 +143,10 @@ class FullscreenBar(QWidget):
         tile = self.parentWidget()
         position = QPoint(x, y)
         if self.qt_composited:
-            # An independent tile already has global geometry before Qt exposes it.
-            position += tile.geometry().topLeft() if tile.isWindow() else tile.mapToGlobal(QPoint())
+            # A native tile can still report its old screen origin inside the
+            # move/resize event. Map its new logical position through its parent.
+            position += (tile.geometry().topLeft() if tile.isWindow()
+                         else tile.parentWidget().mapToGlobal(tile.pos()))
         self.setGeometry(QRect(position, self._tile_rect.size()))
         if not self.windowed_overlay:
             if self.qt_composited:

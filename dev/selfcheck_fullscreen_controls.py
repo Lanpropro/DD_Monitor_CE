@@ -613,11 +613,63 @@ def check_windowed_overlay(app):
     print('PASS: windowed video overlay, settings, per-tile idle, controls, fullscreen and cleanup')
 
 
+def check_windowed_overlay_after_grid_redrop(app):
+    from PySide6.QtCore import QMimeData, QPointF
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+    from ddm import layouts, snap_grid
+    from ddm.sidebar_drag import ROOM_MIME
+    from ddm.widget_support import TILE_BAR_HEIGHT
+
+    room = dict(room_id='55001', uname='Fixture', live=False)
+    layout = 'custom_grid16'
+    cells = snap_grid.place(4, layouts.even_cells(4, 4), 0, (0, 3, 3, 1), {0})
+    with patch('ddm.app.QTimer.singleShot'):
+        window = app_module.MainWindow([room], [room], layout_id=layout, state={
+            'plugins_enabled': [],
+            'settings': {'windowed_transparent_controls': True, 'close_behavior': 'exit'},
+            'ui': {'layout_ratios': {layout: {'grid': cells}}}})
+    window.setAttribute(Qt.WA_ShowWithoutActivating)
+    window.setGeometry(-10000, -10000, 1600, 1050)
+    window.show()
+    app.processEvents()
+    try:
+        wall = window.wall
+        tile = window._tile_of(room['room_id'])
+        assert wall.layout_control.cell_of(tile) == (0, 3, 3, 1)
+        target = tile.geometry().center()
+        window.room_placement.on_close_tile(room)
+        mime = QMimeData()
+        mime.setData(ROOM_MIME, room['room_id'].encode())
+        enter = QDragEnterEvent(target, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        drop = QDropEvent(QPointF(target), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        with patch.object(window, '_room_dict', return_value=room):
+            app.sendEvent(wall, enter)
+            app.sendEvent(wall, drop)
+        assert enter.isAccepted() and drop.isAccepted()
+        assert window._tile_of(room['room_id']) is tile
+        assert wall.layout_control.cell_of(tile) == (1, 3, 1, 1)
+        assert tile.bottom.isVisible()
+        assert tile.bottom.tile_y() == tile.height() - TILE_BAR_HEIGHT - 1
+
+        if app.platformName() == 'windows':
+            user32 = ctypes.windll.user32
+            user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+            bar, video = wintypes.RECT(), wintypes.RECT()
+            assert user32.GetWindowRect(int(tile.bottom.winId()), ctypes.byref(bar))
+            assert user32.GetWindowRect(int(tile.video.winId()), ctypes.byref(video))
+            assert video.top < bar.top and abs(video.bottom - bar.bottom) <= 2, (bar.bottom, video.bottom)
+    finally:
+        window.close()
+        app.processEvents()
+    print('PASS: windowed overlay follows the native video after restoring and refilling the tall grid slot')
+
+
 def main():
     app = QApplication([])
     if '--windowed' in sys.argv:
         app_module.StatusPoller = app_module.StatsPoller = SilentPoller
         check_windowed_overlay(app)
+        check_windowed_overlay_after_grid_redrop(app)
         return
     badge = TimeBadge()
     refreshed = []
