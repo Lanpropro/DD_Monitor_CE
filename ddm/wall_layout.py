@@ -1,4 +1,5 @@
 """Video wall layout geometry, ratios and resize settlement; WallGrid owns all mutable state."""
+from itertools import accumulate, pairwise
 import math
 from PySide6.QtCore import QRect, QSize, QTimer, Qt, Signal
 from . import layouts, resize_layout, snap_grid, theme
@@ -345,16 +346,27 @@ class WallLayout:
     def reset_preset_pair(self, key):
         host = self.host
         node, area, current = host._preset_dividers[key]
-        index = key[1]
-        defaults = host._preset_defaults(node, area)
-        sizes = list(current)
-        pair = current[index] + current[index + 1]
+        index = key[1] + 1
+        length = sum(current)
         minimums = [child.minimum(host.grid.spacing(), host._preset_minimum) for child in node.children]
         spans = [size.width() if node.axis == Qt.Horizontal else size.height() for size in minimums]
-        sizes[index] = max(spans[index], min(pair - spans[index + 1],
-                           round(pair * defaults[index] / (defaults[index] + defaults[index + 1]))))
-        sizes[index + 1] = pair - sizes[index]
-        host._layout_ratios[host.layout_id][node.key] = [size / sum(sizes) for size in sizes]
+        defaults = resize_layout.allocate(length, host._preset_defaults(node, area), spans)
+
+        boundaries = list(accumulate(current, initial=0))
+        boundaries[index] = sum(defaults[:index])
+        # Move adjacent boundaries only as far as needed to keep every pane usable.
+        for cut in range(index - 1, 0, -1):
+            boundaries[cut] = min(boundaries[cut], boundaries[cut + 1] - spans[cut])
+        for cut in range(index + 1, len(current)):
+            boundaries[cut] = max(boundaries[cut], boundaries[cut - 1] + spans[cut - 1])
+        sizes = [right - left for left, right in pairwise(boundaries)]
+        ratios = host._layout_ratios[host.layout_id]
+        if sizes == defaults:
+            ratios.pop(node.key, None)
+        elif sizes != current:
+            ratios[node.key] = [size / length for size in sizes]
+        else:
+            return
         host._relayout_preset()
 
     def corner_ratios(self) -> dict:
