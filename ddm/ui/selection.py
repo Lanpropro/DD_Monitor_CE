@@ -9,8 +9,9 @@ from .. import motion, theme
 
 
 class ToggleSwitch(QCheckBox):
-    def __init__(self, label='', parent=None):
+    def __init__(self, label='', parent=None, *, animate=True):
         super().__init__(parent)
+        self._animate = animate
         self.setProperty('customControlSurface', True)
         self.setFixedSize(theme.SWITCH_WIDTH, theme.SWITCH_HEIGHT)
         self.setAccessibleName(label)
@@ -39,7 +40,7 @@ class ToggleSwitch(QCheckBox):
     def _retarget(self, checked):
         self._transition.stop()
         target = float(checked)
-        if self._pointer_toggle and self.isVisible() and motion.enabled():
+        if self._animate and self._pointer_toggle and self.isVisible() and motion.enabled():
             self._transition.setStartValue(self._position)
             self._transition.setEndValue(target)
             self._transition.start()
