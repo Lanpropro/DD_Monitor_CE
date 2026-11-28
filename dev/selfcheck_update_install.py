@@ -26,6 +26,46 @@ def package(path, version='0.3.1', extra=None):
             archive.writestr(prefix + name, data)
 
 
+def check_exe_icon_variants():
+    from ddm import windows_exe_icons as icons
+
+    with tempfile.TemporaryDirectory(prefix='ddm-exe-icons-') as temporary:
+        root = Path(temporary)
+        target = root / icons.EXE_NAME
+        sources = {style: root / filename for style, filename in icons.VARIANT_FILES.items()}
+        for style, source in sources.items():
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(f'same build, icon {style}'.encode())
+        manifest = root / icons.MANIFEST
+        manifest.write_text(json.dumps({style: icons.digest(source) for style, source in sources.items()}),
+                            encoding='utf-8')
+        generation = icons.digest(manifest)
+        target.write_bytes(sources['d'].read_bytes())
+        with patch('ddm.windows_shortcut_icons.notify_shell_change') as notify:
+            for style in ('b', 'f', 'd'):
+                assert icons.apply_variant(root, style, generation)
+                assert target.read_bytes() == sources[style].read_bytes()
+                assert not icons.apply_variant(root, style, generation)
+            assert notify.call_count == 3
+            notify.assert_called_with(target)
+
+            before = target.read_bytes()
+            sources['b'].write_bytes(b'corrupt variant')
+            try:
+                icons.apply_variant(root, 'b', generation)
+                raise AssertionError('a corrupted icon executable must be rejected')
+            except ValueError:
+                assert target.read_bytes() == before
+            assert not list(root.glob('.ddm-icon-*'))
+            manifest.write_bytes(manifest.read_bytes() + b' ')
+            try:
+                icons.apply_variant(root, 'f', generation)
+                raise AssertionError('an icon helper from an older build must be rejected')
+            except ValueError:
+                assert target.read_bytes() == before
+            assert notify.call_count == 3
+
+
 def check_replacement_failures():
     def denied():
         error = PermissionError('access denied')
@@ -128,6 +168,7 @@ def check_result_identity():
 
 def main():
     check_replacement_failures()
+    check_exe_icon_variants()
     check_result_identity()
     stages = []
     # Match the published 0.5 fixed EXE name and the 0.5.1 documentation layout.
@@ -264,7 +305,7 @@ finally:
     for stage in stages:
         if stage.exists():
             shutil.rmtree(stage)
-    print('PASS: EXE update staging, build protocol, user data, rollback, managed files, PID wait and helper restart')
+    print('PASS: EXE update staging, build protocol, user data, rollback, managed files, PID wait, helper restart and EXE icon variants')
 
 
 if __name__ == '__main__':

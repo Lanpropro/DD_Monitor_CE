@@ -264,6 +264,9 @@ if (-not $SourceOnly) {
         Copy-Item -Destination $mpvLicenseDir -Force
     # 运行时侧栏会从 exe 同级 assets\logo.png 读取品牌图；favicon 也供 Qt 设置窗口图标。
     robocopy (Join-Path $repo "assets") (Join-Path $exeDir "assets") /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "EXE assets 复制失败（robocopy exit $LASTEXITCODE）" }
+    & $py (Join-Path $repo "dev\build_exe_icons.py") (Join-Path $exeDir "$display.exe")
+    if ($LASTEXITCODE -ne 0) { throw "EXE 图标变体构建失败" }
     # 用户插件目录：和源码便携包一样，独立发布的直播平台扩展不内置。
     # 用户自己的数据（plugins_user\_danmaku_log）照旧不带。
     New-Item -ItemType Directory -Force -Path (Join-Path $exeDir "plugins_user") | Out-Null

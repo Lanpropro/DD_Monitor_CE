@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from .app_icon import ICON_FILES, normalize_style
 from .version import DISPLAY_NAME
 
 
@@ -23,9 +24,12 @@ foreach ($path in $data.paths) {
         $link = $shell.CreateShortcut($path)
         if ($link.TargetPath -ne $data.target) { continue }
         $location = $link.IconLocation
+        $desired = $data.icon + ',0'
+        if ($location -eq $desired) { continue }
         # WScript uses ",0" when there is no explicit icon.
-        if ($location -and $location -ne ',0' -and $location -ne ($data.target + ',0')) { continue }
-        $link.IconLocation = $data.icon + ',0'
+        if ($location -and $location -ne ',0' -and $location -ne ($data.target + ',0') -and
+            $location -notin $data.managed) { continue }
+        $link.IconLocation = $desired
         $link.Save()
         Write-Output $path
     } catch {
@@ -50,11 +54,12 @@ def _shortcut_paths(common_only):
             yield Path(path.value, *subfolders, f'{DISPLAY_NAME}.lnk')
 
 
-def _refresh_links(executable, icon, paths):
+def _refresh_links(executable, icon, paths, *, managed=()):
     paths = [str(path) for path in paths if path.is_file()]
     if not paths:
         return []
-    data = json.dumps(dict(target=str(executable), icon=str(icon), paths=paths)).encode('utf-8')
+    data = json.dumps(dict(target=str(executable), icon=str(icon), paths=paths,
+                           managed=[f'{path},0' for path in managed])).encode('utf-8')
     env = dict(os.environ, DDM_SHORTCUT_ICONS=b64encode(data).decode('ascii'))
     program = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     command = b64encode(_SCRIPT.encode('utf-16-le')).decode('ascii')
@@ -64,21 +69,27 @@ def _refresh_links(executable, icon, paths):
     if result.stderr.strip():
         print('[快捷方式图标] ' + result.stderr.strip(), file=sys.stderr)
     changed = result.stdout.splitlines()
-    notify = ctypes.windll.shell32.SHChangeNotify
-    notify.argtypes = (ctypes.c_long, wintypes.UINT, wintypes.LPCWSTR, wintypes.LPCWSTR)
-    notify.restype = None
     for path in changed:
-        notify(0x2000, 0x0005, path, None)  # SHCNE_UPDATEITEM, SHCNF_PATHW
+        notify_shell_change(path)
     return changed
 
 
-def refresh_shortcut_icons(executable, *, common_only=False):
+def notify_shell_change(path):
+    notify = ctypes.windll.shell32.SHChangeNotify
+    notify.argtypes = (ctypes.c_long, wintypes.UINT, wintypes.LPCWSTR, wintypes.LPCWSTR)
+    notify.restype = None
+    notify(0x2000, 0x0005, str(path), None)  # SHCNE_UPDATEITEM, SHCNF_PATHW
+
+
+def refresh_shortcut_icons(executable, *, style=None, common_only=False):
     if sys.platform != 'win32' or not getattr(sys, 'frozen', False):
         return
     try:
         executable = Path(executable).resolve()
-        icon = executable.with_name('assets') / 'favicon.ico'
+        assets = executable.with_name('assets')
+        icon = assets / ICON_FILES[normalize_style(style)]
         if executable.name == f'{DISPLAY_NAME}.exe' and icon.is_file():
-            _refresh_links(executable, icon, _shortcut_paths(common_only))
+            managed = [assets / name for name in ICON_FILES.values()] if style is not None else ()
+            _refresh_links(executable, icon, _shortcut_paths(common_only), managed=managed)
     except (OSError, subprocess.SubprocessError) as error:
         print(f'[快捷方式图标] 更新未完成：{type(error).__name__}', file=sys.stderr)

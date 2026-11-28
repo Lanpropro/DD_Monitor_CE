@@ -12,12 +12,13 @@ from ddm.update_install import MANIFEST, PROTECTED, relative_path
 from ddm.legacy_cleanup import INVENTORY
 from ddm.data_paths import INSTALL_MARKER
 from ddm.version import DISPLAY_NAME, VERSION
+from ddm.windows_exe_icons import HELPER_NAME
 
 APP_ID = 'DDMonitorCE'
 PROGRAM_DIRS = {'_internal', 'assets', 'ffmpeg-license', 'mpv-license'}
 PROGRAM_FILES = {f'{DISPLAY_NAME}.exe', 'ffmpeg.exe', 'ddm-build.json', 'LICENSE',
                  'NOTICE.md', f'RELEASE-v{VERSION}.md', '运行说明.txt', INVENTORY,
-                 'DDMonitorDiagnostics.exe', '诊断工具说明.md'}
+                 'DDMonitorDiagnostics.exe', '诊断工具说明.md', HELPER_NAME}
 PORTABLE_ONLY = {'运行说明.txt'}
 # Only files written by config.py / AccountStore for the bundled platforms.
 PERSONAL_FILES = ['utils/config.json', 'utils/config.json.bak'] + [

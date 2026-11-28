@@ -1776,8 +1776,17 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
             print(f"[更新] 启动助手失败：{error}", file=sys.stderr, flush=True)
         if not launched:
             QMessageBox.critical(None, "更新未执行", update_error)
-    elif window._restart_requested and not _launch_restart():
-        QMessageBox.critical(None, "重启失败", "无法重新启动软件，请手动打开程序。设置已保存。")
+    else:
+        from .windows_exe_icons import launch_sync
+        icon_sync_started = False
+        try:
+            if settings_stopped:
+                restart_arguments = sys.argv[1:] if window._restart_requested else None
+                icon_sync_started = launch_sync(window.settings.get("app_icon_style"), restart_arguments)
+        except (OSError, ValueError, KeyError) as error:
+            QMessageBox.warning(None, "EXE 图标同步未完成", f"{error}\n下次完全退出软件时会重试。")
+        if window._restart_requested and not icon_sync_started and not _launch_restart():
+            QMessageBox.critical(None, "重启失败", "无法重新启动软件，请手动打开程序。设置已保存。")
     # 关窗时可能还有网络线程在收尾，Qt / 播放器 的析构顺序会偶发崩在退出瞬间，
     # 配置在 closeEvent 里已经存好了，这里直接退出进程最稳。
     try:

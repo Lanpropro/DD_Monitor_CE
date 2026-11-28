@@ -188,6 +188,16 @@ foreach ($name in @('desktop','programs')) {
                                 creationflags=subprocess.CREATE_NO_WINDOW)
         self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
                          [[str(exe), f'{icon},0', str(self.root), '--fixture', 'preserve this']] * 2)
+        selected = self.payload / 'assets' / 'app-icons' / 'badge.ico'
+        selected.parent.mkdir()
+        selected.write_bytes((Path(__file__).resolve().parents[1] / 'assets/app-icons/badge.ico').read_bytes())
+        self.assertEqual(_refresh_links(exe, selected, links, managed=(icon, selected)),
+                         [str(path) for path in links[:2]])
+        result = subprocess.run([str(program), '-NoProfile', '-NonInteractive', '-Command', inspect],
+                                env=env, capture_output=True, check=True, timeout=15, encoding='utf-8',
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                         [[str(exe), f'{selected},0', str(self.root), '--fixture', 'preserve this']] * 2)
         for path, content in untouched.items():
             self.assertEqual(path.read_bytes(), content)
         self.assertFalse(links[-1].exists())

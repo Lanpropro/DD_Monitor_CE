@@ -31,6 +31,11 @@ if sys.platform == "win32":
 if __name__ == "__main__" and getattr(sys, "frozen", False):
     from pathlib import Path
     entry = Path(sys.executable)
+    if entry.name == "DDMonitorIconHelper.exe":
+        if len(sys.argv) >= 5 and sys.argv[1] == "--sync-exe-icon":
+            from ddm.windows_exe_icons import run_helper
+            raise SystemExit(run_helper(sys.argv[2:]))
+        raise SystemExit(1)
     fixed = entry.with_name("DD监控室CE.exe")
     if entry.name.startswith("DD监控室CE-v") and fixed.is_file():
         import subprocess
