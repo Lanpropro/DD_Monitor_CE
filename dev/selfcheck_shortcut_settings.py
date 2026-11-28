@@ -51,6 +51,7 @@ class ShortcutSettingsTests(unittest.TestCase):
         self.assertEqual(set(before), {item[0] for item in SHORTCUT_ACTIONS})
         for query, expected in (('全屏查看', 'focus'), ('quanpingchakan', 'focus'),
                                 ('qpck', 'focus'), ('audio_cycle', 'audio_cycle'),
+                                ('轮换声道', 'audio_cycle'),
                                 ('关闭直播格', 'close_tile'), ('移除弹幕格', 'close_tile'),
                                 ('Ctrl+K', 'focus'), ('画中画 音量', 'pip_volume_up')):
             page.search.setText(query)
@@ -154,6 +155,7 @@ class ShortcutSettingsTests(unittest.TestCase):
             page = self.page(width=500)
             header = page.scroll.widget().layout().itemAt(0).layout()
             self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['快捷键'])
+            self.assertEqual(page.hover_wheel_volume.accessibleName(), '悬停画面时滚轮调音量')
             for width in (500, 1200):
                 page.resize(width, 800)
                 settle()
@@ -165,7 +167,7 @@ class ShortcutSettingsTests(unittest.TestCase):
                     edit, toggle = page._edits[key], page._row_toggles[key]
                     labels = row.findChildren(QLabel)
                     self.assertEqual(len(labels), 1)
-                    self.assertEqual(labels[0].toolTip(), description)
+                    self.assertEqual(labels[0].toolTip(), '' if key == 'restore' else description)
                     instruction = ('输入滚轮组合键，例如 Shift+WheelUp。' if key in WHEEL_SHORTCUTS else
                                    '点击输入框，再按下新快捷键。')
                     self.assertEqual(edit.toolTip(), instruction)

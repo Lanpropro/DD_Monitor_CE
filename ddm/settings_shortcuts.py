@@ -100,7 +100,8 @@ class ShortcutSettingsPage(QWidget):
             row.setSpacing(8)
             label = QLabel(_SHORTCUT_TITLES.get(key, key))
             label.setWordWrap(True)
-            label.setToolTip(description)
+            if description != label.text():
+                label.setToolTip(description)
             label.setObjectName('ShortcutRowTitle')
             row.addWidget(label, 1)
             self._rows[key] = widget
@@ -168,7 +169,7 @@ class ShortcutSettingsPage(QWidget):
         self.wheel_step = self._add_wheel_step(
             grid, 0, '组合键滚动每格音量', wheel_volume_step(settings.get('wheel_volume_step')))
         self.wheel_step.setToolTip('适用于上方设置的滚轮组合键，默认使用 Shift')
-        hover = QLabel('悬停画面时直接用滚轮调节音量', options)
+        hover = QLabel('悬停画面时滚轮调音量', options)
         hover.setWordWrap(True)
         self.hover_wheel_volume = ToggleSwitch(hover.text(), options)
         self.hover_wheel_volume.setChecked(bool(settings.get('hover_wheel_volume', False)))

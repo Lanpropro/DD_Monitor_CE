@@ -6,7 +6,7 @@ SHORTCUT_ACTIONS = [
     ("danmaku_input", "显示播放栏／聚焦鼠标所在格子的弹幕输入框", "Return"),
     ("toggle_folders", "展开／折叠全部关注文件夹", "Ctrl+Shift+F"),
     ("mute", "静音鼠标所在那一路（再按一次取消）", "M"),
-    ("audio_cycle", "声音轮询按键", "E"),
+    ("audio_cycle", "轮换声道与静音", "E"),
     ("record", "开始／停止鼠标所在格子的录制", "R"),
     ("video_danmaku", "切换鼠标所在格子的画面弹幕", "B"),
     ("solo", "只保留鼠标所在那一路的声音", "Alt+M"),
