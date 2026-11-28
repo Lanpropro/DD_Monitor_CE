@@ -70,7 +70,7 @@ class RepositoryMapTests(unittest.TestCase):
         content = (ROOT / 'docs/bug-cases.md').read_text(encoding='utf-8')
         cases = re.findall(r'^(?:### (BUG-\d{3})[：:]|\| (BUG-\d{3}) \|)', content, re.MULTILINE)
         ids = [first or second for first, second in cases]
-        self.assertEqual(ids, [f'BUG-{number:03d}' for number in range(1, 76)])
+        self.assertEqual(ids, [f'BUG-{number:03d}' for number in range(1, 77)])
         memory_case = next(line for line in content.splitlines() if line.startswith('| BUG-074 |'))
         self.assertEqual(memory_case.split('|')[3].strip(), '部分修复待验收')
         douyu_case = content.split('### BUG-071：', 1)[1].split('## 新案例记录规则', 1)[0]
