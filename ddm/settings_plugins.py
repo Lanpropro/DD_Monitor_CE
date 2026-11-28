@@ -100,8 +100,9 @@ class PluginSettingsPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
-        layout.addLayout(_page_head("插件", "拖入 ZIP 插件包或含插件 ZIP 的 EXE；安装和启用更改在重启后生效"))
+        layout.addLayout(_page_head("插件", ""))
         self.install_button = ActionButton("装载插件…")
+        self.install_button.setToolTip('支持 ZIP 插件包及内含插件 ZIP 的 EXE，可拖入此页安装。')
         self.install_button.clicked.connect(self._install)
         actions = QHBoxLayout()
         actions.addWidget(self.install_button)
@@ -485,7 +486,7 @@ class PluginSettingsPage(QWidget):
         self._files_changed = True
         self.changed.emit()
         from .online_ui import show_result
-        show_result(self.window(), "插件已安装，重启后生效")
+        show_result(self.window(), "插件已安装")
 
     def needs_restart(self):
         return self._files_changed or {

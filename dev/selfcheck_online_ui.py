@@ -96,7 +96,7 @@ def check_store_scroll(app, root):
             store.jobs.append(task)
             store.busyChanged.emit(True)
         try:
-            with patch.object(store.downloads, 'start', start), patch('ddm.online_ui.show_result'):
+            with patch.object(store.downloads, 'start', start), patch('ddm.online_ui.show_result') as show_result:
                 QTest.mousePress(button, Qt.LeftButton)
                 app.processEvents()
                 before = bar.value()
@@ -114,7 +114,8 @@ def check_store_scroll(app, root):
                 store._installed((offers[1]['id'], False))
                 app.processEvents()
                 assert bar.value() == before, 'Install completion moved scroll'
-                assert '重启以应用' in store.status.text()
+                assert not store.status.text()
+                show_result.assert_called_once_with(dialog, '插件已安装')
             page = dialog.plugin_page
             plugin_id = entries[0]['id']
             card = page.cards.itemAt(0).widget()
@@ -239,7 +240,11 @@ def check_plugin_page_boundaries(app, root):
     with patch.object(PluginStorePage, 'open_catalog'):
         dialog = SettingsDialog({}, {}, plugin_manager=manager)
         dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['plugins'])
-        page = dialog.plugin_page.store_page
+        plugins = dialog.plugin_page
+        header = plugins.layout().itemAt(0).layout()
+        assert header.count() == 1 and header.itemAt(0).widget().text() == '插件'
+        assert plugins.install_button.toolTip() == '支持 ZIP 插件包及内含插件 ZIP 的 EXE，可拖入此页安装。'
+        page = plugins.store_page
         page.offers = [dict(entry, available=True) for entry in entries]
         page.show_offers(page.offers)
         dialog.plugin_page.tabs.setCurrentIndex(1)
@@ -593,6 +598,7 @@ def main():
             dialog.plugin_page.tabs.setCurrentIndex(1)
             settle(app, page)
             assert page.refresh.isVisible()
+            assert not page.status.text()
             assert page.browser.isAncestorOf(page.refresh)
             assert not page.search.geometry().intersects(page.refresh.geometry())
             bar = dialog.plugin_page.tabs.tabBar()
@@ -616,7 +622,7 @@ def main():
             settle(app, page)
             assert manager.enabled == {'global_live'} and saves == [ui_thread]
             assert dialog.plugin_page.checks['global_live'].isChecked()
-            assert dialog.confirm_button.text() == '重启以应用'
+            assert dialog.confirm_button.isVisible() and dialog.confirm_button.text() == '重启以应用'
             assert page.buttons['global_live'].text() == '已安装'
             assert not manager.plugins
             # 同 ID 更新暂存，原插件文件和禁用选择保留。

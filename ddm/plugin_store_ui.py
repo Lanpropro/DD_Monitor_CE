@@ -233,7 +233,7 @@ class PluginStorePage(OnlinePage):
             self.show_offers(offers)
         self._checked_at = online.load_plugin_cache(self.cache_path).get('checked_at', self._checked_at)
         self.status.setText('暂时无法查询最新版本，显示已缓存的官方插件目录。' if any(
-            offer.get('cached') for offer in offers) else '选择插件即可下载安装，重启后启用。')
+            offer.get('cached') for offer in offers) else '')
         self.offersChanged.emit(self.offers)
 
     def show_offers(self, offers):
@@ -285,7 +285,7 @@ class PluginStorePage(OnlinePage):
             existing = installed.get(offer['id'])
             if offer['id'] in pending:
                 button.setText('待重启')
-                note = '新版本已下载，点击“重启以应用”后生效'
+                note = '新版本已下载'
                 allowed = False
             elif existing:
                 try:
@@ -426,5 +426,5 @@ class PluginStorePage(OnlinePage):
         self.update_dots()  # Keep the cards and their scroll position while changing the completed action.
         self._filter_offers(reset_scroll=False)
         self.offersChanged.emit(self.offers)
-        self.status.setText('安装包已校验，点击“重启以应用”后生效。')
-        show_result(self.window(), '插件已安装，点击“重启以应用”后生效')
+        self.status.clear()
+        show_result(self.window(), '插件已安装')
