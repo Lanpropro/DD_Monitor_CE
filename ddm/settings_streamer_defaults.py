@@ -48,7 +48,7 @@ class StreamerDefaultsPage(QWidget):
         self.scroll.setWidget(content)
         layout = QVBoxLayout(content)
         layout.addLayout(page_header('主播监控', ''))
-        self.windows_notice_hint = QLabel('在「设置 → 通知」开启 Windows 通知后生效。', objectName='SettingsHint')
+        self.windows_notice_hint = QLabel('在「通知」开启 Windows 通知。', objectName='SettingsHint')
         self.windows_notice_hint.setWordWrap(True)
         self.windows_notice_hint.setVisible(not self.windows_notice_available)
         layout.addWidget(self.windows_notice_hint)

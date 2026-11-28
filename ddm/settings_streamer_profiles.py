@@ -301,7 +301,7 @@ class StreamerProfileCard(QFrame):
             name = ' · '.join(part for part in (room['name'], room.get('platform')) if part)
         self.name.setText(name)
         self.name.setToolTip(name)
-        self.remove_button.setToolTip('移除合并卡片中所有主播的设置' if self.room_id is None else '移除该主播的独立设置')
+        self.remove_button.setToolTip('移除整组主播设置' if self.room_id is None else '移除该主播的独立设置')
         self._loading = True
         self.volume.setValue(self.page.entries[self.editing_rooms[0]].get('volume', -1))
         self._loading = False
@@ -410,7 +410,7 @@ class StreamerProfileCard(QFrame):
                     index = control.count() - 1
                 control.setCurrentIndex(index)
         error = next((error for _choices, error in catalogs.values() if error), '')
-        empty = '暂无共同平台档位，可点击头像查看各主播画质。' if self.room_id is None else '暂无平台档位。'
+        empty = '无共有档位。点头像查看。' if self.room_id is None else '暂无平台档位。'
         message = '正在读取平台画质…' if pending else error or ('' if available else empty)
         self.status.setText(message)
         self.status.setVisible(bool(message))

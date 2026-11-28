@@ -245,6 +245,7 @@ class SettingsNavigationTests(unittest.TestCase):
             page = dialog._loaded_pages[streamer]
             card = page.cards[('1001',)]
             self.assertEqual(card.windows_notice.isEnabled(), first == notifications)
+            self.assertEqual(page.windows_notice_hint.text(), '在「通知」开启 Windows 通知。')
             self.assertEqual(page.windows_notice_hint.isHidden(), first == notifications)
             self.assertEqual(card.mode_summary_value.text(), '切片')
             self.assertFalse(card.auto_record_summary.isHidden())
@@ -607,7 +608,8 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertIn('正在读取', card.status.text())
         dialog.receive_streamer_quality('1001', requests['1001'], [{'qn': 400, 'label': '蓝光'}], '')
         dialog.receive_streamer_quality('1002', requests['1002'], [], '')
-        self.assertIn('点击头像', card.status.text())
+        self.assertEqual(card.status.text(), '无共有档位。点头像查看。')
+        self.assertEqual(card.remove_button.toolTip(), '移除整组主播设置')
         for control in (card.playback, card.recording):
             self.assertEqual([control.itemText(index) for index in range(control.count())], ['继承', '最高可用'])
             control.setCurrentIndex(control.findText('最高可用'))
