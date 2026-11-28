@@ -207,6 +207,7 @@ class WindowLayout:
 
     def _change_layout(self, layout_id: str, *, preserve_rooms: bool) -> None:
         host = self.host
+        first_entry_from_corner = host.wall.layout_id == 'corner' and layout_id == 'custom_grid16'
         preserve_rooms = preserve_rooms or bool(layouts.snap_grid_size(host.wall.layout_id)
                                                 or layouts.snap_grid_size(layout_id))
         if host.picture_in_picture.moves_main_wall:
@@ -254,6 +255,8 @@ class WindowLayout:
             if previous_orientation:
                 host._layout_by_orientation[previous_orientation] = previous_layout
         host.wall.set_layout(layout_id, relayout=False)
+        if first_entry_from_corner:
+            host.wall.snap_grid.initialize_from_tiles()
         self.clear_layout_overflow()
         host.wall.relayout(force=True)
         host.sidebar.set_layout_name(host.wall.layout_id)

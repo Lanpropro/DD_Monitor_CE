@@ -636,6 +636,69 @@ def check_snap_grid_and_other_presets(app):
         app.processEvents()
 
 
+def check_custom_grid_entry_and_double_click_order(app):
+    from ddm import snap_grid
+
+    rooms = [dict(room_id=str(i), uname=str(i), live=False) for i in range(881, 888)]
+    layout = 'custom_grid16'
+    defaults = layouts.even_cells(4, 4)
+    state = {'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}}
+
+    window = MainWindow(rooms, [rooms[0], {}, rooms[1], {}, rooms[2], rooms[3]],
+                        layout_id='corner', state=deepcopy(state))
+    window.setAttribute(Qt.WA_ShowWithoutActivating)
+    window.move(-10000, -10000)
+    window.show()
+    app.processEvents()
+    try:
+        original = window.wall.tiles[:6]
+        handles = [int(tile.video.winId()) for tile in original if tile.room.get('room_id')]
+        window.layout_presets.select_builtin(layout)
+        tiles = [window._tile_of(room['room_id']) for room in rooms[:4]]
+        assert [window.wall.layout_control.cell_of(tile) for tile in tiles] == defaults[:4]
+        assert window.wall.tiles[:6] == original
+        assert [int(tile.video.winId()) for tile in tiles] == handles
+        assert len(window.wall.visible_tiles()) == 4
+        saved_entry = window.wall.snap_grid.cells()
+        window.layout_presets.select_builtin('corner')
+        window.room_placement.on_close_tile(tiles[0].room)
+        window.layout_presets.select_builtin(layout)
+        assert window.wall.snap_grid.cells() == saved_entry
+        assert window.wall.layout_control.cell_of(tiles[1]) == defaults[1]
+    finally:
+        window.close()
+        app.processEvents()
+
+    window = MainWindow(rooms, rooms[:3], layout_id='corner', state=deepcopy(state))
+    window.setAttribute(Qt.WA_ShowWithoutActivating)
+    window.move(-10000, -10000)
+    window.show()
+    app.processEvents()
+    try:
+        saved = list(defaults)
+        saved[0], saved[10] = saved[10], saved[0]
+        saved = snap_grid.place(4, saved, 0, (2, 2, 2, 1), {0, 1, 2})
+        window.layout_presets.save_override(layout, {'grid': saved})
+        window.layout_presets.select_builtin(layout)
+        wall = window.wall
+        assert wall.snap_grid.cells() == saved
+        removed = window._tile_of(rooms[0]['room_id'])
+        assert wall.layout_control.cell_of(removed) == (2, 2, 2, 1)
+        window.room_placement.on_close_tile(removed.room)
+        for room, expected in zip(rooms[3:6], ((0, 0, 1, 1), (0, 3, 1, 1), (1, 0, 1, 1))):
+            card = next(item for item in window.sidebar.items() if item.room['room_id'] == room['room_id'])
+            QTest.mouseDClick(card, Qt.LeftButton)
+            tile = window._tile_of(room['room_id'])
+            assert tile is not None
+            assert wall.layout_control.cell_of(tile) == expected
+        assert not removed.room.get('room_id')
+        assert wall.snap_grid.cells() == saved
+    finally:
+        window.close()
+        app.processEvents()
+    print('PASS: first custom 4x4 entry, saved grid geometry and visual double-click order')
+
+
 def check_full_snap_grid_swaps(app):
     from PySide6.QtCore import QMimeData, QPointF
     from PySide6.QtGui import QDragEnterEvent, QDropEvent
@@ -996,6 +1059,7 @@ def main():
             stack.enter_context(patch.object(MainWindow, method))
         check_layout_only_presets(app, Path(temporary))
         check_snap_grid_and_other_presets(app)
+        check_custom_grid_entry_and_double_click_order(app)
         check_full_snap_grid_swaps(app)
         check_portrait_live_defaults(app)
         check_auto_portrait_owner_on_layout_switch(app)

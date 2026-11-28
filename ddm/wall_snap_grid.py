@@ -105,11 +105,27 @@ class WallSnapGrid:
         saved = wall._layout_ratios[wall.layout_id].get('grid', wall._cells())
         return snap_grid.with_occupied(saved, self.occupied())
 
+    def initialize_from_tiles(self):
+        wall = self.wall
+        if 'grid' in wall._layout_ratios[wall.layout_id] or wall.pane_danmaku.bindings():
+            return
+        wall.ensure_slots()
+        defaults = wall._cells()
+        occupied = self.occupied()
+        # Move the grid positions, keeping the live widgets and their room order.
+        order = sorted(range(len(defaults)), key=lambda index: index not in occupied)
+        cells = list(defaults)
+        for index, position in zip(order, defaults):
+            cells[index] = position
+        self.set_cells(cells)
+
     def free_tiles(self):
         occupied = self.occupied()
         cells = self.cells()
-        return [tile for cell, tile in self.wall.pane_danmaku.cell_tiles().items()
-                if cell not in occupied and cells[cell] is not None]
+        tiles = self.wall.pane_danmaku.cell_tiles()
+        free = sorted((index for index in tiles if index not in occupied and cells[index] is not None),
+                      key=lambda index: cells[index][:2])
+        return [tiles[index] for index in free]
 
     def sync_visibility(self):
         if self.interactive():
