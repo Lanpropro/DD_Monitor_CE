@@ -725,6 +725,80 @@ class InlineRoomAddTests(unittest.TestCase):
         self.assertEqual(panel.entry.toPlainText(), '1001')
         self.assertTrue(panel.submit_button.isEnabled())
 
+    def test_cancel_and_timeout_preserve_link_and_ignore_old_single_resolvers(self):
+        panel = self.open()
+        draft = 'https://live.bilibili.com/1001'
+        panel.entry.setPlainText(draft)
+        self.assertTrue(panel.cancel_button.isHidden())
+        panel.submit_button.click()
+        cancelled = Resolver.created[-1]
+        self.assertTrue(panel.cancel_button.isVisible())
+        self.assertTrue(panel.entry.isReadOnly())
+        panel.cancel_button.click()
+        self.assertTrue(panel.submit_button.isEnabled())
+        self.assertTrue(panel.cancel_button.isHidden())
+        self.assertFalse(panel.entry.isReadOnly())
+        self.assertIn('已取消解析', panel.error.toolTip())
+        self.assertEqual(panel.entry.toPlainText(), draft)
+
+        with patch('ddm.room_catalog.ROOM_ADD_TIMEOUT_MS', 1):
+            panel.submit_button.click()
+            timed_out = Resolver.created[-1]
+            QTest.qWait(25)
+        self.assertTrue(panel.submit_button.isEnabled())
+        self.assertTrue(panel.cancel_button.isHidden())
+        self.assertFalse(panel.entry.isReadOnly())
+        self.assertIn('解析超时', panel.error.toolTip())
+        self.assertEqual(panel.entry.toPlainText(), draft)
+
+        panel.submit_button.click()
+        retry = Resolver.created[-1]
+        cancelled.complete()
+        timed_out.complete()
+        self.assertTrue(panel.busy)
+        self.assertEqual(panel.entry.toPlainText(), draft)
+        self.host._on_room_added.assert_not_called()
+        retry.complete()
+        self.host._on_room_added.assert_called_once()
+        self.assertFalse(panel.isVisible())
+
+    def test_cancelled_batch_keeps_draft_and_never_starts_remaining_items(self):
+        draft = 'https://live.bilibili.com/1001\n1002\n1003'
+        panel = self.open()
+        panel.entry.setPlainText(draft)
+        panel.submit_button.click()
+        self.pump()
+        Resolver.created[-1].complete()
+        self.pump()
+        self.assertEqual([resolver.room_id for resolver in Resolver.created], ['1001', '1002'])
+        panel.cancel_button.click()
+        Resolver.created[-1].complete()
+        self.pump()
+        self.assertTrue(panel.submit_button.isEnabled())
+        self.assertEqual(panel.entry.toPlainText(), draft)
+        self.assertEqual(len(Resolver.created), 2)
+        self.host._on_room_added.assert_called_once()
+        self.assertEqual(self.host._on_room_added.call_args.args[0]['room_id'], '1001')
+
+    def test_cancelled_channel_lookup_never_imports_or_opens_picker(self):
+        draft = 'fixture:channels'
+        self.host._normalize_room_input = lambda text: text
+        self.host.plugins.platform_for = lambda room_id: SimpleNamespace(room_list=Mock())
+        panel = self.open()
+        panel.entry.setPlainText(draft)
+        with patch.object(RoomListImport, 'start', autospec=True) as start:
+            panel.submit_button.click()
+        lookup = start.call_args.args[0]
+        panel.cancel_button.click()
+        self.assertTrue(lookup._cancelled())
+        lookup.result = RoomList([RoomInfo('fixture:channel', '测试频道')])
+        with patch.object(lookup, '_choose') as choose:
+            lookup.finished.emit()
+        choose.assert_not_called()
+        self.host._on_room_added.assert_not_called()
+        self.assertTrue(panel.submit_button.isEnabled())
+        self.assertEqual(panel.entry.toPlainText(), draft)
+
     def test_auto_batch_deduplicates_and_keeps_only_failures_for_retry(self):
         panel = self.open()
         panel.entry.setPlainText('1001\n1001\n1002')

@@ -16,6 +16,7 @@ from .ui.labels import ElidedLabel
 
 class RoomAddPanel(QFrame):
     submitted = Signal(str, str)
+    cancel_requested = Signal()
     dismissed = Signal()
     followed_requested = Signal()
     followed_selected = Signal(str)
@@ -89,6 +90,10 @@ class RoomAddPanel(QFrame):
         footer.addWidget(self.preset_button)
         self._file_filters = []
         footer.addStretch(1)
+        self.cancel_button = ActionButton('取消解析')
+        self.cancel_button.hide()
+        self.cancel_button.clicked.connect(self.cancel_requested)
+        footer.addWidget(self.cancel_button)
         self.submit_button = ActionButton('添加')
         self.submit_button.setObjectName('PrimaryButton')
         self.submit_button.clicked.connect(lambda: self.submitted.emit(self.entry.toPlainText(), self.folder_id))
@@ -232,6 +237,7 @@ class RoomAddPanel(QFrame):
 
     def set_busy(self, busy):
         self.busy = busy
+        self.cancel_button.setVisible(busy)
         self.entry.setReadOnly(busy)
         self.folder_button.setEnabled(not busy)
         self.import_button.setEnabled(not busy)
@@ -325,7 +331,8 @@ class RoomAddPanel(QFrame):
         icon_space = self.import_button.width() + (self.followed_toggle.width() + 6
                                                  if not self.followed_toggle.isHidden() else 0)
         preset_width = self.preset_button.width() + 6 if not self.preset_button.isHidden() else 0
-        used = 38 + icon_space + preset_width + self.submit_button.sizeHint().width()
+        cancel_width = self.cancel_button.sizeHint().width() + 6 if not self.cancel_button.isHidden() else 0
+        used = 38 + icon_space + preset_width + self.submit_button.sizeHint().width() + cancel_width
         folder_width = max(52, min(120, width - used))
         self.folder_button.setMaximumWidth(folder_width)
         if hasattr(self, '_folder_name'):
