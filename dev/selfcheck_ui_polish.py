@@ -304,7 +304,7 @@ class UiPolishTests(unittest.TestCase):
         QTest.mousePress(graph, Qt.LeftButton, pos=start)
         QTest.mouseMove(graph, start-QPoint(0, 15))
         self.assertEqual(graph._readout_index(), 2)
-        self.assertIn('720 px 100%', control.example.text())
+        self.assertEqual(viewport_scale(720, points=control.curve()), 1)
         QTest.mouseRelease(graph, Qt.LeftButton, pos=start-QPoint(0, 15))
         self.assertEqual(len(control.curve()), 5)
         added = control.curve()[2]

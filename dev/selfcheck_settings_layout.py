@@ -648,6 +648,21 @@ class SettingsLayoutTests(unittest.TestCase):
         page = self.page(2)
         self.assertIsInstance(page.font_box, FontSelectControl)
         self.assertIsInstance(page.super_chat_layout_control, SegmentedControl)
+        header = page.scroll.widget().layout().itemAt(0).layout()
+        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['弹幕'])
+        font_card = page.sections.section('font_filter')
+        self.assertEqual([label.text() for label in font_card.findChildren(QLabel) if label.isVisible()],
+                         ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '最多保留'])
+        for row, control, hint in (
+            (0, page.font_box, '字体共用于弹幕格和画面弹幕。'),
+            (1, page.size_spin, '这里的字号仅控制弹幕格，也可在弹幕格底部调整。'),
+            (2, page.keep_spin, '超过保留上限后移除最早的内容。'),
+        ):
+            self.assertEqual(font_card.grid.itemAtPosition(row, 0).widget().toolTip(), hint)
+            self.assertIn(hint, control.toolTip())
+        page.font_box.addItem('Fixture Font')
+        page.font_box.setCurrentIndex(page.font_box.count() - 1)
+        self.assertEqual(page.font_box.toolTip(), 'Fixture Font\n字体共用于弹幕格和画面弹幕。')
         for control in (page.super_chat_enabled, page.super_chat_scale_with_video,
                         page.super_chat_position_sync, page.video_danmaku_scale):
             self.assertIsInstance(control, ToggleSwitch)
@@ -710,14 +725,18 @@ class SettingsLayoutTests(unittest.TestCase):
         mode, keep = page.float_cell_mode, page.float_keep_video_slots
         mode_label = card.grid.itemAtPosition(0, 0).widget()
         keep_label = card.grid.itemAtPosition(1, 0).widget()
+        keep_hint = card.grid.itemAtPosition(2, 0).widget()
         self.assertEqual(keep_label.indent(), mode_label.indent())
         self.assertTrue(card.isAncestorOf(mode) and card.isAncestorOf(keep))
         self.assertFalse(keep.isEnabled())
+        self.assertTrue(keep_hint.isHidden())
+        self.assertEqual(page.float_glass.accessibleName(), '浮窗毛玻璃')
         self.dialog.auto_save.start()
         requested = []
         self.dialog.auto_save.requested.connect(requested.append)
         mode.buttons['reuse'].click()
         self.assertTrue(keep.isEnabled())
+        self.assertTrue(keep_hint.isVisible())
         keep.click()
         self.dialog.auto_save.flush()
         self.assertEqual(requested[-1]['settings'], {
@@ -729,6 +748,11 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertLess(mode.geometry().bottom(), keep.y())
             self.assertTrue(card.rect().contains(keep.geometry()))
             self.assertEqual(keep_label.x(), mode_label.x())
+        mode.buttons['reserve'].click()
+        self.assertFalse(keep.isEnabled())
+        self.assertTrue(keep_hint.isHidden())
+        self.dialog.auto_save.flush()
+        self.dialog.auto_save.acknowledge()
 
     def test_danmaku_large_font_and_single_column_keep_controls_in_bounds(self):
         page = self.page(2)
@@ -776,14 +800,43 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_scale_curve_hint_stays_below_graph(self):
         page = self.page(2)
-        control = page.video_danmaku_scale_curve
         self.dialog.resize(1200, 850)
         settle()
-        graph = control.graph
-        hint = next(label for label in control.findChildren(QLabel)
-                    if label.text().startswith('横轴为画面高度'))
-        self.assertGreaterEqual(graph.height(), 220)
-        self.assertGreaterEqual(hint.y(), graph.geometry().bottom())
+        for control in (page.video_danmaku_scale_curve, page.super_chat_scale_curve):
+            graph = control.graph
+            hints = control.findChildren(QLabel)
+            self.assertEqual([hint.text() for hint in hints], ['横轴为画面高度（px），纵轴为相对大小。'])
+            self.assertGreaterEqual(graph.height(), 220)
+            self.assertGreaterEqual(hints[0].y(), graph.geometry().bottom())
+            self.assertIn('拖动线条新增节点', graph.toolTip())
+            self.assertIn('右键删除节点', graph.toolTip())
+            self.assertIn('720 px / 100%', graph.toolTip())
+
+    def test_video_danmaku_curve_can_reset_while_scaling_is_off(self):
+        from ddm.viewport_scale import scale_curve_points
+        page = self.page(2)
+        curve = page.video_danmaku_scale_curve
+        button = curve.reset_button
+        header = page.sections.section('danmaku_curve').layout().itemAt(0).layout()
+        self.assertIs(header.itemAt(1).widget(), button)
+        self.assertEqual(button.text(), '返回默认')
+        page.super_chat_scale_curve.set_curve([[0, .6], [1, 1], [2, 1.4]])
+        requests = []
+        self.dialog.auto_save.requested.connect(requests.append)
+        for enabled in (False, True):
+            page.video_danmaku_scale.setChecked(enabled)
+            curve.set_curve([[0, .4], [1, 1], [2, 1.5]])
+            before = page.values()
+            self.dialog.auto_save.start()
+            requests.clear()
+            self.assertEqual(curve.isEnabled(), enabled)
+            self.assertTrue(button.isVisible() and button.isEnabled())
+            button.click()
+            self.assertEqual(page.values(), {**before, 'video_danmaku_scale_curve': scale_curve_points()})
+            self.dialog.auto_save.flush()
+            self.assertEqual(requests, [{'settings': {'video_danmaku_scale_curve': scale_curve_points()}}])
+            self.dialog.auto_save.acknowledge()
+            self.dialog.auto_save.stop()
 
     def test_recording_state_and_shortcuts_survive_column_changes(self):
         page = self.page(3)
