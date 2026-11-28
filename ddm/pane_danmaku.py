@@ -441,7 +441,7 @@ class PaneDanmaku:
         self.panels[cell] = panel
         bindings[cell] = source
         if grid_cells is not None:
-            self.wall.layout_control.set_preset_ratios(self.wall.layout_id, {'grid': grid_cells})
+            self.wall.snap_grid.set_cells(grid_cells)
         self._docking_panel = panel
         try:
             self.apply(bindings)

@@ -304,7 +304,8 @@ class MainWindow(QMainWindow):
             else self._saved_layout("landscape"), prepare_room=self._prepare_room,
             corner_ratios=ui.get("corner_ratios"),
             layout_ratios=self.layout_presets.restore_wall_ratios(ui.get("layout_ratios")),
-            pane_layouts=ui.get("pane_layouts"), seamless=self.settings.get('wall_seamless', False))
+            pane_layouts=ui.get("pane_layouts"), seamless=self.settings.get('wall_seamless', False),
+            snap_grid_auto_portraits=ui.get("snap_grid_auto_portraits"))
         self._wall_control_hover = WallControlHover(self.wall)
 
         #: 画面墙那一块（画面墙 + 空态提示），横竖两套排布共用它
@@ -819,6 +820,7 @@ class MainWindow(QMainWindow):
                 "layout_portrait": self._saved_layout("portrait"),
                 "corner_ratios": self.wall.corner_ratios(),
                 "layout_ratios": self.wall.layout_ratios(),
+                "snap_grid_auto_portraits": self.wall.snap_grid.auto_portrait_state(),
                 "pane_layouts": self.wall.pane_danmaku.state(),
                 "shortcuts": dict(self.shortcuts),
                 "danmaku_shortcut_default_b": True,

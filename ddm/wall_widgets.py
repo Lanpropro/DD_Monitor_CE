@@ -39,11 +39,12 @@ class WallGrid(QWidget):
     floatingDanmakuChanged = Signal()
 
     def __init__(self, rooms: list[dict], layout_id: str = "", parent=None, *, prepare_room=None,
-                 corner_ratios=None, layout_ratios=None, pane_layouts=None, seamless=False):
+                 corner_ratios=None, layout_ratios=None, pane_layouts=None, seamless=False,
+                 snap_grid_auto_portraits=None):
         super().__init__(parent)
         self.presentation_control = WallPresentation(self)
         self.layout_control = WallLayout(self)
-        self.snap_grid = WallSnapGrid(self)
+        self.snap_grid = WallSnapGrid(self, snap_grid_auto_portraits)
         self._prepare_room = prepare_room
         self.setObjectName("WallGrid")
         self.setProperty('seamless', bool(seamless))

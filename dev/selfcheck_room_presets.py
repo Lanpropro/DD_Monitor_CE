@@ -678,6 +678,60 @@ def check_full_snap_grid_swaps(app):
             app.processEvents()
 
 
+def check_auto_portrait_owner_on_layout_switch(app):
+    import json
+
+    for layout, size in (('custom_grid9', 3), ('custom_grid16', 4)):
+        rooms = [dict(room_id=str(i), uname=str(i), live=False) for i in range(801, 804)]
+        window = MainWindow(rooms, [], layout_id=layout, state={
+            'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
+        window.setAttribute(Qt.WA_ShowWithoutActivating)
+        window.move(-10000, -10000)
+        window.show()
+        app.processEvents()
+        try:
+            wall, grid = window.wall, window.wall.snap_grid
+            window.add_to_wall(rooms[0])
+            window.add_to_wall(rooms[1])
+            first, second = window._tile_of('801'), window._tile_of('802')
+            grid.apply_video_aspect(first, 9 / 16)
+            grid.resize_tile(second, 1, height_only=True)
+            assert wall.layout_control.cell_of(first) == (0, 0, size - 1, 1)
+            assert wall.layout_control.cell_of(second) == (0, 1, 2, 1)
+            window.layout_presets.select_builtin('corner')
+            window.layout_presets.select_builtin(layout)
+            assert wall.layout_control.cell_of(first) == (0, 0, size - 1, 1)
+            window.layout_presets.select_builtin('corner')
+            window.room_placement.drop_room(first, '803', room=rooms[2])
+            saved = json.loads(json.dumps(window.current_state()))
+            assert saved['ui']['snap_grid_auto_portraits'] == {layout: {'0': '801'}}
+        finally:
+            window.close()
+            app.processEvents()
+
+        for legacy in (False, True):
+            state = deepcopy(saved)
+            if legacy:
+                state['ui'].pop('snap_grid_auto_portraits')
+            _, wall_rooms = config.build_rooms(state)
+            restored = MainWindow(rooms, wall_rooms, layout_id='corner', state=state)
+            restored.setAttribute(Qt.WA_ShowWithoutActivating)
+            restored.move(-10000, -10000)
+            restored.show()
+            app.processEvents()
+            try:
+                restored.layout_presets.select_builtin(layout)
+                wall = restored.wall
+                first, second = restored._tile_of('803'), restored._tile_of('802')
+                assert wall.layout_control.cell_of(first) == (0, 0, size - 1 if legacy else 1, 1)
+                assert wall.layout_control.cell_of(second) == (0, 1, 2, 1)
+                assert not wall.snap_grid.auto_portrait_state()
+            finally:
+                restored.close()
+                app.processEvents()
+    print('PASS: automatic tall cells follow their owners; manual and legacy sizes survive layout changes')
+
+
 def check_portrait_live_defaults(app):
     from threading import Event
     from PySide6.QtCore import QMimeData, QPointF
@@ -944,6 +998,7 @@ def main():
         check_snap_grid_and_other_presets(app)
         check_full_snap_grid_swaps(app)
         check_portrait_live_defaults(app)
+        check_auto_portrait_owner_on_layout_switch(app)
         window = MainWindow(deepcopy(fixture), deepcopy(fixture), layout_id='corner',
                             state={'plugins_enabled': [], 'settings': {'auto_update': False,
                                    'preview_on_hover': False, 'recording_replay_enabled': False}})

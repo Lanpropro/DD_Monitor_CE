@@ -148,6 +148,7 @@ class WallLayout:
         if identifier == 'corner':
             self.host.restore_corner_ratios(ratios)
         else:
+            self.host.snap_grid.clear_auto_portraits(identifier)
             self.host._layout_ratios[identifier] = {key: list(values) for key, values in ratios.items()}
 
     def reset_layout_ratios(self) -> None:
@@ -159,6 +160,7 @@ class WallLayout:
             return
         changed = bool(host._layout_ratios.get(host.layout_id))
         host._layout_ratios[host.layout_id] = {}
+        host.snap_grid.clear_auto_portraits(host.layout_id)
         if host.fullscreen_tile is None:
             if layouts.snap_grid_size(host.layout_id):
                 host._relayout_preset(apply_visibility=True)
@@ -214,6 +216,8 @@ class WallLayout:
             return
         if host.fullscreen_tile is not None or host.layout_id not in host._partitions:
             return
+        if apply_visibility:
+            host.snap_grid.restore_vacated_portrait_cells()
         widgets = host._preset_widgets()
         if not host.snap_grid.size and len(widgets) < len(host._cells()):
             # 应用切方向时先选预设、再调整窗口、最后补齐格子；中间的 resize 不排布。
