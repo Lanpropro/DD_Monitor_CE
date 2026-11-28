@@ -1060,11 +1060,15 @@ class SettingsLayoutTests(unittest.TestCase):
         header = page.layout().itemAt(0).layout()
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['托盘行为'])
         close_card = page.sections.section('close')
+        self.assertEqual(close_card.grid.itemAtPosition(1, 0).widget().text(), '右键打开托盘菜单，双击显示或隐藏窗口。')
         self.assertIsNone(close_card.grid.itemAtPosition(3, 0))
         pause_hint = '仅隐藏到托盘时暂停播放。恢复窗口后继续播放，录制不受影响。'
         self.assertEqual(page.pause_playback.toolTip(), pause_hint)
         self.assertEqual(close_card.grid.itemAtPosition(2, 0).widget().toolTip(), pause_hint)
         self.assertEqual(page.tray_menu.checks['toggle'].toolTip(), '在托盘菜单中提供显示和隐藏窗口的入口。')
+        self.assertEqual(page.preview_audio.toolTip(), '点击直播格调节音量或静音。')
+        for menu_editor in (page.tile_menu, page.tray_menu):
+            self.assertEqual(menu_editor.layout().itemAt(0).widget().text(), '拖动排序，关掉开关可隐藏菜单项。')
         editor = page.tile_menu
         editor.move_before('reload', 'mute')
         editor.checks['reload'].setChecked(False)

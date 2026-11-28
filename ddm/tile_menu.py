@@ -399,7 +399,7 @@ class TileMenuEditor(QWidget):
         self._labels = dict(items)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
-        hint = QLabel('拖动调整顺序，关闭开关可隐藏功能。')
+        hint = QLabel('拖动排序，关掉开关可隐藏菜单项。')
         hint.setObjectName('SettingsHint')
         hint.setWordWrap(True)
         box.addWidget(hint)

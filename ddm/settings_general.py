@@ -369,7 +369,7 @@ class TraySettingsPage(QWidget):
         self.close_behavior_combo.setCurrentIndex(max(
             0, self.close_behavior_combo.findData(settings.get("close_behavior", "ask"))))
         behavior.grid.addWidget(self.close_behavior_combo, 0, 0, 1, 2)
-        close_hint = QLabel('右键托盘图标可查看布局、打开画中画或退出。双击图标恢复窗口。')
+        close_hint = QLabel('右键打开托盘菜单，双击显示或隐藏窗口。')
         close_hint.setObjectName('SettingsHint')
         close_hint.setWordWrap(True)
         behavior.grid.addWidget(close_hint, 1, 0, 1, 2)
@@ -401,7 +401,7 @@ class TraySettingsPage(QWidget):
         preview_audio_label = QLabel('分路音量')
         self.preview_audio = ToggleSwitch('在布局示意中控制分路音量')
         self.preview_audio.setChecked(bool(settings.get('tray_preview_audio', False)))
-        self.preview_audio.setToolTip('点选直播格可调节该路音量或静音。')
+        self.preview_audio.setToolTip('点击直播格调节音量或静音。')
         preview_audio_label.setBuddy(self.preview_audio)
         audio_layout.addWidget(preview_audio_label, 1)
         audio_layout.addWidget(self.preview_audio)
