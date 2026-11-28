@@ -11,7 +11,7 @@ from . import config, online, update_install, version
 from .update_version import release_label, running_revision
 from .online_tasks import OnlinePage
 from .settings_layout import SettingsSection
-from .ui import ActionButton, HintLabel, ToggleSwitch, page_header
+from .ui import ActionButton, ToggleSwitch, page_header
 from .update_progress_ui import UpdateProgress
 
 
@@ -45,7 +45,7 @@ class AppUpdatePage(OnlinePage):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(14)
-        root.addLayout(page_header('软件更新', '检查正式版本，查看更新内容并管理本地数据。'))
+        root.addLayout(page_header('软件更新', ''))
         self.scroll = QScrollArea(self)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setWidgetResizable(True)
@@ -65,15 +65,15 @@ class AppUpdatePage(OnlinePage):
         self.check.clicked.connect(self.check_update)
         self.auto = ToggleSwitch('启动时检查更新')
         self.auto.setChecked(bool((settings or {}).get('auto_update', False)))
-        self.auto.setToolTip('开启后，启动软件时检查新版；点击悬浮提示进入此页，自行下载并安装。')
+        self.auto.setToolTip('发现新版时只提醒，下载和安装由你决定。')
         auto_row = QHBoxLayout()
         auto_label = QLabel('启动时检查更新')
         auto_label.setBuddy(self.auto)
+        auto_label.setToolTip(self.auto.toolTip())
         auto_label.setWordWrap(True)
         auto_row.addWidget(auto_label, 1)
         auto_row.addWidget(self.auto)
         grid.addLayout(auto_row, 1, 0, 1, 2)
-        grid.addWidget(HintLabel('发现新版时提醒，由你决定何时下载和安装。'), 2, 0, 1, 2)
         self.action = ActionButton('下载更新')
         self.action.setObjectName('PrimaryButton')
         self.action.setProperty('updateAction', True)
@@ -85,18 +85,19 @@ class AppUpdatePage(OnlinePage):
         actions.addWidget(self.download_progress)
         actions.addWidget(self.check)
         actions.addStretch(1)
-        grid.addLayout(actions, 3, 0, 1, 2)
-        grid.addWidget(self.status, 4, 0, 1, 2)
+        grid.addLayout(actions, 2, 0, 1, 2)
+        grid.addWidget(self.status, 3, 0, 1, 2)
         self.plugin_preview = ToggleSwitch('接收插件 Preview 更新')
         self.plugin_preview.setChecked(bool((settings or {}).get('plugin_preview_updates', False)))
-        self.plugin_preview.setToolTip('保存后，插件商店和启动检查会同时查找正式版与 Preview。关闭后继续检查正式版。')
+        self.plugin_preview.setToolTip('开启后，插件商店和启动检查也会查找 Preview。')
         preview_row = QHBoxLayout()
         preview_label = QLabel('接收插件 Preview 更新')
         preview_label.setBuddy(self.plugin_preview)
+        preview_label.setToolTip(self.plugin_preview.toolTip())
         preview_label.setWordWrap(True)
         preview_row.addWidget(preview_label, 1)
         preview_row.addWidget(self.plugin_preview)
-        grid.addLayout(preview_row, 5, 0, 1, 2)
+        grid.addLayout(preview_row, 4, 0, 1, 2)
         self.notes_section = SettingsSection('当前版本 ' + version.VERSION + ' 更新说明')
         layout.addWidget(self.notes_section)
         self.notes_title = self.notes_section.layout().itemAt(0).widget()

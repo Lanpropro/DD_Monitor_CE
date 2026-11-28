@@ -78,7 +78,14 @@ class UpdateSettingsTests(unittest.TestCase):
         for button in (page.check, page.action, page.release_button):
             self.assertIsInstance(button, ActionButton)
         self.assertTrue(page.auto.isChecked())
-        self.assertEqual(page.values(), {'auto_update': True})
+        self.assertEqual(page.values(), {'auto_update': True, 'plugin_preview_updates': False})
+        labels = page.version_section.findChildren(QLabel)
+        self.assertNotIn('发现新版时提醒，由你决定何时下载和安装。', [label.text() for label in labels])
+        for switch, tip in ((page.auto, '发现新版时只提醒，下载和安装由你决定。'),
+                            (page.plugin_preview, '开启后，插件商店和启动检查也会查找 Preview。')):
+            self.assertEqual(switch.toolTip(), tip)
+            label = next(label for label in labels if label.buddy() is switch)
+            self.assertEqual(label.toolTip(), tip)
         self.assertIsInstance(page.data_page, DataSettingsPage)
         self.assertTrue(page.data_page.isAncestorOf(page.data_page.image_cache))
         self.assertEqual(page.data_page.path.text(), str(self.root / 'data'))
@@ -87,8 +94,10 @@ class UpdateSettingsTests(unittest.TestCase):
         self.assertTrue(page.notes.openExternalLinks())
         self.assertEqual(page.notes.height(), 240)
         self.assertLess(page.notes.height(), page.height() // 2)
-        header = next(label for label in page.findChildren(QLabel)
-                      if label.text() == '软件更新')
+        heading = page.layout().itemAt(0).layout()
+        self.assertEqual(heading.count(), 1)
+        header = heading.itemAt(0).widget()
+        self.assertEqual(header.text(), '软件更新')
         self.assertFalse(page.scroll.isAncestorOf(header))
         top = header.mapTo(page, QPoint())
         page.scroll.verticalScrollBar().setValue(page.scroll.verticalScrollBar().maximum())
