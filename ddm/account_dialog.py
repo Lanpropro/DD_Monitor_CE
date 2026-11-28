@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QLabel,
 
 from . import bili, theme
 from .bili import FollowLoader
+from .legacy_follow_preview import LegacyFollowPreview
 from .room_configuration import read_legacy_follows
 from .room_dialogs import FollowImportDialog
 from .account_widgets import AccountRow
@@ -116,6 +117,8 @@ class AccountPlatformDialog(QDialog):
             browser_page = old in self._platform_pages.values()
             retained = browser_page or old in self._follow_pages.values()
             if not retained:
+                if isinstance(old, LegacyFollowPreview):
+                    old.stop_lookup()
                 old.blockSignals(True)
                 if isinstance(old, QDialog):
                     old.reject()
@@ -340,7 +343,7 @@ class AccountPlatformDialog(QDialog):
             return
         page = page if page is not None else self.page
         if isinstance(page, FollowImportDialog):
-            selected = page.selected()
+            selected = page.import_rooms() if isinstance(page, LegacyFollowPreview) else page.selected()
             self.rooms = [dict(room) for room in selected if room.get("room_id")]
             if page.folder_changed:
                 for room in self.rooms:
@@ -465,10 +468,7 @@ class AccountPlatformDialog(QDialog):
             message.setText("这份配置里没有有效的关注房间号。")
             return
         self._follow_pages.pop(_LEGACY_SOURCE, None)
-        self._show_rooms([
-            dict(room_id=room_id, uname=f"房间 {room_id}", live=False, live_known=False, legacy_pin=pinned)
-            for room_id, pinned in entries.items()
-        ])
+        self._show_rooms(entries)
 
     def _show_rooms(self, rooms):
         sidebar = self.owner.sidebar
@@ -500,18 +500,16 @@ class AccountPlatformDialog(QDialog):
                 rooms = converted
         sidebar_avatars = {str(item.room['room_id']): (item.thumb.face_pixmap(), item.room.get('face'))
                            for item in getattr(sidebar, 'items', tuple)()}
-        page = FollowImportDialog(rooms, existing, self.owner, folders=sidebar.folder_state(),
-                                  folder_creator=sidebar.create_folder, room_menu=self.kind == "douyin",
-                                  sidebar_avatars=sidebar_avatars)
         if self.kind == _LEGACY_SOURCE:
-            page.search_edit.setPlaceholderText("搜索房间号")
-            page.filter_buttons[-1].hide()  # The export has no live status.
-            message = QLabel("添加后刷新主播资料", page)
-            message.setObjectName("SettingsHint")
-            message.setWordWrap(True)
-            page.secondary_actions.addWidget(self._legacy_file_button(message))
-            page.secondary_actions.addWidget(message, 1)
-        elif self.kind in ("douyin", "youtube", "twitch"):
+            page = LegacyFollowPreview(rooms, self.owner, sidebar_avatars)
+            page.secondary_actions.addWidget(self._legacy_file_button(page.status))
+            page.secondary_actions.addWidget(page.status, 1)
+            page.secondary_actions.addWidget(page.retry)
+        else:
+            page = FollowImportDialog(rooms, existing, self.owner, folders=sidebar.folder_state(),
+                                      folder_creator=sidebar.create_folder, room_menu=self.kind == "douyin",
+                                      sidebar_avatars=sidebar_avatars)
+        if self.kind in ("douyin", "youtube", "twitch"):
             page.reread_button = self.import_bar.refresh
         if self.kind == "douyin":
             uid = self.owner._accounts.get(self.kind, {}).get("uid")
@@ -545,6 +543,8 @@ class AccountPlatformDialog(QDialog):
             page.secondary_actions.addStretch(1)
         self._set_page(page)
         page.request_visible_avatars()
+        if isinstance(page, LegacyFollowPreview):
+            page.start_lookup()
         # 打开磁盘缓存不触发网络；新读取的列表才自动补充。
         if hasattr(page, "resolve_button") and "douyin" in self._platform_pages:
             self._resolve_accounts(page)
@@ -601,6 +601,9 @@ class AccountPlatformDialog(QDialog):
         if self._closing_result is not None:
             return
         self._closing_result = result
+        legacy = self._follow_pages.get(_LEGACY_SOURCE)
+        if legacy is not None:
+            legacy.stop_lookup()
         if self._account_resolver is not None:
             self._account_resolver.requestInterruption()
             self._account_resolver = None

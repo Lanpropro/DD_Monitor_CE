@@ -372,7 +372,7 @@ class FollowImportDialog(QDialog):
         if self.search_edit.text().strip():
             empty_text = "没有匹配的主播，请调整搜索条件。"
         elif self.hide_existing.isChecked() and self.rooms:
-            empty_text = "当前没有未添加的主播，可取消“隐藏已添加”查看。"
+            empty_text = f"当前没有可添加的主播，可取消“{self.hide_existing.text()}”查看。"
         elif self.room_menu:
             empty_text = "暂无可导入的直播间，可补充识别或显示待识别账号。"
         else:
@@ -396,9 +396,10 @@ class FollowImportDialog(QDialog):
     def _room_text(room):
         if room.get('platform') and 'import_group' in room:
             return '　'.join(filter(None, (room['uname'], room['import_group'], room.get('import_source'))))
-        status = ("直播间待识别" if not room.get("room_id") else
-                  "直播状态待刷新" if room.get("live_known") is False else
-                  "直播中" if room["live"] else "未开播")
+        status = room.get("legacy_status") or (
+            "直播间待识别" if not room.get("room_id") else
+            "直播状态待刷新" if room.get("live_known") is False else
+            "直播中" if room["live"] else "未开播")
         if room.get("legacy_pin"):
             status += "（原版置顶）"
         if room.get("follow_account_ref"):
