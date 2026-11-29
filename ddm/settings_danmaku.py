@@ -3,10 +3,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 from . import config, theme
-from .super_chat_model import DEFAULT_COLLAPSE_DELAY
+from .super_chat_model import DEFAULT_COLLAPSE_DELAY, MAX_DRAWER_COLUMNS, drawer_columns
 from .super_chat_preview import SuperChatPlacementPreview
 from .ui import (FontSelectControl, ScaleCurveControl, SegmentedControl, SettingsSlider,
-                 SettingsValueLabel, StepperControl, ToggleSwitch, page_header)
+                 SelectControl, SettingsValueLabel, StepperControl, ToggleSwitch, page_header)
 from .settings_layout import SettingsColumns, SettingsSection
 
 
@@ -203,6 +203,25 @@ class DanmakuSettingsPage(QWidget):
         grid.addWidget(QLabel('自动折叠'), 2, 0)
         grid.addWidget(self.super_chat_collapse_stepper, 2, 1, Qt.AlignRight)
         grid.addWidget(_hint('显示开关和自动折叠共用于画面与弹幕栏；位置、大小和不透明度可按当前布局分别调整。'), 3, 0, 1, 2)
+        self.sc_drawer_enabled = ToggleSwitch('启用 SC 抽屉')
+        self.sc_drawer_enabled.setChecked(settings.get('super_chat_drawer_enabled', True) is True)
+        drawer_label = QLabel('启用 SC 抽屉')
+        drawer_label.setBuddy(self.sc_drawer_enabled)
+        grid.addWidget(drawer_label, 4, 0)
+        grid.addWidget(self.sc_drawer_enabled, 4, 1, Qt.AlignRight)
+        self.sc_drawer_columns = SelectControl()
+        self.sc_drawer_columns.setAccessibleName('SC 抽屉最大列数')
+        self.sc_drawer_columns.setMinimumContentsLength(3)
+        for columns in range(1, MAX_DRAWER_COLUMNS + 1):
+            self.sc_drawer_columns.addItem(f'{columns} 列', columns)
+        self.sc_drawer_columns.setCurrentIndex(drawer_columns(settings.get('super_chat_drawer_columns')) - 1)
+        self.sc_drawer_columns.setEnabled(self.sc_drawer_enabled.isChecked())
+        self.sc_drawer_enabled.toggled.connect(self.sc_drawer_columns.setEnabled)
+        columns_label = QLabel('SC 抽屉最大列数')
+        columns_label.setBuddy(self.sc_drawer_columns)
+        grid.addWidget(columns_label, 5, 0)
+        grid.addWidget(self.sc_drawer_columns, 5, 1, Qt.AlignRight)
+        grid.addWidget(_hint('按住弹幕栏顶部的 SC 按钮向下拖出抽屉，栏宽不足时自动减少列数。'), 6, 0, 1, 2)
 
         placement = SettingsSection('醒目留言（SC）')
         self.sc_columns = SettingsColumns(respect_preference=False)
@@ -357,6 +376,8 @@ class DanmakuSettingsPage(QWidget):
         self.drag_linked.setValue('source')
         self.keep_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_max_blocks"]))
         self.super_chat_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_enabled'])
+        self.sc_drawer_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_drawer_enabled'])
+        self.sc_drawer_columns.setCurrentIndex(config_module.DEFAULT_SETTINGS['super_chat_drawer_columns'] - 1)
         self.super_chat_opacity.setValue(config_module.DEFAULT_SETTINGS['super_chat_opacity'])
         self.super_chat_collapse_delay.setValue(config_module.DEFAULT_SETTINGS['super_chat_collapse_delay'])
         self.super_chat_scale.setValue(config_module.DEFAULT_SETTINGS['super_chat_scale'])
@@ -390,6 +411,8 @@ class DanmakuSettingsPage(QWidget):
             "danmaku_block_words": [word for word in words if word],
             "danmaku_blocked_users": self.blocked_users.users(),
             "super_chat_enabled": self.super_chat_enabled.isChecked(),
+            "super_chat_drawer_enabled": self.sc_drawer_enabled.isChecked(),
+            "super_chat_drawer_columns": self.sc_drawer_columns.currentData(),
             "super_chat_opacity": self.super_chat_opacity.value(),
             "super_chat_video_opacity": self.super_chat_placement.values()['super_chat_video_opacity'],
             "super_chat_panel_opacity": self.super_chat_placement.values()['super_chat_panel_opacity'],

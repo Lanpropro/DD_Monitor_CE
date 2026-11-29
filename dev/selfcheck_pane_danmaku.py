@@ -1335,6 +1335,9 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertTrue(panel.font_controls.isVisible())
         self.assertGreaterEqual(picker.tray.x(), panel.font_controls.geometry().right())
         self.assertLessEqual(picker.tray.geometry().right(), panel.count.x())
+        sc_trigger = panel.super_chat_drawer.trigger
+        self.assertTrue(sc_trigger.isVisible())
+        self.assertLess(panel.count.geometry().right(), sc_trigger.x())
         panel.resize(210, 300)
         self.app.processEvents()
         self.assertTrue(picker.expanded)

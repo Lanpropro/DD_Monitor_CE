@@ -7,8 +7,9 @@ from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtCore import QRect, QThread, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QThread, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -63,6 +64,119 @@ def check_store():
     assert "3" not in store.items, "已经过期的 SC 不应进入活动集合"
     assert store.expire(now=time.time() + 1000)
     assert not store.active()
+
+
+def check_drawer_store():
+    from ddm.super_chat_model import SC_HISTORY_LIMIT
+
+    store = super_chat.SuperChatStore()
+    now = int(time.time())
+    for index in range(SC_HISTORY_LIMIT + 3):
+        store.upsert(chat(str(index), start_time=now - 200 + index, end_time=now - 1))
+    assert len(store.history) == SC_HISTORY_LIMIT
+    assert set(store.history).isdisjoint({'0', '1', '2'})
+    store.upsert(chat('10', start_time=now, end_time=now + 120, source='snapshot'))
+    assert '10' not in store.items, '迟到快照不能让已归档的 SC 重新展示'
+
+    store.upsert(chat('live', start_time=now, end_time=now + 3))
+    store.upsert(chat('other', start_time=now + 1, end_time=now + 4))
+    assert store.extend('live', now=now)
+    store.upsert(chat('live', start_time=now, end_time=now + 3, source='snapshot'))
+    active = {item['id']: item for item in store.active(now=now)}
+    assert active['live']['end_time'] == now + 5 and active['other']['end_time'] == now + 4
+    assert not store.expire(now=now + 3)
+    assert store.expire(now=now + 5)
+    assert not store.extend('live', now=now + 5)
+    assert [item['id'] for item in store.timeline([])[-2:]] == ['live', 'other']
+    assert len(store.history) == SC_HISTORY_LIMIT
+    store.remove(['live'])
+    assert 'live' not in store.history
+    store.dismiss('other')
+    assert not store.active(now=now + 1)
+    store.upsert(chat('received-first', start_time=now, price=30, end_time=now + 9))
+    store.upsert(chat('received-second', start_time=now, price=100, end_time=now + 8))
+    for moment in (now, now + 8):
+        store.expire(now=moment)
+        same_second = [entry['id'] for entry in store.timeline(store.active(now=moment))
+                       if entry['id'].startswith('received-')]
+        assert same_second == ['received-first', 'received-second']
+
+
+def check_drawer_widget(app):
+    panel = DanmakuPanel()
+    panel.setAttribute(Qt.WA_DontShowOnScreen)
+    panel.resize(600, 530)
+    drawer = panel.super_chat_drawer
+    drawer.set_room('123')
+    panel.show()
+    try:
+        now = int(time.time())
+        expired = super_chat.normalize(chat('older', start_time=now - 90, end_time=now - 1))
+        current = super_chat.normalize(chat('current', start_time=now))
+        panel.add_events([dict(kind='danmaku', uname='观众', text=str(index)) for index in range(40)])
+        panel.set_super_chats([current])
+        drawer.set_entries([expired, current])
+        QTest.qWait(20)
+        assert drawer.trigger.isVisible() and drawer.trigger.text() == 'SC 1'
+        assert not drawer.opened and panel.super_chats.isVisible()
+        QTest.mousePress(drawer.trigger, Qt.LeftButton, pos=drawer.trigger.rect().center())
+        QTest.mouseMove(drawer.trigger, drawer.trigger.rect().center() + QPoint(0, 250))
+        QTest.mouseRelease(drawer.trigger, Qt.LeftButton, pos=drawer.trigger.rect().center() + QPoint(0, 250))
+        QTest.qWait(30)
+        assert drawer.opened and drawer.height() == 250, drawer.height()
+        assert not panel.super_chats.isVisible() and panel.body.height() >= 76
+        assert panel._at_scroll_tail()
+        assert drawer._placement[0] == 2
+        assert drawer.cards['older'].more.isHidden()
+        assert not drawer.cards['current'].more.isHidden()
+        requests = []
+        drawer.extendRequested.connect(requests.append)
+        drawer.cards['current'].more.click()
+        assert requests == ['current']
+
+        recent = [super_chat.normalize(chat(str(index), start_time=now + index)) for index in range(1, 22)]
+        drawer.set_entries([expired, current, *recent])
+        QTest.qWait(30)
+        assert drawer._placement[1][-1] == '21'
+        scroll = drawer.scroll.verticalScrollBar()
+        assert scroll.maximum() > 0 and scroll.value() == scroll.maximum(), (scroll.value(), scroll.maximum())
+        scroll.setValue(0)
+        drawer.set_entries([expired, current, *recent, super_chat.normalize(chat('latest', start_time=now + 22))])
+        QTest.qWait(30)
+        assert scroll.value() == 0, '正在翻阅历史时不能被新 SC 拉回底部'
+        panel.resize(320, 530)
+        QTest.qWait(20)
+        assert drawer._placement[0] == 1
+        assert drawer.cards['current'].x() == drawer.cards['older'].x()
+        assert drawer.cards['current'].width() > 250
+        panel.resize(780, 530)
+        panel.apply_super_chat_settings({'super_chat_drawer_columns': 3})
+        QTest.qWait(20)
+        assert drawer._placement[0] == 3
+        assert drawer.cards['1'].x() > drawer.cards['current'].x() > drawer.cards['older'].x()
+        panel.apply_super_chat_settings({'super_chat_drawer_columns': 1})
+        assert drawer._placement[0] == 1
+        origin = drawer.handle.rect().center()
+        target = origin - QPoint(0, drawer.height() - 35)
+        QTest.mousePress(drawer.handle, Qt.LeftButton, pos=origin)
+        QTest.mouseMove(drawer.handle, target)
+        assert drawer.opened and drawer.handle.text() == '松开收回'
+        QTest.mouseRelease(drawer.handle, Qt.LeftButton, pos=drawer.handle.rect().center())
+        QTest.qWait(250)
+        assert not drawer.opened and panel.super_chats.isVisible()
+        drawer.trigger.setFocus()
+        QTest.keyClick(drawer.trigger, Qt.Key_Space)
+        assert drawer.opened
+        QTest.keyClick(drawer.handle, Qt.Key_Home)
+        assert not drawer.opened
+        drawer.trigger.click()
+        drawer.set_room('987')
+        assert not drawer.entries and not drawer.cards
+        panel.apply_super_chat_settings({'super_chat_drawer_enabled': False})
+        assert not drawer.opened and drawer.trigger.isHidden()
+        assert panel.super_chats.isVisible()
+    finally:
+        panel.close()
 
 
 def check_text_contrast():
@@ -233,6 +347,41 @@ def check_room_lifecycle():
             window._closing = True
             current.loaded.emit("123", [super_chat.normalize(chat("closing"), source="snapshot")])
             assert "closing" not in window._super_chats["123"].items
+        finally:
+            window.close()
+
+
+def check_drawer_room_lifecycle():
+    from selfcheck_video_danmaku import Client
+
+    with patch.object(MainWindow, "refresh_status"), patch.object(MainWindow, "refresh_stats"):
+        window = MainWindow([], [], layout_id="1x1", state={"plugins_enabled": []})
+        try:
+            lifecycle = window.danmaku_lifecycle
+            panel = window.wall.danmaku
+            panel._linked_room_id = '123'
+            drawer = panel.super_chat_drawer
+            drawer.set_room('123')
+            client = window._danmaku_clients['123'] = Client('123')
+            foreign = window._danmaku_clients['456'] = Client('456')
+            now = int(time.time())
+            with patch.object(lifecycle, 'panels', return_value=[panel]):
+                window._on_danmaku_message(client, dict(chat('open', end_time=now + 10), kind='super_chat'))
+                window._on_danmaku_message(foreign, dict(chat('foreign'), kind='super_chat'))
+                assert [entry['id'] for entry in drawer.entries] == ['open']
+                drawer.extendRequested.emit('open')
+                assert drawer.entries[0]['end_time'] == now + 12
+                window._stop_danmaku_client('123')
+                assert not drawer.entries and 'open' in window._super_chats['123'].items
+                with patch('ddm.super_chat_model.time.time', return_value=now + 13):
+                    window._tick_super_chats()
+                    assert [entry['id'] for entry in drawer.entries] == ['open']
+                    assert 'open' in window._super_chats['123'].history
+                    window._danmaku_clients['123'] = client
+                    window._publish_super_chats('123')
+                    assert [entry['id'] for entry in drawer.entries] == ['open']
+                    window._on_danmaku_message(client, {'kind': 'super_chat_delete', 'ids': ['open']})
+                    assert not drawer.entries
         finally:
             window.close()
 
@@ -511,10 +660,13 @@ def check_adaptive_content(app):
 
 
 def check_settings_persistence():
+    from ddm.settings_danmaku import DanmakuSettingsPage
+
     expected = {'super_chat_scale': 140, 'super_chat_collapse_delay': 9,
                 'super_chat_scale_with_video': True,
                 'super_chat_position': [.2, .7], 'super_chat_panel_position': [.9, .1],
-                'super_chat_position_sync': False}
+                'super_chat_position_sync': False,
+                'super_chat_drawer_enabled': False, 'super_chat_drawer_columns': 3}
     with patch.object(MainWindow, 'refresh_status'), patch.object(MainWindow, 'refresh_stats'):
         window = MainWindow([], [], state={'plugins_enabled': []})
         try:
@@ -533,6 +685,16 @@ def check_settings_persistence():
         try:
             for key, value in expected.items():
                 assert restored.settings[key] == value, (key, restored.settings[key])
+            page = DanmakuSettingsPage(restored.settings)
+            try:
+                assert page.values()['super_chat_drawer_enabled'] is False
+                assert page.values()['super_chat_drawer_columns'] == 3
+                assert not page.sc_drawer_columns.isEnabled()
+                page.reset()
+                assert page.values()['super_chat_drawer_enabled'] is True
+                assert page.values()['super_chat_drawer_columns'] == 2
+            finally:
+                page.close()
         finally:
             restored.close()
 
@@ -632,6 +794,13 @@ def check_theme_stability(app):
 def main():
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.qss())
+    if sys.argv[1:] == ['--drawer-only']:
+        check_drawer_store()
+        check_drawer_widget(app)
+        check_drawer_room_lifecycle()
+        check_settings_persistence()
+        print('PASS: SC 抽屉拖拽、列数、历史上限、直播间隔离、延长与设置持久化')
+        return
     if sys.argv[1:] == ['--theme-only']:
         check_theme_stability(app)
         return
@@ -646,11 +815,14 @@ def main():
     check_official_palette(app)
     check_adaptive_content(app)
     check_store()
+    check_drawer_store()
+    check_drawer_widget(app)
     check_text_contrast()
     check_snapshot()
     check_snapshot_retirement(app)
     check_websocket_adapter()
     check_room_lifecycle()
+    check_drawer_room_lifecycle()
     check_settings_persistence()
     with patch('ddm.super_chat.motion.enabled', return_value=False):
         check_widgets(app)

@@ -113,7 +113,8 @@ class SourcePicker(QWidget):
         self.animation.finished.connect(self._settled)
         panel.header.installEventFilter(self)
         panel.installEventFilter(self)
-        panel.header.layout().insertWidget(panel.header.layout().count() - 1, self)
+        layout = panel.header.layout()
+        layout.insertWidget(layout.indexOf(panel.count), self)
 
     def refresh(self):
         controller = self.controller
@@ -168,10 +169,12 @@ class SourcePicker(QWidget):
             avatars = max(self.SIZE, len(self.buttons) * self.STEP - 4)
             button = self.panel.float_button
             float_width = 0 if button.isHidden() else button.width() + layout.spacing()
+            sc_button = self.panel.super_chat_drawer.trigger
+            sc_width = 0 if sc_button.isHidden() else sc_button.width() + layout.spacing()
             controls = sum(max(widget.minimumWidth(), min(widget.maximumWidth(), widget.sizeHint().width()))
                            for widget in self.covered)
             required = (left + controls + float_width + layout.spacing() * (len(self.covered) + 1)
-                        + avatars + self.panel.count.width() + layout.contentsMargins().right())
+                        + avatars + self.panel.count.width() + sc_width + layout.contentsMargins().right())
             compact = header.width() < required
             for widget in self.covered:
                 widget.setVisible(not compact)
@@ -219,9 +222,11 @@ class SourcePicker(QWidget):
         if expanded:
             if self.covered is None:
                 layout = self.panel.header.layout()
+                reserved = (self, self.panel.count, self.panel.super_chat_drawer.trigger,
+                            self.panel.float_button)
                 self.covered = [layout.itemAt(index).widget() for index in range(layout.count())
                     if layout.itemAt(index).widget() is not None and
-                    layout.itemAt(index).widget() not in (self, self.panel.count, getattr(self.panel, 'float_button', None)) and
+                    layout.itemAt(index).widget() not in reserved and
                     not layout.itemAt(index).widget().isHidden()]
                 self._move_float_button(expanded=True)
             self.refresh()
@@ -261,7 +266,8 @@ class SourcePicker(QWidget):
 
     def eventFilter(self, watched, event):
         kind = event.type()
-        if watched is self.panel.header and kind == QEvent.Resize:
+        if watched is self.panel.header and (kind == QEvent.Resize or
+                                             self.expanded and kind == QEvent.LayoutRequest):
             self._place()
         elif watched is self.panel and kind == QEvent.Hide:
             self.set_expanded(False, animate=False)

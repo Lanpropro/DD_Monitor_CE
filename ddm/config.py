@@ -48,7 +48,7 @@ from .settings_material import DEFAULTS as MATERIAL_DEFAULTS
 from .appearance_preferences import DEFAULTS as APPEARANCE_DEFAULTS
 from .app_icon import DEFAULT_STYLE as DEFAULT_APP_ICON_STYLE
 from .shortcut_actions import DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_WHEEL_VOLUME_STEP
-from .super_chat_model import DEFAULT_COLLAPSE_DELAY
+from .super_chat_model import DEFAULT_COLLAPSE_DELAY, DEFAULT_DRAWER_COLUMNS
 
 DEFAULT_SETTINGS = {
     **MATERIAL_DEFAULTS,
@@ -173,6 +173,8 @@ DEFAULT_SETTINGS = {
     "video_danmaku_color_mode": "original",
     "video_danmaku_color": "#ffffff",
     "super_chat_enabled": True,
+    "super_chat_drawer_enabled": True,
+    "super_chat_drawer_columns": DEFAULT_DRAWER_COLUMNS,
     "super_chat_opacity": 80,
     "super_chat_collapse_delay": DEFAULT_COLLAPSE_DELAY,
     "super_chat_scale": 100,

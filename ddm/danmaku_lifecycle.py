@@ -74,6 +74,7 @@ class DanmakuLifecycle:
             room_id = str(room.get('room_id') or '')
             previous = getattr(panel, '_linked_room_id', '')
             panel._linked_room_id = room_id
+            panel.super_chat_drawer.set_room(room_id)
             source_name = room.get('uname') if panel in pip_targets else None
             title = f'弹幕 · {source_name}' if source_name else '弹幕'
             panel.title.setText(title)
@@ -206,7 +207,9 @@ class DanmakuLifecycle:
         host = self.host
         client = host._danmaku_clients.pop(room_id)
         host._danmaku_status.pop(room_id, None)
-        host._super_chats.pop(room_id, None)
+        store = host._super_chats.get(room_id)
+        if store is not None and not (store.items or store.history):
+            host._super_chats.pop(room_id)
         host._publish_super_chats(room_id)
         loader = host._super_chat_snapshots.pop(room_id, None)
         if loader is not None:
@@ -230,6 +233,8 @@ class DanmakuLifecycle:
         panel.fontSizeChanged.connect(host._on_danmaku_font_size)
         panel.superChatDismissed.connect(lambda chat_id, p=panel:
             host._dismiss_super_chat(getattr(p, '_linked_room_id', ''), chat_id))
+        panel.super_chat_drawer.extendRequested.connect(lambda chat_id, p=panel:
+            self.extend_super_chat(getattr(p, '_linked_room_id', ''), chat_id))
 
     def switch_tile_to_danmaku(self, cell=-1):
         host = self.host
@@ -354,18 +359,31 @@ class DanmakuLifecycle:
             store.dismiss(chat_id)
             host._publish_super_chats(room_id)
 
+    def extend_super_chat(self, room_id: str, chat_id: str) -> None:
+        host = self.host
+        if host._closing or room_id not in host._danmaku_clients:
+            return
+        store = host._super_chats.get(room_id)
+        if store is not None and store.extend(chat_id):
+            host._publish_super_chats(room_id)
+
     def publish_super_chats(self, room_id: str) -> None:
         host = self.host
         store = host._super_chats.get(room_id)
-        chats = store.active() if store is not None else []
+        chats = store.active() if store is not None and room_id in host._danmaku_clients else []
         chats = [chat for chat in chats if not event_blocked(chat, room_id, host.settings)]
         for tile in self._video_tiles():
             view = getattr(tile, '_replay_view', None)
             if str(tile.room.get("room_id") or "") == room_id and (view is None or not view.in_history):
                 tile.video_danmaku.set_super_chats(chats)
-        for panel in self.panels(rendered=True):
-            if getattr(panel, "_linked_room_id", "") == room_id:
+        panels = [panel for panel in self.panels(rendered=True)
+                  if getattr(panel, "_linked_room_id", "") == room_id]
+        if panels:
+            timeline = store.timeline(chats) if store is not None else []
+            timeline = [entry for entry in timeline if not event_blocked(entry, room_id, host.settings)]
+            for panel in panels:
                 panel.set_super_chats(chats)
+                panel.super_chat_drawer.set_entries(timeline)
 
     def tick_super_chats(self) -> None:
         host = self.host
@@ -377,6 +395,7 @@ class DanmakuLifecycle:
         if changed or any(store.items for store in host._super_chats.values()):
             for panel in self.panels():
                 panel.super_chats.tick()
+                panel.super_chat_drawer.tick()
             for tile in self._video_tiles():
                 if tile.video_danmaku.super_chats:
                     tile.video_danmaku.super_chat_overlay.set_chats(
