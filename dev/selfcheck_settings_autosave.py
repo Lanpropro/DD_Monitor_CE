@@ -165,6 +165,26 @@ class AutoSaveTests(unittest.TestCase):
             APP.processEvents()
             self.assertTrue(self.dialog.confirm_button.isHidden())
 
+    def test_sc_duration_preset_reset_autosaves_only_durations(self):
+        from ddm.super_chat_model import SC_DURATION_DEFAULTS
+
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
+        page = self.dialog.danmaku_page
+        page.sc_duration_spins[2].setValue(12)
+        page.sc_duration_spins[100].setValue(320)
+        page.super_chat_collapse_delay.setValue(9)
+        page.sc_drawer_columns.setCurrentIndex(2)
+        self.dialog.auto_save.flush()
+        before = page.values()
+        self.assertEqual(before['super_chat_duration_overrides'], {'2': 12, '100': 320})
+
+        page.sc_duration_reset.click()
+        self.assertTrue(self.dialog.auto_save.timer.isActive())
+        self.dialog.auto_save.flush()
+        self.assertEqual(self.requests[-1], {'settings': {'super_chat_duration_overrides': {}}})
+        self.assertEqual(page.values(), dict(before, super_chat_duration_overrides={}))
+        self.assertEqual({price: spin.value() for price, spin in page.sc_duration_spins.items()}, SC_DURATION_DEFAULTS)
+
     def test_explicit_migration_is_not_prepared_by_autosave(self):
         page = self.dialog.general_page
         from types import SimpleNamespace
