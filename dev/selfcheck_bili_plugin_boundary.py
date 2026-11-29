@@ -34,6 +34,9 @@ from ddm.danmaku_widgets import DanmakuPanel
 from ddm.super_chat_model import super_chat_palette
 
 APP = QApplication.instance() or QApplication([])
+STANDARD_SC_TIERS = tuple(sc.SuperChatTier(index, index, price, seconds, 50)
+                          for index, (price, seconds) in enumerate(
+                              [(30, 60), (50, 120), (100, 300), (500, 1800), (1000, 3600), (2000, 7200)], 4))
 
 
 class SuperChatOrderTests(unittest.TestCase):
@@ -226,14 +229,18 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         self.window.show()
         APP.processEvents()
         restricted = replace(SuperChatOrderTests.tier, disabled_reason='粉丝牌未点亮')
-        standard = sc.SuperChatTier(4, 2, 30, 60, 50)
-        offer = replace(SuperChatOrderTests.offer, custom_amount=True, wallet=50000, tiers=(restricted, standard))
+        standard = STANDARD_SC_TIERS[0]
+        offer = replace(SuperChatOrderTests.offer, custom_amount=True, wallet=50000,
+                        tiers=(restricted, *STANDARD_SC_TIERS))
         with patch.object(GiftController, 'load'), \
                 patch.object(bili, 'room_info', return_value=None), \
                 patch.object(sc, 'load_offer', return_value=offer), \
                 patch.object(sc, 'send_super_chat', return_value=sc.SuperChatReceipt('fixture', True)) as send:
             composer.gift_button.click()
             popup = composer.gift_popup
+            APP.processEvents()
+            center = popup.super_chat_button.geometry().center()
+            self.assertLessEqual(abs(center.y() - popup.refresh_button.geometry().center().y()), 1)
             popup.super_chat_button.click()
             dialog = popup._sc_page
             self.assertIsNotNone(dialog)
@@ -255,6 +262,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             self.assertFalse(dialog.buy_button.isEnabled())
             dialog.custom_button.click()
             self.assertTrue(dialog.custom_row.isVisible())
+            self.assert_custom_amount_position(dialog, button_column=1)
             dialog.custom_input.setText('20')
             self.assertFalse(dialog.buy_button.isEnabled())
             dialog.tiers.button(1).click()
@@ -309,10 +317,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         window._on_account_loaded({'uname': '侧栏账号', 'face': 'https://i0.hdslb.com/sender.png',
                                    '_pixmap': avatar})
         room = {'uname': '收件主播示例', 'face': 'https://i0.hdslb.com/anchor.png'}
-        tiers = tuple(sc.SuperChatTier(index, index, price, seconds, 50)
-                      for index, (price, seconds) in enumerate(
-                          [(30, 60), (50, 120), (100, 300), (500, 1800), (1000, 3600), (2000, 7200)], 1))
-        offer = replace(SuperChatOrderTests.offer, custom_amount=True, wallet=80000, tiers=tiers)
+        offer = replace(SuperChatOrderTests.offer, custom_amount=True, wallet=80000, tiers=STANDARD_SC_TIERS)
         ready = Event()
         self.addCleanup(ready.set)
 
@@ -362,6 +367,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             scroll = page.edit_page.findChild(QScrollArea).verticalScrollBar()
             self.assertGreater(scroll.maximum(), 0)
             page.custom_button.click()
+            self.assert_custom_amount_position(page, button_column=0)
             page.custom_input.setText('490')
             self.assertEqual(header_color(page), default_color)
             page.custom_input.setText('500')
@@ -378,6 +384,18 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             self.assertIsNone(popup._sc_page)
             snapshot = composer.session.snapshot()
             self.assertEqual(composer.session.display_profile(snapshot.generation), ('', '', None))
+
+    def assert_custom_amount_position(self, page, *, button_column):
+        APP.processEvents()
+        grid = page.tier_grid
+        row = len(page.offer.tiers) // 3
+        self.assertEqual(grid.getItemPosition(grid.indexOf(page.custom_button)), (row, button_column, 1, 1))
+        self.assertEqual(grid.getItemPosition(grid.indexOf(page.custom_row)),
+                         (row, button_column + 1, 1, 2 - button_column))
+        self.assertGreater(page.custom_row.x(), page.custom_button.geometry().right())
+        self.assertLessEqual(abs(page.custom_row.geometry().center().y() -
+                                 page.custom_button.geometry().center().y()), 1)
+        self.assertGreaterEqual(page.custom_input.width(), 64)
 
     def test_emoticon_picker_keeps_larger_cells_clickable_and_scrollable(self):
         tile = self.window.wall.tiles[0]

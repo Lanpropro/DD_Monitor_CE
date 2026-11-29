@@ -5,7 +5,7 @@ from PySide6.QtCore import QRegularExpression, QSize, Qt, Signal, Slot
 from PySide6.QtGui import QIcon, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
-    QStackedWidget, QVBoxLayout, QWidget,
+    QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from ddm import bili, theme
@@ -110,21 +110,20 @@ class SuperChatPurchasePage(QWidget):
         self.tier_panel.hide()
         content.addWidget(self.tier_panel)
 
-        self.custom_row = QWidget()
+        self.custom_row = QWidget(self.tier_panel)
         custom = QHBoxLayout(self.custom_row)
         custom.setContentsMargins(0, 0, 0, 0)
-        custom_label = QLabel('自定义金额')
+        custom.setSpacing(5)
         self.custom_input = QLineEdit()
+        self.custom_input.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.custom_input.setAccessibleName('自定义醒目留言金额，单位电池')
-        self.custom_input.setPlaceholderText('输入 10 的整数倍')
+        self.custom_input.setPlaceholderText('10 的倍数')
+        self.custom_input.setToolTip('输入 10 的整数倍，单位为电池')
         self.custom_input.setValidator(QRegularExpressionValidator(QRegularExpression('[0-9]{0,7}'), self.custom_input))
         self.custom_input.textChanged.connect(self._update)
-        custom_label.setBuddy(self.custom_input)
-        custom.addWidget(custom_label)
         custom.addWidget(self.custom_input, 1)
         custom.addWidget(self._battery_label())
         self.custom_row.hide()
-        content.addWidget(self.custom_row)
         self.eligibility = QLabel(textFormat=Qt.PlainText, wordWrap=True)
         self.eligibility.hide()
         content.addWidget(self.eligibility)
@@ -237,6 +236,8 @@ class SuperChatPurchasePage(QWidget):
 
     def _show_tiers(self, tiers, custom_amount=False):
         self.custom_button = None
+        self.custom_row.hide()
+        self.tier_grid.removeWidget(self.custom_row)
         while self.tier_grid.count():
             button = self.tier_grid.takeAt(0).widget()
             self.tiers.removeButton(button)
@@ -244,6 +245,7 @@ class SuperChatPurchasePage(QWidget):
             button.deleteLater()
         options = (*tiers, None) if custom_amount else tiers
         for index, tier in enumerate(options):
+            row, column = divmod(index, 3)
             button = QPushButton(checkable=True, autoDefault=False)
             button.setObjectName('SCPurchaseTier')
             button.setCursor(Qt.PointingHandCursor)
@@ -252,10 +254,13 @@ class SuperChatPurchasePage(QWidget):
                 self.custom_button = button
                 button.setText('自定义')
                 button.setAccessibleName('自定义醒目留言金额')
+                if column == 2:
+                    row, column = row + 1, 0
+                self.tier_grid.addWidget(self.custom_row, row, column + 1, 1, 2 - column, Qt.AlignVCenter)
             else:
                 self._decorate_tier_button(button, tier)
             self.tiers.addButton(button, index)
-            self.tier_grid.addWidget(button, index // 3, index % 3)
+            self.tier_grid.addWidget(button, row, column)
         self.tier_panel.setVisible(bool(options))
 
     def _decorate_tier_button(self, button, tier):
