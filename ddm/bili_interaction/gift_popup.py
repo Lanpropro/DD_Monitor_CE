@@ -2,8 +2,8 @@
 from pathlib import Path
 from html import escape
 import time
-from PySide6.QtCore import QEvent,QPoint,QRect,QSize,Qt,QTimer,Signal
-from PySide6.QtGui import QCursor,QPainter,QPen
+from PySide6.QtCore import QEvent,QPoint,QRect,QRectF,QSize,Qt,QTimer,Signal
+from PySide6.QtGui import QCursor,QLinearGradient,QPainter,QPainterPath,QPen
 from PySide6.QtWidgets import (QGridLayout,QHBoxLayout,QLabel,QLineEdit,
     QMessageBox,QPushButton,QScrollArea,QSizePolicy,QSpacerItem,QTabBar,QVBoxLayout,QWidget)
 from ddm import config,theme
@@ -34,6 +34,37 @@ class GiftButton(QPushButton):
         painter.setPen(QPen(theme.qcolor(color),1.6))
         painter.drawRect(-7,-2,14,9);painter.drawRect(-8,-5,16,4)
         painter.drawLine(0,-5,0,7);painter.drawEllipse(-5,-9,5,4);painter.drawEllipse(0,-9,5,4)
+
+
+class SuperChatGiftButton(QPushButton):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        _style_button(self, diameter=32)
+        self.setToolTip('发送醒目留言（SC）')
+        self.setAccessibleName('发送醒目留言')
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        body = QRectF(3, 4, 26, 21)
+        bubble = QPainterPath()
+        bubble.addRoundedRect(body, 7, 7)
+        tail = QPainterPath()
+        tail.moveTo(9, 22)
+        tail.lineTo(9, 29)
+        tail.lineTo(16, 22)
+        tail.closeSubpath()
+        fill = QLinearGradient(8, 4, 24, 29)
+        fill.setColorAt(0, '#A46CF4')
+        fill.setColorAt(1, '#6D35D5')
+        painter.fillPath(bubble.united(tail), fill)
+        font = painter.font()
+        font.setPixelSize(12)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(Qt.white)
+        painter.drawText(body, Qt.AlignCenter, 'SC')
 
 class GiftCard(QPushButton):
     inspected=Signal(object)
@@ -166,10 +197,7 @@ class GiftPopup(AnchoredPopup):
         self.wallet_label.setMaximumHeight(theme.TILE_CONTROL_HEIGHT*3)
         self.refresh_spinner=RefreshSpinner()
         header.addWidget(self.refresh_spinner,0,Qt.AlignVCenter)
-        self.super_chat_button = QPushButton('醒目留言')
-        _style_button(self.super_chat_button)
-        self.super_chat_button.setToolTip('发送醒目留言（SC）')
-        self.super_chat_button.setAccessibleName('发送醒目留言')
+        self.super_chat_button = SuperChatGiftButton()
         self.super_chat_button.clicked.connect(self.superChatRequested)
         header.addWidget(self.super_chat_button)
         self.refresh_button=QPushButton('刷新');_style_button(self.refresh_button)

@@ -10,7 +10,8 @@ DEFAULT_DURATION = 60
 DEFAULT_COLLAPSE_DELAY = 3
 SC_DURATION_DEFAULTS = {2: 5, 30: DEFAULT_DURATION, 50: 120, 100: 300, 500: 1800, 1000: 3600, 2000: 7200}
 MAX_SC_DISPLAY_DURATION = 24 * 60 * 60
-SC_HISTORY_LIMIT = 50
+SC_HISTORY_LIMIT = 500
+DEFAULT_DRAWER_ENTRY_LIMIT = 120
 DEFAULT_DRAWER_COLUMNS = 2
 MAX_DRAWER_COLUMNS = 3
 DEFAULT_DRAWER_COLUMN_WIDTH = 208
@@ -77,6 +78,10 @@ def drawer_columns(value) -> int:
 
 def drawer_column_width(value) -> int:
     return max(MIN_DRAWER_COLUMN_WIDTH, min(MAX_DRAWER_COLUMN_WIDTH, _number(value, DEFAULT_DRAWER_COLUMN_WIDTH)))
+
+
+def drawer_entry_limit(value) -> int:
+    return max(1, min(SC_HISTORY_LIMIT, _number(value, DEFAULT_DRAWER_ENTRY_LIMIT)))
 
 
 def sc_duration_overrides(values) -> dict[str, int]:

@@ -10,8 +10,9 @@ from . import motion, theme
 from .super_chat_avatar import SuperChatAvatar
 from .super_chat_layout import paint_sc_background, readable_text_color
 from .super_chat_model import (
-    DEFAULT_DRAWER_COLUMNS, DEFAULT_DRAWER_COLUMN_WIDTH, SC_HISTORY_LIMIT, SC_PRICE_COLOR, SC_USER_COLOR,
-    drawer_column_width, drawer_columns, format_price, format_remaining, remaining_seconds, super_chat_palette,
+    DEFAULT_DRAWER_COLUMNS, DEFAULT_DRAWER_COLUMN_WIDTH, DEFAULT_DRAWER_ENTRY_LIMIT, SC_PRICE_COLOR, SC_USER_COLOR,
+    drawer_column_width, drawer_columns, drawer_entry_limit, format_price, format_remaining,
+    remaining_seconds, super_chat_palette,
 )
 from .super_chat_widgets import SuperChatAvatarView
 
@@ -223,7 +224,8 @@ class SuperChatDrawer(QFrame):
         self.enabled = True
         self.column_limit = DEFAULT_DRAWER_COLUMNS
         self.column_width = DEFAULT_DRAWER_COLUMN_WIDTH
-        self.entries = []
+        self.entry_limit = DEFAULT_DRAWER_ENTRY_LIMIT
+        self._timeline = []
         self.cards = {}
         self._placement = None
         self._open = False
@@ -290,6 +292,10 @@ class SuperChatDrawer(QFrame):
     def opened(self):
         return self._open
 
+    @property
+    def entries(self):
+        return self._timeline[-self.entry_limit:]
+
     def _max_height(self):
         bar = self.panel.composer_bar
         usable = self.panel.height() - self.panel.header.height() - (0 if bar.isHidden() else bar.height())
@@ -301,6 +307,7 @@ class SuperChatDrawer(QFrame):
     def configure(self, settings):
         self.column_limit = drawer_columns(settings.get('super_chat_drawer_columns'))
         self.column_width = drawer_column_width(settings.get('super_chat_drawer_column_width'))
+        self.entry_limit = drawer_entry_limit(settings.get('super_chat_drawer_entry_limit'))
         self.enabled = (settings.get('super_chat_drawer_enabled', True) is True
                         and bool(settings.get('super_chat_enabled', True)))
         self._sync_trigger()
@@ -311,13 +318,13 @@ class SuperChatDrawer(QFrame):
         if room_id == self.room_id:
             return
         self.room_id = room_id
-        self.entries = []
+        self._timeline = []
         self._follow_tail = True
         self._render()
         self._sync_trigger()
 
     def set_entries(self, entries):
-        self.entries = entries
+        self._timeline = entries
         self._sync_trigger()
         if self.opened:
             self._render()
@@ -331,13 +338,14 @@ class SuperChatDrawer(QFrame):
             self._render()
 
     def _sync_trigger(self):
-        supported = self.enabled and (self.room_id.isdigit() or bool(self.entries))
+        entries = self.entries
+        supported = self.enabled and (self.room_id.isdigit() or bool(entries))
         if not supported and self.opened:
             self._snap.stop()
             self._set_height(0)
-        count = sum(remaining_seconds(entry['end_time']) == 0 for entry in self.entries)
+        count = sum(remaining_seconds(entry['end_time']) == 0 for entry in entries)
         state = '收起' if self.opened else '展开'
-        description = f'{state}醒目留言抽屉，已过期 {count}/{SC_HISTORY_LIMIT} 条'
+        description = f'{state}醒目留言抽屉，显示 {len(entries)}/{self.entry_limit} 条，已过期 {count} 条'
         self.trigger.setToolTip(description + '。按住按钮向下拖或点击展开。')
         self.trigger.setAccessibleName(description)
         self.trigger.setVisible(supported)
@@ -426,7 +434,8 @@ class SuperChatDrawer(QFrame):
         scrollbar = self.style().pixelMetric(QStyle.PM_ScrollBarExtent)
         available = self.panel.width() - scrollbar - 10
         columns = min(self.column_limit, max(1, available // (self.column_width + self.grid.spacing())))
-        identifiers = tuple(entry['id'] for entry in self.entries)
+        entries = self.entries
+        identifiers = tuple(entry['id'] for entry in entries)
         placement = (columns, identifiers)
         if self._placement != placement:
             self._placement = placement
@@ -445,11 +454,11 @@ class SuperChatDrawer(QFrame):
                     self.cards[chat_id] = DrawerChatCard(self.feed)
                 row, column = divmod(index, columns)
                 self.grid.addWidget(self.cards[chat_id], row, column)
-        for entry in self.entries:
+        for entry in entries:
             self.cards[entry['id']].set_entry(entry)
-        self.empty.setVisible(not self.entries)
-        self.scroll.setVisible(bool(self.entries))
-        if self.opened and self.entries:
+        self.empty.setVisible(not entries)
+        self.scroll.setVisible(bool(entries))
+        if self.opened and entries:
             self._avatar_timer.start()
 
     def tick(self):

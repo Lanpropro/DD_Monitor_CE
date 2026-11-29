@@ -6,7 +6,7 @@ from . import config, theme
 from .super_chat_model import (
     DEFAULT_COLLAPSE_DELAY, MAX_DRAWER_COLUMNS, MAX_DRAWER_COLUMN_WIDTH, MAX_SC_DISPLAY_DURATION,
     MIN_DRAWER_COLUMN_WIDTH, SC_DURATION_DEFAULTS, SC_HISTORY_LIMIT, drawer_column_width,
-    drawer_columns, format_price, sc_duration_overrides, super_chat_palette,
+    drawer_columns, drawer_entry_limit, format_price, sc_duration_overrides, super_chat_palette,
 )
 from .super_chat_preview import SuperChatPlacementPreview
 from .ui import (ActionButton, FontSelectControl, ScaleCurveControl, SegmentedControl, SettingsSlider,
@@ -347,10 +347,21 @@ class DanmakuSettingsPage(QWidget):
         self.sc_drawer_enabled.toggled.connect(width_stepper.setEnabled)
         grid.addWidget(width_label, 2, 0)
         grid.addWidget(width_stepper, 2, 1, Qt.AlignRight)
-        grid.addWidget(_hint('抽屉按可用宽度分列。每列越宽，同屏能显示的列数越少。'), 3, 0, 1, 2)
-        grid.addWidget(_hint('点击或下拖弹幕栏顶部的 SC 按钮展开。双击底边，或上拖到底后松手，即可收起。'), 4, 0, 1, 2)
-        grid.addWidget(_hint(f'新 SC 从抽屉底部加入。每个直播间最多保留最近 {SC_HISTORY_LIMIT} 条已过期的 SC，'
-                             '收起抽屉后仍会记录，退出软件后清空。'), 5, 0, 1, 2)
+
+        self.sc_drawer_entry_limit = QSpinBox()
+        self.sc_drawer_entry_limit.setAccessibleName('SC 抽屉最多显示条数')
+        self.sc_drawer_entry_limit.setRange(1, SC_HISTORY_LIMIT)
+        self.sc_drawer_entry_limit.setSuffix(' 条')
+        self.sc_drawer_entry_limit.setValue(drawer_entry_limit(settings.get('super_chat_drawer_entry_limit')))
+        limit_label = QLabel('最多显示')
+        limit_label.setBuddy(self.sc_drawer_entry_limit)
+        limit_stepper = StepperControl(self.sc_drawer_entry_limit)
+        limit_stepper.setEnabled(self.sc_drawer_enabled.isChecked())
+        self.sc_drawer_enabled.toggled.connect(limit_stepper.setEnabled)
+        grid.addWidget(limit_label, 3, 0)
+        grid.addWidget(limit_stepper, 3, 1, Qt.AlignRight)
+        grid.addWidget(_hint('每个直播间按最近收到的 SC 展示，正在展示和已过期的合计。收起后仍会记录，退出软件后清空。'), 4, 0, 1, 2)
+        grid.addWidget(_hint('点击或下拖弹幕栏顶部的 SC 按钮展开。双击底边，或上拖到底后松手，即可收起。栏宽不足时自动减列。'), 5, 0, 1, 2)
         return section
 
     def _create_sc_duration_section(self, settings):
@@ -454,6 +465,7 @@ class DanmakuSettingsPage(QWidget):
         self.sc_drawer_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_drawer_enabled'])
         self.sc_drawer_columns.setCurrentIndex(config_module.DEFAULT_SETTINGS['super_chat_drawer_columns'] - 1)
         self.sc_drawer_column_width.setValue(config_module.DEFAULT_SETTINGS['super_chat_drawer_column_width'])
+        self.sc_drawer_entry_limit.setValue(config_module.DEFAULT_SETTINGS['super_chat_drawer_entry_limit'])
         self._reset_sc_durations()
         self.super_chat_opacity.setValue(config_module.DEFAULT_SETTINGS['super_chat_opacity'])
         self.super_chat_collapse_delay.setValue(config_module.DEFAULT_SETTINGS['super_chat_collapse_delay'])
@@ -491,6 +503,7 @@ class DanmakuSettingsPage(QWidget):
             "super_chat_drawer_enabled": self.sc_drawer_enabled.isChecked(),
             "super_chat_drawer_columns": self.sc_drawer_columns.currentData(),
             "super_chat_drawer_column_width": self.sc_drawer_column_width.value(),
+            "super_chat_drawer_entry_limit": self.sc_drawer_entry_limit.value(),
             "super_chat_duration_overrides": sc_duration_overrides(
                 {str(price): spin.value() for price, spin in self.sc_duration_spins.items()}),
             "super_chat_opacity": self.super_chat_opacity.value(),

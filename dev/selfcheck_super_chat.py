@@ -120,7 +120,7 @@ def check_drawer_store():
     store = super_chat.SuperChatStore()
     now = int(time.time())
     for index in range(SC_HISTORY_LIMIT + 3):
-        store.upsert(chat(str(index), start_time=now - 200 + index, end_time=now - 1))
+        store.upsert(chat(str(index), start_time=now - SC_HISTORY_LIMIT - 10 + index, end_time=now - 1))
     assert len(store.history) == SC_HISTORY_LIMIT
     assert set(store.history).isdisjoint({'0', '1', '2'})
     store.upsert(chat('10', start_time=now, end_time=now + 120, source='snapshot'))
@@ -163,13 +163,17 @@ def check_drawer_widget(app):
         current = super_chat.normalize(chat('current', start_time=now, price=100))
         panel.add_events([dict(kind='danmaku', uname='观众', text=str(index)) for index in range(40)])
         panel.set_super_chats([current])
+        history = [super_chat.normalize(chat(f'history-{index}', start_time=now - 300 + index, end_time=now - 1))
+                   for index in range(123)]
+        drawer.set_entries([*history, expired, current])
+        assert len(drawer.entries) == 120 and drawer.entries[0]['id'] == 'history-5'
         drawer.set_entries([expired, current])
         QTest.qWait(20)
         assert drawer.trigger.isVisible() and drawer.trigger.text() == 'SC'
         assert drawer.trigger.width() == drawer.trigger.height() == 24
         assert panel.header.layout().indexOf(drawer.trigger) == panel.header.layout().indexOf(panel.font_controls) + 1
         assert drawer.trigger.x() > panel.font_controls.geometry().right()
-        assert '已过期 1/50 条' in drawer.trigger.toolTip()
+        assert '显示 2/120 条，已过期 1 条' in drawer.trigger.toolTip()
         assert not drawer.opened and panel.super_chats.isVisible()
         QTest.mousePress(drawer.trigger, Qt.LeftButton, pos=drawer.trigger.rect().center())
         QTest.mouseMove(drawer.trigger, drawer.trigger.rect().center() + QPoint(0, 250))
@@ -182,6 +186,12 @@ def check_drawer_widget(app):
         assert grip.bottom() < drawer.rect().bottom()
         assert panel._at_scroll_tail()
         assert drawer._placement[0] == 2
+        panel.apply_super_chat_settings({'super_chat_drawer_entry_limit': 1})
+        assert [entry['id'] for entry in drawer.entries] == ['current']
+        assert set(drawer.cards) == {'current'}
+        panel.apply_super_chat_settings({'super_chat_drawer_entry_limit': 2})
+        assert [entry['id'] for entry in drawer.entries] == ['older', 'current']
+        panel.apply_super_chat_settings({})
         assert drawer.cards['older'].findChild(QPushButton) is None
         assert drawer.cards['current'].findChild(QPushButton) is None
         past = drawer.cards['older']
@@ -825,6 +835,7 @@ def check_settings_persistence():
                 'super_chat_position_sync': False,
                 'super_chat_drawer_enabled': False, 'super_chat_drawer_columns': 3,
                 'super_chat_drawer_column_width': 280,
+                'super_chat_drawer_entry_limit': 200,
                 'super_chat_duration_overrides': {'2': 12, '30': 90, '2000': 7205}}
     with patch.object(MainWindow, 'refresh_status'), patch.object(MainWindow, 'refresh_stats'):
         window = MainWindow([], [], state={'plugins_enabled': []})
@@ -852,6 +863,8 @@ def check_settings_persistence():
                 assert not page.sc_drawer_columns.isEnabled()
                 assert page.values()['super_chat_drawer_column_width'] == 280
                 assert not page.sc_drawer_column_width.isEnabled()
+                assert page.values()['super_chat_drawer_entry_limit'] == 200
+                assert not page.sc_drawer_entry_limit.isEnabled()
                 assert page.values()['super_chat_duration_overrides'] == expected['super_chat_duration_overrides']
                 assert page.sc_duration_spins[2].value() == 12
                 assert page.sc_duration_spins[30].value() == 90
@@ -890,6 +903,8 @@ def check_settings_persistence():
                 assert page.values()['super_chat_drawer_columns'] == 2
                 assert page.values()['super_chat_drawer_column_width'] == 208
                 assert page.sc_drawer_column_width.isEnabled()
+                assert page.values()['super_chat_drawer_entry_limit'] == 120
+                assert page.sc_drawer_entry_limit.isEnabled()
                 assert page.values()['super_chat_duration_overrides'] == {}
                 assert [spin.value() for spin in page.sc_duration_spins.values()] == [5, 60, 120, 300, 1800, 3600, 7200]
             finally:
