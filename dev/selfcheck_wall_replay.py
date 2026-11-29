@@ -211,6 +211,23 @@ class WallReplayTests(unittest.TestCase):
         dialog.reject()
         self.assertFalse(replay.individual)
 
+    def test_individual_switch_updates_thumb_on_click(self):
+        window = self.window_with_live_rooms()
+        window.sidebar.replay_button.click()
+        dialog = window.wall_replay.dialog
+        self.addCleanup(dialog.reject)
+        QTest.mouseClick(dialog.checks['1'], Qt.LeftButton)
+        switch = dialog.individual
+        with patch('ddm.motion.enabled', return_value=True):
+            for checked, durations in ((True, {'1': 5}), (False, {'1': 8})):
+                dialog.minutes['1'].setValue(5)
+                dialog.shared_minutes.setValue(8)
+                QTest.mouseClick(switch, Qt.LeftButton)
+                self.assertEqual(switch.isChecked(), checked)
+                self.assertEqual(switch._position, float(checked))
+                self.assertEqual(dialog.shared_minutes.isVisible(), not checked)
+                self.assertEqual(dialog.selected_durations(), durations)
+
     def test_picker_remembers_dragged_dimensions(self):
         from PySide6.QtCore import QEvent
         from selfcheck_picture_in_picture import pointer

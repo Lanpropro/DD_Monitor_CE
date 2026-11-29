@@ -3,6 +3,7 @@ import ctypes
 from ctypes import wintypes
 from PySide6.QtCore import QAbstractNativeEventFilter,QPoint
 from PySide6.QtWidgets import QApplication
+from .popup import upward_popup_geometry
 
 
 class _WindowPos(ctypes.Structure):
@@ -61,6 +62,9 @@ class NativePopupFollower(QAbstractNativeEventFilter):
             scale=self.owner.devicePixelRatioF()
             self.anchor_y=client.y+round(local.y()*scale)-owner.top
             self.anchor_height=round(self.popup._anchor.height()*scale);self.gap=round(6*scale)
+            size=self.popup._upward_size
+            self.upward_heights=(round(size.height()*scale),
+                round(self.popup.minimumSizeHint().height()*scale)) if size is not None else None
 
     def nativeEventFilter(self,event_type,message):
         if not self.__dict__.get('installed'):return False,0
@@ -84,11 +88,17 @@ class NativePopupFollower(QAbstractNativeEventFilter):
             proposed=wintypes.RECT(position.x,position.y,position.x+ow,position.y+oh)
             monitor=self.user32.MonitorFromRect(ctypes.byref(proposed),2)
             info=_MonitorInfo();info.size=ctypes.sizeof(info)
+            flags=0x15  # no resize, z-order or activation
             if self.user32.GetMonitorInfoW(monitor,ctypes.byref(info)):
                 work=info.work
-                y=position.y+self.anchor_y-ph-self.gap
-                if y<work.top:y=position.y+self.anchor_y+self.anchor_height+self.gap
+                anchor_top=position.y+self.anchor_y
+                if self.upward_heights is not None:
+                    y,ph=upward_popup_geometry(work.top,work.bottom,anchor_top,
+                        self.anchor_height,*self.upward_heights,self.gap)
+                    flags=0x14  # allow the SC page to resize as space changes
+                else:
+                    y=anchor_top-ph-self.gap
+                    if y<work.top:y=anchor_top+self.anchor_height+self.gap
                 x=max(work.left,min(x,work.right-pw));y=max(work.top,min(y,work.bottom-ph))
-            self.user32.SetWindowPos(self.popup_hwnd,None,x,y,
-                                    0,0,0x15)  # no resize, z-order or activation
+            self.user32.SetWindowPos(self.popup_hwnd,None,x,y,pw,ph,flags)
         return False,0

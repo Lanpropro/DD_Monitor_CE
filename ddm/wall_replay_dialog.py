@@ -154,7 +154,7 @@ class ReplaySelection(QDialog):
         options = QHBoxLayout()
         options.addWidget(QLabel('缓存时长（分钟）', body, objectName='SectionLabel'), 1)
         individual_label = QLabel('逐路设置', body)
-        self.individual = ToggleSwitch('按主播逐路设置缓存时长', body)
+        self.individual = ToggleSwitch('按主播逐路设置缓存时长', body, animate=False)
         self.individual.setChecked(individual)
         individual_label.setBuddy(self.individual)
         options.addWidget(individual_label)

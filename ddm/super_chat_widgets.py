@@ -10,15 +10,16 @@ from .super_chat_layout import paint_sc_background, sc_body_padding, sc_card_geo
 
 
 class SuperChatAvatarView(QWidget):
-    def __init__(self, parent):
+    def __init__(self, parent, *, image, name):
         super().__init__(parent)
+        self._image = image
+        self._name = name
         self.setFixedSize(24, 24)
 
     def paintEvent(self, event):
-        card = self.parentWidget().parentWidget()
         painter = QPainter(self)
         paint_sc_avatar(painter, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5),
-                        card.avatar_image.pixmap, card.name.text())
+                        self._image.pixmap, self._name.text())
         painter.end()
 
 
@@ -64,8 +65,6 @@ class SuperChatCard(QFrame):
         top = QHBoxLayout(self.header)
         top.setContentsMargins(10, 6, 6, 6)
         top.setSpacing(6)
-        self.avatar = SuperChatAvatarView(self.header)
-        top.addWidget(self.avatar)
         self.avatar_image = SuperChatAvatar(self)
         self.avatar_image.changed.connect(self._refresh_avatar)
         from .ui.labels import ElidedLabel
@@ -74,6 +73,8 @@ class SuperChatCard(QFrame):
         self.name.setMinimumWidth(0)
         self.name.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self.name.setTextFormat(Qt.PlainText)
+        self.avatar = SuperChatAvatarView(self.header, image=self.avatar_image, name=self.name)
+        top.addWidget(self.avatar)
         self.price = QLabel()
         self.price.setObjectName("SuperChatPrice")
         self.left = QLabel()

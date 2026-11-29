@@ -4,14 +4,13 @@ from html import escape
 
 from PySide6.QtCore import QTimer
 
-from .super_chat_model import SuperChatStore
 from .danmaku_filter import event_blocked, platform_name, text_blocked
 from PySide6.QtCore import QTimer
 from . import bili
 from . import config as config_module
 from . import plugins as plugin_api
 from .danmaku_sources import is_live_danmaku_source
-from .super_chat_model import SuperChatStore
+from .super_chat_model import SuperChatStore, sc_duration_overrides
 
 
 class DanmakuLifecycle:
@@ -74,6 +73,7 @@ class DanmakuLifecycle:
             room_id = str(room.get('room_id') or '')
             previous = getattr(panel, '_linked_room_id', '')
             panel._linked_room_id = room_id
+            panel.super_chat_drawer.set_room(room_id)
             source_name = room.get('uname') if panel in pip_targets else None
             title = f'弹幕 · {source_name}' if source_name else '弹幕'
             panel.title.setText(title)
@@ -102,6 +102,8 @@ class DanmakuLifecycle:
             host._stop_danmaku_client(unused)
         for room_id in wanted - set(host._danmaku_clients):
             host._ensure_danmaku_client(room_id)
+        if self._sc_history_requires_open_drawer():
+            self._expire_super_chat_stores()
 
     def start_danmaku(self, room_id: str, uname: str = "") -> None:
         host = self.host
@@ -172,10 +174,11 @@ class DanmakuLifecycle:
             return
         if source is not None and host._super_chat_snapshots.get(room_id) is not source:
             return
-        store = host._super_chats.setdefault(room_id, SuperChatStore())
+        store = self._super_chat_store(room_id)
+        archive_expired = not self._sc_history_requires_open_drawer()
         for event in events:
             if not event_blocked(event, room_id, host.settings):
-                store.upsert(event)
+                store.upsert(event, archive_expired=archive_expired)
         host._publish_super_chats(room_id)
 
     def _on_super_chat_snapshot_finished(self, room_id: str, source) -> None:
@@ -206,7 +209,9 @@ class DanmakuLifecycle:
         host = self.host
         client = host._danmaku_clients.pop(room_id)
         host._danmaku_status.pop(room_id, None)
-        host._super_chats.pop(room_id, None)
+        store = host._super_chats.get(room_id)
+        if store is not None and not (store.items or store.history):
+            host._super_chats.pop(room_id)
         host._publish_super_chats(room_id)
         loader = host._super_chat_snapshots.pop(room_id, None)
         if loader is not None:
@@ -228,6 +233,8 @@ class DanmakuLifecycle:
         panel.set_max_blocks(int(host.settings.get('danmaku_max_blocks') or 3000))
         panel.apply_super_chat_settings(host.settings)
         panel.fontSizeChanged.connect(host._on_danmaku_font_size)
+        drawer = panel.super_chat_drawer
+        drawer.modeChanged.connect(lambda opened: self._on_sc_drawer_mode(drawer, opened))
         panel.superChatDismissed.connect(lambda chat_id, p=panel:
             host._dismiss_super_chat(getattr(p, '_linked_room_id', ''), chat_id))
 
@@ -295,6 +302,12 @@ class DanmakuLifecycle:
             panel.apply_super_chat_settings(host.settings)
         for tile in self._video_tiles():
             tile.apply_video_danmaku_settings(host.settings)
+        durations = sc_duration_overrides(host.settings.get('super_chat_duration_overrides'))
+        history_rooms = self._sc_history_rooms()
+        for room_id, store in host._super_chats.items():
+            if store.duration_overrides != durations or history_rooms is not None:
+                store.duration_overrides = durations
+                store.expire(keep_history=history_rooms is None or room_id in history_rooms)
         host.danmaku_blocking.apply()
 
     def on_danmaku_font_size(self, value: int) -> None:
@@ -322,11 +335,11 @@ class DanmakuLifecycle:
         if kind == 'danmaku' and replay is not None:
             replay.record_comment(room_id, event)
         if kind == "super_chat":
-            store = host._super_chats.setdefault(room_id, SuperChatStore())
-            event = store.upsert(event)
+            store = self._super_chat_store(room_id)
+            event = store.upsert(event, archive_expired=not self._sc_history_requires_open_drawer())
             host._publish_super_chats(room_id)
         elif kind == "super_chat_delete":
-            store = host._super_chats.setdefault(room_id, SuperChatStore())
+            store = self._super_chat_store(room_id)
             store.remove(event.get("ids") or ())
             host._publish_super_chats(room_id)
         if kind not in ("super_chat", "super_chat_delete"):
@@ -340,6 +353,14 @@ class DanmakuLifecycle:
                     tile.video_danmaku.add_event(event)
         host.plugins.emit(plugin_api.EVENT_DANMAKU, room_id=room_id,
                           message=dict(event))
+
+    def _super_chat_store(self, room_id: str) -> SuperChatStore:
+        host = self.host
+        store = host._super_chats.get(room_id)
+        if store is None:
+            durations = sc_duration_overrides(host.settings.get('super_chat_duration_overrides'))
+            store = host._super_chats[room_id] = SuperChatStore(duration_overrides=durations)
+        return store
 
     def dismiss_super_chat(self, room_id: str, chat_id: str) -> None:
         host = self.host
@@ -357,26 +378,55 @@ class DanmakuLifecycle:
     def publish_super_chats(self, room_id: str) -> None:
         host = self.host
         store = host._super_chats.get(room_id)
-        chats = store.active() if store is not None else []
+        chats = store.active() if store is not None and room_id in host._danmaku_clients else []
         chats = [chat for chat in chats if not event_blocked(chat, room_id, host.settings)]
         for tile in self._video_tiles():
             view = getattr(tile, '_replay_view', None)
             if str(tile.room.get("room_id") or "") == room_id and (view is None or not view.in_history):
                 tile.video_danmaku.set_super_chats(chats)
-        for panel in self.panels(rendered=True):
-            if getattr(panel, "_linked_room_id", "") == room_id:
+        panels = [panel for panel in self.panels(rendered=True)
+                  if getattr(panel, "_linked_room_id", "") == room_id]
+        if panels:
+            timeline = store.timeline(chats) if store is not None else []
+            timeline = [entry for entry in timeline if not event_blocked(entry, room_id, host.settings)]
+            for panel in panels:
                 panel.set_super_chats(chats)
+                panel.super_chat_drawer.set_entries(timeline)
+
+    def _sc_history_requires_open_drawer(self):
+        return self.host.settings.get('super_chat_drawer_keep_expired_only_open') is True
+
+    def _sc_history_rooms(self, *, excluding=None):
+        if not self._sc_history_requires_open_drawer():
+            return None
+        return {drawer.room_id for panel in self.panels(rendered=True)
+                if (drawer := panel.super_chat_drawer) is not excluding and drawer.opened}
+
+    def _on_sc_drawer_mode(self, drawer, opened):
+        # 展开的这一刻仍按此前的状态处理，避免带回在收起期间到期的消息。
+        rooms = self._sc_history_rooms(excluding=drawer if opened else None)
+        room_id = drawer.room_id
+        store = self.host._super_chats.get(room_id)
+        if rooms is not None and store is not None and store.expire(keep_history=room_id in rooms):
+            self.host._publish_super_chats(room_id)
+
+    def _expire_super_chat_stores(self):
+        host = self.host
+        changed = False
+        history_rooms = self._sc_history_rooms()
+        for room_id, store in list(host._super_chats.items()):
+            if store.expire(keep_history=history_rooms is None or room_id in history_rooms):
+                changed = True
+                host._publish_super_chats(room_id)
+        return changed
 
     def tick_super_chats(self) -> None:
         host = self.host
-        changed = False
-        for room_id, store in list(host._super_chats.items()):
-            if store.expire():
-                changed = True
-                host._publish_super_chats(room_id)
+        changed = self._expire_super_chat_stores()
         if changed or any(store.items for store in host._super_chats.values()):
             for panel in self.panels():
                 panel.super_chats.tick()
+                panel.super_chat_drawer.tick()
             for tile in self._video_tiles():
                 if tile.video_danmaku.super_chats:
                     tile.video_danmaku.super_chat_overlay.set_chats(

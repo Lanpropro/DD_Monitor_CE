@@ -431,6 +431,8 @@ class DanmakuComposer(QWidget):
             self.gift_controller.errorRaised.connect(self._gift_error)
             self.gift_controller.sent.connect(self.gift_popup.mark_sent)
             self.gift_popup.sendRequested.connect(self.gift_controller.send)
+            self.gift_popup.superChatRequested.connect(self.open_super_chat_purchase)
+            self.gift_popup.giftsShown.connect(self.gift_controller.load)
             self.gift_popup.refreshRequested.connect(self._refresh_gifts)
             self.gift_popup.closed.connect(self._gifts_closed)
         self.gift_controller.set_context(self._room_id,self.session.snapshot())
@@ -438,6 +440,21 @@ class DanmakuComposer(QWidget):
         self.gift_popup.open_at(self.gift_button)
         if self.gift_popup.isVisible():
             self.gift_controller.load()
+
+    def open_super_chat_purchase(self):
+        cookies = self.sync_credentials()
+        if self._closing or not self.supported or not self.gift_popup or not self.gift_popup.isVisible():
+            return
+        if not cookies.get('SESSDATA') or not cookies.get('bili_jct'):
+            self._feedback('请重新登录 B 站后发送醒目留言', error='请重新登录 B 站', login_required=True)
+            return
+        from .super_chat_purchase import SuperChatPurchasePage
+
+        self.gift_controller.set_active(False)
+        page = SuperChatPurchasePage(self._room_info, self.session, self.session.snapshot(),
+                                     self.coordinator, self.gift_popup)
+        self.gift_popup.show_super_chat(page)
+        page.load()
 
     def _gift_error(self,error,sending=False):
         if not self._closing:self._feedback(request_message(error,sending=sending),error=error)

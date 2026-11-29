@@ -1,12 +1,16 @@
 """Built-in Bilibili interaction with offline account and request fixtures."""
 from contextlib import ExitStack
+from dataclasses import replace
 import os
 import json
 from pathlib import Path
 import sys
 import tempfile
+from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import requests
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -16,7 +20,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPixmap, QTextCharFormat
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
 from ddm import bili, config, plugins
 from ddm.app import MainWindow
 from ddm.bili_interaction.composer import DanmakuComposer
@@ -24,9 +28,100 @@ from ddm.bili_interaction.emoticon_order import EmoticonOrder
 from ddm.bili_interaction.emoticons import EmoticonPopup
 from ddm.bili_interaction.gift_api import GiftItem
 from ddm.bili_interaction.gift_controller import GiftController
+from ddm.bili_interaction.popup import upward_popup_geometry
+from ddm.bili_interaction import super_chat_api as sc
 from ddm.danmaku_widgets import DanmakuPanel
+from ddm.super_chat_model import super_chat_palette
 
 APP = QApplication.instance() or QApplication([])
+STANDARD_SC_TIERS = tuple(sc.SuperChatTier(index, index, price, seconds, 50)
+                          for index, (price, seconds) in enumerate(
+                              [(30, 60), (50, 120), (100, 300), (500, 1800), (1000, 3600), (2000, 7200)], 4))
+
+
+class SuperChatOrderTests(unittest.TestCase):
+    cookies = {'SESSDATA': 'fixture', 'bili_jct': 'fixture'}
+    tier = sc.SuperChatTier(3, 1, 2, 5, 10)
+    offer = sc.SuperChatOffer(101, 99, 12, (tier,), 3000, '测试账号')
+
+    def test_offer_uses_canonical_room_and_room_specific_tiers(self):
+        room = {'room_id': 101, 'uid': 99, 'parent_area_id': 17, 'area_id': 9, 'live_status': 1}
+        config = {'goods_id': 12, 'custom_gold': False, 'uinfo': {'base': {'name': '测试账号'}},
+                  'price_configs': [{'id': 3, 'level': 1, 'price': 2, 'second': 5, 'limit': 10,
+                                     'type_detail': {'can_buy': True}}]}
+        with patch.object(sc, '_read', side_effect=[room, config]) as read, \
+                patch.object(sc, 'get_wallet', return_value=3000):
+            self.assertEqual(sc.load_offer('7', cookies=self.cookies), self.offer)
+        self.assertEqual(read.call_args.kwargs, {'room_id': 101, 'ruid': 99, 'parent_area_id': 17, 'area_id': 9})
+
+    def test_order_checks_price_and_context_before_a_single_post(self):
+        def send(current=True, message='你好'):
+            return sc.send_super_chat('7', self.offer, self.tier, message,
+                                      cookies=self.cookies, still_current=lambda: current)
+
+        response = Mock(status_code=200)
+        response.json.return_value = {'code': 0, 'data': {'status': 4, 'order_id': 'fixture-order'}}
+        with patch.object(sc, 'load_offer', return_value=self.offer) as load, \
+                patch.object(sc.requests, 'post', return_value=response) as post:
+            with self.assertRaises(ValueError):
+                send(message='😀' * 6)
+            with self.assertRaisesRegex(ValueError, '已取消'):
+                send(current=False)
+            load.return_value = sc.SuperChatOffer(101, 99, 12, (), 3000)
+            with self.assertRaisesRegex(ValueError, '档位已变化'):
+                send()
+            load.return_value = sc.SuperChatOffer(101, 99, 12, (self.tier,), 1000)
+            with self.assertRaisesRegex(ValueError, '余额不足'):
+                send()
+            post.assert_not_called()
+            load.return_value = self.offer
+            self.assertEqual(send(), sc.SuperChatReceipt('fixture-order', True))
+            post.assert_called_once()
+            form = post.call_args.kwargs['data']
+            self.assertEqual((form['context_id'], form['ruid'], form['pay_gold']), (101, 99, 2000))
+            self.assertEqual(json.loads(form['biz_extra']),
+                             {'msg': '你好', 'biz_id': 3, 'level': 1, 'trans_key': '', 'sc_image_id': 0})
+            self.assertFalse(post.call_args.kwargs['allow_redirects'])
+            post.reset_mock()
+            post.side_effect = requests.Timeout()
+            with self.assertRaises(sc.GiftSendError) as error:
+                send()
+            self.assertTrue(error.exception.uncertain)
+            post.assert_called_once()
+
+    def test_custom_charge_matches_website_tier_and_rechecks_fan_medal_eligibility(self):
+        locked = replace(self.tier, disabled_reason='请点亮本直播间粉丝牌')
+        standard = sc.SuperChatTier(4, 2, 30, 60, 50)
+        quote = replace(self.offer, custom_amount=True, tiers=(self.tier, standard), wallet=50000)
+        current = replace(quote, tiers=(locked, standard))
+        self.assertEqual(sc.custom_tier(quote, 310), standard)
+        self.assertEqual(sc.validate_purchase(quote, standard, '你好', battery_amount=310), 31000)
+        with self.assertRaisesRegex(ValueError, '整数倍'):
+            sc.custom_tier(quote, 311)
+        with self.assertRaisesRegex(ValueError, '未开放'):
+            sc.custom_tier(replace(quote, custom_amount=False), 310)
+        with self.assertRaisesRegex(ValueError, '粉丝牌'):
+            sc.validate_purchase(current, locked, '你好', battery_amount=30)
+        response = Mock(status_code=200)
+        response.json.return_value = {'code': 0, 'data': {'status': 4, 'order_id': 'fixture-order'}}
+        with patch.object(sc, 'load_offer', return_value=current), \
+                patch.object(sc.requests, 'post', return_value=response) as post:
+            with self.assertRaisesRegex(ValueError, '粉丝牌'):
+                sc.send_super_chat('7', quote, self.tier, '你好', cookies=self.cookies, still_current=lambda: True)
+            post.assert_not_called()
+            sc.send_super_chat('7', quote, standard, '你好', cookies=self.cookies, still_current=lambda: True,
+                               battery_amount=310)
+            self.assertEqual(post.call_args.kwargs['data']['pay_gold'], 31000)
+            self.assertEqual(json.loads(post.call_args.kwargs['data']['biz_extra'])['biz_id'], standard.id)
+
+    def test_fan_medal_uses_room_scope_and_respects_platform_denial(self):
+        medal = {'target_id': 99, 'medal_level': 2, 'is_lighted': 1}
+        row = {'price': 2}
+        self.assertEqual(sc._tier_disabled_reason(row, {'medal_info': medal}, 99), '')
+        self.assertIn('未点亮', sc._tier_disabled_reason(row, {'medal_info': dict(medal, is_lighted=0)}, 99))
+        self.assertIn('需要当前直播间', sc._tier_disabled_reason(row, {'medal_info': medal}, 98))
+        restricted = dict(row, type_detail={'can_buy': False, 'not_buy_desc': '粉丝牌未点亮'})
+        self.assertEqual(sc._tier_disabled_reason(restricted, {'medal_info': medal}, 99), '粉丝牌未点亮')
 
 
 class BiliPluginBoundaryTests(unittest.TestCase):
@@ -127,6 +222,180 @@ class BiliPluginBoundaryTests(unittest.TestCase):
                     image = popup.grab().toImage()
                     self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
                     self.assertEqual(image.pixelColor(image.width() // 2, 4).alpha(), expected)
+
+    def test_super_chat_from_gift_picker_requires_explicit_confirmation(self):
+        tile = self.window.wall.tiles[0]
+        composer, = tile.bottom.findChildren(DanmakuComposer)
+        self.window.show()
+        APP.processEvents()
+        restricted = replace(SuperChatOrderTests.tier, disabled_reason='粉丝牌未点亮')
+        standard = STANDARD_SC_TIERS[0]
+        offer = replace(SuperChatOrderTests.offer, custom_amount=True, wallet=50000,
+                        tiers=(restricted, *STANDARD_SC_TIERS))
+        with patch.object(GiftController, 'load'), \
+                patch.object(bili, 'room_info', return_value=None), \
+                patch.object(sc, 'load_offer', return_value=offer), \
+                patch.object(sc, 'send_super_chat', return_value=sc.SuperChatReceipt('fixture', True)) as send:
+            composer.gift_button.click()
+            popup = composer.gift_popup
+            APP.processEvents()
+            center = popup.super_chat_button.geometry().center()
+            self.assertLessEqual(abs(center.y() - popup.refresh_button.geometry().center().y()), 1)
+            popup.super_chat_button.click()
+            dialog = popup._sc_page
+            self.assertIsNotNone(dialog)
+            for _ in range(100):
+                if dialog.offer:
+                    break
+                QTest.qWait(10)
+            self.assertEqual(composer.gift_popup.super_chat_button.accessibleName(), '发送醒目留言')
+            self.assertEqual(dialog.preview.name.text(), '测试账号')
+            self.assertEqual(dialog.tiers.button(0).accessibleName(), '20 电池，展示 5 秒')
+            battery = next(label for label in dialog.tiers.button(0).findChildren(QLabel)
+                           if label.accessibleName() == '电池')
+            self.assertFalse(battery.pixmap().isNull())
+            self.assertFalse(dialog.tiers.button(0).isEnabled())
+            self.assertIn('粉丝牌未点亮', dialog.eligibility.text())
+            self.assertIs(dialog.tiers.button(len(offer.tiers)), dialog.custom_button)
+            self.assertTrue(dialog.custom_row.isHidden())
+            dialog.editor.setPlainText('你好')
+            self.assertFalse(dialog.buy_button.isEnabled())
+            dialog.custom_button.click()
+            self.assertTrue(dialog.custom_row.isVisible())
+            self.assert_custom_amount_position(dialog, button_column=1)
+            dialog.custom_input.setText('20')
+            self.assertFalse(dialog.buy_button.isEnabled())
+            dialog.tiers.button(1).click()
+            self.assertTrue(dialog.custom_row.isHidden())
+            self.assertEqual(dialog.preview.price.text(), '¥30')
+            dialog.custom_button.click()
+            dialog.custom_input.setText('310')
+            self.assertEqual(dialog.preview.price.text(), '310 电池')
+            self.assertEqual(dialog.preview.length.text(), '2/50')
+            dialog.buy_button.click()
+            self.assertIs(dialog.window(), popup)
+            self.assertTrue(popup.isVisible())
+            self.assertTrue(dialog.review_page.isVisible())
+            self.assertEqual(dialog.review_message.text(), '你好')
+            self.assertIn('310 电池', dialog.review_details.text())
+            dialog.cancel_button.click()
+            send.assert_not_called()
+            self.assertEqual(dialog.custom_input.text(), '310')
+            dialog.buy_button.click()
+            dialog.confirm_button.click()
+            for _ in range(100):
+                if dialog._locked:
+                    break
+                QTest.qWait(10)
+            self.assertIn('订单已受理', dialog.feedback.text())
+            self.assertFalse(dialog.buy_button.isEnabled())
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args, ('101', offer, standard, '你好'))
+            self.assertEqual(send.call_args.kwargs['battery_amount'], 310)
+            dialog.back_button.click()
+            self.assertTrue(popup.isVisible())
+            self.assertTrue(popup._gift_page.isVisible())
+            popup.super_chat_button.click()
+            composer.set_room('202')
+            self.assertIsNone(popup._sc_page)
+
+    def test_super_chat_above_anchor_uses_available_height(self):
+        self.assertEqual(upward_popup_geometry(0, 960, 410, 32, 590, 175, 6), (0, 404))
+        self.assertEqual(upward_popup_geometry(0, 960, 720, 32, 590, 175, 6), (124, 590))
+        self.assertEqual(upward_popup_geometry(0, 960, 90, 32, 590, 175, 6), (128, 590))
+
+    def test_super_chat_shows_cached_sender_while_room_and_offer_load(self):
+        window = self.window
+        screen = window.screen().availableGeometry()
+        window.setGeometry(screen.left(), screen.top(), 900, 390)
+        window.show()
+        APP.processEvents()
+        composer, = window.wall.tiles[0].bottom.findChildren(DanmakuComposer)
+        composer.set_room('101', room={'uname': '房间 101'})
+        avatar = QPixmap(32, 32)
+        avatar.fill(Qt.cyan)
+        window._on_account_loaded({'uname': '侧栏账号', 'face': 'https://i0.hdslb.com/sender.png',
+                                   '_pixmap': avatar})
+        room = {'uname': '收件主播示例', 'face': 'https://i0.hdslb.com/anchor.png'}
+        offer = replace(SuperChatOrderTests.offer, custom_amount=True, wallet=80000, tiers=STANDARD_SC_TIERS)
+        ready = Event()
+        self.addCleanup(ready.set)
+
+        def delayed_offer(*_args, **_kwargs):
+            ready.wait(3)
+            return offer
+
+        def header_color(page):
+            image = page.preview.header.grab().toImage()
+            return image.pixelColor(image.width() // 2, 5).name().upper()
+
+        with patch.object(GiftController, 'load'), patch.object(bili, 'room_info', return_value=room), \
+                patch('ddm.super_chat.load_cached_image', return_value=avatar) as images, \
+                patch.object(sc, 'load_offer', side_effect=delayed_offer):
+            composer.gift_button.click()
+            popup = composer.gift_popup
+            popup.super_chat_button.click()
+            page = popup._sc_page
+            APP.processEvents()
+            self.assertIsNone(page.offer)
+            self.assertEqual(page.preview.name.text(), '侧栏账号')
+            self.assertIs(page.preview.avatar_image.pixmap, avatar)
+            self.assertNotIn('101', page.room_label.text())
+            self.assertEqual(page.preview.price.text(), '')
+            default_color = super_chat_palette(30)['background_color']
+            self.assertEqual(header_color(page), default_color)
+            self.assertEqual(popup.refresh_button.text(), '')
+            self.assertEqual(page.refresh_button.text(), '')
+            anchor_top = composer.gift_button.mapToGlobal(QPoint()).y()
+            self.assertLess(popup.height(), 590)
+            self.assertGreaterEqual(popup.y(), screen.top())
+            self.assertEqual(popup.y() + popup.height(), anchor_top - 6)
+            for _ in range(100):
+                if page.room_label.text() == room['uname']:
+                    break
+                QTest.qWait(10)
+            self.assertEqual(page.room_label.text(), room['uname'])
+            self.assertIs(page.room_avatar_image.pixmap, avatar)
+            images.assert_called_once_with(room['face'], 'sc-avatars')
+            ready.set()
+            for _ in range(100):
+                if page.offer:
+                    break
+                QTest.qWait(10)
+            APP.processEvents()
+            self.assertEqual(page.preview.name.text(), '侧栏账号')
+            scroll = page.edit_page.findChild(QScrollArea).verticalScrollBar()
+            self.assertGreater(scroll.maximum(), 0)
+            page.custom_button.click()
+            self.assert_custom_amount_position(page, button_column=0)
+            page.custom_input.setText('490')
+            self.assertEqual(header_color(page), default_color)
+            page.custom_input.setText('500')
+            self.assertEqual(header_color(page), super_chat_palette(50)['background_color'])
+            page.custom_input.clear()
+            self.assertEqual(header_color(page), default_color)
+            page.back_button.click()
+            self.assertIsNone(popup._upward_size)
+            popup.super_chat_button.click()
+            self.assertEqual(popup._sc_page.preview.name.text(), '侧栏账号')
+            self.assertIs(popup._sc_page.preview.avatar_image.pixmap, avatar)
+            bili.set_login_cookies('other-session', 'other-csrf', 'fake-device')
+            window.plugins.notify_credentials('bilibili')
+            self.assertIsNone(popup._sc_page)
+            snapshot = composer.session.snapshot()
+            self.assertEqual(composer.session.display_profile(snapshot.generation), ('', '', None))
+
+    def assert_custom_amount_position(self, page, *, button_column):
+        APP.processEvents()
+        grid = page.tier_grid
+        row = len(page.offer.tiers) // 3
+        self.assertEqual(grid.getItemPosition(grid.indexOf(page.custom_button)), (row, button_column, 1, 1))
+        self.assertEqual(grid.getItemPosition(grid.indexOf(page.custom_row)),
+                         (row, button_column + 1, 1, 2 - button_column))
+        self.assertGreater(page.custom_row.x(), page.custom_button.geometry().right())
+        self.assertLessEqual(abs(page.custom_row.geometry().center().y() -
+                                 page.custom_button.geometry().center().y()), 1)
+        self.assertGreaterEqual(page.custom_input.width(), 64)
 
     def test_emoticon_picker_keeps_larger_cells_clickable_and_scrollable(self):
         tile = self.window.wall.tiles[0]

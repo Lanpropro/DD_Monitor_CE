@@ -1,6 +1,7 @@
 """Official release HTTP transport, conditional responses and asset/manifest validation."""
 import re
 import json
+import time
 from urllib.parse import urlsplit
 import requests
 from .update_version import app_tag, revision, version_key
@@ -10,6 +11,33 @@ APP_REPOSITORY = 'Lanpropro/DD_Monitor_CE'
 
 
 PLUGIN_REPOSITORY = 'Lanpropro/DD_Monitor_Plugins'
+
+
+class GitHubRateLimit(requests.HTTPError):
+    def __init__(self, retry_at):
+        super().__init__('GitHub 查询额度暂时用尽，请稍后重试或打开发布页面')
+        self.retry_at = retry_at
+
+
+def _rate_limit_deadline(response):
+    headers = getattr(response, 'headers', {})
+    exhausted = headers.get('X-RateLimit-Remaining') == '0'
+    retry_after = headers.get('Retry-After', '')
+    if response.status_code == 403 and not exhausted and not retry_after:
+        try:
+            body = response.json()
+        except ValueError:
+            return None
+        if not isinstance(body, dict) or 'secondary rate limit' not in str(body.get('message', '')).lower():
+            return None
+    now = time.time()
+    deadlines = []
+    if retry_after.isascii() and retry_after.isdecimal():
+        deadlines.append(now + int(retry_after))
+    reset = headers.get('X-RateLimit-Reset', '')
+    if exhausted and reset.isascii() and reset.isdecimal():
+        deadlines.append(int(reset))
+    return max((deadline for deadline in deadlines if deadline > now), default=now + 60)
 
 
 def session():
@@ -37,8 +65,10 @@ def releases(repository, client, cache=None, *, include_preview=False):
             if response.status_code == 304 and cache is not None and 'releases' in cache:
                 cache['unchanged'] = True
                 return cache['releases']['data']
-            if response.status_code in (403, 429) and getattr(response, 'headers', {}).get('X-RateLimit-Remaining') == '0':
-                raise requests.HTTPError('GitHub 查询额度暂时用尽，请稍后重试或打开发布页面')
+            if response.status_code in (403, 429):
+                deadline = _rate_limit_deadline(response)
+                if deadline is not None:
+                    raise GitHubRateLimit(deadline)
             response.raise_for_status()
             batch = response.json()
         if not isinstance(batch, list):

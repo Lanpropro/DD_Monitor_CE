@@ -83,6 +83,7 @@ class SourcePicker(QWidget):
         self.panel, self.controller = panel, controller
         self.setFixedSize(self.SIZE, self.SIZE)
         self.anchor = SourceAvatar(self)
+        self.anchor.installEventFilter(self)
         self.anchor.clicked.connect(lambda: self.set_expanded(
             not self.expanded, animate=self.anchor.pointer_activation))
         self.tray = QFrame(panel.header)
@@ -113,7 +114,8 @@ class SourcePicker(QWidget):
         self.animation.finished.connect(self._settled)
         panel.header.installEventFilter(self)
         panel.installEventFilter(self)
-        panel.header.layout().insertWidget(panel.header.layout().count() - 1, self)
+        layout = panel.header.layout()
+        layout.insertWidget(layout.indexOf(panel.count), self)
 
     def refresh(self):
         controller = self.controller
@@ -141,9 +143,10 @@ class SourcePicker(QWidget):
             name = str(selected.room.get('uname') or selected.room['room_id'])
             self.anchor.sync(name, controller.cell_for_tile(selected) or 0,
                              str(selected.room['room_id']), faces.get(str(selected.room['room_id'])))
-            self.anchor.setToolTip(name + ' · 点击更换弹幕来源')
+            self.anchor.setToolTip(name + ' · 点击更换弹幕来源，按住拖动可应用到其他弹幕栏')
         else:
             self.anchor.sync('选择弹幕来源', 0, '', None)
+            self.anchor.setToolTip('选择弹幕来源 · 按住拖动可清空其他弹幕栏的所属')
         self.anchor.setChecked(selected is not None)
         floating = controller.floating.get(self.panel)
         show_float_button = selected is not None if floating is None else floating.window.tabs.count() <= 1
@@ -168,16 +171,18 @@ class SourcePicker(QWidget):
             avatars = max(self.SIZE, len(self.buttons) * self.STEP - 4)
             button = self.panel.float_button
             float_width = 0 if button.isHidden() else button.width() + layout.spacing()
+            sc_button = self.panel.super_chat_drawer.trigger
+            sc_width = 0 if sc_button.isHidden() else sc_button.width() + layout.spacing()
             controls = sum(max(widget.minimumWidth(), min(widget.maximumWidth(), widget.sizeHint().width()))
                            for widget in self.covered)
             required = (left + controls + float_width + layout.spacing() * (len(self.covered) + 1)
-                        + avatars + self.panel.count.width() + layout.contentsMargins().right())
+                        + avatars + self.panel.count.width() + sc_width + layout.contentsMargins().right())
             compact = header.width() < required
             for widget in self.covered:
                 widget.setVisible(not compact)
             layout.activate()
             left = max((widget.geometry().right() + 1 + layout.spacing()
-                        for widget in (*self.covered, button) if not widget.isHidden()), default=left)
+                        for widget in (*self.covered, button, sc_button) if not widget.isHidden()), default=left)
         width = max(self.SIZE, self.panel.count.x() - layout.spacing() - left)
         self.tray.setGeometry(left, 0, width, header.height())
         self.scroll.setGeometry(0, (header.height() - self.SIZE) // 2, width, self.SIZE)
@@ -219,9 +224,11 @@ class SourcePicker(QWidget):
         if expanded:
             if self.covered is None:
                 layout = self.panel.header.layout()
+                reserved = (self, self.panel.count, self.panel.super_chat_drawer.trigger,
+                            self.panel.float_button)
                 self.covered = [layout.itemAt(index).widget() for index in range(layout.count())
                     if layout.itemAt(index).widget() is not None and
-                    layout.itemAt(index).widget() not in (self, self.panel.count, getattr(self.panel, 'float_button', None)) and
+                    layout.itemAt(index).widget() not in reserved and
                     not layout.itemAt(index).widget().isHidden()]
                 self._move_float_button(expanded=True)
             self.refresh()
@@ -261,7 +268,10 @@ class SourcePicker(QWidget):
 
     def eventFilter(self, watched, event):
         kind = event.type()
-        if watched is self.panel.header and kind == QEvent.Resize:
+        if watched is self.anchor and kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            self.controller.source_drag.arm(self.panel, self.anchor, event.globalPosition().toPoint())
+        elif watched is self.panel.header and (kind == QEvent.Resize or
+                                             self.expanded and kind == QEvent.LayoutRequest):
             self._place()
         elif watched is self.panel and kind == QEvent.Hide:
             self.set_expanded(False, animate=False)

@@ -213,13 +213,13 @@ def my_account() -> dict | None:
             "face": data.get("face") or ""}
 
 
-def _resolve_room_id(room_id: str) -> str:
+def _resolve_room_id(room_id: str, *, timeout=10) -> str:
     """短号（如 213）先换成真实房间号，getRoomBaseInfo 不认短号。"""
     room_id = str(room_id).strip()
     if not room_id.isdigit():
         return room_id
     try:
-        real_id = _room_init(room_id).get("room_id")
+        real_id = _room_init(room_id, timeout=timeout).get("room_id")
         if real_id:
             return str(real_id)
     except Exception:  # noqa: BLE001
@@ -691,7 +691,7 @@ def follow_rooms() -> list[dict]:
     return rooms
 
 
-def _rooms_status_base(room_ids: list[str]) -> tuple[dict[str, dict], dict[str, int]]:
+def _rooms_status_base(room_ids: list[str], *, resolve_missing=True, timeout=15) -> tuple[dict[str, dict], dict[str, int]]:
     """先取开播状态，头像在状态送达后补齐。"""
     ids = [str(room_id) for room_id in room_ids if str(room_id).isdigit()]
     if not ids:
@@ -704,7 +704,7 @@ def _rooms_status_base(room_ids: list[str]) -> tuple[dict[str, dict], dict[str, 
             "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo",
             params=[("req_biz", "web_room_componet")]
                    + [("room_ids", room_id) for room_id in batch],
-            headers=HEADERS, cookies=_cookies(), timeout=15)
+            headers=HEADERS, cookies=_cookies(), timeout=timeout)
         payload = response.json()
         if payload.get("code") != 0:
             raise RuntimeError(f"直播状态接口返回 code={payload.get('code')}")
@@ -713,9 +713,10 @@ def _rooms_status_base(room_ids: list[str]) -> tuple[dict[str, dict], dict[str, 
             info = by_id.get(room_id)
             if info is None:
                 # 短房间号不一定被批量接口识别；单房间接口会先转成长号。
-                fallback = room_info(room_id)
-                if fallback is not None:
-                    result[room_id] = fallback
+                if resolve_missing:
+                    fallback = room_info(room_id)
+                    if fallback is not None:
+                        result[room_id] = fallback
                 continue
             live = info.get("live_status") == 1
             online = info.get("online") or 0

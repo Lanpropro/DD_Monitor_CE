@@ -1,15 +1,12 @@
 """Shared reading window for official announcements and the first-run notice."""
-from pathlib import Path
-
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QTextBrowser, QVBoxLayout
 
-from . import theme
+from . import app_icon, theme
 from .settings_window import SettingsWindow
 from .ui import ActionButton, NavigationButton, SettingsSurface, TitleLabel
 from .version import DISPLAY_NAME
-from .widget_support import BRAND_ASSETS_DIR
 
 
 class NoticeDialog(SettingsWindow):
@@ -35,9 +32,10 @@ class NoticeDialog(SettingsWindow):
 
         header = QHBoxLayout()
         header.setSpacing(12)
-        logo = QLabel()
-        logo.setPixmap(QPixmap(str(Path(BRAND_ASSETS_DIR) / "logo.png")).scaled(
-            40, 40, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        logo = QLabel(self)
+        logo.setObjectName("NoticeAppIcon")
+        icon = app_icon.load_icon((settings or {}).get("app_icon_style"))
+        logo.setPixmap(icon.pixmap(QSize(40, 40), logo.devicePixelRatioF()))
         header.addWidget(logo, 0, Qt.AlignTop)
         self.heading = TitleLabel(title)
         self.heading.setTextFormat(Qt.PlainText)

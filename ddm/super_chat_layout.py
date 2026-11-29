@@ -147,7 +147,7 @@ def sc_stack_rects(width, height, count, card_height=100, scale=1.0, card_height
     return [QRectF(0, i * (card_height + 8 * scale), width, card_height) for i in range(count)]
 
 
-def paint_sc_background(painter, rect, background, header, header_height):
+def paint_sc_background(painter, rect, background, header, header_height, *, accent=None, border=None):
     painter.save()
     painter.setRenderHint(QPainter.Antialiasing)
     outline = QPainterPath()
@@ -156,7 +156,9 @@ def paint_sc_background(painter, rect, background, header, header_height):
     height = min(rect.height(), header_height)
     painter.fillRect(QRectF(rect.x(), rect.y(), rect.width(), height), QColor(header))
     painter.fillRect(QRectF(rect.x(), rect.y() + height, rect.width(), rect.height() - height), QColor(background))
-    painter.setPen(QPen(QColor(background), 1))
+    if accent is not None:
+        painter.fillRect(QRectF(rect.x(), rect.y(), 4, rect.height()), QColor(accent))
+    painter.setPen(QPen(QColor(border if border is not None else background), 1))
     painter.setBrush(Qt.NoBrush)
     painter.drawPath(outline)
     painter.restore()
