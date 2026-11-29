@@ -32,6 +32,7 @@ class Host:
         self.orientation, self._layout_by_orientation, self._pending_layout = 'landscape', {}, ''
         self.state, self._applying_room_preset, self._settling_resize = {}, False, False
         self.settings = {}
+        self.layout_presets = SimpleNamespace(overrides={})
         self.picture_in_picture = Mock(active=False, moves_main_wall=False)
         self._root_layout, self._content, self.sidebar = Mock(), Mock(), Mock()
         self._root_layout.isEnabled.return_value = True
