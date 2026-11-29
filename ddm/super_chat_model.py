@@ -13,6 +13,9 @@ MAX_SC_DISPLAY_DURATION = 24 * 60 * 60
 SC_HISTORY_LIMIT = 50
 DEFAULT_DRAWER_COLUMNS = 2
 MAX_DRAWER_COLUMNS = 3
+DEFAULT_DRAWER_COLUMN_WIDTH = 208
+MIN_DRAWER_COLUMN_WIDTH = 160
+MAX_DRAWER_COLUMN_WIDTH = 1200
 
 
 SC_PRICE_TIERS = (
@@ -70,6 +73,10 @@ def _number(value, default: int = 0) -> int:
 
 def drawer_columns(value) -> int:
     return max(1, min(MAX_DRAWER_COLUMNS, _number(value, DEFAULT_DRAWER_COLUMNS)))
+
+
+def drawer_column_width(value) -> int:
+    return max(MIN_DRAWER_COLUMN_WIDTH, min(MAX_DRAWER_COLUMN_WIDTH, _number(value, DEFAULT_DRAWER_COLUMN_WIDTH)))
 
 
 def sc_duration_overrides(values) -> dict[str, int]:

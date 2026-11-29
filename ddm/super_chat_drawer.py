@@ -1,5 +1,5 @@
 """Panel-only Super Chat drawer, pointer resizing and chronological cards."""
-from PySide6.QtCore import QDateTime, QEasingCurve, QEvent, QRect, QRectF, QTimer, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QDateTime, QEasingCurve, QEvent, QPointF, QRect, QRectF, QTimer, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton,
@@ -10,8 +10,8 @@ from . import motion, theme
 from .super_chat_avatar import SuperChatAvatar
 from .super_chat_layout import paint_sc_background, readable_text_color
 from .super_chat_model import (
-    DEFAULT_DRAWER_COLUMNS, SC_HISTORY_LIMIT, SC_PRICE_COLOR, SC_USER_COLOR,
-    drawer_columns, format_price, format_remaining, remaining_seconds, super_chat_palette,
+    DEFAULT_DRAWER_COLUMNS, DEFAULT_DRAWER_COLUMN_WIDTH, SC_HISTORY_LIMIT, SC_PRICE_COLOR, SC_USER_COLOR,
+    drawer_column_width, drawer_columns, format_price, format_remaining, remaining_seconds, super_chat_palette,
 )
 from .super_chat_widgets import SuperChatAvatarView
 
@@ -93,6 +93,22 @@ class DrawerDragButton(QPushButton):
         painter.drawLine(center.x() - 14, center.y(), center.x() + 14, center.y())
 
 
+class _DrawerStatusLabel(QLabel):
+    clock_ink = None
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.clock_ink is None:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(self.clock_ink, 1.2, Qt.SolidLine, Qt.RoundCap))
+        center = QPointF(11, self.height() / 2)
+        painter.drawEllipse(center, 5, 5)
+        painter.drawLine(center - QPointF(0, 2.5), center)
+        painter.drawLine(center, center + QPointF(2.5, 1))
+
+
 class DrawerChatCard(QFrame):
     def __init__(self, parent):
         super().__init__(parent)
@@ -106,8 +122,8 @@ class DrawerChatCard(QFrame):
         top = QHBoxLayout(self.header)
         top.setContentsMargins(8, 4, 8, 4)
         top.setSpacing(6)
-        self.name, self.price, self.sent, self.status = (
-            QLabel(textFormat=Qt.PlainText) for _ in range(4))
+        self.name, self.price, self.sent = (QLabel(textFormat=Qt.PlainText) for _ in range(3))
+        self.status = _DrawerStatusLabel(textFormat=Qt.PlainText)
         self.name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.avatar = SuperChatAvatarView(self.header)
         self.avatar_image = SuperChatAvatar(self)
@@ -122,7 +138,7 @@ class DrawerChatCard(QFrame):
         metadata.setSpacing(0)
         for label in (self.sent, self.status):
             label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            metadata.addWidget(label)
+            metadata.addWidget(label, 0, Qt.AlignRight)
         top.addLayout(metadata)
         box.addWidget(self.header)
         body = QVBoxLayout()
@@ -156,18 +172,26 @@ class DrawerChatCard(QFrame):
         active = remaining_seconds(self.entry['end_time']) > 0
         self._active = active
         tier = super_chat_palette(self.entry['price'])
-        background, header = tier['background_bottom_color'], tier['background_color']
-        if not active:
-            background = theme.mix(background, theme.CONTENT, .55)
-            header = theme.mix(header, theme.CONTENT_HOVER, .55)
+        accent = tier['background_bottom_color']
+        background, header = (accent, tier['background_color']) if active else (theme.CONTENT, theme.CONTENT_HOVER)
         self._colours = (background, header)
+        self._history_accent = None if active else accent
         header_ink = SC_USER_COLOR if active else readable_text_color(header).name()
         price_ink = SC_PRICE_COLOR if active else header_ink
         body_ink = readable_text_color(background).name()
         self.name.setStyleSheet(f'background:transparent;color:{header_ink};font-weight:600')
         self.price.setStyleSheet(f'background:transparent;color:{price_ink};font-weight:600')
-        for label in (self.sent, self.status):
-            label.setStyleSheet(f'background:transparent;color:{header_ink};font-size:11px')
+        self.sent.setStyleSheet(f'background:transparent;color:{header_ink};font-size:11px')
+        if active:
+            self.status.clock_ink = None
+            self.status.setStyleSheet(f'background:transparent;color:{header_ink};font-size:12px')
+        else:
+            badge = theme.BG
+            self.status.clock_ink = readable_text_color(badge)
+            ink = self.status.clock_ink.name()
+            border = theme.mix(badge, ink, .46)
+            self.status.setStyleSheet(f'background:{badge};color:{ink};font-size:12px;font-weight:700;'
+                                      f'border:1px solid {border};border-radius:9px;padding:1px 6px 1px 20px')
         self.message.setStyleSheet(f'background:transparent;color:{body_ink}')
         self.update()
 
@@ -176,7 +200,8 @@ class DrawerChatCard(QFrame):
             return
         painter = QPainter(self)
         paint_sc_background(painter, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5),
-                            *self._colours, self.header.height())
+                            *self._colours, self.header.height(), accent=self._history_accent,
+                            border=theme.qcolor(theme.BORDER_STRONG) if not self._active else None)
         painter.end()
 
     def tick(self):
@@ -189,7 +214,6 @@ class DrawerChatCard(QFrame):
 class SuperChatDrawer(QFrame):
     modeChanged = Signal(bool)
     SNAP_HEIGHT = 70
-    CARD_MINIMUM = 208
 
     def __init__(self, panel, header):
         super().__init__(panel)
@@ -198,6 +222,7 @@ class SuperChatDrawer(QFrame):
         self.room_id = ''
         self.enabled = True
         self.column_limit = DEFAULT_DRAWER_COLUMNS
+        self.column_width = DEFAULT_DRAWER_COLUMN_WIDTH
         self.entries = []
         self.cards = {}
         self._placement = None
@@ -275,6 +300,7 @@ class SuperChatDrawer(QFrame):
 
     def configure(self, settings):
         self.column_limit = drawer_columns(settings.get('super_chat_drawer_columns'))
+        self.column_width = drawer_column_width(settings.get('super_chat_drawer_column_width'))
         self.enabled = (settings.get('super_chat_drawer_enabled', True) is True
                         and bool(settings.get('super_chat_enabled', True)))
         self._sync_trigger()
@@ -399,7 +425,7 @@ class SuperChatDrawer(QFrame):
     def _render(self):
         scrollbar = self.style().pixelMetric(QStyle.PM_ScrollBarExtent)
         available = self.panel.width() - scrollbar - 10
-        columns = min(self.column_limit, max(1, available // (self.CARD_MINIMUM + self.grid.spacing())))
+        columns = min(self.column_limit, max(1, available // (self.column_width + self.grid.spacing())))
         identifiers = tuple(entry['id'] for entry in self.entries)
         placement = (columns, identifiers)
         if self._placement != placement:

@@ -708,7 +708,7 @@ class SettingsLayoutTests(unittest.TestCase):
                          '拖动卡片调整位置，拖动右下角调整大小。双击恢复当前布局的默认位置和大小。')
         self.assertEqual([key for key, _card, _wide in page.sections.entries],
                          ['font_filter', 'danmaku_float', 'danmaku_curve', 'danmaku_drag',
-                          'blocking', 'sc_placement'])
+                          'blocking', 'sc_placement', 'sc_drawer', 'sc_duration'])
         card = page.sections.section('sc_placement')
         for control in (page.super_chat_enabled, page.super_chat_opacity,
                         page.super_chat_collapse_stepper, page.super_chat_scale,

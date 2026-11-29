@@ -4,8 +4,9 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 from . import config, theme
 from .super_chat_model import (
-    DEFAULT_COLLAPSE_DELAY, MAX_DRAWER_COLUMNS, MAX_SC_DISPLAY_DURATION, SC_DURATION_DEFAULTS,
-    SC_HISTORY_LIMIT, drawer_columns, format_price, sc_duration_overrides, super_chat_palette,
+    DEFAULT_COLLAPSE_DELAY, MAX_DRAWER_COLUMNS, MAX_DRAWER_COLUMN_WIDTH, MAX_SC_DISPLAY_DURATION,
+    MIN_DRAWER_COLUMN_WIDTH, SC_DURATION_DEFAULTS, SC_HISTORY_LIMIT, drawer_column_width,
+    drawer_columns, format_price, sc_duration_overrides, super_chat_palette,
 )
 from .super_chat_preview import SuperChatPlacementPreview
 from .ui import (ActionButton, FontSelectControl, ScaleCurveControl, SegmentedControl, SettingsSlider,
@@ -306,12 +307,13 @@ class DanmakuSettingsPage(QWidget):
         self.sections.add_section('danmaku_drag', drag)
         self.sections.add_section('blocking', blocking, wide=True)
         self.sections.add_section('sc_placement', placement, wide=True)
-        self.sections.add_section('sc_drawer', self._create_sc_drawer_section(settings), wide=True)
-        self.sections.add_section('sc_duration', self._create_sc_duration_section(settings), wide=True)
+        self.sections.add_section('sc_drawer', self._create_sc_drawer_section(settings))
+        self.sections.add_section('sc_duration', self._create_sc_duration_section(settings))
         layout.addStretch(1)
 
     def _create_sc_drawer_section(self, settings):
         section = SettingsSection('SC 抽屉')
+        section.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         grid = section.grid
         self.sc_drawer_enabled = ToggleSwitch('启用 SC 抽屉')
         self.sc_drawer_enabled.setChecked(settings.get('super_chat_drawer_enabled', True) is True)
@@ -332,10 +334,23 @@ class DanmakuSettingsPage(QWidget):
         columns_label.setBuddy(self.sc_drawer_columns)
         grid.addWidget(columns_label, 1, 0)
         grid.addWidget(self.sc_drawer_columns, 1, 1, Qt.AlignRight)
-        grid.addWidget(_hint('栏宽不足时会自动减少列数。点击或下拖弹幕栏顶部的 SC 按钮即可展开。'
-                             '双击抽屉底边，或将底边上拖到最小后松手，即可收起。'), 2, 0, 1, 2)
+
+        self.sc_drawer_column_width = QSpinBox()
+        self.sc_drawer_column_width.setAccessibleName('SC 抽屉每列最小宽度')
+        self.sc_drawer_column_width.setRange(MIN_DRAWER_COLUMN_WIDTH, MAX_DRAWER_COLUMN_WIDTH)
+        self.sc_drawer_column_width.setSuffix(' px')
+        self.sc_drawer_column_width.setValue(drawer_column_width(settings.get('super_chat_drawer_column_width')))
+        width_label = QLabel('每列最小宽度')
+        width_label.setBuddy(self.sc_drawer_column_width)
+        width_stepper = StepperControl(self.sc_drawer_column_width)
+        width_stepper.setEnabled(self.sc_drawer_enabled.isChecked())
+        self.sc_drawer_enabled.toggled.connect(width_stepper.setEnabled)
+        grid.addWidget(width_label, 2, 0)
+        grid.addWidget(width_stepper, 2, 1, Qt.AlignRight)
+        grid.addWidget(_hint('抽屉按可用宽度分列。每列越宽，同屏能显示的列数越少。'), 3, 0, 1, 2)
+        grid.addWidget(_hint('点击或下拖弹幕栏顶部的 SC 按钮展开。双击底边，或上拖到底后松手，即可收起。'), 4, 0, 1, 2)
         grid.addWidget(_hint(f'新 SC 从抽屉底部加入。每个直播间最多保留最近 {SC_HISTORY_LIMIT} 条已过期的 SC，'
-                             '收起抽屉后仍会记录，退出软件后清空。'), 3, 0, 1, 2)
+                             '收起抽屉后仍会记录，退出软件后清空。'), 5, 0, 1, 2)
         return section
 
     def _create_sc_duration_section(self, settings):
@@ -346,47 +361,35 @@ class DanmakuSettingsPage(QWidget):
         section = SettingsSection('SC 显示时长', heading_action=self.sc_duration_reset)
         section.grid.addWidget(_hint('按金额档位调整本机显示时长，从留言开始展示时算起。使用预设值时跟随 B 站到期时间。'),
                                0, 0, 1, 2)
-        columns = SettingsColumns(respect_preference=False)
         self.sc_duration_spins = {}
         overrides = sc_duration_overrides(settings.get('super_chat_duration_overrides'))
-        prices = list(SC_DURATION_DEFAULTS)
-        split = (len(prices) + 1) // 2
-        for group in (prices[:split], prices[split:]):
-            holder = QWidget()
-            holder.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-            grid = QGridLayout(holder)
-            grid.setContentsMargins(0, 0, 0, 0)
-            grid.setHorizontalSpacing(12)
-            grid.setColumnStretch(1, 1)
-            for row, price in enumerate(group):
-                label = QLabel(f'{format_price(price)} 档')
-                palette = super_chat_palette(price)
-                header, body = palette['background_color'], palette['background_bottom_color']
-                swatch = QFrame()
-                swatch.setObjectName('SCDurationSwatch')
-                swatch.setFixedSize(16, 12)
-                swatch.setStyleSheet(
-                    'QFrame#SCDurationSwatch {'
-                    f'border: 1px solid {body}; border-radius: 3px;'
-                    'background: qlineargradient(x1:0, y1:0, x2:0, y2:1,'
-                    f'stop:0 {header}, stop:0.44 {header}, stop:0.45 {body}, stop:1 {body});'
-                    '}'
-                )
-                tier_label = QHBoxLayout()
-                tier_label.setSpacing(6)
-                tier_label.addWidget(swatch, 0, Qt.AlignVCenter)
-                tier_label.addWidget(label)
-                spin = self.sc_duration_spins[price] = QSpinBox()
-                spin.setRange(1, MAX_SC_DISPLAY_DURATION)
-                spin.setSuffix(' 秒')
-                spin.setValue(overrides.get(str(price), SC_DURATION_DEFAULTS[price]))
-                spin.setAccessibleName(f'{label.text()} SC 显示时长')
-                spin.setToolTip(f'B 站预设 {SC_DURATION_DEFAULTS[price]} 秒')
-                label.setBuddy(spin)
-                grid.addLayout(tier_label, row, 0)
-                grid.addWidget(StepperControl(spin), row, 1, Qt.AlignRight)
-            columns.add_section(str(group[0]), holder)
-        section.grid.addWidget(columns, 1, 0, 1, 2)
+        for row, (price, duration) in enumerate(SC_DURATION_DEFAULTS.items(), start=1):
+            label = QLabel(f'{format_price(price)} 档')
+            palette = super_chat_palette(price)
+            header, body = palette['background_color'], palette['background_bottom_color']
+            swatch = QFrame()
+            swatch.setObjectName('SCDurationSwatch')
+            swatch.setFixedSize(16, 12)
+            swatch.setStyleSheet(
+                'QFrame#SCDurationSwatch {'
+                f'border: 1px solid {body}; border-radius: 3px;'
+                'background: qlineargradient(x1:0, y1:0, x2:0, y2:1,'
+                f'stop:0 {header}, stop:0.44 {header}, stop:0.45 {body}, stop:1 {body});'
+                '}'
+            )
+            tier_label = QHBoxLayout()
+            tier_label.setSpacing(6)
+            tier_label.addWidget(swatch, 0, Qt.AlignVCenter)
+            tier_label.addWidget(label)
+            spin = self.sc_duration_spins[price] = QSpinBox()
+            spin.setRange(1, MAX_SC_DISPLAY_DURATION)
+            spin.setSuffix(' 秒')
+            spin.setValue(overrides.get(str(price), duration))
+            spin.setAccessibleName(f'{label.text()} SC 显示时长')
+            spin.setToolTip(f'B 站预设 {duration} 秒')
+            label.setBuddy(spin)
+            section.grid.addLayout(tier_label, row, 0)
+            section.grid.addWidget(StepperControl(spin), row, 1, Qt.AlignRight)
         return section
 
     def _reset_sc_durations(self):
@@ -450,6 +453,7 @@ class DanmakuSettingsPage(QWidget):
         self.super_chat_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_enabled'])
         self.sc_drawer_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_drawer_enabled'])
         self.sc_drawer_columns.setCurrentIndex(config_module.DEFAULT_SETTINGS['super_chat_drawer_columns'] - 1)
+        self.sc_drawer_column_width.setValue(config_module.DEFAULT_SETTINGS['super_chat_drawer_column_width'])
         self._reset_sc_durations()
         self.super_chat_opacity.setValue(config_module.DEFAULT_SETTINGS['super_chat_opacity'])
         self.super_chat_collapse_delay.setValue(config_module.DEFAULT_SETTINGS['super_chat_collapse_delay'])
@@ -486,6 +490,7 @@ class DanmakuSettingsPage(QWidget):
             "super_chat_enabled": self.super_chat_enabled.isChecked(),
             "super_chat_drawer_enabled": self.sc_drawer_enabled.isChecked(),
             "super_chat_drawer_columns": self.sc_drawer_columns.currentData(),
+            "super_chat_drawer_column_width": self.sc_drawer_column_width.value(),
             "super_chat_duration_overrides": sc_duration_overrides(
                 {str(price): spin.value() for price, spin in self.sc_duration_spins.items()}),
             "super_chat_opacity": self.super_chat_opacity.value(),

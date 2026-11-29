@@ -174,7 +174,9 @@ class AutoSaveTests(unittest.TestCase):
         page.sc_duration_spins[100].setValue(320)
         page.super_chat_collapse_delay.setValue(9)
         page.sc_drawer_columns.setCurrentIndex(2)
+        page.sc_drawer_column_width.setValue(280)
         self.dialog.auto_save.flush()
+        self.assertEqual(self.requests[-1]['settings']['super_chat_drawer_column_width'], 280)
         before = page.values()
         self.assertEqual(before['super_chat_duration_overrides'], {'2': 12, '100': 320})
 
