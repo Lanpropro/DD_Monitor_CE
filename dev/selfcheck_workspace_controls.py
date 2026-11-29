@@ -10,9 +10,9 @@ os.environ['DDM_NO_SAVE'] = '1'
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from PySide6.QtCore import QAbstractAnimation, QEvent, QObject, QPoint, QPointF, Qt
-from PySide6.QtGui import (QAction, QColor, QEnterEvent, QFocusEvent, QIcon, QInputDevice, QMouseEvent, QPainter,
-                          QPixmap, QPointingDevice, QTransform, QWheelEvent)
+from PySide6.QtCore import QAbstractAnimation, QEvent, QObject, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import (QAction, QColor, QEnterEvent, QFocusEvent, QIcon, QImage, QInputDevice,
+                          QMouseEvent, QPainter, QPixmap, QPointingDevice, QTransform, QWheelEvent)
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStyle, QToolButton, QVBoxLayout, QWidget
 from ddm import continuous_corners as corners, motion, theme
@@ -808,6 +808,83 @@ class WorkspaceControlTests(unittest.TestCase):
         QTest.mouseClick(first, Qt.LeftButton)
         self.assertFalse(first.property('keyboardFocus'))
         self.assertEqual(corners._filter.values(first)['border'], 'none')
+
+    def test_dock_parts_follow_their_paths_and_return_to_rest(self):
+        buttons = (self.sidebar.navigation.monitor_button, self.sidebar.replay_button,
+                   self.sidebar.wall_settings_button, self.sidebar.clear_wall_button)
+        mouse = QPointingDevice.primaryPointingDevice()
+        touch = QPointingDevice('Touch', 1, QInputDevice.DeviceType.TouchScreen,
+                                QPointingDevice.PointerType.Finger, QInputDevice.Capability.Position, 1, 0)
+
+        def frame(button):
+            image = QImage(72, 72, QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            painter = QPainter(image)
+            painter.translate(36, 36)
+            painter.scale(4, 4)  # Three image pixels per SVG unit.
+            with patch('ddm.sidebar_navigation.icon_color', return_value=QColor(Qt.white)):
+                button._paint_icon(painter)
+            painter.end()
+            return image
+
+        def ink(image, x, y):
+            return image.pixelColor(round(3 * x), round(3 * y)).alpha() > 100
+
+        with patch.object(motion, 'enabled', return_value=True):
+            for button in buttons:
+                with self.subTest(icon=button.kind):
+                    feedback = button._dock_feedback
+                    feedback.hover(animate=False)
+                    feedback.transition(1, animate=False)
+                    geometry = button.geometry()
+                    before = frame(button)
+                    pos = QPointF(button.rect().center())
+                    global_pos = QPointF(button.mapToGlobal(pos.toPoint()))
+                    APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, touch))
+                    self.assertEqual(feedback.hover_animation.state(), QAbstractAnimation.Stopped)
+                    APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, mouse))
+                    self.assertEqual(feedback.hover_animation.state(), QAbstractAnimation.Running)
+                    duration = feedback.hover_animation.duration()
+                    self.assertLess(duration, 300)
+                    feedback.hover_animation.setCurrentTime(duration // 4)
+                    early = frame(button)
+                    progress = feedback.part_progress
+                    APP.sendEvent(button, QEvent(QEvent.Leave))
+                    APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, mouse))
+                    self.assertEqual(feedback.part_progress, progress)
+                    feedback.hover_animation.setCurrentTime(duration // 2)
+                    middle = frame(button)
+                    self.assertNotEqual(before, middle)
+                    self.assertEqual(feedback.pose, REST)
+                    self.assertEqual(feedback.scale, 1)
+                    self.assertEqual(button.geometry(), geometry)
+                    if button.kind == 'monitor':
+                        self.assertTrue(ink(early, 7, 12))
+                        self.assertFalse(ink(early, 18, 12))
+                        self.assertTrue(ink(before, 18, 12))
+                    elif button.kind == 'replay':
+                        play = QRect(30, 33, 17, 6)
+                        self.assertTrue(ink(before, 10.33, 12))
+                        self.assertEqual(before.copy(play), early.copy(play))
+                        self.assertNotEqual(before, early)
+                    elif button.kind == 'wall_settings':
+                        self.assertTrue(ink(before, 9, 8) and ink(before, 15, 17))
+                        self.assertTrue(ink(middle, 16, 8) and ink(middle, 8, 17))
+                    else:
+                        self.assertFalse(ink(before, 5, 3))
+                        self.assertTrue(ink(middle, 5, 3) and ink(middle, 21, 6))
+                        self.assertEqual(before.copy(0, 27, 72, 45), middle.copy(0, 27, 72, 45))
+                    feedback.hover_animation.setCurrentTime(duration)
+                    self.assertEqual(frame(button), before)
+                    APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, mouse))
+                    feedback.hover_animation.setCurrentTime(duration // 2)
+                    APP.sendEvent(button, QFocusEvent(QEvent.FocusIn, Qt.TabFocusReason))
+                    self.assertEqual(frame(button), before)
+                    APP.sendEvent(button, QFocusEvent(QEvent.FocusOut))
+                    with patch.object(motion, 'enabled', return_value=False):
+                        APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, mouse))
+                        self.assertEqual(feedback.hover_animation.state(), QAbstractAnimation.Stopped)
+                        self.assertEqual(frame(button), before)
 
     def test_dock_feedback_preserves_geometry_and_respects_motion_and_keyboard(self):
         button = self.sidebar.navigation.follow_button
