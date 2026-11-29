@@ -11,7 +11,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 from shiboken6 import isValid
 
 from ddm.wall_border import WallBorderInteraction, WallPaneBorder, WallResizePreview
@@ -128,6 +128,27 @@ class WallBorderTests(unittest.TestCase):
         self.app.processEvents()
         for child in (wall, owner, timer, preview):
             self.assertFalse(isValid(child))
+
+    def test_deleting_wall_container_releases_native_panel_observer(self):
+        wall = self.wall
+        observer = wall.control_bar_occlusion
+        if observer is None:
+            self.skipTest('requires the Windows native Qt backend')
+        container = QWidget()
+        container.setAttribute(Qt.WA_ShowWithoutActivating)
+        container.setGeometry(-20000, -20000, 1200, 800)
+        try:
+            wall.setParent(container)
+            wall.resize(container.size())
+            container.show()
+            wall.show()
+            self.assertTrue(observer.timer.isActive())
+        finally:
+            container.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.app.processEvents()
+        self.assertFalse(isValid(wall))
+        self.assertFalse(isValid(observer))
 
 
 if __name__ == '__main__':
