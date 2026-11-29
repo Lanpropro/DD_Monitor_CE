@@ -3,6 +3,14 @@ import html
 import re
 
 
+def is_official_emoticon(event: dict) -> bool:
+    return bool(event.get("emoticon")) and str(event.get("emoticon_unique") or "").startswith("official_")
+
+
+def scaled_emoticon_height(height: int, percent: int) -> int:
+    return max(1, round(height * percent / 100))
+
+
 def content_runs(event: dict) -> list[tuple[str, str]]:
     """Return (fallback text, image URL), preserving Unicode and run order."""
     text = str(event.get("text") or "")

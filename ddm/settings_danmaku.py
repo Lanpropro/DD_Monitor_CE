@@ -83,6 +83,25 @@ class DanmakuSettingsPage(QWidget):
         keep_label.setToolTip(self.keep_spin.toolTip())
         grid.addWidget(keep_label, 2, 0)
         grid.addWidget(self.keep_stepper, 2, 1, Qt.AlignRight)
+        self.emoticon_scale_spins = {}
+        scales = config.danmaku_emoticon_scales(settings)
+        for row, (key, scale, name, hint) in enumerate(zip(
+                config.DANMAKU_EMOTICON_SCALE_KEYS, scales,
+                ('其他表情大小', 'B 站默认表情大小'),
+                ('调整 Emoji 图片与其他表情，应用于弹幕栏和画面弹幕。',
+                 '独立调整 B 站默认表情。100% 时与默认大小的 Emoji 图片等高。')), start=3):
+            label = QLabel(name)
+            label.setToolTip(hint)
+            spin = QSpinBox()
+            spin.setAccessibleName(name)
+            spin.setToolTip(hint)
+            spin.setRange(*config.DANMAKU_EMOTICON_SCALE_RANGE)
+            spin.setSingleStep(5)
+            spin.setSuffix('%')
+            spin.setValue(scale)
+            self.emoticon_scale_spins[key] = spin
+            grid.addWidget(label, row, 0)
+            grid.addWidget(StepperControl(spin), row, 1, Qt.AlignRight)
         self.sections.add_section('font_filter', font)
         floating = SettingsSection('弹幕浮窗')
         self.float_cell_mode = SegmentedControl((('reserve', '保留收回按钮'), ('reuse', '用于直播画面')),
@@ -466,6 +485,8 @@ class DanmakuSettingsPage(QWidget):
 
         self.font_box.setCurrentFont(QFont(theme.danmaku_font_family()))
         self.size_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_font_size"]))
+        for key, spin in self.emoticon_scale_spins.items():
+            spin.setValue(config_module.DEFAULT_SETTINGS[key])
         self.float_cell_mode.setValue('reserve')
         self.float_keep_video_slots.setChecked(config_module.DEFAULT_SETTINGS['danmaku_float_keep_video_slots'])
         self.float_glass.setChecked(config_module.DEFAULT_SETTINGS['danmaku_float_glass_enabled'])
@@ -504,6 +525,7 @@ class DanmakuSettingsPage(QWidget):
         return {
             "danmaku_font": family,
             "danmaku_font_size": int(self.size_spin.value()),
+            **{key: spin.value() for key, spin in self.emoticon_scale_spins.items()},
             "danmaku_float_reuse_cell": self.float_cell_mode.value() == 'reuse',
             "danmaku_float_keep_video_slots": self.float_keep_video_slots.isChecked(),
             "danmaku_float_glass_enabled": self.float_glass.isChecked(),

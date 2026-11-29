@@ -10,8 +10,8 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPo
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-from . import motion, theme
-from .danmaku_content import content_runs
+from . import config, motion, theme
+from .danmaku_content import content_runs, scaled_emoticon_height
 from .danmaku_raster import CommentRaster, CommentRasterJob
 from .images import AvatarLoader
 from .badge_surface import BadgeSurface
@@ -251,12 +251,13 @@ class VideoDanmaku(BadgeSurface):
         values['video_danmaku_scale_strength'] = settings.get('video_danmaku_scale_strength', 35)
         values['super_chat_scale_curve'] = settings.get('super_chat_scale_curve')
         values['video_danmaku_scale_curve'] = settings.get('video_danmaku_scale_curve')
+        values.update(zip(config.DANMAKU_EMOTICON_SCALE_KEYS, config.danmaku_emoticon_scales(settings)))
         if values != self.settings:
             if self._quick_animated() and self.timer.isActive():
                 self._tick()
             redraw = any(values.get(key) != self.settings.get(key)
                          for key in ("danmaku_font", "video_danmaku_size", "video_danmaku_scale", "video_danmaku_scale_strength", "video_danmaku_scale_curve",
-                                     "video_danmaku_outline_width"))
+                                     "video_danmaku_outline_width", *config.DANMAKU_EMOTICON_SCALE_KEYS))
             self.settings = values
             color_changed = False
             for comment in self.comments:
@@ -368,7 +369,11 @@ class VideoDanmaku(BadgeSurface):
         return max(10, min(144, size))
 
     def lane_height(self) -> int:
-        return QFontMetrics(self._font()).height() + 8 + math.ceil(self.outline_width() * 2)
+        font_height = QFontMetrics(self._font()).height()
+        image_scale = max(self.settings.get("danmaku_emoticon_scale", 100),
+                          self.settings.get("danmaku_official_emoticon_scale", 100))
+        height = max(font_height, scaled_emoticon_height(font_height, image_scale))
+        return height + 8 + math.ceil(self.outline_width() * 2)
 
     def outline_width(self) -> float:
         width = max(0, min(6, int(self.settings.get("video_danmaku_outline_width") or 0)))
@@ -527,8 +532,8 @@ class VideoDanmaku(BadgeSurface):
     def _comment_renderer(self):
         return self.raster_control.comment_renderer()
 
-    def _render_content(self, text, color, runs, self_sent=False) -> QPixmap:
-        return self.raster_control.render_content(text, color, runs, self_sent)
+    def _render_content(self, text, color, runs, self_sent=False, *, official=False) -> QPixmap:
+        return self.raster_control.render_content(text, color, runs, self_sent, official=official)
 
     def _render_text(self, text, color, self_sent=False) -> QPixmap:
         return self.raster_control.render_text(text, color, self_sent)

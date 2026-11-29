@@ -199,7 +199,7 @@ class DanmakuPanel(QFrame):
 
     MAX_BLOCKS = 3000         # 默认最多留多少条（设置里可改）
     MIN_BLOCKS = 20
-    EMOTICON_HEIGHT = 48      # 默认字号下的表情高度
+    EMOTICON_HEIGHT = 48      # 其他大表情在默认字号下的高度
     BASE_FONT_SIZE = 13       # 默认弹幕字号
     MIN_FONT_SIZE = 8
     MAX_FONT_SIZE = 32
@@ -603,9 +603,9 @@ class DanmakuPanel(QFrame):
             old, new = ("#8a8f98", "#5e6a7d") if theme.is_light() else ("#5e6a7d", "#8a8f98")
             self.body.setHtml(self.body.toHtml().replace(old, new))
 
-    def apply_style(self, font_family: str = "", font_size: int = BASE_FONT_SIZE) -> None:
+    def apply_style(self, font_family: str = "", font_size: int = BASE_FONT_SIZE, *, emoticon_scales=(100, 100)) -> None:
         """设置里的字体和字号（字号也能在底部滑块上实时拖）。"""
-        return self.document_control.apply_style(font_family, font_size)
+        return self.document_control.apply_style(font_family, font_size, emoticon_scales=emoticon_scales)
 
     def _font_size(self) -> int:
         return self.document_control.font_size()

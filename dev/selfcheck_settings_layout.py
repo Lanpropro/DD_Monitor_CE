@@ -656,7 +656,8 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['弹幕'])
         font_card = page.sections.section('font_filter')
         self.assertEqual([label.text() for label in font_card.findChildren(QLabel) if label.isVisible()],
-                         ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '最多保留'])
+                         ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '最多保留',
+                          '其他表情大小', 'B 站默认表情大小'])
         for row, control, hint in (
             (0, page.font_box, '字体共用于弹幕格和画面弹幕。'),
             (1, page.size_spin, '这里的字号仅控制弹幕格，也可在弹幕格底部调整。'),
@@ -810,6 +811,21 @@ class SettingsLayoutTests(unittest.TestCase):
         self.dialog.auto_save.acknowledge()
         page.reset()
         self.assertEqual([page.values()[key] for key in keys], [False, False])
+
+    def test_danmaku_emoticon_sizes_autosave_independently_and_reset(self):
+        page = self.page(2)
+        keys = config.DANMAKU_EMOTICON_SCALE_KEYS
+        self.assertEqual([page.values()[key] for key in keys], [100, 100])
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        for key, value in zip(keys, (80, 150)):
+            page.emoticon_scale_spins[key].setValue(value)
+            self.dialog.auto_save.flush()
+            self.assertEqual(requested[-1]['settings'], {key: value})
+            self.dialog.auto_save.acknowledge()
+        page.reset()
+        self.assertEqual([page.values()[key] for key in keys], [100, 100])
 
     def test_scale_curve_hint_stays_below_graph(self):
         page = self.page(2)

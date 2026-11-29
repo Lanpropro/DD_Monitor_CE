@@ -502,7 +502,11 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             APP.processEvents()
             composer.open_emoticons()
             popup = composer.popup
-            self.assertEqual(popup.tabs.tabText(0), '充电表情')
+            self.assertEqual(popup.tabs.tabToolTip(0), '充电表情')
+            self.assertEqual(popup.tabs.tabText(0), '')
+            bolt = popup.tabs.tabIcon(0).pixmap(QSize(24, 24)).toImage()
+            self.assertFalse(bolt.isNull())
+            self.assertEqual(bolt.pixelColor(bolt.width() // 2, bolt.height() // 2), Qt.white)
             popup._build_batch()
             buttons = {button.text(): button for button in popup._buttons}
             self.assertTrue(buttons['碰杯'].isEnabled())
@@ -531,7 +535,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             send.assert_not_called()
             self.assertIn('无法使用此表情', composer.feedback.text())
 
-    def test_danmaku_panel_enlarges_inline_and_standalone_emoticons(self):
+    def test_danmaku_panel_scales_default_and_other_emoticons_independently(self):
         panel = DanmakuPanel()
         self.addCleanup(panel.close)
         panel.resize(240, 380)
@@ -542,13 +546,16 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         with patch.object(panel, '_ensure_emoticon'):
             panel.add_event({'uname': '测试', 'text': '前缀[表情]后缀', 'emoticons': {'[表情]': url}})
             panel.add_event({'uname': '测试', 'text': '[表情]', 'emoticon': url})
+            panel.add_event({'uname': '测试', 'text': '[表情]', 'emoticon': url,
+                             'emoticon_unique': 'official_13'})
             panel.add_event({'uname': '测试', 'text': '普通弹幕'})
             self.assertIn('[表情]', panel.body.toPlainText())
             panel._on_emoticon_loaded(url, pixmap)
         for font_size, height in ((13, 48), (8, 38), (20, 62)):
             panel.apply_style('', font_size)
             rendered = panel.body.toHtml()
-            self.assertEqual(rendered.count(f'width="{2 * height}"'), 2)
+            self.assertEqual(rendered.count(f'width="{2 * height}"'), 1)
+            self.assertEqual(rendered.count(f'width="{2 * font_size}"'), 2)
             self.assertIn('前缀', panel.body.toPlainText())
             self.assertIn('后缀', panel.body.toPlainText())
             self.assertEqual(panel.body.horizontalScrollBar().maximum(), 0)
@@ -562,6 +569,10 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         image_format = fragment.fragment().charFormat().toImageFormat()
         self.assertEqual(image_format.verticalAlignment(), QTextCharFormat.AlignMiddle)
         self.assertEqual(image_format.maximumWidth().rawValue(), 100)
+        panel.apply_style('', 20, emoticon_scales=(50, 150))
+        rendered = panel.body.toHtml()
+        for width in (20, 62, 60):
+            self.assertEqual(rendered.count(f'width="{width}"'), 1)
         panel.resize(160, 380)
         panel.apply_style('', 32)
         APP.processEvents()

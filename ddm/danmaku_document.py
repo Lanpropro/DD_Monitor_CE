@@ -8,7 +8,7 @@ from PySide6.QtGui import (
     QPen, QPixmap, QTextBlockFormat, QTextCursor, QTextDocument, QTextOption
 )
 from . import motion, theme
-from .danmaku_content import content_html, content_runs
+from .danmaku_content import content_html, content_runs, is_official_emoticon, scaled_emoticon_height
 from .danmaku_format import (_brightness, _medal_chip, _escape)
 
 
@@ -18,6 +18,7 @@ class DanmakuDocument:
 
     def __init__(self, host):
         self.host = host
+        self._emoticon_scales = (100, 100)
         self._medal_style = None
         self._loaded_emoticons = set()
         self._emoticon_blocks = {}
@@ -98,12 +99,13 @@ class DanmakuDocument:
         if timeline is not None:
             timeline.end('chat.sidebar_scroll_restore', scroll)
 
-    def apply_style(self, font_family: str, font_size: int) -> None:
+    def apply_style(self, font_family: str, font_size: int, *, emoticon_scales=(100, 100)) -> None:
         """设置里的字体和字号（字号也能在底部滑块上实时拖）。"""
         host = self.host
         host._font_family = font_family or theme.danmaku_font_family()
         host._base_size = max(host.MIN_FONT_SIZE,
                               min(host.MAX_FONT_SIZE, int(font_size or host.BASE_FONT_SIZE)))
+        self._emoticon_scales = emoticon_scales
         font = theme.danmaku_font(host._font_family, host._base_size)
         host.body.setFont(font)          # 具体字号在 HTML 里，这里给个底
         host.font_slider.blockSignals(True)
@@ -155,7 +157,14 @@ class DanmakuDocument:
 
     def body_html(self, entry: dict) -> str:
         host = self.host
-        height = host.EMOTICON_HEIGHT + 2 * (host._font_size() - host.BASE_FONT_SIZE)
+        size = host._font_size()
+        general, official = self._emoticon_scales
+        if is_official_emoticon(entry):
+            height = scaled_emoticon_height(size, official)
+        elif entry.get("emoticon"):
+            height = scaled_emoticon_height(host.EMOTICON_HEIGHT + 2 * (size - host.BASE_FONT_SIZE), general)
+        else:
+            height = scaled_emoticon_height(size, general)
         return content_html(content_runs(entry), host._images, height, fit_line=True)
 
     def medal_html(self, medal: dict) -> str:

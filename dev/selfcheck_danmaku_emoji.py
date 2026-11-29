@@ -176,6 +176,28 @@ def main():
             output = Path(__file__).resolve().parent.parent / "work" / "emoji-preview.png"
             output.parent.mkdir(exist_ok=True)
             assert host.grab().save(str(output))
+
+            overlay.clear()
+            inline = {"text": "[emoji]", "emoticons": {"[emoji]": URL}}
+            assert overlay.add_event(inline) and overlay.add_event(single)
+            wait_comment_raster(app, overlay)
+            inline_comment, official_comment = overlay.comments
+            default_size = inline_comment.image.size()
+            assert official_comment.image.size() == default_size
+            lane_height = overlay.lane_height()
+            overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=150))
+            larger_size = official_comment.image.size()
+            assert larger_size.width() > default_size.width()
+            assert inline_comment.image.size() == default_size
+            assert overlay.lane_height() > lane_height
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scale=50))
+            assert inline_comment.image.width() < default_size.width()
+            assert official_comment.image.size() == larger_size
+            overlay.clear()
+            assert overlay.add_event(single)
+            overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=100))
+            wait_comment_raster(app, overlay)
+            assert overlay.comments[0].image.size() == default_size
         # Exercise real QThread completion without network, including retry after failure.
         failed = "https://example.invalid/retry.png"
         with patch("ddm.images.load_pixmap", return_value=None):
