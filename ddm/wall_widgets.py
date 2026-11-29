@@ -592,6 +592,8 @@ class WallGrid(QWidget):
         return self.layout_control.flush_resize()
 
     def hideEvent(self, event) -> None:
+        if self.control_bar_occlusion is not None:
+            self.control_bar_occlusion.stop_watching()
         self.set_interactive_resize(False)
         self._relayout_timer.stop()
         self._cancel_border_drag()
@@ -599,6 +601,8 @@ class WallGrid(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if self.control_bar_occlusion is not None:
+            self.control_bar_occlusion.start_watching()
         if self._quick_danmaku_layer is not None:
             self._quick_danmaku_layer.show()
         if self._resize_on_show:
