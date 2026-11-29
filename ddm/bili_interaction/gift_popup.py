@@ -143,6 +143,7 @@ class _GiftSlot(QSpacerItem):
 
 class GiftPopup(AnchoredPopup):
     sendRequested=Signal(str,int)
+    superChatRequested=Signal()
     refreshRequested=Signal()
     closed=Signal()
     def __init__(self,parent=None,*,cache_dir=None):
@@ -165,6 +166,12 @@ class GiftPopup(AnchoredPopup):
         self.wallet_label.setMaximumHeight(theme.TILE_CONTROL_HEIGHT*3)
         self.refresh_spinner=RefreshSpinner()
         header.addWidget(self.refresh_spinner,0,Qt.AlignVCenter)
+        self.super_chat_button = QPushButton('醒目留言')
+        _style_button(self.super_chat_button)
+        self.super_chat_button.setToolTip('发送醒目留言（SC）')
+        self.super_chat_button.setAccessibleName('发送醒目留言')
+        self.super_chat_button.clicked.connect(self.superChatRequested)
+        header.addWidget(self.super_chat_button)
         self.refresh_button=QPushButton('刷新');_style_button(self.refresh_button)
         self.refresh_button.setFixedSize(48,theme.TILE_CONTROL_HEIGHT)
         self.refresh_button.clicked.connect(self.refreshRequested);header.addWidget(self.refresh_button)

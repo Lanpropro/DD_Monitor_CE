@@ -58,6 +58,7 @@ class DanmakuComposer(QWidget):
         super().__init__(parent)
         self.coordinator = coordinator if coordinator is not None else GiftCoordinator(self)
         self.gift_controller = self.gift_popup = None
+        self._sc_purchase = None
         self.session = session
         self.catalog_cache = catalog_cache if catalog_cache is not None else CatalogCache()
         self._requests = set()
@@ -126,6 +127,7 @@ class DanmakuComposer(QWidget):
         self.send_button.setVisible(self.width() >= 176)
 
     def hideEvent(self, event):
+        self._close_super_chat_purchase()
         if self.gift_popup:
             self.gift_popup.hide()
         if self.gift_controller:
@@ -143,6 +145,7 @@ class DanmakuComposer(QWidget):
         if self._closing:
             return
         self._closing = True
+        self._close_super_chat_purchase()
         if self.notifier:self.notifier.close()
         if self.gift_popup:
             self.gift_popup.shutdown()
@@ -169,6 +172,7 @@ class DanmakuComposer(QWidget):
         cookies = self._cookies()
         identity = self._auth_identity(cookies)
         if identity != self._auth:
+            self._close_super_chat_purchase()
             if self.gift_popup:
                 self.gift_popup.hide()
             if self.gift_controller:
@@ -189,6 +193,7 @@ class DanmakuComposer(QWidget):
         room_id = str(room_id or "")
         self._room_info={**dict(room or {}),'room_id':room_id}
         if room_id != self._room_id:
+            self._close_super_chat_purchase()
             if self.gift_popup:
                 self.gift_popup.hide()
             if self.gift_controller:
@@ -412,7 +417,8 @@ class DanmakuComposer(QWidget):
     def interaction_active(self):
         return (self.edit.hasFocus() or self.edit._composing or
                 bool(self.popup and self.popup.isVisible()) or
-                bool(self.gift_popup and self.gift_popup.interaction_active()))
+                bool(self.gift_popup and self.gift_popup.interaction_active()) or
+                self._sc_purchase is not None)
 
     def open_gifts(self, _checked=False):
         cookies=self.sync_credentials()
@@ -431,6 +437,7 @@ class DanmakuComposer(QWidget):
             self.gift_controller.errorRaised.connect(self._gift_error)
             self.gift_controller.sent.connect(self.gift_popup.mark_sent)
             self.gift_popup.sendRequested.connect(self.gift_controller.send)
+            self.gift_popup.superChatRequested.connect(self.open_super_chat_purchase)
             self.gift_popup.refreshRequested.connect(self._refresh_gifts)
             self.gift_popup.closed.connect(self._gifts_closed)
         self.gift_controller.set_context(self._room_id,self.session.snapshot())
@@ -438,6 +445,30 @@ class DanmakuComposer(QWidget):
         self.gift_popup.open_at(self.gift_button)
         if self.gift_popup.isVisible():
             self.gift_controller.load()
+
+    def open_super_chat_purchase(self):
+        cookies = self.sync_credentials()
+        if self._closing or not self.supported or self._sc_purchase is not None:
+            return
+        if not cookies.get('SESSDATA') or not cookies.get('bili_jct'):
+            self._feedback('请重新登录 B 站后发送醒目留言', error='请重新登录 B 站', login_required=True)
+            return
+        from .super_chat_purchase import SuperChatPurchaseDialog
+
+        if self.gift_popup:
+            self.gift_popup.hide()
+        self._sc_purchase = SuperChatPurchaseDialog(self._room_info, self.session, self.session.snapshot(),
+                                                    self.coordinator, self)
+        self._sc_purchase.finished.connect(self._super_chat_purchase_closed)
+        self._sc_purchase.open()
+        self._sc_purchase.load()
+
+    def _close_super_chat_purchase(self):
+        if self._sc_purchase is not None:
+            self._sc_purchase.discard()
+
+    def _super_chat_purchase_closed(self, _result):
+        self._sc_purchase = None
 
     def _gift_error(self,error,sending=False):
         if not self._closing:self._feedback(request_message(error,sending=sending),error=error)
