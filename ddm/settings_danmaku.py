@@ -360,8 +360,20 @@ class DanmakuSettingsPage(QWidget):
         self.sc_drawer_enabled.toggled.connect(limit_stepper.setEnabled)
         grid.addWidget(limit_label, 3, 0)
         grid.addWidget(limit_stepper, 3, 1, Qt.AlignRight)
-        grid.addWidget(_hint('每个直播间按最近收到的 SC 展示，正在展示和已过期的合计。收起后仍会记录，退出软件后清空。'), 4, 0, 1, 2)
-        grid.addWidget(_hint('点击或下拖弹幕栏顶部的 SC 按钮展开。双击底边，或上拖到底后松手，即可收起。栏宽不足时自动减列。'), 5, 0, 1, 2)
+        history_label = QLabel('仅展开时保留过期 SC')
+        self.sc_drawer_keep_expired_only_open = ToggleSwitch(history_label.text())
+        self.sc_drawer_keep_expired_only_open.setChecked(
+            settings.get('super_chat_drawer_keep_expired_only_open') is True)
+        self.sc_drawer_keep_expired_only_open.setEnabled(self.sc_drawer_enabled.isChecked())
+        self.sc_drawer_enabled.toggled.connect(self.sc_drawer_keep_expired_only_open.setEnabled)
+        history_label.setBuddy(self.sc_drawer_keep_expired_only_open)
+        history_hint = '收起同一直播间的最后一个抽屉时，清除该直播间的过期 SC。'
+        history_label.setToolTip(history_hint)
+        self.sc_drawer_keep_expired_only_open.setToolTip(history_hint)
+        grid.addWidget(history_label, 4, 0)
+        grid.addWidget(self.sc_drawer_keep_expired_only_open, 4, 1, Qt.AlignRight)
+        grid.addWidget(_hint('每个直播间按最近收到的 SC 展示，正在展示和已过期的合计。退出软件后清空。'), 5, 0, 1, 2)
+        grid.addWidget(_hint('点击或下拖弹幕栏顶部的 SC 按钮展开。双击底边，或上拖到底后松手，即可收起。栏宽不足时自动减列。'), 6, 0, 1, 2)
         return section
 
     def _create_sc_duration_section(self, settings):
@@ -463,6 +475,8 @@ class DanmakuSettingsPage(QWidget):
         self.keep_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_max_blocks"]))
         self.super_chat_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_enabled'])
         self.sc_drawer_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_drawer_enabled'])
+        self.sc_drawer_keep_expired_only_open.setChecked(
+            config_module.DEFAULT_SETTINGS['super_chat_drawer_keep_expired_only_open'])
         self.sc_drawer_columns.setCurrentIndex(config_module.DEFAULT_SETTINGS['super_chat_drawer_columns'] - 1)
         self.sc_drawer_column_width.setValue(config_module.DEFAULT_SETTINGS['super_chat_drawer_column_width'])
         self.sc_drawer_entry_limit.setValue(config_module.DEFAULT_SETTINGS['super_chat_drawer_entry_limit'])
@@ -501,6 +515,7 @@ class DanmakuSettingsPage(QWidget):
             "danmaku_blocked_users": self.blocked_users.users(),
             "super_chat_enabled": self.super_chat_enabled.isChecked(),
             "super_chat_drawer_enabled": self.sc_drawer_enabled.isChecked(),
+            "super_chat_drawer_keep_expired_only_open": self.sc_drawer_keep_expired_only_open.isChecked(),
             "super_chat_drawer_columns": self.sc_drawer_columns.currentData(),
             "super_chat_drawer_column_width": self.sc_drawer_column_width.value(),
             "super_chat_drawer_entry_limit": self.sc_drawer_entry_limit.value(),

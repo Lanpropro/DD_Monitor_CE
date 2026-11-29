@@ -155,7 +155,7 @@ class SuperChatStore:
     _arrival_order: dict[str, int] = field(default_factory=dict, init=False)
     _next_arrival: int = field(default=0, init=False)
 
-    def upsert(self, event: dict) -> dict:
+    def upsert(self, event: dict, *, archive_expired=True) -> dict:
         source = _text(event.get("source")) or "websocket"
         item = normalize(event, source=source)
         if not item["super_chat_id"]:
@@ -178,7 +178,10 @@ class SuperChatStore:
         if self._end_time(item) > time.time():
             self.items[chat_id] = item
         elif current is None:
-            self._archive(item)
+            if archive_expired:
+                self._archive(item)
+            else:
+                del self._arrival_order[chat_id]
         return item
 
     def remove(self, ids) -> None:
@@ -211,14 +214,23 @@ class SuperChatStore:
             del self.history[earliest["id"]]
             del self._arrival_order[earliest["id"]]
 
-    def expire(self, now: float | None = None) -> bool:
+    def expire(self, now: float | None = None, *, keep_history=True) -> bool:
+        discarded_history = not keep_history and bool(self.history)
+        if discarded_history:
+            for chat_id in self.history:
+                del self._arrival_order[chat_id]
+            self.history.clear()
         now = time.time() if now is None else now
         expired = [key for key, item in self.items.items()
                    if self._end_time(item) <= now]
         for key in expired:
-            self._archive(self.items.pop(key))
+            chat = self.items.pop(key)
+            if keep_history:
+                self._archive(chat)
+            else:
+                del self._arrival_order[key]
             self.dismissed.discard(key)
-        return bool(expired)
+        return bool(expired) or discarded_history
 
     def active(self, now: float | None = None) -> list[dict]:
         now = time.time() if now is None else now

@@ -552,6 +552,60 @@ def check_drawer_room_lifecycle():
             window.close()
 
 
+def check_drawer_open_only_history():
+    from selfcheck_video_danmaku import Client
+
+    with patch.object(MainWindow, 'refresh_status'), patch.object(MainWindow, 'refresh_stats'):
+        window = MainWindow([], [], layout_id='1x1', state={'plugins_enabled': []})
+        second_panel = DanmakuPanel()
+        try:
+            lifecycle = window.danmaku_lifecycle
+            first_panel = window.wall.danmaku
+            lifecycle.connect_danmaku_panel(second_panel)
+            first, second = (panel.super_chat_drawer for panel in (first_panel, second_panel))
+            for panel in (first_panel, second_panel):
+                panel.resize(620, 520)
+                panel._linked_room_id = '123'
+                panel.super_chat_drawer.set_room('123')
+            client = window._danmaku_clients['123'] = Client('123')
+            foreign = window._danmaku_clients['456'] = Client('456')
+            now = int(time.time())
+            with patch.object(lifecycle, 'panels', return_value=[first_panel, second_panel]), \
+                    patch('ddm.super_chat_model.time.time', return_value=now) as clock:
+                window._on_danmaku_message(client, chat(
+                    'legacy', kind='super_chat', start_time=now - 10, end_time=now - 1))
+                store = window._super_chats['123']
+                assert 'legacy' in store.history
+                window._on_video_danmaku_settings_changed({'super_chat_drawer_keep_expired_only_open': True})
+                assert not store.history and not first.entries
+
+                window._on_danmaku_message(client, chat('closed', kind='super_chat', end_time=now + 1))
+                clock.return_value = now + 2
+                first.toggle()
+                assert first.opened and not first.entries and not store.history and not store.items
+                window._on_super_chat_snapshot('123', [chat('snapshot', start_time=now, end_time=now + 1)])
+                assert not first.entries and not store.history
+
+                second.toggle()
+                assert second.opened
+                window._on_danmaku_message(client, chat('keep', kind='super_chat', end_time=now + 3))
+                window._on_danmaku_message(client, chat('active', kind='super_chat', end_time=now + 20))
+                window._on_danmaku_message(foreign, chat('other-room', kind='super_chat', end_time=now + 3))
+                clock.return_value = now + 4
+                window._tick_super_chats()
+                assert set(store.history) == {'keep'}
+                assert not window._super_chats['456'].history
+                first.toggle()
+                assert not first.opened and second.opened and set(store.history) == {'keep'}
+                second.toggle()
+                assert not second.opened and not store.history and set(store.items) == {'active'}
+                first.toggle()
+                assert [entry['id'] for entry in first.entries] == ['active']
+        finally:
+            window.close()
+            second_panel.close()
+
+
 def check_widgets(app):
     panel = DanmakuPanel()
     overlay = VideoDanmaku()
@@ -834,6 +888,7 @@ def check_settings_persistence():
                 'super_chat_position': [.2, .7], 'super_chat_panel_position': [.9, .1],
                 'super_chat_position_sync': False,
                 'super_chat_drawer_enabled': False, 'super_chat_drawer_columns': 3,
+                'super_chat_drawer_keep_expired_only_open': True,
                 'super_chat_drawer_column_width': 280,
                 'super_chat_drawer_entry_limit': 200,
                 'super_chat_duration_overrides': {'2': 12, '30': 90, '2000': 7205}}
@@ -859,6 +914,8 @@ def check_settings_persistence():
             page.setAttribute(Qt.WA_DontShowOnScreen)
             try:
                 assert page.values()['super_chat_drawer_enabled'] is False
+                assert page.values()['super_chat_drawer_keep_expired_only_open'] is True
+                assert not page.sc_drawer_keep_expired_only_open.isEnabled()
                 assert page.values()['super_chat_drawer_columns'] == 3
                 assert not page.sc_drawer_columns.isEnabled()
                 assert page.values()['super_chat_drawer_column_width'] == 280
@@ -900,6 +957,8 @@ def check_settings_persistence():
                         assert selector.fontMetrics().horizontalAdvance(selector.currentText()) <= selector.width() - 46
                 page.reset()
                 assert page.values()['super_chat_drawer_enabled'] is True
+                assert page.values()['super_chat_drawer_keep_expired_only_open'] is False
+                assert page.sc_drawer_keep_expired_only_open.isEnabled()
                 assert page.values()['super_chat_drawer_columns'] == 2
                 assert page.values()['super_chat_drawer_column_width'] == 208
                 assert page.sc_drawer_column_width.isEnabled()
@@ -1014,6 +1073,7 @@ def main():
         check_drawer_widget(app)
         check_drawer_avatar_download()
         check_drawer_room_lifecycle()
+        check_drawer_open_only_history()
         check_settings_persistence()
         print('PASS: SC 抽屉拖拽、列数、历史上限、直播间隔离、头像与设置持久化')
         return
@@ -1041,6 +1101,7 @@ def main():
     check_websocket_adapter()
     check_room_lifecycle()
     check_drawer_room_lifecycle()
+    check_drawer_open_only_history()
     check_settings_persistence()
     with patch('ddm.super_chat.motion.enabled', return_value=False):
         check_widgets(app)

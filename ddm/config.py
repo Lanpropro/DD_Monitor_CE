@@ -177,6 +177,7 @@ DEFAULT_SETTINGS = {
     "video_danmaku_color": "#ffffff",
     "super_chat_enabled": True,
     "super_chat_drawer_enabled": True,
+    "super_chat_drawer_keep_expired_only_open": False,
     "super_chat_drawer_columns": DEFAULT_DRAWER_COLUMNS,
     "super_chat_drawer_column_width": DEFAULT_DRAWER_COLUMN_WIDTH,
     "super_chat_drawer_entry_limit": DEFAULT_DRAWER_ENTRY_LIMIT,
