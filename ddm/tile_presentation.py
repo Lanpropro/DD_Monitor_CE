@@ -389,7 +389,7 @@ class TilePresentation:
     def layout_time_badge(self) -> None:
         host = self.host
         video_right = host.video.geometry().right() + 1
-        bottom = min(host.video.geometry().bottom() + 1, host.bottom.tile_y())
+        bottom = min(host.video.geometry().bottom() + 1, host.bottom.layout_top)
         host.time_badge.move(max(10, video_right - host.time_badge.width() - 10),
                              max(8, bottom - host.time_badge.height() - 10))
 

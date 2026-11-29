@@ -204,6 +204,11 @@ class FullscreenBar(QWidget):
         user32.RedrawWindow(int(self.winId()), None, None, 0x181)
         self.repaint()
 
+    @property
+    def layout_top(self):
+        """The bar's assigned top edge in tile coordinates."""
+        return self._tile_rect.top()
+
     def tile_y(self):
         return self.parentWidget().mapFromGlobal(self.mapToGlobal(QPoint())).y()
 
