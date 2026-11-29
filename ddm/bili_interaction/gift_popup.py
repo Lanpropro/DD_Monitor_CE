@@ -5,7 +5,7 @@ import time
 from PySide6.QtCore import QEvent,QPoint,QRect,QRectF,QSize,Qt,QTimer,Signal
 from PySide6.QtGui import QCursor,QLinearGradient,QPainter,QPainterPath,QPen
 from PySide6.QtWidgets import (QGridLayout,QHBoxLayout,QLabel,QLineEdit,
-    QMessageBox,QPushButton,QScrollArea,QSizePolicy,QSpacerItem,QTabBar,QVBoxLayout,QWidget)
+    QMessageBox,QPushButton,QScrollArea,QSizePolicy,QSpacerItem,QStackedWidget,QTabBar,QVBoxLayout,QWidget)
 from ddm import config,theme
 from .emoticons import _style_button
 from .gift_api import find_gift,format_battery
@@ -175,6 +175,7 @@ class _GiftSlot(QSpacerItem):
 class GiftPopup(AnchoredPopup):
     sendRequested=Signal(str,int)
     superChatRequested=Signal()
+    giftsShown=Signal()
     refreshRequested=Signal()
     closed=Signal()
     def __init__(self,parent=None,*,cache_dir=None):
@@ -189,7 +190,18 @@ class GiftPopup(AnchoredPopup):
         self.quantity_popup.sendRequested.connect(self._request_send)
         self.media=GiftMediaLoader(cache_dir or Path(config.data_root())/'cache/bili_live/gifts',self)
         self.media.loaded.connect(self._media_loaded);self.media.failed.connect(self._media_failed)
-        row=QVBoxLayout(self);row.setContentsMargins(10,10,10,10);row.setSpacing(5)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+        self._pages = QStackedWidget()
+        outer.addWidget(self._pages)
+        self._gift_page = QWidget()
+        self._pages.addWidget(self._gift_page)
+        self._sc_body = QWidget()
+        self._sc_layout = QVBoxLayout(self._sc_body)
+        self._sc_layout.setContentsMargins(0, 0, 0, 0)
+        self._pages.addWidget(self._sc_body)
+        self._sc_page = None
+        row=QVBoxLayout(self._gift_page);row.setContentsMargins(0,0,0,0);row.setSpacing(5)
         header=QHBoxLayout();self.wallet_label=QLabel('剩余电池：未知');header.addWidget(self.wallet_label,1)
         self.wallet_label.setTextFormat(Qt.PlainText);self.wallet_label.setWordWrap(True)
         self.wallet_label.setMinimumWidth(0)
@@ -341,7 +353,7 @@ class GiftPopup(AnchoredPopup):
         screen=card.screen().availableGeometry();q.setMaximumSize(screen.size())
         q.place_at(card);q.show();q.raise_();self._outside_since=None
     def _visible_media(self,*args):
-        if self._closed or not self.isVisible():return
+        if self._closed or not self.isVisible() or self._sc_page is not None:return
         urls={};viewport=self.scroll.viewport()
         for card in self._cards:
             rect=QRect(card.mapTo(viewport,QPoint()),card.size())
@@ -389,6 +401,47 @@ class GiftPopup(AnchoredPopup):
             self.tabs.blockSignals(True);self.tabs.setCurrentIndex(selected);self.tabs.blockSignals(False)
             self._select(selected)
         self.place_at(button);self.show();self.raise_();self._arrange();self._pointer.start()
+
+    def show_super_chat(self, page):
+        self.quantity_popup.hide()
+        self._pointer.stop()
+        self._media_timer.stop()
+        self.media.cancel()
+        self._media_urls.clear()
+        for card in self._cards:
+            card.image.set_playing(False)
+        self._sc_page = page
+        page.backRequested.connect(self._return_to_gifts)
+        self._sc_layout.addWidget(page)
+        self._pages.setCurrentWidget(self._sc_body)
+        self.setAccessibleName('直播间礼物 · 醒目留言')
+        screen = self._anchor.screen().availableGeometry()
+        self.resize(min(430, screen.width()), min(590, screen.height()))
+        self.layout().activate()
+        self.place_at(self._anchor)
+        page.editor.setFocus()
+
+    def _discard_super_chat(self):
+        page, self._sc_page = self._sc_page, None
+        if page is not None:
+            page.discard()
+            self._sc_layout.removeWidget(page)
+            page.hide()
+            page.deleteLater()
+            self._pages.setCurrentWidget(self._gift_page)
+            self.setAccessibleName('直播间礼物')
+
+    def _return_to_gifts(self):
+        self._discard_super_chat()
+        self._armed = False
+        screen = self._anchor.screen().availableGeometry()
+        self.resize(min(400, screen.width()), min(340, screen.height()))
+        self.layout().activate()
+        self.place_at(self._anchor)
+        self._arrange()
+        self._pointer.start()
+        self.super_chat_button.setFocus()
+        self.giftsShown.emit()
     def mark_sent(self,result):
         if not self.isVisible() or self._closed:return
         self._armed=True;self._outside_since=None
@@ -398,7 +451,7 @@ class GiftPopup(AnchoredPopup):
             self._agreement is not None and self._agreement.geometry().contains(point) or
             self.quantity_popup.isVisible() and self._quantity_contains(point))
     def _check_pointer(self):
-        if self._agreement is not None:return
+        if self._agreement is not None or self._sc_page is not None:return
         if self._owner_dragging:
             self._outside_since=self._quantity_outside=None;return
         self._check_quantity_pointer()
@@ -446,6 +499,7 @@ class GiftPopup(AnchoredPopup):
             self.quantity_popup.place_at(self._quantity_card)
         return handled
     def hideEvent(self,event):
+        self._discard_super_chat()
         self.quantity_popup.hide();self._pointer.stop();self.media.cancel()
         self._media_urls.clear()
         for card in self._cards:card.image.set_playing(False)

@@ -1,17 +1,21 @@
 """Room-bound Super Chat editor and explicit purchase confirmation."""
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import QRegularExpression, QSize, Qt, Signal, Slot
+from PySide6.QtGui import QIcon, QRegularExpressionValidator
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout,
+    QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from ddm import theme
 from ddm.ui import ActionButton
 from . import super_chat_api as api
 from .gift_api import format_battery
+from .super_chat_draft import SuperChatDraftPreview
 from .workers import Request, request_message, start_worker
 
 
-def _cost_text(tier):
-    return f'{format_battery(tier.cost)} 电池'
+def _cost_text(tier, battery_amount=None):
+    return f'{format_battery(tier.cost) if battery_amount is None else battery_amount} 电池'
 
 
 def _duration_text(seconds):
@@ -22,56 +26,154 @@ def _duration_text(seconds):
     return f'{seconds} 秒'
 
 
-class SuperChatPurchaseDialog(QDialog):
+def _scroll_content(layout):
+    scroll = QScrollArea()
+    scroll.setFrameShape(QFrame.NoFrame)
+    scroll.setWidgetResizable(True)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    content = QWidget()
+    body = QVBoxLayout(content)
+    body.setContentsMargins(0, 0, 4, 0)
+    body.setSpacing(7)
+    scroll.setWidget(content)
+    layout.addWidget(scroll, 1)
+    return body
+
+
+class SuperChatPurchasePage(QWidget):
+    backRequested = Signal()
+
     def __init__(self, room, session, snapshot, coordinator, parent):
         super().__init__(parent)
-        self.setWindowTitle('发送醒目留言（SC）')
-        self.setAttribute(Qt.WA_DeleteOnClose)
-        self.resize(440, 320)
         self.room_id = room['room_id']
         self.room_name = str(room.get('uname') or '')
         self.session, self.snapshot, self.coordinator = session, snapshot, coordinator
         self.offer = None
-        self._load_worker = self._send_worker = self._confirmation = None
+        self.custom_button = None
+        self.battery_icon = QIcon(theme.asset('bili-battery.png'))
+        self._load_worker = self._send_worker = self._review = None
         self._closed = self._locked = False
         self._token = (id(self), 0, snapshot.generation)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 4, 6, 8)
+        layout.setSpacing(10)
+        header = QHBoxLayout()
+        self.back_button = ActionButton('‹ 返回礼物')
+        self.back_button.clicked.connect(self.backRequested)
+        header.addWidget(self.back_button)
+        header.addWidget(QLabel('醒目留言（SC）'), 1, Qt.AlignCenter)
+        layout.addLayout(header)
         self.room_label = QLabel(self._room_text(self.room_id), textFormat=Qt.PlainText, wordWrap=True)
         layout.addWidget(self.room_label)
-        self.editor = QPlainTextEdit()
-        self.editor.setPlaceholderText('输入醒目留言')
-        self.editor.setAccessibleName('醒目留言内容')
-        self.editor.setTabChangesFocus(True)
+        self.steps = QStackedWidget()
+        layout.addWidget(self.steps, 1)
+        self.edit_page = QWidget()
+        self.steps.addWidget(self.edit_page)
+        form = QVBoxLayout(self.edit_page)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setSpacing(9)
+        content = _scroll_content(form)
+        self.preview = SuperChatDraftPreview()
+        self.editor = self.preview.editor
         self.editor.textChanged.connect(self._update)
-        layout.addWidget(self.editor, 1)
+        content.addWidget(self.preview)
 
-        row = QHBoxLayout()
-        self.tiers = QComboBox()
-        self.tiers.setAccessibleName('醒目留言档位')
-        self.tiers.addItem('选择档位', None)
-        self.tiers.currentIndexChanged.connect(self._update)
-        row.addWidget(self.tiers, 1)
-        self.length = QLabel()
-        row.addWidget(self.length)
-        layout.addLayout(row)
+        content.addWidget(QLabel('选择展示档位'))
+        self.tiers = QButtonGroup(self)
+        self.tiers.idToggled.connect(self._update)
+        self.tiers.idClicked.connect(self._focus_custom_amount)
+        self.tier_panel = QWidget()
+        self.tier_panel.setAccessibleName('醒目留言档位')
+        self.tier_grid = QGridLayout(self.tier_panel)
+        self.tier_grid.setContentsMargins(0, 0, 0, 0)
+        self.tier_grid.setSpacing(7)
+        for column in range(3):
+            self.tier_grid.setColumnStretch(column, 1)
+        self.tier_panel.hide()
+        content.addWidget(self.tier_panel)
+        content.addStretch(1)
+        self.eligibility = QLabel(textFormat=Qt.PlainText, wordWrap=True)
+        self.eligibility.hide()
+        form.addWidget(self.eligibility)
+
+        self.custom_row = QWidget()
+        custom = QHBoxLayout(self.custom_row)
+        custom.setContentsMargins(0, 0, 0, 0)
+        custom_label = QLabel('自定义金额')
+        self.custom_input = QLineEdit()
+        self.custom_input.setAccessibleName('自定义醒目留言金额，单位电池')
+        self.custom_input.setPlaceholderText('输入 10 的整数倍')
+        self.custom_input.setValidator(QRegularExpressionValidator(QRegularExpression('[0-9]{0,7}'), self.custom_input))
+        self.custom_input.textChanged.connect(self._update)
+        custom_label.setBuddy(self.custom_input)
+        custom.addWidget(custom_label)
+        custom.addWidget(self.custom_input, 1)
+        custom.addWidget(self._battery_label())
+        self.custom_row.hide()
+        form.addWidget(self.custom_row)
         self.feedback = QLabel(textFormat=Qt.PlainText, wordWrap=True)
-        layout.addWidget(self.feedback)
 
         row = QHBoxLayout()
-        self.refresh_button = ActionButton('刷新档位与余额')
+        row.addWidget(self.feedback, 1)
+        self.refresh_button = ActionButton('刷新')
+        self.refresh_button.setAccessibleName('刷新醒目留言档位与余额')
+        self.refresh_button.setToolTip('刷新档位与余额')
         self.refresh_button.clicked.connect(self.load)
         row.addWidget(self.refresh_button)
-        row.addStretch(1)
-        self.close_button = ActionButton('关闭')
-        self.close_button.clicked.connect(self.reject)
-        row.addWidget(self.close_button)
-        self.buy_button = QPushButton('确认购买…')
-        self.buy_button.setObjectName('PrimaryButton')
+        form.addLayout(row)
+        self.buy_button = ActionButton('购买并发送…')
+        self.buy_button.setObjectName('SCPurchaseSubmit')
+        self.buy_button.setMinimumHeight(42)
         self.buy_button.setAutoDefault(False)
+        self.buy_button.setIconSize(QSize(14, 13))
         self.buy_button.clicked.connect(self._confirm)
-        row.addWidget(self.buy_button)
-        layout.addLayout(row)
+        form.addWidget(self.buy_button)
+
+        self.review_page = QWidget()
+        self.steps.addWidget(self.review_page)
+        review = QVBoxLayout(self.review_page)
+        review.setContentsMargins(2, 4, 2, 0)
+        summary = _scroll_content(review)
+        summary.addWidget(QLabel('确认购买'))
+        self.review_details = QLabel(textFormat=Qt.PlainText, wordWrap=True)
+        summary.addWidget(self.review_details)
+        self.review_message = QLabel(textFormat=Qt.PlainText, wordWrap=True)
+        self.review_message.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.review_message.setFocusPolicy(Qt.StrongFocus)
+        self.review_message.setObjectName('SCReviewMessage')
+        summary.addWidget(self.review_message)
+        summary.addStretch(1)
+        self.review_status = QLabel(textFormat=Qt.PlainText, wordWrap=True)
+        review.addWidget(self.review_status)
+        actions = QHBoxLayout()
+        self.cancel_button = ActionButton('返回修改')
+        self.cancel_button.clicked.connect(self._cancel_review)
+        actions.addWidget(self.cancel_button)
+        self.confirm_button = ActionButton('确认购买并发送')
+        self.confirm_button.setObjectName('SCPurchaseSubmit')
+        self.confirm_button.setMinimumHeight(40)
+        self.confirm_button.setIcon(self.battery_icon)
+        self.confirm_button.setIconSize(QSize(14, 13))
+        self.confirm_button.clicked.connect(self._confirmed)
+        actions.addWidget(self.confirm_button, 1)
+        review.addLayout(actions)
+        self.setStyleSheet('''
+            QPushButton#SCPurchaseTier {background: palette(alternate-base); color: palette(window-text);
+                border: 1px solid palette(mid); border-radius: 9px; font-weight: 600;}
+            QPushButton#SCPurchaseTier:hover {border-color: #AE8AF9;}
+            QPushButton#SCPurchaseTier:checked {border: 2px solid #A984FA; background: rgba(151,100,235,0.15);}
+            QPushButton#SCPurchaseTier:focus {border-color: #AE8AF9;}
+            QPushButton#SCPurchaseTier:disabled {color: palette(window-text); background: palette(base);
+                border-style: dashed;}
+            QPushButton#SCPurchaseSubmit {background: #7540CE; color: white; border: 1px solid #976BF2;
+                border-radius: 14px; font-weight: 700;}
+            QPushButton#SCPurchaseSubmit:enabled:hover {background: #8350DC;}
+            QPushButton#SCPurchaseSubmit:focus {border-color: white;}
+            QPushButton#SCPurchaseSubmit:disabled {background: palette(alternate-base); color: palette(mid);
+                border-color: palette(mid);}
+            QLabel#SCReviewMessage {background: palette(alternate-base); border-radius: 8px; padding: 10px;}
+        ''')
 
         coordinator.busyChanged.connect(self._update)
         coordinator.completed.connect(self._sent)
@@ -80,12 +182,90 @@ class SuperChatPurchaseDialog(QDialog):
     def _room_text(self, room_id):
         return f'{self.room_name}（直播间 {room_id}）' if self.room_name else f'B 站直播间 {room_id}'
 
+    def _battery_label(self):
+        label = QLabel()
+        label.setPixmap(self.battery_icon.pixmap(QSize(14, 13), self.devicePixelRatioF()))
+        label.setAccessibleName('电池')
+        label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        return label
+
+    def _show_tiers(self, tiers, custom_amount=False):
+        self.custom_button = None
+        while self.tier_grid.count():
+            button = self.tier_grid.takeAt(0).widget()
+            self.tiers.removeButton(button)
+            button.hide()
+            button.deleteLater()
+        options = (*tiers, None) if custom_amount else tiers
+        for index, tier in enumerate(options):
+            button = QPushButton(checkable=True, autoDefault=False)
+            button.setObjectName('SCPurchaseTier')
+            button.setCursor(Qt.PointingHandCursor)
+            button.setFixedHeight(46)
+            if tier is None:
+                self.custom_button = button
+                button.setText('自定义')
+                button.setAccessibleName('自定义醒目留言金额')
+            else:
+                self._decorate_tier_button(button, tier)
+            self.tiers.addButton(button, index)
+            self.tier_grid.addWidget(button, index // 3, index % 3)
+        self.tier_panel.setVisible(bool(options))
+
+    def _decorate_tier_button(self, button, tier):
+        duration = _duration_text(tier.seconds)
+        button.setAccessibleName(f'{_cost_text(tier)}，展示 {duration}')
+        box = QVBoxLayout(button)
+        box.setContentsMargins(6, 3, 6, 3)
+        box.setSpacing(1)
+        amount = QHBoxLayout()
+        amount.setSpacing(4)
+        amount.setAlignment(Qt.AlignCenter)
+        amount.addWidget(self._battery_label())
+        value = QLabel(format_battery(tier.cost))
+        value.setStyleSheet('background: transparent; font-weight: 700;')
+        value.setAttribute(Qt.WA_TransparentForMouseEvents)
+        amount.addWidget(value)
+        box.addLayout(amount)
+        time = QLabel(f'{duration} · 不可用' if tier.disabled_reason else duration, alignment=Qt.AlignCenter)
+        time.setStyleSheet('background: transparent; font-size: 12px;')
+        time.setAttribute(Qt.WA_TransparentForMouseEvents)
+        box.addWidget(time)
+        if tier.disabled_reason:
+            button.setEnabled(False)
+            button.setToolTip(tier.disabled_reason)
+            button.setAccessibleDescription(tier.disabled_reason)
+
+    def _custom_selected(self):
+        return self.custom_button is not None and self.custom_button.isChecked()
+
+    def _focus_custom_amount(self, _index):
+        if self._custom_selected():
+            self.custom_input.setFocus()
+
+    def _selection(self):
+        if self.offer is None:
+            return None, None
+        if self._custom_selected():
+            text = self.custom_input.text()
+            if not text:
+                return None, None
+            amount = int(text) if text.isascii() and text.isdigit() else None
+            return api.custom_tier(self.offer, amount), amount
+        index = self.tiers.checkedId()
+        return (self.offer.tiers[index] if index >= 0 else None), None
+
     def load(self):
-        if self._closed or self._locked or self._load_worker is not None or self.coordinator.busy:
+        if self._closed or self._locked or self._load_worker is not None:
+            return
+        if self.coordinator.busy:
+            self.feedback.setText('已有订单正在处理，完成后可刷新。')
             return
         self.offer = None
-        self.tiers.clear()
-        self.tiers.addItem('选择档位', None)
+        self.custom_input.clear()
+        self.custom_row.hide()
+        self.eligibility.hide()
+        self._show_tiers(())
         self.feedback.setText('正在读取当前直播间的档位和电池余额…')
         room = self.room_id
         worker = self._load_worker = Request(self._token, lambda cookies: api.load_offer(room, cookies=cookies),
@@ -102,8 +282,11 @@ class SuperChatPurchaseDialog(QDialog):
             return
         self.offer = offer
         self.room_label.setText(self._room_text(offer.room_id))
-        for tier in offer.tiers:
-            self.tiers.addItem(f'{_cost_text(tier)} · {_duration_text(tier.seconds)}', tier)
+        self.preview.set_profile(offer.display_name, offer.avatar_url)
+        self._show_tiers(offer.tiers, offer.custom_amount)
+        restricted = [f'{_cost_text(tier)}档 · {tier.disabled_reason}' for tier in offer.tiers if tier.disabled_reason]
+        self.eligibility.setText('\n'.join(restricted))
+        self.eligibility.setVisible(bool(restricted))
         self._update()
 
     @Slot(object, object)
@@ -114,62 +297,79 @@ class SuperChatPurchaseDialog(QDialog):
             self._update()
 
     def _update(self, *_args):
-        tier = self.tiers.currentData()
+        reason = ''
+        try:
+            tier, amount = self._selection()
+        except ValueError as error:
+            tier, amount = None, None
+            reason = str(error)
         message = self.editor.toPlainText()
         count = api.message_length(message)
-        self.length.setText(f'{count}/{tier.limit}' if tier else '')
-        idle = not (self._closed or self._locked or self.coordinator.busy or self._send_worker or self._confirmation)
+        self.preview.show_tier(tier, amount)
+        self.preview.length.setText(f'{count}/{tier.limit}' if tier else str(count))
+        idle = not (self._closed or self._locked or self.coordinator.busy or self._send_worker or self._review)
+        self.back_button.setEnabled(self._send_worker is None)
         self.refresh_button.setEnabled(idle and self._load_worker is None)
-        self.tiers.setEnabled(idle and self.offer is not None)
+        self.tier_panel.setEnabled(idle and self.offer is not None)
+        self.custom_row.setVisible(self._custom_selected())
+        self.custom_input.setEnabled(idle and self.offer is not None)
         self.editor.setReadOnly(not idle)
-        self.close_button.setEnabled(self._send_worker is None)
-        self.buy_button.setEnabled(bool(idle and self.offer and tier and message.strip()
-                                        and count <= tier.limit and tier.cost <= self.offer.wallet))
-        self.buy_button.setText(f'确认购买 {_cost_text(tier)}…' if tier else '确认购买…')
+        cost = (tier.cost if amount is None else amount * 100) if tier else 0
+        if tier:
+            reason = tier.disabled_reason or ('电池余额不足' if cost > self.offer.wallet else '')
+        self.buy_button.setEnabled(bool(idle and tier and not reason and message.strip() and count <= tier.limit))
+        self.buy_button.setText(f'继续确认 · {_cost_text(tier, amount)}' if tier else '继续确认')
+        self.buy_button.setIcon(self.battery_icon if tier else QIcon())
+        reviewing = self._review is not None and not self._closed and self._send_worker is None
+        self.cancel_button.setEnabled(reviewing)
+        self.confirm_button.setEnabled(reviewing and not self.coordinator.busy)
         if idle and self.offer:
             balance = f'剩余 {format_battery(self.offer.wallet)} 电池'
-            if tier and tier.cost > self.offer.wallet:
-                balance += '，余额不足'
+            if reason:
+                balance += f'\n{reason}'
+            elif tier and amount is not None:
+                balance += f' · 展示 {_duration_text(tier.seconds)}'
             self.feedback.setText(balance)
 
     def _confirm(self):
         if not self.buy_button.isEnabled():
             return
-        offer, tier, message = self.offer, self.tiers.currentData(), self.editor.toPlainText()
-        box = self._confirmation = QMessageBox(QMessageBox.Question, '确认发送醒目留言',
-            f'{self._room_text(offer.room_id)}\n花费 {_cost_text(tier)}，展示 {_duration_text(tier.seconds)}',
-            QMessageBox.Cancel, self)
-        box.setTextFormat(Qt.PlainText)
-        box.setInformativeText(message)
-        box.button(QMessageBox.Cancel).setText('取消')
-        confirm = box.addButton('购买并发送', QMessageBox.AcceptRole)
-        box.setDefaultButton(QMessageBox.Cancel)
-        box.finished.connect(lambda _result: self._confirmed(box, confirm, offer, tier, message))
+        tier, amount = self._selection()
+        message = self.editor.toPlainText()
+        self._review = (self.offer, tier, message, amount)
+        self.review_details.setText(f'花费 {_cost_text(tier, amount)} · 展示 {_duration_text(tier.seconds)}')
+        self.review_message.setText(message)
+        self.review_status.clear()
+        self.steps.setCurrentWidget(self.review_page)
         self._update()
-        box.open()
+        self.review_message.setFocus()
 
-    def _confirmed(self, box, confirm, offer, tier, message):
-        approved = box.clickedButton() is confirm
-        self._confirmation = None
-        box.deleteLater()
+    def _cancel_review(self):
+        self._review = None
+        self.steps.setCurrentWidget(self.edit_page)
         self._update()
-        if self._closed or not approved or not self.buy_button.isEnabled():
+
+    def _confirmed(self):
+        if self._closed or self._review is None or not self.confirm_button.isEnabled():
             return
         latest = self.session.snapshot()
         if not latest or latest.generation != self.snapshot.generation:
-            self.discard()
+            self.backRequested.emit()
             return
         room = self.room_id
+        offer, tier, message, amount = self._review
+        cost = api.validate_purchase(offer, tier, message, battery_amount=amount)
 
         def submit(cookies):
-            return api.send_super_chat(room, offer, tier, message, cookies=cookies, still_current=worker.still_current)
+            return api.send_super_chat(room, offer, tier, message, cookies=cookies,
+                                       still_current=worker.still_current, battery_amount=amount)
 
         worker = Request(self._token, submit, cookies=latest.values,
                          account_generation=latest.generation, require_device=True)
         worker.deviceReady.connect(self.session.publish_device)
         self._send_worker = worker
-        self.feedback.setText('正在提交醒目留言…')
-        self.coordinator.submit(worker, self._token, debit=tier.cost)
+        self.review_status.setText('正在提交醒目留言…')
+        self.coordinator.submit(worker, self._token, debit=cost)
         self._update()
 
     @Slot(object, object, object)
@@ -177,6 +377,8 @@ class SuperChatPurchaseDialog(QDialog):
         if self._closed or token != self._token:
             return
         self._send_worker = None
+        self._review = None
+        self.steps.setCurrentWidget(self.edit_page)
         if result is not None:
             self._locked = True
             self.feedback.setText('订单已受理，留言展示以 B 站审核结果为准。' if result.pending
@@ -189,17 +391,7 @@ class SuperChatPurchaseDialog(QDialog):
 
     def discard(self):
         self._closed = True
-        if self._confirmation is not None:
-            self._confirmation.reject()
+        self._review = None
         for worker in (self._load_worker, self._send_worker):
             if worker is not None:
                 worker.cancel()
-        super().reject()
-
-    def done(self, result):
-        if not self._closed and self._send_worker is not None:
-            return
-        self._closed = True
-        if self._load_worker is not None:
-            self._load_worker.cancel()
-        super().done(result)

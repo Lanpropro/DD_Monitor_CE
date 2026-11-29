@@ -1,5 +1,6 @@
 """Built-in Bilibili interaction with offline account and request fixtures."""
 from contextlib import ExitStack
+from dataclasses import replace
 import os
 import json
 from pathlib import Path
@@ -18,7 +19,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPixmap, QTextCharFormat
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QLabel
 from ddm import bili, config, plugins
 from ddm.app import MainWindow
 from ddm.bili_interaction.composer import DanmakuComposer
@@ -35,11 +36,13 @@ APP = QApplication.instance() or QApplication([])
 class SuperChatOrderTests(unittest.TestCase):
     cookies = {'SESSDATA': 'fixture', 'bili_jct': 'fixture'}
     tier = sc.SuperChatTier(3, 1, 2, 5, 10)
-    offer = sc.SuperChatOffer(101, 99, 12, (tier,), 3000)
+    offer = sc.SuperChatOffer(101, 99, 12, (tier,), 3000, '测试账号')
 
     def test_offer_uses_canonical_room_and_room_specific_tiers(self):
         room = {'room_id': 101, 'uid': 99, 'parent_area_id': 17, 'area_id': 9, 'live_status': 1}
-        config = {'goods_id': 12, 'price_configs': [{'id': 3, 'level': 1, 'price': 2, 'second': 5, 'limit': 10}]}
+        config = {'goods_id': 12, 'custom_gold': False, 'uinfo': {'base': {'name': '测试账号'}},
+                  'price_configs': [{'id': 3, 'level': 1, 'price': 2, 'second': 5, 'limit': 10,
+                                     'type_detail': {'can_buy': True}}]}
         with patch.object(sc, '_read', side_effect=[room, config]) as read, \
                 patch.object(sc, 'get_wallet', return_value=3000):
             self.assertEqual(sc.load_offer('7', cookies=self.cookies), self.offer)
@@ -79,6 +82,40 @@ class SuperChatOrderTests(unittest.TestCase):
                 send()
             self.assertTrue(error.exception.uncertain)
             post.assert_called_once()
+
+    def test_custom_charge_matches_website_tier_and_rechecks_fan_medal_eligibility(self):
+        locked = replace(self.tier, disabled_reason='请点亮本直播间粉丝牌')
+        standard = sc.SuperChatTier(4, 2, 30, 60, 50)
+        quote = replace(self.offer, custom_amount=True, tiers=(self.tier, standard), wallet=50000)
+        current = replace(quote, tiers=(locked, standard))
+        self.assertEqual(sc.custom_tier(quote, 310), standard)
+        self.assertEqual(sc.validate_purchase(quote, standard, '你好', battery_amount=310), 31000)
+        with self.assertRaisesRegex(ValueError, '整数倍'):
+            sc.custom_tier(quote, 311)
+        with self.assertRaisesRegex(ValueError, '未开放'):
+            sc.custom_tier(replace(quote, custom_amount=False), 310)
+        with self.assertRaisesRegex(ValueError, '粉丝牌'):
+            sc.validate_purchase(current, locked, '你好', battery_amount=30)
+        response = Mock(status_code=200)
+        response.json.return_value = {'code': 0, 'data': {'status': 4, 'order_id': 'fixture-order'}}
+        with patch.object(sc, 'load_offer', return_value=current), \
+                patch.object(sc.requests, 'post', return_value=response) as post:
+            with self.assertRaisesRegex(ValueError, '粉丝牌'):
+                sc.send_super_chat('7', quote, self.tier, '你好', cookies=self.cookies, still_current=lambda: True)
+            post.assert_not_called()
+            sc.send_super_chat('7', quote, standard, '你好', cookies=self.cookies, still_current=lambda: True,
+                               battery_amount=310)
+            self.assertEqual(post.call_args.kwargs['data']['pay_gold'], 31000)
+            self.assertEqual(json.loads(post.call_args.kwargs['data']['biz_extra'])['biz_id'], standard.id)
+
+    def test_fan_medal_uses_room_scope_and_respects_platform_denial(self):
+        medal = {'target_id': 99, 'medal_level': 2, 'is_lighted': 1}
+        row = {'price': 2}
+        self.assertEqual(sc._tier_disabled_reason(row, {'medal_info': medal}, 99), '')
+        self.assertIn('未点亮', sc._tier_disabled_reason(row, {'medal_info': dict(medal, is_lighted=0)}, 99))
+        self.assertIn('需要当前直播间', sc._tier_disabled_reason(row, {'medal_info': medal}, 98))
+        restricted = dict(row, type_detail={'can_buy': False, 'not_buy_desc': '粉丝牌未点亮'})
+        self.assertEqual(sc._tier_disabled_reason(restricted, {'medal_info': medal}, 99), '粉丝牌未点亮')
 
 
 class BiliPluginBoundaryTests(unittest.TestCase):
@@ -185,31 +222,55 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         composer, = tile.bottom.findChildren(DanmakuComposer)
         self.window.show()
         APP.processEvents()
+        restricted = replace(SuperChatOrderTests.tier, disabled_reason='粉丝牌未点亮')
+        standard = sc.SuperChatTier(4, 2, 30, 60, 50)
+        offer = replace(SuperChatOrderTests.offer, custom_amount=True, wallet=50000, tiers=(restricted, standard))
         with patch.object(GiftController, 'load'), \
-                patch.object(sc, 'load_offer', return_value=SuperChatOrderTests.offer), \
+                patch.object(sc, 'load_offer', return_value=offer), \
                 patch.object(sc, 'send_super_chat', return_value=sc.SuperChatReceipt('fixture', True)) as send:
             composer.gift_button.click()
-            composer.gift_popup.super_chat_button.click()
-            dialog = composer._sc_purchase
+            popup = composer.gift_popup
+            popup.super_chat_button.click()
+            dialog = popup._sc_page
             self.assertIsNotNone(dialog)
             for _ in range(100):
                 if dialog.offer:
                     break
                 QTest.qWait(10)
-            self.assertIn('20 电池 · 5 秒', dialog.tiers.itemText(1))
+            self.assertEqual(composer.gift_popup.super_chat_button.accessibleName(), '发送醒目留言')
+            self.assertEqual(dialog.preview.name.text(), '测试账号')
+            self.assertEqual(dialog.tiers.button(0).accessibleName(), '20 电池，展示 5 秒')
+            battery = next(label for label in dialog.tiers.button(0).findChildren(QLabel)
+                           if label.accessibleName() == '电池')
+            self.assertFalse(battery.pixmap().isNull())
+            self.assertFalse(dialog.tiers.button(0).isEnabled())
+            self.assertIn('粉丝牌未点亮', dialog.eligibility.text())
+            self.assertIs(dialog.tiers.button(len(offer.tiers)), dialog.custom_button)
+            self.assertTrue(dialog.custom_row.isHidden())
             dialog.editor.setPlainText('你好')
             self.assertFalse(dialog.buy_button.isEnabled())
-            dialog.tiers.setCurrentIndex(1)
+            dialog.custom_button.click()
+            self.assertTrue(dialog.custom_row.isVisible())
+            dialog.custom_input.setText('20')
+            self.assertFalse(dialog.buy_button.isEnabled())
+            dialog.tiers.button(1).click()
+            self.assertTrue(dialog.custom_row.isHidden())
+            self.assertEqual(dialog.preview.price.text(), '¥30')
+            dialog.custom_button.click()
+            dialog.custom_input.setText('310')
+            self.assertEqual(dialog.preview.price.text(), '310 电池')
+            self.assertEqual(dialog.preview.length.text(), '2/50')
             dialog.buy_button.click()
-            confirm = dialog._confirmation
-            self.assertEqual(confirm.informativeText(), '你好')
-            self.assertIn('20 电池', confirm.text())
-            self.assertIs(confirm.defaultButton(), confirm.button(QMessageBox.Cancel))
-            confirm.button(QMessageBox.Cancel).click()
+            self.assertIs(dialog.window(), popup)
+            self.assertTrue(popup.isVisible())
+            self.assertTrue(dialog.review_page.isVisible())
+            self.assertEqual(dialog.review_message.text(), '你好')
+            self.assertIn('310 电池', dialog.review_details.text())
+            dialog.cancel_button.click()
             send.assert_not_called()
+            self.assertEqual(dialog.custom_input.text(), '310')
             dialog.buy_button.click()
-            confirm = dialog._confirmation
-            next(button for button in confirm.buttons() if confirm.buttonRole(button) == QMessageBox.AcceptRole).click()
+            dialog.confirm_button.click()
             for _ in range(100):
                 if dialog._locked:
                     break
@@ -217,9 +278,14 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             self.assertIn('订单已受理', dialog.feedback.text())
             self.assertFalse(dialog.buy_button.isEnabled())
             send.assert_called_once()
-            self.assertEqual(send.call_args.args, ('101', SuperChatOrderTests.offer, SuperChatOrderTests.tier, '你好'))
+            self.assertEqual(send.call_args.args, ('101', offer, standard, '你好'))
+            self.assertEqual(send.call_args.kwargs['battery_amount'], 310)
+            dialog.back_button.click()
+            self.assertTrue(popup.isVisible())
+            self.assertTrue(popup._gift_page.isVisible())
+            popup.super_chat_button.click()
             composer.set_room('202')
-            self.assertIsNone(composer._sc_purchase)
+            self.assertIsNone(popup._sc_page)
 
     def test_emoticon_picker_keeps_larger_cells_clickable_and_scrollable(self):
         tile = self.window.wall.tiles[0]
