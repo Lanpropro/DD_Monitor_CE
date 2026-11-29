@@ -840,6 +840,7 @@ def check_auto_portrait_owner_on_layout_switch(app):
             window.add_to_wall(rooms[0])
             window.add_to_wall(rooms[1])
             first, second = window._tile_of('801'), window._tile_of('802')
+            first.danmaku_button.setChecked(False)
             grid.apply_video_aspect(first, 9 / 16)
             grid.resize_tile(second, 1, height_only=True)
             assert wall.layout_control.cell_of(first) == (0, 0, size - 1, 1)
@@ -848,6 +849,7 @@ def check_auto_portrait_owner_on_layout_switch(app):
             window.room_placement.drop_room(first, '803', room=rooms[2])
             saved = json.loads(json.dumps(window.current_state()))
             assert saved['ui']['snap_grid_auto_portraits'] == {layout: {'0': '801'}}
+            assert saved['room_danmaku_switches']['801'] is False
         finally:
             window.close()
             app.processEvents()
@@ -868,6 +870,8 @@ def check_auto_portrait_owner_on_layout_switch(app):
                 assert wall.layout_control.cell_of(first) == (0, 0, size - 1 if legacy else 1, 1)
                 assert wall.layout_control.cell_of(second) == (0, 1, 2, 1)
                 assert not wall.snap_grid.auto_portrait_state()
+                assert first.danmaku_button.isChecked()
+                assert wall.room_danmaku_switches['801'] is False
             finally:
                 restored.close()
                 app.processEvents()
