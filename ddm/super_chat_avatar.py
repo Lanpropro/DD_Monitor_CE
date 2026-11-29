@@ -15,7 +15,7 @@ class SuperChatAvatar(QObject):
         self.pixmap = None
         self._loaders = {}
 
-    def set_url(self, url):
+    def set_url(self, url, *, cached_only=False):
         # Keep the established replaceable image providers on the public entry point.
         from .super_chat import AvatarLoader, load_cached_image
         url = str(url or '')
@@ -24,7 +24,7 @@ class SuperChatAvatar(QObject):
         self.url = url
         self.pixmap = load_cached_image(url, 'sc-avatars') if url else None
         self.changed.emit()
-        if not url or self.pixmap is not None or url in self._loaders:
+        if cached_only or not url or self.pixmap is not None or url in self._loaders:
             return
         app = QApplication.instance()
         loader = AvatarLoader({url: url}, app, subdir='sc-avatars', diagnostic_source='sc-avatar')

@@ -1,5 +1,5 @@
 """Panel-only Super Chat drawer, pointer resizing and chronological cards."""
-from PySide6.QtCore import QDateTime, QEasingCurve, QEvent, QPointF, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QDateTime, QEasingCurve, QEvent, QRectF, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton,
@@ -7,10 +7,13 @@ from PySide6.QtWidgets import (
 )
 
 from . import motion, theme
+from .super_chat_avatar import SuperChatAvatar
+from .super_chat_layout import paint_sc_background, readable_text_color
 from .super_chat_model import (
-    DEFAULT_DRAWER_COLUMNS, SC_EXTENSION_SECONDS, SC_HISTORY_LIMIT,
+    DEFAULT_DRAWER_COLUMNS, SC_EXTENSION_SECONDS, SC_HISTORY_LIMIT, SC_PRICE_COLOR, SC_USER_COLOR,
     drawer_columns, format_price, format_remaining, remaining_seconds, super_chat_palette,
 )
+from .super_chat_widgets import SuperChatAvatarView
 
 
 class DrawerDragButton(QPushButton):
@@ -72,19 +75,13 @@ class DrawerDragButton(QPushButton):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self.handle and self.text():
+        if not self.handle or self.text():
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(theme.qcolor(theme.TEXT3), 1.5, Qt.SolidLine, Qt.RoundCap))
         center = self.rect().center()
-        if self.handle:
-            painter.drawLine(center.x() - 14, center.y(), center.x() + 14, center.y())
-        else:
-            x, y = self.width() - 10, center.y()
-            direction = -1 if self.property('expanded') else 1
-            painter.drawLine(QPointF(x - 3, y - direction), QPointF(x, y + 2 * direction))
-            painter.drawLine(QPointF(x, y + 2 * direction), QPointF(x + 3, y - direction))
+        painter.drawLine(center.x() - 14, center.y(), center.x() + 14, center.y())
 
 
 class DrawerChatCard(QFrame):
@@ -96,34 +93,49 @@ class DrawerChatCard(QFrame):
         self.setMinimumHeight(73)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         box = QVBoxLayout(self)
-        box.setContentsMargins(8, 6, 8, 6)
-        box.setSpacing(3)
-        top, bottom = QHBoxLayout(), QHBoxLayout()
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        self.header = QWidget(self)
+        top = QHBoxLayout(self.header)
+        top.setContentsMargins(8, 4, 8, 4)
         top.setSpacing(6)
         self.name, self.price, self.sent, self.status = (
             QLabel(textFormat=Qt.PlainText) for _ in range(4))
         self.name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.name.setStyleSheet('font-weight:600')
-        top.addWidget(self.name, 1)
-        top.addWidget(self.price)
-        top.addWidget(self.sent)
+        self.avatar = SuperChatAvatarView(self.header)
+        self.avatar_image = SuperChatAvatar(self)
+        self.avatar_image.changed.connect(self.avatar.update)
+        top.addWidget(self.avatar)
+        identity = QVBoxLayout()
+        identity.setSpacing(0)
+        identity.addWidget(self.name)
+        identity.addWidget(self.price)
+        top.addLayout(identity, 1)
+        metadata = QVBoxLayout()
+        metadata.setSpacing(0)
+        for label in (self.sent, self.status):
+            label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            metadata.addWidget(label)
+        top.addLayout(metadata)
+        box.addWidget(self.header)
+        body = QVBoxLayout()
+        body.setContentsMargins(8, 5, 8, 5)
+        body.setSpacing(4)
         self.message = QLabel(textFormat=Qt.PlainText, wordWrap=True)
         self.message.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.message.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        body.addWidget(self.message)
         self.more = QPushButton(f'+{SC_EXTENSION_SECONDS} 秒')
         self.more.setObjectName('SCExtend')
         self.more.setAutoDefault(False)
         self.more.setFixedHeight(20)
         self.more.setCursor(Qt.PointingHandCursor)
         self.more.clicked.connect(lambda: self.extendRequested.emit(self.entry['id']))
-        bottom.addStretch()
-        bottom.addWidget(self.status)
-        bottom.addWidget(self.more)
-        box.addLayout(top)
-        box.addWidget(self.message)
-        box.addLayout(bottom)
+        body.addWidget(self.more, 0, Qt.AlignRight)
+        box.addLayout(body)
         self.entry = {}
         self._active = None
+        self._colours = None
 
     def set_entry(self, entry):
         changed = self.entry != entry
@@ -131,6 +143,9 @@ class DrawerChatCard(QFrame):
         if changed:
             self.name.setText(entry['uname'] or '匿名')
             self.name.setToolTip(self.name.text())
+            # History can open many cards at once. Reuse cached SC avatars and the native initials fallback.
+            self.avatar_image.set_url(entry.get('face'), cached_only=True)
+            self.avatar.update()
             self.price.setText(format_price(entry['price']))
             self.sent.setText(QDateTime.fromSecsSinceEpoch(entry['start_time']).toString('HH:mm')
                               if entry['start_time'] else '')
@@ -140,22 +155,35 @@ class DrawerChatCard(QFrame):
         self.tick()
 
     def refresh_style(self):
-        light = theme.is_light()
         active = remaining_seconds(self.entry['end_time']) > 0
         self._active = active
         tier = super_chat_palette(self.entry['price'])
-        tone = tier['background_bottom_color'] if light else tier['background_price_color']
-        color = theme.mix(theme.CONTENT_HOVER, tone, 0.13) if active else theme.CONTENT_HOVER
-        border = theme.mix(theme.CONTENT_HOVER, tone, 0.47) if active else theme.BORDER
-        # Darken yellow tier text on light surfaces to keep the amount readable.
-        ink = theme.mix(tone, '#000000', 0.44) if light else tone
-        self.setStyleSheet(f'#SCFeedCard {{background:{color};border:1px solid {border};border-radius:7px}}'
-                           f'#SCExtend {{background:{theme.ACCENT_SOFT};color:{theme.TEXT1};'
-                           f'border:1px solid {theme.BORDER_STRONG};border-radius:5px;padding:0 5px}}'
-                           f'#SCExtend:hover, #SCExtend:focus {{border-color:{theme.ACCENT}}}')
-        self.price.setStyleSheet(f'font-weight:600;color:{ink}')
-        self.sent.setStyleSheet(f'color:{theme.TEXT3};font-size:11px')
-        self.status.setStyleSheet(f'color:{ink if active else theme.TEXT3};font-size:11px')
+        background, header = tier['background_bottom_color'], tier['background_color']
+        if not active:
+            background = theme.mix(background, theme.CONTENT, .55)
+            header = theme.mix(header, theme.CONTENT_HOVER, .55)
+        self._colours = (background, header)
+        header_ink = SC_USER_COLOR if active else readable_text_color(header).name()
+        price_ink = SC_PRICE_COLOR if active else header_ink
+        body_ink = readable_text_color(background).name()
+        self.name.setStyleSheet(f'background:transparent;color:{header_ink};font-weight:600')
+        self.price.setStyleSheet(f'background:transparent;color:{price_ink};font-weight:600')
+        for label in (self.sent, self.status):
+            label.setStyleSheet(f'background:transparent;color:{header_ink};font-size:11px')
+        self.message.setStyleSheet(f'background:transparent;color:{body_ink}')
+        self.more.setStyleSheet(
+            f'#SCExtend {{background:transparent;color:{body_ink};border:1px solid {body_ink};'
+            f'border-radius:5px;padding:0 5px}}'
+            f'#SCExtend:hover, #SCExtend:focus {{background:{body_ink};color:{background}}}')
+        self.update()
+
+    def paintEvent(self, event):
+        if self._colours is None:
+            return
+        painter = QPainter(self)
+        paint_sc_background(painter, QRectF(self.rect()).adjusted(.5, .5, -.5, -.5),
+                            *self._colours, self.header.height())
+        painter.end()
 
     def tick(self):
         left = remaining_seconds(self.entry['end_time'])
@@ -187,7 +215,8 @@ class SuperChatDrawer(QFrame):
         self._drag_origin = None
         self.trigger = DrawerDragButton(header)
         self.trigger.setObjectName('SCFeedTrigger')
-        self.trigger.setFixedSize(56, 24)
+        self.trigger.setFixedSize(24, 24)
+        self.trigger.setText('SC')
         self.trigger.clicked.connect(self.toggle)
 
         box = QVBoxLayout(self)
@@ -281,7 +310,6 @@ class SuperChatDrawer(QFrame):
             self._snap.stop()
             self._set_height(0)
         count = sum(remaining_seconds(entry['end_time']) == 0 for entry in self.entries)
-        self.trigger.setText(f'SC {count}' if count else 'SC')
         state = '收起' if self.opened else '展开'
         description = f'{state}醒目留言抽屉，已过期 {count}/{SC_HISTORY_LIMIT} 条'
         self.trigger.setToolTip(description + '。按住按钮向下拖或点击展开。')
@@ -305,7 +333,8 @@ class SuperChatDrawer(QFrame):
         self.setVisible(opened)
         if previous != opened:
             self.trigger.setProperty('expanded', opened)
-            self.trigger.update()
+            self.trigger.style().unpolish(self.trigger)
+            self.trigger.style().polish(self.trigger)
             self._sync_trigger()
             if opened:
                 self._render()
@@ -386,10 +415,12 @@ class SuperChatDrawer(QFrame):
                 card.tick()
 
     def _refresh_style(self):
-        self.trigger.setStyleSheet(f'#SCFeedTrigger {{background:{theme.ACCENT_SOFT};color:{theme.TEXT1};'
-                                   f'border:1px solid {theme.BORDER_STRONG};border-radius:6px;'
-                                   f'font-size:11px;font-weight:700;padding:0 12px 0 3px}}'
-                                   f'#SCFeedTrigger:hover, #SCFeedTrigger:focus {{border-color:{theme.ACCENT}}}')
+        self.trigger.setStyleSheet(f'#SCFeedTrigger {{background:{theme.CONTENT_HOVER};color:{theme.TEXT1};'
+                                   f'border:1px solid {theme.BORDER_STRONG};border-radius:12px;'
+                                   f'font-size:11px;font-weight:700;padding:0}}'
+                                   f'#SCFeedTrigger[expanded="true"], #SCFeedTrigger:hover {{'
+                                   f'background:{theme.ACCENT_SOFT};border-color:{theme.ACCENT}}}'
+                                   f'#SCFeedTrigger:focus {{border-color:{theme.ACCENT}}}')
         self.setStyleSheet(f'#SCFeedDrawer {{background:{theme.ELEVATED}}}'
                            f'#SCFeedDrawer QLabel {{color:{theme.TEXT1}}}'
                            f'#SCFeedDrawer QScrollArea {{background:{theme.ELEVATED}}}'

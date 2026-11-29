@@ -112,12 +112,16 @@ def check_drawer_widget(app):
     try:
         now = int(time.time())
         expired = super_chat.normalize(chat('older', start_time=now - 90, end_time=now - 1))
-        current = super_chat.normalize(chat('current', start_time=now))
+        current = super_chat.normalize(chat('current', start_time=now, price=100))
         panel.add_events([dict(kind='danmaku', uname='观众', text=str(index)) for index in range(40)])
         panel.set_super_chats([current])
         drawer.set_entries([expired, current])
         QTest.qWait(20)
-        assert drawer.trigger.isVisible() and drawer.trigger.text() == 'SC 1'
+        assert drawer.trigger.isVisible() and drawer.trigger.text() == 'SC'
+        assert drawer.trigger.width() == drawer.trigger.height() == 24
+        assert panel.header.layout().indexOf(drawer.trigger) == panel.header.layout().indexOf(panel.font_controls) + 1
+        assert drawer.trigger.x() > panel.font_controls.geometry().right()
+        assert '已过期 1/50 条' in drawer.trigger.toolTip()
         assert not drawer.opened and panel.super_chats.isVisible()
         QTest.mousePress(drawer.trigger, Qt.LeftButton, pos=drawer.trigger.rect().center())
         QTest.mouseMove(drawer.trigger, drawer.trigger.rect().center() + QPoint(0, 250))
@@ -129,6 +133,14 @@ def check_drawer_widget(app):
         assert drawer._placement[0] == 2
         assert drawer.cards['older'].more.isHidden()
         assert not drawer.cards['current'].more.isHidden()
+        assert drawer.cards['older'].status.text() == '已过期'
+        card = drawer.cards['current']
+        palette = super_chat.super_chat_palette(100)
+        painted = card.grab().toImage()
+        scale = painted.devicePixelRatio()
+        probe_x = round(card.width() * scale / 2)
+        assert painted.pixelColor(probe_x, round(3 * scale)) == QColor(palette['background_color'])
+        assert painted.pixelColor(probe_x, round((card.header.height() + 2) * scale)) == QColor(palette['background_bottom_color'])
         requests = []
         drawer.extendRequested.connect(requests.append)
         drawer.cards['current'].more.click()

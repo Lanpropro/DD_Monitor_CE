@@ -180,7 +180,7 @@ class SourcePicker(QWidget):
                 widget.setVisible(not compact)
             layout.activate()
             left = max((widget.geometry().right() + 1 + layout.spacing()
-                        for widget in (*self.covered, button) if not widget.isHidden()), default=left)
+                        for widget in (*self.covered, button, sc_button) if not widget.isHidden()), default=left)
         width = max(self.SIZE, self.panel.count.x() - layout.spacing() - left)
         self.tray.setGeometry(left, 0, width, header.height())
         self.scroll.setGeometry(0, (header.height() - self.SIZE) // 2, width, self.SIZE)

@@ -318,7 +318,8 @@ class DanmakuPanel(QFrame):
         self.composer_bar.hide()
         layout.addWidget(self.composer_bar)
         self.super_chat_drawer = SuperChatDrawer(self, header)
-        header_box.addWidget(self.super_chat_drawer.trigger, 0, Qt.AlignVCenter)
+        header_box.insertWidget(header_box.indexOf(self.font_controls) + 1,
+                                self.super_chat_drawer.trigger, 0, Qt.AlignVCenter)
         layout.insertWidget(1, self.super_chat_drawer)
         self.super_chat_drawer.modeChanged.connect(self._on_super_chat_drawer_mode)
         scroll_bar.rangeChanged.connect(self._follow_chat_on_drawer_resize)
