@@ -28,7 +28,8 @@ def check_bilibili_logo():
     from ddm.settings_autosave_apply import apply_changes
 
     page = GeneralSettingsPage({'sidebar_bilibili_logo': False})
-    assert page.sections.section('following').isAncestorOf(page.bilibili_logo)
+    assert page.sections.section('extensions').isAncestorOf(page.bilibili_logo)
+    assert page.plugin_controls() == {}
     assert not page.bilibili_logo.isChecked()
     page.reset()
     assert page.values()['sidebar_bilibili_logo'] is True

@@ -302,12 +302,13 @@ class GeneralSettingsPage(QWidget):
             self.sections.section(key).setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         self.bilibili_logo = QCheckBox("显示 B 站 Logo")
         self.bilibili_logo.setChecked(bool(settings.get("sidebar_bilibili_logo", True)))
-        following.addWidget(self.bilibili_logo, collapse_row + 2, 0, 1, 2)
         self.sections._arrange()
         layout.addLayout(grid)
         layout.addStretch(1)
         from .settings_contributions import GeneralContributions
         self.contributions = GeneralContributions(self, grid)
+        grid.addWidget(self.bilibili_logo, grid.rowCount(), 0, 1, 2)
+        self.contributions.collect()
 
     def _show_folder_collapse_hint(self, mode):
         self.folder_collapse_hint.setVisible(mode == 'previous')

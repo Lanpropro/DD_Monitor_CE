@@ -91,10 +91,14 @@ class SettingsLayoutTests(unittest.TestCase):
             grid.addWidget(check, row + index, 0, 1, 2)
             checks.append(check)
         settle()
-        for check in checks:
+        card = page.sections.section('extensions')
+        logo_checks = [page.bilibili_logo, *checks]
+        for check in logo_checks:
             self.assertTrue(check.isVisible())
-            self.assertTrue(page.sections.section('extensions').isAncestorOf(check))
-        self.assertLess(checks[0].geometry().bottom(), checks[1].y())
+            self.assertTrue(card.isAncestorOf(check))
+        for previous, current in zip(logo_checks, logo_checks[1:]):
+            self.assertLess(previous.geometry().bottom(), current.y())
+        self.assertEqual(set(page.plugin_controls().values()), set(checks))
         page.volume_slider.setValue(19)
         page.poll_spin.setValue(8)
         seamless = page._checks['wall_seamless']
