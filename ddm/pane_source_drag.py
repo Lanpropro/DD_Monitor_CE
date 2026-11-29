@@ -74,7 +74,7 @@ class PaneSourceDrag(QObject):
                 self.dragging = True
                 self.clear_timer.stop()
                 self._clear_marks()
-                self.targets = set()
+                self.targets = []
                 self.anchor.setDown(False)
                 self.owner.grabMouse(QCursor(Qt.ClosedHandCursor))
             self._preview_marks(self._sweep_to(point) is not None)
@@ -106,16 +106,21 @@ class PaneSourceDrag(QObject):
         for step in range(1, steps + 1):
             if not self.dragging:
                 return None
-            target = self._target_at(start + delta * (step / steps))
-            if target is not None:
-                self.targets.add(target)
-        return target
+            target = self._panel_at(start + delta * (step / steps))
+            if target is self.origin:
+                self.targets.clear()
+            elif target is not None:
+                if target in self.targets:
+                    del self.targets[self.targets.index(target) + 1:]
+                else:
+                    self.targets.append(target)
+        return target if target is not self.origin else None
 
     def _preview_marks(self, show):
+        for panel, mark in self.marks.items():
+            if (not show or panel not in self.targets) and isValid(mark):
+                mark.hide()
         if not show:
-            for mark in self.marks.values():
-                if isValid(mark):
-                    mark.hide()
             return
         text = '待清空所属' if self.source == -1 else '待切换主播'
         for panel in self.targets:
@@ -128,22 +133,21 @@ class PaneSourceDrag(QObject):
                 mark.show()
                 mark.raise_()
 
-    def _target_at(self, point):
+    def _panel_at(self, point):
         rendered = set(self.controller.rendered())
         panel = widget_at(point)
         while panel is not None and panel not in rendered:
             panel = panel.parentWidget()
-        return panel if panel is not None and panel is not self.origin and panel.isVisible() else None
+        return panel if panel is not None and panel.isVisible() else None
 
     def _confirm_at(self, point):
         panes = self.controller
-        if (panes.wall.layout_id != self.layout_id or self._target_at(point) is None
-                or not isValid(self.origin) or not self.origin.isVisible()
-                or (panes.target(self.origin) or -1) != self.source):
+        if (panes.wall.layout_id != self.layout_id or not isValid(self.origin) or not self.origin.isVisible()
+                or (panes.target(self.origin) or -1) != self.source or self._sweep_to(point) is None):
             return False
-        self._sweep_to(point)
         visible = {panel for panel in panes.rendered() if panel.isVisible()}
-        changed_cells, changed_floats = panes.commit_source_drag(self.origin, self.targets & visible, self.source)
+        changed_cells, changed_floats = panes.commit_source_drag(
+            self.origin, visible.intersection(self.targets), self.source)
         self._clear_marks()
         visible = {panel for panel in panes.rendered() if panel.isVisible()}
         marked = {panes.panels[leader] for leader, cells in panes.groups.items()

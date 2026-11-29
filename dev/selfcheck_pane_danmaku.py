@@ -1770,6 +1770,25 @@ class PaneDanmakuTests(unittest.TestCase):
         QTest.qWait(panes.source_drag.clear_timer.interval() + 60)
         self.assertFalse(panes.source_drag.marks)
 
+    def test_drag_from_source_avatar_backtracks_without_changing_the_retracted_pane(self):
+        window = self.wall_window()
+        panes = window.wall.pane_danmaku
+        window._on_layout_changed('3x3')
+        first, second, third = window.wall.tiles[:3]
+        before = {3: first, 4: second, 5: third}
+        window.configure_wall_panes(before)
+        origin, previous, last = (panes.panels[cell] for cell in (3, 4, 5))
+
+        def check(cell):
+            self.assertEqual(panes.bindings(), before)
+            visible = {panel for panel, mark in panes.source_drag.marks.items() if mark.isVisible()}
+            self.assertEqual(visible, {previous, last} if cell == 5 else {previous})
+
+        self.drag_source_over(panes, origin, (5, 4), check=check)
+        self.assertEqual(panes.bindings(), {3: first, 4: first, 5: third})
+        self.assertEqual(panes.cells_for(3), (3, 4))
+        self.assertNotIn(last, panes.source_drag.marks)
+
     def test_drag_from_unassigned_avatar_clears_and_merges_adjacent_panes(self):
         from ddm.pane_danmaku import decode_panels, validate_panels
 
