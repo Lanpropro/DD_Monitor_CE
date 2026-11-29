@@ -1689,7 +1689,7 @@ class PaneDanmakuTests(unittest.TestCase):
         wall.restore_corner_ratios(dict(width=2 / 3, bottom=[.3, .7]))
         self.assertEqual(wall.tiles[0].geometry(), main)
 
-    def drag_source_over(self, panes, origin, cells, *, check, cancel=None):
+    def drag_source_over(self, panes, origin, cells, *, check, cancel=None, reenter=False):
         anchor = origin.source_picker.anchor
         drag = panes.source_drag
         wall = panes.wall
@@ -1710,12 +1710,21 @@ class PaneDanmakuTests(unittest.TestCase):
                 send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
                 self.assertTrue(drag.dragging)
                 check(cell)
-            if cancel == 'outside':
-                point = wall.mapToGlobal(QPoint(-20, -20))
-                send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
+            if cancel == 'outside' or reenter:
+                outside = wall.mapToGlobal(QPoint(-20, -20))
+                send(QEvent.MouseMove, outside, Qt.NoButton, Qt.LeftButton)
+                self.assertTrue(drag.dragging)
+                self.assertFalse(any(mark.isVisible() for mark in drag.marks.values()))
+                if reenter:
+                    send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
+                    check(cells[-1])
+                else:
+                    point = outside
             elif cancel == 'origin':
                 point = anchor.mapToGlobal(anchor.rect().center())
                 send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
+                self.assertTrue(drag.dragging)
+                self.assertFalse(any(mark.isVisible() for mark in drag.marks.values()))
             elif cancel == 'escape':
                 QTest.keyClick(anchor, Qt.Key_Escape)
             send(QEvent.MouseButtonRelease, point, Qt.LeftButton, Qt.NoButton)
@@ -1753,7 +1762,7 @@ class PaneDanmakuTests(unittest.TestCase):
                 self.drag_source_over(panes, origin, (5,), check=check, cancel=cancel)
                 self.assertEqual(panes.bindings(), before)
             apply.assert_not_called()
-            self.drag_source_over(panes, origin, (5,), check=check)
+            self.drag_source_over(panes, origin, (5,), check=check, reenter=True)
             apply.assert_called_once()
         self.assertEqual(panes.bindings(), {3: first, 4: first, 5: first, 8: -1})
         self.assertEqual(panes.cells_for(3), (3, 4, 5))

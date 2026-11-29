@@ -77,7 +77,7 @@ class PaneSourceDrag(QObject):
                 self.targets = set()
                 self.anchor.setDown(False)
                 self.owner.grabMouse(QCursor(Qt.ClosedHandCursor))
-            self._sweep_to(point)
+            self._preview_marks(self._sweep_to(point) is not None)
             return True
         if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
             dragged = self.dragging
@@ -102,14 +102,31 @@ class PaneSourceDrag(QObject):
         delta = point - start
         # Coalesced mouse moves can span a whole pane. Check the path between events.
         steps = max(1, (max(abs(delta.x()), abs(delta.y())) + 23) // 24)
+        target = None
         for step in range(1, steps + 1):
             if not self.dragging:
-                break
-            panel = self._target_at(start + delta * (step / steps))
-            if panel is not None and panel not in self.targets:
-                self.targets.add(panel)
-                text = '待清空所属' if self.source == -1 else '待切换主播'
+                return None
+            target = self._target_at(start + delta * (step / steps))
+            if target is not None:
+                self.targets.add(target)
+        return target
+
+    def _preview_marks(self, show):
+        if not show:
+            for mark in self.marks.values():
+                if isValid(mark):
+                    mark.hide()
+            return
+        text = '待清空所属' if self.source == -1 else '待切换主播'
+        for panel in self.targets:
+            if not isValid(panel) or not panel.isVisible():
+                continue
+            mark = self.marks.get(panel)
+            if mark is None:
                 self.marks[panel] = SourceChangeMark(panel, text)
+            elif mark.isHidden():
+                mark.show()
+                mark.raise_()
 
     def _target_at(self, point):
         rendered = set(self.controller.rendered())
