@@ -53,6 +53,15 @@ class DrawerDragButton(QPushButton):
             self._origin = None
         super().mouseReleaseEvent(event)
 
+    def mouseDoubleClickEvent(self, event):
+        if self.handle and event.button() == Qt.LeftButton:
+            self._origin = None
+            self.setDown(False)
+            self.resizeRequested.emit(0)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def _finish(self, accepted):
         dragged = self._dragging
         self._origin, self._dragging = None, False
@@ -223,11 +232,13 @@ class SuperChatDrawer(QFrame):
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
         self.empty = QLabel('暂无醒目留言', alignment=Qt.AlignCenter)
+        self.empty.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         box.addWidget(self.empty, 1)
         self.scroll = QScrollArea()
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         self.scroll.setAccessibleName('醒目留言时间线，最新消息在底部')
         self.scroll.setFocusPolicy(Qt.StrongFocus)
         self.feed = QWidget()
@@ -244,10 +255,13 @@ class SuperChatDrawer(QFrame):
         self.handle = DrawerDragButton(self, handle=True)
         self.handle.setObjectName('SCFeedResize')
         self.handle.setFixedHeight(23)
-        self.handle.setToolTip('向上拖到底后松手收回，也可用方向键调整或按 Home 收回')
-        self.handle.setAccessibleName('调整 SC 抽屉高度')
+        self.handle.setToolTip('上拖到底后松手或双击即可收起。方向键调整高度，Home 收回。')
+        self.handle.setAccessibleName('调整 SC 抽屉高度，双击收起')
         self.handle.resizeRequested.connect(self._keyboard_resize)
-        box.addWidget(self.handle)
+        self.handle_row = QHBoxLayout()
+        self.handle_row.setContentsMargins(8, 2, 8, 6)
+        self.handle_row.addWidget(self.handle)
+        box.addLayout(self.handle_row)
         for button in (self.trigger, self.handle):
             button.dragged.connect(self._drag)
             button.dragFinished.connect(self._finish_drag)
@@ -346,7 +360,7 @@ class SuperChatDrawer(QFrame):
             self._drag_origin = self.height() if self.opened else 0
         if self._drag_origin == 0 and offset <= 0 and not self.opened:
             return
-        height = max(self.handle.height(), self._drag_origin + offset)
+        height = max(self.handle_row.minimumSize().height(), self._drag_origin + offset)
         self.handle.setText('松开收回' if height <= self._snap_height() else '')
         self._set_height(height)
 
@@ -365,6 +379,7 @@ class SuperChatDrawer(QFrame):
             self._preferred_height = self.height()
 
     def _keyboard_resize(self, offset):
+        self._snap.stop()
         height = self.height() + offset
         if not offset or height <= self._snap_height():
             self._set_height(0)
@@ -425,7 +440,9 @@ class SuperChatDrawer(QFrame):
                            f'#SCFeedDrawer QLabel {{color:{theme.TEXT1}}}'
                            f'#SCFeedDrawer QScrollArea {{background:{theme.ELEVATED}}}'
                            f'#SCFeedResize {{background:{theme.CONTENT_HOVER};color:{theme.TEXT2};'
-                           f'border:0;border-top:1px solid {theme.BORDER_STRONG};font-size:11px}}'
-                           f'#SCFeedResize:hover, #SCFeedResize:focus {{background:{theme.ACCENT_SOFT}}}')
+                           f'border:1px solid {theme.BORDER_STRONG};border-radius:{theme.RADIUS_MD}px;'
+                           f'font-size:11px;padding:0}}'
+                           f'#SCFeedResize:hover, #SCFeedResize:focus {{background:{theme.ACCENT_SOFT};'
+                           f'border-color:{theme.ACCENT}}}')
         for card in self.cards.values():
             card.refresh_style()

@@ -129,6 +129,9 @@ def check_drawer_widget(app):
         QTest.qWait(30)
         assert drawer.opened and drawer.height() == 250, drawer.height()
         assert not panel.super_chats.isVisible() and panel.body.height() >= 76
+        grip = drawer.handle.geometry()
+        assert grip.left() > 0 and grip.right() < drawer.rect().right()
+        assert grip.bottom() < drawer.rect().bottom()
         assert panel._at_scroll_tail()
         assert drawer._placement[0] == 2
         assert drawer.cards['older'].more.isHidden()
@@ -169,15 +172,23 @@ def check_drawer_widget(app):
         panel.apply_super_chat_settings({'super_chat_drawer_columns': 1})
         assert drawer._placement[0] == 1
         origin = drawer.handle.rect().center()
-        target = origin - QPoint(0, drawer.height() - 35)
+        target = origin - QPoint(0, drawer.height())
         QTest.mousePress(drawer.handle, Qt.LeftButton, pos=origin)
         QTest.mouseMove(drawer.handle, target)
         assert drawer.opened and drawer.handle.text() == '松开收回'
+        assert drawer.handle.geometry().bottom() < drawer.rect().bottom()
         QTest.mouseRelease(drawer.handle, Qt.LeftButton, pos=drawer.handle.rect().center())
         QTest.qWait(250)
         assert not drawer.opened and panel.super_chats.isVisible()
         drawer.trigger.setFocus()
         QTest.keyClick(drawer.trigger, Qt.Key_Space)
+        assert drawer.opened
+        QTest.mouseClick(drawer.handle, Qt.LeftButton)
+        assert drawer.opened
+        QTest.mouseDClick(drawer.handle, Qt.LeftButton)
+        QTest.qWait(20)
+        assert not drawer.opened and panel.super_chats.isVisible()
+        drawer.trigger.click()
         assert drawer.opened
         QTest.keyClick(drawer.handle, Qt.Key_Home)
         assert not drawer.opened
