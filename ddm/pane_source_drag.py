@@ -74,18 +74,22 @@ class PaneSourceDrag(QObject):
                 self.dragging = True
                 self.clear_timer.stop()
                 self._clear_marks()
-                self.changed_cells = set()
-                self.changed_floats = set()
+                self.targets = set()
                 self.anchor.setDown(False)
                 self.owner.grabMouse(QCursor(Qt.ClosedHandCursor))
             self._sweep_to(point)
             return True
         if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
             dragged = self.dragging
-            if dragged and self.controller.wall.layout_id == self.layout_id:
-                self._sweep_to(event.globalPosition().toPoint())
-            self._finish()
+            point = event.globalPosition().toPoint()
+            confirmed = dragged and self._confirm_at(point)
+            self._finish(confirmed=confirmed)
             return dragged
+        if self.dragging and kind in (QEvent.ShortcutOverride, QEvent.KeyPress) and event.key() == Qt.Key_Escape:
+            if kind == QEvent.KeyPress:
+                self._finish()
+            event.accept()
+            return True
         if (kind == QEvent.ApplicationDeactivate
                 or watched is self.owner and kind in (QEvent.Hide, QEvent.Close, QEvent.WindowDeactivate,
                                                        QEvent.UngrabMouse)
@@ -101,54 +105,36 @@ class PaneSourceDrag(QObject):
         for step in range(1, steps + 1):
             if not self.dragging:
                 break
-            self._visit(start + delta * (step / steps))
+            panel = self._target_at(start + delta * (step / steps))
+            if panel is not None and panel not in self.targets:
+                self.targets.add(panel)
+                text = '待清空所属' if self.source == -1 else '待切换主播'
+                self.marks[panel] = SourceChangeMark(panel, text)
 
-    def _visit(self, point):
-        panes = self.controller
-        rendered = set(panes.rendered())
+    def _target_at(self, point):
+        rendered = set(self.controller.rendered())
         panel = widget_at(point)
         while panel is not None and panel not in rendered:
             panel = panel.parentWidget()
-        if panel is None or panel is self.origin or not panel.isVisible():
-            return
-        floating = panes.floating.get(panel)
-        if floating is not None and (floating.cell is None or floating.released):
-            if floating.source == self.source:
-                return
-            panes.choose_source(panel, self.source)
-            if floating.source == self.source:
-                self.changed_floats.add(panel)
-        else:
-            before = dict(panes.bindings())
-            cell = panes.panel_cell(panel)
-            if cell is None or all(before[index] == self.source for index in panes.cells_for(cell)):
-                return
-            panes.choose_source(panel, self.source)
-            changed = {index for index, source in panes.bindings().items() if before.get(index) != source}
-            self.changed_cells.update(changed)
-            if changed and floating is not None:
-                self.changed_floats.add(panel)
-        self._show_marks()
+        return panel if panel is not None and panel is not self.origin and panel.isVisible() else None
 
-    def _show_marks(self):
+    def _confirm_at(self, point):
         panes = self.controller
+        if (panes.wall.layout_id != self.layout_id or self._target_at(point) is None
+                or not isValid(self.origin) or not self.origin.isVisible()
+                or (panes.target(self.origin) or -1) != self.source):
+            return False
+        self._sweep_to(point)
+        visible = {panel for panel in panes.rendered() if panel.isVisible()}
+        changed_cells, changed_floats = panes.commit_source_drag(self.origin, self.targets & visible, self.source)
+        self._clear_marks()
         visible = {panel for panel in panes.rendered() if panel.isVisible()}
         marked = {panes.panels[leader] for leader, cells in panes.groups.items()
-                  if self.changed_cells.intersection(cells)}
-        marked = visible & (marked | self.changed_floats)
-        for panel in self.marks.keys() - marked:
-            mark = self.marks.pop(panel)
-            if isValid(mark):
-                mark.hide()
-                mark.deleteLater()
-        for panel in marked:
+                  if changed_cells.intersection(cells)}
+        for panel in visible & (marked | changed_floats):
             text = '已清空所属' if panes.target(panel) is None else '已切换主播'
-            mark = self.marks.get(panel)
-            if mark is None:
-                self.marks[panel] = SourceChangeMark(panel, text)
-            elif mark.text != text:
-                mark.text = text
-                mark.update()
+            self.marks[panel] = SourceChangeMark(panel, text)
+        return True
 
     def _clear_marks(self):
         for mark in self.marks.values():
@@ -157,14 +143,18 @@ class PaneSourceDrag(QObject):
                 mark.deleteLater()
         self.marks.clear()
 
-    def _finish(self):
+    def _finish(self, *, confirmed=False):
         QApplication.instance().removeEventFilter(self)
         anchor, self.anchor = self.anchor, None
         if self.dragging and isValid(anchor):
             anchor.setDown(False)
         if self.dragging and QWidget.mouseGrabber() is self.owner:
             self.owner.releaseMouse()
-        if self.dragging and self.marks:
-            self.clear_timer.start()
+        if self.dragging:
+            if confirmed and self.marks:
+                self.clear_timer.start()
+            else:
+                self._clear_marks()
+            self.targets.clear()
         self.dragging = False
         self.origin = self.owner = None

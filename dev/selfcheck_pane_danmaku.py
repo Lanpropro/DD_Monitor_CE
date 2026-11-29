@@ -1689,7 +1689,7 @@ class PaneDanmakuTests(unittest.TestCase):
         wall.restore_corner_ratios(dict(width=2 / 3, bottom=[.3, .7]))
         self.assertEqual(wall.tiles[0].geometry(), main)
 
-    def drag_source_over(self, panes, origin, cells, *, check):
+    def drag_source_over(self, panes, origin, cells, *, check, cancel=None):
         anchor = origin.source_picker.anchor
         drag = panes.source_drag
         wall = panes.wall
@@ -1710,54 +1710,94 @@ class PaneDanmakuTests(unittest.TestCase):
                 send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
                 self.assertTrue(drag.dragging)
                 check(cell)
+            if cancel == 'outside':
+                point = wall.mapToGlobal(QPoint(-20, -20))
+                send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
+            elif cancel == 'origin':
+                point = anchor.mapToGlobal(anchor.rect().center())
+                send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
+            elif cancel == 'escape':
+                QTest.keyClick(anchor, Qt.Key_Escape)
             send(QEvent.MouseButtonRelease, point, Qt.LeftButton, Qt.NoButton)
         self.assertFalse(drag.dragging)
         self.assertFalse(origin.source_picker.expanded)
-        self.assertTrue(drag.clear_timer.isActive())
+        self.assertEqual(drag.clear_timer.isActive(), cancel is None)
+        if cancel:
+            self.assertFalse(drag.marks)
 
     def test_drag_from_source_avatar_copies_to_each_passed_pane(self):
         window = self.wall_window()
         wall, panes = window.wall, window.wall.pane_danmaku
         window._on_layout_changed('3x3')
         first, second, third = wall.tiles[:3]
-        window.configure_wall_panes({3: first, 4: second, 5: third, 8: -1})
+        before = {3: first, 4: second, 5: third, 8: -1}
+        window.configure_wall_panes(before)
         origin = panes.panels[3]
         picker = origin.source_picker
         QTest.mouseClick(picker.anchor, Qt.LeftButton)
         self.assertTrue(picker.expanded)
-        self.assertEqual(panes.bindings(), {3: first, 4: second, 5: third, 8: -1})
+        self.assertEqual(panes.bindings(), before)
         picker.set_expanded(False, animate=False)
 
-        def check(cell):
-            self.assertIs(panes.bindings()[cell], first)
-            self.assertIs(panes.bindings()[4], first)
-            self.assertEqual(panes.bindings()[8], -1)
-            self.assertTrue(any(mark.text == '已切换主播' and mark.isVisible()
-                                for mark in panes.source_drag.marks.values()))
+        def check(_cell):
+            self.assertEqual(panes.bindings(), before)
+            self.assertIs(panes.target(panes.panels[4]), second)
+            self.assertIs(panes.target(panes.panels[5]), third)
+            marks = panes.source_drag.marks
+            for cell in (4, 5):
+                self.assertTrue(marks[panes.panels[cell]].isVisible())
+                self.assertEqual(marks[panes.panels[cell]].text, '待切换主播')
 
-        self.drag_source_over(panes, origin, (5,), check=check)
+        with patch.object(panes, 'apply', wraps=panes.apply) as apply:
+            for cancel in ('outside', 'origin', 'escape'):
+                self.drag_source_over(panes, origin, (5,), check=check, cancel=cancel)
+                self.assertEqual(panes.bindings(), before)
+            apply.assert_not_called()
+            self.drag_source_over(panes, origin, (5,), check=check)
+            apply.assert_called_once()
+        self.assertEqual(panes.bindings(), {3: first, 4: first, 5: first, 8: -1})
         self.assertEqual(panes.cells_for(3), (3, 4, 5))
+        self.assertEqual({mark.text for mark in panes.source_drag.marks.values()}, {'已切换主播'})
         QTest.qWait(panes.source_drag.clear_timer.interval() + 60)
         self.assertFalse(panes.source_drag.marks)
 
     def test_drag_from_unassigned_avatar_clears_and_merges_adjacent_panes(self):
+        from ddm.pane_danmaku import decode_panels, validate_panels
+
         window = self.wall_window()
         wall, panes = window.wall, window.wall.pane_danmaku
         window._on_layout_changed('3x3')
-        first, second = wall.tiles[:2]
-        window.configure_wall_panes({3: first, 4: -1, 5: second})
-        origin = panes.panels[4]
+        second = wall.tiles[1]
+        before = {3: -1, 4: second, 5: -1}
+        window.configure_wall_panes(before)
+        origin = panes.panels[3]
 
         def check(cell):
-            self.assertEqual(panes.bindings()[cell], -1)
-            self.assertTrue(any(mark.text == '已清空所属' and mark.isVisible()
-                                for mark in panes.source_drag.marks.values()))
+            self.assertEqual(panes.bindings(), before)
+            self.assertEqual(panes.cells_for(3), (3,))
+            self.assertEqual(panes.source_drag.marks[panes.panels[cell]].text, '待清空所属')
 
-        self.drag_source_over(panes, origin, (3, 5), check=check)
-        merged, = panes.rendered()
-        self.assertIsNone(panes.target(merged))
-        self.assertEqual(merged.geometry(), panes.rectangles[3].united(panes.rectangles[5]))
-        self.assertEqual(panes.bindings(), {3: -1, 4: -1, 5: -1})
+        self.drag_source_over(panes, origin, (4,), check=check, cancel='outside')
+        self.assertEqual(panes.bindings(), before)
+        self.drag_source_over(panes, origin, (4,), check=check)
+        self.assertEqual(panes.cells_for(3), (3, 4))
+        self.assertEqual(panes.cells_for(5), (5,))
+        self.assertTrue(all(panes.target(panel) is None for panel in panes.rendered()))
+        self.assertEqual({mark.text for mark in panes.source_drag.marks.values()}, {'已清空所属'})
+        saved = panes.state()['3x3']
+        self.assertEqual(saved[0]['unassigned_group'], saved[1]['unassigned_group'])
+        self.assertEqual(saved[2], {'cell': 5, 'source': -1})
+        self.assertEqual(window.room_preset_control.snapshot()['layout']['panels'], saved)
+        window.configure_wall_panes(decode_panels(validate_panels(saved, 9), lambda source: source))
+        self.assertEqual(panes.cells_for(3), (3, 4))
+        self.assertEqual(panes.cells_for(5), (5,))
+
+        before = {3: -1, 4: -1, 5: -1}
+        window.configure_wall_panes(before)
+        self.assertEqual(len(panes.rendered()), 3)
+        self.drag_source_over(panes, panes.panels[3], (4,), check=check)
+        self.assertEqual(panes.cells_for(3), (3, 4))
+        self.assertEqual(panes.cells_for(5), (5,))
 
     def test_rectangular_merges_never_cover_unrelated_cells_and_follow_source_changes(self):
         window = self.wall_window()
@@ -1767,7 +1807,7 @@ class PaneDanmakuTests(unittest.TestCase):
         cases = [({3: first, 4: first}, 1), ({3: first, 6: first}, 1),
                  ({3: first, 4: first, 6: first, 7: first}, 1),
                  ({3: first, 7: first}, 2), ({3: first, 4: second}, 2),
-                 ({3: -1, 4: -1}, 1), ({3: first, 4: first, 6: first}, 2)]
+                 ({3: -1, 4: -1}, 2), ({3: first, 4: first, 6: first}, 2)]
         for bindings, count in cases:
             with self.subTest(cells=tuple(bindings), count=count):
                 window.configure_wall_panes(bindings)
