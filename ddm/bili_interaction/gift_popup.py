@@ -7,11 +7,12 @@ from PySide6.QtGui import QCursor,QLinearGradient,QPainter,QPainterPath,QPen
 from PySide6.QtWidgets import (QGridLayout,QHBoxLayout,QLabel,QLineEdit,
     QMessageBox,QPushButton,QScrollArea,QSizePolicy,QSpacerItem,QStackedWidget,QTabBar,QVBoxLayout,QWidget)
 from ddm import config,theme
+from ddm.playback_controls import RefreshButton
 from .emoticons import _style_button
 from .gift_api import find_gift,format_battery
 from .gift_controller import GiftPanelState
 from .gift_media import GiftMediaLoader,GiftImageLabel
-from .popup import AnchoredPopup,RefreshSpinner,picker_style
+from .popup import AnchoredPopup,picker_style
 
 def _quantity_valid(item,count,wallet):
     return (type(count) is int and 0<count<=item.max_count and
@@ -39,7 +40,10 @@ class GiftButton(QPushButton):
 class SuperChatGiftButton(QPushButton):
     def __init__(self, parent=None):
         super().__init__(parent)
-        _style_button(self, diameter=32)
+        self.setObjectName('SuperChatGiftButton')
+        self.setFixedSize(32, 32)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
         self.setToolTip('发送醒目留言（SC）')
         self.setAccessibleName('发送醒目留言')
 
@@ -207,13 +211,11 @@ class GiftPopup(AnchoredPopup):
         self.wallet_label.setMinimumWidth(0)
         self.wallet_label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         self.wallet_label.setMaximumHeight(theme.TILE_CONTROL_HEIGHT*3)
-        self.refresh_spinner=RefreshSpinner()
-        header.addWidget(self.refresh_spinner,0,Qt.AlignVCenter)
         self.super_chat_button = SuperChatGiftButton()
         self.super_chat_button.clicked.connect(self.superChatRequested)
         header.addWidget(self.super_chat_button)
-        self.refresh_button=QPushButton('刷新');_style_button(self.refresh_button)
-        self.refresh_button.setFixedSize(48,theme.TILE_CONTROL_HEIGHT)
+        self.refresh_button=RefreshButton(object_name='BarIcon')
+        self.refresh_button.setAccessibleName('刷新直播间礼物与余额')
         self.refresh_button.clicked.connect(self.refreshRequested);header.addWidget(self.refresh_button)
         row.addLayout(header);self.status=QLabel();self.status.setWordWrap(True);row.addWidget(self.status)
         self.tabs=QTabBar();self.tabs.setObjectName('GiftTabs');self.tabs.setExpanding(False);self.tabs.setUsesScrollButtons(True)
@@ -229,7 +231,12 @@ class GiftPopup(AnchoredPopup):
         self.resize(400,340)
         self._theme()
     def _theme(self):
-        self.setStyleSheet(picker_style())
+        self.setStyleSheet(picker_style() + f'''
+            QPushButton#SuperChatGiftButton {{
+                background: transparent; border: 1px solid transparent; border-radius: 8px;
+            }}
+            QPushButton#SuperChatGiftButton:focus {{border-color: {theme.ACCENT};}}
+        ''')
         self.quantity_popup.setStyleSheet(picker_style())
     def set_state(self,state):
         if self._closed:return
@@ -245,7 +252,7 @@ class GiftPopup(AnchoredPopup):
         feedback='正在赠送…' if state.sending else state.feedback
         self.wallet_label.setText(wallet+('　'+feedback if feedback else ''))
         self.wallet_label.setToolTip(feedback)
-        self.refresh_spinner.set_busy(bool(state.loading))
+        self.refresh_button.set_refreshing(bool(state.loading))
         self.refresh_button.setEnabled(not state.loading)
         errors=[x for x in (state.catalog_error,state.wallet_error,state.bag_error) if x]
         self.status.setText('；'.join(errors))
@@ -415,14 +422,14 @@ class GiftPopup(AnchoredPopup):
         self._sc_layout.addWidget(page)
         self._pages.setCurrentWidget(self._sc_body)
         self.setAccessibleName('直播间礼物 · 醒目留言')
-        screen = self._anchor.screen().availableGeometry()
-        self.resize(min(430, screen.width()), min(590, screen.height()))
+        self._upward_size = QSize(430, 590)
         self.layout().activate()
         self.place_at(self._anchor)
         page.editor.setFocus()
 
     def _discard_super_chat(self):
         page, self._sc_page = self._sc_page, None
+        self._upward_size = None
         if page is not None:
             page.discard()
             self._sc_layout.removeWidget(page)

@@ -43,7 +43,8 @@ class BiliInteraction:
 
     def __init__(self, manager):
         self.context = PluginContext(manager, 'bili_live')
-        self.session = BiliSession(self.context)
+        accounts = getattr(manager.window, 'account_control', None)
+        self.session = BiliSession(self.context, account_profile=getattr(accounts, 'bili_display_profile', None))
         self.coordinator = GiftCoordinator()
         self.controls = weakref.WeakSet()
         self.context.register_tile_control('interaction', self._make_control, priority=100)

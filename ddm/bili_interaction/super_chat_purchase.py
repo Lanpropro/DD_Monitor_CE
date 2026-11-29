@@ -1,4 +1,6 @@
 """Room-bound Super Chat editor and explicit purchase confirmation."""
+import re
+
 from PySide6.QtCore import QRegularExpression, QSize, Qt, Signal, Slot
 from PySide6.QtGui import QIcon, QRegularExpressionValidator
 from PySide6.QtWidgets import (
@@ -6,8 +8,11 @@ from PySide6.QtWidgets import (
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from ddm import theme
-from ddm.ui import ActionButton
+from ddm import bili, theme
+from ddm.playback_controls import RefreshButton
+from ddm.super_chat_avatar import SuperChatAvatar
+from ddm.super_chat_widgets import SuperChatAvatarView
+from ddm.ui import ActionButton, ElidedLabel
 from . import super_chat_api as api
 from .gift_api import format_battery
 from .super_chat_draft import SuperChatDraftPreview
@@ -46,12 +51,11 @@ class SuperChatPurchasePage(QWidget):
     def __init__(self, room, session, snapshot, coordinator, parent):
         super().__init__(parent)
         self.room_id = room['room_id']
-        self.room_name = str(room.get('uname') or '')
         self.session, self.snapshot, self.coordinator = session, snapshot, coordinator
         self.offer = None
         self.custom_button = None
         self.battery_icon = QIcon(theme.asset('bili-battery.png'))
-        self._load_worker = self._send_worker = self._review = None
+        self._room_worker = self._load_worker = self._send_worker = self._review = None
         self._closed = self._locked = False
         self._token = (id(self), 0, snapshot.generation)
 
@@ -64,8 +68,20 @@ class SuperChatPurchasePage(QWidget):
         header.addWidget(self.back_button)
         header.addWidget(QLabel('醒目留言（SC）'), 1, Qt.AlignCenter)
         layout.addLayout(header)
-        self.room_label = QLabel(self._room_text(self.room_id), textFormat=Qt.PlainText, wordWrap=True)
-        layout.addWidget(self.room_label)
+        recipient = QHBoxLayout()
+        recipient.setSpacing(7)
+        self.room_label = ElidedLabel()
+        self.room_label.setTextFormat(Qt.PlainText)
+        self.room_label.setAccessibleName('收件主播')
+        self.room_avatar_image = SuperChatAvatar(self)
+        self.room_avatar = SuperChatAvatarView(self, image=self.room_avatar_image, name=self.room_label)
+        self.room_avatar_image.changed.connect(self.room_avatar.update)
+        recipient.addWidget(QLabel('送给'))
+        recipient.addWidget(self.room_avatar)
+        recipient.addWidget(self.room_label, 1)
+        layout.addLayout(recipient)
+        self._room_name = ''
+        self._set_room_profile(room)
         self.steps = QStackedWidget()
         layout.addWidget(self.steps, 1)
         self.edit_page = QWidget()
@@ -75,6 +91,7 @@ class SuperChatPurchasePage(QWidget):
         form.setSpacing(9)
         content = _scroll_content(form)
         self.preview = SuperChatDraftPreview()
+        self.preview.set_profile(*session.display_profile(snapshot.generation))
         self.editor = self.preview.editor
         self.editor.textChanged.connect(self._update)
         content.addWidget(self.preview)
@@ -92,10 +109,6 @@ class SuperChatPurchasePage(QWidget):
             self.tier_grid.setColumnStretch(column, 1)
         self.tier_panel.hide()
         content.addWidget(self.tier_panel)
-        content.addStretch(1)
-        self.eligibility = QLabel(textFormat=Qt.PlainText, wordWrap=True)
-        self.eligibility.hide()
-        form.addWidget(self.eligibility)
 
         self.custom_row = QWidget()
         custom = QHBoxLayout(self.custom_row)
@@ -111,12 +124,16 @@ class SuperChatPurchasePage(QWidget):
         custom.addWidget(self.custom_input, 1)
         custom.addWidget(self._battery_label())
         self.custom_row.hide()
-        form.addWidget(self.custom_row)
+        content.addWidget(self.custom_row)
+        self.eligibility = QLabel(textFormat=Qt.PlainText, wordWrap=True)
+        self.eligibility.hide()
+        content.addWidget(self.eligibility)
+        content.addStretch(1)
         self.feedback = QLabel(textFormat=Qt.PlainText, wordWrap=True)
 
         row = QHBoxLayout()
         row.addWidget(self.feedback, 1)
-        self.refresh_button = ActionButton('刷新')
+        self.refresh_button = RefreshButton(object_name='BarIcon')
         self.refresh_button.setAccessibleName('刷新醒目留言档位与余额')
         self.refresh_button.setToolTip('刷新档位与余额')
         self.refresh_button.clicked.connect(self.load)
@@ -179,8 +196,37 @@ class SuperChatPurchasePage(QWidget):
         coordinator.completed.connect(self._sent)
         self._update()
 
-    def _room_text(self, room_id):
-        return f'{self.room_name}（直播间 {room_id}）' if self.room_name else f'B 站直播间 {room_id}'
+    def _set_room_profile(self, room, *, loading=True):
+        name = str(room.get('uname') or '').strip()
+        if name and not re.fullmatch(r'(?:(?:B\s*站)?(?:直播间|房间)\s*)?\d+', name):
+            self._room_name = name
+        if room.get('face'):
+            self.room_avatar_image.set_url(room['face'])
+        self.room_label.setText(self._room_name or ('主播资料加载中…' if loading else '主播资料暂不可用'))
+        self.room_label.setToolTip(self._room_name)
+        self.room_avatar.update()
+
+    def _load_room_profile(self):
+        if self._room_worker is not None or (self._room_name and self.room_avatar_image.url):
+            return
+        self._set_room_profile({})
+        room_id = self.room_id
+        worker = self._room_worker = Request(
+            self._token, lambda _cookies: bili.room_info(room_id), cookies={},
+            account_generation=self.snapshot.generation)
+        worker.completed.connect(self._room_profile_loaded)
+        worker.failed.connect(self._room_profile_failed)
+        start_worker(worker)
+
+    @Slot(object, object)
+    def _room_profile_loaded(self, _token, room):
+        self._room_worker = None
+        if not self._closed:
+            self._set_room_profile(room or {}, loading=False)
+
+    @Slot(object, object)
+    def _room_profile_failed(self, token, _error):
+        self._room_profile_loaded(token, None)
 
     def _battery_label(self):
         label = QLabel()
@@ -261,6 +307,7 @@ class SuperChatPurchasePage(QWidget):
         if self.coordinator.busy:
             self.feedback.setText('已有订单正在处理，完成后可刷新。')
             return
+        self._load_room_profile()
         self.offer = None
         self.custom_input.clear()
         self.custom_row.hide()
@@ -281,8 +328,8 @@ class SuperChatPurchasePage(QWidget):
         if self._closed:
             return
         self.offer = offer
-        self.room_label.setText(self._room_text(offer.room_id))
-        self.preview.set_profile(offer.display_name, offer.avatar_url)
+        self.session.remember_profile(self.snapshot.generation, offer.display_name, offer.avatar_url)
+        self.preview.set_profile(*self.session.display_profile(self.snapshot.generation))
         self._show_tiers(offer.tiers, offer.custom_amount)
         restricted = [f'{_cost_text(tier)}档 · {tier.disabled_reason}' for tier in offer.tiers if tier.disabled_reason]
         self.eligibility.setText('\n'.join(restricted))
@@ -309,6 +356,7 @@ class SuperChatPurchasePage(QWidget):
         self.preview.length.setText(f'{count}/{tier.limit}' if tier else str(count))
         idle = not (self._closed or self._locked or self.coordinator.busy or self._send_worker or self._review)
         self.back_button.setEnabled(self._send_worker is None)
+        self.refresh_button.set_refreshing(self._load_worker is not None)
         self.refresh_button.setEnabled(idle and self._load_worker is None)
         self.tier_panel.setEnabled(idle and self.offer is not None)
         self.custom_row.setVisible(self._custom_selected())
@@ -392,6 +440,6 @@ class SuperChatPurchasePage(QWidget):
     def discard(self):
         self._closed = True
         self._review = None
-        for worker in (self._load_worker, self._send_worker):
+        for worker in (self._room_worker, self._load_worker, self._send_worker):
             if worker is not None:
                 worker.cancel()

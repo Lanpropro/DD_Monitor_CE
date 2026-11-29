@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
@@ -19,7 +20,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPixmap, QTextCharFormat
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
 from ddm import bili, config, plugins
 from ddm.app import MainWindow
 from ddm.bili_interaction.composer import DanmakuComposer
@@ -27,8 +28,10 @@ from ddm.bili_interaction.emoticon_order import EmoticonOrder
 from ddm.bili_interaction.emoticons import EmoticonPopup
 from ddm.bili_interaction.gift_api import GiftItem
 from ddm.bili_interaction.gift_controller import GiftController
+from ddm.bili_interaction.popup import upward_popup_geometry
 from ddm.bili_interaction import super_chat_api as sc
 from ddm.danmaku_widgets import DanmakuPanel
+from ddm.super_chat_model import super_chat_palette
 
 APP = QApplication.instance() or QApplication([])
 
@@ -226,6 +229,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         standard = sc.SuperChatTier(4, 2, 30, 60, 50)
         offer = replace(SuperChatOrderTests.offer, custom_amount=True, wallet=50000, tiers=(restricted, standard))
         with patch.object(GiftController, 'load'), \
+                patch.object(bili, 'room_info', return_value=None), \
                 patch.object(sc, 'load_offer', return_value=offer), \
                 patch.object(sc, 'send_super_chat', return_value=sc.SuperChatReceipt('fixture', True)) as send:
             composer.gift_button.click()
@@ -286,6 +290,94 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             popup.super_chat_button.click()
             composer.set_room('202')
             self.assertIsNone(popup._sc_page)
+
+    def test_super_chat_above_anchor_uses_available_height(self):
+        self.assertEqual(upward_popup_geometry(0, 960, 410, 32, 590, 175, 6), (0, 404))
+        self.assertEqual(upward_popup_geometry(0, 960, 720, 32, 590, 175, 6), (124, 590))
+        self.assertEqual(upward_popup_geometry(0, 960, 90, 32, 590, 175, 6), (128, 590))
+
+    def test_super_chat_shows_cached_sender_while_room_and_offer_load(self):
+        window = self.window
+        screen = window.screen().availableGeometry()
+        window.setGeometry(screen.left(), screen.top(), 900, 390)
+        window.show()
+        APP.processEvents()
+        composer, = window.wall.tiles[0].bottom.findChildren(DanmakuComposer)
+        composer.set_room('101', room={'uname': '房间 101'})
+        avatar = QPixmap(32, 32)
+        avatar.fill(Qt.cyan)
+        window._on_account_loaded({'uname': '侧栏账号', 'face': 'https://i0.hdslb.com/sender.png',
+                                   '_pixmap': avatar})
+        room = {'uname': '收件主播示例', 'face': 'https://i0.hdslb.com/anchor.png'}
+        tiers = tuple(sc.SuperChatTier(index, index, price, seconds, 50)
+                      for index, (price, seconds) in enumerate(
+                          [(30, 60), (50, 120), (100, 300), (500, 1800), (1000, 3600), (2000, 7200)], 1))
+        offer = replace(SuperChatOrderTests.offer, custom_amount=True, wallet=80000, tiers=tiers)
+        ready = Event()
+        self.addCleanup(ready.set)
+
+        def delayed_offer(*_args, **_kwargs):
+            ready.wait(3)
+            return offer
+
+        def header_color(page):
+            image = page.preview.header.grab().toImage()
+            return image.pixelColor(image.width() // 2, 5).name().upper()
+
+        with patch.object(GiftController, 'load'), patch.object(bili, 'room_info', return_value=room), \
+                patch('ddm.super_chat.load_cached_image', return_value=avatar) as images, \
+                patch.object(sc, 'load_offer', side_effect=delayed_offer):
+            composer.gift_button.click()
+            popup = composer.gift_popup
+            popup.super_chat_button.click()
+            page = popup._sc_page
+            APP.processEvents()
+            self.assertIsNone(page.offer)
+            self.assertEqual(page.preview.name.text(), '侧栏账号')
+            self.assertIs(page.preview.avatar_image.pixmap, avatar)
+            self.assertNotIn('101', page.room_label.text())
+            self.assertEqual(page.preview.price.text(), '')
+            default_color = super_chat_palette(30)['background_color']
+            self.assertEqual(header_color(page), default_color)
+            self.assertEqual(popup.refresh_button.text(), '')
+            self.assertEqual(page.refresh_button.text(), '')
+            anchor_top = composer.gift_button.mapToGlobal(QPoint()).y()
+            self.assertLess(popup.height(), 590)
+            self.assertGreaterEqual(popup.y(), screen.top())
+            self.assertEqual(popup.y() + popup.height(), anchor_top - 6)
+            for _ in range(100):
+                if page.room_label.text() == room['uname']:
+                    break
+                QTest.qWait(10)
+            self.assertEqual(page.room_label.text(), room['uname'])
+            self.assertIs(page.room_avatar_image.pixmap, avatar)
+            images.assert_called_once_with(room['face'], 'sc-avatars')
+            ready.set()
+            for _ in range(100):
+                if page.offer:
+                    break
+                QTest.qWait(10)
+            APP.processEvents()
+            self.assertEqual(page.preview.name.text(), '侧栏账号')
+            scroll = page.edit_page.findChild(QScrollArea).verticalScrollBar()
+            self.assertGreater(scroll.maximum(), 0)
+            page.custom_button.click()
+            page.custom_input.setText('490')
+            self.assertEqual(header_color(page), default_color)
+            page.custom_input.setText('500')
+            self.assertEqual(header_color(page), super_chat_palette(50)['background_color'])
+            page.custom_input.clear()
+            self.assertEqual(header_color(page), default_color)
+            page.back_button.click()
+            self.assertIsNone(popup._upward_size)
+            popup.super_chat_button.click()
+            self.assertEqual(popup._sc_page.preview.name.text(), '侧栏账号')
+            self.assertIs(popup._sc_page.preview.avatar_image.pixmap, avatar)
+            bili.set_login_cookies('other-session', 'other-csrf', 'fake-device')
+            window.plugins.notify_credentials('bilibili')
+            self.assertIsNone(popup._sc_page)
+            snapshot = composer.session.snapshot()
+            self.assertEqual(composer.session.display_profile(snapshot.generation), ('', '', None))
 
     def test_emoticon_picker_keeps_larger_cells_clickable_and_scrollable(self):
         tile = self.window.wall.tiles[0]

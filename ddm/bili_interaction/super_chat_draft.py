@@ -21,11 +21,11 @@ class SuperChatDraftPreview(QWidget):
         header = QHBoxLayout(self.header)
         header.setContentsMargins(12, 9, 12, 9)
         header.setSpacing(9)
+        self.name = QLabel('B 站账号', textFormat=Qt.PlainText)
         self.avatar_image = SuperChatAvatar(self)
-        self.avatar = SuperChatAvatarView(self.header)
+        self.avatar = SuperChatAvatarView(self.header, image=self.avatar_image, name=self.name)
         self.avatar.setFixedSize(32, 32)
         self.avatar_image.changed.connect(self.avatar.update)
-        self.name = QLabel('B 站账号', textFormat=Qt.PlainText)
         self.price = QLabel(textFormat=Qt.PlainText)
         header.addWidget(self.avatar)
         header.addWidget(self.name, 1)
@@ -49,29 +49,25 @@ class SuperChatDraftPreview(QWidget):
         self.length.setAccessibleName('醒目留言字数')
         body.addWidget(self.length)
         layout.addWidget(self.body, 1)
-        self._tier_price = -1
+        self._tier_price = None
         self.show_tier(None)
 
-    def set_profile(self, name, avatar_url):
+    def set_profile(self, name, avatar_url, pixmap=None):
         self.name.setText(name or 'B 站账号')
         self.name.setToolTip(name)
-        self.avatar_image.set_url(avatar_url)
+        self.avatar_image.set_url(avatar_url, pixmap=pixmap)
         self.avatar.update()
 
     def show_tier(self, tier, battery_amount=None):
-        price = tier.price if tier else 0
-        display = f'{battery_amount} 电池' if battery_amount is not None else format_price(price) if tier else ''
+        price = battery_amount // 10 if battery_amount is not None else tier.price if tier else 30
+        display = f'{battery_amount} 电池' if battery_amount is not None else format_price(tier.price) if tier else ''
         if (price, display) == self._tier_price:
             return
         self._tier_price = (price, display)
         self.price.setText(display)
-        if tier:
-            palette = super_chat_palette(price)
-            header, body = palette['background_color'], palette['background_bottom_color']
-            header_ink, body_ink = readable_text_color(header).name(), readable_text_color(body).name()
-        else:
-            header, body = 'palette(alternate-base)', 'palette(base)'
-            header_ink = body_ink = 'palette(window-text)'
+        palette = super_chat_palette(price)
+        header, body = palette['background_color'], palette['background_bottom_color']
+        header_ink, body_ink = readable_text_color(header).name(), readable_text_color(body).name()
         self.header.setStyleSheet(f'#SCDraftHeader {{background: {header}; border-top-left-radius: 10px;'
                                   'border-top-right-radius: 10px}')
         self.name.setStyleSheet(f'background: transparent; color: {header_ink}; font-weight: 600')

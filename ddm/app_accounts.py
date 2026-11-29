@@ -12,6 +12,7 @@ from . import theme
 class AppAccounts:
     def __init__(self, host):
         self.host = host
+        self._bili_profile_generation = None
 
     def follow_platforms(self) -> dict:
         host = self.host
@@ -181,8 +182,17 @@ class AppAccounts:
 
     def on_account_loaded(self, account: dict) -> None:
         host = self.host
+        snapshot = host.plugins.credentials('bilibili')
+        self._bili_profile_generation = snapshot.generation if snapshot else None
         host._accounts["bilibili"] = dict(account)
         host._render_account()
+
+    def bili_display_profile(self, generation):
+        if generation == self._bili_profile_generation:
+            account = self.host._accounts.get('bilibili', {})
+            if not account.get('_login_expired'):
+                return account.get('uname', ''), account.get('face', ''), account.get('_pixmap')
+        return '', '', None
 
     def clear_platform_account(self, kind: str) -> None:
         host = self.host
