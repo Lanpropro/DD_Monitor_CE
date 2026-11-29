@@ -1689,6 +1689,76 @@ class PaneDanmakuTests(unittest.TestCase):
         wall.restore_corner_ratios(dict(width=2 / 3, bottom=[.3, .7]))
         self.assertEqual(wall.tiles[0].geometry(), main)
 
+    def drag_source_over(self, panes, origin, cells, *, check):
+        anchor = origin.source_picker.anchor
+        drag = panes.source_drag
+        wall = panes.wall
+
+        def hit(point):
+            return next((panel.body.viewport() for panel in panes.rendered() if panel.isVisible()
+                         and panel.rect().contains(panel.mapFromGlobal(point))), None)
+
+        def send(kind, point, button, buttons):
+            event = QMouseEvent(kind, QPointF(anchor.mapFromGlobal(point)), QPointF(point),
+                                button, buttons, Qt.NoModifier)
+            self.app.sendEvent(anchor, event)
+
+        with patch('ddm.pane_source_drag.widget_at', side_effect=hit):
+            QTest.mousePress(anchor, Qt.LeftButton, pos=anchor.rect().center())
+            for cell in cells:
+                point = wall.mapToGlobal(panes.rectangles[cell].center())
+                send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
+                self.assertTrue(drag.dragging)
+                check(cell)
+            send(QEvent.MouseButtonRelease, point, Qt.LeftButton, Qt.NoButton)
+        self.assertFalse(drag.dragging)
+        self.assertFalse(origin.source_picker.expanded)
+        self.assertTrue(drag.clear_timer.isActive())
+
+    def test_drag_from_source_avatar_copies_to_each_passed_pane(self):
+        window = self.wall_window()
+        wall, panes = window.wall, window.wall.pane_danmaku
+        window._on_layout_changed('3x3')
+        first, second, third = wall.tiles[:3]
+        window.configure_wall_panes({3: first, 4: second, 5: third, 8: -1})
+        origin = panes.panels[3]
+        picker = origin.source_picker
+        QTest.mouseClick(picker.anchor, Qt.LeftButton)
+        self.assertTrue(picker.expanded)
+        self.assertEqual(panes.bindings(), {3: first, 4: second, 5: third, 8: -1})
+        picker.set_expanded(False, animate=False)
+
+        def check(cell):
+            self.assertIs(panes.bindings()[cell], first)
+            self.assertIs(panes.bindings()[4], first)
+            self.assertEqual(panes.bindings()[8], -1)
+            self.assertTrue(any(mark.text == '已切换主播' and mark.isVisible()
+                                for mark in panes.source_drag.marks.values()))
+
+        self.drag_source_over(panes, origin, (5,), check=check)
+        self.assertEqual(panes.cells_for(3), (3, 4, 5))
+        QTest.qWait(panes.source_drag.clear_timer.interval() + 60)
+        self.assertFalse(panes.source_drag.marks)
+
+    def test_drag_from_unassigned_avatar_clears_and_merges_adjacent_panes(self):
+        window = self.wall_window()
+        wall, panes = window.wall, window.wall.pane_danmaku
+        window._on_layout_changed('3x3')
+        first, second = wall.tiles[:2]
+        window.configure_wall_panes({3: first, 4: -1, 5: second})
+        origin = panes.panels[4]
+
+        def check(cell):
+            self.assertEqual(panes.bindings()[cell], -1)
+            self.assertTrue(any(mark.text == '已清空所属' and mark.isVisible()
+                                for mark in panes.source_drag.marks.values()))
+
+        self.drag_source_over(panes, origin, (3, 5), check=check)
+        merged, = panes.rendered()
+        self.assertIsNone(panes.target(merged))
+        self.assertEqual(merged.geometry(), panes.rectangles[3].united(panes.rectangles[5]))
+        self.assertEqual(panes.bindings(), {3: -1, 4: -1, 5: -1})
+
     def test_rectangular_merges_never_cover_unrelated_cells_and_follow_source_changes(self):
         window = self.wall_window()
         wall, panes = window.wall, window.wall.pane_danmaku
@@ -1697,7 +1767,7 @@ class PaneDanmakuTests(unittest.TestCase):
         cases = [({3: first, 4: first}, 1), ({3: first, 6: first}, 1),
                  ({3: first, 4: first, 6: first, 7: first}, 1),
                  ({3: first, 7: first}, 2), ({3: first, 4: second}, 2),
-                 ({3: -1, 4: -1}, 2), ({3: first, 4: first, 6: first}, 2)]
+                 ({3: -1, 4: -1}, 1), ({3: first, 4: first, 6: first}, 2)]
         for bindings, count in cases:
             with self.subTest(cells=tuple(bindings), count=count):
                 window.configure_wall_panes(bindings)

@@ -83,6 +83,7 @@ class SourcePicker(QWidget):
         self.panel, self.controller = panel, controller
         self.setFixedSize(self.SIZE, self.SIZE)
         self.anchor = SourceAvatar(self)
+        self.anchor.installEventFilter(self)
         self.anchor.clicked.connect(lambda: self.set_expanded(
             not self.expanded, animate=self.anchor.pointer_activation))
         self.tray = QFrame(panel.header)
@@ -142,9 +143,10 @@ class SourcePicker(QWidget):
             name = str(selected.room.get('uname') or selected.room['room_id'])
             self.anchor.sync(name, controller.cell_for_tile(selected) or 0,
                              str(selected.room['room_id']), faces.get(str(selected.room['room_id'])))
-            self.anchor.setToolTip(name + ' · 点击更换弹幕来源')
+            self.anchor.setToolTip(name + ' · 点击更换弹幕来源，按住拖动可应用到其他弹幕栏')
         else:
             self.anchor.sync('选择弹幕来源', 0, '', None)
+            self.anchor.setToolTip('选择弹幕来源 · 按住拖动可清空其他弹幕栏的所属')
         self.anchor.setChecked(selected is not None)
         floating = controller.floating.get(self.panel)
         show_float_button = selected is not None if floating is None else floating.window.tabs.count() <= 1
@@ -266,7 +268,9 @@ class SourcePicker(QWidget):
 
     def eventFilter(self, watched, event):
         kind = event.type()
-        if watched is self.panel.header and (kind == QEvent.Resize or
+        if watched is self.anchor and kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            self.controller.source_drag.arm(self.panel, self.anchor, event.globalPosition().toPoint())
+        elif watched is self.panel.header and (kind == QEvent.Resize or
                                              self.expanded and kind == QEvent.LayoutRequest):
             self._place()
         elif watched is self.panel and kind == QEvent.Hide:

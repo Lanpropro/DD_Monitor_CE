@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QMenu
 
 from . import layouts
 from .danmaku_sources import is_live_danmaku_source
+from .pane_source_drag import PaneSourceDrag
 
 
 @dataclass
@@ -48,6 +49,7 @@ class PaneDanmaku:
         self._docking_panel = None
         self.rectangles = {}
         self.dividers = []
+        self.source_drag = PaneSourceDrag(self)
         self._saved = saved if isinstance(saved, dict) else {}
         for identifier, value in self._saved.items():
             if identifier not in layouts.BY_ID:
@@ -114,7 +116,8 @@ class PaneDanmaku:
                 return self.automatic_target()
         source_cell = self.cell_for_tile(source)
         if (source_cell is not None and is_live_danmaku_source(source.room)
-                and (source_cell not in self.bindings() or self.panels.get(source_cell) is panel)):
+                and (source_cell not in self.bindings() or self.panels.get(source_cell) is panel
+                     or self.bindings().get(source_cell) is source)):
             # A pane can replace its own video and continue showing that room's chat.
             return source
         return None
@@ -190,19 +193,21 @@ class PaneDanmaku:
             self.groups = {}
             return widgets
         previous = set(self.rendered())
+        bindings = self.bindings()
         areas = []
         for cell, panel in self.panels.items():
             if cell not in rectangles:
                 continue
             tile = self.target(panel)
             room = str(tile.room.get('room_id') or '') if tile is not None else ''
-            areas.append(([cell], QRect(rectangles[cell]), room))
+            merge_key = -1 if bindings.get(cell) == -1 and panel not in self.floating else room
+            areas.append(([cell], QRect(rectangles[cell]), merge_key))
         gap = self.wall.grid.spacing() if gap is None else gap
         changed = True
         while changed:
             changed = False
-            for first, (cells, rect, room) in enumerate(areas):
-                if not room:
+            for first, (cells, rect, merge_key) in enumerate(areas):
+                if not merge_key:
                     continue
                 for second in range(first + 1, len(areas)):
                     others, other, source = areas[second]
@@ -210,12 +215,12 @@ class PaneDanmaku:
                         (rect.right() + gap + 1 == other.left() or other.right() + gap + 1 == rect.left()))
                     vertical = (max(rect.left(), other.left()) <= min(rect.right(), other.right()) and
                         (rect.bottom() + gap + 1 == other.top() or other.bottom() + gap + 1 == rect.top()))
-                    if source == room and (horizontal or vertical):
+                    if source == merge_key and (horizontal or vertical):
                         combined = rect.united(other)
                         joined = cells + others
                         if any(combined.intersects(area) for cell, area in rectangles.items() if cell not in joined):
                             continue
-                        areas[first] = (joined, combined, room)
+                        areas[first] = (joined, combined, merge_key)
                         areas.pop(second)
                         changed = True
                         break
@@ -226,8 +231,9 @@ class PaneDanmaku:
         for cell, rect in rectangles.items():
             if cell in self.panels:
                 self.wall_widget(self.panels[cell]).setGeometry(rect)
-        for cells, rect, room in areas:
+        for cells, rect, merge_key in areas:
             # Keep an existing message document when an adjacent pane is added.
+            room = '' if merge_key == -1 else merge_key
             keeping = [cell for cell in cells if self.panels[cell] in previous and
                        getattr(self.panels[cell], '_linked_room_id', '') == room]
             docked = next((cell for cell in cells if self.panels[cell] is self._docking_panel), None)
@@ -623,7 +629,7 @@ class PaneDanmaku:
         self.choose_source(panel, source)
 
     def choose_source(self, panel, source):
-        if not is_live_danmaku_source(source.room):
+        if source != -1 and not is_live_danmaku_source(source.room):
             return
         floating = self.floating.get(panel)
         if floating is not None and (floating.cell is None or floating.released):
