@@ -176,6 +176,7 @@ DEFAULT_SETTINGS = {
     "super_chat_enabled": True,
     "super_chat_drawer_enabled": True,
     "super_chat_drawer_columns": DEFAULT_DRAWER_COLUMNS,
+    "super_chat_duration_overrides": {},
     "super_chat_opacity": 80,
     "super_chat_collapse_delay": DEFAULT_COLLAPSE_DELAY,
     "super_chat_scale": 100,

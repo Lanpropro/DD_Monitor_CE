@@ -4,14 +4,13 @@ from html import escape
 
 from PySide6.QtCore import QTimer
 
-from .super_chat_model import SuperChatStore
 from .danmaku_filter import event_blocked, platform_name, text_blocked
 from PySide6.QtCore import QTimer
 from . import bili
 from . import config as config_module
 from . import plugins as plugin_api
 from .danmaku_sources import is_live_danmaku_source
-from .super_chat_model import SuperChatStore
+from .super_chat_model import SuperChatStore, sc_duration_overrides
 
 
 class DanmakuLifecycle:
@@ -173,7 +172,7 @@ class DanmakuLifecycle:
             return
         if source is not None and host._super_chat_snapshots.get(room_id) is not source:
             return
-        store = host._super_chats.setdefault(room_id, SuperChatStore())
+        store = self._super_chat_store(room_id)
         for event in events:
             if not event_blocked(event, room_id, host.settings):
                 store.upsert(event)
@@ -298,6 +297,11 @@ class DanmakuLifecycle:
             panel.apply_super_chat_settings(host.settings)
         for tile in self._video_tiles():
             tile.apply_video_danmaku_settings(host.settings)
+        durations = sc_duration_overrides(host.settings.get('super_chat_duration_overrides'))
+        for store in host._super_chats.values():
+            if store.duration_overrides != durations:
+                store.duration_overrides = durations
+                store.expire()
         host.danmaku_blocking.apply()
 
     def on_danmaku_font_size(self, value: int) -> None:
@@ -325,11 +329,11 @@ class DanmakuLifecycle:
         if kind == 'danmaku' and replay is not None:
             replay.record_comment(room_id, event)
         if kind == "super_chat":
-            store = host._super_chats.setdefault(room_id, SuperChatStore())
+            store = self._super_chat_store(room_id)
             event = store.upsert(event)
             host._publish_super_chats(room_id)
         elif kind == "super_chat_delete":
-            store = host._super_chats.setdefault(room_id, SuperChatStore())
+            store = self._super_chat_store(room_id)
             store.remove(event.get("ids") or ())
             host._publish_super_chats(room_id)
         if kind not in ("super_chat", "super_chat_delete"):
@@ -343,6 +347,14 @@ class DanmakuLifecycle:
                     tile.video_danmaku.add_event(event)
         host.plugins.emit(plugin_api.EVENT_DANMAKU, room_id=room_id,
                           message=dict(event))
+
+    def _super_chat_store(self, room_id: str) -> SuperChatStore:
+        host = self.host
+        store = host._super_chats.get(room_id)
+        if store is None:
+            durations = sc_duration_overrides(host.settings.get('super_chat_duration_overrides'))
+            store = host._super_chats[room_id] = SuperChatStore(duration_overrides=durations)
+        return store
 
     def dismiss_super_chat(self, room_id: str, chat_id: str) -> None:
         host = self.host

@@ -71,6 +71,40 @@ def check_store():
     assert not store.active()
 
 
+def check_display_durations():
+    from ddm.super_chat_model import SC_DURATION_DEFAULTS, sc_duration_overrides
+
+    now = int(time.time())
+    expected = {30: 60, 50: 120, 100: 300, 500: 1800, 1000: 3600, 2000: 7200}
+    assert SC_DURATION_DEFAULTS == expected
+    for price, duration in expected.items():
+        normalized = super_chat.normalize(chat(str(price), price=price, start_time=now, end_time=0))
+        assert normalized['end_time'] == now + duration
+    platform = super_chat.normalize(chat('official', price=100, start_time=now - 20, end_time=now + 15))
+    assert platform['end_time'] == now + 15
+    snapshot = super_chat.normalize(chat('snapshot-only', price=50, start_time=0, end_time=now + 70))
+    assert snapshot['start_time'] == now - 50 and snapshot['end_time'] == now + 70
+    assert sc_duration_overrides({'30': 95, '50': 120, '100': -1, '500': True, '2000': '75'}) == {'30': 95}
+
+    default = super_chat.SuperChatStore()
+    default.upsert(platform)
+    assert default.active(now)[0]['end_time'] == now + 15
+    custom = super_chat.SuperChatStore(duration_overrides={'100': 70})
+    custom.upsert(platform)
+    assert custom.active(now + 40)[0]['end_time'] == now + 50
+    custom.upsert(dict(platform, source='snapshot'))
+    assert custom.active(now + 40)[0]['end_time'] == now + 50
+    assert custom.items['official']['end_time'] == now + 15
+    custom.duration_overrides = {'100': 30}
+    assert custom.expire(now=now + 12)
+    assert custom.timeline([])[0]['end_time'] == now + 10
+    custom.duration_overrides = {}
+    assert not custom.active(now + 12), '恢复默认不应重新显示已归档的 SC'
+    custom.duration_overrides = {'50': 180}
+    custom.upsert(chat('between-tiers', price=80, start_time=now, end_time=now + 15))
+    assert custom.active(now)[0]['end_time'] == now + 180
+
+
 def check_drawer_store():
     from ddm.super_chat_model import SC_HISTORY_LIMIT
 
@@ -465,6 +499,11 @@ def check_drawer_room_lifecycle():
                 window._on_danmaku_message(foreign, dict(chat('foreign'), kind='super_chat'))
                 assert [entry['id'] for entry in drawer.entries] == ['open']
                 assert drawer.entries[0]['end_time'] == now + 10
+                window._on_video_danmaku_settings_changed({'super_chat_duration_overrides': {'30': 25}})
+                assert drawer.entries[0]['end_time'] == now + 25
+                assert panel.super_chats._events[0]['end_time'] == now + 25
+                window._on_video_danmaku_settings_changed({'super_chat_duration_overrides': {}})
+                assert drawer.entries[0]['end_time'] == now + 10
                 window._stop_danmaku_client('123')
                 assert not drawer.entries and 'open' in window._super_chats['123'].items
                 with patch('ddm.super_chat_model.time.time', return_value=now + 13):
@@ -760,7 +799,8 @@ def check_settings_persistence():
                 'super_chat_scale_with_video': True,
                 'super_chat_position': [.2, .7], 'super_chat_panel_position': [.9, .1],
                 'super_chat_position_sync': False,
-                'super_chat_drawer_enabled': False, 'super_chat_drawer_columns': 3}
+                'super_chat_drawer_enabled': False, 'super_chat_drawer_columns': 3,
+                'super_chat_duration_overrides': {'30': 90, '2000': 7205}}
     with patch.object(MainWindow, 'refresh_status'), patch.object(MainWindow, 'refresh_stats'):
         window = MainWindow([], [], state={'plugins_enabled': []})
         try:
@@ -780,13 +820,30 @@ def check_settings_persistence():
             for key, value in expected.items():
                 assert restored.settings[key] == value, (key, restored.settings[key])
             page = DanmakuSettingsPage(restored.settings)
+            page.setAttribute(Qt.WA_DontShowOnScreen)
             try:
                 assert page.values()['super_chat_drawer_enabled'] is False
                 assert page.values()['super_chat_drawer_columns'] == 3
                 assert not page.sc_drawer_columns.isEnabled()
+                assert page.values()['super_chat_duration_overrides'] == expected['super_chat_duration_overrides']
+                assert page.sc_duration_spins[30].value() == 90
+                assert page.sc_duration_spins[50].value() == 120
+                page.resize(880, 590)
+                page.show()
+                QApplication.processEvents()
+                for width in (880, 410):
+                    page.resize(width, 590)
+                    QApplication.processEvents()
+                    selector = page.sc_drawer_columns
+                    for index in range(selector.count()):
+                        selector.setCurrentIndex(index)
+                        # The shared selector reserves 46px for padding and the arrow.
+                        assert selector.fontMetrics().horizontalAdvance(selector.currentText()) <= selector.width() - 46
                 page.reset()
                 assert page.values()['super_chat_drawer_enabled'] is True
                 assert page.values()['super_chat_drawer_columns'] == 2
+                assert page.values()['super_chat_duration_overrides'] == {}
+                assert [spin.value() for spin in page.sc_duration_spins.values()] == [60, 120, 300, 1800, 3600, 7200]
             finally:
                 page.close()
         finally:
@@ -889,6 +946,7 @@ def main():
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.qss())
     if sys.argv[1:] == ['--drawer-only']:
+        check_display_durations()
         check_drawer_store()
         check_drawer_widget(app)
         check_drawer_avatar_download()
@@ -910,6 +968,7 @@ def main():
     check_official_palette(app)
     check_adaptive_content(app)
     check_store()
+    check_display_durations()
     check_drawer_store()
     check_drawer_widget(app)
     check_drawer_avatar_download()

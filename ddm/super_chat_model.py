@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 
 DEFAULT_DURATION = 60
 DEFAULT_COLLAPSE_DELAY = 3
+SC_DURATION_DEFAULTS = {30: DEFAULT_DURATION, 50: 120, 100: 300, 500: 1800, 1000: 3600, 2000: 7200}
+MAX_SC_DISPLAY_DURATION = 24 * 60 * 60
 SC_HISTORY_LIMIT = 50
 DEFAULT_DRAWER_COLUMNS = 2
 MAX_DRAWER_COLUMNS = 3
@@ -35,9 +37,13 @@ SC_CONTENT_COLOR = '#FFFFFF'
 SC_BODY_PADDING = 12
 
 
-def super_chat_palette(price):
+def _price_tier(price):
     amount = _number(price)
-    tier = next((tier for tier in reversed(SC_PRICE_TIERS) if amount >= tier[0]), SC_PRICE_TIERS[0])
+    return next((tier for tier in reversed(SC_PRICE_TIERS) if amount >= tier[0]), SC_PRICE_TIERS[0])
+
+
+def super_chat_palette(price):
+    tier = _price_tier(price)
     return dict(zip(('background_color', 'background_bottom_color', 'background_price_color'), tier[1:]))
 
 
@@ -62,6 +68,17 @@ def drawer_columns(value) -> int:
     return max(1, min(MAX_DRAWER_COLUMNS, _number(value, DEFAULT_DRAWER_COLUMNS)))
 
 
+def sc_duration_overrides(values) -> dict[str, int]:
+    if not isinstance(values, dict):
+        return {}
+    result = {}
+    for price, default in SC_DURATION_DEFAULTS.items():
+        duration = values.get(str(price))
+        if type(duration) is int and 0 < duration <= MAX_SC_DISPLAY_DURATION and duration != default:
+            result[str(price)] = duration
+    return result
+
+
 def _hosted_asset_url(value) -> str:
     url = _text(value)
     parsed = urlparse(url)
@@ -78,14 +95,12 @@ def normalize(event: dict, *, source: str = "websocket") -> dict:
     price = _number(event.get("price"))
     start = _number(event.get("start_time"))
     end = _number(event.get("end_time"))
-    # SC 网页端按 start_time + time 推算结束时间；快照有时只给 time。
-    duration = _number(event.get("time"))
-    if end <= 0 and start > 0 and duration > 0:
-        end = start + duration
-    if end <= 0 and duration > 0:
-        end = int(time.time()) + duration
+    now = int(time.time())
+    duration = max(0, _number(event.get("time"))) or SC_DURATION_DEFAULTS[_price_tier(price)[0]]
+    if start <= 0:
+        start = max(0, min(now, end - duration)) if end > 0 else now
     if end <= start:
-        end = start + DEFAULT_DURATION if start else int(time.time()) + DEFAULT_DURATION
+        end = start + duration
     face = _text(event.get("face") or user.get("face"))
     if face.startswith("//"):
         face = "https:" + face
@@ -100,7 +115,7 @@ def normalize(event: dict, *, source: str = "websocket") -> dict:
         "price": price,
         "start_time": start,
         "end_time": end,
-        "time": max(0, end - int(time.time())),
+        "time": max(0, end - now),
         "face": face,
         "guard_level": _number(event.get("guard_level") or user.get("guard_level")),
         "user_level": _number(event.get("user_level") or user.get("user_level")),
@@ -120,6 +135,7 @@ class SuperChatStore:
     removed: set[str] = field(default_factory=set)
     dismissed: set[str] = field(default_factory=set)
     history: dict[str, dict] = field(default_factory=dict)
+    duration_overrides: dict[str, int] = field(default_factory=dict, kw_only=True)
     _arrival_order: dict[str, int] = field(default_factory=dict, init=False)
     _next_arrival: int = field(default=0, init=False)
 
@@ -143,7 +159,7 @@ class SuperChatStore:
                 item = {**deepcopy(current),
                         **{key: value for key, value in item.items()
                            if value not in ("", 0)}}
-        if item["end_time"] > time.time():
+        if self._end_time(item) > time.time():
             self.items[chat_id] = item
         elif current is None:
             self._archive(item)
@@ -165,8 +181,15 @@ class SuperChatStore:
     def _chronological(self, chat):
         return chat["start_time"], self._arrival_order[chat["id"]]
 
+    def _end_time(self, chat):
+        if self.duration_overrides:
+            duration = self.duration_overrides.get(str(_price_tier(chat["price"])[0]))
+            if duration is not None and chat["start_time"] > 0:
+                return chat["start_time"] + duration
+        return chat["end_time"]
+
     def _archive(self, chat) -> None:
-        self.history[chat["id"]] = chat
+        self.history[chat["id"]] = dict(chat, end_time=self._end_time(chat))
         if len(self.history) > SC_HISTORY_LIMIT:
             earliest = min(self.history.values(), key=self._chronological)
             del self.history[earliest["id"]]
@@ -175,7 +198,7 @@ class SuperChatStore:
     def expire(self, now: float | None = None) -> bool:
         now = time.time() if now is None else now
         expired = [key for key, item in self.items.items()
-                   if item["end_time"] <= now]
+                   if self._end_time(item) <= now]
         for key in expired:
             self._archive(self.items.pop(key))
             self.dismissed.discard(key)
@@ -183,8 +206,8 @@ class SuperChatStore:
 
     def active(self, now: float | None = None) -> list[dict]:
         now = time.time() if now is None else now
-        chats = [deepcopy(item) for item in self.items.values()
-                 if item["end_time"] > now and item['id'] not in self.dismissed]
+        chats = [dict(deepcopy(item), end_time=self._end_time(item)) for item in self.items.values()
+                 if self._end_time(item) > now and item['id'] not in self.dismissed]
         return order_super_chats(chats)
 
     def timeline(self, active: list[dict]) -> list[dict]:

@@ -3,7 +3,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 from . import config, theme
-from .super_chat_model import DEFAULT_COLLAPSE_DELAY, MAX_DRAWER_COLUMNS, drawer_columns
+from .super_chat_model import (
+    DEFAULT_COLLAPSE_DELAY, MAX_DRAWER_COLUMNS, MAX_SC_DISPLAY_DURATION, SC_DURATION_DEFAULTS,
+    drawer_columns, format_price, sc_duration_overrides,
+)
 from .super_chat_preview import SuperChatPlacementPreview
 from .ui import (FontSelectControl, ScaleCurveControl, SegmentedControl, SettingsSlider,
                  SelectControl, SettingsValueLabel, StepperControl, ToggleSwitch, page_header)
@@ -211,7 +214,7 @@ class DanmakuSettingsPage(QWidget):
         grid.addWidget(self.sc_drawer_enabled, 4, 1, Qt.AlignRight)
         self.sc_drawer_columns = SelectControl()
         self.sc_drawer_columns.setAccessibleName('SC 抽屉最大列数')
-        self.sc_drawer_columns.setMinimumContentsLength(3)
+        self.sc_drawer_columns.setMinimumWidth(96)
         for columns in range(1, MAX_DRAWER_COLUMNS + 1):
             self.sc_drawer_columns.addItem(f'{columns} 列', columns)
         self.sc_drawer_columns.setCurrentIndex(drawer_columns(settings.get('super_chat_drawer_columns')) - 1)
@@ -319,7 +322,37 @@ class DanmakuSettingsPage(QWidget):
         self.sections.add_section('danmaku_drag', drag)
         self.sections.add_section('blocking', blocking, wide=True)
         self.sections.add_section('sc_placement', placement, wide=True)
+        self.sections.add_section('sc_duration', self._create_sc_duration_section(settings), wide=True)
         layout.addStretch(1)
+
+    def _create_sc_duration_section(self, settings):
+        section = SettingsSection('SC 显示时长')
+        section.grid.addWidget(_hint('按金额档位调整本机显示时长，从留言开始展示时算起。使用预设值时跟随 B 站到期时间。'),
+                               0, 0, 1, 2)
+        columns = SettingsColumns(respect_preference=False)
+        self.sc_duration_spins = {}
+        overrides = sc_duration_overrides(settings.get('super_chat_duration_overrides'))
+        prices = list(SC_DURATION_DEFAULTS)
+        for group in (prices[:3], prices[3:]):
+            holder = QWidget()
+            grid = QGridLayout(holder)
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setHorizontalSpacing(12)
+            grid.setColumnStretch(1, 1)
+            for row, price in enumerate(group):
+                label = QLabel(f'{format_price(price)} 档')
+                spin = self.sc_duration_spins[price] = QSpinBox()
+                spin.setRange(1, MAX_SC_DISPLAY_DURATION)
+                spin.setSuffix(' 秒')
+                spin.setValue(overrides.get(str(price), SC_DURATION_DEFAULTS[price]))
+                spin.setAccessibleName(f'{label.text()} SC 显示时长')
+                spin.setToolTip(f'B 站预设 {SC_DURATION_DEFAULTS[price]} 秒')
+                label.setBuddy(spin)
+                grid.addWidget(label, row, 0)
+                grid.addWidget(StepperControl(spin), row, 1, Qt.AlignRight)
+            columns.add_section(str(group[0]), holder)
+        section.grid.addWidget(columns, 1, 0, 1, 2)
+        return section
 
     def _refresh_blocking_layout(self):
         self.blocking_details_title.setVisible(bool(self.blocked_users.list.selectedItems()))
@@ -378,6 +411,8 @@ class DanmakuSettingsPage(QWidget):
         self.super_chat_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_enabled'])
         self.sc_drawer_enabled.setChecked(config_module.DEFAULT_SETTINGS['super_chat_drawer_enabled'])
         self.sc_drawer_columns.setCurrentIndex(config_module.DEFAULT_SETTINGS['super_chat_drawer_columns'] - 1)
+        for price, spin in self.sc_duration_spins.items():
+            spin.setValue(SC_DURATION_DEFAULTS[price])
         self.super_chat_opacity.setValue(config_module.DEFAULT_SETTINGS['super_chat_opacity'])
         self.super_chat_collapse_delay.setValue(config_module.DEFAULT_SETTINGS['super_chat_collapse_delay'])
         self.super_chat_scale.setValue(config_module.DEFAULT_SETTINGS['super_chat_scale'])
@@ -413,6 +448,8 @@ class DanmakuSettingsPage(QWidget):
             "super_chat_enabled": self.super_chat_enabled.isChecked(),
             "super_chat_drawer_enabled": self.sc_drawer_enabled.isChecked(),
             "super_chat_drawer_columns": self.sc_drawer_columns.currentData(),
+            "super_chat_duration_overrides": sc_duration_overrides(
+                {str(price): spin.value() for price, spin in self.sc_duration_spins.items()}),
             "super_chat_opacity": self.super_chat_opacity.value(),
             "super_chat_video_opacity": self.super_chat_placement.values()['super_chat_video_opacity'],
             "super_chat_panel_opacity": self.super_chat_placement.values()['super_chat_panel_opacity'],
