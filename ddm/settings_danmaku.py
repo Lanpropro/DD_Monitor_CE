@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTe
 from . import config, theme
 from .super_chat_model import (
     DEFAULT_COLLAPSE_DELAY, MAX_DRAWER_COLUMNS, MAX_SC_DISPLAY_DURATION, SC_DURATION_DEFAULTS,
-    SC_HISTORY_LIMIT, drawer_columns, format_price, sc_duration_overrides,
+    SC_HISTORY_LIMIT, drawer_columns, format_price, sc_duration_overrides, super_chat_palette,
 )
 from .super_chat_preview import SuperChatPlacementPreview
 from .ui import (ActionButton, FontSelectControl, ScaleCurveControl, SegmentedControl, SettingsSlider,
@@ -360,6 +360,22 @@ class DanmakuSettingsPage(QWidget):
             grid.setColumnStretch(1, 1)
             for row, price in enumerate(group):
                 label = QLabel(f'{format_price(price)} 档')
+                palette = super_chat_palette(price)
+                header, body = palette['background_color'], palette['background_bottom_color']
+                swatch = QFrame()
+                swatch.setObjectName('SCDurationSwatch')
+                swatch.setFixedSize(16, 12)
+                swatch.setStyleSheet(
+                    'QFrame#SCDurationSwatch {'
+                    f'border: 1px solid {body}; border-radius: 3px;'
+                    'background: qlineargradient(x1:0, y1:0, x2:0, y2:1,'
+                    f'stop:0 {header}, stop:0.44 {header}, stop:0.45 {body}, stop:1 {body});'
+                    '}'
+                )
+                tier_label = QHBoxLayout()
+                tier_label.setSpacing(6)
+                tier_label.addWidget(swatch, 0, Qt.AlignVCenter)
+                tier_label.addWidget(label)
                 spin = self.sc_duration_spins[price] = QSpinBox()
                 spin.setRange(1, MAX_SC_DISPLAY_DURATION)
                 spin.setSuffix(' 秒')
@@ -367,7 +383,7 @@ class DanmakuSettingsPage(QWidget):
                 spin.setAccessibleName(f'{label.text()} SC 显示时长')
                 spin.setToolTip(f'B 站预设 {SC_DURATION_DEFAULTS[price]} 秒')
                 label.setBuddy(spin)
-                grid.addWidget(label, row, 0)
+                grid.addLayout(tier_label, row, 0)
                 grid.addWidget(StepperControl(spin), row, 1, Qt.AlignRight)
             columns.add_section(str(group[0]), holder)
         section.grid.addWidget(columns, 1, 0, 1, 2)

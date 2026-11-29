@@ -12,7 +12,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QThread, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QPushButton, QWidget
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("DDM_NO_SAVE", "1")
@@ -803,6 +803,7 @@ def check_adaptive_content(app):
 
 def check_settings_persistence():
     from ddm.settings_danmaku import DanmakuSettingsPage
+    from ddm.super_chat_model import SC_DURATION_DEFAULTS
 
     expected = {'super_chat_scale': 140, 'super_chat_collapse_delay': 9,
                 'super_chat_scale_with_video': True,
@@ -841,6 +842,13 @@ def check_settings_persistence():
                 page.resize(880, 590)
                 page.show()
                 QApplication.processEvents()
+                swatches = page.sections.section('sc_duration').findChildren(QFrame, 'SCDurationSwatch')
+                assert len(swatches) == len(SC_DURATION_DEFAULTS)
+                for price, swatch in zip(SC_DURATION_DEFAULTS, swatches):
+                    palette = super_chat.super_chat_palette(price)
+                    pixels = swatch.grab().toImage()
+                    assert pixels.pixelColor(pixels.width() // 2, pixels.height() // 4) == QColor(palette['background_color'])
+                    assert pixels.pixelColor(pixels.width() // 2, pixels.height() * 3 // 4) == QColor(palette['background_bottom_color'])
                 for width in (880, 410):
                     page.resize(width, 590)
                     QApplication.processEvents()
