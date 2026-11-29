@@ -23,6 +23,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
 from ddm import bili, config, plugins
 from ddm.app import MainWindow
+from ddm.bili_interaction import bili_api
 from ddm.bili_interaction.composer import DanmakuComposer
 from ddm.bili_interaction.emoticon_order import EmoticonOrder
 from ddm.bili_interaction.emoticons import EmoticonPopup
@@ -122,6 +123,43 @@ class SuperChatOrderTests(unittest.TestCase):
         self.assertIn('需要当前直播间', sc._tier_disabled_reason(row, {'medal_info': medal}, 98))
         restricted = dict(row, type_detail={'can_buy': False, 'not_buy_desc': '粉丝牌未点亮'})
         self.assertEqual(sc._tier_disabled_reason(restricted, {'medal_info': medal}, 99), '粉丝牌未点亮')
+
+
+class BiliChargeCatalogTests(unittest.TestCase):
+    def test_charge_rights_are_scoped_to_the_resolved_streamer(self):
+        def reply(data):
+            response = Mock(status_code=200)
+            response.json.return_value = {'code': 0, 'data': data}
+            return response
+
+        def tier(locked, *names):
+            return {'right_list': [{'right_type': 'emote', **locked,
+                                    'list': [{'name': name} for name in names]}]}
+
+        cookies = {'SESSDATA': 'test', 'bili_jct': 'csrf', 'buvid3': 'device'}
+        native = {'pkg_type': 1, 'emoticons': [{'emoticon_unique': 'upower_[UPOWER_77_原有表情]', 'perm': 0}]}
+        room = reply({'room_id': 5555, 'uid': 77})
+        standard = reply({'data': [native]})
+        rights = reply({'rights': [
+            tier({'locked': True}, '碰杯', '锁定'),
+            tier({'locked': False}, '碰杯', '原有表情'),
+            tier({}, '权限未知'),
+        ]})
+        with patch.object(bili_api.requests, 'get', side_effect=(room, standard, rights)) as get:
+            ordinary, charge = bili_api.get_emoticons('5', cookies=cookies)
+        self.assertEqual(get.call_args_list[1].kwargs['params']['room_id'], '5555')
+        self.assertEqual(get.call_args.kwargs['params']['up_mid'], 77)
+        self.assertEqual(get.call_args.kwargs['cookies'], cookies)
+        self.assertEqual(ordinary, native)
+        self.assertEqual(charge['pkg_name'], '充电表情')
+        self.assertEqual({emote['emoticon_unique']: emote['perm'] for emote in charge['emoticons']},
+                         {'upower_[UPOWER_77_碰杯]': 1, 'upower_[UPOWER_77_锁定]': 0,
+                          'upower_[UPOWER_77_权限未知]': 0})
+
+        with patch.object(bili_api.requests, 'get', side_effect=(room, standard, requests.Timeout())):
+            self.assertEqual(bili_api.get_emoticons('5', cookies=cookies), [native])
+        with patch.object(bili_api.requests, 'get', side_effect=(room, standard)):
+            self.assertEqual(bili_api.get_emoticons('5', cookies=cookies, include_charge=False), [native])
 
 
 class BiliPluginBoundaryTests(unittest.TestCase):
@@ -447,6 +485,51 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             buttons[-1].mapTo(popup.scroll.viewport(), buttons[-1].rect().center())))
         QTest.mouseClick(buttons[-1], Qt.LeftButton, pos=buttons[-1].rect().center() + QPoint(36, 0))
         self.assertEqual(selected, [(3, emotes[-1])])
+
+    def test_charge_picker_checks_permission_at_send_and_after_room_change(self):
+        tile = self.window.wall.tiles[0]
+        composer, = tile.bottom.findChildren(DanmakuComposer)
+        unlocked = {'emoji': '碰杯', 'emoticon_unique': 'upower_[UPOWER_77_碰杯]', 'perm': 1}
+        locked = {'emoji': '锁定', 'emoticon_unique': 'upower_[UPOWER_77_锁定]', 'perm': 0}
+        charge = {'pkg_type': 5, 'pkg_id': 'charge-77', 'pkg_name': '充电表情',
+                  'emoticons': [unlocked, locked]}
+        catalogs = {'101': [charge], '102': []}
+        with patch.object(bili_api, 'get_emoticons', side_effect=lambda room, **kw: catalogs[room]) as get, \
+                patch.object(bili_api, 'send_danmaku') as send, \
+                patch.object(composer, '_start_request', side_effect=lambda worker: worker.run()):
+            self.window.resize(1020, 700)
+            self.window.show()
+            APP.processEvents()
+            composer.open_emoticons()
+            popup = composer.popup
+            self.assertEqual(popup.tabs.tabText(0), '充电表情')
+            popup._build_batch()
+            buttons = {button.text(): button for button in popup._buttons}
+            self.assertTrue(buttons['碰杯'].isEnabled())
+            self.assertFalse(buttons['锁定'].isEnabled())
+            buttons['锁定'].click()
+            send.assert_not_called()
+
+            buttons['碰杯'].click()
+            self.assertEqual(get.call_count, 2)
+            self.assertEqual(send.call_args.args, ('101', unlocked['emoticon_unique']))
+            self.assertEqual(send.call_args.kwargs['dm_type'], 1)
+
+            send.reset_mock()
+            catalogs['101'] = [dict(charge, emoticons=[dict(unlocked, perm=0)])]
+            composer.open_emoticons()
+            composer._choose_cached_emoticon(5, unlocked)
+            send.assert_not_called()
+            self.assertIn('未解锁', composer.feedback.text())
+
+            composer.set_room('102')
+            self.assertEqual(popup.tabs.count(), 0)
+            composer.open_emoticons()
+            self.assertEqual(popup.tabs.count(), 0)
+            composer._choose_cached_emoticon(5, unlocked)
+            self.assertEqual(get.call_args.args, ('102',))
+            send.assert_not_called()
+            self.assertIn('无法使用此表情', composer.feedback.text())
 
     def test_danmaku_panel_enlarges_inline_and_standalone_emoticons(self):
         panel = DanmakuPanel()
