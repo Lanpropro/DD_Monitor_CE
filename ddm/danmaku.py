@@ -308,8 +308,12 @@ def _medal_info(message) -> dict:
     """Read the current web medal, with the old DM array as a fallback."""
     mode_info = getattr(message, "mode_info", None)
     user = mode_info.get("user") if isinstance(mode_info, dict) else None
-    medal = user.get("medal") if isinstance(user, dict) else None
-    if isinstance(medal, dict) and medal.get("name"):
+    if isinstance(user, dict):
+        medal = user.get("medal")
+        # The web chat displays the server-selected, lit medal from this user block.
+        if (not isinstance(medal, dict) or not medal.get("name")
+                or medal.get("is_light") not in (1, "1")):
+            return {}
         fields = ("start", "end", "border", "text")
         return {
             "name": str(medal["name"]),

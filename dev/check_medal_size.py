@@ -85,7 +85,7 @@ def check_bilibili_palette(panel):
     assert panel._images[second].toImage() != image
 
     raw_medal.clear()
-    raw_medal.update(name='默认配色', level=1)
+    raw_medal.update(name='默认配色', level=1, is_light=1)
     handler._on_danmaku(client, DanmakuMessage.from_command(info))
     before = set(panel._images)
     panel.add_event(events[-1])
@@ -94,7 +94,22 @@ def check_bilibili_palette(panel):
     fill = image.pixelColor(image.width() // 12, image.height() // 3)
     assert fill.red() < fill.green() < fill.blue() and fill.alpha() < 255, fill
 
-    info[0][15]['user']['medal'] = None
+    for not_displayed in (dict(raw_medal, is_light=0), dict(raw_medal, is_light='0'), None, {}):
+        info[0][15]['user']['medal'] = not_displayed
+        handler._on_danmaku(client, DanmakuMessage.from_command(info))
+        assert events[-1]['medal'] == {}, not_displayed
+        panel.add_event(events[-1])
+        assert set(panel._images) == before | {neutral}
+
+    # A low level alone is not a reason to hide a server-selected medal.
+    info[0][15]['user']['medal'] = dict(raw_medal, ruid=999999, is_light=1)
+    handler._on_danmaku(client, DanmakuMessage.from_command(info))
+    assert events[-1]['medal']['level'] == '1'
+
+    del info[0][15]['user']['medal']
+    handler._on_danmaku(client, DanmakuMessage.from_command(info))
+    assert events[-1]['medal'] == {}
+    del info[0][15]['user']
     handler._on_danmaku(client, DanmakuMessage.from_command(info))
     assert events[-1]['medal'] == {'name': '旧牌', 'level': '9', 'color': '#185f48'}
 
