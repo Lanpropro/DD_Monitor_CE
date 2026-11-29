@@ -300,6 +300,9 @@ class GeneralSettingsPage(QWidget):
         self._show_folder_collapse_hint(self.folder_collapse_mode.value())
         for key in ('playback', 'following', 'codecs'):
             self.sections.section(key).setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        self.bilibili_logo = QCheckBox("显示 B 站 Logo")
+        self.bilibili_logo.setChecked(bool(settings.get("sidebar_bilibili_logo", True)))
+        following.addWidget(self.bilibili_logo, collapse_row + 2, 0, 1, 2)
         self.sections._arrange()
         layout.addLayout(grid)
         layout.addStretch(1)
@@ -325,6 +328,7 @@ class GeneralSettingsPage(QWidget):
         self.compact_threshold_spin.setValue(
             config_module.DEFAULT_SETTINGS["sidebar_compact_threshold"])
         self.folder_collapse_mode.setValue(config_module.DEFAULT_SETTINGS['folder_collapse_mode'])
+        self.bilibili_logo.setChecked(config_module.DEFAULT_SETTINGS["sidebar_bilibili_logo"])
         self.codec_editor.set_values(codec_settings(config_module.DEFAULT_SETTINGS))
         self.volume_slider.setValue(config_module.DEFAULT_SETTINGS["default_volume"])
 
@@ -336,6 +340,7 @@ class GeneralSettingsPage(QWidget):
             "volume_normalization_curve": self.normalization_editor.values(),
             "sidebar_compact_threshold": int(self.compact_threshold_spin.value()),
             "folder_collapse_mode": self.folder_collapse_mode.value(),
+            "sidebar_bilibili_logo": self.bilibili_logo.isChecked(),
             **self.codec_editor.values(),
         }
         for key, _label in self.ITEMS:

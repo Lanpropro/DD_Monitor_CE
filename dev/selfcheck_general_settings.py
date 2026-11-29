@@ -24,6 +24,36 @@ def close_window(window):
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
+def check_bilibili_logo():
+    from ddm.settings_autosave_apply import apply_changes
+
+    page = GeneralSettingsPage({'sidebar_bilibili_logo': False})
+    assert page.sections.section('following').isAncestorOf(page.bilibili_logo)
+    assert not page.bilibili_logo.isChecked()
+    page.reset()
+    assert page.values()['sidebar_bilibili_logo'] is True
+
+    rooms = [{'room_id': '1001', 'uname': 'B站'},
+             {'room_id': 'douyu:2002', 'uname': '斗鱼'}]
+    with patch.object(app_module.QTimer, 'singleShot'):
+        window = app_module.MainWindow(rooms[:1], [], state={
+            'plugins_enabled': [], 'settings': {'close_behavior': 'exit', 'sidebar_bilibili_logo': False}})
+    try:
+        assert window.sidebar.add_room(rooms[1])
+        bili, douyu = window.sidebar.items()
+        assert bili.platform_badge.property('showPlatform') is False
+        assert douyu.platform_badge.property('showPlatform') is True
+        apply_changes(window, {'settings': {'sidebar_bilibili_logo': True}})
+        assert bili.platform_badge.property('showPlatform') is True
+        apply_changes(window, {'settings': {'sidebar_bilibili_logo': False}})
+        assert bili.platform_badge.property('showPlatform') is False
+        assert douyu.platform_badge.property('showPlatform') is True
+        assert window.current_state()['settings']['sidebar_bilibili_logo'] is False
+    finally:
+        close_window(window)
+        page.deleteLater()
+
+
 def check_folder_collapse_mode(app):
     from ddm.ui import SegmentedControl
     from ddm.settings_autosave_apply import apply_changes
@@ -442,6 +472,7 @@ def main():
     check_volume_normalization(app)
     check_settings_lifetime(app)
     check_codecs(app)
+    check_bilibili_logo()
     print("PASS: unified codec settings, per-window overrides, general settings and default volumes")
 
 

@@ -428,6 +428,7 @@ class SettingsControl:
         before = host.sidebar.card_mode
         host.sidebar.set_folder_collapse_mode(host.settings.get('folder_collapse_mode', 'all'))
         host.sidebar.show_platform_logos = bool(host.settings.get("sidebar_platform_logos", True))
+        host.sidebar.show_bilibili_logo = bool(host.settings.get("sidebar_bilibili_logo", True))
         host.sidebar._sync_count()
         host.sidebar.set_compact_background(
             bool(host.settings.get("sidebar_compact_background", True)))
