@@ -302,7 +302,7 @@ foreach ($name in @('desktop','programs')) {
         self.assertNotIn('ExtractTemporaryFile', browse)
         self.assertIn("ExtractTemporaryFile('DDMonitorInstallerHelper.exe')", source.split('procedure InitializeWizard', 1)[1])
         self.assertIn('CreateCustomForm(470, 245, True, True)', source)
-        self.assertIn('Compression=lzma2/fast', source)
+        self.assertIn('Compression=lzma2/normal', source)
         self.assertIn('SetupLogging=no', source)
 
     def test_folder_picker_quotes_trailing_backslashes_and_keeps_uninstall_separate(self):
