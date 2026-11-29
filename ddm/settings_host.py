@@ -93,6 +93,8 @@ class SettingsHost(QObject):
                 # layered repaints use child coordinates from the first frame.
                 self.embedded_parent = QWindow.fromWinId(message['parent_hwnd'])
                 self.stack.windowHandle().setParent(self.embedded_parent)
+                if QApplication.platformName() == 'windows':
+                    self.stack.track_position(message['parent_hwnd'])
                 from .settings_wheel import EmbeddedSettingsWheel, deliver
                 self.wheel_bridge = EmbeddedSettingsWheel(
                     self.stack, lambda values: deliver(self.stack, values))
@@ -198,6 +200,8 @@ class SettingsHost(QObject):
     def close(self):
         self.timer.stop()
         self.dialog.auto_save.stop()
+        if self.embedded_parent is not None and QApplication.platformName() == 'windows':
+            self.stack.stop_tracking_position()
         self.stack.close()
         if self.embedded_parent is not None:
             self.stack.windowHandle().setParent(None)
