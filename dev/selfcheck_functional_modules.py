@@ -120,8 +120,11 @@ class FunctionalModulesTests(unittest.TestCase):
             state = {key: value for key, value in vars(controller).items()
                      if key not in ('destroyed', 'objectNameChanged')}
             expected = {'host': host}
+            if module == 'app_accounts':
+                expected.update(_bili_profile_generation=None)
             if module == 'app_shortcuts':
-                expected.update(_fullscreen_toggle_finished=None, _queued_fullscreen_toggle=False)
+                expected.update(_fullscreen_toggle_finished=None, _queued_fullscreen_toggle=False,
+                                _close_key=None, _shortcut_fullscreen_tile=None, _close_layout_changed=None)
             if module == 'app_notices':
                 expected.update(official_announcement=None, _windows_live={})
             self.assertEqual(state, expected)

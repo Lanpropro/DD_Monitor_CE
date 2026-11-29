@@ -20,7 +20,6 @@ from .sidebar_drag import ROOM_MIME
 from .super_chat_model import SC_BODY_PADDING, SC_CONTENT_COLOR, SC_PRICE_COLOR, SC_USER_COLOR, format_price, format_remaining, order_super_chats, remaining_seconds, super_chat_palette
 from .super_chat_avatar import SuperChatAvatar, paint_sc_avatar
 from .super_chat_animation import SuperChatPresentation
-from .super_chat_drawer import SuperChatDrawer
 from .super_chat_layout import paint_sc_background, sc_card_height, sc_stack_layout, sc_stack_rects
 from .widget_support import DANMAKU_CELL_MIME, DANMAKU_MIME, TILE_BAR_HEIGHT, TILE_MIME, _repolish
 
@@ -162,6 +161,7 @@ class DanmakuBottomButton(QPushButton):
 
 
 from .super_chat_widgets import (SuperChatAvatarView, SuperChatMessage, SuperChatCard, SuperChatStack)
+from .super_chat_drawer import SuperChatDrawer
 from .danmaku_document import DanmakuDocument
 from .danmaku_scrolling import DanmakuScrolling
 
