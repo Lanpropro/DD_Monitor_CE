@@ -62,7 +62,7 @@
 - 正式版本号升级使用新 Release。历史上已独立发布的 `-hotfix.N` Release 和相应说明按原版本保留。
 - 每次完成拟纳入本体版本的修改后及时更新 `UNRELEASED.md`，按时间倒序写明变更、提交和状态（待人工验收、已验收等）。准备发布时，用它和 Git 差异生成本机临时审核单 `docs/local/release-drafts/v<版本>.md`，逐项列出相对上一正式版新增、修复、未纳入的内容，以及对应提交、验证范围和待人工验收项。
 - 将临时审核单和 `docs/releases/RELEASE-v<版本>.md` 草稿一同展示给维护者；维护者对实际软件改动人工验收，并审阅、修改或确认发布正文。只有两者明确通过，才把已包含且已验收的条目写入正式说明并继续发布；未纳入条目留在 `UNRELEASED.md`。
-- 发布成功并核对版本标签、源码提交与公开附件后，删除本机临时审核单，从 `UNRELEASED.md` 移走本次已发布条目；正式说明和 Git 历史保留。将上一版本的本机发布 ZIP 移入 `results/archive/`，最新版本在 `results/` 保留正式附件和一个解压入口。
+- 发布成功并核对版本标签、源码提交与公开附件后，删除本机临时审核单，从 `UNRELEASED.md` 移走本次已发布条目。正式说明和 Git 历史保留。上一版本的正式 ZIP 按附件原名平铺到 `results/archive/` 顶层，配套资料按[工作区归档规则](../development/workspace-maintenance.md#results-写入与发布收尾)留存。最新版本在 `results/` 保留正式附件和一个解压入口。
 - 插件发布说明在插件仓库维护；分离前的本体二路源码 README 由 Git 历史追溯，不在本体发布目录重复存放。
 - 版本、标签、源码 commit 和构建产物必须对应；具体命令与验证见[贡献指南](../../CONTRIBUTING.md)
   和[Windows 安装包](../development/windows-installer.md)。
