@@ -1636,7 +1636,7 @@ class MainWindow(QMainWindow):
                 pressed == "Enter" and self.shortcuts.get("danmaku_input") == "Return"):
             super().keyPressEvent(event)
             return
-        if not self._handle_shortcut(pressed):
+        if not self.shortcut_control.handle_key_press(pressed, event):
             super().keyPressEvent(event)
 
     def _handle_shortcut(self, pressed: str) -> bool:

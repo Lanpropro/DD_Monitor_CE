@@ -27,11 +27,9 @@ def _key_cursor_positions(timestamp):
     user32 = ctypes.windll.user32
     point = wintypes.POINT()
     dispatch = [point.x, point.y] if user32.GetCursorPos(ctypes.byref(point)) else None
-    posted = None
-    if timestamp and (user32.GetMessageTime() & 0xffffffff) == (timestamp & 0xffffffff):
-        coordinates = user32.GetMessagePos()
-        posted = [ctypes.c_short(coordinates).value, ctypes.c_short(coordinates >> 16).value]
-    return {'cursor_at_post_px': posted, 'cursor_at_dispatch_px': dispatch}
+    posted = window_fullscreen.posted_key_cursor_px(timestamp)
+    return {'cursor_at_post_px': list(posted) if posted is not None else None,
+            'cursor_at_dispatch_px': dispatch}
 
 
 class FullscreenCapture(QObject):
