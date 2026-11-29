@@ -14,17 +14,29 @@ class SuperChatAvatar(QObject):
         self.url = ''
         self.pixmap = None
         self._loaders = {}
+        self._requested_url = ''
 
     def set_url(self, url, *, cached_only=False):
         # Keep the established replaceable image providers on the public entry point.
-        from .super_chat import AvatarLoader, load_cached_image
+        from .super_chat import load_cached_image
         url = str(url or '')
         if url == self.url:
             return
         self.url = url
+        self._requested_url = ''
         self.pixmap = load_cached_image(url, 'sc-avatars') if url else None
         self.changed.emit()
-        if cached_only or not url or self.pixmap is not None or url in self._loaders:
+        if not cached_only:
+            self.load_if_missing()
+
+    def load_if_missing(self):
+        """Request an uncached avatar once when its card needs to display it."""
+        from .super_chat import AvatarLoader
+        url = self.url
+        if not url or self.pixmap is not None or url == self._requested_url:
+            return
+        self._requested_url = url
+        if url in self._loaders:
             return
         app = QApplication.instance()
         loader = AvatarLoader({url: url}, app, subdir='sc-avatars', diagnostic_source='sc-avatar')

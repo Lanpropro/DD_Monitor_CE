@@ -233,8 +233,6 @@ class DanmakuLifecycle:
         panel.fontSizeChanged.connect(host._on_danmaku_font_size)
         panel.superChatDismissed.connect(lambda chat_id, p=panel:
             host._dismiss_super_chat(getattr(p, '_linked_room_id', ''), chat_id))
-        panel.super_chat_drawer.extendRequested.connect(lambda chat_id, p=panel:
-            self.extend_super_chat(getattr(p, '_linked_room_id', ''), chat_id))
 
     def switch_tile_to_danmaku(self, cell=-1):
         host = self.host
@@ -357,14 +355,6 @@ class DanmakuLifecycle:
                 if getattr(panel, "_linked_room_id", "") == room_id:
                     panel.super_chats.animate_dismiss(chat_id)
             store.dismiss(chat_id)
-            host._publish_super_chats(room_id)
-
-    def extend_super_chat(self, room_id: str, chat_id: str) -> None:
-        host = self.host
-        if host._closing or room_id not in host._danmaku_clients:
-            return
-        store = host._super_chats.get(room_id)
-        if store is not None and store.extend(chat_id):
             host._publish_super_chats(room_id)
 
     def publish_super_chats(self, room_id: str) -> None:

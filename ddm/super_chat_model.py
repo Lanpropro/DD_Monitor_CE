@@ -9,7 +9,6 @@ from urllib.parse import urlparse
 DEFAULT_DURATION = 60
 DEFAULT_COLLAPSE_DELAY = 3
 SC_HISTORY_LIMIT = 50
-SC_EXTENSION_SECONDS = 2
 DEFAULT_DRAWER_COLUMNS = 2
 MAX_DRAWER_COLUMNS = 3
 
@@ -87,6 +86,9 @@ def normalize(event: dict, *, source: str = "websocket") -> dict:
         end = int(time.time()) + duration
     if end <= start:
         end = start + DEFAULT_DURATION if start else int(time.time()) + DEFAULT_DURATION
+    face = _text(event.get("face") or user.get("face"))
+    if face.startswith("//"):
+        face = "https:" + face
     return {
         "kind": "super_chat",
         "super_chat_id": chat_id,
@@ -99,7 +101,7 @@ def normalize(event: dict, *, source: str = "websocket") -> dict:
         "start_time": start,
         "end_time": end,
         "time": max(0, end - int(time.time())),
-        "face": _text(event.get("face") or user.get("face")),
+        "face": face,
         "guard_level": _number(event.get("guard_level") or user.get("guard_level")),
         "user_level": _number(event.get("user_level") or user.get("user_level")),
         **super_chat_palette(price),
@@ -118,7 +120,6 @@ class SuperChatStore:
     removed: set[str] = field(default_factory=set)
     dismissed: set[str] = field(default_factory=set)
     history: dict[str, dict] = field(default_factory=dict)
-    extensions: dict[str, int] = field(default_factory=dict)
     _arrival_order: dict[str, int] = field(default_factory=dict, init=False)
     _next_arrival: int = field(default=0, init=False)
 
@@ -137,12 +138,12 @@ class SuperChatStore:
         else:
             # 快照只补实时事件缺的字段，不能覆盖刚收到的内容。
             if source == "snapshot" and current.get("source") == "websocket":
-                item = {**item, **deepcopy(current)}
+                item = {**item, **deepcopy(current), "face": current.get("face") or item["face"]}
             else:
                 item = {**deepcopy(current),
                         **{key: value for key, value in item.items()
                            if value not in ("", 0)}}
-        if self._deadline(item) > time.time():
+        if item["end_time"] > time.time():
             self.items[chat_id] = item
         elif current is None:
             self._archive(item)
@@ -154,16 +155,12 @@ class SuperChatStore:
             self.removed.add(chat_id)
             self.items.pop(chat_id, None)
             self.history.pop(chat_id, None)
-            self.extensions.pop(chat_id, None)
             self._arrival_order.pop(chat_id, None)
             self.dismissed.discard(chat_id)
 
     def dismiss(self, chat_id) -> None:
         """Hide one message locally without sending a moderation request."""
         self.dismissed.add(_text(chat_id))
-
-    def _deadline(self, chat) -> int:
-        return chat["end_time"] + self.extensions.get(chat["id"], 0)
 
     def _chronological(self, chat):
         return chat["start_time"], self._arrival_order[chat["id"]]
@@ -175,29 +172,19 @@ class SuperChatStore:
             del self.history[earliest["id"]]
             del self._arrival_order[earliest["id"]]
 
-    def extend(self, chat_id: str, now: float | None = None) -> bool:
-        now = time.time() if now is None else now
-        chat = self.items.get(chat_id)
-        if chat is None or chat_id in self.dismissed or self._deadline(chat) <= now:
-            return False
-        self.extensions[chat_id] = self.extensions.get(chat_id, 0) + SC_EXTENSION_SECONDS
-        return True
-
     def expire(self, now: float | None = None) -> bool:
         now = time.time() if now is None else now
         expired = [key for key, item in self.items.items()
-                   if self._deadline(item) <= now]
+                   if item["end_time"] <= now]
         for key in expired:
-            item = self.items.pop(key)
-            self._archive(dict(item, end_time=self._deadline(item)))
-            self.extensions.pop(key, None)
+            self._archive(self.items.pop(key))
             self.dismissed.discard(key)
         return bool(expired)
 
     def active(self, now: float | None = None) -> list[dict]:
         now = time.time() if now is None else now
-        chats = [dict(deepcopy(item), end_time=self._deadline(item)) for item in self.items.values()
-                 if self._deadline(item) > now and item['id'] not in self.dismissed]
+        chats = [deepcopy(item) for item in self.items.values()
+                 if item["end_time"] > now and item['id'] not in self.dismissed]
         return order_super_chats(chats)
 
     def timeline(self, active: list[dict]) -> list[dict]:

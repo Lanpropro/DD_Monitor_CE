@@ -65,7 +65,6 @@ class ScSimulator(QMainWindow):
         self.wall.danmaku.set_status('本机模拟')
         self.wall.danmaku.set_placeholder('虚拟弹幕会持续出现。可按住顶部 SC 按钮向下拖出抽屉。')
         self.wall.danmaku.super_chat_drawer.set_room('1')
-        self.wall.danmaku.super_chat_drawer.extendRequested.connect(self.extend_chat)
         self.tile.danmaku_button.setChecked(True)
         self.tile.video_danmaku.apply_settings(self.sc_settings)
 
@@ -233,10 +232,6 @@ class ScSimulator(QMainWindow):
         self.wall.danmaku.super_chat_drawer.set_entries(self.store.timeline(chats))
         self.tile.video_danmaku.set_super_chats(chats)
         self.status.setText(f'活动留言：{len(chats)} 条')
-
-    def extend_chat(self, chat_id):
-        if self.store.extend(chat_id):
-            self.publish()
 
     def dismiss_chat(self, chat_id):
         self.tile.video_danmaku.super_chat_overlay.animate_dismiss(chat_id)

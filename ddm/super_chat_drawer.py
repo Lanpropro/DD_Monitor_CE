@@ -1,5 +1,5 @@
 """Panel-only Super Chat drawer, pointer resizing and chronological cards."""
-from PySide6.QtCore import QDateTime, QEasingCurve, QEvent, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QDateTime, QEasingCurve, QEvent, QRect, QRectF, QTimer, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton,
@@ -10,7 +10,7 @@ from . import motion, theme
 from .super_chat_avatar import SuperChatAvatar
 from .super_chat_layout import paint_sc_background, readable_text_color
 from .super_chat_model import (
-    DEFAULT_DRAWER_COLUMNS, SC_EXTENSION_SECONDS, SC_HISTORY_LIMIT, SC_PRICE_COLOR, SC_USER_COLOR,
+    DEFAULT_DRAWER_COLUMNS, SC_HISTORY_LIMIT, SC_PRICE_COLOR, SC_USER_COLOR,
     drawer_columns, format_price, format_remaining, remaining_seconds, super_chat_palette,
 )
 from .super_chat_widgets import SuperChatAvatarView
@@ -94,8 +94,6 @@ class DrawerDragButton(QPushButton):
 
 
 class DrawerChatCard(QFrame):
-    extendRequested = Signal(str)
-
     def __init__(self, parent):
         super().__init__(parent)
         self.setObjectName('SCFeedCard')
@@ -129,18 +127,10 @@ class DrawerChatCard(QFrame):
         box.addWidget(self.header)
         body = QVBoxLayout()
         body.setContentsMargins(8, 5, 8, 5)
-        body.setSpacing(4)
         self.message = QLabel(textFormat=Qt.PlainText, wordWrap=True)
         self.message.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.message.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         body.addWidget(self.message)
-        self.more = QPushButton(f'+{SC_EXTENSION_SECONDS} 秒')
-        self.more.setObjectName('SCExtend')
-        self.more.setAutoDefault(False)
-        self.more.setFixedHeight(20)
-        self.more.setCursor(Qt.PointingHandCursor)
-        self.more.clicked.connect(lambda: self.extendRequested.emit(self.entry['id']))
-        body.addWidget(self.more, 0, Qt.AlignRight)
         box.addLayout(body)
         self.entry = {}
         self._active = None
@@ -152,14 +142,13 @@ class DrawerChatCard(QFrame):
         if changed:
             self.name.setText(entry['uname'] or '匿名')
             self.name.setToolTip(self.name.text())
-            # History can open many cards at once. Reuse cached SC avatars and the native initials fallback.
+            # Only start network requests when the cards come into view.
             self.avatar_image.set_url(entry.get('face'), cached_only=True)
             self.avatar.update()
             self.price.setText(format_price(entry['price']))
             self.sent.setText(QDateTime.fromSecsSinceEpoch(entry['start_time']).toString('HH:mm')
                               if entry['start_time'] else '')
             self.message.setText(entry['message'])
-            self.more.setAccessibleName(f"延长{self.name.text()}的醒目留言 {SC_EXTENSION_SECONDS} 秒")
             self.refresh_style()
         self.tick()
 
@@ -180,10 +169,6 @@ class DrawerChatCard(QFrame):
         for label in (self.sent, self.status):
             label.setStyleSheet(f'background:transparent;color:{header_ink};font-size:11px')
         self.message.setStyleSheet(f'background:transparent;color:{body_ink}')
-        self.more.setStyleSheet(
-            f'#SCExtend {{background:transparent;color:{body_ink};border:1px solid {body_ink};'
-            f'border-radius:5px;padding:0 5px}}'
-            f'#SCExtend:hover, #SCExtend:focus {{background:{body_ink};color:{background}}}')
         self.update()
 
     def paintEvent(self, event):
@@ -199,12 +184,10 @@ class DrawerChatCard(QFrame):
         if (left > 0) != self._active:
             self.refresh_style()
         self.status.setText(f'剩余 {format_remaining(left)}' if left else '已过期')
-        self.more.setVisible(left > 0)
 
 
 class SuperChatDrawer(QFrame):
     modeChanged = Signal(bool)
-    extendRequested = Signal(str)
     SNAP_HEIGHT = 70
     CARD_MINIMUM = 208
 
@@ -248,6 +231,9 @@ class SuperChatDrawer(QFrame):
         self.grid.setAlignment(Qt.AlignBottom)
         self.grid.setSizeConstraint(QLayout.SetMinimumSize)
         self.scroll.setWidget(self.feed)
+        self._avatar_timer = QTimer(self, interval=30, singleShot=True)
+        self._avatar_timer.timeout.connect(self._load_visible_avatars)
+        self.scroll.viewport().installEventFilter(self)
         bar = self.scroll.verticalScrollBar()
         bar.rangeChanged.connect(self._scroll_range_changed)
         bar.valueChanged.connect(self._track_scroll)
@@ -390,6 +376,21 @@ class SuperChatDrawer(QFrame):
     def _track_scroll(self, value):
         bar = self.scroll.verticalScrollBar()
         self._follow_tail = value >= bar.maximum() - 2
+        self._avatar_timer.start()
+
+    def eventFilter(self, watched, event):
+        if watched is self.scroll.viewport() and event.type() in (QEvent.Resize, QEvent.Show):
+            self._avatar_timer.start()
+        return super().eventFilter(watched, event)
+
+    def _load_visible_avatars(self):
+        viewport = self.scroll.viewport()
+        if not viewport.isVisible():
+            return
+        visible = QRect(self.feed.mapFrom(viewport, viewport.rect().topLeft()), viewport.size())
+        for card in self.cards.values():
+            if card.geometry().intersects(visible):
+                card.avatar_image.load_if_missing()
 
     def _scroll_range_changed(self, _minimum, maximum):
         if self._follow_tail:
@@ -415,14 +416,15 @@ class SuperChatDrawer(QFrame):
                 card.deleteLater()
             for index, chat_id in enumerate(identifiers):
                 if chat_id not in self.cards:
-                    card = self.cards[chat_id] = DrawerChatCard(self.feed)
-                    card.extendRequested.connect(self.extendRequested)
+                    self.cards[chat_id] = DrawerChatCard(self.feed)
                 row, column = divmod(index, columns)
                 self.grid.addWidget(self.cards[chat_id], row, column)
         for entry in self.entries:
             self.cards[entry['id']].set_entry(entry)
         self.empty.setVisible(not self.entries)
         self.scroll.setVisible(bool(self.entries))
+        if self.opened and self.entries:
+            self._avatar_timer.start()
 
     def tick(self):
         if self.opened:

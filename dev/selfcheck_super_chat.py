@@ -2,15 +2,17 @@
 import os
 import sys
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtCore import QPoint, QRect, QThread, Qt, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QThread, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("DDM_NO_SAVE", "1")
@@ -51,8 +53,11 @@ def check_store():
     assert list(store.items) == ["2"], "删除要立即生效"
     store.upsert(chat("1", message="删除后的旧快照"))
     assert "1" not in store.items, "删除后迟到的快照不能把 SC 加回来"
-    store.upsert({**chat("2"), "source": "snapshot"})
+    store.upsert(chat("2", source="snapshot", face="//example.invalid/face.png"))
     assert store.items["2"]["message"] == "醒目留言内容", "快照不能覆盖较新的实时内容"
+    assert store.items["2"]["face"] == "https://example.invalid/face.png"
+    store.upsert(chat("2", source="snapshot", face="https://example.invalid/different.png"))
+    assert store.items["2"]["face"] == "https://example.invalid/face.png"
     snapshot_first = super_chat.SuperChatStore()
     snapshot_first.upsert({**chat("4"), "message": "快照先到",
                            "source": "snapshot"})
@@ -80,13 +85,13 @@ def check_drawer_store():
 
     store.upsert(chat('live', start_time=now, end_time=now + 3))
     store.upsert(chat('other', start_time=now + 1, end_time=now + 4))
-    assert store.extend('live', now=now)
     store.upsert(chat('live', start_time=now, end_time=now + 3, source='snapshot'))
     active = {item['id']: item for item in store.active(now=now)}
-    assert active['live']['end_time'] == now + 5 and active['other']['end_time'] == now + 4
-    assert not store.expire(now=now + 3)
-    assert store.expire(now=now + 5)
-    assert not store.extend('live', now=now + 5)
+    assert active['live']['end_time'] == now + 3 and active['other']['end_time'] == now + 4
+    assert not store.expire(now=now + 2)
+    assert store.expire(now=now + 3)
+    assert list(item['id'] for item in store.active(now=now + 3)) == ['other']
+    assert store.expire(now=now + 4)
     assert [item['id'] for item in store.timeline([])[-2:]] == ['live', 'other']
     assert len(store.history) == SC_HISTORY_LIMIT
     store.remove(['live'])
@@ -134,9 +139,10 @@ def check_drawer_widget(app):
         assert grip.bottom() < drawer.rect().bottom()
         assert panel._at_scroll_tail()
         assert drawer._placement[0] == 2
-        assert drawer.cards['older'].more.isHidden()
-        assert not drawer.cards['current'].more.isHidden()
+        assert drawer.cards['older'].findChild(QPushButton) is None
+        assert drawer.cards['current'].findChild(QPushButton) is None
         assert drawer.cards['older'].status.text() == '已过期'
+        assert drawer.cards['current'].status.text().startswith('剩余')
         card = drawer.cards['current']
         palette = super_chat.super_chat_palette(100)
         painted = card.grab().toImage()
@@ -144,10 +150,6 @@ def check_drawer_widget(app):
         probe_x = round(card.width() * scale / 2)
         assert painted.pixelColor(probe_x, round(3 * scale)) == QColor(palette['background_color'])
         assert painted.pixelColor(probe_x, round((card.header.height() + 2) * scale)) == QColor(palette['background_bottom_color'])
-        requests = []
-        drawer.extendRequested.connect(requests.append)
-        drawer.cards['current'].more.click()
-        assert requests == ['current']
 
         recent = [super_chat.normalize(chat(str(index), start_time=now + index)) for index in range(1, 22)]
         drawer.set_entries([expired, current, *recent])
@@ -200,6 +202,76 @@ def check_drawer_widget(app):
         assert panel.super_chats.isVisible()
     finally:
         panel.close()
+
+
+def check_drawer_avatar_download():
+    from ddm import images
+
+    avatar_color = QColor('#1eb980')
+    avatar = QImage(24, 24, QImage.Format_RGB32)
+    avatar.fill(avatar_color)
+    image_buffer = QBuffer()
+    image_buffer.open(QIODevice.WriteOnly)
+    assert avatar.save(image_buffer, 'PNG')
+    payload = bytes(image_buffer.data())
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    def wait_for_avatar(card):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            QApplication.processEvents()
+            if card.avatar_image.pixmap is not None:
+                assert card.avatar_image.pixmap.toImage().pixelColor(12, 12) == avatar_color
+                painted = card.avatar.grab().toImage()
+                assert painted.pixelColor(painted.width() // 2, painted.height() // 2) == avatar_color
+                return
+            time.sleep(.01)
+        raise AssertionError(f"{card.entry['id']} 没有在头像下载完成后更新")
+
+    with TemporaryDirectory(prefix='ddm-sc-drawer-') as directory, \
+            patch.object(images, 'REPO', directory), ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        panel = DanmakuPanel()
+        panel.setAttribute(Qt.WA_DontShowOnScreen)
+        panel.resize(320, 365)
+        drawer = panel.super_chat_drawer
+        drawer.set_room('123')
+        try:
+            url = f'http://127.0.0.1:{server.server_port}'
+            now = int(time.time())
+            entries = [super_chat.normalize(chat(str(index), face=f'{url}/{index}.png',
+                     start_time=now - 100 + index, end_time=now - 1 if index < 11 else now + 100))
+                       for index in range(12)]
+            drawer.set_entries(entries)
+            panel.show()
+            QTest.qWait(80)
+            assert not requests
+            drawer.trigger.click()
+            wait_for_avatar(drawer.cards['11'])
+            assert '/0.png' not in requests, requests
+            assert images.load_cached_image(f'{url}/11.png', 'sc-avatars') is not None
+            drawer.scroll.verticalScrollBar().setValue(0)
+            wait_for_avatar(drawer.cards['0'])
+            drawer.scroll.verticalScrollBar().setValue(drawer.scroll.verticalScrollBar().maximum())
+            QTest.qWait(80)
+            assert requests.count('/11.png') == 1 and requests.count('/0.png') == 1
+        finally:
+            panel.close()
+            server.shutdown()
+            thread.join()
 
 
 def check_text_contrast():
@@ -392,8 +464,7 @@ def check_drawer_room_lifecycle():
                 window._on_danmaku_message(client, dict(chat('open', end_time=now + 10), kind='super_chat'))
                 window._on_danmaku_message(foreign, dict(chat('foreign'), kind='super_chat'))
                 assert [entry['id'] for entry in drawer.entries] == ['open']
-                drawer.extendRequested.emit('open')
-                assert drawer.entries[0]['end_time'] == now + 12
+                assert drawer.entries[0]['end_time'] == now + 10
                 window._stop_danmaku_client('123')
                 assert not drawer.entries and 'open' in window._super_chats['123'].items
                 with patch('ddm.super_chat_model.time.time', return_value=now + 13):
@@ -820,9 +891,10 @@ def main():
     if sys.argv[1:] == ['--drawer-only']:
         check_drawer_store()
         check_drawer_widget(app)
+        check_drawer_avatar_download()
         check_drawer_room_lifecycle()
         check_settings_persistence()
-        print('PASS: SC 抽屉拖拽、列数、历史上限、直播间隔离、延长与设置持久化')
+        print('PASS: SC 抽屉拖拽、列数、历史上限、直播间隔离、头像与设置持久化')
         return
     if sys.argv[1:] == ['--theme-only']:
         check_theme_stability(app)
@@ -840,6 +912,7 @@ def main():
     check_store()
     check_drawer_store()
     check_drawer_widget(app)
+    check_drawer_avatar_download()
     check_text_contrast()
     check_snapshot()
     check_snapshot_retirement(app)
