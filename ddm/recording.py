@@ -26,7 +26,8 @@ from .encoders import (
     segment_format,
 )
 
-from .recording_output import (SEGMENT_SECONDS, ffmpeg_path, safe_name, output_path, input_args, segment_extension_for, segment_args)
+from .recording_output import (SEGMENT_SECONDS, chzzk_recording_input_options, ffmpeg_path, safe_name,
+                               output_path, input_args, segment_extension_for, segment_args)
 CHECK_MS = 2000
 
 #: 纯缓存的会话多久裁一次分段。ffmpeg 每 SEGMENT_SECONDS 秒落一个文件，
@@ -209,7 +210,8 @@ class RecordingManager(QObject):
         # 同一时刻不同格子/重启均不会共用文件名；文件名不含房间号。
         nonce = f"{time.time_ns()}_{session.chunk}"
         pattern = parts_dir / f"{safe_name(session.name)}_{nonce}_%05d.{session.extension}"
-        command = [ffmpeg_path(session.settings), "-y"] + input_args(url, headers)
+        command = [ffmpeg_path(session.settings), "-y", *chzzk_recording_input_options(session.room_id, url),
+                   *input_args(url, headers)]
         command += session.segment_options(pattern)
         log_path = parts_dir / f"{safe_name(session.name)}_{nonce}.log"
         session.log_path = log_path

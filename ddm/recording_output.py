@@ -5,6 +5,7 @@ import re
 import shutil
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 from . import config
 from .encoders import gop_args, resolve_encoder, segment_extension, segment_format
 
@@ -48,6 +49,19 @@ def input_args(url: str, headers: dict) -> list[str]:
         args += ["-headers", "".join(f"{key}: {value}\r\n"
                                        for key, value in headers.items())]
     return args + ["-i", url]
+
+
+def chzzk_recording_input_options(room_id: str, url: str) -> list[str]:
+    if not room_id.startswith("chzzk:"):
+        return []
+    source = urlsplit(url)
+    if source.scheme != "https" or not source.path.lower().endswith(".m3u8"):
+        return []
+    # CHZZK serves fragmented MP4 as .m4v. Keep FFmpeg restricted to network
+    # protocols and HLS media demuxers when relaxing the extension check.
+    return ["-f", "hls", "-extension_picky", "0",
+            "-protocol_whitelist", "http,https,tcp,tls,crypto",
+            "-format_whitelist", "hls,mov,mpegts"]
 
 
 def segment_extension_for(settings: dict, video_codec: str) -> str:
