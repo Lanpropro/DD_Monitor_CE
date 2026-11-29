@@ -1702,7 +1702,13 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     app_icon.apply_icon(saved_settings.get("app_icon_style"))
     theme.apply(saved_settings.get("appearance_mode", "dark"))
     from .user_notice import confirm_user_notice
-    confirm_user_notice(state)
+    try:
+        confirm_user_notice(state)
+    except OSError as error:
+        QMessageBox.critical(None, "无法保存配置", str(error))
+        if instance is not None:
+            instance.close()
+        return 1
     from .update_install import clean_previous
     clean_previous(config_module.REPO, config_module.data_root())
     from .legacy_cleanup import start_legacy_cleanup

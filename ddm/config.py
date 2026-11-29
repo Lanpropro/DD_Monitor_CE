@@ -10,6 +10,8 @@ import os
 import shutil
 import sys
 
+from .data_paths import ensure_directory
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if getattr(sys, "frozen", False):
     # Resources stay beside the executable; initialize_paths selects user data separately.
@@ -28,7 +30,9 @@ def initialize_paths():
     if os.environ.get('DDM_NO_SAVE'):
         return
     from .data_paths import resolve
-    root, DATA_MIGRATION_ERROR = resolve(REPO)
+    root, migration_error = resolve(REPO)
+    ensure_directory(root / 'utils')
+    DATA_MIGRATION_ERROR = migration_error
     DATA_ROOT = str(root)
     CONFIG_PATH = os.path.join(DATA_ROOT, 'utils', 'config.json')
 
@@ -268,8 +272,8 @@ def load() -> dict:
 def save(state: dict, *, raise_errors=False) -> None:
     if os.environ.get("DDM_NO_SAVE"):   # 自检/预览脚本用这个开关，避免动到真实配置
         return
-    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
     try:
+        ensure_directory(os.path.dirname(CONFIG_PATH))
         if os.path.isfile(CONFIG_PATH):
             shutil.copyfile(CONFIG_PATH, CONFIG_PATH + ".bak")   # 先留一份上一次的配置
         with io.open(CONFIG_PATH, "w", encoding="utf-8", errors="ignore") as handle:
