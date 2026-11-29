@@ -12,6 +12,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ddm import online
 from ddm.plugin_icons import ICON_MAX_BYTES, decode_catalog_icon
+from ddm.release_repository import GitHubRateLimit
 from selfcheck_online import Response, asset
 
 
@@ -60,6 +61,29 @@ def published(items, etag='first'):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_unlisted_domestic_bundle_is_skipped_in_live_and_cached_catalogs(self):
+        retired = release('domestic_live', '2.0')
+        for preview in (False, True):
+            with self.subTest(preview=preview):
+                content = package()
+                client = Client([published([retired, release(content=content)]), Response(content)])
+                offers = online.plugin_catalog(client, '1.0', include_preview=preview)
+                self.assertEqual([offer['id'] for offer in offers], ['new_plugin'])
+                self.assertEqual(len(client.calls), 2)
+                old_offer = dict(offers[0], id='domestic_live', name='国内直播平台')
+                cache = {'offers': [old_offer, *offers], 'checked_at': 100, 'include_preview': preview}
+                with tempfile.TemporaryDirectory() as folder, patch('time.time', return_value=105):
+                    path = Path(folder) / 'catalog.json'
+                    with patch.object(online, 'load_plugin_cache', return_value=cache):
+                        live = online.cached_plugin_catalog(Client([]), '1.0', path, include_preview=preview)
+                        self.assertEqual(live, offers)
+                        cache['retry_at'] = 200
+                        stale = online.cached_plugin_catalog(Client([]), '1.0', path, include_preview=preview)
+                        self.assertEqual(stale, [dict(offers[0], cached=True)])
+                        cache['offers'] = [old_offer]
+                        with self.assertRaises(GitHubRateLimit):
+                            online.cached_plugin_catalog(Client([]), '1.0', path, include_preview=preview)
+
     def test_preview_is_opt_in_and_stable_wins_at_the_same_base(self):
         versions = ('2.0.3', '2.1-preview.2', '2.1-preview.10')
         items = [release(version=value, prerelease=index > 0) for index, value in enumerate(versions)]
@@ -231,6 +255,46 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class CacheTests(unittest.TestCase):
+    def test_rate_limit_preserves_verified_cache_and_waits_until_reset(self):
+        content = package()
+        with tempfile.TemporaryDirectory() as temporary, patch('time.time', return_value=1_000) as clock:
+            path = Path(temporary) / 'catalog.json'
+            client = Client([published([release(content=content)]), Response(content)])
+            offers = online.cached_plugin_catalog(client, '0.7.3', path)
+            limited = Response(status_code=403)
+            limited.headers = {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': '1120'}
+            clock.return_value = 1_010
+            self.assertTrue(online.cached_plugin_catalog(Client([limited]), '0.7.3', path, force=True)[0]['cached'])
+            saved = online.load_plugin_cache(path)
+            self.assertEqual(saved['checked_at'], 1_000)
+            self.assertEqual(saved['offers'], offers)
+            self.assertEqual(saved['retry_at'], 1_120)
+
+            clock.return_value = 1_119
+            idle = Client([])
+            with patch('ddm.plugin_catalog_api._retry_deadlines', {}):
+                self.assertTrue(online.cached_plugin_catalog(idle, '0.7.3', path, force=True)[0]['cached'])
+            self.assertFalse(idle.calls)
+            clock.return_value = 1_120
+            refreshed = Client([Response(status_code=304)])
+            self.assertEqual(online.cached_plugin_catalog(refreshed, '0.7.3', path), offers)
+            self.assertEqual(len(refreshed.calls), 1)
+            self.assertNotIn('retry_at', online.load_plugin_cache(path))
+
+    def test_cold_rate_limit_honors_retry_after_across_opens(self):
+        with tempfile.TemporaryDirectory() as temporary, patch('time.time', return_value=1_000):
+            path = Path(temporary) / 'catalog.json'
+            limited = Response(status_code=429)
+            limited.headers = {'Retry-After': '90'}
+            with self.assertRaises(GitHubRateLimit) as caught:
+                online.cached_plugin_catalog(Client([limited]), '0.7.3', path)
+            self.assertEqual(caught.exception.retry_at, 1_090)
+            self.assertEqual(online.load_plugin_cache(path)['offers'], [])
+            idle = Client([])
+            with patch('ddm.plugin_catalog_api._retry_deadlines', {}), self.assertRaises(GitHubRateLimit):
+                online.cached_plugin_catalog(idle, '0.7.3', path, force=True)
+            self.assertFalse(idle.calls)
+
     def test_old_cache_backfills_logo_and_keeps_it_offline(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'catalog.json'

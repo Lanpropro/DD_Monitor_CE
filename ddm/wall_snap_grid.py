@@ -25,12 +25,66 @@ class _TileSwap:
 
 
 class WallSnapGrid:
-    def __init__(self, wall):
+    def __init__(self, wall, auto_portraits=None):
         self.wall = wall
         self.guide = None
         self._orientation_checks = {}
         self._orientations = {}
         self._pending_drops = {}
+        self._auto_portraits = {}
+        if isinstance(auto_portraits, dict):
+            for base, owners in auto_portraits.items():
+                size = layouts.snap_grid_size(base)
+                if size and isinstance(owners, dict):
+                    self._auto_portraits[base] = {
+                        index: room_id for index in range(size * size)
+                        if isinstance(room_id := owners.get(str(index)), str) and room_id
+                    }
+
+    def auto_portrait_state(self):
+        return {base: {str(index): room for index, room in owners.items()}
+                for base, owners in self._auto_portraits.items() if owners}
+
+    def clear_auto_portraits(self, base):
+        self._auto_portraits.pop(base, None)
+
+    def set_cells(self, cells):
+        base = self.wall.layout_id
+        previous = self.wall._layout_ratios[base].get('grid', self.wall._cells())
+        owners = self._auto_portraits.get(base, {})
+        self._auto_portraits[base] = {index: room for index, room in owners.items()
+                                      if previous[index] == cells[index]}
+        self.wall._layout_ratios[base] = {'grid': list(cells)}
+
+    def restore_vacated_portrait_cells(self):
+        """An automatically tall slot belongs to the room that earned that shape."""
+        wall = self.wall
+        owners = self._auto_portraits.get(wall.layout_id)
+        if not owners or not self.interactive():
+            return False
+        panes = wall.pane_danmaku
+        tiles, chat = panes.cell_tiles(), panes.bindings()
+        occupied = self.occupied()
+        cells = list(wall._layout_ratios[wall.layout_id].get('grid', wall._cells()))
+        before = list(cells)
+        for index, owner in list(owners.items()):
+            tile = tiles.get(index)
+            room_id = str(tile.room.get('room_id') or '') if tile is not None else ''
+            # A temporarily empty slot may get its original room back through Undo.
+            if index in chat:
+                owners.pop(index)
+                continue
+            if not room_id or room_id == owner:
+                continue
+            owners.pop(index)
+            cell = cells[index]
+            if cell is not None and cell[2] > 1 and cell[3] == 1:
+                cells = snap_grid.place(self.size, cells, index, (*cell[:2], 1, 1), occupied)
+        if cells != before:
+            self.set_cells(cells)
+            wall.layoutRatiosChanged.emit()
+            return True
+        return False
 
     @property
     def size(self):
@@ -51,17 +105,31 @@ class WallSnapGrid:
         saved = wall._layout_ratios[wall.layout_id].get('grid', wall._cells())
         return snap_grid.with_occupied(saved, self.occupied())
 
+    def prepare_entry(self, base, *, inherit):
+        wall = self.wall
+        size = layouts.snap_grid_size(base)
+        chat = set(wall.pane_danmaku.settings.get(base, ()))
+        occupied = chat | {index for index, tile in enumerate(wall.tiles[:size * size])
+                           if tile.room.get('room_id')}
+        source = layouts.BY_ID.get(wall.layout_id, {}).get('spec') if inherit else None
+        cells = snap_grid.entry_cells(size, occupied, source, wall._cell_order())
+        self.cancel_aspect_requests(base)
+        wall.layout_control.set_preset_ratios(base, {'grid': cells})
+
     def free_tiles(self):
         occupied = self.occupied()
         cells = self.cells()
-        return [tile for cell, tile in self.wall.pane_danmaku.cell_tiles().items()
-                if cell not in occupied and cells[cell] is not None]
+        tiles = self.wall.pane_danmaku.cell_tiles()
+        free = sorted((index for index in tiles if index not in occupied and cells[index] is not None),
+                      key=lambda index: cells[index][:2])
+        return [tiles[index] for index in free]
 
     def sync_visibility(self):
         if self.interactive():
             wall = self.wall
             wanted = set(wall._preset_widgets().values())
-            if any(tile.isHidden() == (tile in wanted) for tile in wall.tiles):
+            if self.restore_vacated_portrait_cells() or any(
+                    tile.isHidden() == (tile in wanted) for tile in wall.tiles):
                 wall._relayout_preset(apply_visibility=True)
 
     def watch_new_room_aspect(self, tile):
@@ -74,6 +142,7 @@ class WallSnapGrid:
         return tile.state_control.pending_grid_aspect is not None
 
     def cancel_aspect_requests(self, base):
+        self.clear_auto_portraits(base)
         if base == self.wall.layout_id:
             self.cancel_pending_drops()
         for tile in self.wall.tiles:
@@ -95,7 +164,7 @@ class WallSnapGrid:
             return
         plan = self._portrait_placement(cells, self.occupied(), index, cell)
         if plan is not None and plan.changed:
-            self._commit(plan.cells)
+            self._commit(plan.cells, auto_portrait=(index, str(tile.room.get('room_id') or '')))
 
     def _portrait_placement(self, cells, occupied, index, anchor, room_id=None):
         for rows in ((3, 2) if self.size == 4 else (2,)):
@@ -146,10 +215,13 @@ class WallSnapGrid:
     def cancel_pending_drops(self):
         self._pending_drops.clear()
 
-    def _commit(self, cells):
+    def _commit(self, cells, *, auto_portrait=None):
         wall = self.wall
         hidden = [tile for tile in wall.tiles if tile.isHidden() and tile.room.get('room_id')]
-        wall.layout_control.set_preset_ratios(wall.layout_id, {'grid': cells})
+        self.set_cells(cells)
+        if auto_portrait is not None:
+            index, room_id = auto_portrait
+            self._auto_portraits[wall.layout_id][index] = room_id
         wall._relayout_preset(apply_visibility=True)
         wall.layoutRatiosChanged.emit()
         if any(not tile.isHidden() for tile in hidden):
@@ -364,13 +436,17 @@ class WallSnapGrid:
         wall = self.wall
         base = wall.layout_id
         previous = wall._layout_ratios[base]
+        previous_owners = self._auto_portraits.get(base, {}).copy()
         if plan.changed:
-            wall.layout_control.set_preset_ratios(base, {'grid': plan.cells})
+            self.set_cells(plan.cells)
         tile = wall.tiles[plan.index]
         assign(tile, plan.new_room)
         if str(tile.room.get('room_id') or '') != plan.new_room:
             wall._layout_ratios[base] = previous
+            self._auto_portraits[base] = previous_owners
             return False
+        if plan.changed and plan.target[2] > 1 and plan.target[3] == 1:
+            self._auto_portraits[base][plan.index] = plan.new_room
         wall.layoutRatiosChanged.emit()
         return True
 

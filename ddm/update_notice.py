@@ -1,13 +1,11 @@
 """Update indicators and update notification presentation."""
-import os
-
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, Qt, QTimer, Signal, QVariantAnimation
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QStyledItemDelegate, QVBoxLayout, QWidget
 from .corner_geometry import continuous_path
-from . import motion, theme
+from . import app_icon, motion, theme
 from .update_version import release_label
-from .widget_support import BRAND_ASSETS_DIR, _repolish
+from .widget_support import _repolish
 from .window_fullscreen import set_presentation_owner
 
 
@@ -69,8 +67,7 @@ class UpdateNotice(QFrame):
         self.heading.setSpacing(10)
         self.indicator = QLabel(self)
         self.indicator.setFixedSize(28, 28)
-        self.indicator.setPixmap(QPixmap(os.path.join(BRAND_ASSETS_DIR, 'logo.png')))
-        self.indicator.setScaledContents(True)
+        self._sync_app_icon()
         self.heading.addWidget(self.indicator, 0, Qt.AlignTop)
         self.text_column = QWidget(self)
         self.text_column.setMinimumWidth(0)
@@ -280,11 +277,19 @@ class UpdateNotice(QFrame):
         else:
             super().mouseReleaseEvent(event)
 
+    def _sync_app_icon(self):
+        icon = self.parentWidget().windowIcon()
+        if icon.isNull():
+            icon = app_icon.load_icon(None)
+        self.indicator.setPixmap(icon.pixmap(self.indicator.size(), self.indicator.devicePixelRatioF()))
+
     def eventFilter(self, watched, event):
-        if not self.isVisible():
-            return False
         kind = event.type()
         parent = self.parentWidget()
+        if watched is parent and kind == QEvent.WindowIconChange and not self.indicator.text():
+            self._sync_app_icon()
+        if not self.isVisible():
+            return False
         if watched is (self._fullscreen_owner or parent):
             if kind == QEvent.Resize:
                 self._resize_to_content()

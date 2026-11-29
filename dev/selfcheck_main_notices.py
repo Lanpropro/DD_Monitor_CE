@@ -28,6 +28,33 @@ from ddm.online_ui import show_result, UpdateNotice
 
 
 class MainNoticesTests(unittest.TestCase):
+    def test_update_notice_uses_selected_app_icon_and_refreshes_on_change(self):
+        from ddm import app_icon
+        from ddm.notice_dialog import NoticeDialog
+        from ddm.online_ui import ResultNotice
+
+        owner = QWidget()
+        initial_app_icon = QApplication.windowIcon()
+        self.addCleanup(QApplication.setWindowIcon, initial_app_icon)
+        self.addCleanup(owner.deleteLater)
+        app_icon.apply_icon('f', owner)
+        update = UpdateNotice(owner)
+
+        def check_icon(label, style):
+            expected = app_icon.load_icon(style).pixmap(label.pixmap().deviceIndependentSize().toSize(),
+                                                      label.devicePixelRatioF())
+            self.assertFalse(expected.isNull())
+            self.assertEqual(label.pixmap().toImage(), expected.toImage())
+
+        check_icon(update.indicator, 'f')
+        result = ResultNotice(owner)
+        result.indicator.setText('!')
+        app_icon.apply_icon('b', owner)
+        check_icon(update.indicator, 'b')
+        self.assertEqual(result.indicator.text(), '!')
+        details = NoticeDialog('官方公告', '测试', '确认', owner, settings={'app_icon_style': 'd'})
+        check_icon(details.findChild(QLabel, 'NoticeAppIcon'), 'd')
+
     @unittest.skipUnless(sys.platform == 'win32', 'Windows MSG layout required')
     def test_native_caption_press_delegates_without_mouse_capture(self):
         import ctypes
@@ -1920,6 +1947,53 @@ class MainNoticesTests(unittest.TestCase):
                 patch.object(window, '_clear_tile_room') as clear:
             QTest.keyClick(window, Qt.Key_Delete)
             clear.assert_not_called()
+
+    def test_close_shortcut_uses_the_key_position_instead_of_the_moved_cursor(self):
+        from PySide6.QtGui import QKeyEvent
+
+        for shortcut_dispatch in (True, False):
+            with self.subTest(shortcut_dispatch=shortcut_dispatch):
+                window = self.window([{'room_id': '1001'}, {'room_id': '1002'}], offscreen=True)
+                first, second = window.wall.tiles[:2]
+                window.shortcuts['close_tile'] = 'Ctrl+W'
+                point_a = first.mapToGlobal(first.rect().center())
+                point_b = second.mapToGlobal(second.rect().center())
+                event = QKeyEvent(QEvent.ShortcutOverride, Qt.Key_W, Qt.ControlModifier)
+                event.setTimestamp(1000)
+                controller = window.shortcut_control
+                with patch.object(controller, '_close_key_point', return_value=point_a), \
+                        patch('ddm.app_shortcuts.QCursor.pos', return_value=point_b):
+                    controller.eventFilter(window.windowHandle(), event)
+                    if shortcut_dispatch:
+                        controller._activate_shortcut('Ctrl+W')
+                    else:
+                        press = QKeyEvent(QEvent.KeyPress, Qt.Key_W, Qt.ControlModifier)
+                        press.setTimestamp(1000)
+                        window.keyPressEvent(press)
+                self.assertFalse(first.room.get('room_id'))
+                self.assertEqual(second.room.get('room_id'), '1002')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows key message timestamps')
+    def test_close_shortcut_skips_stale_and_unmatched_native_messages(self):
+        from PySide6.QtGui import QKeyEvent
+        from ddm import window_fullscreen
+
+        window = self.window([{'room_id': '1001'}, {'room_id': '1002'}], offscreen=True)
+        window.shortcuts['close_tile'] = 'Ctrl+W'
+        controller = window.shortcut_control
+        for stamp, transition, expected_read in ((766, None, False), (998, 999, False), (998, 997, True)):
+            with self.subTest(stamp=stamp, transition=transition):
+                controller._close_layout_changed = transition
+                event = QKeyEvent(QEvent.ShortcutOverride, Qt.Key_W, Qt.ControlModifier)
+                event.setTimestamp(stamp)
+                with patch.object(QApplication, 'platformName', return_value='windows'), \
+                        patch.object(window_fullscreen, 'keyboard_tick_ms', return_value=1000), \
+                        patch.object(window_fullscreen, 'key_message_point', return_value=None) as read, \
+                        patch.object(window, '_clear_tile_room') as clear:
+                    controller.eventFilter(window.windowHandle(), event)
+                    controller._activate_shortcut('Ctrl+W')
+                self.assertEqual(read.called, expected_read)
+                clear.assert_not_called()
 
     def test_batch_delete_removes_selected_follows_without_new_windows(self):
         rooms = [{'room_id': rid, 'uname': rid, 'live': False} for rid in ('1001', '1002', '1003')]

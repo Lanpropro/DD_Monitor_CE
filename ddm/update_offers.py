@@ -1,5 +1,6 @@
 """Installed plugin update comparison and release-note selection."""
 from . import plugin_updates
+from .plugin_manifest import UNLISTED_STORE_PLUGINS
 from .update_version import plugin_version_key
 
 
@@ -13,7 +14,8 @@ def available_plugin_updates(installed, pending, offers):
     result = []
     for offer in offers:
         existing = installed.get(offer['id'])
-        if not existing or offer['id'] in pending or not offer.get('available'):
+        if (offer['id'] in UNLISTED_STORE_PLUGINS or not existing
+                or offer['id'] in pending or not offer.get('available')):
             continue
         try:
             newer = plugin_version_key(offer['version']) > plugin_version_key(existing['version'])

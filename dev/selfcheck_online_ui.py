@@ -1,4 +1,5 @@
 """商店实际下载安装/升级、后台任务关闭、版本页和录制退出接入。"""
+from contextlib import nullcontext
 import json
 import hashlib
 import os
@@ -59,6 +60,43 @@ def check_plugin_tab_hover(app):
             page.close()
             theme.apply('dark')
             app.setStyleSheet(theme.qss())
+
+
+def check_catalog_rate_limit(app, root):
+    from selfcheck_plugin_cache import Client, Response, published
+
+    limited = Response(status_code=429)
+    limited.headers = {'Retry-After': '90'}
+    client = Client([limited, published([])])
+    with patch.object(config, 'data_root', return_value=str(root)), \
+            patch.object(online, 'session', return_value=nullcontext(client)), \
+            patch('time.time', return_value=1_000) as clock, \
+            patch('ddm.plugin_store_ui.QDesktopServices.openUrl') as open_url:
+        store = PluginStorePage(None)
+        store.setAttribute(Qt.WA_ShowWithoutActivating)
+        store.move(-10000, -10000)
+        store.show()
+        try:
+            store.open_catalog()
+            settle(app, store)
+            assert '插件目录加载失败' in store.status.text() and 'GitHub' in store.status.text()
+            assert store.empty.isHidden() and store.count.isHidden()
+            assert store.open_release.isVisible() and not store.refresh.isEnabled()
+            store.open_release.click()
+            assert open_url.call_args.args[0].toString() == f'https://github.com/{online.PLUGIN_REPOSITORY}/releases'
+            store.refresh_catalog(force=True)
+            store.open_catalog()
+            assert len(client.calls) == 1 and store._retry_timer.isActive()
+            clock.return_value = 1_090
+            store._schedule_catalog_retry()
+            QTest.qWait(30)
+            settle(app, store)
+            assert len(client.calls) == 2
+            assert store.refresh.isEnabled() and store.open_release.isHidden()
+            assert not store.status.text() and store.empty.isVisible()
+        finally:
+            store.stop()
+            store.close()
 
 
 def check_store_scroll(app, root):
@@ -568,6 +606,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ddm-online-ui-') as temporary, patch.object(config, 'REPO', temporary), \
             patch('ddm.plugins.DEFAULT_PLUGINS_DIR', str(Path(temporary) / 'host-plugins')):
         root = Path(temporary)
+        check_catalog_rate_limit(app, root / 'rate-limit')
         check_store_browser(app, root)
         check_plugin_page_boundaries(app, root)
         check_installed_browser(app, root)
@@ -656,12 +695,12 @@ def main():
             cached_dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['plugins'])
             cached_dialog.plugin_page.tabs.setCurrentIndex(1)
             settle(app, cached_dialog.plugin_page.store_page)
-            assert catalog.call_count == count + 1, 'first store entry must revalidate the persisted catalog'
+            assert catalog.call_count == count, 'first store entry should use the fresh persisted catalog'
             assert cached_dialog.plugin_page.store_page.buttons['global_live'].text() == '待重启'
             cached_dialog.plugin_page.tabs.setCurrentIndex(0)
             cached_dialog.plugin_page.tabs.setCurrentIndex(1)
             settle(app, cached_dialog.plugin_page.store_page)
-            assert catalog.call_count == count + 1, 'tab switching must not repeatedly query the network'
+            assert catalog.call_count == count, 'tab switching must not repeatedly query the network'
             cached_dialog.close()
         update = dialog.update_page
         assert update.auto.isEnabled() and not update.auto.isChecked()

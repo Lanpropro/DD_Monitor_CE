@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+from uuid import uuid4
 
 INSTALL_MARKER = '.ddm-install.json'
 DATA_DIRS = ('utils', 'plugins_user', 'cache', 'logs')
@@ -41,9 +42,15 @@ def installed(program_root):
 
 def writable(directory):
     """Probe actual write access rather than folder names or Windows ACL guesses."""
+    temporary = Path(directory) / f'.ddm-write-{uuid4().hex}'
+    probe = temporary / 'probe'
     try:
-        with tempfile.TemporaryDirectory(prefix='.ddm-write-', dir=directory) as temporary:
-            (Path(temporary) / 'probe').write_bytes(b'write check')
+        temporary.mkdir()
+        try:
+            probe.write_bytes(b'write check')
+        finally:
+            probe.unlink(missing_ok=True)
+            temporary.rmdir()
         return True
     except OSError:
         return False
@@ -68,12 +75,23 @@ def validate_target(source, target, program_root):
     return target
 
 
+def ensure_directory(path):
+    path = Path(path)
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        for part in (path, *path.parents):
+            if part.is_file():
+                raise OSError(f'目录路径被普通文件占用：{part}。请先备份该文件，将其移到其他位置，再重新启动。') from error
+        raise
+
+
 def copy_data(source, target):
     """Copy only app-owned data categories; preserve the source and unrelated files."""
     source, target = Path(source), Path(target)
     if target.exists() and any(target.iterdir()):
         raise ValueError('目标文件夹已有内容，迁移已停止。')
-    target.parent.mkdir(parents=True, exist_ok=True)
+    ensure_directory(target.parent)
     stage = Path(tempfile.mkdtemp(prefix='.ddm-migrate-', dir=target.parent))
     try:
         for name in DATA_DIRS:
@@ -125,7 +143,9 @@ def resolve(program_root, home=None):
     if not installed(program):
         return program, ''
     target = location.parent.parent / 'data' / location.stem
-    if not target.exists():
+    if target.exists():
+        ensure_directory(target)
+    else:
         copy_data(program, target)
     _write_location(location, {'root': str(target)})
     return target, ''

@@ -114,6 +114,35 @@ def until(app, condition, seconds=10):
     return False
 
 
+def check_chzzk_recording_input():
+    room_id = 'chzzk:c7d3b49d29be2d2b1d74ba8403f5851a'
+    hls = 'https://livecloud.akamaized.net/live/playlist.m3u8?token=fixture'
+    headers = {'Referer': 'https://chzzk.naver.com/'}
+    compatibility = ['-f', 'hls', '-extension_picky', '0',
+                     '-protocol_whitelist', 'http,https,tcp,tls,crypto',
+                     '-format_whitelist', 'hls,mov,mpegts']
+    with tempfile.TemporaryDirectory() as folder:
+        manager = RecordingManager(dict(DEFAULT_SETTINGS, recording_dir=folder,
+                                        recording_min_free_mb=256))
+        try:
+            for rid, url, recording, expected in (
+                    (room_id, hls, True, compatibility),
+                    (room_id, hls, False, compatibility),
+                    ('12345', hls, True, []),
+                    ('m3u:fixture', hls, False, []),
+                    (room_id, 'https://example.com/live.flv', True, []),
+                    (room_id, 'local.m3u8', False, [])):
+                tile = FakeTile('录制输入测试', rid, url)
+                tile.stream_headers = headers
+                with patch('ddm.recording.subprocess.Popen') as launch, patch('ddm.recording._adopt_process'):
+                    assert manager.start(tile, recording=recording)
+                command = launch.call_args.args[0]
+                assert command[2:command.index('-i') + 2] == expected + input_args(url, headers), command
+                manager.sessions.pop(tile)
+        finally:
+            manager.shutdown()
+
+
 def check_background_recording(app, root, source):
     folder = root / 'background'
     settings = dict(DEFAULT_SETTINGS, recording_dir=str(folder), recording_min_free_mb=256,
@@ -368,6 +397,7 @@ def main():
     if '--indicator-only' in sys.argv:
         print('PASS: blue REC indicator in both themes and button widths')
         return
+    check_chzzk_recording_input()
     check_recording_source_isolation()
     assert safe_name('A:/\\*?<>|"B').startswith("A_")
     assert all(char not in safe_name('A:/\\*?<>|"B') for char in ':/*?<>|"\\')

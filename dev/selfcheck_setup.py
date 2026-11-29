@@ -1,6 +1,8 @@
 """Installer payload boundaries and generated file ownership; no install or network."""
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -130,6 +132,76 @@ class SetupTests(unittest.TestCase):
         self.assertIn('--pick-folder', source)
         self.assertIn('LoadStringsFromFile(Output, Lines)', source)
 
+    def test_setup_sets_a_separate_icon_source_and_migrates_existing_links(self):
+        source = write_script(self.payload, self.root / 'build', self.root / 'out').read_text(encoding='utf-8-sig')
+        self.assertEqual(source.count('IconFilename: "{app}\\assets\\favicon.ico"'), 2)
+        self.assertIn('Parameters: "--refresh-shortcut-icons common"; Flags: runhidden; Check: IsAdminInstallMode', source)
+        self.assertIn('Parameters: "--refresh-shortcut-icons"; Flags: runhidden runasoriginaluser', source)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows Shell Link COM')
+    def test_default_shortcut_migration_preserves_custom_icons_and_other_targets(self):
+        from ddm.windows_shortcut_icons import _refresh_links
+
+        program = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        exe = self.payload / f'{DISPLAY_NAME}.exe'
+        icon = self.payload / 'assets' / 'favicon.ico'
+        icon.write_bytes((Path(__file__).resolve().parents[1] / 'favicon.ico').read_bytes())
+        other = self.root / 'other' / exe.name
+        other.parent.mkdir()
+        other.write_bytes(b'other copy')
+        names = ('desktop.lnk', 'programs.lnk', 'custom.lnk', 'other.lnk', 'absent.lnk')
+        env = dict(os.environ, DDM_LINK_FIXTURE=str(self.root), DDM_LINK_EXE=str(exe),
+                   DDM_LINK_OTHER=str(other))
+        script = r"""
+$ErrorActionPreference = 'Stop'
+$shell = New-Object -ComObject WScript.Shell
+foreach ($name in @('desktop','programs','custom','other')) {
+    $link = $shell.CreateShortcut((Join-Path $env:DDM_LINK_FIXTURE ($name + '.lnk')))
+    $link.TargetPath = if ($name -eq 'other') { $env:DDM_LINK_OTHER } else { $env:DDM_LINK_EXE }
+    $link.Arguments = '--fixture'
+    $link.WorkingDirectory = $env:DDM_LINK_FIXTURE
+    $link.Description = 'preserve this'
+    if ($name -eq 'programs') { $link.IconLocation = $env:DDM_LINK_EXE + ',0' }
+    if ($name -eq 'custom') { $link.IconLocation = $env:DDM_LINK_OTHER + ',2' }
+    $link.Save()
+}
+"""
+        subprocess.run([str(program), '-NoProfile', '-NonInteractive', '-Command', script],
+                       env=env, capture_output=True, check=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+        links = [self.root / name for name in names]
+        untouched = {path: path.read_bytes() for path in links[2:4]}
+        self.assertEqual(_refresh_links(exe, icon, links), [str(path) for path in links[:2]])
+        self.assertEqual(_refresh_links(exe, icon, links), [])
+        inspect = r"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$shell = New-Object -ComObject WScript.Shell
+foreach ($name in @('desktop','programs')) {
+    $link = $shell.CreateShortcut((Join-Path $env:DDM_LINK_FIXTURE ($name + '.lnk')))
+    @($link.TargetPath, $link.IconLocation, $link.WorkingDirectory, $link.Arguments, $link.Description) |
+        ConvertTo-Json -Compress
+}
+"""
+        result = subprocess.run([str(program), '-NoProfile', '-NonInteractive', '-Command', inspect],
+                                env=env, capture_output=True, check=True, timeout=15, encoding='utf-8',
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                         [[str(exe), f'{icon},0', str(self.root), '--fixture', 'preserve this']] * 2)
+        selected = self.payload / 'assets' / 'app-icons' / 'badge.ico'
+        selected.parent.mkdir()
+        selected.write_bytes((Path(__file__).resolve().parents[1] / 'assets/app-icons/badge.ico').read_bytes())
+        self.assertEqual(_refresh_links(exe, selected, links, managed=(icon, selected)),
+                         [str(path) for path in links[:2]])
+        result = subprocess.run([str(program), '-NoProfile', '-NonInteractive', '-Command', inspect],
+                                env=env, capture_output=True, check=True, timeout=15, encoding='utf-8',
+                                creationflags=subprocess.CREATE_NO_WINDOW)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                         [[str(exe), f'{selected},0', str(self.root), '--fixture', 'preserve this']] * 2)
+        for path, content in untouched.items():
+            self.assertEqual(path.read_bytes(), content)
+        self.assertFalse(links[-1].exists())
+
     def test_payload_directory_links_are_rejected(self):
         with patch.object(Path, 'is_junction', lambda p: p.name == 'assets'):
             with self.assertRaisesRegex(ValueError, 'Linked payload'):
@@ -230,7 +302,7 @@ class SetupTests(unittest.TestCase):
         self.assertNotIn('ExtractTemporaryFile', browse)
         self.assertIn("ExtractTemporaryFile('DDMonitorInstallerHelper.exe')", source.split('procedure InitializeWizard', 1)[1])
         self.assertIn('CreateCustomForm(470, 245, True, True)', source)
-        self.assertIn('Compression=lzma2/fast', source)
+        self.assertIn('Compression=lzma2/normal', source)
         self.assertIn('SetupLogging=no', source)
 
     def test_folder_picker_quotes_trailing_backslashes_and_keeps_uninstall_separate(self):

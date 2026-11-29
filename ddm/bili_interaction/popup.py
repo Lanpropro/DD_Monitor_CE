@@ -6,6 +6,17 @@ from shiboken6 import isValid
 from ddm import theme, ui
 
 
+def upward_popup_geometry(top, bottom, anchor_top, anchor_height, preferred, minimum, gap):
+    """Return the top and height, fitting above before considering the space below."""
+    above = anchor_top - gap - top
+    below_top = anchor_top + anchor_height + gap
+    below = bottom - below_top
+    height = min(preferred, max(minimum, above))
+    if above < minimum and below > above:
+        return below_top, min(preferred, max(minimum, below))
+    return anchor_top - gap - height, height
+
+
 class RefreshSpinner(QWidget):
     """Small shared refresh indicator; hidden pickers do not animate."""
     def __init__(self,parent=None):
@@ -57,6 +68,7 @@ class AnchoredPopup(QWidget):
         self._owner = None
         self._owner_dragging = False
         self._native_follow = None
+        self._upward_size = None
         self._placement_timer = QTimer(self)
         self._placement_timer.setSingleShot(True)
         self._placement_timer.timeout.connect(self._place_after_layout)
@@ -79,10 +91,16 @@ class AnchoredPopup(QWidget):
             if visible:self.show()
         screen = anchor.screen().availableGeometry()
         point = anchor.mapToGlobal(QPoint(anchor.width() // 2, 0))
+        if self._upward_size is not None:
+            y, height = upward_popup_geometry(
+                screen.top(), screen.bottom() + 1, point.y(), anchor.height(),
+                self._upward_size.height(), self.minimumSizeHint().height(), 6)
+            self.resize(min(self._upward_size.width(), screen.width()), height)
+        else:
+            y = point.y() - self.height() - 6
+            if y < screen.top():
+                y = anchor.mapToGlobal(QPoint(0, anchor.height())).y() + 6
         x = point.x() - self.width() // 2
-        y = point.y() - self.height() - 6
-        if y < screen.top():
-            y = anchor.mapToGlobal(QPoint(0, anchor.height())).y() + 6
         self.move(max(screen.left(), min(x, screen.right()-self.width()+1)),
                   max(screen.top(), min(y, screen.bottom()-self.height()+1)))
         if self._native_follow is not None and self.isVisible():self._native_follow.start()

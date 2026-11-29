@@ -197,21 +197,25 @@ class WindowLayout:
                     player.set_audio_channel(int(tile.audio_channel))
                     player.reapply_audio_channel()
 
-    def on_layout_changed(self, layout_id: str, *, preserve_rooms: bool = False) -> None:
+    def on_layout_changed(self, layout_id: str, *, preserve_rooms=False, preserve_grid=False) -> None:
         previous = self.host.wall.layout_id
         started = time.perf_counter()
-        self._change_layout(layout_id, preserve_rooms=preserve_rooms)
+        self._change_layout(layout_id, preserve_rooms=preserve_rooms, preserve_grid=preserve_grid)
         self.host.last_layout_change = dict(previous=previous, layout=self.host.wall.layout_id,
                                             finished_at=time.time(),
                                             sync_ms=round((time.perf_counter() - started) * 1000, 3))
 
-    def _change_layout(self, layout_id: str, *, preserve_rooms: bool) -> None:
+    def _change_layout(self, layout_id: str, *, preserve_rooms, preserve_grid) -> None:
         host = self.host
         preserve_rooms = preserve_rooms or bool(layouts.snap_grid_size(host.wall.layout_id)
                                                 or layouts.snap_grid_size(layout_id))
         if host.picture_in_picture.moves_main_wall:
             host.picture_in_picture.restore()
         host._cancel_interactive_resize()
+        edited_grid = host.layout_presets.overrides.get(layout_id, {}).get('grid_edited')
+        if (layouts.snap_grid_size(layout_id) and not host.wall.snap_grid.size
+                and not (preserve_grid or edited_grid)):
+            host.wall.snap_grid.prepare_entry(layout_id, inherit=host.settings.get('inherit_custom_grid_layout', False))
         panes_reset = not preserve_rooms and host.wall.pane_danmaku.reset_preset(layout_id)
         want_portrait = layouts.is_portrait_layout(layout_id)
         reshape = (want_portrait != (host.orientation == "portrait")

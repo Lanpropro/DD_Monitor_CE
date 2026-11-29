@@ -238,6 +238,9 @@ class MainWindow(QMainWindow):
             self.settings.pop("video_danmaku_outline", None)
         self.settings["appearance_mode"] = theme.normalize_mode(self.settings.get("appearance_mode"))
         self.settings["app_icon_style"] = app_icon.normalize_style(self.settings.get("app_icon_style"))
+        icon = app_icon.load_icon(self.settings["app_icon_style"])
+        if not icon.isNull():
+            self.setWindowIcon(icon)
         if not isinstance(self.settings.get('skin_background'), str):
             self.settings['skin_background'] = ''
         theme.configure_appearance(self.settings)
@@ -302,7 +305,8 @@ class MainWindow(QMainWindow):
             else self._saved_layout("landscape"), prepare_room=self._prepare_room,
             corner_ratios=ui.get("corner_ratios"),
             layout_ratios=self.layout_presets.restore_wall_ratios(ui.get("layout_ratios")),
-            pane_layouts=ui.get("pane_layouts"), seamless=self.settings.get('wall_seamless', False))
+            pane_layouts=ui.get("pane_layouts"), seamless=self.settings.get('wall_seamless', False),
+            snap_grid_auto_portraits=ui.get("snap_grid_auto_portraits"))
         self._wall_control_hover = WallControlHover(self.wall)
 
         #: 画面墙那一块（画面墙 + 空态提示），横竖两套排布共用它
@@ -814,6 +818,7 @@ class MainWindow(QMainWindow):
                 "layout_portrait": self._saved_layout("portrait"),
                 "corner_ratios": self.wall.corner_ratios(),
                 "layout_ratios": self.wall.layout_ratios(),
+                "snap_grid_auto_portraits": self.wall.snap_grid.auto_portrait_state(),
                 "pane_layouts": self.wall.pane_danmaku.state(),
                 "shortcuts": dict(self.shortcuts),
                 "danmaku_shortcut_default_b": True,
@@ -1629,7 +1634,7 @@ class MainWindow(QMainWindow):
                 pressed == "Enter" and self.shortcuts.get("danmaku_input") == "Return"):
             super().keyPressEvent(event)
             return
-        if not self._handle_shortcut(pressed):
+        if not self.shortcut_control.handle_key_press(pressed, event):
             super().keyPressEvent(event)
 
     def _handle_shortcut(self, pressed: str) -> bool:
@@ -1695,7 +1700,13 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     app_icon.apply_icon(saved_settings.get("app_icon_style"))
     theme.apply(saved_settings.get("appearance_mode", "dark"))
     from .user_notice import confirm_user_notice
-    confirm_user_notice(state)
+    try:
+        confirm_user_notice(state)
+    except OSError as error:
+        QMessageBox.critical(None, "无法保存配置", str(error))
+        if instance is not None:
+            instance.close()
+        return 1
     from .update_install import clean_previous
     clean_previous(config_module.REPO, config_module.data_root())
     from .legacy_cleanup import start_legacy_cleanup
@@ -1771,8 +1782,17 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
             print(f"[更新] 启动助手失败：{error}", file=sys.stderr, flush=True)
         if not launched:
             QMessageBox.critical(None, "更新未执行", update_error)
-    elif window._restart_requested and not _launch_restart():
-        QMessageBox.critical(None, "重启失败", "无法重新启动软件，请手动打开程序。设置已保存。")
+    else:
+        from .windows_exe_icons import launch_sync
+        icon_sync_started = False
+        try:
+            if settings_stopped:
+                restart_arguments = sys.argv[1:] if window._restart_requested else None
+                icon_sync_started = launch_sync(window.settings.get("app_icon_style"), restart_arguments)
+        except (OSError, ValueError, KeyError) as error:
+            QMessageBox.warning(None, "EXE 图标同步未完成", f"{error}\n下次完全退出软件时会重试。")
+        if window._restart_requested and not icon_sync_started and not _launch_restart():
+            QMessageBox.critical(None, "重启失败", "无法重新启动软件，请手动打开程序。设置已保存。")
     # 关窗时可能还有网络线程在收尾，Qt / 播放器 的析构顺序会偶发崩在退出瞬间，
     # 配置在 closeEvent 里已经存好了，这里直接退出进程最稳。
     try:

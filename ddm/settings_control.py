@@ -278,7 +278,8 @@ class SettingsControl:
         presentation_only = bool(changed_keys) and changed_keys <= (
             MATERIAL_DEFAULTS.keys() | APPEARANCE_DEFAULTS.keys() | config_module.FLOAT_GLASS_KEYS
             | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu',
-                                       'settings_wheel_speed', 'wall_seamless', 'app_icon_style'})
+                                       'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
+                                       'inherit_custom_grid_layout'})
         host.settings.update(updated_settings)
         if changed_keys & config_module.FLOAT_GLASS_KEYS:
             for window in host.wall.pane_danmaku.floating_windows():
@@ -427,6 +428,7 @@ class SettingsControl:
         before = host.sidebar.card_mode
         host.sidebar.set_folder_collapse_mode(host.settings.get('folder_collapse_mode', 'all'))
         host.sidebar.show_platform_logos = bool(host.settings.get("sidebar_platform_logos", True))
+        host.sidebar.show_bilibili_logo = bool(host.settings.get("sidebar_bilibili_logo", True))
         host.sidebar._sync_count()
         host.sidebar.set_compact_background(
             bool(host.settings.get("sidebar_compact_background", True)))
