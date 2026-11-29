@@ -274,6 +274,8 @@ class NavItem(QFrame):
         return self.check.isChecked()
 
     def set_selected(self, selected: bool) -> None:
+        if self.property("selected") == selected:
+            return
         self.setProperty("selected", selected)
         _repolish(self)
 

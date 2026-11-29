@@ -49,6 +49,34 @@ def with_occupied(cells, occupied):
     return result
 
 
+def entry_cells(size, occupied, source, source_order):
+    """Project source slots onto the target grid, then assign vacant units."""
+    defaults = even_cells(size, size)
+    cells = [None] * len(defaults)
+    used = set()
+    if source is not None:
+        rows, columns, slots = source
+        target_rows, target_columns = min(rows, size), min(columns, size)
+        for index, source_slot in enumerate(source_order):
+            if index not in occupied:
+                continue
+            row, column, height, width = slots[source_slot]
+            top, bottom = (round(edge * target_rows / rows) for edge in (row, row + height))
+            left, right = (round(edge * target_columns / columns) for edge in (column, column + width))
+            if top < bottom and left < right:
+                cells[index] = top, left, bottom - top, right - left
+                used.update(tiles_in(cells[index]))
+    vacant = [cell for cell in defaults if cell[:2] not in used]
+    if len(vacant) < sum(cells[index] is None for index in occupied):
+        # A larger source grid can leave some occupied slots without a projection.
+        return entry_cells(size, occupied, None, ())
+    indices = sorted((index for index, cell in enumerate(cells) if cell is None),
+                     key=lambda index: index not in occupied)
+    for index, cell in zip(indices, vacant):
+        cells[index] = cell
+    return cells
+
+
 def portrait_cell(size, cell, rows):
     row, column = cell[:2]
     return min(row, size - rows), column, rows, 1

@@ -305,7 +305,22 @@ class _Handler(_HandlerBase):
 
 
 def _medal_info(message) -> dict:
-    """粉丝牌（舰队/粉丝勋章）：名字、等级、颜色，没有就返回空。"""
+    """Read the current web medal, with the old DM array as a fallback."""
+    mode_info = getattr(message, "mode_info", None)
+    user = mode_info.get("user") if isinstance(mode_info, dict) else None
+    if isinstance(user, dict):
+        medal = user.get("medal")
+        # The web chat displays the server-selected, lit medal from this user block.
+        if (not isinstance(medal, dict) or not medal.get("name")
+                or medal.get("is_light") not in (1, "1")):
+            return {}
+        fields = ("start", "end", "border", "text")
+        return {
+            "name": str(medal["name"]),
+            "level": str(medal.get("level") or 1),
+            "palette": {field: medal.get("v2_medal_color_" + field) for field in fields},
+        }
+
     name = str(getattr(message, "medal_name", "") or "")
     if not name:
         return {}

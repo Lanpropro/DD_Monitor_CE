@@ -289,8 +289,11 @@ class FollowImportDelegate(QStyledItemDelegate):
         if self.channels:
             status = ' · '.join(filter(None, (room.get('import_group'), room.get('import_source'))))
         else:
-            status = ('待识别' if not room.get('room_id') else '状态待刷新' if room.get('live_known') is False
-                      else '直播中' if room['live'] else '未开播')
+            status = room.get('legacy_status') or (
+                '待识别' if not room.get('room_id') else '状态待刷新' if room.get('live_known') is False
+                else '直播中' if room['live'] else '未开播')
+            if room.get('legacy_pin'):
+                status += ' · 原版置顶'
             if room.get('follow_resolve_error'):
                 status += ' · 识别失败'
             elif room.get('title'):

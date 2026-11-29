@@ -1,5 +1,6 @@
 """Pure room-state reconciliation and startup placeholder construction; configuration IO stays in config."""
 from copy import deepcopy
+import json
 
 
 def _unique(values) -> list[str]:
@@ -10,6 +11,31 @@ def _unique(values) -> list[str]:
             continue
         result.append(text)
     return result
+
+
+def read_legacy_follows(path):
+    """Read Bilibili room IDs and pin flags from an original DD Monitor config."""
+    with open(path, encoding='utf-8-sig') as handle:
+        document = json.load(handle)
+    entries = document.get('roomid') if isinstance(document, dict) else None
+    if isinstance(entries, dict):
+        pairs = entries.items()
+    elif isinstance(entries, list):
+        pairs = ((room_id, False) for room_id in entries)
+    else:
+        raise ValueError('Missing legacy roomid list or mapping')
+
+    rooms = {}
+    for value, pinned in pairs:
+        if type(value) not in (int, str):
+            continue
+        room_id = str(value)
+        if not room_id.isascii() or not room_id.isdecimal():
+            continue
+        room_id = room_id.lstrip('0')
+        if room_id:
+            rooms[room_id] = rooms.get(room_id, False) or pinned is True
+    return rooms
 
 
 def sync_platform_rooms(state: dict, active_platforms: set[str]) -> dict:

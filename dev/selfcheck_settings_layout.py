@@ -91,10 +91,14 @@ class SettingsLayoutTests(unittest.TestCase):
             grid.addWidget(check, row + index, 0, 1, 2)
             checks.append(check)
         settle()
-        for check in checks:
+        card = page.sections.section('extensions')
+        logo_checks = [page.bilibili_logo, *checks]
+        for check in logo_checks:
             self.assertTrue(check.isVisible())
-            self.assertTrue(page.sections.section('extensions').isAncestorOf(check))
-        self.assertLess(checks[0].geometry().bottom(), checks[1].y())
+            self.assertTrue(card.isAncestorOf(check))
+        for previous, current in zip(logo_checks, logo_checks[1:]):
+            self.assertLess(previous.geometry().bottom(), current.y())
+        self.assertEqual(set(page.plugin_controls().values()), set(checks))
         page.volume_slider.setValue(19)
         page.poll_spin.setValue(8)
         seamless = page._checks['wall_seamless']
@@ -704,7 +708,7 @@ class SettingsLayoutTests(unittest.TestCase):
                          '拖动卡片调整位置，拖动右下角调整大小。双击恢复当前布局的默认位置和大小。')
         self.assertEqual([key for key, _card, _wide in page.sections.entries],
                          ['font_filter', 'danmaku_float', 'danmaku_curve', 'danmaku_drag',
-                          'blocking', 'sc_placement'])
+                          'blocking', 'sc_placement', 'sc_drawer', 'sc_duration'])
         card = page.sections.section('sc_placement')
         for control in (page.super_chat_enabled, page.super_chat_opacity,
                         page.super_chat_collapse_stepper, page.super_chat_scale,

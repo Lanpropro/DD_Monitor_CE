@@ -12,12 +12,13 @@ from ddm.update_install import MANIFEST, PROTECTED, relative_path
 from ddm.legacy_cleanup import INVENTORY
 from ddm.data_paths import INSTALL_MARKER
 from ddm.version import DISPLAY_NAME, VERSION
+from ddm.windows_exe_icons import HELPER_NAME
 
 APP_ID = 'DDMonitorCE'
 PROGRAM_DIRS = {'_internal', 'assets', 'ffmpeg-license', 'mpv-license'}
 PROGRAM_FILES = {f'{DISPLAY_NAME}.exe', 'ffmpeg.exe', 'ddm-build.json', 'LICENSE',
                  'NOTICE.md', f'RELEASE-v{VERSION}.md', '运行说明.txt', INVENTORY,
-                 'DDMonitorDiagnostics.exe', '诊断工具说明.md'}
+                 'DDMonitorDiagnostics.exe', '诊断工具说明.md', HELPER_NAME}
 PORTABLE_ONLY = {'运行说明.txt'}
 # Only files written by config.py / AccountStore for the bundled platforms.
 PERSONAL_FILES = ['utils/config.json', 'utils/config.json.bak'] + [
@@ -141,7 +142,7 @@ WizardImageBackColor=#202225
 WizardSmallImageBackColor=#202225
 DisableWelcomePage=no
 WizardSizePercent=110
-Compression=lzma2/fast
+Compression=lzma2/normal
 SolidCompression=yes
 CloseApplications=no
 RestartApplications=no
@@ -162,11 +163,13 @@ Name: desktopicon; Description: "创建桌面快捷方式"; Flags: unchecked
 {chr(10).join(entries)}
 
 [Icons]
-Name: "{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Check: CanCreateShortcut('{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}.lnk')
-Name: "{{autodesktop}}\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Tasks: desktopicon; Check: CanCreateShortcut('{{autodesktop}}\\{DISPLAY_NAME}.lnk')
+Name: "{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; IconFilename: "{{app}}\\assets\\favicon.ico"; Check: CanCreateShortcut('{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}.lnk')
+Name: "{{autodesktop}}\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; IconFilename: "{{app}}\\assets\\favicon.ico"; Tasks: desktopicon; Check: CanCreateShortcut('{{autodesktop}}\\{DISPLAY_NAME}.lnk')
 Name: "{{autoprograms}}\\DDMonitorCE\\卸载 {DISPLAY_NAME}"; Filename: "{{uninstallexe}}"; Check: CanCreateShortcut('{{autoprograms}}\\DDMonitorCE\\卸载 {DISPLAY_NAME}.lnk')
 
 [Run]
+Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Parameters: "--refresh-shortcut-icons common"; Flags: runhidden; Check: IsAdminInstallMode
+Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Parameters: "--refresh-shortcut-icons"; Flags: runhidden runasoriginaluser
 Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Description: "启动 {DISPLAY_NAME}"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]

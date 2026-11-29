@@ -2,6 +2,7 @@
 import sys
 from PySide6.QtCore import QPoint, QRect, QRectF, QTimer, Qt, Signal
 from . import follow_folders, layouts, motion, theme, version as version_module
+from .room_artwork import room_platform
 from .sidebar_item import NavItem
 from .workspace_pages import workspace_room_action
 from .widget_support import BRAND_ASSETS_DIR, NAV_ITEM_GAP, _repolish
@@ -308,11 +309,11 @@ class SidebarItems:
 
     def sync_count(self) -> None:
         host = self.host
-        platforms = {str(item.room.get("room_id", "")).split(":", 1)[0]
-                     if ":" in str(item.room.get("room_id", "")) else "bilibili"
-                     for item in host._items}
+        platforms = {room_platform(item.room) for item in host._items}
         for item in host._items:
             show = (len(platforms) > 1 or item.has_station_badge) and getattr(host, "show_platform_logos", True)
+            if room_platform(item.room) == "bilibili":
+                show = show and getattr(host, "show_bilibili_logo", True)
             changed = item.platform_badge.property("showPlatform") != show
             if changed:
                 item.platform_badge.setProperty("showPlatform", show)

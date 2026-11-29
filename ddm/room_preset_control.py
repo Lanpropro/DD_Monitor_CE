@@ -3,6 +3,7 @@ from copy import deepcopy
 
 from . import config as config_module
 from . import layouts, room_presets
+from .pane_danmaku import decode_panels, encode_panels
 
 
 class RoomPresetController:
@@ -19,10 +20,8 @@ class RoomPresetController:
             layouts.is_portrait_layout(identifier) else wall._danmaku_cell)
         pane_layout = dict(id=identifier, ratios=ratios, danmaku_cell=dm)
         if custom:
-            cells = wall.pane_danmaku.cell_tiles()
-            pane_layout["panels"] = [dict(cell=cell, source=None if tile is None else
-                next((index for index, item in cells.items() if item is tile), -1))
-                for cell, tile in sorted(wall.pane_danmaku.bindings().items())]
+            panes = wall.pane_danmaku
+            pane_layout["panels"] = encode_panels(panes.bindings(), panes.cell_for_tile)
         order = [cell for cell in range(layouts.capacity(identifier)) if cell != dm]
         saved_layout = (host._room_preset_fullscreen_layout if host._fullscreen_tile is not None else None)
         return room_presets.validate({"layout": deepcopy(saved_layout) if saved_layout else pane_layout,
@@ -156,9 +155,8 @@ class RoomPresetController:
             host.wall.pane_danmaku.settings.pop(identifier, None)
             if "panels" in snapshot["layout"]:
                 by_cell = {slot["cell"]: tile for slot, tile in zip(slots, assigned)}
-                host.wall.pane_danmaku.settings[identifier] = {item["cell"]:
-                    None if item["source"] is None else by_cell.get(item["source"], -1)
-                    for item in snapshot["layout"]["panels"]}
+                host.wall.pane_danmaku.settings[identifier] = decode_panels(
+                    snapshot["layout"]["panels"], lambda index: by_cell.get(index, -1))
             host.wall.set_layout(identifier, relayout=False)
             if layouts.snap_grid_size(identifier):
                 host.wall.snap_grid.cancel_aspect_requests(identifier)

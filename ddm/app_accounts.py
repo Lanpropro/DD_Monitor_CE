@@ -12,6 +12,7 @@ from . import theme
 class AppAccounts:
     def __init__(self, host):
         self.host = host
+        self._bili_profile_generation = None
 
     def follow_platforms(self) -> dict:
         host = self.host
@@ -181,8 +182,17 @@ class AppAccounts:
 
     def on_account_loaded(self, account: dict) -> None:
         host = self.host
+        snapshot = host.plugins.credentials('bilibili')
+        self._bili_profile_generation = snapshot.generation if snapshot else None
         host._accounts["bilibili"] = dict(account)
         host._render_account()
+
+    def bili_display_profile(self, generation):
+        if generation == self._bili_profile_generation:
+            account = self.host._accounts.get('bilibili', {})
+            if not account.get('_login_expired'):
+                return account.get('uname', ''), account.get('face', ''), account.get('_pixmap')
+        return '', '', None
 
     def clear_platform_account(self, kind: str) -> None:
         host = self.host
@@ -282,6 +292,9 @@ class AppAccounts:
         host = self.host
         if host._closing or getattr(host, "_follow_import_timer", None) is not None:
             return
+        legacy_pins = {str(room["room_id"]): room["legacy_pin"] for room in selected if "legacy_pin" in room}
+        if legacy_pins:
+            selected = [{key: value for key, value in room.items() if key != "legacy_pin"} for room in selected]
         # Small imports finish immediately; large imports yield between bounded batches.
         added_rooms = []
         offset = 0
@@ -303,7 +316,13 @@ class AppAccounts:
             timer.stop()
             timer.deleteLater()
             host._follow_import_timer = None
+            legacy_added = [str(room["room_id"]) for room in added_rooms if str(room["room_id"]) in legacy_pins]
+            pinned = [room_id for room_id in legacy_added if legacy_pins[room_id]]
+            if pinned:
+                host.sidebar.apply_pins(list(dict.fromkeys((*host.sidebar.pinned, *pinned))))
             host._finish_follow_import(selected, added_rooms, folder_id=folder_id, pending_count=pending_count)
+            if legacy_added:
+                host.refresh_status(force=True)
             if on_complete is not None:
                 on_complete()
 

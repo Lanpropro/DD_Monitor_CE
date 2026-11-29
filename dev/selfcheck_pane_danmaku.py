@@ -20,7 +20,7 @@ if NATIVE:
 import selfcheck_main_notices as fixtures
 from PySide6.QtCore import QAbstractAnimation, QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QPixmap
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QTabBar, QWidget
 from ddm import config, layouts, room_presets, theme
 from ddm.app import MainWindow
@@ -620,9 +620,16 @@ class PaneDanmakuTests(unittest.TestCase):
             QTest.keyClick(panel.body, Qt.Key_M, Qt.ControlModifier)
             self.assertEqual(target.muted, original_mute)
             hit.return_value = target.video
-            with patch.object(host, '_handle_shortcut', return_value=True) as handle:
+            close_target = QSignalSpy(target.closeRequested)
+            close_source = QSignalSpy(source.closeRequested)
+            target.closeRequested.disconnect(host._on_close_tile)
+            try:
                 QTest.keyClick(panel.body, Qt.Key_Delete)
-                handle.assert_called_once_with(host.shortcuts['close_tile'])
+                self.assertEqual(close_target.count(), 1)
+                self.assertEqual(close_target.at(0)[0]['room_id'], target.room['room_id'])
+                self.assertEqual(close_source.count(), 0)
+            finally:
+                target.closeRequested.connect(host._on_close_tile)
             self.assertEqual(floating.tabs.panels(), [panel])
 
             hit.return_value = target.bottom
@@ -1339,13 +1346,17 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertTrue(panel.font_controls.isVisible())
         self.assertGreaterEqual(picker.tray.x(), panel.font_controls.geometry().right())
         self.assertLessEqual(picker.tray.geometry().right(), panel.count.x())
+        sc_trigger = panel.super_chat_drawer.trigger
+        self.assertTrue(sc_trigger.isVisible())
+        self.assertLess(panel.font_controls.geometry().right(), sc_trigger.x())
+        self.assertLess(sc_trigger.geometry().right(), picker.tray.x())
         panel.resize(210, 300)
         self.app.processEvents()
         self.assertTrue(picker.expanded)
         self.assertTrue(panel.title.isHidden())
         self.assertTrue(panel.font_controls.isHidden())
-        self.assertEqual(panel.float_button.x(), panel.header.layout().contentsMargins().left())
-        self.assertLess(panel.float_button.geometry().right(), picker.tray.x())
+        self.assertEqual(sc_trigger.x(), panel.header.layout().contentsMargins().left())
+        self.assertLess(max(sc_trigger.geometry().right(), panel.float_button.geometry().right()), picker.tray.x())
         panel.resize(700, 300)
         self.app.processEvents()
         self.assertTrue(panel.title.isVisible())
@@ -1493,6 +1504,46 @@ class PaneDanmakuTests(unittest.TestCase):
                         panes.move(1, video)
                     else:
                         self.assertIs(panes.cell_tiles()[1], video)
+
+    def test_custom_grid_video_drag_honors_linked_and_unlinked_settings(self):
+        from ddm.sidebar_drag import TILE_MIME
+
+        for layout in ('custom_grid9', 'custom_grid16'):
+            for linked in (False, True):
+                for swap in (False, True):
+                    with self.subTest(layout=layout, linked=linked, swap=swap):
+                        window = self.wall_window()
+                        window._on_layout_changed(layout)
+                        wall = window.wall
+                        panes, grid = wall.pane_danmaku, wall.snap_grid
+                        owner, video = wall.tiles[:2]
+                        cell = len(wall._cells()) - 1
+                        source_cell = panes.cell_for_tile(video)
+                        source = owner if linked else -1
+                        window.settings['danmaku_drag_linked_swap'] = swap if linked else not swap
+                        window.settings['danmaku_drag_unlinked_swap'] = swap if not linked else not swap
+                        window.configure_wall_panes({cell: source})
+                        original = panes.panels[cell]
+                        cells_before = grid.cells()
+                        mime = QMimeData()
+                        mime.setData(TILE_MIME, video.room['room_id'].encode())
+                        press = video.rect().center()
+                        self.assertTrue(grid.mark_drag(mime, video, press))
+                        session = window.sidebar.drag_session
+                        with patch('ddm.sidebar_drag.widget_at', return_value=video) as hit:
+                            try:
+                                self.assertTrue(session.start(video, mime, QPixmap(), QPoint(),
+                                                              video.mapToGlobal(press)))
+                                self.assertIs(session.target, wall)
+                                hit.return_value = original.body.viewport()
+                                session.position = wall.mapToGlobal(panes.rectangles[cell].center())
+                                self.assertTrue(session.finish())
+                            finally:
+                                session.cancel()
+                        self.assertEqual(grid.cells(), cells_before)
+                        self.assertEqual(panes.bindings(), {source_cell: source} if swap else {cell: video})
+                        self.assertIs(panes.cell_tiles()[cell if swap else source_cell], video)
+                        self.assertIs(panes.panels[source_cell if swap else cell], original)
 
     def test_video_drop_in_legacy_layout_can_relink_or_swap_without_relinking(self):
         window = self.wall_window()
@@ -1648,6 +1699,144 @@ class PaneDanmakuTests(unittest.TestCase):
         main = wall.tiles[0].geometry()
         wall.restore_corner_ratios(dict(width=2 / 3, bottom=[.3, .7]))
         self.assertEqual(wall.tiles[0].geometry(), main)
+
+    def drag_source_over(self, panes, origin, cells, *, check, cancel=None, reenter=False):
+        anchor = origin.source_picker.anchor
+        drag = panes.source_drag
+        wall = panes.wall
+
+        def hit(point):
+            return next((panel.body.viewport() for panel in panes.rendered() if panel.isVisible()
+                         and panel.rect().contains(panel.mapFromGlobal(point))), None)
+
+        def send(kind, point, button, buttons):
+            event = QMouseEvent(kind, QPointF(anchor.mapFromGlobal(point)), QPointF(point),
+                                button, buttons, Qt.NoModifier)
+            self.app.sendEvent(anchor, event)
+
+        with patch('ddm.pane_source_drag.widget_at', side_effect=hit):
+            QTest.mousePress(anchor, Qt.LeftButton, pos=anchor.rect().center())
+            for cell in cells:
+                point = wall.mapToGlobal(panes.rectangles[cell].center())
+                send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
+                self.assertTrue(drag.dragging)
+                check(cell)
+            if cancel == 'outside' or reenter:
+                outside = wall.mapToGlobal(QPoint(-20, -20))
+                send(QEvent.MouseMove, outside, Qt.NoButton, Qt.LeftButton)
+                self.assertTrue(drag.dragging)
+                self.assertFalse(any(mark.isVisible() for mark in drag.marks.values()))
+                if reenter:
+                    send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
+                    check(cells[-1])
+                else:
+                    point = outside
+            elif cancel == 'origin':
+                point = anchor.mapToGlobal(anchor.rect().center())
+                send(QEvent.MouseMove, point, Qt.NoButton, Qt.LeftButton)
+                self.assertTrue(drag.dragging)
+                self.assertFalse(any(mark.isVisible() for mark in drag.marks.values()))
+            elif cancel == 'escape':
+                QTest.keyClick(anchor, Qt.Key_Escape)
+            send(QEvent.MouseButtonRelease, point, Qt.LeftButton, Qt.NoButton)
+        self.assertFalse(drag.dragging)
+        self.assertFalse(origin.source_picker.expanded)
+        self.assertEqual(drag.clear_timer.isActive(), cancel is None)
+        if cancel:
+            self.assertFalse(drag.marks)
+
+    def test_drag_from_source_avatar_copies_to_each_passed_pane(self):
+        window = self.wall_window()
+        wall, panes = window.wall, window.wall.pane_danmaku
+        window._on_layout_changed('3x3')
+        first, second, third = wall.tiles[:3]
+        before = {3: first, 4: second, 5: third, 8: -1}
+        window.configure_wall_panes(before)
+        origin = panes.panels[3]
+        picker = origin.source_picker
+        QTest.mouseClick(picker.anchor, Qt.LeftButton)
+        self.assertTrue(picker.expanded)
+        self.assertEqual(panes.bindings(), before)
+        picker.set_expanded(False, animate=False)
+
+        def check(_cell):
+            self.assertEqual(panes.bindings(), before)
+            self.assertIs(panes.target(panes.panels[4]), second)
+            self.assertIs(panes.target(panes.panels[5]), third)
+            marks = panes.source_drag.marks
+            for cell in (4, 5):
+                self.assertTrue(marks[panes.panels[cell]].isVisible())
+                self.assertEqual(marks[panes.panels[cell]].text, '待切换主播')
+
+        with patch.object(panes, 'apply', wraps=panes.apply) as apply:
+            for cancel in ('outside', 'origin', 'escape'):
+                self.drag_source_over(panes, origin, (5,), check=check, cancel=cancel)
+                self.assertEqual(panes.bindings(), before)
+            apply.assert_not_called()
+            self.drag_source_over(panes, origin, (5,), check=check, reenter=True)
+            apply.assert_called_once()
+        self.assertEqual(panes.bindings(), {3: first, 4: first, 5: first, 8: -1})
+        self.assertEqual(panes.cells_for(3), (3, 4, 5))
+        self.assertEqual({mark.text for mark in panes.source_drag.marks.values()}, {'已切换主播'})
+        QTest.qWait(panes.source_drag.clear_timer.interval() + 60)
+        self.assertFalse(panes.source_drag.marks)
+
+    def test_drag_from_source_avatar_backtracks_without_changing_the_retracted_pane(self):
+        window = self.wall_window()
+        panes = window.wall.pane_danmaku
+        window._on_layout_changed('3x3')
+        first, second, third = window.wall.tiles[:3]
+        before = {3: first, 4: second, 5: third}
+        window.configure_wall_panes(before)
+        origin, previous, last = (panes.panels[cell] for cell in (3, 4, 5))
+
+        def check(cell):
+            self.assertEqual(panes.bindings(), before)
+            visible = {panel for panel, mark in panes.source_drag.marks.items() if mark.isVisible()}
+            self.assertEqual(visible, {previous, last} if cell == 5 else {previous})
+
+        self.drag_source_over(panes, origin, (5, 4), check=check)
+        self.assertEqual(panes.bindings(), {3: first, 4: first, 5: third})
+        self.assertEqual(panes.cells_for(3), (3, 4))
+        self.assertNotIn(last, panes.source_drag.marks)
+
+    def test_drag_from_unassigned_avatar_clears_and_merges_adjacent_panes(self):
+        from ddm.pane_danmaku import decode_panels, validate_panels
+
+        window = self.wall_window()
+        wall, panes = window.wall, window.wall.pane_danmaku
+        window._on_layout_changed('3x3')
+        second = wall.tiles[1]
+        before = {3: -1, 4: second, 5: -1}
+        window.configure_wall_panes(before)
+        origin = panes.panels[3]
+
+        def check(cell):
+            self.assertEqual(panes.bindings(), before)
+            self.assertEqual(panes.cells_for(3), (3,))
+            self.assertEqual(panes.source_drag.marks[panes.panels[cell]].text, '待清空所属')
+
+        self.drag_source_over(panes, origin, (4,), check=check, cancel='outside')
+        self.assertEqual(panes.bindings(), before)
+        self.drag_source_over(panes, origin, (4,), check=check)
+        self.assertEqual(panes.cells_for(3), (3, 4))
+        self.assertEqual(panes.cells_for(5), (5,))
+        self.assertTrue(all(panes.target(panel) is None for panel in panes.rendered()))
+        self.assertEqual({mark.text for mark in panes.source_drag.marks.values()}, {'已清空所属'})
+        saved = panes.state()['3x3']
+        self.assertEqual(saved[0]['unassigned_group'], saved[1]['unassigned_group'])
+        self.assertEqual(saved[2], {'cell': 5, 'source': -1})
+        self.assertEqual(window.room_preset_control.snapshot()['layout']['panels'], saved)
+        window.configure_wall_panes(decode_panels(validate_panels(saved, 9), lambda source: source))
+        self.assertEqual(panes.cells_for(3), (3, 4))
+        self.assertEqual(panes.cells_for(5), (5,))
+
+        before = {3: -1, 4: -1, 5: -1}
+        window.configure_wall_panes(before)
+        self.assertEqual(len(panes.rendered()), 3)
+        self.drag_source_over(panes, panes.panels[3], (4,), check=check)
+        self.assertEqual(panes.cells_for(3), (3, 4))
+        self.assertEqual(panes.cells_for(5), (5,))
 
     def test_rectangular_merges_never_cover_unrelated_cells_and_follow_source_changes(self):
         window = self.wall_window()

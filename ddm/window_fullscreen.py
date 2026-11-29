@@ -3,7 +3,7 @@ import ctypes
 from ctypes import wintypes
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication
 
 from . import theme
@@ -103,6 +103,25 @@ def key_message_age_ms(timestamp: int, now: int) -> int | None:
     # The Qt Windows key mapper uses the 32-bit MSG.time tick for key events.
     delay = (now - timestamp) & 0xffffffff
     return delay if timestamp and delay < 0x80000000 else None
+
+
+def posted_key_cursor_px(timestamp):
+    user32 = ctypes.windll.user32
+    if not timestamp or (user32.GetMessageTime() & 0xffffffff) != (timestamp & 0xffffffff):
+        return None
+    coordinates = user32.GetMessagePos()
+    return ctypes.c_short(coordinates).value, ctypes.c_short(coordinates >> 16).value
+
+
+def key_message_point(window, timestamp):
+    cursor = posted_key_cursor_px(timestamp)
+    if cursor is None or window is None:
+        return None
+    point = wintypes.POINT(*cursor)
+    if not ctypes.windll.user32.ScreenToClient(wintypes.HWND(int(window.winId())), ctypes.byref(point)):
+        return None
+    scale = window.devicePixelRatio()
+    return window.mapToGlobal(QPoint(round(point.x / scale), round(point.y / scale)))
 
 
 class _MonitorInfo(ctypes.Structure):

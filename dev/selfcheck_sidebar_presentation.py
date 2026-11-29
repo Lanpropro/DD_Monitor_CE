@@ -46,6 +46,18 @@ class SidebarPresentationTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.stack.close()
 
+    def test_reselecting_a_room_only_repolishes_cards_whose_selection_changes(self):
+        self.sidebar.add_room({'room_id': 'fixture:2', 'uname': 'Second'})
+        first, second = self.sidebar.items()
+        self.sidebar.select_room(first.room)
+        with patch('ddm.sidebar_item._repolish') as repaint:
+            self.sidebar.select_room(first.room)
+            repaint.assert_not_called()
+            self.sidebar.select_room(second.room)
+            self.assertEqual([call.args[0] for call in repaint.call_args_list], [first, second])
+            self.assertFalse(first.property('selected'))
+            self.assertTrue(second.property('selected'))
+
     def test_tool_reordering_invalidates_removed_layout_items(self):
         navigation = self.sidebar.navigation
         items = [navigation.bottom.itemAt(index) for index in range(navigation.bottom.count())]

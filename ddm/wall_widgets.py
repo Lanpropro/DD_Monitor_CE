@@ -12,6 +12,7 @@ from .wall_border import WallBorderInteraction, WallPaneBorder, WallResizePrevie
 from .danmaku_widgets import DanmakuPanel
 from .danmaku_sources import is_live_danmaku_source
 from .tile_widgets import Tile
+from .fullscreen_bar import ChildPanelOcclusion
 from .widget_support import TILE_BAR_HEIGHT, _repolish
 from .wall_layout import WallLayout
 from .wall_presentation import WallPresentation
@@ -39,11 +40,14 @@ class WallGrid(QWidget):
     floatingDanmakuChanged = Signal()
 
     def __init__(self, rooms: list[dict], layout_id: str = "", parent=None, *, prepare_room=None,
-                 corner_ratios=None, layout_ratios=None, pane_layouts=None, seamless=False):
+                 corner_ratios=None, layout_ratios=None, pane_layouts=None, seamless=False,
+                 snap_grid_auto_portraits=None):
         super().__init__(parent)
         self.presentation_control = WallPresentation(self)
         self.layout_control = WallLayout(self)
-        self.snap_grid = WallSnapGrid(self)
+        self.snap_grid = WallSnapGrid(self, snap_grid_auto_portraits)
+        self.control_bar_occlusion = (ChildPanelOcclusion(self)
+                                      if sys.platform == 'win32' and QApplication.platformName() == 'windows' else None)
         self._prepare_room = prepare_room
         self.setObjectName("WallGrid")
         self.setProperty('seamless', bool(seamless))
@@ -588,6 +592,8 @@ class WallGrid(QWidget):
         return self.layout_control.flush_resize()
 
     def hideEvent(self, event) -> None:
+        if self.control_bar_occlusion is not None:
+            self.control_bar_occlusion.stop_watching()
         self.set_interactive_resize(False)
         self._relayout_timer.stop()
         self._cancel_border_drag()
@@ -595,6 +601,8 @@ class WallGrid(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        if self.control_bar_occlusion is not None:
+            self.control_bar_occlusion.start_watching()
         if self._quick_danmaku_layer is not None:
             self._quick_danmaku_layer.show()
         if self._resize_on_show:

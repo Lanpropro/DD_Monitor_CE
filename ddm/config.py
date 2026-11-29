@@ -10,6 +10,8 @@ import os
 import shutil
 import sys
 
+from .data_paths import ensure_directory
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if getattr(sys, "frozen", False):
     # Resources stay beside the executable; initialize_paths selects user data separately.
@@ -27,8 +29,14 @@ def initialize_paths():
     global DATA_ROOT, CONFIG_PATH, DATA_MIGRATION_ERROR
     if os.environ.get('DDM_NO_SAVE'):
         return
-    from .data_paths import resolve
-    root, DATA_MIGRATION_ERROR = resolve(REPO)
+    from .data_paths import resolve, writable
+    root, migration_error = resolve(REPO)
+    directory = root / 'utils'
+    ensure_directory(directory)
+    if not writable(directory):
+        raise PermissionError(f'当前用户无法写入配置目录：{directory}。'
+                              '请检查 Windows 文件夹权限，确认当前登录用户可以写入后再启动。')
+    DATA_MIGRATION_ERROR = migration_error
     DATA_ROOT = str(root)
     CONFIG_PATH = os.path.join(DATA_ROOT, 'utils', 'config.json')
 
@@ -40,7 +48,9 @@ from .settings_material import DEFAULTS as MATERIAL_DEFAULTS
 from .appearance_preferences import DEFAULTS as APPEARANCE_DEFAULTS
 from .app_icon import DEFAULT_STYLE as DEFAULT_APP_ICON_STYLE
 from .shortcut_actions import DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_WHEEL_VOLUME_STEP
-from .super_chat_model import DEFAULT_COLLAPSE_DELAY
+from .super_chat_model import (
+    DEFAULT_COLLAPSE_DELAY, DEFAULT_DRAWER_COLUMNS, DEFAULT_DRAWER_COLUMN_WIDTH, DEFAULT_DRAWER_ENTRY_LIMIT,
+)
 
 DEFAULT_SETTINGS = {
     **MATERIAL_DEFAULTS,
@@ -80,6 +90,7 @@ DEFAULT_SETTINGS = {
     "windowed_transparent_controls": False,
     "windowed_auto_hide_controls": False,
     "wall_seamless": False,
+    "inherit_custom_grid_layout": False,
     "default_volume": DEFAULT_VOLUME,
     "streamer_defaults": {},
     "streamer_defaults_merge_identical": False,
@@ -96,6 +107,7 @@ DEFAULT_SETTINGS = {
     "folder_collapse_mode": "all",  # 全部展开后再次点击时，收起全部或仅还原此前收起的文件夹。
     "preview_on_hover": True,   # 鼠标停在关注列表的直播上 0.5 秒，缩略图里播静音预览
     "sidebar_platform_logos": True,
+    "sidebar_bilibili_logo": True,
     "live_alert": True,         # 启动状态读取完成后的开播：顶部提示与关注栏动效
     "notifications_enabled": True,  # 浮动通知总开关；关闭后仍保留通知中心历史
     "notice_hide_fullscreen": False,
@@ -164,6 +176,12 @@ DEFAULT_SETTINGS = {
     "video_danmaku_color_mode": "original",
     "video_danmaku_color": "#ffffff",
     "super_chat_enabled": True,
+    "super_chat_drawer_enabled": True,
+    "super_chat_drawer_keep_expired_only_open": False,
+    "super_chat_drawer_columns": DEFAULT_DRAWER_COLUMNS,
+    "super_chat_drawer_column_width": DEFAULT_DRAWER_COLUMN_WIDTH,
+    "super_chat_drawer_entry_limit": DEFAULT_DRAWER_ENTRY_LIMIT,
+    "super_chat_duration_overrides": {},
     "super_chat_opacity": 80,
     "super_chat_collapse_delay": DEFAULT_COLLAPSE_DELAY,
     "super_chat_scale": 100,
@@ -267,8 +285,8 @@ def load() -> dict:
 def save(state: dict, *, raise_errors=False) -> None:
     if os.environ.get("DDM_NO_SAVE"):   # 自检/预览脚本用这个开关，避免动到真实配置
         return
-    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
     try:
+        ensure_directory(os.path.dirname(CONFIG_PATH))
         if os.path.isfile(CONFIG_PATH):
             shutil.copyfile(CONFIG_PATH, CONFIG_PATH + ".bak")   # 先留一份上一次的配置
         with io.open(CONFIG_PATH, "w", encoding="utf-8", errors="ignore") as handle:

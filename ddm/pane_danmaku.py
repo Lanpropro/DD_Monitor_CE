@@ -1,11 +1,14 @@
 """Per-layout chat panes; bindings retain Tile identity when videos exchange places."""
 from dataclasses import dataclass
+import re
+from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import QMenu
 
 from . import layouts
 from .danmaku_sources import is_live_danmaku_source
+from .pane_source_drag import PaneSourceDrag
 
 
 @dataclass
@@ -16,6 +19,13 @@ class FloatingPane:
     released: dict
     source: object
     reserved: tuple = ()
+
+
+@dataclass(frozen=True)
+class UnassignedGroup:
+    """An explicit, persisted group of panes with no video source."""
+
+    id: str
 
 
 def validate_panels(value, count):
@@ -31,8 +41,60 @@ def validate_panels(value, count):
         if source is not None and (type(source) is not int or source < -1):
             raise ValueError('弹幕来源无效')
         seen.add(cell)
-        result.append(dict(cell=cell, source=source))
+        entry = dict(cell=cell, source=source)
+        if 'unassigned_group' in item:
+            group = item['unassigned_group']
+            if source != -1 or not isinstance(group, str) or not re.fullmatch(r'[0-9a-f]{32}', group):
+                raise ValueError('无所属弹幕格的合并配置无效')
+            entry['unassigned_group'] = group
+        result.append(entry)
     return sorted(result, key=lambda item: item['cell'])
+
+
+def encode_panels(bindings, source_index):
+    result = []
+    for cell, source in sorted(bindings.items()):
+        item = dict(cell=cell, source=None if source is None else -1)
+        if isinstance(source, UnassignedGroup):
+            item['unassigned_group'] = source.id
+        elif source is not None:
+            index = source_index(source)
+            item['source'] = -1 if index is None else index
+        result.append(item)
+    return result
+
+
+def decode_panels(entries, resolve_source):
+    return {item['cell']: UnassignedGroup(item['unassigned_group']) if 'unassigned_group' in item else
+            None if item['source'] is None else resolve_source(item['source']) for item in entries}
+
+
+def join_adjacent_panes(areas, rectangles, gap):
+    """Join compatible adjacent panes when they cover no other cell."""
+    changed = True
+    while changed:
+        changed = False
+        for first, (cells, rect, merge_key) in enumerate(areas):
+            if not merge_key:
+                continue
+            for second in range(first + 1, len(areas)):
+                others, other, source = areas[second]
+                horizontal = (max(rect.top(), other.top()) <= min(rect.bottom(), other.bottom()) and
+                    (rect.right() + gap + 1 == other.left() or other.right() + gap + 1 == rect.left()))
+                vertical = (max(rect.left(), other.left()) <= min(rect.right(), other.right()) and
+                    (rect.bottom() + gap + 1 == other.top() or other.bottom() + gap + 1 == rect.top()))
+                if source == merge_key and (horizontal or vertical):
+                    combined = rect.united(other)
+                    joined = cells + others
+                    if any(combined.intersects(area) for cell, area in rectangles.items() if cell not in joined):
+                        continue
+                    areas[first] = (joined, combined, merge_key)
+                    areas.pop(second)
+                    changed = True
+                    break
+            if changed:
+                break
+    return areas
 
 
 class PaneDanmaku:
@@ -48,13 +110,14 @@ class PaneDanmaku:
         self._docking_panel = None
         self.rectangles = {}
         self.dividers = []
+        self.source_drag = PaneSourceDrag(self)
         self._saved = saved if isinstance(saved, dict) else {}
         for identifier, value in self._saved.items():
             if identifier not in layouts.BY_ID:
                 continue
             try:
-                self.settings[identifier] = {item['cell']: item['source'] for item in
-                    validate_panels(value, layouts.capacity(identifier))}
+                entries = validate_panels(value, layouts.capacity(identifier))
+                self.settings[identifier] = decode_panels(entries, lambda index: index)
             except ValueError:
                 continue
 
@@ -65,15 +128,15 @@ class PaneDanmaku:
     def restore_sources(self):
         for bindings in self.settings.values():
             for cell, index in list(bindings.items()):
+                if isinstance(index, UnassignedGroup):
+                    continue
                 bindings[cell] = (self.wall.tiles[index] if type(index) is int and
                                   0 <= index < len(self.wall.tiles) else
                                   None if index is None else -1)
 
     def state(self):
-        tiles = self.wall.tiles
-        return {identifier: [dict(cell=cell, source=None if tile is None else
-                                 tiles.index(tile) if tile in tiles else -1)
-                             for cell, tile in sorted(bindings.items())]
+        indexes = {tile: index for index, tile in enumerate(self.wall.tiles)}
+        return {identifier: encode_panels(bindings, indexes.get)
                 for identifier, bindings in self.settings.items()}
 
     def bindings(self):
@@ -114,7 +177,8 @@ class PaneDanmaku:
                 return self.automatic_target()
         source_cell = self.cell_for_tile(source)
         if (source_cell is not None and is_live_danmaku_source(source.room)
-                and (source_cell not in self.bindings() or self.panels.get(source_cell) is panel)):
+                and (source_cell not in self.bindings() or self.panels.get(source_cell) is panel
+                     or self.bindings().get(source_cell) is source)):
             # A pane can replace its own video and continue showing that room's chat.
             return source
         return None
@@ -190,44 +254,26 @@ class PaneDanmaku:
             self.groups = {}
             return widgets
         previous = set(self.rendered())
+        bindings = self.bindings()
         areas = []
         for cell, panel in self.panels.items():
             if cell not in rectangles:
                 continue
             tile = self.target(panel)
             room = str(tile.room.get('room_id') or '') if tile is not None else ''
-            areas.append(([cell], QRect(rectangles[cell]), room))
+            binding = bindings.get(cell)
+            merge_key = binding if isinstance(binding, UnassignedGroup) else room
+            areas.append(([cell], QRect(rectangles[cell]), merge_key))
         gap = self.wall.grid.spacing() if gap is None else gap
-        changed = True
-        while changed:
-            changed = False
-            for first, (cells, rect, room) in enumerate(areas):
-                if not room:
-                    continue
-                for second in range(first + 1, len(areas)):
-                    others, other, source = areas[second]
-                    horizontal = (max(rect.top(), other.top()) <= min(rect.bottom(), other.bottom()) and
-                        (rect.right() + gap + 1 == other.left() or other.right() + gap + 1 == rect.left()))
-                    vertical = (max(rect.left(), other.left()) <= min(rect.right(), other.right()) and
-                        (rect.bottom() + gap + 1 == other.top() or other.bottom() + gap + 1 == rect.top()))
-                    if source == room and (horizontal or vertical):
-                        combined = rect.united(other)
-                        joined = cells + others
-                        if any(combined.intersects(area) for cell, area in rectangles.items() if cell not in joined):
-                            continue
-                        areas[first] = (joined, combined, room)
-                        areas.pop(second)
-                        changed = True
-                        break
-                if changed:
-                    break
+        join_adjacent_panes(areas, rectangles, gap)
         self.groups = {}
         visible = dict(widgets)
         for cell, rect in rectangles.items():
             if cell in self.panels:
                 self.wall_widget(self.panels[cell]).setGeometry(rect)
-        for cells, rect, room in areas:
+        for cells, rect, merge_key in areas:
             # Keep an existing message document when an adjacent pane is added.
+            room = merge_key if isinstance(merge_key, str) else ''
             keeping = [cell for cell in cells if self.panels[cell] in previous and
                        getattr(self.panels[cell], '_linked_room_id', '') == room]
             docked = next((cell for cell in cells if self.panels[cell] is self._docking_panel), None)
@@ -441,7 +487,7 @@ class PaneDanmaku:
         self.panels[cell] = panel
         bindings[cell] = source
         if grid_cells is not None:
-            self.wall.layout_control.set_preset_ratios(self.wall.layout_id, {'grid': grid_cells})
+            self.wall.snap_grid.set_cells(grid_cells)
         self._docking_panel = panel
         try:
             self.apply(bindings)
@@ -623,7 +669,7 @@ class PaneDanmaku:
         self.choose_source(panel, source)
 
     def choose_source(self, panel, source):
-        if not is_live_danmaku_source(source.room):
+        if source != -1 and not is_live_danmaku_source(source.room):
             return
         floating = self.floating.get(panel)
         if floating is not None and (floating.cell is None or floating.released):
@@ -637,6 +683,62 @@ class PaneDanmaku:
                 self.wall.paneConfigurationChanged.emit()
         elif (cell := self.panel_cell(panel)) is not None:
             self.request(cell, source)
+
+    def commit_source_drag(self, origin, targets, source):
+        before = self.bindings()
+        bindings = dict(before)
+        cells = set()
+        joinable = set()
+        changed_floats = set()
+        docked_floats = {}
+        for panel in targets:
+            floating = self.floating.get(panel)
+            if floating is not None and (floating.cell is None or floating.released):
+                if floating.source != source:
+                    floating.source = source
+                    floating.released = dict.fromkeys(floating.released, source)
+                    changed_floats.add(panel)
+            elif (cell := self.panel_cell(panel)) is not None:
+                group = self.cells_for(cell)
+                cells.update(group)
+                if floating is None:
+                    joinable.update(group)
+                else:
+                    docked_floats[panel] = group
+
+        tiles = self.cell_tiles()
+        replaced = {tiles[cell] for cell in cells if cell in tiles and before[cell] != source
+                    and tiles[cell] is not source}
+        for cell, old in before.items():
+            if cell in cells:
+                if source != -1 or not isinstance(old, UnassignedGroup):
+                    bindings[cell] = source
+            elif old in replaced:
+                bindings[cell] = -1
+
+        if source == -1 and joinable:
+            origin_cell = self.panel_cell(origin)
+            if origin_cell is not None and origin not in self.floating:
+                joinable.update(self.cells_for(origin_cell))
+            areas = [([cell], self.rectangles[cell], True) for cell in sorted(joinable)
+                     if cell in self.rectangles]
+            for joined, _, _ in join_adjacent_panes(areas, self.rectangles, self.wall.grid.spacing()):
+                if len(joined) > 1:
+                    key = bindings[joined[0]]
+                    if not isinstance(key, UnassignedGroup) or any(bindings[cell] != key for cell in joined):
+                        key = UnassignedGroup(uuid4().hex)
+                        bindings.update(dict.fromkeys(joined, key))
+
+        changed_cells = {cell for cell in bindings if bindings[cell] != before[cell]}
+        if changed_cells:
+            self.apply(bindings)
+            changed_floats.update(panel for panel, group in docked_floats.items()
+                                  if changed_cells.intersection(group))
+        elif changed_floats:
+            self.wall._sync_danmaku_controls()
+        if changed_cells or changed_floats:
+            self.wall.paneConfigurationChanged.emit()
+        return changed_cells, changed_floats
 
     def menu(self, panel, point):
         if panel in self.floating:

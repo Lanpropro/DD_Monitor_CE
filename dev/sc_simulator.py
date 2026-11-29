@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDockWidget,
 from ddm import theme
 from ddm.images import _cache_path
 from ddm.super_chat import SC_PRICE_TIERS, SuperChatStore
+from ddm.super_chat_model import MAX_DRAWER_COLUMNS
 from ddm.widgets import WallGrid
 
 
@@ -62,7 +63,8 @@ class ScSimulator(QMainWindow):
         self.tile.set_live(True, '本机模拟')
         self.tile.set_recording_available(False)
         self.wall.danmaku.set_status('本机模拟')
-        self.wall.danmaku.set_placeholder('虚拟弹幕会持续出现；醒目留言显示在弹幕栏右上角。')
+        self.wall.danmaku.set_placeholder('虚拟弹幕会持续出现。可按住顶部 SC 按钮向下拖出抽屉。')
+        self.wall.danmaku.super_chat_drawer.set_room('1')
         self.tile.danmaku_button.setChecked(True)
         self.tile.video_danmaku.apply_settings(self.sc_settings)
 
@@ -142,6 +144,19 @@ class ScSimulator(QMainWindow):
         self.sc_enabled.setChecked(True)
         self.sc_enabled.toggled.connect(self.change_sc_enabled)
         form.addRow(self.sc_enabled)
+        self.drawer_enabled = QCheckBox('启用 SC 抽屉')
+        self.drawer_enabled.setChecked(self.sc_settings['super_chat_drawer_enabled'])
+        self.drawer_enabled.toggled.connect(
+            lambda checked: self.change_sc_settings({'super_chat_drawer_enabled': checked}))
+        form.addRow(self.drawer_enabled)
+        self.drawer_columns = QSpinBox()
+        self.drawer_columns.setRange(1, MAX_DRAWER_COLUMNS)
+        self.drawer_columns.setSuffix(' 列')
+        self.drawer_columns.setValue(self.sc_settings['super_chat_drawer_columns'])
+        self.drawer_columns.valueChanged.connect(
+            lambda columns: self.change_sc_settings({'super_chat_drawer_columns': columns}))
+        self.drawer_enabled.toggled.connect(self.drawer_columns.setEnabled)
+        form.addRow('SC 抽屉最大列数', self.drawer_columns)
         self.layout_choice = QComboBox()
         self.layout_choice.addItem('画面＋弹幕栏', 'dm_pair')
         self.layout_choice.addItem('仅画面', '1x1')
@@ -214,6 +229,7 @@ class ScSimulator(QMainWindow):
         chats = self.store.active()
         self.wall.danmaku.apply_super_chat_settings(self.sc_settings)
         self.wall.danmaku.set_super_chats(chats)
+        self.wall.danmaku.super_chat_drawer.set_entries(self.store.timeline(chats))
         self.tile.video_danmaku.set_super_chats(chats)
         self.status.setText(f'活动留言：{len(chats)} 条')
 

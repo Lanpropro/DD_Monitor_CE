@@ -50,6 +50,9 @@ class AppearanceSettingsPage(QWidget):
             self.app_icon_control.addItem(app_icon.load_icon(style), label, style)
         self.app_icon_control.setCurrentIndex(self.app_icon_control.findData(
             app_icon.normalize_style(settings.get('app_icon_style'))))
+        from .windows_exe_icons import MANIFEST
+        if (app_icon.RESOURCE_ROOT / MANIFEST).is_file():
+            self.app_icon_control.setToolTip('窗口和托盘立即更新，完全退出软件后同步 EXE 和快捷方式。')
         icon_label.setBuddy(self.app_icon_control)
         colors.grid.addWidget(icon_label, 1, 0)
         colors.grid.addWidget(self.app_icon_control, 1, 1, Qt.AlignRight)

@@ -506,6 +506,7 @@
 - `dev/match_quick_trial.py`
 
 - `dev/benchmark_match_sync_ocr.ps1`
+- `dev/build_exe_icons.py`
 - `dev/build_release.ps1`
 - `dev/build_windows_version.py`
 - `dev/fetch_mpv.py`
@@ -540,6 +541,7 @@
 
 ### 版本说明
 
+- `docs/releases/RELEASE-v1.0.1.md`
 - `docs/releases/RELEASE-v1.0.md`
 
 - `docs/releases/README.md`

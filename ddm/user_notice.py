@@ -44,7 +44,7 @@ def confirm_user_notice(state: dict) -> bool:
         # 沿用原配置键，确认或直接关闭都记为已显示。
         state["user_notice_accepted"] = True
         state.setdefault("version", config.STATE_VERSION)
-        config.save(state)
+        config.save(state, raise_errors=True)
         return True
     finally:
         dialog.deleteLater()
