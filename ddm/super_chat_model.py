@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 DEFAULT_DURATION = 60
 DEFAULT_COLLAPSE_DELAY = 3
-SC_DURATION_DEFAULTS = {30: DEFAULT_DURATION, 50: 120, 100: 300, 500: 1800, 1000: 3600, 2000: 7200}
+SC_DURATION_DEFAULTS = {2: 5, 30: DEFAULT_DURATION, 50: 120, 100: 300, 500: 1800, 1000: 3600, 2000: 7200}
 MAX_SC_DISPLAY_DURATION = 24 * 60 * 60
 SC_HISTORY_LIMIT = 50
 DEFAULT_DRAWER_COLUMNS = 2
@@ -40,6 +40,10 @@ SC_BODY_PADDING = 12
 def _price_tier(price):
     amount = _number(price)
     return next((tier for tier in reversed(SC_PRICE_TIERS) if amount >= tier[0]), SC_PRICE_TIERS[0])
+
+
+def _duration_tier(price: int) -> int:
+    return price if price in SC_DURATION_DEFAULTS else _price_tier(price)[0]
 
 
 def super_chat_palette(price):
@@ -96,7 +100,7 @@ def normalize(event: dict, *, source: str = "websocket") -> dict:
     start = _number(event.get("start_time"))
     end = _number(event.get("end_time"))
     now = int(time.time())
-    duration = max(0, _number(event.get("time"))) or SC_DURATION_DEFAULTS[_price_tier(price)[0]]
+    duration = max(0, _number(event.get("time"))) or SC_DURATION_DEFAULTS[_duration_tier(price)]
     if start <= 0:
         start = max(0, min(now, end - duration)) if end > 0 else now
     if end <= start:
@@ -183,7 +187,7 @@ class SuperChatStore:
 
     def _end_time(self, chat):
         if self.duration_overrides:
-            duration = self.duration_overrides.get(str(_price_tier(chat["price"])[0]))
+            duration = self.duration_overrides.get(str(_duration_tier(chat["price"])))
             if duration is not None and chat["start_time"] > 0:
                 return chat["start_time"] + duration
         return chat["end_time"]

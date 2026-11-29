@@ -75,7 +75,7 @@ def check_display_durations():
     from ddm.super_chat_model import SC_DURATION_DEFAULTS, sc_duration_overrides
 
     now = int(time.time())
-    expected = {30: 60, 50: 120, 100: 300, 500: 1800, 1000: 3600, 2000: 7200}
+    expected = {2: 5, 30: 60, 50: 120, 100: 300, 500: 1800, 1000: 3600, 2000: 7200}
     assert SC_DURATION_DEFAULTS == expected
     for price, duration in expected.items():
         normalized = super_chat.normalize(chat(str(price), price=price, start_time=now, end_time=0))
@@ -89,6 +89,15 @@ def check_display_durations():
     default = super_chat.SuperChatStore()
     default.upsert(platform)
     assert default.active(now)[0]['end_time'] == now + 15
+    default.upsert(chat('two-yuan', price=2, start_time=now, end_time=0))
+    assert default.expire(now + 5)
+    assert default.history['two-yuan']['end_time'] == now + 5
+    custom_low_price = super_chat.SuperChatStore(duration_overrides={'2': 15, '30': 75})
+    custom_low_price.upsert(chat('two-yuan', price=2, start_time=now, end_time=now + 5))
+    custom_low_price.upsert(chat('other-low-price', price=10, start_time=now, end_time=0))
+    assert {item['price']: item['end_time'] for item in custom_low_price.active(now)} == {
+        2: now + 15, 10: now + 75,
+    }
     custom = super_chat.SuperChatStore(duration_overrides={'100': 70})
     custom.upsert(platform)
     assert custom.active(now + 40)[0]['end_time'] == now + 50
@@ -800,7 +809,7 @@ def check_settings_persistence():
                 'super_chat_position': [.2, .7], 'super_chat_panel_position': [.9, .1],
                 'super_chat_position_sync': False,
                 'super_chat_drawer_enabled': False, 'super_chat_drawer_columns': 3,
-                'super_chat_duration_overrides': {'30': 90, '2000': 7205}}
+                'super_chat_duration_overrides': {'2': 12, '30': 90, '2000': 7205}}
     with patch.object(MainWindow, 'refresh_status'), patch.object(MainWindow, 'refresh_stats'):
         window = MainWindow([], [], state={'plugins_enabled': []})
         try:
@@ -826,6 +835,7 @@ def check_settings_persistence():
                 assert page.values()['super_chat_drawer_columns'] == 3
                 assert not page.sc_drawer_columns.isEnabled()
                 assert page.values()['super_chat_duration_overrides'] == expected['super_chat_duration_overrides']
+                assert page.sc_duration_spins[2].value() == 12
                 assert page.sc_duration_spins[30].value() == 90
                 assert page.sc_duration_spins[50].value() == 120
                 page.resize(880, 590)
@@ -843,7 +853,7 @@ def check_settings_persistence():
                 assert page.values()['super_chat_drawer_enabled'] is True
                 assert page.values()['super_chat_drawer_columns'] == 2
                 assert page.values()['super_chat_duration_overrides'] == {}
-                assert [spin.value() for spin in page.sc_duration_spins.values()] == [60, 120, 300, 1800, 3600, 7200]
+                assert [spin.value() for spin in page.sc_duration_spins.values()] == [5, 60, 120, 300, 1800, 3600, 7200]
             finally:
                 page.close()
         finally:

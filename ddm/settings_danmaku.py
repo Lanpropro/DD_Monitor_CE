@@ -333,8 +333,10 @@ class DanmakuSettingsPage(QWidget):
         self.sc_duration_spins = {}
         overrides = sc_duration_overrides(settings.get('super_chat_duration_overrides'))
         prices = list(SC_DURATION_DEFAULTS)
-        for group in (prices[:3], prices[3:]):
+        split = (len(prices) + 1) // 2
+        for group in (prices[:split], prices[split:]):
             holder = QWidget()
+            holder.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
             grid = QGridLayout(holder)
             grid.setContentsMargins(0, 0, 0, 0)
             grid.setHorizontalSpacing(12)
