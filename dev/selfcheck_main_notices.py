@@ -28,6 +28,33 @@ from ddm.online_ui import show_result, UpdateNotice
 
 
 class MainNoticesTests(unittest.TestCase):
+    def test_update_notice_uses_selected_app_icon_and_refreshes_on_change(self):
+        from ddm import app_icon
+        from ddm.notice_dialog import NoticeDialog
+        from ddm.online_ui import ResultNotice
+
+        owner = QWidget()
+        initial_app_icon = QApplication.windowIcon()
+        self.addCleanup(QApplication.setWindowIcon, initial_app_icon)
+        self.addCleanup(owner.deleteLater)
+        app_icon.apply_icon('f', owner)
+        update = UpdateNotice(owner)
+
+        def check_icon(label, style):
+            expected = app_icon.load_icon(style).pixmap(label.pixmap().deviceIndependentSize().toSize(),
+                                                      label.devicePixelRatioF())
+            self.assertFalse(expected.isNull())
+            self.assertEqual(label.pixmap().toImage(), expected.toImage())
+
+        check_icon(update.indicator, 'f')
+        result = ResultNotice(owner)
+        result.indicator.setText('!')
+        app_icon.apply_icon('b', owner)
+        check_icon(update.indicator, 'b')
+        self.assertEqual(result.indicator.text(), '!')
+        details = NoticeDialog('官方公告', '测试', '确认', owner, settings={'app_icon_style': 'd'})
+        check_icon(details.findChild(QLabel, 'NoticeAppIcon'), 'd')
+
     @unittest.skipUnless(sys.platform == 'win32', 'Windows MSG layout required')
     def test_native_caption_press_delegates_without_mouse_capture(self):
         import ctypes
