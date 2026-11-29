@@ -61,6 +61,29 @@ def published(items, etag='first'):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_unlisted_domestic_bundle_is_skipped_in_live_and_cached_catalogs(self):
+        retired = release('domestic_live', '2.0')
+        for preview in (False, True):
+            with self.subTest(preview=preview):
+                content = package()
+                client = Client([published([retired, release(content=content)]), Response(content)])
+                offers = online.plugin_catalog(client, '1.0', include_preview=preview)
+                self.assertEqual([offer['id'] for offer in offers], ['new_plugin'])
+                self.assertEqual(len(client.calls), 2)
+                old_offer = dict(offers[0], id='domestic_live', name='国内直播平台')
+                cache = {'offers': [old_offer, *offers], 'checked_at': 100, 'include_preview': preview}
+                with tempfile.TemporaryDirectory() as folder, patch('time.time', return_value=105):
+                    path = Path(folder) / 'catalog.json'
+                    with patch.object(online, 'load_plugin_cache', return_value=cache):
+                        live = online.cached_plugin_catalog(Client([]), '1.0', path, include_preview=preview)
+                        self.assertEqual(live, offers)
+                        cache['retry_at'] = 200
+                        stale = online.cached_plugin_catalog(Client([]), '1.0', path, include_preview=preview)
+                        self.assertEqual(stale, [dict(offers[0], cached=True)])
+                        cache['offers'] = [old_offer]
+                        with self.assertRaises(GitHubRateLimit):
+                            online.cached_plugin_catalog(Client([]), '1.0', path, include_preview=preview)
+
     def test_preview_is_opt_in_and_stable_wins_at_the_same_base(self):
         versions = ('2.0.3', '2.1-preview.2', '2.1-preview.10')
         items = [release(version=value, prerelease=index > 0) for index, value in enumerate(versions)]

@@ -6,7 +6,7 @@ import tempfile
 
 from .update_version import plugin_version_key, version_key
 from .file_ops import replace_directory
-from .plugin_manifest import RETIRED_BUNDLED_PLUGINS
+from .plugin_manifest import RETIRED_BUNDLED_PLUGINS, UNLISTED_STORE_PLUGINS
 from .version import VERSION
 
 
@@ -100,6 +100,8 @@ def apply_pending(manager):
 
 
 def install(manager, archive, offer):
+    if offer['id'] in UNLISTED_STORE_PLUGINS:
+        raise ValueError('此插件已从商店下架')
     from .plugins import PluginManager, read_manifest
     existing = {entry['id']: entry for entry in manager.catalog()}
     if offer['id'] in existing:

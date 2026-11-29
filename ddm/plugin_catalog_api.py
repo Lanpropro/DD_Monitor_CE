@@ -11,7 +11,7 @@ import requests
 from . import image_cache
 from .cache_cleanup import store_catalog
 from .update_version import PLUGIN_VERSION_PATTERN, plugin_version_key, version_key
-from .plugin_manifest import PLUGIN_ID, RETIRED_BUNDLED_PLUGINS, read_manifest
+from .plugin_manifest import PLUGIN_ID, UNLISTED_STORE_PLUGINS, read_manifest
 from .plugin_icons import package_icon
 from .plugin_packages import PluginPackages
 from .file_ops import replace_directory
@@ -57,9 +57,10 @@ def plugin_catalog(client, current_version, cache=None, *, include_preview=False
         if isinstance(error, GitHubRateLimit) and cache is not None:
             cache['retry_at'] = error.retry_at
         saved = [offer for offer in (cache or {}).get('offers', []) if include_preview or not offer.get('prerelease')]
+        saved = _compatible_offers(saved, current_version)
         if not saved:
             raise
-        return [dict(offer, cached=True) for offer in _compatible_offers(saved, current_version)]
+        return [dict(offer, cached=True) for offer in saved]
     candidates = {}
     for release in published:
         if release.get('draft') or (release.get('prerelease') and not include_preview):
@@ -73,7 +74,7 @@ def plugin_catalog(client, current_version, cache=None, *, include_preview=False
             prerelease = bool(release.get('prerelease') or '-preview.' in plugin_version)
             if prerelease and not include_preview:
                 continue
-            if plugin_id in RETIRED_BUNDLED_PLUGINS:
+            if plugin_id in UNLISTED_STORE_PLUGINS:
                 continue
             channels = candidates.setdefault(plugin_id, {})
             previous = channels.get(prerelease)
@@ -125,7 +126,7 @@ def _verified_offer(client, current_version, plugin_id, candidate, previous):
 def _compatible_offers(offers, current_version):
     result = []
     for offer in offers:
-        if offer['id'] in RETIRED_BUNDLED_PLUGINS:
+        if offer['id'] in UNLISTED_STORE_PLUGINS:
             continue
         offer = dict(offer)
         minimum = offer.get('min_app_version', '0.3')
@@ -188,9 +189,10 @@ def cached_plugin_catalog(client, current_version, path, force=False, *, include
     retry_at = plugin_catalog_retry_at(path, cache)
     if retry_at > now:
         saved = [offer for offer in cache.get('offers', []) if include_preview or not offer.get('prerelease')]
+        saved = _compatible_offers(saved, current_version)
         if not saved:
             raise GitHubRateLimit(retry_at)
-        return [dict(offer, cached=True) for offer in _compatible_offers(saved, current_version)]
+        return [dict(offer, cached=True) for offer in saved]
     if (not force and cache and not cache.get('retry_at') and cache.get('include_preview', False) == include_preview
             and 0 <= now - cache['checked_at'] < api.CATALOG_CHECK_SECONDS):
         return api._compatible_offers(cache['offers'], current_version)
