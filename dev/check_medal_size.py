@@ -41,6 +41,64 @@ def bounds(image, color, *, left=0, top=0, bottom=None):
             max(x for x, _ in hits), max(y for _, y in hits))
 
 
+def check_bilibili_palette(panel):
+    from types import SimpleNamespace
+
+    from blivedm.models.web import DanmakuMessage
+    from ddm.danmaku import _Handler
+
+    raw_medal = {
+        'name': '新版粉丝牌', 'level': 23, 'is_light': 1,
+        'v2_medal_color_start': '#F02030C0',
+        'v2_medal_color_end': '#3050F0C0',
+        'v2_medal_color_border': '#FFFF00',
+        'v2_medal_color_text': '#E0FFD0',
+    }
+    info = [[0, 1, 25, 0xffffff, 0, 0, 0, "", 0, 0, 0, 0, 0, {}, {},
+             {'user': {'medal': raw_medal}}], '配色测试',
+            [1, '测试', 0, 0, 0, 0, 0, ''],
+            [9, '旧牌', '', 1, 0x185f48, ''], [0, 0, 0, ''], [], 0, 0]
+    events = []
+    handler = _Handler(events.append)
+    client = SimpleNamespace(uid=0)
+    handler._on_danmaku(client, DanmakuMessage.from_command(info))
+    medal = events[-1]['medal']
+    assert (medal['name'], medal['level']) == ('新版粉丝牌', '23'), medal
+    before = set(panel._images)
+    panel.add_event(events[-1])
+    key, = set(panel._images) - before
+    image = panel._images[key].toImage()
+    y = image.height() // 3
+    left, right = image.pixelColor(image.width() // 12, y), image.pixelColor(image.width() * 11 // 12, y)
+    assert left.red() > left.blue() and right.blue() > right.red(), (left, right)
+    assert 190 <= left.alpha() < 255, left
+    assert image.pixelColor(0, 0).alpha() == 0
+    middle_top = image.pixelColor(image.width() // 2, 0)
+    assert middle_top.green() > middle_top.blue(), middle_top
+    assert any(image.pixelColor(x, y).green() > 200 and image.pixelColor(x, y).blue() > 150
+               for x in range(8, image.width() - 8) for y in range(2, image.height() - 2))
+
+    raw_medal['v2_medal_color_end'] = '#35FFA0C0'
+    handler._on_danmaku(client, DanmakuMessage.from_command(info))
+    panel.add_event(events[-1])
+    second, = set(panel._images) - before - {key}
+    assert panel._images[second].toImage() != image
+
+    raw_medal.clear()
+    raw_medal.update(name='默认配色', level=1)
+    handler._on_danmaku(client, DanmakuMessage.from_command(info))
+    before = set(panel._images)
+    panel.add_event(events[-1])
+    neutral, = set(panel._images) - before
+    image = panel._images[neutral].toImage()
+    fill = image.pixelColor(image.width() // 12, image.height() // 3)
+    assert fill.red() < fill.green() < fill.blue() and fill.alpha() < 255, fill
+
+    info[0][15]['user']['medal'] = None
+    handler._on_danmaku(client, DanmakuMessage.from_command(info))
+    assert events[-1]['medal'] == {'name': '旧牌', 'level': '9', 'color': '#185f48'}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--snapshot', type=Path)
@@ -59,8 +117,6 @@ def main():
                          'medal': {'name': name, 'level': level, 'color': color}})
     app.processEvents()
     shot = panel.body.viewport().grab()
-    if args.snapshot is not None:
-        assert panel.grab().save(str(args.snapshot))
     image, dpr = shot.toImage(), shot.devicePixelRatioF()
     document = panel.body.document()
     block = document.firstBlock()
@@ -96,6 +152,10 @@ def main():
             assert badge.devicePixelRatioF() == new_dpr
             assert document.resource(QTextDocument.ImageResource, QUrl(url)).devicePixelRatioF() == new_dpr
     assert len(panel._images) == medal_count and document.blockCount() == len(MEDALS)
+    check_bilibili_palette(panel)
+    if args.snapshot is not None:
+        app.processEvents()
+        assert panel.grab().save(str(args.snapshot))
     panel.close()
     print(f'PASS: uniform, centered fan medals with readable levels and DPI-matched text at {dpr:g}×')
 

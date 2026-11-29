@@ -159,7 +159,7 @@ class DanmakuDocument:
         return content_html(content_runs(entry), host._images, height, fit_line=True)
 
     def medal_html(self, medal: dict) -> str:
-        """粉丝牌使用同尺寸圆角底图，缺少颜色时使用默认色。"""
+        """将粉丝牌渲染为随弹幕字号和 DPI 缩放的内嵌图片。"""
         host = self.host
         name = str(medal.get("name") or "")
         if not name:
@@ -175,9 +175,17 @@ class DanmakuDocument:
             for key in tuple(host._images):
                 if key.startswith('medal:'):
                     del host._images[key]
+        palette = medal.get("palette")
+        colors = (
+            tuple(str(palette.get(role) or "") for role in ("start", "end", "border", "text"))
+            if isinstance(palette, dict) else ()
+        )
         key = f"medal:{name}|{level}|{color}"
+        if colors:
+            key += "|" + "|".join(colors)
         if key not in host._images:
-            host._images[key] = _medal_chip(name, level, color, size, font_family=family, dpr=dpr)
+            host._images[key] = _medal_chip(name, level, color, size, font_family=family, dpr=dpr,
+                                            palette=colors)
         chip = host._images[key]
         host._register_image(key, chip)          # 不注册的话新到的弹幕会画成白块
         logical = chip.deviceIndependentSize()

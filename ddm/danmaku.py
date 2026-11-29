@@ -305,7 +305,18 @@ class _Handler(_HandlerBase):
 
 
 def _medal_info(message) -> dict:
-    """粉丝牌（舰队/粉丝勋章）：名字、等级、颜色，没有就返回空。"""
+    """Read the current web medal, with the old DM array as a fallback."""
+    mode_info = getattr(message, "mode_info", None)
+    user = mode_info.get("user") if isinstance(mode_info, dict) else None
+    medal = user.get("medal") if isinstance(user, dict) else None
+    if isinstance(medal, dict) and medal.get("name"):
+        fields = ("start", "end", "border", "text")
+        return {
+            "name": str(medal["name"]),
+            "level": str(medal.get("level") or 1),
+            "palette": {field: medal.get("v2_medal_color_" + field) for field in fields},
+        }
+
     name = str(getattr(message, "medal_name", "") or "")
     if not name:
         return {}
