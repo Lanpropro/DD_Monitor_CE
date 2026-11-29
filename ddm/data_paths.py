@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+from uuid import uuid4
 
 INSTALL_MARKER = '.ddm-install.json'
 DATA_DIRS = ('utils', 'plugins_user', 'cache', 'logs')
@@ -41,9 +42,15 @@ def installed(program_root):
 
 def writable(directory):
     """Probe actual write access rather than folder names or Windows ACL guesses."""
+    temporary = Path(directory) / f'.ddm-write-{uuid4().hex}'
+    probe = temporary / 'probe'
     try:
-        with tempfile.TemporaryDirectory(prefix='.ddm-write-', dir=directory) as temporary:
-            (Path(temporary) / 'probe').write_bytes(b'write check')
+        temporary.mkdir()
+        try:
+            probe.write_bytes(b'write check')
+        finally:
+            probe.unlink(missing_ok=True)
+            temporary.rmdir()
         return True
     except OSError:
         return False

@@ -29,9 +29,13 @@ def initialize_paths():
     global DATA_ROOT, CONFIG_PATH, DATA_MIGRATION_ERROR
     if os.environ.get('DDM_NO_SAVE'):
         return
-    from .data_paths import resolve
+    from .data_paths import resolve, writable
     root, migration_error = resolve(REPO)
-    ensure_directory(root / 'utils')
+    directory = root / 'utils'
+    ensure_directory(directory)
+    if not writable(directory):
+        raise PermissionError(f'当前用户无法写入配置目录：{directory}。'
+                              '请检查 Windows 文件夹权限，确认当前登录用户可以写入后再启动。')
     DATA_MIGRATION_ERROR = migration_error
     DATA_ROOT = str(root)
     CONFIG_PATH = os.path.join(DATA_ROOT, 'utils', 'config.json')

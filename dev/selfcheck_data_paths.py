@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -136,6 +137,26 @@ class DataPathTests(unittest.TestCase):
                 config.initialize_paths()
         self.assertEqual(obstruction.read_bytes(), b'keep')
         self.assertEqual(data_paths._read_location(location), {'root': str(self.target)})
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows ACL check')
+    def test_bootstrap_rejects_existing_configuration_directory_without_write_permission(self):
+        (self.program / data_paths.INSTALL_MARKER).write_text('{}')
+        target, _ = data_paths.resolve(self.program, self.home)
+        utils = target / 'utils'
+        existing = (utils / 'config.json').read_bytes()
+        location = data_paths.location_file(self.program, self.home)
+        locator = location.read_bytes()
+        subprocess.run(['icacls', str(utils), '/deny', '*S-1-1-0:(WD,AD)'],
+                       check=True, capture_output=True)
+        self.addCleanup(subprocess.run, ['icacls', str(utils), '/remove:d', '*S-1-1-0'],
+                        check=True, capture_output=True)
+        with patch.object(config, 'REPO', str(self.program)), patch.object(config, 'DATA_ROOT', None), patch.object(config, 'CONFIG_PATH', ''), patch.object(config, 'DATA_MIGRATION_ERROR', ''), patch.object(data_paths, 'user_home', return_value=self.home), patch.dict(os.environ, {'DDM_NO_SAVE': ''}):
+            with self.assertRaisesRegex(PermissionError, '当前用户无法写入配置目录') as raised:
+                config.initialize_paths()
+            self.assertIn(str(utils), str(raised.exception))
+            self.assertIsNone(config.DATA_ROOT)
+        self.assertEqual((utils / 'config.json').read_bytes(), existing)
+        self.assertEqual(location.read_bytes(), locator)
 
     def test_configuration_accounts_and_personal_art_use_data_root(self):
         from ddm.account_store import AccountStore
