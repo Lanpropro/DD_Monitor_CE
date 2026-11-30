@@ -1,4 +1,5 @@
 """Wall-only chat pane actions, shared subscriptions, identity and persistence."""
+from contextlib import closing
 from copy import deepcopy
 import json
 import os
@@ -1511,45 +1512,49 @@ class PaneDanmakuTests(unittest.TestCase):
                     else:
                         self.assertIs(panes.cell_tiles()[1], video)
 
-    def test_custom_grid_video_drag_honors_linked_and_unlinked_settings(self):
+    def test_custom_grid9_video_drag_honors_linked_and_unlinked_settings(self):
+        self.check_custom_grid_video_drag('custom_grid9')
+
+    def test_custom_grid16_video_drag_honors_linked_and_unlinked_settings(self):
+        self.check_custom_grid_video_drag('custom_grid16')
+
+    def check_custom_grid_video_drag(self, layout):
         from ddm.sidebar_drag import TILE_MIME
 
-        for layout in ('custom_grid9', 'custom_grid16'):
-            for linked in (False, True):
-                for swap in (False, True):
-                    with self.subTest(layout=layout, linked=linked, swap=swap):
-                        window = self.wall_window()
-                        window._on_layout_changed(layout)
-                        wall = window.wall
-                        panes, grid = wall.pane_danmaku, wall.snap_grid
-                        owner, video = wall.tiles[:2]
-                        cell = len(wall._cells()) - 1
-                        source_cell = panes.cell_for_tile(video)
-                        source = owner if linked else -1
-                        window.settings['danmaku_drag_linked_swap'] = swap if linked else not swap
-                        window.settings['danmaku_drag_unlinked_swap'] = swap if not linked else not swap
-                        window.configure_wall_panes({cell: source})
-                        original = panes.panels[cell]
-                        cells_before = grid.cells()
-                        mime = QMimeData()
-                        mime.setData(TILE_MIME, video.room['room_id'].encode())
-                        press = video.rect().center()
-                        self.assertTrue(grid.mark_drag(mime, video, press))
-                        session = window.sidebar.drag_session
-                        with patch('ddm.sidebar_drag.widget_at', return_value=video) as hit:
-                            try:
-                                self.assertTrue(session.start(video, mime, QPixmap(), QPoint(),
-                                                              video.mapToGlobal(press)))
-                                self.assertIs(session.target, wall)
-                                hit.return_value = original.body.viewport()
-                                session.position = wall.mapToGlobal(panes.rectangles[cell].center())
-                                self.assertTrue(session.finish())
-                            finally:
-                                session.cancel()
-                        self.assertEqual(grid.cells(), cells_before)
-                        self.assertEqual(panes.bindings(), {source_cell: source} if swap else {cell: video})
-                        self.assertIs(panes.cell_tiles()[cell if swap else source_cell], video)
-                        self.assertIs(panes.panels[source_cell if swap else cell], original)
+        for linked in (False, True):
+            for swap in (False, True):
+                with self.subTest(layout=layout, linked=linked, swap=swap), closing(self.wall_window()) as window:
+                    window._on_layout_changed(layout)
+                    wall = window.wall
+                    panes, grid = wall.pane_danmaku, wall.snap_grid
+                    owner, video = wall.tiles[:2]
+                    cell = len(wall._cells()) - 1
+                    source_cell = panes.cell_for_tile(video)
+                    source = owner if linked else -1
+                    window.settings['danmaku_drag_linked_swap'] = swap if linked else not swap
+                    window.settings['danmaku_drag_unlinked_swap'] = swap if not linked else not swap
+                    window.configure_wall_panes({cell: source})
+                    original = panes.panels[cell]
+                    cells_before = grid.cells()
+                    mime = QMimeData()
+                    mime.setData(TILE_MIME, video.room['room_id'].encode())
+                    press = video.rect().center()
+                    self.assertTrue(grid.mark_drag(mime, video, press))
+                    session = window.sidebar.drag_session
+                    with patch('ddm.sidebar_drag.widget_at', return_value=video) as hit:
+                        try:
+                            self.assertTrue(session.start(video, mime, QPixmap(), QPoint(),
+                                                          video.mapToGlobal(press)))
+                            self.assertIs(session.target, wall)
+                            hit.return_value = original.body.viewport()
+                            session.position = wall.mapToGlobal(panes.rectangles[cell].center())
+                            self.assertTrue(session.finish())
+                        finally:
+                            session.cancel()
+                    self.assertEqual(grid.cells(), cells_before)
+                    self.assertEqual(panes.bindings(), {source_cell: source} if swap else {cell: video})
+                    self.assertIs(panes.cell_tiles()[cell if swap else source_cell], video)
+                    self.assertIs(panes.panels[source_cell if swap else cell], original)
 
     def test_video_drop_in_legacy_layout_can_relink_or_swap_without_relinking(self):
         window = self.wall_window()
