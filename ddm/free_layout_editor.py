@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QSizeGrip, QVBoxLayout)
 
-from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, encode, encode_style,
+from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, duplicate, encode, encode_style,
                           fit_style, problem, read_design, read_style, remove)
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
@@ -123,7 +123,8 @@ class FreeLayoutEditor(QDialog):
             self.original_wall = host.layout_presets.wall_signature()
             self.setParent(host._content, Qt.Widget)
             self.setAttribute(Qt.WA_DeleteOnClose)
-            self.setAutoFillBackground(True)
+            self.setObjectName('FreeLayoutWallEditor')
+            self.setStyleSheet('QDialog#FreeLayoutWallEditor { background: transparent; }')
         self.setWindowTitle('自由布局编辑器')
         if not on_wall:
             self.setWindowFlag(Qt.WindowMaximizeButtonHint)
@@ -136,7 +137,7 @@ class FreeLayoutEditor(QDialog):
         self.history = []
         self.saved = encode('赛事监控', self.pages)
         self.picking = False
-        self.canvas = LayoutCanvas()
+        self.canvas = LayoutCanvas(host.wall if on_wall else None)
         bounds = self.screen().availableGeometry()
         if not on_wall:
             self.resize(min(1060, bounds.width() - 36), min(690, bounds.height() - 48))
@@ -152,8 +153,11 @@ class FreeLayoutEditor(QDialog):
         self.views = SegmentedControl([(d, d) for d in DIRECTIONS], '横屏')
         tools.addWidget(self.views)
         create = QHBoxLayout() if on_wall else tools
-        self.add_video = self.button(create, '＋ 画面格', lambda: self.arm('画面'))
-        self.add_chat = self.button(create, '＋ 弹幕格', lambda: self.arm('弹幕'))
+        create.addWidget(QLabel('绘制工具'))
+        self.add_video = self.icon_button(create, '绘制画面格', 'filter_all', lambda: self.arm('画面'))
+        self.add_chat = self.icon_button(create, '绘制弹幕格', 'danmaku', lambda: self.arm('弹幕'))
+        if on_wall:
+            create.addStretch()
         self.add_video.setCheckable(True)
         self.add_chat.setCheckable(True)
         tools.addStretch()
@@ -197,17 +201,14 @@ class FreeLayoutEditor(QDialog):
                 original = []
             self.cards = WallRoomCards(host, self.canvas, original, self.wall_placements(original))
             self.canvas.room_info = self.cards.room_info
-        ratio_row = QHBoxLayout()
-        side.addLayout(ratio_row)
-        ratio_row.addWidget(QLabel('手绘比例' if on_wall else '新格比例'))
-        self.ratio = SelectControl()
-        self.ratio.setAccessibleName('新格比例')
-        self.ratio.setToolTip('按画面实际宽高创建，支持单击放置或拖动绘制')
-        for label, value in [('自由', None), ('16:9', 16/9), ('9:16', 9/16),
-                             ('4:3', 4/3), ('1:1', 1.)]:
-            self.ratio.addItem(label, value)
-        self.ratio.currentIndexChanged.connect(self.set_creation_ratio)
-        ratio_row.addWidget(self.ratio)
+        ratios = {'自由': None, '16:9': 16/9, '9:16': 9/16, '4:3': 4/3, '1:1': 1.}
+        self.ratio = SegmentedControl([(s, s) for s in ratios], '自由', item_padding=2)
+        self.ratio.setAccessibleName('手绘比例')
+        for text, button in self.ratio.buttons.items():
+            button.setToolTip('自由绘制' if text == '自由' else f'按 {text} 绘制')
+            button.setAccessibleName(button.toolTip())
+        self.ratio.valueChanged.connect(lambda text: setattr(self.canvas, 'creation_ratio', ratios[text]))
+        side.addWidget(self.ratio)
         self.grid_switch = self.switch(side, '网格参考线')
         if host is not None:
             self.canvas.show_grid = host.settings.get('free_layout_show_grid', True)
@@ -291,7 +292,7 @@ class FreeLayoutEditor(QDialog):
         self.canvas.message.connect(self.hint.setText)
         self.source.activated.connect(self.bind_combo)
         self.overlay.clicked.connect(self.set_overlay)
-        self.snap.toggled.connect(lambda on: setattr(self.canvas, 'snap', on))
+        self.snap.toggled.connect(self.canvas.set_snap)
         self.populate()
         if on_wall:
             host.sidebar.sideChanged.connect(self.follow_wall_direction)
@@ -414,8 +415,10 @@ class FreeLayoutEditor(QDialog):
         self.canvas.select(indices if indices is not None else ({index} if index >= 0 else set()), index)
         self.undo_button.setEnabled(any(not self.on_wall or h[0] == self.direction for h in self.history)
                                     and not self.canvas.locked)
+        issue = problem(self.panes)
         self.hint.setText('再点眼睛图标可继续编辑' if self.canvas.locked else
-                          'Ctrl 点选或从空白处框选多个格子。拖边缩放，按 Shift 等比。')
+                          f'保存前需调整 · {issue}' if issue else
+                          'Ctrl 多选，Alt 横移或竖移，Shift 等比缩放。')
 
     def selection(self, index):
         if self.picking:
@@ -440,7 +443,7 @@ class FreeLayoutEditor(QDialog):
             self.geometry_hint.setText(f'宽 {(r-x)/10:g}%   ·   高 {(b-y)/10:g}%')
         else:
             self.geometry_hint.setText('拖动任一选中格即可一起移动' if multi else '点击画布上的格子查看属性')
-        self.duplicate.setEnabled(bool(p and editable))
+        self.duplicate.setEnabled(bool(selected) and editable)
         self.delete.setEnabled(bool(selected) and editable)
         self.group_button.setVisible(multi)
         self.group_button.setEnabled(editable and not single_group)
@@ -500,7 +503,7 @@ class FreeLayoutEditor(QDialog):
         if self.canvas.locked:
             return
         c = self.canvas
-        brush = c.tool if c.tool and not c.copying else None
+        brush = c.tool
         if indices is None and c.style_panes:
             indices = set(range(len(self.panes), len(panes)))
         elif indices is None and not c.tool and index == c.index and len(panes) == len(self.panes):
@@ -521,27 +524,25 @@ class FreeLayoutEditor(QDialog):
         placed[panes[index].number] = rid
         self.commit_edit(panes, index, placed)
 
-    def arm(self, kind, template=None):
+    def arm(self, kind):
         if self.canvas.locked:
             return
-        same = self.canvas.tool and self.canvas.tool.kind == kind and not self.canvas.copying
-        if same and template is None:
+        if self.canvas.tool and self.canvas.tool.kind == kind:
             self.sync(self.canvas.index, self.canvas.indices)
             return
         self.sync()
-        self.set_brush(template or Pane(kind, 0, (0, 0, 250, 250)), copying=template is not None)
+        self.set_brush(Pane(kind, 0, (0, 0, 250, 250)))
 
-    def set_brush(self, p, copying=False):
+    def set_brush(self, p):
         kind = p.kind
         existing = [p.number for p in self.panes if p.kind == kind]
         if kind == '画面' and len(existing) >= 16:
             self.hint.setText('这一版已有 16 个画面格')
             return
         self.canvas.tool = replace(p, number=max(existing, default=0) + 1, group=0)
-        self.canvas.copying = copying
-        self.add_video.setChecked(not copying and kind == '画面')
-        self.add_chat.setChecked(not copying and kind == '弹幕')
-        self.hint.setText('点击画板放置副本' if copying else f'在空白处连续绘制{kind}格，点已有格子可调整')
+        self.add_video.setChecked(kind == '画面')
+        self.add_chat.setChecked(kind == '弹幕')
+        self.hint.setText(f'在空白处连续绘制{kind}格，点已有格子可调整')
         self.canvas.setCursor(Qt.CrossCursor)
         self.canvas.setFocus()
         if kind == '弹幕':
@@ -550,11 +551,15 @@ class FreeLayoutEditor(QDialog):
             self.overlay.setEnabled(True)
 
     def duplicate_selected(self):
-        p = self.panes[self.canvas.index]
-        self.arm(p.kind, p)
-
-    def set_creation_ratio(self):
-        self.canvas.creation_ratio = self.ratio.currentData()
+        selected = self.canvas.indices
+        if self.canvas.locked or not selected:
+            return
+        if self.canvas.tool:
+            self.sync(self.canvas.index, selected)
+        first = len(self.panes)
+        gap = max(1, round(12 * SIZE / self.canvas.frame().height()))
+        panes = duplicate(self.panes, selected, gap)
+        self.commit_edit(panes, first, indices=set(range(first, len(panes))))
 
     def set_grid_visible(self, visible):
         self.canvas.show_grid = visible
@@ -621,9 +626,10 @@ class FreeLayoutEditor(QDialog):
         selected = [self.panes[i] for i in sorted(self.canvas.indices)]
         frame = self.canvas.frame()
         try:
-            write_design(self.directory / 'styles' / f'{uuid4().hex}.json',
-                         encode_style(name, selected, frame.width() / frame.height()))
-        except OSError as e:
+            raw = encode_style(name, selected, frame.width() / frame.height())
+            read_style(raw)  # A draft may contain copies that still overlap.
+            write_design(self.directory / 'styles' / f'{uuid4().hex}.json', raw)
+        except (ValueError, OSError) as e:
             self.hint.setText(f'保存样式失败 · {e}')
             return
         self.populate_styles()
@@ -645,7 +651,7 @@ class FreeLayoutEditor(QDialog):
     def change_pane(self, i, **values):
         panes = list(self.panes)
         panes[i] = replace(panes[i], **values)
-        if reason := problem(panes):
+        if reason := problem(panes, draft=bool(problem(self.panes))):
             self.sync(i)
             self.hint.setText(reason)
         else:
@@ -715,6 +721,10 @@ class FreeLayoutEditor(QDialog):
         if not any(self.pages.values()):
             self.hint.setText('请先画一个画面格或弹幕格，再保存布局')
             return
+        for direction, panes in self.pages.items():
+            if reason := problem(panes):
+                self.hint.setText(f'{direction}布局无法保存 · {reason}')
+                return
         path = self.path or self.directory / f'{uuid4().hex}.json'
         raw = encode(name, self.pages, self.fitted)
         try:

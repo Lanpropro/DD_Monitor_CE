@@ -137,7 +137,7 @@ class WallRoomCards(QWidget):
         self.hovered = False
         self.map = WallMap(self)
         from .pip_window import PictureInPictureButton
-        self.use_layout = PictureInPictureButton('composition', '沿用原墙排布', self)
+        self.use_layout = PictureInPictureButton('apply_layout', '沿用原墙排布', self)
         self.dismiss = PictureInPictureButton('close', '收起原墙预览', self)
         self.use_layout.hide()
         self.dismiss.hide()

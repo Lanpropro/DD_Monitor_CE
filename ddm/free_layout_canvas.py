@@ -1,36 +1,47 @@
 """Paint and manipulate a draft with no native video surfaces."""
 from dataclasses import replace
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QLineF, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
-from . import theme
+from . import motion, theme
 from .free_layout import SIZE, Pane, bounds, insert_style, members, moved, problem, translated
 from .free_layout_rooms import ROOM_MIME, paint_room_identity
 from .free_layout_wall import FreePage
 from .sidebar_drag import ROOM_MIME as FOLLOW_ROOM_MIME
 
 
-def paint_tile(p, rect, pane, selected=False, hover=False, room=None, avatar=None, status=''):
-    rect = rect.adjusted(2, 2, -2, -2)
+def paint_tile(p, rect, pane, selected=False, hover=False, room=None, avatar=None, status='',
+               *, preview=False, seamless=False):
+    if not seamless:
+        rect = rect.adjusted(2, 2, -2, -2)
     if rect.isEmpty():
         return
     chat = pane.kind == '弹幕'
     accent = QColor('#91d9c5' if chat else '#89c9f1')
-    ramp = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    ramp.setColorAt(0, QColor('#243e3d' if chat else '#25435a'))
-    ramp.setColorAt(1, QColor('#16272a' if chat else '#172632'))
     p.save()
     p.setClipRect(rect)
-    p.setPen(QPen(QColor(theme.ACCENT) if selected else accent if hover else ramp.stops()[0][1].lighter(127),
-                  2 if selected else 1))
-    p.setBrush(ramp)
-    p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 7, 7)
+    if preview:
+        fill = theme.qcolor(theme.CONTENT if chat else theme.BG if theme._skin_active else theme.TILE_BG)
+        if theme._skin_active or pane.overlay:
+            fill.setAlphaF(.88 if chat else .84)
+        p.setPen(Qt.NoPen if seamless else QPen(theme.qcolor(theme.BORDER), 1))
+        p.setBrush(fill)
+        radius = 0 if seamless else 9
+        p.drawRoundedRect(rect, radius, radius)
+    else:
+        ramp = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        ramp.setColorAt(0, QColor('#243e3d' if chat else '#25435a'))
+        ramp.setColorAt(1, QColor('#16272a' if chat else '#172632'))
+        p.setPen(QPen(QColor(theme.ACCENT) if selected else accent if hover else ramp.stops()[0][1].lighter(127),
+                      2 if selected else 1))
+        p.setBrush(ramp)
+        p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 7, 7)
     if room and room[1] is not None:
-        inset = rect.adjusted(2, 2, -2, -2)
+        inset = rect if seamless else rect.adjusted(2, 2, -2, -2)
         clip = QPainterPath()
-        clip.addRoundedRect(inset, 6, 6)
+        clip.addRoundedRect(inset, 0 if seamless else 6, 0 if seamless else 6)
         p.setClipPath(clip)
         pixmap = room[1]
         size = pixmap.size().toSizeF()
@@ -46,7 +57,7 @@ def paint_tile(p, rect, pane, selected=False, hover=False, room=None, avatar=Non
             p.setPen(Qt.white)
             text = p.fontMetrics().elidedText(status, Qt.ElideRight, max(0, int(rect.width()-16)))
             p.drawText(rect, Qt.AlignCenter, text)
-    elif rect.width() >= 66 and rect.height() >= 34:
+    elif not preview and rect.width() >= 66 and rect.height() >= 34:
         text = rect.adjusted(12, 8, -8, -5)
         font = QFont(p.font())
         font.setPixelSize(13)
@@ -74,6 +85,88 @@ def paint_tile(p, rect, pane, selected=False, hover=False, room=None, avatar=Non
     p.restore()
 
 
+def snap_offset(values, delta, targets, tolerance, held=None):
+    if held is not None:
+        feature, target = held
+        if (feature < len(values) and target in targets and
+                abs(target - values[feature] - delta) <= tolerance * 1.8):
+            return target - values[feature], held
+    distance, target, feature = min((abs(mark-value-delta), mark, i)
+                                    for i, value in enumerate(values) for mark in targets)
+    if distance <= tolerance:
+        return target - values[feature], (feature, target)
+    return delta, None
+
+
+class SnapGuides(QObject):
+    def __init__(self, canvas):
+        super().__init__(canvas)
+        self.canvas = canvas
+        self.matches = [None, None]
+        self.spread = [0., 0.]
+        self.speed = [0., 0.]
+        self.clock = QElapsedTimer()
+        self.timer = QTimer(self, interval=16, timerType=Qt.PreciseTimer)
+        self.timer.timeout.connect(self.step)
+
+    def show_matches(self, matches):
+        if self.matches == matches:
+            return
+        animate = self.canvas.isVisible() and motion.enabled()
+        for axis, match in enumerate(matches):
+            if match is None or not animate:
+                self.spread[axis] = self.speed[axis] = 0.
+            elif match != self.matches[axis]:
+                self.speed[axis] = min(190., self.speed[axis] + 145.)
+        self.matches = matches
+        if animate and any(matches) and not self.timer.isActive():
+            self.clock.start()
+            self.timer.start()
+        elif not animate or not any(matches):
+            self.timer.stop()
+        self.canvas.update()
+
+    def line(self, axis, mark):
+        f = self.canvas.frame()
+        if axis == 0:
+            x = f.left() + mark * f.width() / SIZE
+            return QLineF(x, f.top(), x, f.bottom())
+        y = f.top() + mark * f.height() / SIZE
+        return QLineF(f.left(), y, f.right(), y)
+
+    def step(self):
+        elapsed = self.clock.restart() / 1000
+        animate = self.canvas.isVisible() and motion.enabled()
+        for axis, match in enumerate(self.matches):
+            if match is None:
+                continue
+            spread, speed = motion.spring_step(self.spread[axis], self.speed[axis], 0., elapsed, response=.28)
+            if not animate or (abs(spread) < .06 and abs(speed) < .6):
+                spread = speed = 0.
+            self.spread[axis], self.speed[axis] = spread, speed
+            line = self.line(axis, match[1])
+            self.canvas.update(QRectF(line.p1(), line.p2()).normalized().adjusted(-9, -9, 9, 9).toAlignedRect())
+        if not any(self.speed) and not any(self.spread):
+            self.timer.stop()
+
+    def paint(self, p):
+        for axis, match in enumerate(self.matches):
+            if match is None:
+                continue
+            line = self.line(axis, match[1])
+            color = theme.qcolor(theme.ACCENT)
+            halo = QColor(color)
+            halo.setAlpha(65)
+            p.setPen(QPen(halo, 3 + min(8, max(0, self.spread[axis]))))
+            p.drawLine(line)
+            p.setPen(QPen(color, 1.5))
+            p.drawLine(line)
+            cap = 4 + min(5, max(0, self.spread[axis]))
+            offset = QPointF(cap, 0) if axis == 0 else QPointF(0, cap)
+            for end in (line.p1(), line.p2()):
+                p.drawLine(end-offset, end+offset)
+
+
 class LayoutCanvas(QWidget):
     committed = Signal(list, int)
     roomDropped = Signal(str, list, int)
@@ -82,8 +175,9 @@ class LayoutCanvas(QWidget):
     escapeRequested = Signal()
     message = Signal(str)
 
-    def __init__(self):
+    def __init__(self, wall=None):
         super().__init__()
+        self.wall = wall
         self.setMinimumSize(310, 240)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -98,10 +192,11 @@ class LayoutCanvas(QWidget):
         self.locked = False
         self.tool = self.drag = self.candidate = None
         self.creation_ratio = None
-        self.copying = False
         self.outside = self.last_drag_pos = None
         self.from_margin = False
         self.snap = True
+        self.guides = SnapGuides(self)
+        self.drag_axis = None
         self.show_grid = True
         self.pick_video = False
         self.reason = ''
@@ -133,10 +228,12 @@ class LayoutCanvas(QWidget):
                 round((pos.y() - frame.y()) * SIZE / frame.height()))
 
     def reset_gesture(self):
+        self.drag_axis = None
+        self.guides.show_matches([None, None])
         self.drag = self.candidate = self.tool = None
         self.marquee = self.style_panes = None
         self.outside = self.last_drag_pos = None
-        self.from_margin = self.copying = False
+        self.from_margin = False
         self.pick_video = False
         self.reason = ''
         self.unsetCursor()
@@ -167,11 +264,17 @@ class LayoutCanvas(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), theme.qcolor(theme.SIDEBAR))
         frame = self.frame()
-        p.fillRect(frame, theme.qcolor(theme.BG))
-        p.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
-        p.drawRect(frame)
+        if self.locked:
+            if self.wall is None:
+                p.fillRect(event.rect(), theme.qcolor(theme.BG))
+            else:
+                self.wall.paint_backdrop(p, event.rect(), area=self.rect())
+        else:
+            p.fillRect(self.rect(), theme.qcolor(theme.SIDEBAR))
+            p.fillRect(frame, theme.qcolor(theme.BG))
+            p.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
+            p.drawRect(frame)
         if self.show_grid and not self.locked:
             for axis in range(1, 12):
                 x = frame.left() + axis * frame.width() / 12
@@ -192,7 +295,8 @@ class LayoutCanvas(QWidget):
                 continue
             rid = self.placements.get(pane.number) if pane.kind == '画面' else None
             paint_tile(p, rect, pane, not self.locked and i in selected, not self.locked and i == self.hover,
-                       self.room_previews.get(rid), self.room_avatars.get(rid), self.room_status.get(rid, ''))
+                       self.room_previews.get(rid), self.room_avatars.get(rid), self.room_status.get(rid, ''),
+                       preview=self.locked, seamless=self.locked and self.wall and self.wall.property('seamless'))
         if not self.locked and selected:
             rect = self.tile_rect(bounds([panes[i] for i in selected])).normalized().adjusted(3, 3, -3, -3)
             color = QColor(theme.ERROR if self.reason else theme.ACCENT)
@@ -203,6 +307,7 @@ class LayoutCanvas(QWidget):
                 p.setBrush(color)
                 for a in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
                     p.drawEllipse(a, 3, 3)
+        self.guides.paint(p)
         if self.marquee:
             start, end, _ = self.marquee
             p.setPen(QPen(QColor(theme.ACCENT), 1, Qt.DashLine))
@@ -213,7 +318,7 @@ class LayoutCanvas(QWidget):
             p.setPen(QPen(QColor(theme.ACCENT), 2, Qt.DashLine))
             p.setBrush(QColor(0, 161, 214, 45))
             p.drawRoundedRect(rect, 6, 6)
-        elif not panes and not self.drag:
+        elif not self.locked and not panes and not self.drag:
             p.setPen(theme.qcolor(theme.TEXT2))
             hint = '拖入关注卡或原墙画面，或选择工具绘制空格' if self.room_info else '选择添加工具，在画布上拖出一个格子'
             p.drawText(frame, Qt.AlignCenter, hint)
@@ -322,7 +427,7 @@ class LayoutCanvas(QWidget):
 
     def edit_hit(self, index):
         # A deliberately overlaid chat can still be painted on a video.
-        return (index >= 0 and self.tool and not self.copying and
+        return (index >= 0 and self.tool and
                 not (self.tool.overlay and self.panes[index].kind == '画面'))
 
     def begin_outside(self, pos):
@@ -352,14 +457,13 @@ class LayoutCanvas(QWidget):
             self.drag = (anchor, '')
             self.outside = None
 
-    def offset(self, vals, delta, targets, tolerance):
-        if self.snap:
-            near = min((target - value - delta for value in vals for target in targets), key=abs)
-            if abs(near) <= tolerance:
-                return delta + near
-        return delta
+    def set_snap(self, enabled):
+        self.snap = enabled
+        if not enabled:
+            self.guides.show_matches([None, None])
 
-    def proposal(self, pos, shift=False):
+    def proposal(self, pos, modifiers):
+        shift = bool(modifiers & Qt.ShiftModifier)
         (ox, oy), edge = self.drag
         x, y = self.units(pos)
         peers = [p for i, p in enumerate(self.panes) if self.tool or i not in self.indices]
@@ -371,22 +475,33 @@ class LayoutCanvas(QWidget):
                 targets.update((a, (a + b) // 2, b))
             marks.append(targets)
         fx, fy = (5 * SIZE / self.frame().width(), 5 * SIZE / self.frame().height())
+        matches = [None, None]
+
+        def offset(axis, values, delta, track=True):
+            if not self.snap:
+                return delta
+            held = self.guides.matches[axis] if track else None
+            adjusted, match = snap_offset(values, delta, marks[axis], (fx, fy)[axis], held)
+            if track:
+                matches[axis] = match
+            return adjusted
+
         if self.tool:
-            x = self.offset([x], 0, marks[0], fx) + x
-            y = self.offset([y], 0, marks[1], fy) + y
-            ax = ox + self.offset([ox], 0, marks[0], fx)
-            ay = oy + self.offset([oy], 0, marks[1], fy)
+            x += offset(0, [x], 0)
+            y += offset(1, [y], 0)
+            ax = ox + offset(0, [ox], 0, False)
+            ay = oy + offset(1, [oy], 0, False)
             x, y = max(0, min(x, SIZE)), max(0, min(y, SIZE))
             width = self.tool.box[2] - self.tool.box[0]
             height = self.tool.box[3] - self.tool.box[1]
             board = self.frame()
             board_ratio = board.width() / board.height()
             # Convert a visible aspect to the draft's square coordinate system.
-            ratio = None if self.copying else self.creation_ratio
+            ratio = self.creation_ratio
             if ratio is not None:
                 ratio /= board_ratio
             elif shift:
-                ratio = width / height if self.copying else 1 / board_ratio
+                ratio = 1 / board_ratio
             if not self.from_margin and abs(x - ax) < fx and abs(y - ay) < fy:
                 if ratio:
                     height = min(width / ratio, height)
@@ -401,23 +516,50 @@ class LayoutCanvas(QWidget):
                              ay if sy < 0 else SIZE - ay)
                 x, y = ax + sx * round(height * ratio), ay + sy * round(height)
             box = (min(ax, x), min(ay, y), max(ax, x), max(ay, y))
-            return [*self.panes, replace(self.tool, box=box)]
-        l, t, r, b = bounds([self.panes[i] for i in self.indices])
-        if (x, y) == (ox, oy):
-            return self.panes
-        xs = [l, r, (l + r) // 2] if edge == 'move' else [l if 'l' in edge else r]
-        ys = [t, b, (t + b) // 2] if edge == 'move' else [t if 't' in edge else b]
-        dx = self.offset(xs, x - ox, marks[0], fx)
-        dy = self.offset(ys, y - oy, marks[1], fy)
-        if len(self.indices) > 1:
-            return translated(self.panes, self.indices, dx, dy)
-        return moved(self.panes, self.index, edge, dx, dy, proportional=shift)
+            result = [*self.panes, replace(self.tool, box=box)]
+        else:
+            l, t, r, b = bounds([self.panes[i] for i in self.indices])
+            dx, dy = x - ox, y - oy
+            moving = edge == 'move'
+            if moving and modifiers & Qt.AltModifier:
+                if self.drag_axis is None:
+                    # Compare logical pixels on screen, independently of the wall aspect.
+                    if max(abs(dx)/fx, abs(dy)/fy) < .6:
+                        self.guides.show_matches([None, None])
+                        return self.panes
+                    self.drag_axis = 0 if abs(dx)/fx >= abs(dy)/fy else 1
+            else:
+                self.drag_axis = None
+            xs = [l, r, (l + r) // 2] if moving else [l if 'l' in edge else r]
+            ys = [t, b, (t + b) // 2] if moving else [t if 't' in edge else b]
+            if self.drag_axis == 1:
+                dx = 0
+            elif (dx or dy) and (moving or 'l' in edge or 'r' in edge):
+                dx = offset(0, xs, dx)
+            if self.drag_axis == 0:
+                dy = 0
+            elif (dx or dy) and (moving or 't' in edge or 'b' in edge):
+                dy = offset(1, ys, dy)
+            if len(self.indices) > 1:
+                result = translated(self.panes, self.indices, dx, dy)
+            else:
+                result = moved(self.panes, self.index, edge, dx, dy, proportional=shift)
+            box = bounds([result[i] for i in self.indices])
+
+        # Clamping and proportional sizing can supersede a pointer snap.
+        for axis, match in enumerate(matches):
+            a, b = box[axis::2]
+            points = (a, b, (a+b)//2) if edge == 'move' else (a, b)
+            if match is not None and match[1] not in points:
+                matches[axis] = None
+        self.guides.show_matches(matches)
+        return result
 
     def preview_drag(self, pos, modifiers):
         self.enter_board(pos)
         if self.drag:
             self.last_drag_pos = pos
-            self.candidate = self.proposal(pos, bool(modifiers & Qt.ShiftModifier))
+            self.candidate = self.proposal(pos, modifiers)
             self.reason = problem(self.candidate)
             self.update()
 
@@ -436,14 +578,16 @@ class LayoutCanvas(QWidget):
             self.escapeRequested.emit()
         elif event.key() == Qt.Key_G and event.modifiers() & Qt.ControlModifier and not self.locked:
             self.groupRequested.emit(not bool(event.modifiers() & Qt.ShiftModifier))
-        elif event.key() == Qt.Key_Shift and self.last_drag_pos is not None:
-            self.preview_drag(self.last_drag_pos, Qt.ShiftModifier)
+        elif event.key() in (Qt.Key_Shift, Qt.Key_Alt) and self.last_drag_pos is not None:
+            flag = Qt.AltModifier if event.key() == Qt.Key_Alt else Qt.ShiftModifier
+            self.preview_drag(self.last_drag_pos, event.modifiers() | flag)
         else:
             super().keyPressEvent(event)
 
     def keyReleaseEvent(self, event):
-        if event.key() == Qt.Key_Shift and self.last_drag_pos is not None:
-            self.preview_drag(self.last_drag_pos, Qt.NoModifier)
+        if event.key() in (Qt.Key_Shift, Qt.Key_Alt) and self.last_drag_pos is not None:
+            flag = Qt.AltModifier if event.key() == Qt.Key_Alt else Qt.ShiftModifier
+            self.preview_drag(self.last_drag_pos, event.modifiers() & ~flag)
         else:
             super().keyReleaseEvent(event)
 
@@ -489,10 +633,12 @@ class LayoutCanvas(QWidget):
         if not self.drag:
             self.from_margin = False
             return
-        proposal = self.proposal(pos, bool(modifiers & Qt.ShiftModifier))
+        proposal = self.proposal(pos, modifiers)
+        self.drag_axis = None
+        self.guides.show_matches([None, None])
         self.from_margin = False
         index = len(proposal) - 1 if self.tool else self.index
-        reason = problem(proposal)
+        reason = problem(proposal, draft=not self.tool and bool(problem(self.panes)))
         self.drag = self.candidate = None
         self.reason = ''
         if reason:

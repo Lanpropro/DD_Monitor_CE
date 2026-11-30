@@ -604,22 +604,27 @@ class WallGrid(QWidget):
         else:
             super().contextMenuEvent(event)
 
-    def paintEvent(self, event) -> None:
-        # 原生视频移动后重绘空隙；皮肤启用时保留背景层的透明通路。
+    def paint_backdrop(self, painter, exposed, *, area=None, snap_grid=False):
         if theme._skin_active:
             controller = getattr(self.window(), 'skin_controller', None)
-            if (self.snap_grid.size and self.picture_in_picture_tiles is None
-                    and controller is not None and controller.layer.mask > 0):
-                with QPainter(self) as painter:
-                    backdrop = theme.qcolor(theme.BG)
-                    backdrop.setAlphaF(.84)  # Same theme tint as the clip workspace.
-                    painter.fillRect(event.rect(), backdrop)
+            if snap_grid and controller is not None and controller.layer.mask > 0:
+                backdrop = theme.qcolor(theme.BG)
+                backdrop.setAlphaF(.84)
+                painter.fillRect(exposed, backdrop)
         else:
-            painter = QPainter(self)
-            painter.fillRect(event.rect(), theme.qcolor(theme.BG))
+            painter.fillRect(exposed, theme.qcolor(theme.BG))
             option = QStyleOption()
             option.initFrom(self)
+            if area is not None:
+                option.rect = area
             self.style().drawPrimitive(QStyle.PE_Widget, option, painter, self)
+
+    def paintEvent(self, event) -> None:
+        snap_grid = self.snap_grid.size and self.picture_in_picture_tiles is None
+        if theme._skin_active and not snap_grid:
+            return
+        with QPainter(self) as painter:
+            self.paint_backdrop(painter, event.rect(), snap_grid=snap_grid)
 
     def set_interactive_resize(self, active: bool) -> None:
         return self.layout_control.set_interactive_resize(active)

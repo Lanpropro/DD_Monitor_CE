@@ -39,9 +39,9 @@ def demo():
     }
 
 
-def problem(panes):
+def problem(panes, *, draft=False):
     videos = {p.number for p in panes if p.kind == '画面'}
-    if len(videos) > 16:
+    if len(videos) > 16 and not draft:
         return '每版最多可放置 16 个画面格'
     if len({(p.kind, p.number) for p in panes}) != len(panes):
         return '格子编号重复'
@@ -58,6 +58,8 @@ def problem(panes):
             return '格子超出了画布'
         if min(r - x, b - y) < MIN_EDGE:
             return '格子太小，请拉大一些'
+        if draft:
+            continue
         for other in panes[:i]:
             if other.kind != p.kind and (other.overlay or p.overlay):
                 continue
@@ -91,16 +93,33 @@ def translated(panes, indices, dx, dy):
             if i in indices else p for i, p in enumerate(panes)]
 
 
-def insert_style(panes, style, x, y):
-    """Stamp one new group; only chat sources inside the saved selection travel with it."""
-    group = max((p.group for p in panes), default=0) + 1
+def new_numbers(panes, incoming):
     numbers = {}
     for kind in ('画面', '弹幕'):
         last = max((p.number for p in panes if p.kind == kind), default=0)
-        for p in style:
+        for p in incoming:
             if p.kind == kind:
                 last += 1
                 numbers[kind, p.number] = last
+    return numbers
+
+
+def duplicate(panes, indices, gap):
+    """Place a selected copy below the originals. Overlaps can be resolved before saving."""
+    selected = [panes[i] for i in sorted(indices)]
+    numbers = new_numbers(panes, selected)
+    last_group = max((p.group for p in panes), default=0)
+    groups = {g: last_group + i for i, g in enumerate(sorted({p.group for p in selected if p.group}), 1)}
+    copies = [replace(p, number=numbers[p.kind, p.number], group=groups.get(p.group, 0),
+                      source=numbers.get(('画面', p.source), p.source)) for p in selected]
+    _, top, _, bottom = bounds(copies)
+    return [*panes, *translated(copies, range(len(copies)), 0, bottom-top+gap)]
+
+
+def insert_style(panes, style, x, y):
+    """Stamp one new group; only chat sources inside the saved selection travel with it."""
+    group = max((p.group for p in panes), default=0) + 1
+    numbers = new_numbers(panes, style)
     left, top, _, _ = bounds(style)
     stamped = [replace(p, group=group, number=numbers[p.kind, p.number],
                        source=numbers.get(('画面', p.source), 0)) for p in style]
