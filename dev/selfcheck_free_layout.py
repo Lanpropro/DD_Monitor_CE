@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QImage, QKeyEvent, QMouseEvent
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from ddm import layouts, theme
@@ -874,6 +874,64 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(pixel(), before)
         with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
             editor.cancel()
+
+    def test_repeated_shrink_removes_overflow_and_finishes_deletion(self):
+        from shiboken6 import isValid
+        w = self.host(1, '2x2')
+        key, _, _ = self.save_design(w, [Pane('画面', 1, (20, 20, 370, 380))])
+        wall = w.wall
+        retained = wall.tiles[0]
+        retired = []
+        for _ in range(2):
+            retired.extend(wall.tiles[1:])
+            last_deletion = QSignalSpy(retired[-1].destroyed)
+            self.assertTrue(w.layout_presets.apply(key))
+            self.assertEqual(wall.tiles, [retained])
+            self.assertTrue(all(t.isHidden() and t.parentWidget() is wall for t in retired if isValid(t)))
+            w.window_layout.on_layout_changed('2x2')
+        if not last_deletion.count():
+            self.assertTrue(last_deletion.wait(3000))
+        self.assertTrue(all(not isValid(t) for t in retired))
+        self.assertEqual(len(wall.tiles), 4)
+        self.assertIs(wall.tiles[0], retained)
+        self.assertEqual(retained.room['room_id'], '101')
+
+    def test_locked_and_applied_free_wall_share_the_custom_grid_veil(self):
+        w = self.host(0, '2x2')
+        key, _, _ = self.save_design(w, [Pane('画面', 1, (20, 20, 370, 380))])
+        layer = w.skin_controller.layer
+        self.addCleanup(theme.set_skin_active, False)
+        theme.set_skin_active(True, True)
+        layer.mask = 12
+        layer.image = QImage(32, 32, QImage.Format_RGB32)
+        layer.image.fill(QColor('#c48157'))
+        layer.show()
+        layer.lower()
+        root = w.centralWidget()
+
+        def pixels():
+            APP.processEvents()
+            points = (QPoint(2, 2), QPoint(w.wall.width()-3, 4), QPoint(4, w.wall.height()-3))
+            return tuple(root.grab(QRect(w.wall.mapTo(root, point), QSize(1, 1)))
+                         .toImage().pixelColor(0, 0) for point in points)
+
+        ordinary = pixels()
+        w.window_layout.on_layout_changed('custom_grid9')
+        custom = pixels()
+        self.assertTrue(all(a.lightness() < b.lightness() for a, b in zip(custom, ordinary)))
+        w.window_layout.on_layout_changed('2x2')
+        editor = self.start_drawing(w)
+        editor.preview.click()
+        self.assertEqual(pixels(), custom)
+        editor.cancel()
+        self.assertEqual(pixels(), ordinary)
+        w.sidebar.open_layout_picker()
+        picker = w.sidebar._picker
+        QTest.mouseClick(picker.tabs.buttons[layouts.CUSTOM_GRID_GROUP], Qt.LeftButton)
+        card = next(b for b in picker._cards[layouts.CUSTOM_GRID_GROUP] if b.property('layoutId') == key)
+        QTest.mouseClick(card, Qt.LeftButton)
+        self.assertEqual(w.wall.layout_id, key)
+        self.assertEqual(pixels(), custom)
 
     def test_original_wall_has_pip_chrome_on_hover_and_keyboard_focus(self):
         from ddm.pip_window import PictureInPictureButton

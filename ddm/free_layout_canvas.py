@@ -269,7 +269,7 @@ class LayoutCanvas(QWidget):
             if self.wall is None:
                 p.fillRect(event.rect(), theme.qcolor(theme.BG))
             else:
-                self.wall.paint_backdrop(p, event.rect(), area=self.rect())
+                self.wall.paint_backdrop(p, event.rect(), area=self.rect(), custom_layout=True)
         else:
             p.fillRect(self.rect(), theme.qcolor(theme.SIDEBAR))
             p.fillRect(frame, theme.qcolor(theme.BG))
