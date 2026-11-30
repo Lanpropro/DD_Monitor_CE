@@ -91,7 +91,7 @@ class DanmakuSettingsPage(QWidget):
         grid.addWidget(keep_label, 3, 0)
         grid.addWidget(self.keep_stepper, 3, 1, Qt.AlignRight)
         self.emoticon_scale_spins = {}
-        scales = config.danmaku_emoticon_scales(settings)
+        scales = config.danmaku_emoticon_scale_values(settings)
         for row, key, scale, name, hint in zip(
                 (4, 6), config.DANMAKU_EMOTICON_SCALE_KEYS, scales,
                 ('表情大小', 'Emoji 和类 Emoji 表情大小'),
@@ -114,37 +114,33 @@ class DanmakuSettingsPage(QWidget):
         emoji_label = grid.itemAtPosition(6, 0).widget()
         emoji_stepper = emoji.parentWidget()
         link_label = QLabel('联动调整')
-        link_hint = '开启后，Emoji 和类 Emoji 表情大小跟随「表情大小」。'
+        link_hint = '开启时跟随「表情大小」，关闭后恢复 Emoji 的独立设置。'
         self.emoticon_scales_linked = ToggleSwitch(link_label.text())
         self.emoticon_scales_linked.setChecked(settings.get('danmaku_emoticon_scales_linked', True) is True)
         self.emoticon_scales_linked.setToolTip(link_hint)
         link_label.setToolTip(link_hint)
         link_label.setBuddy(self.emoticon_scales_linked)
 
-        def sync_scale(value):
-            if self.emoticon_scales_linked.isChecked():
-                emoji.setValue(value)
-
-        def update_link(checked):
-            emoji_label.setVisible(not checked)
-            emoji_stepper.setVisible(not checked)
-            sync_scale(general.value())
-            self.sections.refresh_section('font_filter')
-
-        general.valueChanged.connect(sync_scale)
         self.emoticon_preview = DanmakuEmoticonPreview()
         self.emoticon_preview.set_font_slider_visible(self.font_slider_visible.isChecked())
         self.font_slider_visible.toggled.connect(self.emoticon_preview.set_font_slider_visible)
         self.emoticon_preview.fontSizeChanged.connect(self.size_spin.setValue)
 
         def refresh_emoticon_preview():
+            general_scale = general.value()
+            emoji_scale = general_scale if self.emoticon_scales_linked.isChecked() else emoji.value()
             self.emoticon_preview.apply_style(self.font_box.currentFont().family(), self.size_spin.value(),
-                                              emoticon_scales=(general.value(), emoji.value()))
+                                              emoticon_scales=(general_scale, emoji_scale))
+
+        def update_link(checked):
+            emoji_label.setVisible(not checked)
+            emoji_stepper.setVisible(not checked)
+            refresh_emoticon_preview()
+            self.sections.refresh_section('font_filter')
 
         self.font_box.currentFontChanged.connect(refresh_emoticon_preview)
         for spin in (self.size_spin, general, emoji):
             spin.valueChanged.connect(refresh_emoticon_preview)
-        refresh_emoticon_preview()
         grid.addWidget(link_label, 5, 0)
         grid.addWidget(self.emoticon_scales_linked, 5, 1, Qt.AlignRight)
         grid.addWidget(self.emoticon_preview, 7, 0, 1, 2)

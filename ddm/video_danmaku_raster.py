@@ -1,8 +1,7 @@
 """video danmaku raster; VideoDanmaku retains comment state, timers and Qt ownership."""
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
-from .config import danmaku_emoticon_scales
 from .danmaku_content import has_unicode_emoji, is_official_emoticon
 from .danmaku_raster import CommentRaster, CommentRasterJob
 from .images import AvatarLoader
@@ -78,9 +77,10 @@ class VideoDanmakuRaster:
 
     def comment_renderer(self):
         host = self.host
-        return CommentRaster(host._font(), host.outline_width(),
+        font = host._font()
+        return CommentRaster(font, host.outline_width(),
             host.devicePixelRatioF() * host.TEXT_SAMPLE_SCALE,
-            max(128, host.width() * 2), host._images, emoticon_scales=danmaku_emoticon_scales(host.settings))
+            max(128, host.width() * 2), host._images, emoticon_scales=host._emoticon_scales(font, QFontMetricsF(font)))
 
     def render_content(self, text, color, runs, self_sent=False, *, official=False) -> QPixmap:
         host = self.host

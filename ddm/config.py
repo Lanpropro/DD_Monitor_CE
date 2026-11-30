@@ -206,18 +206,23 @@ STATE_VERSION = 1
 
 FLOAT_GLASS_KEYS = {'danmaku_float_glass_enabled', 'danmaku_float_glass_opacity'}
 DANMAKU_EMOTICON_SCALE_KEYS = ('danmaku_emoticon_scale', 'danmaku_official_emoticon_scale')
-DANMAKU_EMOTICON_SCALE_RANGE = (25, 200)
+DANMAKU_EMOTICON_SCALE_RANGE = (25, 400)
 
 
-def danmaku_emoticon_scales(settings):
+def danmaku_emoticon_scale_values(settings):
     low, high = DANMAKU_EMOTICON_SCALE_RANGE
     scales = []
     for key in DANMAKU_EMOTICON_SCALE_KEYS:
         value = settings.get(key)
         scales.append(max(low, min(high, value)) if type(value) is int else DEFAULT_SETTINGS[key])
-    if settings.get('danmaku_emoticon_scales_linked', True) is True:
-        scales[1] = scales[0]
     return tuple(scales)
+
+
+def danmaku_emoticon_scales(settings):
+    general, emoji = danmaku_emoticon_scale_values(settings)
+    if settings.get('danmaku_emoticon_scales_linked', True) is True:
+        emoji = general
+    return general, emoji
 
 
 def danmaku_float_material(settings):

@@ -1,4 +1,5 @@
 """Settings preview using the same document rendering as the chat pane."""
+from math import ceil
 from pathlib import Path
 
 from PySide6.QtGui import QPixmap
@@ -15,6 +16,7 @@ class DanmakuEmoticonPreview(DanmakuPanel):
         self.count.hide()
         self.body.messageClicked.disconnect(self._message_clicked)
         self.setFixedHeight(204)
+        self.body.document().documentLayout().documentSizeChanged.connect(self._fit_document)
         sample = 'preview:bilibili-emoticon'
         path = Path(__file__).with_name('assets') / 'bilibili-emoticon-preview.png'
         self._images[sample] = QPixmap(str(path))
@@ -23,3 +25,6 @@ class DanmakuEmoticonPreview(DanmakuPanel):
             {'uname': '观众乙', 'text': '[贴贴]', 'emoticon': sample},
             {'uname': '观众丙', 'text': '[贴贴]', 'emoticon': sample, 'emoticon_unique': 'official_preview'},
         ))
+
+    def _fit_document(self, size):
+        self.setFixedHeight(max(204, self.header.height() + ceil(size.height())))

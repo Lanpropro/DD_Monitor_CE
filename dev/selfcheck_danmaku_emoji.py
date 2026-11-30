@@ -230,6 +230,19 @@ def main():
             mixed_runs = content_runs({"text": mixed_text, "emoticons": {"[emoji]": URL}})
             mixed_image = overlay._comment_renderer()._render_content(mixed_text, QColor("white"), mixed_runs)
             assert mixed_image.height() / mixed_image.devicePixelRatio() <= overlay.lane_height()
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scale=400,
+                                        danmaku_official_emoticon_scale=75, danmaku_emoticon_scales_linked=True))
+            renderer = overlay._comment_renderer()
+            assert renderer._image_heights == (112, 112)
+            assert overlay.settings["danmaku_official_emoticon_scale"] == 75
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scales_linked=False))
+            assert overlay._comment_renderer()._image_heights == (112, 21)
+            overlay.apply_settings(dict(overlay.settings, video_danmaku_area=40,
+                                        danmaku_emoticon_scales_linked=True))
+            renderer = overlay._comment_renderer()
+            assert overlay.lane_count() >= 1
+            assert overlay.lane_height() <= overlay.height() * 40 // 100
+            assert renderer._image_heights[0] == renderer._image_heights[1] < 112
         # Exercise real QThread completion without network, including retry after failure.
         failed = "https://example.invalid/retry.png"
         with patch("ddm.images.load_pixmap", return_value=None):
