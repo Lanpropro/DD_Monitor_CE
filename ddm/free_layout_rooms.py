@@ -223,7 +223,8 @@ class WallRoomCards(QWidget):
                     if width > 0 and height > 0 and stride >= width*4 and len(data['data']) >= height*stride:
                         image = QImage(data['data'], width, height, stride, QImage.Format_RGB32)
                         small = image.scaled(256, 144, Qt.KeepAspectRatio, Qt.FastTransformation)
-                        self.set_preview(rid, QPixmap.fromImage(small))
+                        # mpv's fourth byte is padding. Drop it on the thumbnail before Qt composites the corners.
+                        self.set_preview(rid, QPixmap.fromImage(small.convertToFormat(QImage.Format_RGB888)))
         rid = next(self.queue, None)
         if rid is not None and (rid in self.canvas.placements.values() or self.isVisible()):
             tile = self.tiles[rid]

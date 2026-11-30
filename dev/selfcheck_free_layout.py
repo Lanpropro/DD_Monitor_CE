@@ -593,6 +593,23 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertTrue(pair[key.replace('landscape','portrait')].fitted)
         self.assertEqual(pair[key].geometry(w.wall._corner_area(), False)[0], before)
 
+    def test_bgr0_stream_frame_is_opaque_inside_the_rounded_preview(self):
+        from concurrent.futures import Future
+        w = self.host(1, '2x2')
+        e = self.start_drawing(w)
+        preview = e.cards
+        rid, cell = next((rid, rect) for rid, rect in preview.map.cells() if rid)
+        frame = Future()
+        frame.set_result(dict(format='bgr0', w=80, h=45, stride=320,
+                              data=bytes((50, 112, 237, 0)) * (80*45)))
+        preview.frame = rid, frame
+        preview.refresh_frame()
+        crop = preview.geometry().adjusted(-4, -4, 4, 4)
+        image = e.canvas.grab(crop).toImage()
+        center = cell.center().toPoint() + QPoint(4, 4)
+        self.assertEqual(image.pixelColor(center*image.devicePixelRatio()).getRgb(), (237, 112, 50, 255))
+        e.cancel()
+
     def test_original_wall_has_pip_chrome_on_hover_and_keyboard_focus(self):
         from ddm.pip_window import PictureInPictureButton
         w = self.host(2, '2x2')
