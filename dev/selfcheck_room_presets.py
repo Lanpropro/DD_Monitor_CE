@@ -109,8 +109,9 @@ def check_layout_only_presets(app, directory):
         QTest.mouseClick(picker.free_layout, Qt.LeftButton)
         app.processEvents()
         draft = next(d for d in window.findChildren(FreeLayoutEditor) if d.isVisible())
+        draft.cards.setFocus(Qt.TabFocusReason)
         QTest.mouseClick(draft.copy_wall, Qt.LeftButton)
-        assert draft.cards.isAncestorOf(draft.copy_wall) and draft.copy_wall.text() == '沿用原墙排布'
+        assert draft.cards.isAncestorOf(draft.copy_wall) and draft.copy_wall.accessibleName() == '沿用原墙排布'
         assert len(draft.panes) == 6 and draft.canvas.placements == {
             i: row[1] for i, row in enumerate(before, 1)}, draft.canvas.placements
         draft.undo()
