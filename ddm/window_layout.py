@@ -260,10 +260,18 @@ class WindowLayout:
             previous_orientation, previous_layout = host.orientation, host.wall.layout_id
             # resize 时必须按目标预设计算最小尺寸，避免旧的密集网格挡住转方向。
             host.wall.set_layout(layout_id, relayout=False)
-            host._reshape_window(want_portrait)
-            host._resize_idle_timer.stop()
-            host._resize_dirty = False
-            host._apply_orientation("portrait" if want_portrait else "landscape")
+            if page:
+                # A preset turn moves the sidebar before Qt settles the window size.
+                # Coalesce those resize events until apply_orientation lays out the wall.
+                host.wall.set_interactive_resize(True)
+            try:
+                host._reshape_window(want_portrait)
+                host._resize_idle_timer.stop()
+                host._resize_dirty = False
+                host._apply_orientation("portrait" if want_portrait else "landscape")
+            finally:
+                if page:
+                    host.wall.set_interactive_resize(False)
             if previous_orientation:
                 host._layout_by_orientation[previous_orientation] = previous_layout
         host.wall.set_layout(layout_id, relayout=False)

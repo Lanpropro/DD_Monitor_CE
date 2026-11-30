@@ -334,6 +334,30 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual([t.geometry() for t in wall.tiles], [expected[i] for i in range(3)])
         self.assertEqual([wall._pane_borders[t] for t in wall.tiles], borders)
 
+    def test_orientation_preset_skips_intermediate_player_sizes(self):
+        w = self.host(3, '2x2')
+        wall = w.wall
+        landscape, portrait, _ = self.save_design(w, demo()['横屏'], demo()['竖屏'])
+        self.assertTrue(w.layout_presets.apply(landscape))
+        APP.processEvents()
+        tile = wall.tiles[0]
+        layout = wall.layout_control.relayout_free
+        for key in (portrait, landscape):
+            with self.subTest(key=key):
+                sizes = []
+
+                def record(*args, **kwargs):
+                    layout(*args, **kwargs)
+                    sizes.append(tile.geometry().getRect())
+
+                with patch.object(wall.layout_control, 'relayout_free', side_effect=record):
+                    self.assertTrue(w.layout_presets.apply(key))
+                    APP.processEvents()
+                expected = wall.free_page.geometry(wall._corner_area(), key == portrait)[0]
+                self.assertEqual(set(sizes), {expected.getRect()})
+                self.assertFalse(wall._interactive_resize)
+                self.assertFalse(wall._resize_timer.isActive())
+
     def test_shared_edge_preview_snapshot_and_restore(self):
         w = self.host(2, '2x2')
         wall = w.wall
