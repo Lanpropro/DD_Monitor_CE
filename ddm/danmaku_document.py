@@ -8,7 +8,7 @@ from PySide6.QtGui import (
     QPen, QPixmap, QTextBlockFormat, QTextCursor, QTextDocument, QTextOption
 )
 from . import motion, theme
-from .danmaku_content import content_html, content_runs, is_official_emoticon, scaled_emoticon_height
+from .danmaku_content import content_html, content_runs, scaled_emoticon_height, uses_emoji_scale
 from .danmaku_format import (_brightness, _medal_chip, _escape)
 
 
@@ -51,6 +51,7 @@ class DanmakuDocument:
             "dm_type": event.get("dm_type", 0),
             "emoticon_unique": event.get("emoticon_unique") or "",
             "emoticons": event.get("emoticons") or {},
+            "bilibili_inline_emoji": event.get("bilibili_inline_emoji") is True,
             "self_sent": bool(event.get("self_sent")),
         }
     def add_events(self, events) -> None:
@@ -158,7 +159,7 @@ class DanmakuDocument:
         host = self.host
         size = host._font_size()
         general, emoji = self._emoticon_scales
-        height = scaled_emoticon_height(size, emoji if is_official_emoticon(entry) else general)
+        height = scaled_emoticon_height(size, emoji if uses_emoji_scale(entry) else general)
         return content_html(content_runs(entry), host._images, height, fit_line=True,
                             emoji_pixels=scaled_emoticon_height(size, emoji))
 

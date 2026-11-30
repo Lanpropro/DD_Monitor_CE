@@ -21,12 +21,14 @@ class DanmakuEmoticonPreview(DanmakuPanel):
         self.setFixedHeight(204)
         self.body.document().documentLayout().documentSizeChanged.connect(self._fit_document)
         sample = 'preview:bilibili-emoticon'
-        path = Path(__file__).with_name('assets') / 'bilibili-emoticon-preview.png'
-        self._images[sample] = QPixmap(str(path))
+        default = 'preview:bilibili-default-emoji'
+        assets = Path(__file__).with_name('assets')
+        self._images[sample] = QPixmap(str(assets / 'bilibili-emoticon-preview.png'))
+        self._images[default] = QPixmap(str(assets / 'bilibili-default-emoji-preview.png'))
         self.add_events((
             {'uname': 'Unicode Emoji', 'text': '晚上好！ 😀'},
             {'uname': '图片表情', 'text': '[贴贴]', 'emoticon': sample},
-            {'uname': 'B 站默认表情', 'text': '[贴贴]', 'emoticon': sample, 'emoticon_unique': 'official_preview'},
+            {'uname': 'B 站默认表情', 'text': '[dog]', 'emoticons': {'[dog]': default}, 'bilibili_inline_emoji': True},
         ))
 
     def _fit_document(self, size):

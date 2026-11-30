@@ -2,7 +2,7 @@
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
-from .danmaku_content import has_unicode_emoji, is_official_emoticon
+from .danmaku_content import has_unicode_emoji, uses_emoji_scale
 from .danmaku_raster import CommentRaster, CommentRasterJob
 from .images import AvatarLoader
 
@@ -99,7 +99,7 @@ class VideoDanmakuRaster:
         renderer = host._comment_renderer()
         cached, rows = [], []
         for comment in host.comments:
-            official = is_official_emoticon(comment.event)
+            official = uses_emoji_scale(comment.event)
             key = renderer.key(comment.text, comment.color, comment.runs, comment.self_sent, official=official)
             if key == comment.raster_key:
                 continue
@@ -109,7 +109,7 @@ class VideoDanmakuRaster:
                 rows.append((id(comment), key, comment.text, QColor(comment.color),
                              tuple(comment.runs), comment.self_sent, official))
         for identifier, (text, color, runs, self_sent, event) in host._pending_comments.items():
-            rows.append((identifier, None, text, QColor(color), tuple(runs), self_sent, is_official_emoticon(event)))
+            rows.append((identifier, None, text, QColor(color), tuple(runs), self_sent, uses_emoji_scale(event)))
         host._apply_comment_rasters(cached)
         if rows:
             job = host._comment_raster_job = CommentRasterJob(renderer, rows)
@@ -142,7 +142,7 @@ class VideoDanmakuRaster:
                 continue
             key, image = result
             if key != renderer.key(comment.text, comment.color, comment.runs, comment.self_sent,
-                                   official=is_official_emoticon(comment.event)):
+                                   official=uses_emoji_scale(comment.event)):
                 continue  # Ignore an old size, changed settings or newly loaded emoticons.
             reflowed = True
             distance = host.width() + comment.image.width() / comment.image.devicePixelRatioF()
@@ -169,7 +169,7 @@ class VideoDanmakuRaster:
                 break
             text, color, runs, self_sent, event = pending
             key, image = result
-            if key != renderer.key(text, color, runs, self_sent, official=is_official_emoticon(event)):
+            if key != renderer.key(text, color, runs, self_sent, official=uses_emoji_scale(event)):
                 break
             host._pending_comments.pop(identifier)
             host._admit_comment(image, key, text, color, runs, self_sent, event)
@@ -188,7 +188,7 @@ class VideoDanmakuRaster:
             old_distance = host._comment_width + comment.image.width() / comment.image.devicePixelRatioF()
             progress = (host._comment_width - comment.x) / max(1, old_distance)
             if redraw:
-                official = is_official_emoticon(comment.event)
+                official = uses_emoji_scale(comment.event)
                 comment.image = host._render_content(comment.text, comment.color, comment.runs,
                                                      comment.self_sent, official=official)
                 comment.raster_key = host._comment_renderer().key(

@@ -47,6 +47,7 @@ def main():
         message = DanmakuMessage(msg=text, uname="测试", mode_info={"extra": encoded})
         event = event_for(message)
         assert event["emoticons"] == {"[emoji]": URL}
+        assert event["bilibili_inline_emoji"]
         assert content_runs(event) == [("前面", ""), ("[emoji]", URL), ("中间", ""),
                                        ("[emoji]", URL), ("后面 👨‍👩‍👧‍👦👍🏽 & <tag>", "")]
     info = [[0, 1, 25, 0xffffff, 0, 0, 0, "", 0, 0, 0, 0, 0, {}, {},
@@ -56,6 +57,7 @@ def main():
     for malformed in (None, [], "{", "null", '{"emots": []}'):
         event_bad = event_for(DanmakuMessage(msg=text, mode_info={"extra": malformed}))
         assert event_bad["text"] == text and not event_bad["emoticons"]
+        assert not event_bad["bilibili_inline_emoji"]
     for encoded in ({"url": URL, "emoticon_unique": "official_13"},
                     json.dumps({"url": URL, "emoticon_unique": "official_13"})):
         single = event_for(DanmakuMessage(msg="[emoji]", dm_type=1, emoticon_options=encoded))
@@ -181,20 +183,26 @@ def main():
             overlay.clear()
             inline = {"text": "[emoji]", "emoticons": {"[emoji]": URL}}
             sticker = {"text": "[emoji]", "emoticon": URL}
+            dog = event_for(DanmakuMessage(msg="[dog]", mode_info={"extra": {"emots": {"[dog]": {"url": URL}}}}))
+            panel.clear()
+            panel.add_events((sticker, inline, dog))
+            panel.apply_style("", 20, emoticon_scales=(50, 150))
+            assert panel.body.toHtml().count('width="20"') == 2
+            assert panel.body.toHtml().count('width="60"') == 1
             overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scales_linked=False))
-            assert overlay.add_event(inline) and overlay.add_event(single)
+            assert overlay.add_event(inline) and overlay.add_event(dog)
             wait_comment_raster(app, overlay)
-            inline_comment, official_comment = overlay.comments
+            inline_comment, dog_comment = overlay.comments
             default_size = inline_comment.image.size()
             image = overlay._comment_renderer()._render_content(sticker["text"], QColor("white"),
                                                                  content_runs(sticker))
-            assert official_comment.image.size() == image.size() == default_size
+            assert dog_comment.image.size() == image.size() == default_size
             sticker_rows = sum(any(image.pixelColor(x, y).name() == "#fc2387"
                                    for x in range(image.width())) for y in range(image.height()))
             assert abs(sticker_rows / image.devicePixelRatio() - overlay.font_pixels()) <= 1
             lane_height = overlay.lane_height()
             overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=150))
-            larger_size = official_comment.image.size()
+            larger_size = dog_comment.image.size()
             assert larger_size.width() > default_size.width()
             assert inline_comment.image.size() == default_size
             assert overlay.lane_height() > lane_height
@@ -203,7 +211,7 @@ def main():
             image = overlay._comment_renderer()._render_content(sticker["text"], QColor("white"),
                                                                  content_runs(sticker))
             assert image.size() == inline_comment.image.size()
-            assert official_comment.image.size() == larger_size
+            assert dog_comment.image.size() == larger_size
             overlay.clear()
             assert overlay.add_event(single)
             overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=100))

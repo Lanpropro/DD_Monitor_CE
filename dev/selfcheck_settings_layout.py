@@ -829,9 +829,9 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertIn('图片表情：', preview.body.toPlainText())
         self.assertIn('B 站默认表情：', preview.body.toPlainText())
         self.assertTrue(preview.font_slider.isHidden())
-        pixmap = preview._images['preview:bilibili-emoticon']
-        self.assertFalse(pixmap.isNull())
-        self.assertEqual(preview.body.toHtml().count('src="preview:bilibili-emoticon"'), 2)
+        for resource in ('preview:bilibili-emoticon', 'preview:bilibili-default-emoji'):
+            self.assertFalse(preview._images[resource].isNull())
+            self.assertEqual(preview.body.toHtml().count(f'src="{resource}"'), 1)
 
         def preview_sizes():
             sizes = []
@@ -840,7 +840,9 @@ class SettingsLayoutTests(unittest.TestCase):
                 for fragment in block:
                     fmt = fragment.fragment().charFormat()
                     if fmt.isImageFormat():
-                        sizes.append(round(fmt.toImageFormat().width() * pixmap.height() / pixmap.width()))
+                        image = fmt.toImageFormat()
+                        pixmap = preview._images[image.name()]
+                        sizes.append(round(image.width() * pixmap.height() / pixmap.width()))
                 block = block.next()
             return sizes
 
