@@ -371,12 +371,17 @@ class DanmakuSettingsPage(QWidget):
         self.video_columns.add_section('curve', self.video_preview)
         video.grid.addWidget(self.video_columns, 0, 0, 1, 2)
         self.sections.add_section('danmaku_curve', video)
+        self.video_columns.columnCountChanged.connect(self._refresh_video_curve_layout, Qt.QueuedConnection)
         self.sections.add_section('danmaku_drag', drag)
         self.sections.add_section('blocking', blocking, wide=True)
         self.sections.add_section('sc_placement', placement, wide=True)
         self.sections.add_section('sc_drawer', self._create_sc_drawer_section(settings))
         self.sections.add_section('sc_duration', self._create_sc_duration_section(settings))
         layout.addStretch(1)
+
+    def _refresh_video_curve_layout(self):
+        # The outer grid can retain the card height from before its contents reflowed.
+        self.sections.refresh_section('danmaku_curve')
 
     def _create_sc_drawer_section(self, settings):
         section = SettingsSection('SC 抽屉')

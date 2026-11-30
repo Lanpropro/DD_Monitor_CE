@@ -1002,6 +1002,19 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertIn('右键删除节点', graph.toolTip())
             self.assertIn('720 px / 100%', graph.toolTip())
 
+    def test_video_danmaku_curve_hint_is_fully_visible_at_multiple_widths(self):
+        page = self.page(2)
+        curve = page.video_danmaku_scale_curve
+        hint = curve.findChild(QLabel, 'SettingsHint')
+        for width, height in ((1200, 850), (680, 900), (2050, 950), (1200, 850)):
+            with self.subTest(width=width, height=height):
+                self.dialog.resize(width, height)
+                settle()
+                page.scroll.ensureWidgetVisible(hint, 0, 20)
+                settle()
+                self.assertGreaterEqual(hint.height(), hint.heightForWidth(hint.width()))
+                self.assertEqual(hint.visibleRegion().boundingRect(), hint.rect())
+
     def test_video_danmaku_curve_can_reset_while_scaling_is_off(self):
         from ddm.viewport_scale import scale_curve_points
         page = self.page(2)
