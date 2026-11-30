@@ -72,7 +72,7 @@ def _wall_settings_path(progress):
 
 
 def _clear_path(progress):
-    angle = 10 * _out_and_back(progress)
+    angle = 16 * _out_and_back(progress)
     return ('<path d="M5 6l1 15h12l1-15M10 10v7M14 10v7"/>'
             f'<path d="M3 6h18M9 6V3h6v3" transform="rotate({angle:.2f} 21 6)"/>')
 

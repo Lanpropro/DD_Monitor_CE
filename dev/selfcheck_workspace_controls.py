@@ -845,7 +845,7 @@ class WorkspaceControlTests(unittest.TestCase):
                     APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, mouse))
                     self.assertEqual(feedback.hover_animation.state(), QAbstractAnimation.Running)
                     duration = feedback.hover_animation.duration()
-                    self.assertLess(duration, 300)
+                    self.assertEqual(duration, 340)
                     feedback.hover_animation.setCurrentTime(duration // 4)
                     early = frame(button)
                     progress = feedback.part_progress
@@ -871,8 +871,8 @@ class WorkspaceControlTests(unittest.TestCase):
                         self.assertTrue(ink(before, 9, 8) and ink(before, 15, 17))
                         self.assertTrue(ink(middle, 16, 8) and ink(middle, 8, 17))
                     else:
-                        self.assertFalse(ink(before, 5, 3))
-                        self.assertTrue(ink(middle, 5, 3) and ink(middle, 21, 6))
+                        self.assertFalse(ink(before, 5, 1.4))
+                        self.assertTrue(ink(middle, 5, 1.4) and ink(middle, 21, 6))
                         self.assertEqual(before.copy(0, 27, 72, 45), middle.copy(0, 27, 72, 45))
                     feedback.hover_animation.setCurrentTime(duration)
                     self.assertEqual(frame(button), before)

@@ -11,7 +11,7 @@ from . import motion, theme
 # Each pose is (scale_x, scale_y, rotation, vertical_offset); hit targets stay fixed.
 REST = (1.0, 1.0, 0.0, 0.0)
 SPEED_LINES_MS = 260
-PART_MOTION_MS = 260
+PART_MOTION_MS = 340
 HOVER_POSES = {
     'follow': [(0, REST), (.3, (1.2, 1.2, 10, 0)), (.62, (.96, .96, -5, 0)), (1, REST)],
     'functions': [(0, REST), (1, (1, 1, 90, 0))],
