@@ -361,15 +361,18 @@ class ControlsTests(unittest.TestCase):
         self.addCleanup(host.close)
         self.addCleanup(theme.apply, theme.mode())
         host.show()
+
+        def pixel(x, y):
+            return host.grab(QRect(x, y, 1, 1)).toImage().pixelColor(0, 0)
+
         for mode in ('light', 'dark'):
             theme.apply(mode)
             APP.setStyleSheet(theme.qss())
             APP.processEvents()
-            image = host.grab().toImage()
-            outside = image.pixelColor(2, 2)
+            outside = pixel(2, 2)
             for x in (panel.x(), panel.geometry().right()):
-                self.assertEqual(image.pixelColor(x, panel.y()), outside, mode)
-            self.assertNotEqual(image.pixelColor(panel.x() + 164, panel.y() + 2), outside, mode)
+                self.assertEqual(pixel(x, panel.y()), outside, mode)
+            self.assertNotEqual(pixel(panel.x() + 164, panel.y() + 2), outside, mode)
 
     def test_docked_composer_and_bottom_icon_follow_light_dark_theme(self):
         previous = theme.mode()
