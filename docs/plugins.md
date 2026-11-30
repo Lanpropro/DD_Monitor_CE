@@ -400,6 +400,12 @@ context.set_setting("show_badge", False)     # 写，并通知本体落盘
 不支持的房间无需重新注册，移除格子或卸载时 `shutdown()` 只调用一次。
 注册在 `on_load` 成功之后生效；不要修改格子私有布局或包裹本体方法。
 
+录制相关的紧凑按钮可在 `TileControl` 子类中设置
+`placement = 'before_recording'`，进入弹幕设置与录制按钮之间的底栏区域。
+可覆盖 `shortcut_sequence()` 返回单次按键的 `QKeySequence`，并在
+`activate_shortcut()` 中复用按钮的操作。快捷键作用于鼠标所在格子或当前全屏格，
+输入框有焦点时交回文本输入。仅当前可用、且有底栏空间的控件参与匹配。
+
 播放控件的圆角弹窗可通过 `getattr(ddm.ui, 'paint_playback_popup', None)` 探测材质绘制入口。
 支持时，在透明弹窗的 `paintEvent` 中传入 `(popup, painter, rect, radius)` 绘制底板，并设置
 `playbackGlassPopup` 属性为 `True`，让弹窗在宿主修改毛玻璃设置时重绘。弹窗应保留所属窗口的

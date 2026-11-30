@@ -188,6 +188,7 @@ class ControlsTests(unittest.TestCase):
         self.assertIs(small._plugin_controls.widget.parentWidget(), small.bottom)
         wall.resize(600, 480)
         APP.processEvents()
+
         self.assertTrue(panel.composer_bar.rect().contains(controls.widget.geometry()))
         wall.set_fullscreen_tile(main)
         APP.processEvents()
@@ -214,6 +215,35 @@ class ControlsTests(unittest.TestCase):
         APP.processEvents()
         self.assertIsNone(panel._tile_controls)
         self.assertTrue(panel.composer_bar.isHidden())
+
+    def test_recording_slot_stays_between_gear_and_rec_when_composer_moves(self):
+        self.register()
+
+        class RecordingControl(api.TileControl):
+            placement = 'before_recording'
+
+        self.manager.register_tile_control('recording', 'mark',
+            lambda ctx: RecordingControl(QPushButton('P', ctx.parent), minimum_width=26, preferred_width=26))
+        tile = self.tile({'room_id': '12'})
+        tile.resize(900, 420)
+        APP.processEvents()
+        controls = tile._plugin_controls
+        group = controls.recording_group
+        layout = tile.bottom.layout()
+        self.assertTrue(group.isVisible())
+        self.assertEqual(group.width(), 26)
+        self.assertEqual(layout.indexOf(group), layout.indexOf(tile.danmaku_settings_button) + 1)
+        self.assertEqual(layout.indexOf(group), layout.indexOf(tile.recording_button) - 1)
+        self.assertIn(group, tile.bottom.contrast_groups[1])
+        panel = DanmakuPanel()
+        self.addCleanup(panel.deleteLater)
+        controls.set_panel(panel)
+        self.assertIs(controls.widget.parentWidget(), panel.composer_bar)
+        self.assertIs(group.parentWidget(), tile.bottom)
+        self.assertEqual(group.layout().count(), 1)
+        controls.set_panel(None)
+        controls.remove_owner('recording')
+        self.assertTrue(group.isHidden())
 
     def test_destroyed_wall_disposes_docked_controls_once(self):
         self.register()

@@ -91,13 +91,19 @@ class TilePresentation:
                     for widget in visible)
         # 原有控件的宽度完全按「没有输入区」时算，按钮位置因此不会变。
         available = width - fixed - margin * 2 - spacing * (len(visible) + 1)
+        extensions = getattr(host, '_plugin_controls', None)
+        if extensions is not None and not extensions._disposed:
+            slider_min = 0 if host.volume_slider.isHidden() else 18
+            budget = available - slider_min - spacing if replay is None else 0
+            fitted = extensions.allocate_recording_group(budget)
+            if fitted:
+                available -= fitted + spacing
         slider_width = max(18, min(86, available - 8))
         host.volume_slider.setFixedWidth(slider_width)
         host.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         host.status_label.setMinimumWidth(0)
         host.status_label.setMaximumWidth(16777215)
         layout.setStretchFactor(host.status_label, 1)
-        extensions = getattr(host, '_plugin_controls', None)
         if replay is not None and extensions is not None and extensions._panel is None:
             extensions.widget.hide()
             extensions.spacer.hide()
@@ -109,7 +115,8 @@ class TilePresentation:
             left_controls = [w for w in (host.pause_button, host.volume_button,
                 host.volume_slider, host.volume_label) if not w.isHidden()]
             right_controls = [w for w in (host.replay_button, host.danmaku_button, host.danmaku_settings_button,
-                host.recording_button, host.recording_time, host.fullscreen_button) if not w.isHidden()]
+                extensions.recording_group, host.recording_button, host.recording_time,
+                host.fullscreen_button) if not w.isHidden()]
             left = margin + sum(w.width() for w in left_controls) + spacing * len(left_controls)
             right = (host.bottom.width() - margin - sum(w.width() for w in right_controls)
                      - spacing * max(0, len(right_controls) - 1))
