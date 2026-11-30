@@ -184,6 +184,7 @@ class FunctionalModulesTests(unittest.TestCase):
                 expected.update(_pip_placement=(), _pip_chat_widgets=())
             self.assertEqual(vars(getattr(wall, name)), expected)
         self.assertIs(wall._resize_timer.parent(), wall)
+        self.assertIs(wall._restack_timer.parent(), wall)
         self.assertIs(wall._border_drag_timer.parent(), wall._border_interaction)
 
     def test_recording_session_and_replay_share_original_manager_state(self):
