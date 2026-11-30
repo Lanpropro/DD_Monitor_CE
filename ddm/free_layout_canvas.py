@@ -67,6 +67,10 @@ class LayoutCanvas(QWidget):
         self.index = self.hover = -1
         self.locked = False
         self.tool = self.drag = self.candidate = None
+        self.creation_ratio = None
+        self.copying = False
+        self.outside = self.last_drag_pos = None
+        self.from_margin = False
         self.snap = True
         self.pick_video = False
         self.reason = ''
@@ -92,6 +96,8 @@ class LayoutCanvas(QWidget):
 
     def reset_gesture(self):
         self.drag = self.candidate = self.tool = None
+        self.outside = self.last_drag_pos = None
+        self.from_margin = self.copying = False
         self.pick_video = False
         self.reason = ''
         self.unsetCursor()
@@ -147,7 +153,10 @@ class LayoutCanvas(QWidget):
             p.drawText(frame, Qt.AlignCenter, '选择添加工具，在画布上拖出一个格子')
 
     def mousePressEvent(self, event):
-        if self.locked or event.button() != Qt.LeftButton or not self.frame().contains(event.position()):
+        if self.locked or event.button() != Qt.LeftButton:
+            return
+        if not self.frame().contains(event.position()):
+            self.begin_outside(event.position())
             return
         self.setFocus()
         i, edges = self.hit(event.position())
@@ -161,6 +170,33 @@ class LayoutCanvas(QWidget):
         self.drag = (self.units(event.position()), edges)
         self.update()
 
+    def begin_outside(self, pos):
+        if not self.tool or self.locked:
+            return False
+        self.setFocus()
+        self.outside = self.units(pos)
+        self.from_margin = True
+        return True
+
+    def enter_board(self, pos):
+        """Clip the latest pointer segment to the board to find the actual entry point."""
+        if self.outside is None:
+            return
+        start, end = self.outside, self.units(pos)
+        self.outside = end
+        enter, leave = 0., 1.
+        for a, b in zip(start, end):
+            if a == b:
+                if not 0 <= a <= SIZE:
+                    return
+            else:
+                near, far = sorted((-a / (b - a), (SIZE - a) / (b - a)))
+                enter, leave = max(enter, near), min(leave, far)
+        if enter <= leave:
+            anchor = tuple(round(a + (b - a) * enter) for a, b in zip(start, end))
+            self.drag = (anchor, '')
+            self.outside = None
+
     def offset(self, vals, delta, targets, tolerance):
         if self.snap:
             near = min((target - value - delta for value in vals for target in targets), key=abs)
@@ -168,7 +204,7 @@ class LayoutCanvas(QWidget):
                 return delta + near
         return delta
 
-    def proposal(self, pos):
+    def proposal(self, pos, shift=False):
         (ox, oy), edge = self.drag
         x, y = self.units(pos)
         peers = [p for i, p in enumerate(self.panes) if self.tool or i != self.index]
@@ -185,11 +221,30 @@ class LayoutCanvas(QWidget):
             y = self.offset([y], 0, marks[1], fy) + y
             ax = ox + self.offset([ox], 0, marks[0], fx)
             ay = oy + self.offset([oy], 0, marks[1], fy)
-            if abs(x - ax) < fx and abs(y - ay) < fy:
-                width = self.tool.box[2] - self.tool.box[0]
-                height = self.tool.box[3] - self.tool.box[1]
+            x, y = max(0, min(x, SIZE)), max(0, min(y, SIZE))
+            width = self.tool.box[2] - self.tool.box[0]
+            height = self.tool.box[3] - self.tool.box[1]
+            board = self.frame()
+            board_ratio = board.width() / board.height()
+            # Convert a visible aspect to the draft's square coordinate system.
+            ratio = None if self.copying else self.creation_ratio
+            if ratio is not None:
+                ratio /= board_ratio
+            elif shift:
+                ratio = width / height if self.copying else 1 / board_ratio
+            if not self.from_margin and abs(x - ax) < fx and abs(y - ay) < fy:
+                if ratio:
+                    height = min(width / ratio, height)
+                    width, height = round(height * ratio), round(height)
                 ax, ay = min(ax, SIZE - width), min(ay, SIZE - height)
                 x, y = ax + width, ay + height
+            elif ratio:
+                sx = -1 if x < ax or ax == SIZE else 1
+                sy = -1 if y < ay or ay == SIZE else 1
+                height = min(max(abs(x - ax) / ratio, abs(y - ay)),
+                             (ax if sx < 0 else SIZE - ax) / ratio,
+                             ay if sy < 0 else SIZE - ay)
+                x, y = ax + sx * round(height * ratio), ay + sy * round(height)
             box = (min(ax, x), min(ay, y), max(ax, x), max(ay, y))
             return [*self.panes, replace(self.tool, box=box)]
         l, t, r, b = self.panes[self.index].box
@@ -199,14 +254,33 @@ class LayoutCanvas(QWidget):
         ys = [t, b, (t + b) // 2] if edge == 'move' else [t if 't' in edge else b]
         dx = self.offset(xs, x - ox, marks[0], fx)
         dy = self.offset(ys, y - oy, marks[1], fy)
-        return moved(self.panes, self.index, edge, dx, dy)
+        return moved(self.panes, self.index, edge, dx, dy, proportional=shift)
+
+    def preview_drag(self, pos, modifiers):
+        self.enter_board(pos)
+        if self.drag:
+            self.last_drag_pos = pos
+            self.candidate = self.proposal(pos, bool(modifiers & Qt.ShiftModifier))
+            self.reason = problem(self.candidate)
+            self.update()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Shift and self.last_drag_pos is not None:
+            self.preview_drag(self.last_drag_pos, Qt.ShiftModifier)
+        else:
+            super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event):
+        if event.key() == Qt.Key_Shift and self.last_drag_pos is not None:
+            self.preview_drag(self.last_drag_pos, Qt.NoModifier)
+        else:
+            super().keyReleaseEvent(event)
 
     def mouseMoveEvent(self, event):
         if self.locked:
             return
-        if self.drag:
-            self.candidate = self.proposal(event.position())
-            self.reason = problem(self.candidate)
+        if self.drag or self.outside is not None:
+            self.preview_drag(event.position(), event.modifiers())
         else:
             self.hover, edge = self.hit(event.position())
             cursors = {'l': Qt.SizeHorCursor, 'r': Qt.SizeHorCursor, 't': Qt.SizeVerCursor,
@@ -216,9 +290,17 @@ class LayoutCanvas(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, event):
-        if event.button() != Qt.LeftButton or not self.drag:
+        if event.button() == Qt.LeftButton:
+            self.finish_drag(event.position(), event.modifiers())
+
+    def finish_drag(self, pos, modifiers):
+        self.enter_board(pos)
+        self.outside = self.last_drag_pos = None
+        if not self.drag:
+            self.from_margin = False
             return
-        proposal = self.proposal(event.position())
+        proposal = self.proposal(pos, bool(modifiers & Qt.ShiftModifier))
+        self.from_margin = False
         index = len(proposal) - 1 if self.tool else self.index
         reason = problem(proposal)
         self.drag = self.candidate = None

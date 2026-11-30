@@ -19,6 +19,97 @@ APP = QApplication.instance() or QApplication([])
 theme.apply('dark')
 
 
+class DrawingTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.w = FreeLayoutEditor(directory=Path(directory.name))
+        self.addCleanup(self.w.deleteLater)
+        self.w.show()
+        APP.processEvents()
+        self.w.load_choice(1)
+        self.c = self.w.canvas
+
+    def point(self, x, y):
+        f = self.c.frame()
+        return QPoint(round(f.left() + x*f.width()), round(f.top() + y*f.height()))
+
+    def assert_aspect(self, pane, ratio):
+        rect = self.c.tile_rect(pane.box)
+        tolerance = (self.c.frame().width() + ratio*self.c.frame().height()) / 1000
+        self.assertAlmostEqual(rect.width(), rect.height()*ratio, delta=tolerance)
+
+    def test_preset_click_and_drag_on_both_boards(self):
+        for direction in ('横屏', '竖屏'):
+            self.w.views.setValue(direction)
+            for label, ratio in [('16:9', 16/9), ('9:16', 9/16), ('4:3', 4/3), ('1:1', 1)]:
+                with self.subTest(direction=direction, label=label):
+                    self.w.ratio.setCurrentText(label)
+                    QTest.mouseClick(self.w.add_video, Qt.LeftButton)
+                    QTest.mouseClick(self.c, Qt.LeftButton, pos=self.point(.98, .98))
+                    self.assert_aspect(self.w.panes[0], ratio)
+                    self.w.undo()
+                    QTest.mouseClick(self.w.add_chat, Qt.LeftButton)
+                    QTest.mousePress(self.c, Qt.LeftButton, pos=self.point(.62, .6))
+                    QTest.mouseMove(self.c, self.point(.09, .1))
+                    self.assert_aspect(self.c.candidate[0], ratio)
+                    QTest.mouseRelease(self.c, Qt.LeftButton, pos=self.point(.09, .1))
+                    self.assert_aspect(self.w.panes[0], ratio)
+                    self.w.undo()
+
+    def test_shift_during_drag_and_side_resize(self):
+        QTest.mouseClick(self.w.add_video, Qt.LeftButton)
+        start, end = self.point(.2, .2), self.point(.5, .55)
+        QTest.mousePress(self.c, Qt.LeftButton, pos=start)
+        QTest.mouseMove(self.c, end)
+        free = self.c.candidate[0]
+        QTest.keyPress(self.c, Qt.Key_Shift)
+        self.assert_aspect(self.c.candidate[0], 1)
+        QTest.keyRelease(self.c, Qt.Key_Shift)
+        self.assertEqual(self.c.candidate[0], free)
+        QTest.mouseRelease(self.c, Qt.LeftButton, pos=end)
+        initial = self.w.panes[0]
+        rect = self.c.tile_rect(initial.box)
+        ratio = rect.width() / rect.height()
+        for handle in (rect.bottomRight().toPoint() - QPoint(2, 2),
+                       QPoint(round(rect.right()) - 2, round(rect.center().y()))):
+            QTest.mousePress(self.c, Qt.LeftButton, Qt.ShiftModifier, pos=handle)
+            QTest.mouseMove(self.c, handle + QPoint(42, 2))
+            QTest.mouseRelease(self.c, Qt.LeftButton, Qt.ShiftModifier, pos=handle + QPoint(42, 2))
+            self.assert_aspect(self.w.panes[0], ratio)
+            self.assertGreater(self.w.panes[0].box[2], initial.box[2])
+            self.w.undo()
+            self.assertEqual(self.w.panes[0], initial)
+
+    def test_drag_into_board_from_canvas_and_dialog_margins(self):
+        self.w.add_video.click()
+        outside = self.point(0, .28) - QPoint(10, 0)
+        QTest.mouseClick(self.c, Qt.LeftButton, pos=outside)
+        self.assertEqual(self.w.panes, [])
+        for surface in (self.c, self.w):
+            with self.subTest(origin=type(surface).__name__):
+                self.w.add_video.click()
+                start = self.point(0, .1) - QPoint(10, 0)
+                before = self.point(0, .36) - QPoint(3, 0)
+                end = self.point(.34, .63)
+                if surface is self.w:
+                    start, before, end = [self.c.mapTo(self.w, p) for p in (start, before, end)]
+                    start.setX(self.c.x() - 4)
+                QTest.mousePress(surface, Qt.LeftButton, pos=start)
+                self.assertTrue(self.c.from_margin, (surface, start))
+                QTest.mouseMove(surface, before)
+                self.assertIsNone(self.c.candidate)
+                QTest.mouseMove(surface, end)
+                self.assertEqual(self.c.candidate[0].box[0], 0)
+                QTest.mouseRelease(surface, Qt.LeftButton, pos=end)
+                l, t, r, b = self.w.panes[0].box
+                self.assertEqual(l, 0)
+                self.assertTrue(350 <= t <= 390, t)
+                self.assertAlmostEqual(r, 340, delta=5)
+                self.assertAlmostEqual(b, 630, delta=5)
+                self.w.undo()
+
+
 class LayoutTests(unittest.TestCase):
     def test_geometry_and_identity(self):
         panes = demo()['横屏']

@@ -112,6 +112,17 @@ class FreeLayoutEditor(QDialog):
         side.addWidget(self.name)
         self.copy_wall = self.button(side, '从当前画面墙复制', self.import_wall)
         self.copy_wall.setVisible(host is not None)
+        ratio_row = QHBoxLayout()
+        side.addLayout(ratio_row)
+        ratio_row.addWidget(QLabel('新格比例'))
+        self.ratio = SelectControl()
+        self.ratio.setAccessibleName('新格比例')
+        self.ratio.setToolTip('按画面实际宽高创建，支持单击放置或拖动绘制')
+        for label, value in [('自由', None), ('16:9', 16/9), ('9:16', 9/16),
+                             ('4:3', 4/3), ('1:1', 1.)]:
+            self.ratio.addItem(label, value)
+        self.ratio.currentIndexChanged.connect(self.set_creation_ratio)
+        ratio_row.addWidget(self.ratio)
         side.addSpacing(6)
         self.detail = QLabel(objectName='SettingsSectionTitle')
         side.addWidget(self.detail)
@@ -221,7 +232,7 @@ class FreeLayoutEditor(QDialog):
         self.selection(index)
         self.undo_button.setEnabled(bool(self.history) and not self.canvas.locked)
         self.hint.setText('预览已锁定，点击「继续编辑」可调整布局' if self.canvas.locked else
-                          '拖动格子移动，拖边或角缩放；共用边可一起调整。')
+                          '拖动格子移动，拖边或角缩放。按住 Shift 保持原比例。')
 
     def selection(self, index):
         if self.picking:
@@ -278,7 +289,9 @@ class FreeLayoutEditor(QDialog):
         self.sync()
         p = template or Pane(kind, 0, (0, 0, 250, 250))
         self.canvas.tool = replace(p, number=max(existing, default=0) + 1)
-        self.hint.setText('在画布拖出矩形，或单击放置格子。按 Esc 取消。')
+        self.canvas.copying = template is not None
+        self.hint.setText('单击放置，或拖入画板绘制。按 Esc 取消。' if template else
+                          '单击放置或拖出格子。自由比例下按 Shift 画正方形。')
         if kind == '弹幕':
             self.overlay.setChecked(p.overlay)
             self.overlay.setVisible(True)
@@ -287,6 +300,29 @@ class FreeLayoutEditor(QDialog):
     def duplicate_selected(self):
         p = self.panes[self.canvas.index]
         self.arm(p.kind, p)
+
+    def set_creation_ratio(self):
+        self.canvas.creation_ratio = self.ratio.currentData()
+
+    def mousePressEvent(self, event):
+        # Accept a gesture starting on empty dialog margins as well as on the canvas.
+        pos = self.canvas.mapFrom(self, event.position())
+        if event.button() == Qt.LeftButton and self.canvas.begin_outside(pos):
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.canvas.from_margin:
+            self.canvas.preview_drag(self.canvas.mapFrom(self, event.position()), event.modifiers())
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.canvas.from_margin and event.button() == Qt.LeftButton:
+            self.canvas.finish_drag(self.canvas.mapFrom(self, event.position()), event.modifiers())
+        else:
+            super().mouseReleaseEvent(event)
 
     def delete_selected(self):
         self.commit_edit(remove(self.panes, self.canvas.index), -1)
@@ -325,7 +361,7 @@ class FreeLayoutEditor(QDialog):
     def lock(self, on):
         self.canvas.locked = on
         self.preview.setText('继续编辑' if on else '锁定预览')
-        for control in (self.add_video, self.add_chat, self.copy_wall, self.snap, self.name):
+        for control in (self.add_video, self.add_chat, self.copy_wall, self.ratio, self.snap, self.name):
             control.setEnabled(not on)
         self.sync()
 

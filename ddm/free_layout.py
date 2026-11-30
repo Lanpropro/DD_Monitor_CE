@@ -70,7 +70,29 @@ def remove(panes, index):
             for i, p in enumerate(panes) if i != index]
 
 
-def moved(panes, index, edges, dx, dy):
+def _scaled_box(box, edges, dx, dy):
+    """Keep the opposite corner (or midpoint for a side handle) stationary."""
+    x, y, r, b = box
+    w, h = r - x, b - y
+    hx = -1 if 'l' in edges else 1 if 'r' in edges else 0
+    hy = -1 if 't' in edges else 1 if 'b' in edges else 0
+    # Project the drag onto the resize direction for continuous scaling even
+    # when the horizontal and vertical components point in opposite directions.
+    vx, vy = hx * w, hy * h
+    factor = 1 + (vx * dx + vy * dy) / (vx * vx + vy * vy)
+    ax = r if hx < 0 else x if hx > 0 else (x + r) / 2
+    ay = b if hy < 0 else y if hy > 0 else (y + b) / 2
+    anchors = (ax, ay, ax, ay)
+    for value, anchor in zip(box, anchors):
+        if value > anchor:
+            factor = min(factor, (SIZE - anchor) / (value - anchor))
+        elif value < anchor:
+            factor = min(factor, anchor / (anchor - value))
+    factor = max(factor, MIN_EDGE / w, MIN_EDGE / h)
+    return tuple(round(a + (v - a) * factor) for v, a in zip(box, anchors))
+
+
+def moved(panes, index, edges, dx, dy, proportional=False):
     """Resize an entire connected seam, including T junctions."""
     original = panes[index]
     boxes = [list(p.box) for p in panes]
@@ -80,8 +102,14 @@ def moved(panes, index, edges, dx, dy):
         dy = max(-y, min(dy, SIZE - b))
         boxes[index] = [x + dx, y + dy, r + dx, b + dy]
     else:
-        for edge in edges:
-            axis = 'ltrb'.index(edge)
+        if proportional:
+            target = _scaled_box(original.box, edges, dx, dy)
+        else:
+            target = [v + (dy if i % 2 else dx) if e in edges else v
+                      for i, (v, e) in enumerate(zip(original.box, 'ltrb'))]
+        for axis, value in enumerate(target):
+            if value == original.box[axis]:
+                continue
             along = (axis + 1) % 2
             level = original.box[axis]
             seam = {(index, axis)}
@@ -99,7 +127,7 @@ def moved(panes, index, edges, dx, dy):
                             seam.add(key)
                             pending.append(key)
             for j, side in seam:
-                boxes[j][side] = level + (dy if axis % 2 else dx)
+                boxes[j][side] = value
     return [replace(p, box=tuple(box)) for p, box in zip(panes, boxes)]
 
 
