@@ -8,8 +8,8 @@ from hashlib import sha256
 import re
 from weakref import WeakKeyDictionary
 
-from PySide6.QtCore import QEvent, QObject, QRectF, Qt
-from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QAbstractItemView, QCheckBox, QMenu,
                               QStyle, QStyleOptionButton, QWidget)
 
@@ -26,6 +26,7 @@ _compiled = {}
 _roots = set()
 _ancestor_properties = set()
 _filter = None
+_POPUP_GEOMETRY_EVENTS = (QEvent.Polish, QEvent.Resize, QEvent.Show, QEvent.StyleChange)
 
 
 def _terminal(selector):
@@ -307,6 +308,29 @@ class SurfaceFilter(QObject):
         cached[key] = result
         return result
 
+    def _sync_popup_mask(self, widget):
+        # A combo's rounded surface belongs to the view in a stock QComboBox
+        # and to the popup window itself in SelectControl.
+        surface = widget
+        if widget.inherits('QComboBoxPrivateContainer') and widget.objectName() != 'SelectPopup':
+            surface = widget.findChild(QAbstractItemView)
+        if surface is None or surface.property('customControlSurface'):
+            return
+        radius = _number(self.values(surface).get('border-radius', '0'))
+        if radius:
+            if QApplication.platformName() == 'windows' and not widget.isVisible():
+                # The Win32 CS_DROPSHADOW follows the HWND's bounding box.
+                flags = widget.windowFlags()
+                if not flags & Qt.NoDropShadowWindowHint:
+                    widget.setWindowFlags(flags | Qt.NoDropShadowWindowHint)
+                widget.setAttribute(Qt.WA_TranslucentBackground)
+            outline = continuous_path(widget.rect(), radius)
+            widget.setMask(QRegion(outline.toFillPolygon().toPolygon()))
+        elif widget.property('continuousPopupMask'):
+            widget.clearMask()
+        if bool(widget.property('continuousPopupMask')) != bool(radius):
+            widget.setProperty('continuousPopupMask', bool(radius))
+
     def eventFilter(self, widget, event):
         if not isinstance(widget, QWidget):
             return False
@@ -360,6 +384,12 @@ class SurfaceFilter(QObject):
                             'selected': view.selectionModel().isSelected(index),
                             'hover': index == hovered}), view.palette())
                 painter.end()
+        if kind in _POPUP_GEOMETRY_EVENTS and widget.windowType() == Qt.Popup:
+            if kind == QEvent.Resize and widget.isVisible() and widget.inherits('QComboBoxPrivateContainer'):
+                # Qt's combo resizeEvent clears its own mask after event filters run.
+                QTimer.singleShot(0, widget, lambda: self._sync_popup_mask(widget))
+            else:
+                self._sync_popup_mask(widget)
         return False
 
 
