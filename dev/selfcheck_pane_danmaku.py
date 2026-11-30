@@ -314,9 +314,11 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertFalse(panes.floating)
         self.app.processEvents()
 
-    def test_crowded_floating_tabs_show_avatars_and_restore_labels_when_widened(self):
+    def test_crowded_floating_tabs_keep_selected_name_and_restore_other_labels(self):
         host = self.wall_window()
         panes = host.wall.pane_danmaku
+        long_name = '很长的主播名字 & 试播版本'
+        host.wall.tiles[-1].set_room({**host.wall.tiles[-1].room, 'uname': long_name})
         with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
             for tile in host.wall.tiles:
                 panes.open_for_tile(tile)
@@ -324,21 +326,35 @@ class PaneDanmakuTests(unittest.TestCase):
         floating = panes.floating[first].window
         for panel in others:
             panes.move_floating_tab(panel, floating, floating.tabs.count())
-        floating.resize(270, 210)
+        floating.resize(360, 210)
         self.app.processEvents()
         tabs = floating.tabs
+        self.assertTrue(tabs.tabText(tabs.currentIndex()).endswith('…'))
+        self.assertEqual(tabs.tabToolTip(tabs.currentIndex()), long_name)
+        self.assertEqual(tabs.accessibleTabName(tabs.currentIndex()), long_name)
+        self.assertTrue(all(tabs.rect().contains(tabs.tabRect(index)) for index in range(tabs.count())))
+        QTest.mouseClick(tabs, Qt.LeftButton, pos=tabs.tabRect(1).center())
+        self.assertIs(floating.stack.currentWidget(), others[0])
+        self.assertEqual(tabs.tabText(1), '主播 2')
+        labelled = sum(bool(tabs.tabText(index)) for index in range(tabs.count()))
+        floating.resize(449, 210)
+        self.app.processEvents()
+        self.assertGreater(sum(bool(tabs.tabText(index)) for index in range(tabs.count())), labelled)
+        self.assertTrue(all(tabs.rect().contains(tabs.tabRect(index)) for index in range(tabs.count())))
+        floating.resize(270, 210)
+        self.app.processEvents()
         self.assertTrue(all(not tabs.tabText(index) and not tabs.tabIcon(index).isNull()
                             for index in range(tabs.count())))
         self.assertTrue(all(tabs.rect().contains(tabs.tabRect(index)) for index in range(tabs.count())))
         self.assertEqual(tabs.tabToolTip(1), '主播 2')
         self.assertEqual(tabs.accessibleTabName(1), '主播 2')
         self.assertIsNone(tabs.tabButton(tabs.currentIndex(), QTabBar.RightSide))
-        QTest.mouseClick(tabs, Qt.LeftButton, pos=tabs.tabRect(1).center())
-        self.assertIs(floating.stack.currentWidget(), others[0])
+        QTest.mouseClick(tabs, Qt.LeftButton, pos=tabs.tabRect(0).center())
+        self.assertIs(floating.stack.currentWidget(), first)
         floating.resize(640, 210)
         self.app.processEvents()
-        self.assertEqual(tabs.tabText(1), '主播 2')
-        self.assertIsInstance(tabs.tabButton(1, QTabBar.RightSide), NavigationButton)
+        self.assertTrue(all(tabs.tabText(index) for index in range(tabs.count())))
+        self.assertIsInstance(tabs.tabButton(0, QTabBar.RightSide), NavigationButton)
         self.assertTrue(all(isinstance(button, NavigationButton)
                             for button in (floating.dock, floating.pin, floating.more)))
 
