@@ -341,6 +341,19 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(w.wall.tiles, wall)
         self.assertEqual(path.read_bytes(), original)
 
+    def test_room_rail_uses_the_available_height_and_fits_portrait(self):
+        w = self.host(16, '4x4')
+        editor = self.start_drawing(w)
+        editor.resize(1100, 850)
+        APP.processEvents()
+        self.assertGreater(editor.cards.viewport().height(), 3 * editor.cards.sizeHintForRow(0))
+        editor.resize(410, 670)
+        APP.processEvents()
+        self.assertGreaterEqual(editor.rail.y(), editor.canvas.geometry().bottom())
+        self.assertGreater(editor.canvas.frame().width(), 100)
+        self.assertLessEqual(editor.rail.width(), editor.width())
+        editor.cancel()
+
     def test_refused_recording_change_keeps_wall_and_draft(self):
         w = self.host(2, '2x2')
         editor = self.start_drawing(w)

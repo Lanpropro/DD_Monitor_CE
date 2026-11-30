@@ -36,7 +36,8 @@ class WallRoomCards(QListWidget):
             canvas.room_previews[rid] = (name, None)
             if isinstance(cover, QPixmap) and not cover.isNull():
                 self.set_preview(rid, cover)
-        self.setFixedHeight(min(3, max(1, self.count())) * 42 + 4)
+        self.setMinimumHeight(min(2, self.count()) * 42 + 4)
+        self.setMaximumHeight(self.count() * 42 + 4)
         self.queue = cycle(self.cards)
         self.timer = QTimer(self, interval=250)
         self.timer.timeout.connect(self.refresh_frame)

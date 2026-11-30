@@ -177,7 +177,7 @@ class FreeLayoutEditor(QDialog):
             if self.cards.count():
                 side.addWidget(QLabel('墙上房间', objectName='SettingsSectionTitle'))
                 side.addWidget(HintLabel('拖到画板空白处或画面格中'))
-            side.addWidget(self.cards)
+            side.addWidget(self.cards, 1)
             self.cards.setVisible(bool(self.cards.count()))
         self.copy_wall = self.button(side, '从当前画面墙复制', self.import_wall)
         self.copy_wall.setVisible(host is not None)
@@ -209,7 +209,8 @@ class FreeLayoutEditor(QDialog):
         self.pick = self.button(side, '在画布点选来源', self.pick_source)
         self.overlay = QCheckBox('允许覆盖画面')
         side.addWidget(self.overlay)
-        side.addStretch()
+        if self.cards is None or not self.cards.count():
+            side.addStretch()
         self.snap = QCheckBox('边缘与中心吸附')
         self.snap.setChecked(True)
         side.addWidget(self.snap)

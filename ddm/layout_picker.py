@@ -365,8 +365,8 @@ class LayoutPicker(QFrame):
         if chosen is not None:
             self.current_label.setText('已保存 · 点选卡片上墙')
             self._grid.activate()
-            self.scroll.ensureWidgetVisible(chosen)
             chosen.setFocus(Qt.OtherFocusReason)
+            self.scroll.ensureWidgetVisible(chosen, 0, 4)
 
     def card_ids(self) -> list:
         return [card.property('layoutId') for card in self._cards[self.group()]]
