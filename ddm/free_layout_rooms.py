@@ -157,7 +157,7 @@ class WallRoomCards(QWidget):
                 self.set_preview(rid, cover)
         self.canvas.room_avatars.update({str(item.room['room_id']): item.thumb.face_pixmap()
                                          for item in host.sidebar.items() if item.thumb.face_pixmap() is not None})
-        self.timer = QTimer(self, interval=16, timerType=Qt.PreciseTimer)
+        self.timer = QTimer(self, interval=8, timerType=Qt.PreciseTimer)
         self.timer.timeout.connect(self.refresh_frame)
 
     def eventFilter(self, watched, event):
@@ -251,9 +251,9 @@ class WallRoomCards(QWidget):
                 self.streams[rid] = stream
                 stream.statusChanged.connect(self.set_status)
                 stream.start()
-        self.timer.setInterval(16)
         if self.tiles or self.streams:
-            self.timer.start()
+            if not self.timer.isActive():
+                self.timer.start()
         else:
             self.timer.stop()
 
@@ -293,12 +293,16 @@ class WallRoomCards(QWidget):
 
     def refresh_frame(self):
         sizes = self.target_sizes()
-        for rid, future in tuple(self.pending.items()):
-            if not future.done():
-                continue
-            del self.pending[rid]
-            if rid in sizes and not future.cancelled() and future.exception() is None:
-                pix = frame_pixmap(future.result(), sizes[rid])
+        for rid, queue in tuple(self.pending.items()):
+            frame = None
+            while queue and queue[0].done():
+                future = queue.pop(0)
+                if not future.cancelled() and future.exception() is None:
+                    frame = future.result()
+            if not queue:
+                del self.pending[rid]
+            if frame and rid in sizes:
+                pix = frame_pixmap(frame, sizes[rid])
                 if pix is not None:
                     self.set_preview(rid, pix)
         # Pace each source separately. One slow stream cannot hold up the others.
@@ -307,20 +311,27 @@ class WallRoomCards(QWidget):
         for rid in sizes:
             stream = self.streams.get(rid)
             player = stream.player if stream else self.wall_player(rid)
-            if player is not None and player.state == 'playing':
+            if player is not None and player.state in ('connecting', 'buffering', 'playing'):
                 playing[rid] = player
-        started = 0
+        # On a GPU stream readback can take longer than one video frame. Allow
+        # two overlapping requests for a small wall, within the same four-transfer budget.
+        depth = 2 if len(playing) <= 2 else 1
+        total = sum(map(len, self.pending.values()))
         for rid in sorted(playing, key=lambda r: self.last_request.get(r, 0)):
-            if started == 2 or len(self.pending) >= 4:
+            if total >= 4:
                 break
-            if rid in self.pending or now - self.last_request.get(rid, 0) < .030:
+            # Media can deliver its first frame before the player's state poll.
+            period = .028 if playing[rid].state == 'playing' else .100
+            if len(self.pending.get(rid, ())) >= depth or now - self.last_request.get(rid, 0) < period:
                 continue
             future = playing[rid].request_video_frame()
             if future is not None:
-                self.pending[rid] = future
+                self.pending.setdefault(rid, []).append(future)
                 self.last_request[rid] = now
-                started += 1
-        self.timer.setInterval(16 if self.pending or playing else 100)
+                break  # At most one new transfer per tick across the wall.
+        delay = 8 if self.pending or playing else 100
+        if self.timer.interval() != delay:
+            self.timer.setInterval(delay)
 
 
 def frame_pixmap(data, size):
