@@ -80,6 +80,7 @@
       "selfcheck_update_download_progress",
       "selfcheck_update_settings",
       "selfcheck_update_preview",
+      "selfcheck_plugin_cache",
       "selfcheck_browser_accounts",
       "selfcheck_platform_reauthentication",
       "selfcheck_stream_info",
