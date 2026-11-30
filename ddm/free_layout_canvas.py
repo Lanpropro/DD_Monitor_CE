@@ -7,12 +7,12 @@ from PySide6.QtWidgets import QWidget
 
 from . import theme
 from .free_layout import SIZE, Pane, bounds, insert_style, members, moved, problem, translated
-from .free_layout_rooms import ROOM_MIME
+from .free_layout_rooms import ROOM_MIME, paint_room_identity
 from .free_layout_wall import FreePage
 from .sidebar_drag import ROOM_MIME as FOLLOW_ROOM_MIME
 
 
-def paint_tile(p, rect, pane, selected=False, hover=False, room=None):
+def paint_tile(p, rect, pane, selected=False, hover=False, room=None, avatar=None, status=''):
     rect = rect.adjusted(2, 2, -2, -2)
     if rect.isEmpty():
         return
@@ -34,20 +34,26 @@ def paint_tile(p, rect, pane, selected=False, hover=False, room=None):
         p.setClipPath(clip)
         pixmap = room[1]
         size = pixmap.size().toSizeF()
-        size.scale(inset.size(), Qt.KeepAspectRatioByExpanding)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.fillRect(inset, Qt.black)
+        size.scale(inset.size(), Qt.KeepAspectRatio)
         target = QRectF(QPointF(), size)
         target.moveCenter(inset.center())
         p.drawPixmap(target, pixmap, QRectF(pixmap.rect()))
-        p.fillRect(QRectF(inset.x(), inset.y(), inset.width(), 30), QColor(14, 22, 29, 200))
-    if rect.width() >= 66 and rect.height() >= 34:
+    if room:
+        paint_room_identity(p, rect, room[0], avatar)
+        if status and rect.height() >= 65:
+            p.setPen(Qt.white)
+            text = p.fontMetrics().elidedText(status, Qt.ElideRight, max(0, int(rect.width()-16)))
+            p.drawText(rect, Qt.AlignCenter, text)
+    elif rect.width() >= 66 and rect.height() >= 34:
         text = rect.adjusted(12, 8, -8, -5)
         font = QFont(p.font())
         font.setPixelSize(13)
         font.setBold(True)
         p.setFont(font)
         p.setPen(accent)
-        title = pane.label if not room else f'{pane.label} · {room[0]}'
-        p.drawText(text, Qt.AlignLeft | Qt.AlignTop, p.fontMetrics().elidedText(title, Qt.ElideRight, int(text.width())))
+        p.drawText(text, Qt.AlignLeft | Qt.AlignTop, p.fontMetrics().elidedText(pane.label, Qt.ElideRight, int(text.width())))
         if chat and rect.height() > 64:
             font.setBold(False)
             font.setPixelSize(12)
@@ -101,6 +107,8 @@ class LayoutCanvas(QWidget):
         self.reason = ''
         self.placements = {}
         self.room_previews = {}
+        self.room_avatars = {}
+        self.room_status = {}
         self.room_info = None
         self.drag_room = None
         self.drag_aspect = None
@@ -179,9 +187,12 @@ class LayoutCanvas(QWidget):
             selected = set(range(len(self.panes), len(panes)))
         for i in self.order(panes):
             pane = panes[i]
-            room = self.room_previews.get(self.placements.get(pane.number)) if pane.kind == '画面' else None
-            paint_tile(p, self.tile_rect(pane.box), pane,
-                       not self.locked and i in selected, not self.locked and i == self.hover, room)
+            rect = self.tile_rect(pane.box)
+            if not event.rect().intersects(rect.toAlignedRect()):
+                continue
+            rid = self.placements.get(pane.number) if pane.kind == '画面' else None
+            paint_tile(p, rect, pane, not self.locked and i in selected, not self.locked and i == self.hover,
+                       self.room_previews.get(rid), self.room_avatars.get(rid), self.room_status.get(rid, ''))
         if not self.locked and selected:
             rect = self.tile_rect(bounds([panes[i] for i in selected])).normalized().adjusted(3, 3, -3, -3)
             color = QColor(theme.ERROR if self.reason else theme.ACCENT)
@@ -285,6 +296,8 @@ class LayoutCanvas(QWidget):
             self.update()
             return
         i, edges = self.hit(event.position())
+        if self.edit_hit(i):
+            self.escapeRequested.emit()
         if not self.tool:
             if self.pick_video:
                 self.selected.emit(i)
@@ -306,6 +319,11 @@ class LayoutCanvas(QWidget):
                 edges = 'move'
         self.drag = (self.units(event.position()), edges)
         self.update()
+
+    def edit_hit(self, index):
+        # A deliberately overlaid chat can still be painted on a video.
+        return (index >= 0 and self.tool and not self.copying and
+                not (self.tool.overlay and self.panes[index].kind == '画面'))
 
     def begin_outside(self, pos):
         if not self.tool or self.locked:
@@ -446,7 +464,8 @@ class LayoutCanvas(QWidget):
                        'rt': Qt.SizeBDiagCursor, 'lb': Qt.SizeBDiagCursor, 'move': Qt.SizeAllCursor}
             if self.hover in self.indices and len(self.indices) > 1:
                 edge = 'move'
-            self.setCursor(Qt.CrossCursor if self.tool or self.pick_video else cursors.get(edge, Qt.ArrowCursor))
+            drawing = self.tool and not self.edit_hit(self.hover)
+            self.setCursor(Qt.CrossCursor if drawing or self.pick_video else cursors.get(edge, Qt.ArrowCursor))
         self.update()
 
     def update_marquee(self, pos):

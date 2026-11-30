@@ -13,6 +13,7 @@ from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, encode, e
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
 from .free_layout_tools import DrawingDrawer
+from .sidebar_navigation import NavigationButton
 from .free_layout_wall import PAGE_KEY, FreePage, default_directory
 from .ui import ActionButton, HintLabel, SegmentedControl, SelectControl, ToggleSwitch
 
@@ -150,15 +151,12 @@ class FreeLayoutEditor(QDialog):
         self.views = SegmentedControl([(d, d) for d in DIRECTIONS], '横屏')
         tools.addWidget(self.views)
         create = QHBoxLayout() if on_wall else tools
-        actions = QHBoxLayout() if on_wall else tools
+        actions = QHBoxLayout()
         self.add_video = self.button(create, '＋ 画面格', lambda: self.arm('画面'))
         self.add_chat = self.button(create, '＋ 弹幕格', lambda: self.arm('弹幕'))
         self.add_video.setCheckable(True)
         self.add_chat.setCheckable(True)
         tools.addStretch()
-        self.undo_button = self.button(actions, '撤销', self.undo)
-        self.preview = self.button(actions, '锁定预览', self.lock)
-        self.preview.setCheckable(True)
         middle = QHBoxLayout()
         outer.addLayout(middle, 1)
         middle.addWidget(self.canvas, 1)
@@ -210,20 +208,17 @@ class FreeLayoutEditor(QDialog):
             self.ratio.addItem(label, value)
         self.ratio.currentIndexChanged.connect(self.set_creation_ratio)
         ratio_row.addWidget(self.ratio)
-        grid_row = QHBoxLayout()
-        grid_row.addWidget(QLabel('网格参考线'), 1)
-        self.grid_switch = ToggleSwitch('网格参考线')
+        self.grid_switch = self.switch(side, '网格参考线')
         if host is not None:
             self.canvas.show_grid = host.settings.get('free_layout_show_grid', True)
         self.grid_switch.setChecked(self.canvas.show_grid)
         self.grid_switch.toggled.connect(self.set_grid_visible)
-        grid_row.addWidget(self.grid_switch)
-        side.addLayout(grid_row)
+        self.snap = self.switch(side, '边缘与中心吸附')
+        self.snap.setChecked(True)
         if on_wall:
-            self.show_wall = QCheckBox('显示原墙预览')
+            self.show_wall = self.switch(side, '显示原墙预览')
             self.show_wall.setChecked(bool(self.cards.rooms))
             self.show_wall.setEnabled(bool(self.cards.panes))
-            side.addWidget(self.show_wall)
             self.show_wall.toggled.connect(self.cards.setVisible)
             self.cards.dismiss.clicked.connect(self.show_wall.click)
             self.cards.setVisible(self.show_wall.isChecked())
@@ -237,10 +232,13 @@ class FreeLayoutEditor(QDialog):
         side.addWidget(self.detail)
         self.geometry_hint = HintLabel()
         side.addWidget(self.geometry_hint)
-        row = QHBoxLayout()
-        side.addLayout(row)
-        self.duplicate = self.button(row, '复制格子', self.duplicate_selected)
-        self.delete = self.button(row, '移除', self.delete_selected)
+        side.addLayout(actions)
+        self.duplicate = self.icon_button(actions, '复制格子', 'copy', self.duplicate_selected)
+        self.delete = self.icon_button(actions, '移除', 'clear', self.delete_selected)
+        self.undo_button = self.icon_button(actions, '撤销', 'undo', self.undo)
+        self.preview = self.icon_button(actions, '锁定预览', 'eye', self.lock)
+        self.preview.setCheckable(True)
+        actions.addStretch()
         grouping = QHBoxLayout()
         side.addLayout(grouping)
         self.group_button = self.button(grouping, '组合', lambda: self.group_selection(True))
@@ -258,7 +256,6 @@ class FreeLayoutEditor(QDialog):
         side.addWidget(self.styles)
         self.styles.activated.connect(self.choose_style)
         self.populate_styles()
-        self.unplace = self.button(side, '移出房间，保留空格', self.unplace_selected)
         self.source_label = QLabel('弹幕来源')
         side.addWidget(self.source_label)
         self.source = SelectControl()
@@ -267,12 +264,7 @@ class FreeLayoutEditor(QDialog):
         self.overlay = QCheckBox('允许覆盖画面')
         side.addWidget(self.overlay)
         side.addStretch()
-        self.snap = QCheckBox('边缘与中心吸附')
-        self.snap.setChecked(True)
-        side.addWidget(self.snap)
-        if on_wall:
-            side.addLayout(actions)
-        else:
+        if not on_wall:
             side.addWidget(HintLabel('示意预览 · 无直播连接'))
         self.hint = HintLabel()
         if on_wall:
@@ -308,19 +300,36 @@ class FreeLayoutEditor(QDialog):
         if self.on_wall:
             self.drawer.attach()
             self.expand_legacy_page()
-            if self.cards.tiles:
-                self.cards.timer.start()
+            self.cards.sync_sources()
 
     def hideEvent(self, event):
         if self.on_wall:
             drag = self.host.sidebar.drag_session
             if drag.source is self.cards.map:
                 drag.cancel()
-            self.cards.timer.stop()
-            self.cards.frame = None
+            self.cards.stop()
             if self.isHidden():
                 self.drawer.detach()
         super().hideEvent(event)
+
+    @staticmethod
+    def switch(layout, text):
+        row = QHBoxLayout()
+        label = QLabel(text)
+        switch = ToggleSwitch(text)
+        label.setBuddy(switch)
+        row.addWidget(label, 1)
+        row.addWidget(switch)
+        layout.addLayout(row)
+        return switch
+
+    @staticmethod
+    def icon_button(layout, text, icon, callback):
+        button = NavigationButton(text, icon)
+        button.setAutoDefault(False)
+        button.clicked.connect(callback)
+        layout.addWidget(button)
+        return button
 
     @staticmethod
     def button(layout, text, callback):
@@ -394,12 +403,14 @@ class FreeLayoutEditor(QDialog):
         self.add_chat.setChecked(False)
         self.canvas.panes = self.panes
         self.canvas.placements = self.placements[self.direction]
+        if self.cards is not None and self.isVisible():
+            self.cards.sync_sources()
         self.canvas.fitted = self.direction in self.fitted
         self.canvas.hover = -1
         self.canvas.select(indices if indices is not None else ({index} if index >= 0 else set()), index)
         self.undo_button.setEnabled(any(not self.on_wall or h[0] == self.direction for h in self.history)
                                     and not self.canvas.locked)
-        self.hint.setText('预览已锁定，点击「继续编辑」可调整布局' if self.canvas.locked else
+        self.hint.setText('再点眼睛图标可继续编辑' if self.canvas.locked else
                           'Ctrl 点选或从空白处框选多个格子。拖边缩放，按 Shift 等比。')
 
     def selection(self, index):
@@ -434,8 +445,6 @@ class FreeLayoutEditor(QDialog):
         self.style_name.setVisible(multi)
         self.save_style.setVisible(multi)
         self.save_style.setEnabled(editable)
-        self.unplace.setVisible(bool(self.on_wall and p and p.kind == '画面' and p.number in self.canvas.placements))
-        self.unplace.setEnabled(editable)
         chat = p is not None and p.kind == '弹幕'
         for control in (self.source, self.source_label, self.pick, self.overlay):
             control.setVisible(chat)
@@ -508,11 +517,6 @@ class FreeLayoutEditor(QDialog):
         placed[panes[index].number] = rid
         self.commit_edit(panes, index, placed)
 
-    def unplace_selected(self):
-        placed = self.placements[self.direction].copy()
-        placed.pop(self.panes[self.canvas.index].number)
-        self.commit_edit(self.panes, self.canvas.index, placed)
-
     def arm(self, kind, template=None):
         if self.canvas.locked:
             return
@@ -533,7 +537,7 @@ class FreeLayoutEditor(QDialog):
         self.canvas.copying = copying
         self.add_video.setChecked(not copying and kind == '画面')
         self.add_chat.setChecked(not copying and kind == '弹幕')
-        self.hint.setText('点击画板放置副本' if copying else f'连续绘制{kind}格，再点工具或按 Esc 结束')
+        self.hint.setText('点击画板放置副本' if copying else f'在空白处连续绘制{kind}格，点已有格子可调整')
         self.canvas.setCursor(Qt.CrossCursor)
         self.canvas.setFocus()
         if kind == '弹幕':
@@ -670,7 +674,9 @@ class FreeLayoutEditor(QDialog):
 
     def lock(self, on):
         self.canvas.locked = on
-        self.preview.setText('继续编辑' if on else '锁定预览')
+        label = '继续编辑' if on else '锁定预览'
+        self.preview.setAccessibleName(label)
+        self.preview.setToolTip(label)
         self.styles.setEnabled(not on and self.styles.count() > 1)
         if self.cards is not None:
             self.cards.setVisible(not on and self.show_wall.isChecked())

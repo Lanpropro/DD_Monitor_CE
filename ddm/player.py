@@ -147,7 +147,7 @@ class TilePlayer(QObject):
             setattr(self.player, name.replace("-", "_"), value)
 
     def request_video_frame(self):
-        if self.player is None or self._released or self.silent:
+        if self.player is None or self._released:
             return None
         session = self.play_session
 
