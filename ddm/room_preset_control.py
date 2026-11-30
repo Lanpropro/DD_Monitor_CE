@@ -94,6 +94,11 @@ class RoomPresetController:
             raise ValueError("组合数据版本暂不支持")
         record = next((item for item in host.room_presets["items"] if item.get("id") == preset_id), None)
         snapshot = room_presets.validate(record)
+        return self.apply_snapshot(snapshot, preset_id)
+
+    def apply_snapshot(self, snapshot, preset_id=""):
+        """Apply validated slots, reserving their current players before filling empty cells."""
+        host = self.host
         if room_presets.same(snapshot, host.room_preset_snapshot()):
             if host._active_room_preset_id != preset_id:
                 host._active_room_preset_id = preset_id
@@ -125,7 +130,8 @@ class RoomPresetController:
         if affected:
             from PySide6.QtWidgets import QMessageBox
             names = "、".join(str(tile.room.get("uname") or tile.room.get("room_id")) for tile in affected)
-            if QMessageBox.question(host, "恢复直播间组合", f"将结束以下直播间的录制后恢复组合：\n{names}\n是否继续？",
+            action = "恢复直播间组合" if preset_id else "应用自由布局"
+            if QMessageBox.question(host, action, f"{action}将结束以下直播间的录制：\n{names}\n是否继续？",
                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
                 return False
         if host._fullscreen_tile is not None:

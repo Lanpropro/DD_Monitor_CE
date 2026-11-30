@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     current = (ROOT / "docs/features/customization-plan.md").read_text(encoding="utf-8")
-    assert "日常开发版已接入播放墙" in current and "布局预设 → 已保存" in current
+    assert "日常开发版已接入播放墙" in current and "布局预设 → 自定义布局" in current
     assert "## 人工验收" in current
     for feature in ("弹幕格跟随", "组合恢复", "run.cmd --check-free-layout"):
         assert feature in current, feature

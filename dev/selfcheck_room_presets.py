@@ -105,6 +105,7 @@ def check_layout_only_presets(app, directory):
 
         window.sidebar.open_layout_picker()
         picker = window.sidebar._picker
+        picker.set_group(layouts.CUSTOM_GRID_GROUP)
         QTest.mouseClick(picker.free_layout, Qt.LeftButton)
         app.processEvents()
         draft = next(d for d in window.findChildren(FreeLayoutEditor) if d.isVisible())

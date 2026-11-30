@@ -2,14 +2,16 @@
 from dataclasses import replace
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import theme
 from .free_layout import SIZE, Pane, moved, problem
+from .free_layout_rooms import ROOM_MIME
+from .free_layout_wall import FreePage
 
 
-def paint_tile(p, rect, pane, selected=False, hover=False):
+def paint_tile(p, rect, pane, selected=False, hover=False, room=None):
     rect = rect.adjusted(2, 2, -2, -2)
     if rect.isEmpty():
         return
@@ -24,6 +26,18 @@ def paint_tile(p, rect, pane, selected=False, hover=False):
                   2 if selected else 1))
     p.setBrush(ramp)
     p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 7, 7)
+    if room and room[1] is not None:
+        inset = rect.adjusted(2, 2, -2, -2)
+        clip = QPainterPath()
+        clip.addRoundedRect(inset, 6, 6)
+        p.setClipPath(clip)
+        pixmap = room[1]
+        size = pixmap.size().toSizeF()
+        size.scale(inset.size(), Qt.KeepAspectRatioByExpanding)
+        target = QRectF(QPointF(), size)
+        target.moveCenter(inset.center())
+        p.drawPixmap(target, pixmap, QRectF(pixmap.rect()))
+        p.fillRect(QRectF(inset.x(), inset.y(), inset.width(), 30), QColor(14, 22, 29, 200))
     if rect.width() >= 66 and rect.height() >= 34:
         text = rect.adjusted(12, 8, -8, -5)
         font = QFont(p.font())
@@ -31,14 +45,15 @@ def paint_tile(p, rect, pane, selected=False, hover=False):
         font.setBold(True)
         p.setFont(font)
         p.setPen(accent)
-        p.drawText(text, Qt.AlignLeft | Qt.AlignTop, pane.label)
+        title = pane.label if not room else f'{pane.label} · {room[0]}'
+        p.drawText(text, Qt.AlignLeft | Qt.AlignTop, p.fontMetrics().elidedText(title, Qt.ElideRight, int(text.width())))
         if chat and rect.height() > 64:
             font.setBold(False)
             font.setPixelSize(12)
             p.setFont(font)
             p.drawText(text.adjusted(0, 23, 0, 0), Qt.AlignLeft | Qt.AlignTop,
                        f'来自画面 {pane.source:02}' if pane.source else '待绑定画面')
-        elif not chat and min(rect.width(), rect.height()) > 72:
+        elif not chat and not room and min(rect.width(), rect.height()) > 72:
             # Indicate a video surface independently of the text label.
             cx, cy = rect.center().toTuple()
             p.setBrush(Qt.NoBrush)
@@ -54,6 +69,7 @@ def paint_tile(p, rect, pane, selected=False, hover=False):
 
 class LayoutCanvas(QWidget):
     committed = Signal(list, int)
+    roomDropped = Signal(str, list, int)
     selected = Signal(int)
     message = Signal(str)
 
@@ -74,14 +90,13 @@ class LayoutCanvas(QWidget):
         self.snap = True
         self.pick_video = False
         self.reason = ''
+        self.placements = {}
+        self.room_previews = {}
+        self.drop_preview = None
 
     def frame(self):
         area = QRectF(self.rect()).adjusted(15, 16, -15, -16)
-        ratio = 16 / 9 if self.direction == '横屏' else 9 / 16
-        width = min(area.width(), area.height() * ratio)
-        result = QRectF(0, 0, width, width / ratio)
-        result.moveCenter(area.center())
-        return result
+        return FreePage.board(area, self.direction == '竖屏')
 
     def tile_rect(self, box):
         frame = self.frame()
@@ -137,8 +152,10 @@ class LayoutCanvas(QWidget):
         panes = self.candidate if self.candidate is not None else self.panes
         index = len(panes) - 1 if self.drag and self.tool else self.index
         for i in self.order(panes):
-            paint_tile(p, self.tile_rect(panes[i].box), panes[i],
-                       not self.locked and i == index, not self.locked and i == self.hover)
+            pane = panes[i]
+            room = self.room_previews.get(self.placements.get(pane.number)) if pane.kind == '画面' else None
+            paint_tile(p, self.tile_rect(pane.box), pane,
+                       not self.locked and i == index, not self.locked and i == self.hover, room)
         if not self.locked and 0 <= index < len(panes):
             rect = self.tile_rect(panes[index].box).normalized().adjusted(3, 3, -3, -3)
             color = QColor(theme.ERROR if self.reason else theme.ACCENT)
@@ -148,9 +165,64 @@ class LayoutCanvas(QWidget):
             p.setBrush(color)
             for a in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
                 p.drawEllipse(a, 3, 3)
-        if not panes and not self.drag:
+        if self.drop_preview:
+            rect = self.tile_rect(self.drop_preview).adjusted(2, 2, -2, -2)
+            p.setPen(QPen(QColor(theme.ACCENT), 2, Qt.DashLine))
+            p.setBrush(QColor(0, 161, 214, 45))
+            p.drawRoundedRect(rect, 6, 6)
+        elif not panes and not self.drag:
             p.setPen(theme.qcolor(theme.TEXT2))
-            p.drawText(frame, Qt.AlignCenter, '选择添加工具，在画布上拖出一个格子')
+            hint = '拖入房间，或选择工具绘制空格' if self.room_previews else '选择添加工具，在画布上拖出一个格子'
+            p.drawText(frame, Qt.AlignCenter, hint)
+
+    def room_target(self, pos):
+        for i, pane in enumerate(self.panes):
+            if pane.kind == '画面' and self.tile_rect(pane.box).contains(pos):
+                return self.panes, i
+        x, y = self.units(pos)
+        ratio = (self.creation_ratio or 16/9) / (self.frame().width() / self.frame().height())
+        h = min(250, round(250 / ratio))
+        w = round(h * ratio)
+        x, y = min(SIZE-w, max(0, x-w//2)), min(SIZE-h, max(0, y-h//2))
+        number = max((p.number for p in self.panes if p.kind == '画面'), default=0) + 1
+        panes = [*self.panes, Pane('画面', number, (x, y, x+w, y+h))]
+        return panes, len(panes)-1
+
+    def dragEnterEvent(self, event):
+        rid = bytes(event.mimeData().data(ROOM_MIME)).decode('utf-8', errors='replace')
+        if not self.locked and rid in self.room_previews:
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event):
+        self.drop_preview = None
+        if not self.locked and self.frame().contains(event.position()):
+            panes, index = self.room_target(event.position())
+            self.drop_preview = panes[index].box
+            if reason := problem(panes):
+                self.message.emit(reason)
+                self.drop_preview = None
+            else:
+                event.acceptProposedAction()
+        if self.drop_preview is None:
+            event.ignore()
+        self.update()
+
+    def dragLeaveEvent(self, event):
+        self.drop_preview = None
+        self.update()
+
+    def dropEvent(self, event):
+        self.drop_preview = None
+        self.update()
+        rid = bytes(event.mimeData().data(ROOM_MIME)).decode('utf-8', errors='replace')
+        if self.locked or rid not in self.room_previews or not self.frame().contains(event.position()):
+            return
+        panes, index = self.room_target(event.position())
+        if reason := problem(panes):
+            self.message.emit(reason)
+            return
+        self.roomDropped.emit(rid, panes, index)
+        event.acceptProposedAction()
 
     def mousePressEvent(self, event):
         if self.locked or event.button() != Qt.LeftButton:

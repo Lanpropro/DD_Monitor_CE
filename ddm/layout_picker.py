@@ -43,6 +43,7 @@ class LayoutPicker(QFrame):
         self._resize_area = (available or self.screen().availableGeometry()).adjusted(6, 6, -6, -6)
         self.setMouseTracking(True)
         self._choosing_edit = False
+        self._drawing = {}
         self.presets_page = None
         self.custom_layouts_page = None
         self.layout_presets = getattr(presets_host, 'layout_presets', None)
@@ -55,7 +56,7 @@ class LayoutPicker(QFrame):
         self.header.addWidget(TitleLabel('布局预设'))
         active_layout = layouts.BY_ID.get(current, layouts.BY_ID[layouts.DEFAULT_LAYOUT])
         library = getattr(self.layout_presets, 'free', None)
-        free_pages = library.available() if library else {}
+        self._free_pages = library.available() if library else {}
         current_free = library.applied.get(current) if library else None
         self.current_label = ElidedLabel('当前 · ' + (current_free.name if current_free else active_layout['name']))
         self.current_label.setObjectName('SettingsHint')
@@ -66,10 +67,10 @@ class LayoutPicker(QFrame):
         groups = [(name, group) for name, group in layouts.GROUPS if group]
         active = next((name for name, group in groups if any(item['id'] == current for item in group)), groups[0][0])
         keys = [name for name, _group in groups]
-        if self.layout_presets is not None and (self.layout_presets.items or free_pages):
+        if current_free:
+            active = layouts.CUSTOM_GRID_GROUP
+        if self.layout_presets is not None and self.layout_presets.items:
             keys.append(self.custom_layouts_key)
-            if current in free_pages:
-                active = self.custom_layouts_key
         if presets_host is not None:
             keys.append(self._presets_key)
         tab_labels = {self.custom_layouts_key: '已保存'}
@@ -108,12 +109,12 @@ class LayoutPicker(QFrame):
             from .layout_presets_ui import LayoutPresetsPage
             self._cards[self.custom_layouts_key] = []
             self._sections[self.custom_layouts_key] = []
-            self.custom_layouts_page = LayoutPresetsPage(self, presets_host, free_pages)
+            self.custom_layouts_page = LayoutPresetsPage(self, presets_host)
             outer.addWidget(self.custom_layouts_page, 1)
         if self.layout_presets is not None:
             footer = QHBoxLayout()
-            self.free_layout = ActionButton('编辑自由布局…', self)
-            self.free_layout.clicked.connect(lambda: self._open_free_layout(presets_host))
+            self.free_layout = ActionButton('新建自由布局', self)
+            self.free_layout.clicked.connect(self._open_free_layout)
             footer.addWidget(self.free_layout)
             footer.addStretch(1)
             self.edit_button = ActionButton('修改布局', self)
@@ -137,6 +138,13 @@ class LayoutPicker(QFrame):
 
     def _add_group(self, board, name, group, current):
         cards, sections = [], []
+        if name == layouts.CUSTOM_GRID_GROUP:
+            group = list(group)
+            for index, (key, page) in enumerate(self._free_pages.items()):
+                direction = '竖屏' if layouts.is_portrait_layout(key) else '横屏'
+                group.append(dict(id=key, name=f'{page.name} · {direction}',
+                                  section='我绘制的布局' if index == 0 else '',
+                                  hint=f'{page.name} · {direction}\n{page.video_count} 个画面格，{len(page.sources)} 个弹幕格'))
         for index, item in enumerate(group):
             section = self._section(name, index, item)
             if section:
@@ -151,6 +159,7 @@ class LayoutPicker(QFrame):
             button.setCheckable(True)
             button.setChecked(item['id'] == current)
             button.setProperty('layoutId', item['id'])
+            button.setProperty('layoutSection', section)
             button.setToolTip(item.get('hint') or item['name'])
             if (item['id'] == current and layouts.capacity(current) > 1 and not layouts.snap_grid_size(current)
                     and not self._has_override(current)):
@@ -192,8 +201,8 @@ class LayoutPicker(QFrame):
             self._grid.takeAt(self._grid.count() - 1)
         headings = iter(self._sections[self._group])
         row = column = 0
-        for index, card in enumerate(cards):
-            if self._section(self._group, index, layouts.BY_ID[card.property('layoutId')]):
+        for card in cards:
+            if card.property('layoutSection'):
                 if column:
                     row, column = row + 1, 0
                 self._grid.addWidget(next(headings), row, 0, 1, columns, Qt.AlignLeft)
@@ -252,6 +261,7 @@ class LayoutPicker(QFrame):
 
     def hideEvent(self, event):
         QApplication.instance().removeEventFilter(self)
+        self._drawing.clear()
         self._resize_gesture = None
         self._choosing_edit = False
         self._update_edit_button()
@@ -283,7 +293,12 @@ class LayoutPicker(QFrame):
     def _refresh_icons(self, *_args):
         for cards in self._cards.values():
             for card in cards:
-                item = layouts.BY_ID[card.property('layoutId')]
+                key = card.property('layoutId')
+                if key in self._free_pages:
+                    from .free_layout_editor import thumbnail
+                    card.setIcon(thumbnail(self._free_pages[key].panes, portrait=layouts.is_portrait_layout(key)))
+                    continue
+                item = layouts.BY_ID[key]
                 size = card.iconSize().toTuple()
                 card.setIcon(QIcon(layouts.thumbnail(item['spec'], size=size, danmaku=item.get('danmaku'), preset=True)))
 
@@ -317,6 +332,7 @@ class LayoutPicker(QFrame):
     def _update_edit_button(self):
         if self.edit_button is None:
             return
+        self.free_layout.setVisible(self._group == layouts.CUSTOM_GRID_GROUP)
         self.edit_button.setText('选择要修改的布局' if self._choosing_edit else '修改布局')
         self.edit_button.setVisible(any(layouts.capacity(key) > 1 for key in self.card_ids()))
 
@@ -324,21 +340,44 @@ class LayoutPicker(QFrame):
         self._choosing_edit = not self._choosing_edit
         self._update_edit_button()
 
-    def _open_free_layout(self, host):
+    def _open_free_layout(self, *, key=None):
         from .free_layout_editor import FreeLayoutEditor
+        host = self.layout_presets.host
         self.close()
-        editor = FreeLayoutEditor(host)
-        editor.setAttribute(Qt.WA_DeleteOnClose)
-        editor.setWindowModality(Qt.WindowModal)
-        editor.show()
+        FreeLayoutEditor.open_on_wall(host, key)
 
     def group(self) -> str:
         return self._group
+
+    def offer_drawing(self, path, original_wall, placements, current_direction):
+        # Only this directly returned picker may place the draft's live rooms.
+        chosen = None
+        self.set_group(layouts.CUSTOM_GRID_GROUP)
+        for card in self._cards[self.group()]:
+            key = card.property('layoutId')
+            if key in self._free_pages and key.split(':')[1] == path.stem:
+                page = self._free_pages[key]
+                direction = '竖屏' if layouts.is_portrait_layout(key) else '横屏'
+                if any(original_wall[1]):
+                    self._drawing[key] = (original_wall, page, placements[direction].copy())
+                if chosen is None or direction == current_direction:
+                    chosen = card
+        if chosen is not None:
+            self.current_label.setText('已保存 · 点选卡片上墙')
+            self._grid.activate()
+            chosen.setFocus(Qt.OtherFocusReason)
+            self.scroll.ensureWidgetVisible(chosen, 0, 4)
 
     def card_ids(self) -> list:
         return [card.property('layoutId') for card in self._cards[self.group()]]
 
     def _choose(self, layout_id: str) -> None:
+        if layout_id in self._free_pages:
+            if self._choosing_edit:
+                self._open_free_layout(key=layout_id)
+            elif self.layout_presets.apply(layout_id, drawing=self._drawing.get(layout_id)):
+                self.close()
+            return
         if self._choosing_edit:
             if layouts.capacity(layout_id) > 1:
                 self._edit_layout(layout_id)
@@ -358,7 +397,10 @@ class LayoutPicker(QFrame):
         base = card.property('layoutId')
         menu = QMenu(card)
         menu.aboutToHide.connect(menu.deleteLater)
-        if layouts.capacity(base) > 1:
-            menu.addAction('修改布局', lambda: self._edit_layout(base))
-        menu.addAction('设置快捷键', lambda: edit_shortcut(self, self.layout_presets, base))
+        if base in self._free_pages:
+            menu.addAction('编辑自由布局', lambda: self._open_free_layout(key=base))
+        else:
+            if layouts.capacity(base) > 1:
+                menu.addAction('修改布局', lambda: self._edit_layout(base))
+            menu.addAction('设置快捷键', lambda: edit_shortcut(self, self.layout_presets, base))
         menu.popup(card.mapToGlobal(point))
