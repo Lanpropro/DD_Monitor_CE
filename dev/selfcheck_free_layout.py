@@ -912,8 +912,7 @@ class PlaybackWallTests(unittest.TestCase):
             tile.set_controls_visible(False)
             tile.setAttribute(Qt.WA_UnderMouse, False)
         self.assertTrue(w.layout_presets.apply(key))
-        control = wall.layout_control
-        self.assertTrue(control._pending_restacks)
+        self.assertTrue(wall._pending_restacks)
         for tile in wall.tiles:
             self.assertEqual(tile.video_danmaku.geometry(), tile.video.geometry())
             self.assertLessEqual(tile.bottom.layout_top + tile.bottom.height(), tile.height())
@@ -921,8 +920,8 @@ class PlaybackWallTests(unittest.TestCase):
         key, _, _ = self.save_design(w, panes[:1])
         self.assertTrue(w.layout_presets.apply(key))
         QTest.qWait(360)
-        self.assertFalse(control._pending_restacks)
-        self.assertFalse(control._restack_timer.isActive())
+        self.assertFalse(wall._pending_restacks)
+        self.assertFalse(wall._restack_timer.isActive())
         self.assertEqual(len(wall.tiles), 1)
 
     def test_locked_and_applied_free_wall_share_the_custom_grid_veil(self):

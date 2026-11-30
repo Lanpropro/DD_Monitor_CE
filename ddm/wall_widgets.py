@@ -69,6 +69,10 @@ class WallGrid(QWidget):
         self.setAcceptDrops(bool(self.snap_grid.size))
         self.tiles: list[Tile] = []
         self._retired_tiles = deque()
+        self._switching_live = False
+        self._pending_restacks = {}
+        self._restack_timer = QTimer(self, interval=16)
+        self._restack_timer.timeout.connect(self.layout_control.restack_next_tile)
         self.picture_in_picture_tiles = None
         self.picture_in_picture_columns = 0
         self.picture_in_picture_primary = 0
