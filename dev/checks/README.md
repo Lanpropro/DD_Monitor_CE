@@ -323,7 +323,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_plugin_replacements](../selfcheck_plugin_replacements.py) | 单项执行；临时插件与内存设置，组合包迁移、独立禁用、设置继承和失败清理，不读取真实账号 |
 | [selfcheck_release_metadata](../selfcheck_release_metadata.py) | `offline` |
 | [selfcheck_hotfix_updates](../selfcheck_hotfix_updates.py) | `smoke` / `offline`；同版本修订号、hotfix 标签、包校验与回滚；根入口 `run.cmd --check-hotfix-updates` |
-| [selfcheck_update_install](../selfcheck_update_install.py) | 单项执行；临时更新目录验证回滚、目标访问检查、有限重试和失败记录的版本归属；Windows 下只读检查运行中的 Python 映像并使用临时文件句柄验证占用；不操作真实安装。根目录 `run.cmd --check-update-install` 联合执行更新、安装脚本、更新页和设置进程回归 |
+| [selfcheck_update_install](../selfcheck_update_install.py) | 单项执行；临时更新目录验证增量重建、全量回退、图标变体、回滚、目标访问检查、有限重试和失败记录的版本归属；Windows 下只读检查运行中的 Python 映像并使用临时文件句柄验证占用；不操作真实安装。根目录 `run.cmd --check-update-install` 联合执行更新、安装脚本、更新页和设置进程回归 |
 | [selfcheck_legacy_cleanup](../selfcheck_legacy_cleanup.py) | `offline`；历史包哈希、备份迁移、用户数据及链接保护 |
 | [selfcheck_update_notifications](../selfcheck_update_notifications.py) | 单项执行前核对 |
 | [selfcheck_windows_version](../selfcheck_windows_version.py) | 单项执行前核对 |

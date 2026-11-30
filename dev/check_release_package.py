@@ -20,6 +20,7 @@ sys.path.insert(0, str(repo))
 from ddm.version import DISPLAY_NAME, VERSION, VERSION_TAG
 from ddm.legacy_cleanup import INVENTORY
 from ddm.update_version import app_tag, revision
+from build_update_delta import verify_delta
 name = f"{DISPLAY_NAME}-{VERSION_TAG}"
 source = results / name
 exe = results / DISPLAY_NAME
@@ -84,6 +85,8 @@ number = revision(metadata.get('revision', 0))
 assert base == VERSION and (not tag_revision or tag_revision == number)
 assert number == revision(build_metadata.get('revision', 0))
 assert metadata["url"].endswith(f"/{tag}/{remote_name}")
+if 'delta' in metadata:
+    verify_delta(metadata, archive, results)
 build = json.loads((exe / "ddm-build.json").read_text(encoding="utf-8-sig"))
 assert build == {"version": VERSION, "update_protocol": 1, "platform": "windows-x64",
                  "source_commit": build_metadata['source_commit'], "revision": number, "diagnostics_protocol": 1}

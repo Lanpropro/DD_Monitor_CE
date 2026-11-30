@@ -687,6 +687,7 @@ def check_host_save_validation():
     from unittest.mock import Mock
     from ddm.dialogs import SettingsDialog
     from ddm.settings_host import SettingsHost
+    from ddm.settings_pages import PAGE_INDEX
     default_dialog = SettingsDialog(config.DEFAULT_SETTINGS, {}, preview=True)
     available = default_dialog.screen().availableGeometry()
     assert default_dialog.width() == min(1200, available.width() - 48)
@@ -696,7 +697,7 @@ def check_host_save_validation():
     dialog.confirm_button.isEnabled.return_value = True
     dialog.result.return_value = SettingsDialog.Accepted
     dialog.enabled_plugins.return_value = {'fixture'}
-    dialog._loaded_pages = {8: SimpleNamespace(install_requested=False)}
+    dialog._loaded_pages = {PAGE_INDEX['updates']: SimpleNamespace(install_requested=False)}
     dialog.restart_requested = True
     applied = []
     client = SimpleNamespace(_send=Mock(), closing=False)
@@ -705,7 +706,8 @@ def check_host_save_validation():
                              _apply_settings_dialog=lambda adapter, before: applied.append((adapter, before)))
     order = []
     session = SimpleNamespace(dialog=dialog, client=client, window=window, before='before',
-                              values=lambda: {'auto_update': True}, sync=Mock(), pending_apply=None)
+                              values=lambda: {'auto_update': True}, sync=Mock(), pending_apply=None,
+                              recording_settings_entry=None)
     changes = {'settings': {'default_volume': 17}, 'shortcuts': {'edit': 'E'}}
     SettingsHost.save(session, changes)
     assert not applied, 'Must wait for the worker to detach and close'
@@ -713,6 +715,8 @@ def check_host_save_validation():
     SettingsHost.save(session, changes)
     client._send.assert_called_once_with({'kind': 'host-saved'})
     SettingsHost.handle(session, {'kind': 'result'})
+    assert not applied and session.pending_apply is not None
+    SettingsHost.handle(session, {'kind': 'result', 'host_saved': True})
     assert order == ['closed']
     adapter, before = applied.pop()
     assert adapter.settings() == {'default_volume': 17, 'auto_update': True}
