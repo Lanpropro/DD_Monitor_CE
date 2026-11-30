@@ -145,18 +145,13 @@ class WallRoomCards(QWidget):
         area = host.wall._corner_area()
         self.aspect = max(1, area.width()) / max(1, area.height())
         canvas.installEventFilter(self)
+        follows = {str(item.room['room_id']): item for item in host.sidebar.items()}
         for tile in host.wall.tiles:
             rid = str(tile.room.get('room_id') or '')
             if not rid:
                 continue
-            name = str(tile.room.get('uname') or rid)
             self.tiles[rid] = tile
-            cover = tile.room.get('cover')
-            canvas.room_previews[rid] = (name, None)
-            if isinstance(cover, QPixmap) and not cover.isNull():
-                self.set_preview(rid, cover)
-        self.canvas.room_avatars.update({str(item.room['room_id']): item.thumb.face_pixmap()
-                                         for item in host.sidebar.items() if item.thumb.face_pixmap() is not None})
+            self.remember_room(rid, tile.room, follows.get(rid))
         self.timer = QTimer(self, interval=8, timerType=Qt.PreciseTimer)
         self.timer.timeout.connect(self.refresh_frame)
 
@@ -213,6 +208,17 @@ class WallRoomCards(QWidget):
             return self.host.players.get(tile)
         return None
 
+    def remember_room(self, rid, room, item):
+        follow = item.room if item is not None else {}
+        name = str(follow.get('uname') or room.get('uname') or rid)
+        _, pix = self.canvas.room_previews.get(rid, ('', room.get('cover')))
+        if not isinstance(pix, QPixmap) or pix.isNull():
+            pix = None
+        self.canvas.room_previews[rid] = (name, pix)
+        if item is not None and (avatar := item.thumb.face_pixmap()) is not None:
+            self.canvas.room_avatars[rid] = avatar
+        return name, pix
+
     def room_info(self, rid):
         tile = self.tiles.get(rid)
         item = next((i for i in self.host.sidebar.items() if str(i.room['room_id']) == rid), None)
@@ -220,16 +226,13 @@ class WallRoomCards(QWidget):
             item.room if item is not None else None)
         if room is None:
             return None
-        if item is not None and item.thumb.face_pixmap() is not None:
-            self.canvas.room_avatars[rid] = item.thumb.face_pixmap()
-        elif rid not in self.canvas.room_avatars:
+        name, pix = self.remember_room(rid, room, item)
+        if rid not in self.canvas.room_avatars:
             from .images import load_room_avatar
             self.canvas.room_avatars[rid] = load_room_avatar(rid)
-        name, pix = self.canvas.room_previews.get(rid, (room.get('uname') or rid, room.get('cover')))
-        self.canvas.room_previews[rid] = (name, pix if isinstance(pix, QPixmap) else None)
         stream = self.streams.get(rid)
         player = self.wall_player(rid) or (stream.player if stream else None)
-        return name, self.canvas.room_previews[rid][1], video_aspect(player)
+        return name, pix, video_aspect(player)
 
     def sync_sources(self):
         placed = set(self.canvas.placements.values())
