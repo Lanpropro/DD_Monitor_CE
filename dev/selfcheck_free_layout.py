@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent
+from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QKeyEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -592,6 +592,50 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertFalse(pair[key].fitted)
         self.assertTrue(pair[key.replace('landscape','portrait')].fitted)
         self.assertEqual(pair[key].geometry(w.wall._corner_area(), False)[0], before)
+
+    def test_original_wall_has_pip_chrome_on_hover_and_keyboard_focus(self):
+        from ddm.pip_window import PictureInPictureButton
+        w = self.host(2, '2x2')
+        e = self.start_drawing(w)
+        preview = e.cards
+        self.assertIsInstance(preview.use_layout, PictureInPictureButton)
+        self.assertIsInstance(preview.dismiss, PictureInPictureButton)
+        self.assertEqual(preview.map.geometry(), preview.rect())
+        self.assertEqual(preview.use_layout.accessibleName(), '沿用原墙排布')
+        e.canvas.setFocus()
+        QApplication.sendEvent(preview, QEvent(QEvent.Leave))
+        self.assertTrue(preview.use_layout.isHidden() and preview.dismiss.isHidden())
+        crop = preview.geometry()
+        idle = e.canvas.grab(crop).toImage()
+        e.show_wall.click()
+        behind = e.canvas.grab(crop).toImage()
+        self.assertEqual(idle.pixelColor(0, 0), behind.pixelColor(0, 0))
+        self.assertNotEqual(idle.pixelColor(idle.width()//2, idle.height()//2),
+                            behind.pixelColor(behind.width()//2, behind.height()//2))
+        e.show_wall.click()
+        pt = preview.rect().center()
+        QApplication.sendEvent(preview, QEnterEvent(QPointF(pt), QPointF(pt), QPointF(preview.mapToGlobal(pt))))
+        for button in (preview.use_layout, preview.dismiss):
+            self.assertTrue(button.isVisible())
+            self.assertTrue(preview.rect().contains(button.geometry()))
+            self.assertEqual(button.width(), 24)
+        self.assertNotEqual(e.canvas.grab(crop).toImage(), idle)
+        self.assertEqual(preview.map.geometry(), preview.rect())
+        QTest.mouseClick(preview.use_layout, Qt.LeftButton)
+        self.assertEqual(len(e.panes), 4)
+        e.undo_button.click()
+        QTest.mouseClick(preview.dismiss, Qt.LeftButton)
+        self.assertTrue(preview.isHidden())
+        self.assertFalse(e.show_wall.isChecked())
+        e.show_wall.click()
+        QApplication.sendEvent(preview, QEvent(QEvent.Leave))
+        preview.setFocus(Qt.TabFocusReason)
+        APP.processEvents()
+        self.assertTrue(preview.use_layout.isVisible())
+        e.canvas.setFocus()
+        QApplication.sendEvent(preview, QEvent(QEvent.Leave))
+        self.assertTrue(preview.use_layout.isHidden())
+        e.cancel()
 
     def test_drawer_slide_reverses_without_jumping(self):
         w = self.host(0, '2x2')

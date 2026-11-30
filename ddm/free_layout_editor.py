@@ -226,6 +226,7 @@ class FreeLayoutEditor(QDialog):
             self.show_wall.setEnabled(bool(self.cards.panes))
             side.addWidget(self.show_wall)
             self.show_wall.toggled.connect(self.cards.setVisible)
+            self.cards.dismiss.clicked.connect(self.show_wall.click)
             self.cards.setVisible(self.show_wall.isChecked())
             self.copy_wall = self.cards.use_layout
             self.copy_wall.clicked.connect(self.import_wall)
