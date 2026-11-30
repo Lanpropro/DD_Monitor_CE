@@ -14,7 +14,6 @@ from shiboken6 import isValid
 from . import motion, theme
 from .corner_geometry import continuous_path
 from .danmaku_content import content_html, content_runs
-from .images import AvatarLoader
 from .playback_controls import _icon_color
 from .sidebar_drag import ROOM_MIME
 from .super_chat_model import SC_BODY_PADDING, SC_CONTENT_COLOR, SC_PRICE_COLOR, SC_USER_COLOR, format_price, format_remaining, order_super_chats, remaining_seconds, super_chat_palette
@@ -237,8 +236,6 @@ class DanmakuPanel(QFrame):
         self._blocks: list[dict] = []            # 每条消息的原始信息
         self._message_epoch = 0
         self._images: dict = {}                  # 表情图 / 粉丝牌底图：url -> 图片
-        self._loading_emoticons: set[str] = set()
-        self._emoticon_loaders: list = []
         self._has_content = False
         self._base_size = self.BASE_FONT_SIZE
         self._font_family = theme.danmaku_font_family()
@@ -656,10 +653,10 @@ class DanmakuPanel(QFrame):
 
     # ---- 表情 ----
     def _ensure_emoticon(self, url: str) -> None:
-        return self.document_control.ensure_emoticon(url, loader_type=AvatarLoader, thread_running=_is_running)
+        return self.document_control.ensure_emoticon(url)
 
     def _on_emoticon_loaded(self, url: str, pixmap) -> None:
-        return self.document_control.on_emoticon_loaded(url, pixmap)
+        return self.document_control.on_emoticon_loaded(url, pixmap.toImage())
 
     def clear(self) -> None:
         return self.document_control.clear()

@@ -1,7 +1,43 @@
 """Qt image workers; image API owns canonical cache paths, generation tokens and loaders."""
-from PySide6.QtCore import QThread, Signal
+from concurrent.futures import Future
+from functools import partial
+
+from PySide6.QtCore import QCoreApplication, QThread, QThreadPool, Signal
 from PySide6.QtGui import QImage, QPixmap
 from . import image_cache, qt_lifecycle
+
+
+def panel_emoticon_pool():
+    app = QCoreApplication.instance()
+    pool = getattr(app, '_panel_emoticon_pool', None)
+    if pool is None:
+        pool = app._panel_emoticon_pool = QThreadPool(app)
+        pool.setMaxThreadCount(4)
+        app.aboutToQuit.connect(pool.clear)
+    return pool
+
+
+def _load_panel_emoticon(future, url, stamp):
+    if not future.set_running_or_notify_cancel():
+        return
+    from . import images
+
+    image = None
+    try:
+        kind = 'emoticons'
+        if image_cache.begin(images.REPO, kind, {url: images._image_candidates(url, kind)}, stamp):
+            pixmap = images.load_pixmap(url, kind, stamp=stamp)
+            if pixmap is not None:
+                image = pixmap.toImage()
+    except Exception:  # noqa: BLE001 - failed downloads may be retried by later messages.
+        pass
+    future.set_result(image)
+
+
+def queue_panel_emoticon(pool, url):
+    future = Future()
+    pool.start(partial(_load_panel_emoticon, future, url, image_cache.ticket()))
+    return future
 
 
 class FirstFrameCover(QThread):
