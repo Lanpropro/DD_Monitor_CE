@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QKeyEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
@@ -41,6 +41,36 @@ class DrawingTests(unittest.TestCase):
         rect = self.c.tile_rect(pane.box)
         tolerance = (self.c.frame().width() + ratio*self.c.frame().height()) / 1000
         self.assertAlmostEqual(rect.width(), rect.height()*ratio, delta=tolerance)
+
+    def test_video_brush_selects_moves_and_resizes_existing_pane(self):
+        w, c = self.w, self.c
+        w.add_video.click()
+        QTest.mousePress(c, Qt.LeftButton, pos=self.point(.12, .12))
+        QTest.mouseRelease(c, Qt.LeftButton, pos=self.point(.42, .42))
+        self.assertTrue(w.add_video.isChecked())
+        def hover(pos):
+            QApplication.sendEvent(c, QMouseEvent(QEvent.MouseMove, QPointF(pos), QPointF(c.mapToGlobal(pos)),
+                                                  Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+
+        hover(self.point(.78, .71))
+        self.assertEqual(c.cursor().shape(), Qt.CrossCursor)
+        center = self.point(.25, .26)
+        hover(center)
+        self.assertEqual(c.cursor().shape(), Qt.SizeAllCursor)
+        self.assertTrue(w.add_video.isChecked())
+        QTest.mouseClick(c, Qt.LeftButton, pos=center)
+        self.assertFalse(w.add_video.isChecked())
+        self.assertEqual(c.indices, {0})
+        w.add_video.click()
+        box = c.tile_rect(w.panes[0].box)
+        edge = QPoint(round(box.right()-2), round(box.center().y()))
+        hover(edge)
+        self.assertEqual(c.cursor().shape(), Qt.SizeHorCursor)
+        QTest.mousePress(c, Qt.LeftButton, pos=edge)
+        QTest.mouseRelease(c, Qt.LeftButton, pos=edge+QPoint(30, 0))
+        self.assertFalse(w.add_video.isChecked())
+        self.assertEqual(len(w.panes), 1)
+        self.assertGreater(c.tile_rect(w.panes[0].box).width(), box.width()+25)
 
     def test_grid_switch_repaints_only_the_guides(self):
         switch = self.w.grid_switch
@@ -443,8 +473,9 @@ class PlaybackWallTests(unittest.TestCase):
         self.drop(editor, '101', 690, 180)
         self.assertEqual(len(editor.panes), 2)
         self.assertEqual(editor.placements['横屏'], {1: '103', 2: '101'})
-        editor.unplace.click()
+        editor.delete.click()
         self.assertEqual(editor.placements['横屏'], {1: '103'})
+        self.assertEqual(len(editor.panes), 1)
         editor.undo_button.click()
         editor.add_video.click()
         QTest.mouseClick(editor.canvas, Qt.LeftButton, pos=editor.canvas.tile_rect((70, 650, 70, 650)).topLeft().toPoint())
@@ -515,6 +546,19 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertFalse(drawer.scroll.isVisible())
             drawer.toggle.click()
             self.assertTrue(drawer.scroll.isVisible())
+            handle = drawer.toggle
+            self.assertLess(handle.y(), drawer.body.y())
+            for dy, expanded in ((45, False), (-45, True)):
+                point = handle.rect().center()
+                start = handle.mapToGlobal(point)
+                QTest.mousePress(handle, Qt.LeftButton, pos=point)
+                end = start + QPoint(0, dy)
+                for kind, button, buttons in ((QEvent.MouseMove, Qt.NoButton, Qt.LeftButton),
+                                              (QEvent.MouseButtonRelease, Qt.LeftButton, Qt.NoButton)):
+                    QApplication.sendEvent(handle, QMouseEvent(kind, QPointF(handle.mapFromGlobal(end)),
+                        QPointF(end), button, buttons, Qt.NoModifier))
+                self.assertEqual(handle.isChecked(), expanded)
+                self.assertEqual(drawer.scroll.isVisible(), expanded)
         w._build_arrangement('portrait')
         APP.processEvents()
         self.assertEqual(editor.direction, '竖屏')
@@ -602,13 +646,58 @@ class PlaybackWallTests(unittest.TestCase):
         frame = Future()
         frame.set_result(dict(format='bgr0', w=80, h=45, stride=320,
                               data=bytes((50, 112, 237, 0)) * (80*45)))
-        preview.frame = rid, frame
+        preview.pending[rid] = frame
         preview.refresh_frame()
         crop = preview.geometry().adjusted(-4, -4, 4, 4)
         image = e.canvas.grab(crop).toImage()
         center = cell.center().toPoint() + QPoint(4, 4)
         self.assertEqual(image.pixelColor(center*image.devicePixelRatio()).getRgb(), (237, 112, 50, 255))
         e.cancel()
+
+    def test_placed_video_uses_follow_avatar_and_nickname(self):
+        from PySide6.QtGui import QColor, QPixmap
+        from ddm.super_chat_avatar import paint_sc_avatar
+        w = self.host(1, '2x2')
+        tile = w.wall.tiles[0]
+        tile.room['uname'] = 'CS-advent'
+        face = QPixmap(30, 30)
+        face.fill(QColor('#f15a38'))
+        w.sidebar.items()[0].set_room_avatar(face)
+        e = self.start_drawing(w)
+        self.drop(e, '101', 400, 300)
+        with patch('ddm.super_chat_avatar.paint_sc_avatar', wraps=paint_sc_avatar) as draw_avatar:
+            e.canvas.grab(e.canvas.tile_rect(e.panes[0].box).toAlignedRect())
+        self.assertTrue(any(args[2] is not None and args[2].cacheKey() == face.cacheKey()
+                            and args[3] == 'CS-advent' for args, _ in draw_avatar.call_args_list))
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            e.cancel()
+
+    def test_slow_room_does_not_block_other_frame_and_placed_picture_uses_display_size(self):
+        from concurrent.futures import Future
+        from unittest.mock import Mock
+        w = self.host(2, '2x2')
+        e = self.start_drawing(w)
+        p = e.cards
+        self.drop(e, '102', 340, 240)
+        e.commit_edit([replace(e.panes[0], box=(0, 0, 1000, 800))], 0)
+        pending, ready = Future(), Future()
+        ready.set_result(dict(format='bgr0', w=1280, h=720, stride=5120,
+                              data=bytes((50, 112, 237, 0)) * (1280*720)))
+        p.pending.update({'101': pending, '102': ready})
+        with patch.dict(w.players, {t: Mock(state='playing', request_video_frame=Mock(return_value=None))
+                                    for t in w.wall.tiles}):
+            p.refresh_frame()
+        pix = e.canvas.room_previews['102'][1]
+        self.assertIs(p.pending['101'], pending)
+        target = p.target_sizes()['102']
+        self.assertGreater(pix.width(), 256)
+        expected = QSize(1280, 720).scaled(target.boundedTo(QSize(1280, 720)), Qt.KeepAspectRatio)
+        self.assertEqual(pix.size(), expected)
+        self.assertGreater(pix.height(), 144)
+        self.assertEqual(pix.toImage().pixelColor(10, 10).alpha(), 255)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            e.cancel()
+        self.assertFalse(p.pending)
 
     def test_original_wall_has_pip_chrome_on_hover_and_keyboard_focus(self):
         from ddm.pip_window import PictureInPictureButton
@@ -691,7 +780,7 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertFalse(e.add_chat.isChecked())
         e.cancel()
 
-    def test_follow_drag_from_empty_wall_starts_only_on_apply(self):
+    def test_follow_drag_starts_temporary_playback_and_saves_only_geometry(self):
         w = self.host(0, '2x2')
         editor = self.start_drawing(w)
         w.sidebar.add_room(dict(room_id='555', uname='新关注', live=True))
@@ -699,7 +788,8 @@ class PlaybackWallTests(unittest.TestCase):
         canvas = editor.canvas
         editor.ratio.setCurrentText('1:1')
         pos = QPoint(40, 18)
-        with patch('ddm.sidebar_drag.widget_at', return_value=canvas):
+        with patch('ddm.sidebar_drag.widget_at', return_value=canvas), patch(
+                'ddm.free_layout_stream.StreamResolver.start', autospec=True) as start_preview:
             QTest.mousePress(item, Qt.LeftButton, pos=QPoint(4, 4))
             QApplication.sendEvent(item, QMouseEvent(QEvent.MouseMove, QPointF(pos),
                 QPointF(item.mapToGlobal(pos)), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
@@ -708,12 +798,25 @@ class PlaybackWallTests(unittest.TestCase):
             session.position = canvas.mapToGlobal(canvas.frame().center().toPoint())
             self.assertTrue(session.finish())
         self.assertEqual(canvas.placements, {1: '555'})
+        stream = editor.cards.streams['555']
+        worker = stream.resolver
+        start_preview.assert_called_once()
+        self.assertIn(worker, w._resolvers_running)
+        self.assertEqual(canvas.room_status['555'], '正在连接…')
+        with patch('ddm.free_layout_stream.TilePlayer') as player:
+            worker.resolved.emit('555', 'sample-url', 250, 'web', [])
+            player.assert_called_once_with(stream.surface, stream, silent=True)
+            player.return_value.play.assert_called_once_with('sample-url', 'web', headers={}, options=('audio=no',))
         rect = canvas.tile_rect(editor.panes[0].box)
         self.assertAlmostEqual(rect.width()/rect.height(), 16/9, delta=.012)
         self.assertIn('暂无直播尺寸', editor.hint.text())
         w.start_tile.assert_not_called()
         editor.save_button.click()
         self.assertNotIn('555', editor.path.read_text(encoding='utf-8'))
+        self.assertTrue(stream.closed)
+        self.assertTrue(worker.is_cancelled())
+        player.return_value.release.assert_called_once()
+        worker.finished.emit()
         picker = w.sidebar._picker
         key, = w.layout_presets.free.available()
         picker._choose(key)
@@ -724,7 +827,14 @@ class PlaybackWallTests(unittest.TestCase):
     def test_wall_drawer_remembers_grid_visibility_outside_the_preset(self):
         w = self.host(0, '2x2')
         editor = self.start_drawing(w)
-        self.assertTrue(editor.drawer.isAncestorOf(editor.grid_switch))
+        from ddm.ui import ToggleSwitch
+        for control in (editor.grid_switch, editor.show_wall, editor.snap):
+            self.assertIsInstance(control, ToggleSwitch)
+            self.assertTrue(editor.drawer.isAncestorOf(control))
+        for button in (editor.duplicate, editor.delete, editor.undo_button, editor.preview, editor.drawer.toggle):
+            self.assertFalse(button.text())
+            self.assertTrue(button.accessibleName())
+            self.assertTrue(button.toolTip())
         saved = editor.saved
         QTest.mouseClick(editor.grid_switch, Qt.LeftButton)
         QTest.mouseClick(editor.views.buttons['竖屏'], Qt.LeftButton)

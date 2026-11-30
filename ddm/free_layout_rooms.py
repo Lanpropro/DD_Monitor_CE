@@ -1,8 +1,8 @@
 """Transient room sources and previews for the wall drawing session."""
-from itertools import cycle
+from time import monotonic
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRectF, QSizeF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .pip_geometry import video_aspect
@@ -12,6 +12,26 @@ from .corner_geometry import continuous_path
 
 
 ROOM_MIME = 'application/x-ddm-free-layout-room'
+
+
+def paint_room_identity(painter, rect, name, avatar):
+    if rect.width() < 104 or rect.height() < 44:
+        return
+    from .super_chat_avatar import paint_sc_avatar
+    painter.save()
+    font = QFont(painter.font())
+    font.setPixelSize(13)
+    font.setBold(True)
+    painter.setFont(font)
+    nick = painter.fontMetrics().elidedText(name, Qt.ElideRight, int(rect.width() - 51))
+    badge = QRectF(rect.x() + 7, rect.y() + 7, painter.fontMetrics().horizontalAdvance(nick) + 37, 26)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(16, 20, 26, 200))
+    painter.drawRoundedRect(badge, 13, 13)
+    paint_sc_avatar(painter, QRectF(badge.x() + 3, badge.y() + 3, 20, 20), avatar, name)
+    painter.setPen(Qt.white)
+    painter.drawText(badge.adjusted(28, 0, -5, 0), Qt.AlignVCenter | Qt.AlignLeft, nick)
+    painter.restore()
 
 
 class WallMap(QWidget):
@@ -55,12 +75,8 @@ class WallMap(QWidget):
                 image = QRectF(QPointF(), size)
                 image.moveCenter(rect.center())
                 painter.drawPixmap(image, pix, QRectF(pix.rect()))
-            if name and (pix is None or rid == self.hover_room) and rect.height() >= 20 and rect.width() >= 36:
-                label = rect.adjusted(0, max(0, rect.height()-19), 0, 0)
-                painter.fillRect(label, QColor(18, 23, 30, 190))
-                painter.setPen(Qt.white)
-                painter.drawText(label.adjusted(3, 0, -2, 0), Qt.AlignVCenter,
-                                 painter.fontMetrics().elidedText(name, Qt.ElideRight, max(1, int(label.width())-5)))
+            if name and (pix is None or rid == self.hover_room):
+                paint_room_identity(painter, rect, name, self.preview.canvas.room_avatars.get(rid))
         for pane in self.preview.panes:
             if pane.kind == '弹幕':
                 rect = self.cell_rect(pane)
@@ -113,7 +129,9 @@ class WallRoomCards(QWidget):
         self.panes = panes
         self.rooms = rooms
         self.tiles = {}
-        self.frame = None
+        self.streams = {}
+        self.pending = {}
+        self.last_request = {}
         self.setAccessibleName('原墙画中画预览')
         self.setFocusPolicy(Qt.TabFocus)
         self.hovered = False
@@ -137,8 +155,9 @@ class WallRoomCards(QWidget):
             canvas.room_previews[rid] = (name, None)
             if isinstance(cover, QPixmap) and not cover.isNull():
                 self.set_preview(rid, cover)
-        self.queue = cycle(self.tiles)
-        self.timer = QTimer(self, interval=250)
+        self.canvas.room_avatars.update({str(item.room['room_id']): item.thumb.face_pixmap()
+                                         for item in host.sidebar.items() if item.thumb.face_pixmap() is not None})
+        self.timer = QTimer(self, interval=16, timerType=Qt.PreciseTimer)
         self.timer.timeout.connect(self.refresh_frame)
 
     def eventFilter(self, watched, event):
@@ -188,48 +207,130 @@ class WallRoomCards(QWidget):
         if old in controls or new in controls:
             self.update_controls()
 
-    def room_info(self, rid):
-        """Resolve one drag. Only the existing stream can supply a measured display aspect."""
+    def wall_player(self, rid):
         tile = self.tiles.get(rid)
         if tile is not None and str(tile.room.get('room_id') or '') == rid:
-            name, cover = self.canvas.room_previews[rid]
-            return name, cover, video_aspect(self.host.players.get(tile))
-        room = next((r for r in self.host.sidebar.rooms() if str(r['room_id']) == rid), None)
-        if room is not None:
-            cover = room.get('cover')
-            return str(room.get('uname') or rid), cover if isinstance(cover, QPixmap) else None, None
+            return self.host.players.get(tile)
         return None
+
+    def room_info(self, rid):
+        tile = self.tiles.get(rid)
+        item = next((i for i in self.host.sidebar.items() if str(i.room['room_id']) == rid), None)
+        room = tile.room if tile is not None and str(tile.room.get('room_id') or '') == rid else (
+            item.room if item is not None else None)
+        if room is None:
+            return None
+        if item is not None and item.thumb.face_pixmap() is not None:
+            self.canvas.room_avatars[rid] = item.thumb.face_pixmap()
+        elif rid not in self.canvas.room_avatars:
+            from .images import load_room_avatar
+            self.canvas.room_avatars[rid] = load_room_avatar(rid)
+        name, pix = self.canvas.room_previews.get(rid, (room.get('uname') or rid, room.get('cover')))
+        self.canvas.room_previews[rid] = (name, pix if isinstance(pix, QPixmap) else None)
+        stream = self.streams.get(rid)
+        player = self.wall_player(rid) or (stream.player if stream else None)
+        return name, self.canvas.room_previews[rid][1], video_aspect(player)
+
+    def sync_sources(self):
+        placed = set(self.canvas.placements.values())
+        for rid in self.streams.keys() - placed:
+            self.streams.pop(rid).close()
+            self.pending.pop(rid, None)
+            self.last_request.pop(rid, None)
+            self.canvas.room_status.pop(rid, None)
+            self.canvas.room_previews.pop(rid, None)
+        for rid in placed:
+            tile = self.tiles.get(rid)
+            if rid in self.streams or (tile is not None and str(tile.room.get('room_id') or '') == rid):
+                continue
+            room = next((r for r in self.host.sidebar.rooms() if str(r['room_id']) == rid), None)
+            if room is not None:
+                from .free_layout_stream import DrawingStream
+                self.room_info(rid)
+                stream = DrawingStream(self.host, self.canvas, room)
+                self.streams[rid] = stream
+                stream.statusChanged.connect(self.set_status)
+                stream.start()
+        self.timer.setInterval(16)
+        if self.tiles or self.streams:
+            self.timer.start()
+        else:
+            self.timer.stop()
+
+    def stop(self):
+        self.timer.stop()
+        self.pending.clear()
+        self.last_request.clear()
+        for stream in self.streams.values():
+            stream.close()
+        self.streams.clear()
+
+    def set_status(self, rid, text):
+        self.canvas.room_status[rid] = text
+        self.canvas.update()
 
     def set_preview(self, rid, pixmap):
         name = self.canvas.room_previews[rid][0]
-        small = pixmap.scaled(256, 144, Qt.KeepAspectRatio) if pixmap.width() > 256 or pixmap.height() > 144 else pixmap
-        self.canvas.room_previews[rid] = (name, small)
+        self.canvas.room_previews[rid] = (name, pixmap)
+        self.canvas.room_status.pop(rid, None)
+        for pane in self.canvas.panes:
+            if pane.kind == '画面' and self.canvas.placements.get(pane.number) == rid:
+                self.canvas.update(self.canvas.tile_rect(pane.box).toAlignedRect())
         if self.isVisible():
-            self.map.update()
-        if rid in self.canvas.placements.values():
-            self.canvas.update()
+            for key, rect in self.map.cells():
+                if key == rid:
+                    self.map.update(rect.toAlignedRect())
+
+    def target_sizes(self):
+        sizes = {rid: rect.size() for rid, rect in self.map.cells() if rid} if self.isVisible() else {}
+        for pane in self.canvas.panes:
+            rid = self.canvas.placements.get(pane.number) if pane.kind == '画面' else None
+            if rid:
+                rect = self.canvas.tile_rect(pane.box)
+                sizes[rid] = rect.size().expandedTo(sizes.get(rid, QSizeF()))
+        dpr = self.canvas.devicePixelRatioF()
+        return {key: (size * dpr).toSize() for key, size in sizes.items()}
 
     def refresh_frame(self):
-        # At most one async readback at a time across the wall. Never wait in the UI thread.
-        if self.frame is not None:
-            rid, future = self.frame
+        sizes = self.target_sizes()
+        for rid, future in tuple(self.pending.items()):
             if not future.done():
-                return
-            self.frame = None
-            if not future.cancelled() and future.exception() is None:
-                data = future.result()
-                if data and data.get('format') == 'bgr0':
-                    width, height, stride = data['w'], data['h'], data['stride']
-                    if width > 0 and height > 0 and stride >= width*4 and len(data['data']) >= height*stride:
-                        image = QImage(data['data'], width, height, stride, QImage.Format_RGB32)
-                        small = image.scaled(256, 144, Qt.KeepAspectRatio, Qt.FastTransformation)
-                        # mpv's fourth byte is padding. Drop it on the thumbnail before Qt composites the corners.
-                        self.set_preview(rid, QPixmap.fromImage(small.convertToFormat(QImage.Format_RGB888)))
-        rid = next(self.queue, None)
-        if rid is not None and (rid in self.canvas.placements.values() or self.isVisible()):
-            tile = self.tiles[rid]
-            player = self.host.players.get(tile)
-            if player is not None and str(tile.room.get('room_id') or '') == rid:
-                future = player.request_video_frame()
-                if future is not None:
-                    self.frame = (rid, future)
+                continue
+            del self.pending[rid]
+            if rid in sizes and not future.cancelled() and future.exception() is None:
+                pix = frame_pixmap(future.result(), sizes[rid])
+                if pix is not None:
+                    self.set_preview(rid, pix)
+        # Pace each source separately. One slow stream cannot hold up the others.
+        now = monotonic()
+        playing = {}
+        for rid in sizes:
+            stream = self.streams.get(rid)
+            player = stream.player if stream else self.wall_player(rid)
+            if player is not None and player.state == 'playing':
+                playing[rid] = player
+        started = 0
+        for rid in sorted(playing, key=lambda r: self.last_request.get(r, 0)):
+            if started == 2 or len(self.pending) >= 4:
+                break
+            if rid in self.pending or now - self.last_request.get(rid, 0) < .030:
+                continue
+            future = playing[rid].request_video_frame()
+            if future is not None:
+                self.pending[rid] = future
+                self.last_request[rid] = now
+                started += 1
+        self.timer.setInterval(16 if self.pending or playing else 100)
+
+
+def frame_pixmap(data, size):
+    if not data or data.get('format') != 'bgr0' or size.isEmpty():
+        return None
+    width, height, stride = data['w'], data['h'], data['stride']
+    if width <= 0 or height <= 0 or stride < width * 4 or len(data['data']) < height * stride:
+        return None
+    image = QImage(data['data'], width, height, stride, QImage.Format_RGB32)
+    if width > size.width() or height > size.height():
+        image = image.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    # mpv supplies padding in the fourth byte. It must not become Qt opacity.
+    return QPixmap.fromImage(image.convertToFormat(QImage.Format_RGB888))
