@@ -1,0 +1,120 @@
+"""Geometry and disk format for the independent free-layout editor."""
+from dataclasses import asdict, dataclass, replace
+import json
+
+SIZE = 1000
+MIN_EDGE = 24
+DIRECTIONS = ('横屏', '竖屏')
+
+
+@dataclass(frozen=True)
+class Pane:
+    kind: str
+    number: int
+    box: tuple  # left, top, right, bottom in thousandths of the wall
+    source: int = 0
+    overlay: bool = False
+
+    @property
+    def label(self):
+        return f'{self.kind} {self.number:02}'
+
+
+def blank():
+    return {direction: [] for direction in DIRECTIONS}
+
+
+def demo():
+    return {
+        '横屏': [Pane('画面', 1, (0, 0, 630, 1000)),
+               Pane('画面', 2, (630, 0, 1000, 340)),
+               Pane('画面', 3, (630, 340, 1000, 680)),
+               Pane('弹幕', 1, (630, 680, 1000, 1000), 1)],
+        '竖屏': [Pane('画面', 1, (0, 0, 1000, 450)),
+               Pane('画面', 2, (0, 450, 500, 680)),
+               Pane('画面', 3, (500, 450, 1000, 680)),
+               Pane('弹幕', 1, (0, 680, 1000, 1000), 1)],
+    }
+
+
+def problem(panes):
+    videos = {p.number for p in panes if p.kind == '画面'}
+    if len(videos) > 16:
+        return '每版最多可放置 16 个画面格'
+    if len({(p.kind, p.number) for p in panes}) != len(panes):
+        return '格子编号重复'
+    for i, p in enumerate(panes):
+        x, y, r, b = p.box
+        if (p.kind not in ('画面', '弹幕') or type(p.number) is not int or p.number < 1
+                or type(p.source) is not int or type(p.overlay) is not bool
+                or any(type(v) is not int for v in p.box)):
+            return '格子数据无效'
+        if p.kind == '画面' and (p.source or p.overlay) or p.source and p.source not in videos:
+            return '弹幕来源无效'
+        if not (0 <= x < r <= SIZE and 0 <= y < b <= SIZE):
+            return '格子超出了画布'
+        if min(r - x, b - y) < MIN_EDGE:
+            return '格子太小，请拉大一些'
+        for other in panes[:i]:
+            if other.kind != p.kind and (other.overlay or p.overlay):
+                continue
+            l2, t2, r2, b2 = other.box
+            if max(x, l2) < min(r, r2) and max(y, t2) < min(b, b2):
+                return '此处已有格子，请换个位置或调整大小'
+    return ''
+
+
+def remove(panes, index):
+    deleted = panes[index]
+    return [replace(p, source=0) if deleted.kind == '画面' and p.source == deleted.number else p
+            for i, p in enumerate(panes) if i != index]
+
+
+def moved(panes, index, edges, dx, dy):
+    """Resize an entire connected seam, including T junctions."""
+    original = panes[index]
+    boxes = [list(p.box) for p in panes]
+    x, y, r, b = original.box
+    if edges == 'move':
+        dx = max(-x, min(dx, SIZE - r))
+        dy = max(-y, min(dy, SIZE - b))
+        boxes[index] = [x + dx, y + dy, r + dx, b + dy]
+    else:
+        for edge in edges:
+            axis = 'ltrb'.index(edge)
+            along = (axis + 1) % 2
+            level = original.box[axis]
+            seam = {(index, axis)}
+            if not original.overlay:
+                pending = list(seam)
+                while pending:
+                    i, side = pending.pop()
+                    opposite = (side + 2) % 4
+                    low, high = panes[i].box[along::2]
+                    for j, p in enumerate(panes):
+                        key = (j, opposite)
+                        a, z = p.box[along::2]
+                        if (key not in seam and not p.overlay and p.box[opposite] == level
+                                and max(low, a) < min(high, z)):
+                            seam.add(key)
+                            pending.append(key)
+            for j, side in seam:
+                boxes[j][side] = level + (dy if axis % 2 else dx)
+    return [replace(p, box=tuple(box)) for p, box in zip(panes, boxes)]
+
+
+def encode(name, pages):
+    return json.dumps({'version': 1, 'name': name, 'pages': {
+        d: [asdict(p) for p in pages[d]] for d in DIRECTIONS}}, ensure_ascii=False)
+
+
+def decode(raw):
+    data = json.loads(raw)
+    if data['version'] != 1 or not isinstance(data['name'], str) or not data['name'].strip():
+        raise ValueError('无法识别布局')
+    pages = {d: [replace(Pane(**row), box=tuple(row['box'])) for row in data['pages'][d]]
+             for d in DIRECTIONS}
+    for panes in pages.values():
+        if reason := problem(panes):
+            raise ValueError(reason)
+    return data['name'], pages

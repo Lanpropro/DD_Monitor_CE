@@ -107,6 +107,9 @@ class LayoutPicker(QFrame):
             outer.addWidget(self.custom_layouts_page, 1)
         if self.layout_presets is not None:
             footer = QHBoxLayout()
+            self.free_layout = ActionButton('自由布局样版…', self)
+            self.free_layout.clicked.connect(lambda: self._open_free_layout(presets_host))
+            footer.addWidget(self.free_layout)
             footer.addStretch(1)
             self.edit_button = ActionButton('修改布局', self)
             self.edit_button.clicked.connect(self._request_edit)
@@ -315,6 +318,14 @@ class LayoutPicker(QFrame):
     def _request_edit(self):
         self._choosing_edit = not self._choosing_edit
         self._update_edit_button()
+
+    def _open_free_layout(self, host):
+        from .free_layout_editor import FreeLayoutEditor
+        self.close()
+        editor = FreeLayoutEditor(host)
+        editor.setAttribute(Qt.WA_DeleteOnClose)
+        editor.setWindowModality(Qt.WindowModal)
+        editor.show()
 
     def group(self) -> str:
         return self._group
