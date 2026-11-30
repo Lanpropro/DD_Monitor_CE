@@ -140,13 +140,38 @@ class LayoutPresets:
         self.host._refresh_shortcuts()
         self.host._save_timer.start()
 
-    def apply(self, key):
+    def wall_signature(self):
+        wall = self.host.wall
+        return wall.layout_id, tuple(str(t.room.get('room_id') or '') for t in wall.tiles)
+
+    def _apply_drawing(self, key, page, placement):
+        from .room_presets import validate
+        host = self.host
+        current = {s['room_id']: s for s in host.room_preset_snapshot()['slots'] if s['room_id']}
+        empty = host.room_placement.prepare_room(dict(room_id='', label='空位', audio_channel=0))
+        slots = [dict(current.get(placement.get(p.number), empty), cell=i)
+                 for i, p in enumerate(page.panes[:page.video_count])]
+        snapshot = validate(dict(layout=dict(id=key, free=page.state()), slots=slots))
+        return host.room_preset_control.apply_snapshot(snapshot)
+
+    def apply(self, key, *, drawing=None):
         host = self.host
         if host._fullscreen_tile is not None or host._closing:
             return False
         if key.startswith('free:'):
-            if not self.free.select(key):
+            pair = self.free.read_pair(key)
+            if key not in pair:
                 return False
+            if drawing is not None:
+                original, page, placement = drawing
+                if host.picture_in_picture.moves_main_wall:
+                    host.picture_in_picture.restore()
+                if original == self.wall_signature() and pair[key] == page:
+                    if not self._apply_drawing(key, page, placement):
+                        return False
+                    self.free.select(key, pair)
+                    return True
+            self.free.select(key, pair)
             host.window_layout.on_layout_changed(key)
             host._save_timer.start()
             return True

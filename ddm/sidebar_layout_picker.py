@@ -43,6 +43,11 @@ class SidebarLayoutPicker(QObject):
         # 只列当前方向能用的布局：横屏不列竖屏预设（套上去画面会变形）
         host = self.host
         from .layout_picker import LayoutPicker
+        workspace = getattr(getattr(host, 'workspace_controls', None), 'pages', None)
+        if workspace is not None and workspace.active is not None:
+            from .free_layout_editor import FreeLayoutEditor
+            if isinstance(workspace.active[1], FreeLayoutEditor) and not workspace.close_active():
+                return
         # 收起时「布局预设」按钮是藏起来的，改从头像那个位置弹出来
         source = host.account_row if host.collapsed else host.layout_button
         anchor = source.mapToGlobal(source.rect().topLeft())

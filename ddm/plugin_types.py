@@ -365,17 +365,8 @@ class PluginContext:
         container = getattr(self.window, '_content', None)
         if container is None:
             return False
-        if self._manager._workspace_pages is None:
-            from .workspace_pages import WorkspacePages
-            self._manager._workspace_pages = WorkspacePages(
-                container, getattr(self.window, 'set_match_sync_playback', None))
-            controls = getattr(getattr(self.window, 'sidebar', None), 'workspace_controls', None)
-            if controls is not None:
-                controls.bind_pages(self._manager._workspace_pages)
-            notices = getattr(self.window, 'notice_control', None)
-            if notices is not None:
-                self._manager._workspace_pages.changed.connect(notices.refresh_live_room_actions)
-        return self._manager._workspace_pages.show_page(
+        from .workspace_pages import host_workspace
+        return host_workspace(self.window, self._manager).show_page(
             self.name, widget, manages_content=manages_content, pause_wall_playback=pause_wall_playback)
 
     def workspace_background_mask(self) -> int:

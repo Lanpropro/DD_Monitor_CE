@@ -8,14 +8,14 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
-from ddm import theme
+from ddm import layouts, theme
 from ddm.free_layout import Pane, decode, demo, encode, moved, problem, remove
 from ddm.free_layout_editor import FreeLayoutEditor, capture_wall
 from ddm.free_layout_wall import FreeLayouts
-from ddm.layout_picker import LayoutPicker
 
 APP = QApplication.instance() or QApplication([])
 theme.apply('dark')
@@ -202,7 +202,7 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(decode(w.path.read_text(encoding='utf-8'))[1], expected)
             reopened.close()
 
-    def test_wall_snapshot_and_picker_entry(self):
+    def test_wall_snapshot(self):
         host = QWidget()
         host.layout_presets = SimpleNamespace(items={}, overrides={})
         host.room_presets = {'version': 1, 'items': []}
@@ -221,17 +221,6 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(direction, '横屏')
         self.assertEqual(panes, [Pane('画面', 1, (0, 0, 667, 1000)),
                                  Pane('弹幕', 1, (667, 0, 1000, 1000), 1)])
-        picker = LayoutPicker('corner', host, presets_host=host)
-        picker.show()
-        QTest.mouseClick(picker.free_layout, Qt.LeftButton)
-        self.assertFalse(picker.isVisible())
-        editor = host.findChild(FreeLayoutEditor)
-        self.assertTrue(editor.isVisible())
-        editor.copy_wall.click()
-        self.assertEqual(editor.panes, panes)
-        editor.undo()
-        self.assertEqual(editor.pages, demo())
-        editor.close()
         host.close()
 
 
@@ -262,6 +251,136 @@ class PlaybackWallTests(unittest.TestCase):
         key = 'free:' + editor.path.stem + ':'
         return key + 'landscape', key + 'portrait', editor.path
 
+    def start_drawing(self, w):
+        w.sidebar.open_layout_picker()
+        picker = w.sidebar._picker
+        QTest.mouseClick(picker.tabs.buttons[layouts.CUSTOM_GRID_GROUP], Qt.LeftButton)
+        QTest.mouseClick(picker.free_layout, Qt.LeftButton)
+        APP.processEvents()
+        self.assertFalse(picker.isVisible())
+        editor = w.plugins._workspace_pages.active[1]
+        self.assertFalse(editor.isWindow())
+        self.assertIs(editor.parentWidget(), w._content)
+        self.assertEqual(editor.geometry(), w._content.rect())
+        self.assertEqual(editor.panes, [])
+        return editor
+
+    def drop(self, editor, rid, x, y):
+        c = editor.canvas
+        mime = editor.cards.mimeData([editor.cards.cards[rid][2]])
+        point = c.tile_rect((x, y, x, y)).topLeft().toPoint()
+        for kind in (QDragEnterEvent, QDragMoveEvent, QDropEvent):
+            event = kind(point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            QApplication.sendEvent(c, event)
+            self.assertTrue(event.isAccepted(), (kind, point, c.frame()))
+
+    def test_wall_drawing_places_current_rooms_once(self):
+        w = self.host(3, '2x2')
+        tiles = {t.room.get('room_id'): t for t in w.wall.tiles}
+        handles = {rid: int(t.video.winId()) for rid, t in tiles.items()}
+        editor = self.start_drawing(w)
+        self.assertEqual(set(editor.cards.cards), {'101', '102', '103'})
+        editor.ratio.setCurrentText('16:9')
+        self.drop(editor, '103', 200, 200)
+        QTest.mouseClick(editor.add_video, Qt.LeftButton)
+        QTest.mouseClick(editor.canvas, Qt.LeftButton, pos=editor.canvas.tile_rect((610, 120, 610, 120)).topLeft().toPoint())
+        self.drop(editor, '101', 690, 180)
+        self.assertEqual(len(editor.panes), 2)
+        self.assertEqual(editor.placements['横屏'], {1: '103', 2: '101'})
+        editor.unplace.click()
+        self.assertEqual(editor.placements['横屏'], {1: '103'})
+        editor.undo_button.click()
+        editor.add_video.click()
+        QTest.mouseClick(editor.canvas, Qt.LeftButton, pos=editor.canvas.tile_rect((70, 650, 70, 650)).topLeft().toPoint())
+        editor.add_chat.click()
+        QTest.mouseClick(editor.canvas, Qt.LeftButton, pos=editor.canvas.tile_rect((580, 650, 580, 650)).topLeft().toPoint())
+        editor.source.setCurrentIndex(editor.source.findData(1))
+        editor.source.activated.emit(editor.source.currentIndex())
+        editor.name.setText('现场绘制')
+        editor.save_button.click()
+        picker = w.sidebar._picker
+        self.assertTrue(picker.isVisible())
+        self.assertEqual(picker.group(), layouts.CUSTOM_GRID_GROUP)
+        self.assertEqual(w.wall.layout_id, '2x2')
+        self.assertIsNone(w.plugins._workspace_pages.active)
+        key, = w.layout_presets.free.available()
+        data = json.loads(next(self.directory.glob('*.json')).read_text(encoding='utf-8'))
+        self.assertEqual(set(data), {'version', 'pages', 'name'})
+        self.assertTrue(all(set(p) == {'kind', 'number', 'box', 'source', 'overlay'} for p in data['pages']['横屏']))
+        QTest.mouseClick(next(c for c in picker._cards[picker.group()] if c.property('layoutId') == key), Qt.LeftButton)
+        self.assertEqual([str(t.room.get('room_id') or '') for t in w.wall.tiles], ['103', '101', ''])
+        for rid, tile in zip(('103', '101'), w.wall.tiles):
+            self.assertIs(tile, tiles[rid])
+            self.assertEqual(int(tile.video.winId()), handles[rid])
+        self.assertIs(w.wall.pane_danmaku.bindings()[3], tiles['103'])
+        self.assertFalse(picker._drawing)
+        # Subsequent selections use whoever is on the wall now.
+        w.wall.tiles[0].set_room(dict(room_id='999', uname='换台'))
+        self.assertTrue(w.layout_presets.apply(key))
+        self.assertEqual(w.wall.tiles[0].room['room_id'], '999')
+
+    def test_cancel_and_reedit_from_custom_card(self):
+        w = self.host(2, '2x2')
+        wall = list(w.wall.tiles)
+        key, _, path = self.save_design(w, demo()['横屏'])
+        original = path.read_bytes()
+        w.sidebar.open_layout_picker()
+        picker = w.sidebar._picker
+        picker.set_group(layouts.CUSTOM_GRID_GROUP)
+        picker.edit_button.click()
+        QTest.mouseClick(next(c for c in picker._cards[picker.group()] if c.property('layoutId') == key), Qt.LeftButton)
+        editor = w.plugins._workspace_pages.active[1]
+        self.assertEqual(editor.path, path)
+        self.drop(editor, '102', 200, 350)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.No):
+            self.assertFalse(w.plugins._workspace_pages.close_active())
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            editor.cancel()
+        self.assertIsNone(w.plugins._workspace_pages.active)
+        self.assertFalse(w.wall.isHidden())
+        self.assertEqual(w.wall.tiles, wall)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_refused_recording_change_keeps_wall_and_draft(self):
+        w = self.host(2, '2x2')
+        editor = self.start_drawing(w)
+        self.drop(editor, '102', 500, 500)
+        editor.save_button.click()
+        key, = w.layout_presets.free.available()
+        taken = list(w.wall.tiles)
+        picker = w.sidebar._picker
+        card = next(c for c in picker._cards[picker.group()] if c.property('layoutId') == key)
+        with patch.dict(w._pending_capture, {taken[0]: True}), patch.object(QMessageBox, 'question', return_value=QMessageBox.No):
+            QTest.mouseClick(card, Qt.LeftButton)
+        self.assertEqual(w.wall.layout_id, '2x2')
+        self.assertEqual(w.wall.tiles, taken)
+        self.assertNotIn(key, w.layout_presets.free.applied)
+        self.assertIn(key, picker._drawing)
+        QTest.mouseClick(card, Qt.LeftButton)
+        self.assertEqual(w.wall.tiles, [taken[1]])
+
+    def test_saved_empty_slots_and_changed_wall(self):
+        w = self.host(2, '2x2')
+        for change_first in (True, False):
+            editor = self.start_drawing(w)
+            editor.views.setValue('竖屏')
+            editor.add_video.click()
+            QTest.mouseClick(editor.canvas, Qt.LeftButton, pos=editor.canvas.frame().center().toPoint())
+            editor.views.setValue('横屏')
+            editor.add_video.click()
+            QTest.mouseClick(editor.canvas, Qt.LeftButton, pos=editor.canvas.frame().center().toPoint())
+            editor.name.setText('留空')
+            editor.save_button.click()
+            key = 'free:' + editor.path.stem + ':landscape'
+            if change_first:
+                # New live content after saving takes precedence over transient assignments.
+                w.wall.tiles[0].set_room(dict(room_id='998', uname='新房间', live=True))
+            picker = w.sidebar._picker
+            QTest.mouseClick(next(c for c in picker._cards[picker.group()] if c.property('layoutId') == key), Qt.LeftButton)
+            self.assertEqual(str(w.wall.tiles[0].room.get('room_id') or ''), '998' if change_first else '')
+            self.assertIn(key.replace('landscape', 'portrait'), w.layout_presets.free.applied)
+            w.sidebar._picker.close()
+
     def test_saved_menu_applies_sixteen_players_and_linked_chat(self):
         w = self.host(16, '4x4')
         wall = w.wall
@@ -274,11 +393,10 @@ class PlaybackWallTests(unittest.TestCase):
         key, _, _ = self.save_design(w, list(reversed(video)) + other)
         w.sidebar.open_layout_picker()
         picker = w.sidebar._picker
-        QTest.mouseClick(picker.tabs.buttons[picker.custom_layouts_key], Qt.LeftButton)
+        QTest.mouseClick(picker.tabs.buttons[layouts.CUSTOM_GRID_GROUP], Qt.LeftButton)
         APP.processEvents()
-        listing = picker.custom_layouts_page.list
-        self.assertEqual(listing.count(), 1)
-        QTest.mouseClick(listing.viewport(), Qt.LeftButton, pos=listing.visualItemRect(listing.item(0)).center())
+        self.assertEqual(picker.card_ids(), ['custom_grid9', 'custom_grid16', key])
+        QTest.mouseClick(picker._cards[picker.group()][-1], Qt.LeftButton)
         self.assertFalse(picker.isVisible())
         self.assertEqual(wall.layout_id, key)
         self.assertEqual(wall.tiles, tiles)

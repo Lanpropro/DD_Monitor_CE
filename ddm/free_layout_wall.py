@@ -124,15 +124,17 @@ class FreeLayouts:
                 pages.update(self.read(path))
         return pages
 
-    def select(self, key):
+    def read_pair(self, key):
         match = PAGE_KEY.fullmatch(key)
-        if not match:
-            return False
-        pair = self.read(self.directory / (match[1] + '.json'))
+        return self.read(self.directory / (match[1] + '.json')) if match else {}
+
+    def select(self, key, pair=None):
+        if pair is None:
+            pair = self.read_pair(key)
         if key not in pair:
             return False
         for orientation in ('landscape', 'portrait'):
-            self.applied.pop(f'free:{match[1]}:{orientation}', None)
+            self.applied.pop(key.rsplit(':', 1)[0] + ':' + orientation, None)
         self.applied.update(pair)
         return True
 

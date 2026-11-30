@@ -35,11 +35,10 @@ def edit_shortcut(picker, presets, key):
 
 
 class LayoutPresetsPage(QWidget):
-    def __init__(self, picker, host, free_pages):
+    def __init__(self, picker, host):
         super().__init__(picker)
         self.picker = picker
         self.presets = host.layout_presets
-        self.free_pages = free_pages
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         self.hint = QLabel()
@@ -58,14 +57,6 @@ class LayoutPresetsPage(QWidget):
     def refresh(self):
         self.list.clear()
         bindings = self.presets.shortcuts()
-        if self.free_pages:
-            from .free_layout_editor import thumbnail
-            for key, page in self.free_pages.items():
-                direction = '竖屏' if layouts.is_portrait_layout(key) else '横屏'
-                item = QListWidgetItem(thumbnail(page.panes), f'{page.name} · {direction}')
-                item.setData(Qt.UserRole, key)
-                item.setToolTip(f'应用自由布局 · {page.video_count} 个画面格，{len(page.sources)} 个弹幕格')
-                self.list.addItem(item)
         for key, record in self.presets.items.items():
             name, base, shortcut = (record[field] for field in ('name', 'base', 'shortcut'))
             suffix = f' · {shortcut}' if shortcut and bindings.get(shortcut) == key else ''
@@ -81,7 +72,7 @@ class LayoutPresetsPage(QWidget):
 
     def _menu(self, point):
         item = self.list.itemAt(point)
-        if item is None or item.data(Qt.UserRole) in self.free_pages:
+        if item is None:
             return
         key = item.data(Qt.UserRole)
         menu = QMenu(self.list)
