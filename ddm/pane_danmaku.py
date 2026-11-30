@@ -340,19 +340,22 @@ class PaneDanmaku:
     def open_for_tile(self, tile):
         if not tile.isVisible() or not tile.room.get('room_id'):
             return
+        pinned = self.wall.fullscreen_tile is tile
         for panel, floating in self.floating.items():
             if self.target(panel) is tile:
                 if panel in self._pending_returns:
                     self._pending_returns.remove(panel)
                     floating.window.attach_panel(panel)
                 floating.window.select_panel(panel)
+                if pinned:
+                    floating.window.pin.setChecked(True)
                 floating.window.show()
                 floating.window.raise_()
                 floating.window.activateWindow()
                 return
         for panel in self.rendered():
             if panel.isVisible() and self.target(panel) is tile:
-                self.toggle_floating(panel)
+                self.toggle_floating(panel, pinned=pinned)
                 return
 
         from .danmaku_widgets import DanmakuPanel
@@ -360,10 +363,12 @@ class PaneDanmaku:
         self._install_panel_menu(panel)
         self.wall.danmakuPanelCreated.emit(panel)
         size = tile.size().boundedTo(QSize(360, 480))
-        self._open_window(panel, None, QRect(tile.mapToGlobal(QPoint()), size), {}, tile).show()
+        window = self._open_window(panel, None, QRect(tile.mapToGlobal(QPoint()), size), {}, tile)
+        window.pin.setChecked(pinned)
+        window.show()
         self.wall.floatingDanmakuChanged.emit()
 
-    def toggle_floating(self, panel):
+    def toggle_floating(self, panel, *, pinned=False):
         if panel in self.floating:
             self.return_floating(panel)
             return
@@ -383,6 +388,7 @@ class PaneDanmaku:
             self.apply({index: source for index, source in bindings.items() if index not in released})
         else:
             self.wall.relayout(force=True)
+        window.pin.setChecked(pinned)
         window.show()
         self.wall.paneConfigurationChanged.emit()
 

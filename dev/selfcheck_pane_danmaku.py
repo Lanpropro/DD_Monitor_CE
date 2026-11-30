@@ -21,7 +21,7 @@ import selfcheck_main_notices as fixtures
 from PySide6.QtCore import QAbstractAnimation, QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QPixmap
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QTabBar, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenu, QPushButton, QTabBar, QWidget
 from ddm import config, layouts, room_presets, theme
 from ddm.app import MainWindow
 from ddm.bili_interaction.composer import DanmakuComposer
@@ -2087,13 +2087,37 @@ class PaneDanmakuTests(unittest.TestCase):
                 self.assertTrue(floating.isVisible())
                 assert_above(video, handle)
                 self.assertNotIn(floating, QuickDanmakuLayer._occluding_widgets(overlay))
-                panes.open_for_tile(source)
+                case = self
+
+                class ChatMenu(QMenu):
+                    def exec(menu, _position):
+                        action = next((action for action in menu.actions() if action.data() == 'danmaku_float'), None)
+                        case.assertIsNotNone(action, 'Fullscreen right-click must offer to open the chat')
+                        case.assertTrue(action.isEnabled())
+                        action.trigger()
+
+                point = source.rect().center()
+                event = QContextMenuEvent(QContextMenuEvent.Mouse, point, source.mapToGlobal(point))
+                with patch('ddm.tile_widgets.QMenu', ChatMenu):
+                    source.contextMenuEvent(event)
                 extra, = (entry.window for item, entry in panes.floating.items() if item is not panel)
                 self.app.processEvents()
-                assert_above(video, int(extra.winId()))
-                panes.open_for_tile(source)  # Reopening an existing float must keep its layer.
-                self.app.processEvents()
-                assert_above(video, int(extra.winId()))
+                extra_handle = int(extra.winId())
+                self.assertTrue(extra.pin.isChecked())
+                self.assertTrue(user32.GetWindowLongW(extra_handle, -20) & 0x8)
+                self.assertEqual(user32.GetWindow(extra_handle, 4), video)
+                source.window().raise_()  # Another click on the video must not cover the chat.
+                source.bottom.raise_()
+                assert_above(extra_handle, video)
+                assert_above(extra_handle, int(source.bottom.winId()))
+                QTest.mouseClick(extra.pin, Qt.LeftButton)
+                assert_above(video, extra_handle)
+                with patch('ddm.tile_widgets.QMenu', ChatMenu):
+                    source.contextMenuEvent(event)
+                self.assertEqual(len(panes.floating), 2)
+                self.assertEqual(int(extra.winId()), extra_handle)
+                self.assertTrue(extra.pin.isChecked())
+                assert_above(extra_handle, video)
                 if not detached:
                     user32.IsWindowVisible.argtypes = (wintypes.HWND,)
                     user32.IsWindowVisible.restype = wintypes.BOOL
@@ -2112,7 +2136,6 @@ class PaneDanmakuTests(unittest.TestCase):
                     self.app.processEvents()
                     self.assertTrue(user32.IsWindowVisible(handle))
                     assert_above(video, handle)
-                QTest.mouseClick(extra.pin, Qt.LeftButton)
                 assert_above(int(extra.winId()), video)
                 self.assertIn(extra, QuickDanmakuLayer._occluding_widgets(overlay))
             finally:
