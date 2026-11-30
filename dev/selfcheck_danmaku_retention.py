@@ -41,6 +41,9 @@ def main():
     assert abs(panel.body.cursorRect(now).y() - anchor_y) <= 1, "Reading anchor jumps vertically"
     assert not panel._follow_tail
     assert panel.bottom_button.isVisible()
+    assert panel.font_button.isVisible() and panel.font_slider.isHidden() and panel.font_value.isHidden()
+    panel.font_button.click()
+    assert panel.font_slider.isVisible() and panel.font_value.isVisible()
     for width in (180, 237, 340):
         panel.resize(width, 400)
         app.processEvents()
@@ -50,7 +53,7 @@ def main():
         assert viewport.rect().contains(panel.bottom_button.geometry())
         assert viewport.width() - panel.bottom_button.geometry().right() == 11
         assert viewport.height() - panel.bottom_button.geometry().bottom() == 11
-        controls = (panel.font_slider, panel.font_value)
+        controls = (panel.font_button, panel.font_slider, panel.font_value)
         assert panel.font_controls.parentWidget() is panel.header
         assert all(widget.parentWidget() is panel.font_controls for widget in controls)
         assert all(panel.font_controls.rect().contains(widget.geometry()) for widget in controls)
@@ -67,6 +70,8 @@ def main():
     panel.font_slider.setValue(17)
     app.processEvents()
     assert panel._font_size() == 17 and panel.font_value.text() == '17'
+    panel.font_button.click()
+    assert panel.font_slider.isHidden() and panel.font_value.isHidden() and panel._font_size() == 17
     panel.set_status('正在连接服务器，请稍候')
     app.processEvents()
     assert not panel.font_controls.geometry().intersects(panel.count.geometry())

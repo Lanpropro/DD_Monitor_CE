@@ -1,21 +1,16 @@
-"""Offline sample images for the settings page's danmaku scale preview."""
+"""Settings preview using the same document rendering as the chat pane."""
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
-
-from .config import DANMAKU_EMOTICON_SCALE_RANGE
-from .danmaku_content import scaled_emoticon_height
-from .ui import SettingsSurface
+from .danmaku_widgets import DanmakuPanel
 
 
-def _sample_pixmap(height, ratio, official):
-    side = round(height * ratio)
+def _sample_pixmap(official):
+    side = 128
     pixmap = QPixmap(side, side)
-    pixmap.setDevicePixelRatio(ratio)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
-    scale = side / ratio / 24
+    scale = side / 24
     painter.scale(scale, scale)
     painter.setPen(Qt.NoPen)
     if official:
@@ -46,42 +41,22 @@ def _sample_pixmap(height, ratio, official):
     return pixmap
 
 
-class DanmakuEmoticonPreview(SettingsSurface):
-    def __init__(self, font_size_spin, scale_spins, parent=None):
+class DanmakuEmoticonPreview(DanmakuPanel):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAccessibleName('弹幕表情大小预览')
-        self._font_size_spin = font_size_spin
-        self._scale_spins = tuple(scale_spins)
-        self.samples = []
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 8)
-        layout.setSpacing(8)
-        height = scaled_emoticon_height(font_size_spin.maximum(), DANMAKU_EMOTICON_SCALE_RANGE[1])
-        for text in ('Emoji', 'B 站默认表情'):
-            column = QWidget(self)
-            box = QVBoxLayout(column)
-            box.setContentsMargins(0, 0, 0, 0)
-            box.setSpacing(2)
-            sample = QLabel(alignment=Qt.AlignCenter)
-            sample.setFixedHeight(height)
-            sample.setAccessibleName(text + '示例')
-            label = QLabel(text, alignment=Qt.AlignCenter, objectName='SettingsHint')
-            box.addWidget(sample)
-            box.addWidget(label)
-            self.samples.append(sample)
-            layout.addWidget(column, 1)
-        font_size_spin.valueChanged.connect(self.refresh)
-        for spin in self._scale_spins:
-            spin.valueChanged.connect(self.refresh)
-        self.refresh()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.refresh()
-
-    def refresh(self):
-        font_size = self._font_size_spin.value()
-        for index, (sample, spin) in enumerate(zip(self.samples, self._scale_spins)):
-            height = scaled_emoticon_height(font_size, spin.value())
-            sample.setPixmap(_sample_pixmap(height, sample.devicePixelRatioF(), official=index == 1))
-            sample.setAccessibleDescription(f'{height} px')
+        self.setAccessibleName('弹幕栏预览')
+        self.title.setText('弹幕栏预览')
+        self.setAcceptDrops(False)
+        self.unsetCursor()
+        self.font_controls.hide()
+        self.count.hide()
+        self.body.messageClicked.disconnect(self._message_clicked)
+        self.setFixedHeight(192)
+        emoji = 'preview:emoji'
+        official = 'preview:official-emoticon'
+        self._images.update({emoji: _sample_pixmap(False), official: _sample_pixmap(True)})
+        self.add_events((
+            {'uname': '观众甲', 'text': '晚上好！'},
+            {'uname': '观众乙', 'text': '这个片段好看 [笑]', 'emoticons': {'[笑]': emoji}},
+            {'uname': '观众丙', 'text': '[狗头]', 'emoticon': official, 'emoticon_unique': 'official_preview'},
+        ))

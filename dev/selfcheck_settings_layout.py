@@ -150,6 +150,8 @@ class SettingsLayoutTests(unittest.TestCase):
         for index in (0, 1, 2, 4):
             page = self.page(index)
             sliders = page.findChildren(QSlider)
+            if index == 2:
+                sliders.remove(page.emoticon_preview.font_slider)
             self.assertTrue(sliders, index)
             for slider in sliders:
                 self.assertEqual(slider.minimumWidth(), theme.SETTINGS_SLIDER_WIDTH)
@@ -655,12 +657,13 @@ class SettingsLayoutTests(unittest.TestCase):
         header = page.scroll.widget().layout().itemAt(0).layout()
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['弹幕'])
         font_card = page.sections.section('font_filter')
-        self.assertEqual([label.text() for label in font_card.findChildren(QLabel) if label.isVisible()],
+        labels = font_card.findChildren(QLabel, options=Qt.FindDirectChildrenOnly)
+        self.assertEqual([label.text() for label in labels if label.isVisible()],
                          ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '最多保留',
-                          '其他表情大小', 'B 站默认表情大小', '联动调整', '', 'Emoji', '', 'B 站默认表情'])
+                          '其他表情大小', 'B 站默认表情大小', '联动调整'])
         for row, control, hint in (
             (0, page.font_box, '字体共用于弹幕格和画面弹幕。'),
-            (1, page.size_spin, '这里的字号仅控制弹幕格，也可在弹幕格底部调整。'),
+            (1, page.size_spin, '仅控制弹幕栏字号，也可通过弹幕栏顶部的「字号」按钮调整。'),
             (2, page.keep_spin, '超过保留上限后移除最早的内容。'),
         ):
             self.assertEqual(font_card.grid.itemAtPosition(row, 0).widget().toolTip(), hint)
@@ -818,9 +821,19 @@ class SettingsLayoutTests(unittest.TestCase):
         link_key = 'danmaku_emoticon_scales_linked'
         preview = page.emoticon_preview
         self.assertTrue(preview.isVisible())
+        self.assertIn('这个片段好看', preview.body.toPlainText())
+        self.assertTrue(preview.font_controls.isHidden())
 
         def preview_sizes():
-            return [round(sample.pixmap().deviceIndependentSize().height()) for sample in preview.samples]
+            sizes = []
+            block = preview.body.document().begin()
+            while block.isValid():
+                for fragment in block:
+                    fmt = fragment.fragment().charFormat()
+                    if fmt.isImageFormat():
+                        sizes.append(round(fmt.toImageFormat().width()))
+                block = block.next()
+            return sizes
 
         self.assertEqual([page.values()[key] for key in keys], [100, 100])
         self.assertEqual(preview_sizes(), [13, 13])
@@ -839,19 +852,28 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(requested[-1]['settings'], {link_key: True, keys[1]: 80})
         self.dialog.auto_save.acknowledge()
         self.assertEqual(preview_sizes(), [10, 10])
-        for key, value, height in ((keys[0], 120, 16), (keys[1], 160, 21)):
-            page.emoticon_scale_spins[key].setValue(value)
-            self.dialog.auto_save.flush()
-            self.assertEqual(requested[-1]['settings'], dict.fromkeys(keys, value))
-            self.dialog.auto_save.acknowledge()
-            self.assertEqual(preview_sizes(), [height, height])
+        official = page.emoticon_scale_spins[keys[1]]
+        self.assertFalse(official.isEnabled())
+        official.parentWidget().plus.click()
+        self.assertEqual(official.value(), 80)
+        page.emoticon_scale_spins[keys[0]].setValue(160)
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], dict.fromkeys(keys, 160))
+        self.dialog.auto_save.acknowledge()
+        self.assertEqual(preview_sizes(), [21, 21])
         page.emoticon_scales_linked.click()
         self.dialog.auto_save.flush()
         self.assertEqual(requested[-1]['settings'], {link_key: False})
         self.dialog.auto_save.acknowledge()
-        page.emoticon_scale_spins[keys[1]].setValue(200)
+        self.assertTrue(official.isEnabled())
+        official.setValue(200)
         page.size_spin.setValue(32)
         self.assertEqual(preview_sizes(), [51, 64])
+        self.assertEqual(preview._font_size(), 32)
+        page.font_box.setCurrentIndex((page.font_box.currentIndex() + 1) % page.font_box.count())
+        self.assertEqual(preview.body.document().defaultFont().family(), page.font_box.currentFont().family())
+        preview.body.setStyleSheet('QTextBrowser {font-size: 11px;}')
+        self.assertEqual(preview.body.document().defaultFont().family(), page.font_box.currentFont().family())
         page.reset()
         self.assertEqual([page.values()[key] for key in keys], [100, 100])
         self.assertFalse(page.values()[link_key])

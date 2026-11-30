@@ -66,7 +66,7 @@ class DanmakuSettingsPage(QWidget):
         self.size_spin.setSuffix(' px')
         self.size_spin.setValue(int(settings.get('danmaku_font_size', 13)))
         self.size_spin.setAccessibleName('弹幕格字号')
-        self.size_spin.setToolTip('这里的字号仅控制弹幕格，也可在弹幕格底部调整。')
+        self.size_spin.setToolTip('仅控制弹幕栏字号，也可通过弹幕栏顶部的「字号」按钮调整。')
         self.size_stepper = StepperControl(self.size_spin)
         size_label = QLabel('弹幕格字号')
         size_label.setToolTip(self.size_spin.toolTip())
@@ -105,21 +105,31 @@ class DanmakuSettingsPage(QWidget):
             grid.addWidget(StepperControl(spin), row, 1, Qt.AlignRight)
         general, official = self.emoticon_scale_spins.values()
         link_label = QLabel('联动调整')
-        link_hint = '开启时先对齐到「其他表情大小」，此后调整任一项都会同步另一项。'
+        link_hint = '开启后，B 站默认表情大小跟随「其他表情大小」。'
         self.emoticon_scales_linked = ToggleSwitch(link_label.text())
         self.emoticon_scales_linked.setChecked(settings.get('danmaku_emoticon_scales_linked') is True)
         self.emoticon_scales_linked.setToolTip(link_hint)
         link_label.setToolTip(link_hint)
         link_label.setBuddy(self.emoticon_scales_linked)
 
-        def sync_scale(value, target):
-            if self.emoticon_scales_linked.isChecked():
-                target.setValue(value)
+        def update_link(checked):
+            official.parentWidget().setEnabled(not checked)
+            if checked:
+                official.setValue(general.value())
 
-        general.valueChanged.connect(lambda value: sync_scale(value, official))
-        official.valueChanged.connect(lambda value: sync_scale(value, general))
-        self.emoticon_scales_linked.toggled.connect(lambda _checked: sync_scale(general.value(), official))
-        self.emoticon_preview = DanmakuEmoticonPreview(self.size_spin, (general, official))
+        general.valueChanged.connect(lambda _value: update_link(self.emoticon_scales_linked.isChecked()))
+        self.emoticon_scales_linked.toggled.connect(update_link)
+        update_link(self.emoticon_scales_linked.isChecked())
+        self.emoticon_preview = DanmakuEmoticonPreview()
+
+        def refresh_emoticon_preview():
+            self.emoticon_preview.apply_style(self.font_box.currentFont().family(), self.size_spin.value(),
+                                              emoticon_scales=(general.value(), official.value()))
+
+        self.font_box.currentFontChanged.connect(refresh_emoticon_preview)
+        for spin in (self.size_spin, general, official):
+            spin.valueChanged.connect(refresh_emoticon_preview)
+        refresh_emoticon_preview()
         grid.addWidget(link_label, 5, 0)
         grid.addWidget(self.emoticon_scales_linked, 5, 1, Qt.AlignRight)
         grid.addWidget(self.emoticon_preview, 6, 0, 1, 2)

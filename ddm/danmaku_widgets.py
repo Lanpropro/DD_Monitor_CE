@@ -49,6 +49,17 @@ class DanmakuTextBrowser(QTextBrowser):
         self.viewport().setMouseTracking(True)
         self._hover_block = None
         self._action_block = None
+        self._danmaku_font = None
+
+    def apply_danmaku_font(self, font):
+        self._danmaku_font = font
+        self.document().setDefaultFont(font)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # 样式表会重设 QTextBrowser 的文档字体。
+        if event.type() in (QEvent.StyleChange, QEvent.FontChange) and self._danmaku_font is not None:
+            self.document().setDefaultFont(self._danmaku_font)
 
     def _block_at(self, position):
         if not getattr(self.parentWidget(), '_has_content', True):
@@ -266,6 +277,13 @@ class DanmakuPanel(QFrame):
         font_box = QHBoxLayout(self.font_controls)
         font_box.setContentsMargins(0, 0, 0, 0)
         font_box.setSpacing(6)
+        self.font_button = QPushButton("字号", objectName="TileToggle")
+        self.font_button.setCheckable(True)
+        self.font_button.setFixedSize(34, 24)
+        self.font_button.setCursor(Qt.PointingHandCursor)
+        self.font_button.setAccessibleName("调整弹幕字号")
+        self.font_button.setToolTip("显示字号滑块")
+        font_box.addWidget(self.font_button)
         self.font_slider = QSlider(Qt.Horizontal)
         self.font_slider.setRange(self.MIN_FONT_SIZE, self.MAX_FONT_SIZE)
         self.font_slider.setMinimumWidth(12)
@@ -275,13 +293,16 @@ class DanmakuPanel(QFrame):
         self.font_slider.setToolTip("拖一下就能改弹幕字号，直接生效")
         self.font_slider.setAccessibleName("弹幕字号")
         self.font_slider.valueChanged.connect(self._on_font_slider)
-        font_box.addWidget(self.font_slider, 0, Qt.AlignVCenter)
+        font_box.addWidget(self.font_slider, 1, Qt.AlignVCenter)
         self.font_value = QLabel(str(self._base_size))
         self.font_value.setObjectName("DanmakuBarValue")
         self.font_value.setFixedWidth(22)
         self.font_value.setFixedHeight(20)
         self.font_value.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         font_box.addWidget(self.font_value, 0, Qt.AlignVCenter)
+        self.font_slider.hide()
+        self.font_value.hide()
+        self.font_button.toggled.connect(self._show_font_slider)
         header_box.addWidget(self.font_controls, 0, Qt.AlignVCenter)
         header_box.addStretch(1)
         header_box.addWidget(self.count, 0, Qt.AlignVCenter)
@@ -343,17 +364,26 @@ class DanmakuPanel(QFrame):
             QTimer.singleShot(0, self, self.document_control.refresh_medal_scale)
         return result
 
+    def _show_font_slider(self, visible: bool) -> None:
+        self.font_slider.setVisible(visible)
+        self.font_value.setVisible(visible)
+        self.font_button.setToolTip("收起字号滑块" if visible else "显示字号滑块")
+        self._layout_header()
+
     def _layout_header(self) -> None:
         box = self.header.layout()
         margins = box.contentsMargins()
-        minimum = self.font_slider.minimumWidth() + self.font_value.width() + 6
+        button_width = self.font_button.width()
+        minimum = button_width + 2 * self.font_controls.layout().spacing()
+        minimum += self.font_slider.minimumWidth() + self.font_value.width()
         used = (margins.left() + margins.right() + 4 * box.spacing()
                 + sum(box.itemAt(i).widget().sizeHint().width() for i in (0, 1))
                 + self.count.width())
         trigger = self.super_chat_drawer.trigger
         if not trigger.isHidden():
             used += trigger.width() + box.spacing()
-        self.font_controls.setMaximumWidth(max(minimum, min(124, self.width() - used)))
+        expanded = max(minimum, min(button_width + 130, self.width() - used))
+        self.font_controls.setMaximumWidth(expanded if self.font_button.isChecked() else button_width)
 
     def eventFilter(self, watched, event):
         if watched is self.body.viewport() and event.type() == QEvent.Resize:
@@ -604,7 +634,7 @@ class DanmakuPanel(QFrame):
             self.body.setHtml(self.body.toHtml().replace(old, new))
 
     def apply_style(self, font_family: str = "", font_size: int = BASE_FONT_SIZE, *, emoticon_scales=(100, 100)) -> None:
-        """设置里的字体和字号（字号也能在底部滑块上实时拖）。"""
+        """应用字体、字号及表情大小。"""
         return self.document_control.apply_style(font_family, font_size, emoticon_scales=emoticon_scales)
 
     def _font_size(self) -> int:

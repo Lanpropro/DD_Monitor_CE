@@ -100,14 +100,13 @@ class DanmakuDocument:
             timeline.end('chat.sidebar_scroll_restore', scroll)
 
     def apply_style(self, font_family: str, font_size: int, *, emoticon_scales=(100, 100)) -> None:
-        """设置里的字体和字号（字号也能在底部滑块上实时拖）。"""
+        """应用弹幕样式，同步顶部滑块并重排现有消息。"""
         host = self.host
         host._font_family = font_family or theme.danmaku_font_family()
         host._base_size = max(host.MIN_FONT_SIZE,
                               min(host.MAX_FONT_SIZE, int(font_size or host.BASE_FONT_SIZE)))
         self._emoticon_scales = emoticon_scales
-        font = theme.danmaku_font(host._font_family, host._base_size)
-        host.body.setFont(font)          # 具体字号在 HTML 里，这里给个底
+        host.body.apply_danmaku_font(theme.danmaku_font(host._font_family, host._base_size))
         host.font_slider.blockSignals(True)
         host.font_slider.setValue(host._base_size)
         host.font_slider.blockSignals(False)
