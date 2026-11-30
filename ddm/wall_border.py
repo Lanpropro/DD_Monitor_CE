@@ -291,7 +291,7 @@ class WallBorderInteraction(QObject):
         if not self.timer.isActive():
             self.timer.start()
 
-    def flush(self):
+    def flush(self, *, show_guides=True):
         position, self.pending = self.pending, None
         state = self.drag
         if state is None or position is None or self.wall.fullscreen_tile is not None:
@@ -301,6 +301,8 @@ class WallBorderInteraction(QObject):
             candidate = page.resized(state['cell'], state['edges'], position - state['origin'],
                                      state['area'], portrait, state['proportional'])
             state['candidate'] = candidate
+            if not show_guides:
+                return
             if candidate and candidate != page:
                 rects = candidate.geometry(state['area'], portrait)
                 self.preview.show_guides(rects, candidate.borders(rects), state['dividers'])
@@ -332,7 +334,7 @@ class WallBorderInteraction(QObject):
             return
         self.pending = position
         self.timer.stop()
-        self.flush()
+        self.flush(show_guides='page' not in state)
         if 'page' in state:
             self.drag = None
             self.preview.clear()

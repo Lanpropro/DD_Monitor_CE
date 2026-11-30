@@ -398,12 +398,13 @@ class WallGrid(QWidget):
                 break
             self._drop_tile(empty)
 
-    def _clear(self) -> None:
-        if not self.free_overlay_region.isEmpty():
+    def _clear(self, *, keep_borders=False) -> None:
+        if not (keep_borders and self.free_page) and not self.free_overlay_region.isEmpty():
             self.set_free_overlay_region(QRegion())
         self._cancel_border_drag()
-        for border in self._pane_borders.values():
-            border.hide()
+        if not keep_borders:
+            for border in self._pane_borders.values():
+                border.hide()
         self._preset_dividers = {}
         self.setMinimumSize(0, 0)
         for index in range(24):
@@ -421,7 +422,15 @@ class WallGrid(QWidget):
         return self.presentation_control.set_sidebar_animating(active)
 
     def relayout(self, force: bool = False) -> None:
-        return self.layout_control.relayout(force)
+        if self._quick_danmaku_layer is None:
+            return self.layout_control.relayout(force)
+        # All moving Quick groups share one native mask on this wall.
+        window = self._quick_danmaku_layer.window
+        window.begin_mask_batch()
+        try:
+            return self.layout_control.relayout(force)
+        finally:
+            window.end_mask_batch()
 
     def _sync_danmaku_controls(self) -> None:
         panes = self.pane_danmaku

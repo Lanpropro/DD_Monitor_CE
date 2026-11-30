@@ -111,9 +111,11 @@ class WallLayout:
             # 自动模式：列数没变就不用重排
             if host._auto_columns() == host._columns:
                 return
-        host._clear()
-        for widget in host.pane_danmaku.wall_widgets():
-            widget.hide()
+        manual = host.fullscreen_tile is None and (host.free_page is not None or spec is not None)
+        host._clear(keep_borders=manual)
+        if not manual:
+            for widget in host.pane_danmaku.wall_widgets():
+                widget.hide()
 
         if host.fullscreen_tile is not None:
             for tile in host.tiles:
@@ -192,6 +194,9 @@ class WallLayout:
         if apply_visibility:
             for tile in host.tiles[page.video_count:]:
                 tile.hide()
+            for widget in panes.wall_widgets():
+                if widget not in widgets.values():
+                    widget.hide()
             for i in page.sources:
                 if page.panes[i].overlay and i in widgets:
                     widgets[i].raise_()

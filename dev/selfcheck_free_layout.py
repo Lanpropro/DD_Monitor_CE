@@ -310,6 +310,30 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertIs(panes.target(panes.panels[16]), tiles[10])
         self.assertEqual([int(t.video.winId()) for t in tiles], handles)
 
+    def test_window_drag_coalesces_geometry_and_commits_the_final_size(self):
+        w = self.host(2, '2x2')
+        key, _, _ = self.save_design(w, demo()['横屏'])
+        w.layout_presets.apply(key)
+        wall = w.wall
+        old = [tile.geometry() for tile in wall.tiles]
+        borders = [wall._pane_borders[t] for t in wall.tiles]
+        with patch.object(wall.layout_control, 'relayout_free', wraps=wall.layout_control.relayout_free) as layout:
+            wall.set_interactive_resize(True)
+            wall.resize(wall.width()-40, wall.height()-30)
+            wall.resize(wall.width()-35, wall.height()-20)
+            self.assertTrue(wall._resize_pending)
+            self.assertTrue(wall._resize_timer.isActive())
+            self.assertEqual([tile.geometry() for tile in wall.tiles], old)
+            wall._flush_resize()
+            self.assertNotEqual([tile.geometry() for tile in wall.tiles], old)
+            wall.resize(wall.width()+20, wall.height()+15)
+            wall.finish_resize()
+            self.assertEqual(layout.call_count, 2)
+            self.assertFalse(wall._resize_timer.isActive())
+        expected = wall.free_page.geometry(wall._corner_area(), False)
+        self.assertEqual([t.geometry() for t in wall.tiles], [expected[i] for i in range(3)])
+        self.assertEqual([wall._pane_borders[t] for t in wall.tiles], borders)
+
     def test_shared_edge_preview_snapshot_and_restore(self):
         w = self.host(2, '2x2')
         wall = w.wall
@@ -325,7 +349,9 @@ class PlaybackWallTests(unittest.TestCase):
         wall._border_interaction.flush()
         self.assertTrue(wall._border_preview.guides)
         self.assertEqual([t.geometry() for t in wall.tiles], before)
-        QTest.mouseRelease(border, Qt.LeftButton, pos=end)
+        with patch.object(wall._border_preview, 'show_guides', wraps=wall._border_preview.show_guides) as guides:
+            QTest.mouseRelease(border, Qt.LeftButton, pos=end-QPoint(4, 0))
+            guides.assert_not_called()
         self.assertLess(wall.tiles[0].width(), before[0].width())
         self.assertEqual(wall.tiles[0].geometry().right()+1, wall.tiles[1].x())
         saved_page = wall.free_page
