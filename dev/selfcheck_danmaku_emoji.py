@@ -150,8 +150,9 @@ def main():
             assert comment.image.width() > comment.image.height()
             assert any(comment.image.toImage().pixelColor(x, y).name() == "#fc2387"
                        for x in range(comment.image.width()) for y in range(comment.image.height()))
+            loaded_size = comment.image.size()
             overlay.apply_settings(dict(overlay.settings, video_danmaku_size=40))
-            assert overlay.comments and overlay.comments[0].image.height() > before.height()
+            assert comment.image.width() > loaded_size.width()
             overlay.clear()
             assert overlay.add_event(event)
             wait_comment_raster(QApplication.instance(), overlay)
@@ -179,12 +180,18 @@ def main():
 
             overlay.clear()
             inline = {"text": "[emoji]", "emoticons": {"[emoji]": URL}}
+            sticker = {"text": "[emoji]", "emoticon": URL}
             overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scales_linked=False))
             assert overlay.add_event(inline) and overlay.add_event(single)
             wait_comment_raster(app, overlay)
             inline_comment, official_comment = overlay.comments
             default_size = inline_comment.image.size()
-            assert official_comment.image.size() == default_size
+            image = overlay._comment_renderer()._render_content(sticker["text"], QColor("white"),
+                                                                 content_runs(sticker))
+            assert official_comment.image.size() == image.size() == default_size
+            sticker_rows = sum(any(image.pixelColor(x, y).name() == "#fc2387"
+                                   for x in range(image.width())) for y in range(image.height()))
+            assert abs(sticker_rows / image.devicePixelRatio() - overlay.font_pixels()) <= 1
             lane_height = overlay.lane_height()
             overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=150))
             larger_size = official_comment.image.size()
@@ -193,6 +200,9 @@ def main():
             assert overlay.lane_height() > lane_height
             overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scale=50))
             assert inline_comment.image.width() < default_size.width()
+            image = overlay._comment_renderer()._render_content(sticker["text"], QColor("white"),
+                                                                 content_runs(sticker))
+            assert image.size() == inline_comment.image.size()
             assert official_comment.image.size() == larger_size
             overlay.clear()
             assert overlay.add_event(single)
@@ -214,6 +224,12 @@ def main():
             assert unicode_comment.image.size() == original_size
             overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=175))
             assert unicode_comment.image.width() > original_size.width()
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scale=200,
+                                        danmaku_official_emoticon_scale=200))
+            mixed_text = "A[emoji]😀"
+            mixed_runs = content_runs({"text": mixed_text, "emoticons": {"[emoji]": URL}})
+            mixed_image = overlay._comment_renderer()._render_content(mixed_text, QColor("white"), mixed_runs)
+            assert mixed_image.height() / mixed_image.devicePixelRatio() <= overlay.lane_height()
         # Exercise real QThread completion without network, including retry after failure.
         failed = "https://example.invalid/retry.png"
         with patch("ddm.images.load_pixmap", return_value=None):

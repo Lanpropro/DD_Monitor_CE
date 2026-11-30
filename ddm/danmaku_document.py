@@ -157,15 +157,10 @@ class DanmakuDocument:
     def body_html(self, entry: dict) -> str:
         host = self.host
         size = host._font_size()
-        general, official = self._emoticon_scales
-        if is_official_emoticon(entry):
-            height = scaled_emoticon_height(size, official)
-        elif entry.get("emoticon"):
-            height = scaled_emoticon_height(host.EMOTICON_HEIGHT + 2 * (size - host.BASE_FONT_SIZE), general)
-        else:
-            height = scaled_emoticon_height(size, general)
+        general, emoji = self._emoticon_scales
+        height = scaled_emoticon_height(size, emoji if is_official_emoticon(entry) else general)
         return content_html(content_runs(entry), host._images, height, fit_line=True,
-                            emoji_pixels=scaled_emoticon_height(size, official))
+                            emoji_pixels=scaled_emoticon_height(size, emoji))
 
     def medal_html(self, medal: dict) -> str:
         """将粉丝牌渲染为随弹幕字号和 DPI 缩放的内嵌图片。"""

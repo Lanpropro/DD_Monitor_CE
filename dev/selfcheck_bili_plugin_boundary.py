@@ -562,11 +562,10 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             panel.add_event({'uname': '测试', 'text': '普通弹幕'})
             self.assertIn('[表情]', panel.body.toPlainText())
             panel._on_emoticon_loaded(url, pixmap)
-        for font_size, height in ((13, 48), (8, 38), (20, 62)):
+        for font_size in (13, 8, 20):
             panel.apply_style('', font_size)
             rendered = panel.body.toHtml()
-            self.assertEqual(rendered.count(f'width="{2 * height}"'), 1)
-            self.assertEqual(rendered.count(f'width="{2 * font_size}"'), 2)
+            self.assertEqual(rendered.count(f'width="{2 * font_size}"'), 3)
             self.assertIn('前缀', panel.body.toPlainText())
             self.assertIn('后缀', panel.body.toPlainText())
             self.assertEqual(panel.body.horizontalScrollBar().maximum(), 0)
@@ -582,8 +581,8 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         self.assertEqual(image_format.maximumWidth().rawValue(), 100)
         panel.apply_style('', 20, emoticon_scales=(50, 150))
         rendered = panel.body.toHtml()
-        for width in (20, 62, 60):
-            self.assertEqual(rendered.count(f'width="{width}"'), 1)
+        self.assertEqual(rendered.count('width="20"'), 2)
+        self.assertEqual(rendered.count('width="60"'), 1)
         panel.resize(160, 380)
         panel.apply_style('', 32)
         APP.processEvents()

@@ -827,6 +827,9 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertTrue(preview.isVisible())
         self.assertIn('晚上好！ 😀', preview.body.toPlainText())
         self.assertTrue(preview.font_slider.isHidden())
+        pixmap = preview._images['preview:bilibili-emoticon']
+        self.assertFalse(pixmap.isNull())
+        self.assertEqual(preview.body.toHtml().count('src="preview:bilibili-emoticon"'), 2)
 
         def preview_sizes():
             sizes = []
@@ -835,12 +838,18 @@ class SettingsLayoutTests(unittest.TestCase):
                 for fragment in block:
                     fmt = fragment.fragment().charFormat()
                     if fmt.isImageFormat():
-                        sizes.append(round(fmt.toImageFormat().width()))
+                        sizes.append(round(fmt.toImageFormat().width() * pixmap.height() / pixmap.width()))
                 block = block.next()
             return sizes
 
+        def emoji_size():
+            fmt, = (part.fragment().charFormat() for part in preview.body.document().begin()
+                    if '😀' in part.fragment().text())
+            return fmt.property(QTextFormat.FontPixelSize)
+
         self.assertEqual([page.values()[key] for key in keys], [100, 100])
-        self.assertEqual(preview_sizes(), [48, 13])
+        self.assertEqual(preview_sizes(), [13, 13])
+        self.assertEqual(emoji_size(), 13)
         self.assertTrue(page.emoticon_scales_linked.isChecked())
         self.assertFalse(emoji.parentWidget().isVisible())
         self.dialog.auto_save.start()
@@ -856,26 +865,28 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(requested[-1]['settings'], {link_key: False})
         self.dialog.auto_save.acknowledge()
         self.assertTrue(emoji.parentWidget().isVisible())
+        self.assertEqual(preview_sizes(), [13, 13])
+        self.assertEqual(emoji_size(), 13)
         for key, value in zip(keys, (80, 150)):
             page.emoticon_scale_spins[key].setValue(value)
             self.dialog.auto_save.flush()
             self.assertEqual(requested[-1]['settings'], {key: value})
             self.dialog.auto_save.acknowledge()
-        self.assertEqual(preview_sizes(), [38, 20])
-        formats = [part.fragment().charFormat() for part in preview.body.document().begin()
-                   if '😀' in part.fragment().text()]
-        self.assertEqual([fmt.property(QTextFormat.FontPixelSize) for fmt in formats], [20])
+        self.assertEqual(preview_sizes(), [10, 20])
+        self.assertEqual(emoji_size(), 20)
         page.emoticon_scales_linked.click()
         self.dialog.auto_save.flush()
         self.assertEqual(requested[-1]['settings'], {link_key: True, keys[1]: 80})
         self.dialog.auto_save.acknowledge()
-        self.assertEqual(preview_sizes(), [38, 10])
+        self.assertEqual(preview_sizes(), [10, 10])
+        self.assertEqual(emoji_size(), 10)
         self.assertFalse(emoji.parentWidget().isVisible())
         page.emoticon_scale_spins[keys[0]].setValue(160)
         self.dialog.auto_save.flush()
         self.assertEqual(requested[-1]['settings'], dict.fromkeys(keys, 160))
         self.dialog.auto_save.acknowledge()
-        self.assertEqual(preview_sizes(), [77, 21])
+        self.assertEqual(preview_sizes(), [21, 21])
+        self.assertEqual(emoji_size(), 21)
         page.emoticon_scales_linked.click()
         self.dialog.auto_save.flush()
         self.assertEqual(requested[-1]['settings'], {link_key: False})
@@ -884,7 +895,7 @@ class SettingsLayoutTests(unittest.TestCase):
         emoji.setValue(200)
         preview.font_slider.setValue(32)
         self.assertEqual(page.size_spin.value(), 32)
-        self.assertEqual(preview_sizes(), [138, 64])
+        self.assertEqual(preview_sizes(), [51, 64])
         self.assertEqual(preview._font_size(), 32)
         page.font_box.setCurrentIndex((page.font_box.currentIndex() + 1) % page.font_box.count())
         self.assertEqual(preview.body.document().defaultFont().family(), page.font_box.currentFont().family())
@@ -896,7 +907,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertFalse(page.values()[slider_key])
         self.assertTrue(preview.font_slider.isHidden())
         self.assertFalse(emoji.parentWidget().isVisible())
-        self.assertEqual(preview_sizes(), [48, 13])
+        self.assertEqual(preview_sizes(), [13, 13])
 
     def test_scale_curve_hint_stays_below_graph(self):
         page = self.page(2)

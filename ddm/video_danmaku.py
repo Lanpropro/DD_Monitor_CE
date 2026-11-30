@@ -7,7 +7,7 @@ from time import perf_counter
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from . import config, motion, theme
@@ -370,11 +370,16 @@ class VideoDanmaku(BadgeSurface):
         return max(10, min(144, size))
 
     def lane_height(self) -> int:
-        font_height = QFontMetrics(self._font()).height()
-        image_scale = max(self.settings.get("danmaku_emoticon_scale", 100),
-                          self.settings.get("danmaku_official_emoticon_scale", 100))
-        height = max(font_height, scaled_emoticon_height(font_height, image_scale))
-        return height + 8 + math.ceil(self.outline_width() * 2)
+        font = self._font()
+        metrics = QFontMetricsF(font)
+        font_height = math.ceil(metrics.height())
+        general = self.settings.get("danmaku_emoticon_scale", 100)
+        emoji = self.settings.get("danmaku_official_emoticon_scale", 100)
+        image_height = scaled_emoticon_height(font.pixelSize(), max(general, emoji))
+        # Inline images sit on the baseline and leave room below it for text.
+        height = max(font_height, image_height + math.ceil(metrics.descent()),
+                     math.ceil(font_height * emoji / 100))
+        return height + 8 + 2 * math.ceil(self.outline_width())
 
     def outline_width(self) -> float:
         width = max(0, min(6, int(self.settings.get("video_danmaku_outline_width") or 0)))

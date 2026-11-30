@@ -16,9 +16,9 @@ class CommentRaster:
         self.font.setPixelSize(font.pixelSize())
         self.scale, self.limit = scale, limit
         self._images = {url: QImage(image) for url, image in images.items()}
-        font_height = QFontMetrics(self.font).height()
-        self._image_heights = tuple(scaled_emoticon_height(font_height, percent) for percent in emoticon_scales)
-        self._emoji_pixels = scaled_emoticon_height(font.pixelSize(), emoticon_scales[1])
+        self._image_heights = tuple(scaled_emoticon_height(self.font.pixelSize(), percent)
+                                    for percent in emoticon_scales)
+        self._emoji_pixels = self._image_heights[1]
 
     def key(self, text, color, runs, self_sent, *, official=False):
         loaded = tuple((url, self._images[url].cacheKey()) for _, url in runs if url in self._images)
