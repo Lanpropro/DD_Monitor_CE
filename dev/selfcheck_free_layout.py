@@ -42,6 +42,31 @@ class DrawingTests(unittest.TestCase):
         tolerance = (self.c.frame().width() + ratio*self.c.frame().height()) / 1000
         self.assertAlmostEqual(rect.width(), rect.height()*ratio, delta=tolerance)
 
+    def test_grid_switch_repaints_only_the_guides(self):
+        switch = self.w.grid_switch
+        self.assertTrue(switch.isChecked())
+        for direction in ('横屏', '竖屏'):
+            self.w.views.setValue(direction)
+            # Sample an interior grid line, clear of labels, handles and the board outline.
+            sample = self.c.tile_rect((242, 150, 258, 190)).toAlignedRect()
+            shown = self.c.grab(sample).toImage()
+            QTest.mouseClick(switch, Qt.LeftButton)
+            hidden = self.c.grab(sample).toImage()
+            self.assertNotEqual(hidden, shown)
+            self.assertTrue(self.c.snap)
+            self.assertEqual(self.c.offset([0], 497, [500], 5), 500)
+            self.w.snap.click()
+            self.assertEqual(self.c.offset([0], 497, [500], 5), 497)
+            QTest.mouseClick(switch, Qt.LeftButton)
+            self.assertEqual(self.c.grab(sample).toImage(), shown)
+            self.assertFalse(self.c.snap)
+            self.w.preview.click()
+            self.assertEqual(self.c.grab(sample).toImage(), hidden)
+            self.w.preview.click()
+            self.assertEqual(self.c.grab(sample).toImage(), shown)
+            self.w.snap.click()
+        self.assertFalse(self.w.history)
+
     def test_preset_click_and_drag_on_both_boards(self):
         for direction in ('横屏', '竖屏'):
             self.w.views.setValue(direction)
@@ -408,6 +433,23 @@ class PlaybackWallTests(unittest.TestCase):
         tile, = w.wall.tiles
         self.assertEqual(tile.room['uname'], '新关注')
         w.start_tile.assert_called_once_with(tile)
+
+    def test_wall_drawer_remembers_grid_visibility_outside_the_preset(self):
+        w = self.host(0, '2x2')
+        editor = self.start_drawing(w)
+        self.assertTrue(editor.drawer.isAncestorOf(editor.grid_switch))
+        saved = editor.saved
+        QTest.mouseClick(editor.grid_switch, Qt.LeftButton)
+        editor.views.setValue('竖屏')
+        self.assertFalse(editor.canvas.show_grid)
+        self.assertEqual(encode(editor.name.text(), editor.pages), saved)
+        self.assertFalse(w.current_state()['settings']['free_layout_show_grid'])
+        editor.cancel()
+        editor = self.start_drawing(w)
+        self.assertFalse(editor.grid_switch.isChecked())
+        self.assertFalse(editor.canvas.show_grid)
+        self.assertTrue(editor.canvas.snap)
+        editor.cancel()
 
     def test_measured_aspect_for_followed_and_temporary_rooms(self):
         w = self.host(3, '2x2')

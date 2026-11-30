@@ -13,7 +13,7 @@ from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
 from .free_layout_tools import DrawingDrawer
 from .free_layout_wall import PAGE_KEY, FreePage, default_directory
-from .ui import ActionButton, HintLabel, SegmentedControl, SelectControl
+from .ui import ActionButton, HintLabel, SegmentedControl, SelectControl, ToggleSwitch
 from .window_chrome import install_window_chrome
 
 
@@ -189,6 +189,15 @@ class FreeLayoutEditor(QDialog):
             self.ratio.addItem(label, value)
         self.ratio.currentIndexChanged.connect(self.set_creation_ratio)
         ratio_row.addWidget(self.ratio)
+        grid_row = QHBoxLayout()
+        grid_row.addWidget(QLabel('网格参考线'), 1)
+        self.grid_switch = ToggleSwitch('网格参考线')
+        if host is not None:
+            self.canvas.show_grid = host.settings.get('free_layout_show_grid', True)
+        self.grid_switch.setChecked(self.canvas.show_grid)
+        self.grid_switch.toggled.connect(self.set_grid_visible)
+        grid_row.addWidget(self.grid_switch)
+        side.addLayout(grid_row)
         if on_wall:
             if self.cards.count():
                 side.addWidget(QLabel('墙上临时房间', objectName='SettingsSectionTitle'))
@@ -427,6 +436,13 @@ class FreeLayoutEditor(QDialog):
     def set_creation_ratio(self):
         self.canvas.creation_ratio = self.ratio.currentData()
 
+    def set_grid_visible(self, visible):
+        self.canvas.show_grid = visible
+        self.canvas.update()
+        if self.host is not None:
+            self.host.settings['free_layout_show_grid'] = visible
+            self.host._save_timer.start()
+
     def mousePressEvent(self, event):
         # Accept a gesture starting on empty dialog margins as well as on the canvas.
         pos = self.canvas.mapFrom(self, event.position())
@@ -485,7 +501,7 @@ class FreeLayoutEditor(QDialog):
     def lock(self, on):
         self.canvas.locked = on
         self.preview.setText('继续编辑' if on else '锁定预览')
-        for control in (self.add_video, self.add_chat, self.copy_wall, self.ratio, self.snap, self.name):
+        for control in (self.add_video, self.add_chat, self.copy_wall, self.ratio, self.grid_switch, self.snap, self.name):
             control.setEnabled(not on)
         self.sync()
 
