@@ -9,6 +9,7 @@ from . import theme
 from .free_layout import SIZE, Pane, moved, problem
 from .free_layout_rooms import ROOM_MIME
 from .free_layout_wall import FreePage
+from .sidebar_drag import ROOM_MIME as FOLLOW_ROOM_MIME
 
 
 def paint_tile(p, rect, pane, selected=False, hover=False, room=None):
@@ -92,6 +93,9 @@ class LayoutCanvas(QWidget):
         self.reason = ''
         self.placements = {}
         self.room_previews = {}
+        self.room_info = None
+        self.drag_room = None
+        self.drag_aspect = None
         self.drop_preview = None
 
     def frame(self):
@@ -172,7 +176,7 @@ class LayoutCanvas(QWidget):
             p.drawRoundedRect(rect, 6, 6)
         elif not panes and not self.drag:
             p.setPen(theme.qcolor(theme.TEXT2))
-            hint = '拖入房间，或选择工具绘制空格' if self.room_previews else '选择添加工具，在画布上拖出一个格子'
+            hint = '拖入关注卡或临时房间，或选择工具绘制空格' if self.room_info else '选择添加工具，在画布上拖出一个格子'
             p.drawText(frame, Qt.AlignCenter, hint)
 
     def room_target(self, pos):
@@ -180,22 +184,30 @@ class LayoutCanvas(QWidget):
             if pane.kind == '画面' and self.tile_rect(pane.box).contains(pos):
                 return self.panes, i
         x, y = self.units(pos)
-        ratio = (self.creation_ratio or 16/9) / (self.frame().width() / self.frame().height())
-        h = min(250, round(250 / ratio))
-        w = round(h * ratio)
+        ratio = (self.drag_aspect or 16/9) / (self.frame().width() / self.frame().height())
+        # Bound the longer side in board units, independent of the stream's pixel count.
+        w, h = round(320 * min(1, ratio)), round(320 * min(1, 1 / ratio))
         x, y = min(SIZE-w, max(0, x-w//2)), min(SIZE-h, max(0, y-h//2))
         number = max((p.number for p in self.panes if p.kind == '画面'), default=0) + 1
         panes = [*self.panes, Pane('画面', number, (x, y, x+w, y+h))]
         return panes, len(panes)-1
 
+    @staticmethod
+    def room_id(mime):
+        return bytes(mime.data(FOLLOW_ROOM_MIME) or mime.data(ROOM_MIME)).decode('utf-8', errors='replace')
+
     def dragEnterEvent(self, event):
-        rid = bytes(event.mimeData().data(ROOM_MIME)).decode('utf-8', errors='replace')
-        if not self.locked and rid in self.room_previews:
+        self.drag_room = self.drag_aspect = self.drop_preview = None
+        rid = self.room_id(event.mimeData())
+        if not self.locked and rid and self.room_info and (info := self.room_info(rid)):
+            self.drag_room = rid
+            name, cover, self.drag_aspect = info
+            self.room_previews[rid] = (name, cover)
             event.acceptProposedAction()
 
     def dragMoveEvent(self, event):
         self.drop_preview = None
-        if not self.locked and self.frame().contains(event.position()):
+        if not self.locked and self.drag_room and self.frame().contains(event.position()):
             panes, index = self.room_target(event.position())
             self.drop_preview = panes[index].box
             if reason := problem(panes):
@@ -208,20 +220,25 @@ class LayoutCanvas(QWidget):
         self.update()
 
     def dragLeaveEvent(self, event):
-        self.drop_preview = None
+        self.drop_preview = self.drag_room = self.drag_aspect = None
         self.update()
 
     def dropEvent(self, event):
         self.drop_preview = None
         self.update()
-        rid = bytes(event.mimeData().data(ROOM_MIME)).decode('utf-8', errors='replace')
-        if self.locked or rid not in self.room_previews or not self.frame().contains(event.position()):
+        rid = self.room_id(event.mimeData())
+        if self.locked or not rid or rid != self.drag_room or not self.frame().contains(event.position()):
             return
         panes, index = self.room_target(event.position())
+        aspect = self.drag_aspect
+        self.drag_room = self.drag_aspect = None
         if reason := problem(panes):
             self.message.emit(reason)
             return
+        created = len(panes) > len(self.panes)
         self.roomDropped.emit(rid, panes, index)
+        if created:
+            self.message.emit(f'已按直播宽高比 {aspect:.2f} 放置' if aspect else '暂无直播尺寸，已按 16:9 放置')
         event.acceptProposedAction()
 
     def mousePressEvent(self, event):

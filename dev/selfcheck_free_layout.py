@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt
+from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -16,6 +16,7 @@ from ddm import layouts, theme
 from ddm.free_layout import Pane, decode, demo, encode, moved, problem, remove
 from ddm.free_layout_editor import FreeLayoutEditor, capture_wall
 from ddm.free_layout_wall import FreeLayouts
+from ddm.sidebar_drag import ROOM_MIME
 
 APP = QApplication.instance() or QApplication([])
 theme.apply('dark')
@@ -267,7 +268,11 @@ class PlaybackWallTests(unittest.TestCase):
 
     def drop(self, editor, rid, x, y):
         c = editor.canvas
-        mime = editor.cards.mimeData([editor.cards.cards[rid][2]])
+        if rid in editor.cards.cards:
+            mime = editor.cards.mimeData([editor.cards.cards[rid]])
+        else:
+            mime = QMimeData()
+            mime.setData(ROOM_MIME, rid.encode())
         point = c.tile_rect((x, y, x, y)).topLeft().toPoint()
         for kind in (QDragEnterEvent, QDragMoveEvent, QDropEvent):
             event = kind(point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
@@ -279,7 +284,8 @@ class PlaybackWallTests(unittest.TestCase):
         tiles = {t.room.get('room_id'): t for t in w.wall.tiles}
         handles = {rid: int(t.video.winId()) for rid, t in tiles.items()}
         editor = self.start_drawing(w)
-        self.assertEqual(set(editor.cards.cards), {'101', '102', '103'})
+        self.assertEqual(set(editor.cards.tiles), {'101', '102', '103'})
+        self.assertEqual(editor.cards.count(), 0)
         editor.ratio.setCurrentText('16:9')
         self.drop(editor, '103', 200, 200)
         QTest.mouseClick(editor.add_video, Qt.LeftButton)
@@ -341,18 +347,101 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(w.wall.tiles, wall)
         self.assertEqual(path.read_bytes(), original)
 
-    def test_room_rail_uses_the_available_height_and_fits_portrait(self):
+    def test_account_drawer_keeps_follow_list_and_whole_canvas_available(self):
         w = self.host(16, '4x4')
+        sb = w.sidebar
+        sb.set_collapsed(True, animate=False)
         editor = self.start_drawing(w)
-        editor.resize(1100, 850)
+        drawer = editor.drawer
+        self.assertFalse(sb.collapsed)
+        self.assertTrue(w.wall.isHidden())
+        self.assertEqual(editor.canvas.geometry(), editor.rect())
+        self.assertIs(drawer.parentWidget(), sb._column)
+        self.assertEqual(sb._layout.indexOf(drawer) + 1, sb._layout.indexOf(sb.account_row))
+        self.assertLess(sb.scroll.geometry().bottom(), drawer.y())
+        self.assertGreater(sb.scroll.viewport().height(), 40)
+        drawer.toggle.click()
+        self.assertFalse(drawer.scroll.isVisible())
+        drawer.toggle.click()
+        self.assertTrue(drawer.scroll.isVisible())
+        w._build_arrangement('portrait')
         APP.processEvents()
-        self.assertGreater(editor.cards.viewport().height(), 3 * editor.cards.sizeHintForRow(0))
-        editor.resize(410, 670)
+        self.assertTrue(drawer.isVisible())
+        self.assertGreater(sb._layout.indexOf(drawer), sb._layout.indexOf(sb.scroll))
+        self.assertEqual(editor.canvas.geometry(), editor.rect())
+        w._build_arrangement('landscape')
         APP.processEvents()
-        self.assertGreaterEqual(editor.rail.y(), editor.canvas.geometry().bottom())
-        self.assertGreater(editor.canvas.frame().width(), 100)
-        self.assertLessEqual(editor.rail.width(), editor.width())
+        self.assertEqual(sb._layout.indexOf(drawer) + 1, sb._layout.indexOf(sb.account_row))
+        self.assertTrue(editor.cards.timer.isActive())
         editor.cancel()
+        self.assertTrue(sb.collapsed)
+        self.assertNotIn(drawer, sb._column_order)
+        self.assertFalse(drawer.isVisible())
+        self.assertFalse(editor.cards.timer.isActive())
+
+    def test_follow_drag_from_empty_wall_starts_only_on_apply(self):
+        w = self.host(0, '2x2')
+        editor = self.start_drawing(w)
+        w.sidebar.add_room(dict(room_id='555', uname='新关注', live=True))
+        item = w.sidebar.items()[0]
+        canvas = editor.canvas
+        editor.ratio.setCurrentText('1:1')
+        pos = QPoint(40, 18)
+        with patch('ddm.sidebar_drag.widget_at', return_value=canvas):
+            QTest.mousePress(item, Qt.LeftButton, pos=QPoint(4, 4))
+            QApplication.sendEvent(item, QMouseEvent(QEvent.MouseMove, QPointF(pos),
+                QPointF(item.mapToGlobal(pos)), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+            session = w.sidebar.drag_session
+            self.assertTrue(session.active)
+            session.position = canvas.mapToGlobal(canvas.frame().center().toPoint())
+            self.assertTrue(session.finish())
+        self.assertEqual(canvas.placements, {1: '555'})
+        rect = canvas.tile_rect(editor.panes[0].box)
+        self.assertAlmostEqual(rect.width()/rect.height(), 16/9, delta=.012)
+        self.assertIn('暂无直播尺寸', editor.hint.text())
+        w.start_tile.assert_not_called()
+        editor.save_button.click()
+        self.assertNotIn('555', editor.path.read_text(encoding='utf-8'))
+        picker = w.sidebar._picker
+        key, = w.layout_presets.free.available()
+        picker._choose(key)
+        tile, = w.wall.tiles
+        self.assertEqual(tile.room['uname'], '新关注')
+        w.start_tile.assert_called_once_with(tile)
+
+    def test_measured_aspect_for_followed_and_temporary_rooms(self):
+        w = self.host(3, '2x2')
+        w.sidebar.remove_room(w.sidebar.rooms()[-1])
+        editor = self.start_drawing(w)
+        self.assertEqual(set(editor.cards.cards), {'103'})
+        self.assertTrue(editor.cards.isVisible())
+        editor.ratio.setCurrentText('4:3')
+        for direction in ('横屏', '竖屏'):
+            editor.views.setValue(direction)
+            sizes = []
+            for tile, dims, point in zip(w.wall.tiles, ((1920, 1080), (1280, 720), (1920, 1080)),
+                                         ((180, 180), (600, 180), (800, 680))):
+                rid = tile.room['room_id']
+                params = dict(dw=dims[0], dh=dims[1], rotate=90 if rid == '103' else 0)
+                player = SimpleNamespace(_prop=lambda key: params)
+                with patch.dict(w.players, {tile: player}):
+                    self.drop(editor, rid, *point)
+                rect = editor.canvas.tile_rect(editor.panes[-1].box)
+                self.assertAlmostEqual(rect.width()/rect.height(), 9/16 if rid == '103' else 16/9, delta=.012)
+                sizes.append(rect.size())
+            self.assertEqual(sizes[0], sizes[1])
+            before = list(editor.panes)
+            self.drop(editor, '103', 180, 180)
+            self.assertEqual(before, editor.panes)
+            self.assertEqual(editor.canvas.placements, {1: '103', 2: '102'})
+        editor.preview.click()
+        mime = QMimeData()
+        mime.setData(ROOM_MIME, b'101')
+        event = QDragEnterEvent(QPoint(2, 2), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        QApplication.sendEvent(editor.canvas, event)
+        self.assertFalse(event.isAccepted())
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            editor.cancel()
 
     def test_refused_recording_change_keeps_wall_and_draft(self):
         w = self.host(2, '2x2')

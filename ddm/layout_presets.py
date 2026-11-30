@@ -149,6 +149,10 @@ class LayoutPresets:
         host = self.host
         current = {s['room_id']: s for s in host.room_preset_snapshot()['slots'] if s['room_id']}
         empty = host.room_placement.prepare_room(dict(room_id='', label='空位', audio_channel=0))
+        # First application can include a followed room that has never been on this wall.
+        for rid in placement.values():
+            if rid not in current:
+                current[rid] = dict(empty, room_id=rid, label=rid)
         slots = [dict(current.get(placement.get(p.number), empty), cell=i)
                  for i, p in enumerate(page.panes[:page.video_count])]
         snapshot = validate(dict(layout=dict(id=key, free=page.state()), slots=slots))
