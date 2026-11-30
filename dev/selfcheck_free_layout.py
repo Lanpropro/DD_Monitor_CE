@@ -272,9 +272,9 @@ class PlaybackWallTests(unittest.TestCase):
         other = [Pane('弹幕', 1, (800, 0, 1000, 1000), video[10].number),
                  Pane('弹幕', 3, (0, 0, 160, 160), video[0].number, True)]
         key, _, _ = self.save_design(w, list(reversed(video)) + other)
-        picker = LayoutPicker('4x4', w, presets_host=w)
-        picker.show()
-        picker.set_group(picker.custom_layouts_key)
+        w.sidebar.open_layout_picker()
+        picker = w.sidebar._picker
+        QTest.mouseClick(picker.tabs.buttons[picker.custom_layouts_key], Qt.LeftButton)
         APP.processEvents()
         listing = picker.custom_layouts_page.list
         self.assertEqual(listing.count(), 1)

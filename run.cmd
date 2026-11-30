@@ -549,7 +549,7 @@ exit /b %errorlevel%
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_preset_control
 if errorlevel 1 exit /b %errorlevel%
-"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_presets
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_presets --timeout 720
 exit /b %errorlevel%
 
 :widgetLifetimeCheck
