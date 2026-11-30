@@ -646,7 +646,7 @@ class PlaybackWallTests(unittest.TestCase):
         frame = Future()
         frame.set_result(dict(format='bgr0', w=80, h=45, stride=320,
                               data=bytes((50, 112, 237, 0)) * (80*45)))
-        preview.pending[rid] = frame
+        preview.pending[rid] = [frame]
         preview.refresh_frame()
         crop = preview.geometry().adjusted(-4, -4, 4, 4)
         image = e.canvas.grab(crop).toImage()
@@ -665,10 +665,16 @@ class PlaybackWallTests(unittest.TestCase):
         w.sidebar.items()[0].set_room_avatar(face)
         e = self.start_drawing(w)
         self.drop(e, '101', 400, 300)
-        with patch('ddm.super_chat_avatar.paint_sc_avatar', wraps=paint_sc_avatar) as draw_avatar:
+        painted = []
+
+        def record_avatar(painter, rect, pixmap, name):
+            # Only record values: retaining the painter outlives QWidget.grab's paint device.
+            painted.append((pixmap.cacheKey() if pixmap is not None else None, name))
+            paint_sc_avatar(painter, rect, pixmap, name)
+
+        with patch('ddm.super_chat_avatar.paint_sc_avatar', record_avatar):
             e.canvas.grab(e.canvas.tile_rect(e.panes[0].box).toAlignedRect())
-        self.assertTrue(any(args[2] is not None and args[2].cacheKey() == face.cacheKey()
-                            and args[3] == 'CS-advent' for args, _ in draw_avatar.call_args_list))
+        self.assertIn((face.cacheKey(), 'CS-advent'), painted)
         with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
             e.cancel()
 
@@ -683,12 +689,12 @@ class PlaybackWallTests(unittest.TestCase):
         pending, ready = Future(), Future()
         ready.set_result(dict(format='bgr0', w=1280, h=720, stride=5120,
                               data=bytes((50, 112, 237, 0)) * (1280*720)))
-        p.pending.update({'101': pending, '102': ready})
+        p.pending.update({'101': [pending], '102': [ready]})
         with patch.dict(w.players, {t: Mock(state='playing', request_video_frame=Mock(return_value=None))
                                     for t in w.wall.tiles}):
             p.refresh_frame()
         pix = e.canvas.room_previews['102'][1]
-        self.assertIs(p.pending['101'], pending)
+        self.assertEqual(p.pending['101'], [pending])
         target = p.target_sizes()['102']
         self.assertGreater(pix.width(), 256)
         expected = QSize(1280, 720).scaled(target.boundedTo(QSize(1280, 720)), Qt.KeepAspectRatio)
@@ -698,6 +704,27 @@ class PlaybackWallTests(unittest.TestCase):
         with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
             e.cancel()
         self.assertFalse(p.pending)
+
+    def test_capture_can_receive_first_frame_while_connecting_and_bounds_the_queue(self):
+        from concurrent.futures import Future
+        from unittest.mock import Mock
+        w = self.host(2, '2x2')
+        e = self.start_drawing(w)
+        preview = e.cards
+        players = {tile: Mock(state='connecting', request_video_frame=Mock(side_effect=Future))
+                   for tile in preview.tiles.values()}
+        with patch.dict(w.players, players), patch('ddm.free_layout_rooms.monotonic',
+                side_effect=[1, 1.01, 1.02, 1.12, 1.22, 1.32]):
+            for _ in range(3):
+                preview.refresh_frame()
+            self.assertEqual([player.request_video_frame.call_count for player in players.values()], [1, 1])
+            for player in players.values():
+                player.state = 'playing'
+            for _ in range(3):
+                preview.refresh_frame()
+            self.assertEqual(sorted(map(len, preview.pending.values())), [2, 2])
+        e.cancel()
+        self.assertFalse(preview.pending)
 
     def test_original_wall_has_pip_chrome_on_hover_and_keyboard_focus(self):
         from ddm.pip_window import PictureInPictureButton
@@ -831,6 +858,9 @@ class PlaybackWallTests(unittest.TestCase):
         for control in (editor.grid_switch, editor.show_wall, editor.snap):
             self.assertIsInstance(control, ToggleSwitch)
             self.assertTrue(editor.drawer.isAncestorOf(control))
+        for command in (editor.duplicate, editor.delete, editor.undo_button, editor.preview):
+            self.assertTrue(editor.drawer.actions.isAncestorOf(command))
+            self.assertFalse(editor.drawer.scroll.isAncestorOf(command))
         for button in (editor.duplicate, editor.delete, editor.undo_button, editor.preview, editor.drawer.toggle):
             self.assertFalse(button.text())
             self.assertTrue(button.accessibleName())

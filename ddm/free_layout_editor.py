@@ -152,7 +152,6 @@ class FreeLayoutEditor(QDialog):
         self.views = SegmentedControl([(d, d) for d in DIRECTIONS], '横屏')
         tools.addWidget(self.views)
         create = QHBoxLayout() if on_wall else tools
-        actions = QHBoxLayout()
         self.add_video = self.button(create, '＋ 画面格', lambda: self.arm('画面'))
         self.add_chat = self.button(create, '＋ 弹幕格', lambda: self.arm('弹幕'))
         self.add_video.setCheckable(True)
@@ -233,7 +232,9 @@ class FreeLayoutEditor(QDialog):
         side.addWidget(self.detail)
         self.geometry_hint = HintLabel()
         side.addWidget(self.geometry_hint)
-        side.addLayout(actions)
+        actions = self.drawer.commands if on_wall else QHBoxLayout()
+        if not on_wall:
+            side.addLayout(actions)
         self.duplicate = self.icon_button(actions, '复制格子', 'copy', self.duplicate_selected)
         self.delete = self.icon_button(actions, '移除', 'clear', self.delete_selected)
         self.undo_button = self.icon_button(actions, '撤销', 'undo', self.undo)
