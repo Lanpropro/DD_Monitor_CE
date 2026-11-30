@@ -12,7 +12,7 @@ from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, duplicate
                           fit_style, problem, read_design, read_style, remove)
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
-from .free_layout_tools import DrawingDrawer
+from .free_layout_tools import DrawingDrawer, DrawingRatios
 from .sidebar_navigation import NavigationButton
 from .free_layout_wall import PAGE_KEY, FreePage, default_directory
 from .ui import ActionButton, HintLabel, SegmentedControl, SelectControl, ToggleSwitch
@@ -201,13 +201,9 @@ class FreeLayoutEditor(QDialog):
                 original = []
             self.cards = WallRoomCards(host, self.canvas, original, self.wall_placements(original))
             self.canvas.room_info = self.cards.room_info
-        ratios = {'自由': None, '16:9': 16/9, '9:16': 9/16, '4:3': 4/3, '1:1': 1.}
-        self.ratio = SegmentedControl([(s, s) for s in ratios], '自由', item_padding=2)
-        self.ratio.setAccessibleName('手绘比例')
-        for text, button in self.ratio.buttons.items():
-            button.setToolTip('自由绘制' if text == '自由' else f'按 {text} 绘制')
-            button.setAccessibleName(button.toolTip())
-        self.ratio.valueChanged.connect(lambda text: setattr(self.canvas, 'creation_ratio', ratios[text]))
+        side.addWidget(QLabel('手绘比例'))
+        self.ratio = DrawingRatios()
+        self.ratio.ratioChanged.connect(lambda value: setattr(self.canvas, 'creation_ratio', value))
         side.addWidget(self.ratio)
         self.grid_switch = self.switch(side, '网格参考线')
         if host is not None:
@@ -248,9 +244,13 @@ class FreeLayoutEditor(QDialog):
         self.ungroup = self.button(grouping, '解组', lambda: self.group_selection(False))
         self.group_button.setToolTip('Ctrl+G')
         self.ungroup.setToolTip('Ctrl+Shift+G')
+        side.addWidget(QLabel('组合样式', objectName='SettingsSectionTitle'))
+        self.style_hint = HintLabel()
+        side.addWidget(self.style_hint)
         style_row = QHBoxLayout()
         side.addLayout(style_row)
         self.style_name = QLineEdit(placeholderText='组合样式名称')
+        self.style_name.setAccessibleName('组合样式名称')
         self.style_name.setMaxLength(60)
         style_row.addWidget(self.style_name, 1)
         self.save_style = self.button(style_row, '存为样式', self.store_style)
@@ -449,9 +449,11 @@ class FreeLayoutEditor(QDialog):
         self.group_button.setEnabled(editable and not single_group)
         self.ungroup.setVisible(bool(grouped - {0}))
         self.ungroup.setEnabled(editable)
-        self.style_name.setVisible(multi)
-        self.save_style.setVisible(multi)
-        self.save_style.setEnabled(editable)
+        self.style_name.setVisible(multi and editable)
+        self.save_style.setVisible(multi and editable)
+        self.style_hint.setText('给选区命名，点「存为样式」，即可在其他布局插入。' if multi else
+                                '按住 Ctrl 点选至少两个格子，或从空白处框选，即可存为样式。')
+        self.style_hint.setVisible(editable)
         chat = p is not None and p.kind == '弹幕'
         for control in (self.source, self.source_label, self.pick, self.overlay):
             control.setVisible(chat)
@@ -615,7 +617,9 @@ class FreeLayoutEditor(QDialog):
                 continue
             if len(panes) >= 2:
                 self.styles.addItem(name, (panes, aspect))
+        self.styles.setVisible(self.styles.count() > 1)
         self.styles.setEnabled(self.styles.count() > 1 and not self.canvas.locked)
+        self.styles.setToolTip('选择已存样式，再点击画板放置')
 
     def store_style(self):
         name = self.style_name.text().strip()

@@ -227,6 +227,9 @@ class DrawingTests(unittest.TestCase):
 
     def test_continuous_drawing_selection_groups_and_style_roundtrip(self):
         w, c = self.w, self.c
+        self.assertTrue(w.style_hint.isVisible())
+        self.assertIn('Ctrl', w.style_hint.text())
+        self.assertTrue(w.styles.isHidden())
 
         def click(x, y, modifiers=Qt.NoModifier):
             QTest.mouseClick(c, Qt.LeftButton, modifiers, pos=self.point(x, y))
@@ -278,6 +281,8 @@ class DrawingTests(unittest.TestCase):
         w.load_choice(w.library.findData(str(w.path)))
         click(.12, .33)
         self.assertEqual(c.indices, {0, 2})
+        self.assertTrue(w.style_name.isVisible() and w.save_style.isVisible())
+        self.assertIn('存为样式', w.style_hint.text())
         w.style_name.setText('主播与弹幕')
         w.save_style.click()
         self.assertEqual(w.styles.itemText(1), '主播与弹幕')
@@ -291,6 +296,7 @@ class DrawingTests(unittest.TestCase):
         other.show()
         APP.processEvents()
         other.load_choice(1)
+        self.assertTrue(other.styles.isVisible() and other.styles.isEnabled())
 
         def place(x, y):
             pos = other.canvas.tile_rect((x, y, x, y)).topLeft().toPoint()
@@ -1075,10 +1081,17 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertTrue(button.accessibleName())
             self.assertTrue(button.toolTip())
         parent = editor.ratio.parentWidget()
-        for button in editor.ratio.buttons.values():
+        buttons = list(editor.ratio.buttons.values())
+        self.assertEqual([button.text() for button in buttons], ['自由', '16:9', '9:16', '4:3', '1:1'])
+        self.assertEqual([button.y() for button in buttons[:3]], [buttons[0].y()]*3)
+        self.assertEqual(buttons[3].y(), buttons[4].y())
+        self.assertGreater(buttons[3].y(), buttons[0].geometry().bottom())
+        for button in buttons:
+            self.assertFalse(button.icon().isNull())
             self.assertTrue(parent.rect().contains(button.mapTo(parent, button.rect().center())))
-            self.assertGreaterEqual(button.width()-2*editor.ratio.item_padding,
-                                    button.fontMetrics().horizontalAdvance(button.text()))
+            self.assertGreaterEqual(button.width()-8, button.fontMetrics().horizontalAdvance(button.text()))
+            QTest.mouseClick(button, Qt.LeftButton)
+            self.assertEqual([b for b in buttons if b.isChecked()], [button])
         saved = editor.saved
         QTest.mouseClick(editor.grid_switch, Qt.LeftButton)
         QTest.mouseClick(editor.views.buttons['竖屏'], Qt.LeftButton)
