@@ -81,7 +81,7 @@ class TileContextMenu:
                 lambda: host.danmaku_settings_menu.open_at(
                     host.danmaku_button, host.video_danmaku.settings))).setData('danmaku_settings')
             if (host.open_danmaku_float is not None and not host.property('pictureInPicture')
-                    and not host.property('fullscreen') and host.room.get('room_id')
+                    and host.room.get('room_id')
                     and host.room.get('supports_live_danmaku') is not False):
                 menu.addAction("打开弹幕浮窗", host.open_danmaku_float).setData('danmaku_float')
         menu.addAction("刷新重连", lambda: host.reloadRequested.emit(host.room)).setData('reload')
