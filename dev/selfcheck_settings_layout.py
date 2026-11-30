@@ -826,6 +826,8 @@ class SettingsLayoutTests(unittest.TestCase):
         emoji = page.emoticon_scale_spins[keys[1]]
         self.assertTrue(preview.isVisible())
         self.assertIn('晚上好！ 😀', preview.body.toPlainText())
+        self.assertIn('图片表情：', preview.body.toPlainText())
+        self.assertIn('B 站默认表情：', preview.body.toPlainText())
         self.assertTrue(preview.font_slider.isHidden())
         pixmap = preview._images['preview:bilibili-emoticon']
         self.assertFalse(pixmap.isNull())
@@ -933,6 +935,58 @@ class SettingsLayoutTests(unittest.TestCase):
         page.emoticon_scales_linked.click()
         self.assertEqual(page.emoticon_scale_spins['danmaku_official_emoticon_scale'].value(), 75)
         self.assertIn('width="10"', page.emoticon_preview.body.toHtml())
+
+    def test_danmaku_emoticon_preview_resizes_its_card_and_moves_the_next_card(self):
+        page = self.page(2)
+        page.size_spin.setValue(17)
+        switch = page.emoticon_scales_linked
+        general, emoji = page.emoticon_scale_spins.values()
+        card = page.sections.section('font_filter')
+        preview = page.emoticon_preview
+        next_card = page.sections.section('danmaku_curve')
+
+        def assert_preview_fits():
+            bottom_padding = card.layout().contentsMargins().bottom()
+            self.assertLess(preview.geometry().bottom(), card.height() - bottom_padding)
+            self.assertLess(card.geometry().bottom(), next_card.y())
+            self.assertEqual(preview.body.verticalScrollBar().maximum(), 0)
+
+        for width, height in ((1200, 800), (760, 650)):
+            with self.subTest(width=width):
+                self.dialog.resize(width, height)
+                switch.setChecked(False)
+                general.setValue(100)
+                emoji.setValue(100)
+                settle()
+                initial_height = card.height()
+                initial_next_y = next_card.y()
+                assert_preview_fits()
+
+                general.setValue(400)
+                emoji.setValue(200)
+                settle()
+                assert_preview_fits()
+                self.assertGreater(card.height(), initial_height)
+                self.assertGreater(next_card.y(), initial_next_y)
+                self.assertIn('width="68"', preview.body.toHtml())
+                self.assertIn('width="34"', preview.body.toHtml())
+
+                QTest.mouseClick(switch, Qt.LeftButton)
+                settle()
+                assert_preview_fits()
+                self.assertEqual(preview.body.toHtml().count('width="68"'), 2)
+                QTest.mouseClick(switch, Qt.LeftButton)
+                settle()
+                assert_preview_fits()
+                self.assertEqual(emoji.value(), 200)
+                self.assertIn('width="34"', preview.body.toHtml())
+
+                general.setValue(100)
+                emoji.setValue(100)
+                settle()
+                assert_preview_fits()
+                self.assertEqual(card.height(), initial_height)
+                self.assertEqual(next_card.y(), initial_next_y)
 
     def test_scale_curve_hint_stays_below_graph(self):
         page = self.page(2)

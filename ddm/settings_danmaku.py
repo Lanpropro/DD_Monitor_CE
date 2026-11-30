@@ -132,11 +132,14 @@ class DanmakuSettingsPage(QWidget):
             self.emoticon_preview.apply_style(self.font_box.currentFont().family(), self.size_spin.value(),
                                               emoticon_scales=(general_scale, emoji_scale))
 
+        def refresh_preview_layout():
+            self.sections.refresh_section('font_filter')
+
         def update_link(checked):
             emoji_label.setVisible(not checked)
             emoji_stepper.setVisible(not checked)
             refresh_emoticon_preview()
-            self.sections.refresh_section('font_filter')
+            refresh_preview_layout()
 
         self.font_box.currentFontChanged.connect(refresh_emoticon_preview)
         for spin in (self.size_spin, general, emoji):
@@ -145,6 +148,7 @@ class DanmakuSettingsPage(QWidget):
         grid.addWidget(self.emoticon_scales_linked, 5, 1, Qt.AlignRight)
         grid.addWidget(self.emoticon_preview, 7, 0, 1, 2)
         self.sections.add_section('font_filter', font)
+        self.emoticon_preview.heightChanged.connect(refresh_preview_layout, Qt.QueuedConnection)
         self.emoticon_scales_linked.toggled.connect(update_link)
         update_link(self.emoticon_scales_linked.isChecked())
         floating = SettingsSection('弹幕浮窗')
