@@ -7,15 +7,15 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from ddm import layouts, theme
-from ddm.free_layout import Pane, decode, demo, encode, moved, problem, remove
+from ddm.free_layout import Pane, decode, demo, encode, insert_style, moved, problem, remove
 from ddm.free_layout_editor import FreeLayoutEditor, capture_wall
-from ddm.free_layout_wall import FreeLayouts
+from ddm.free_layout_wall import FreeLayouts, FreePage
 from ddm.sidebar_drag import ROOM_MIME
 
 APP = QApplication.instance() or QApplication([])
@@ -85,6 +85,90 @@ class DrawingTests(unittest.TestCase):
                     self.assert_aspect(self.w.panes[0], ratio)
                     self.w.undo()
 
+    def test_continuous_drawing_selection_groups_and_style_roundtrip(self):
+        w, c = self.w, self.c
+
+        def click(x, y, modifiers=Qt.NoModifier):
+            QTest.mouseClick(c, Qt.LeftButton, modifiers, pos=self.point(x, y))
+
+        def drag(start, end):
+            QTest.mousePress(c, Qt.LeftButton, pos=self.point(*start))
+            QTest.mouseMove(c, self.point(*end))
+            QTest.mouseRelease(c, Qt.LeftButton, pos=self.point(*end))
+
+        w.add_video.click()
+        drag((.05, .10), (.24, .24))
+        drag((.70, .10), (.91, .24))
+        self.assertTrue(w.add_video.isChecked())
+        w.add_chat.click()
+        drag((.05, .28), (.24, .38))
+        self.assertTrue(w.add_chat.isChecked())
+        QTest.keyClick(c, Qt.Key_Escape)
+        self.assertFalse(w.add_chat.isChecked())
+        w.source.setCurrentIndex(w.source.findData(1))
+        w.source.activated.emit(w.source.currentIndex())
+        click(.12, .16)
+        click(.12, .33, Qt.ControlModifier)
+        self.assertEqual(c.indices, {0, 2})
+        click(.12, .33, Qt.ControlModifier)
+        self.assertEqual(c.indices, {0})
+        drag((.02, .06), (.27, .41))
+        self.assertEqual(c.indices, {0, 2})
+        original = w.panes
+        drag((.12, .16), (.28, .27))
+        dx = w.panes[0].box[0] - original[0].box[0]
+        dy = w.panes[0].box[1] - original[0].box[1]
+        self.assertGreater(min(dx, dy), 70)
+        self.assertEqual(w.panes[2].box, tuple(v+d for v,d in zip(original[2].box, (dx,dy)*2)))
+        self.assertEqual(w.panes[1], original[1])
+        w.undo_button.click()
+        self.assertEqual(w.panes, original)
+        drag((.12, .16), (.79, .16))
+        self.assertEqual(w.panes, original)
+        w.group_button.click()
+        self.assertEqual([p.group for p in w.panes], [1, 0, 1])
+        click(.55, .9)
+        click(.11, .32)
+        self.assertEqual(c.indices, {0, 2})
+        drag((.11, .32), (.02, .01))
+        self.assertEqual(w.panes[0].box[:2], (0, 0))
+        w.undo_button.click()
+        w.name.setText('带组合的布局')
+        w.save_button.click()
+        w.load_choice(w.library.findData(str(w.path)))
+        click(.12, .33)
+        self.assertEqual(c.indices, {0, 2})
+        w.style_name.setText('主播与弹幕')
+        w.save_style.click()
+        self.assertEqual(w.styles.itemText(1), '主播与弹幕')
+        w.ungroup.click()
+        self.assertFalse(any(p.group for p in w.panes))
+        w.undo_button.click()
+        self.assertEqual(c.indices, {0, 2})
+
+        other = FreeLayoutEditor(directory=w.directory)
+        self.addCleanup(other.deleteLater)
+        other.show()
+        APP.processEvents()
+        other.load_choice(1)
+
+        def place(x, y):
+            pos = other.canvas.tile_rect((x, y, x, y)).topLeft().toPoint()
+            QTest.mouseClick(other.canvas, Qt.LeftButton, pos=pos)
+
+        for x in (40, 500):
+            other.styles.activated.emit(1)
+            place(x, 100)
+        self.assertEqual([p.group for p in other.panes], [1, 1, 2, 2])
+        self.assertEqual([p.source for p in other.panes if p.kind == '弹幕'], [1, 2])
+        self.assertEqual(other.canvas.indices, {2, 3})
+        other.styles.activated.emit(1)
+        place(500, 100)
+        self.assertEqual(len(other.panes), 4)
+        QTest.keyClick(other.canvas, Qt.Key_Escape)
+        other.undo_button.click()
+        self.assertEqual(len(other.panes), 2)
+
     def test_shift_during_drag_and_side_resize(self):
         QTest.mouseClick(self.w.add_video, Qt.LeftButton)
         start, end = self.point(.2, .2), self.point(.5, .55)
@@ -96,6 +180,7 @@ class DrawingTests(unittest.TestCase):
         QTest.keyRelease(self.c, Qt.Key_Shift)
         self.assertEqual(self.c.candidate[0], free)
         QTest.mouseRelease(self.c, Qt.LeftButton, pos=end)
+        self.w.add_video.click()  # Return to selection before using the resize handles.
         initial = self.w.panes[0]
         rect = self.c.tile_rect(initial.box)
         ratio = rect.width() / rect.height()
@@ -116,7 +201,8 @@ class DrawingTests(unittest.TestCase):
         self.assertEqual(self.w.panes, [])
         for surface in (self.c, self.w):
             with self.subTest(origin=type(surface).__name__):
-                self.w.add_video.click()
+                if not self.w.add_video.isChecked():
+                    self.w.add_video.click()
                 start = self.point(0, .1) - QPoint(10, 0)
                 before = self.point(0, .36) - QPoint(3, 0)
                 end = self.point(.34, .63)
@@ -139,6 +225,37 @@ class DrawingTests(unittest.TestCase):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_legacy_preset_and_snapshot_keep_their_fitted_playback(self):
+        area = QRect(13, 17, 800, 700)
+        with TemporaryDirectory() as tmp:
+            lib = FreeLayouts(directory=Path(tmp))
+            path = Path(tmp) / ('a'*32 + '.json')
+            page = [Pane('画面', 1, (0, 0, 1000, 1000))]
+            raw = json.loads(encode('旧版', {'横屏': page, '竖屏': []}))
+            raw['version'] = 1
+            raw['pages']['横屏'][0].pop('group')
+            path.write_text(json.dumps(raw), encoding='utf-8')
+            old, = lib.read(path).values()
+            self.assertEqual(old.geometry(area, False)[0], QRect(13, 142, 800, 450))
+            state = old.state()
+            state.pop('fitted')
+            self.assertEqual(FreePage.from_state(state), old)
+            fresh = FreePage.ordered('整墙', page)
+            self.assertEqual(fresh.geometry(area, False)[0], area)
+            for layout in (fresh, old):
+                resized = layout.resized(0, ['bottom'], QPoint(0, -50), area, False, False)
+                self.assertAlmostEqual(resized.geometry(area, False)[0].height(),
+                                       layout.geometry(area, False)[0].height()-50, delta=1)
+
+    def test_style_keeps_only_internal_sources(self):
+        video = Pane('画面', 4, (120, 100, 300, 250))
+        chats = [Pane('弹幕', n, (120, 250+n*60, 300, 300+n*60), target)
+                 for n, target in ((1, 4), (2, 7))]
+        result = insert_style([Pane('画面', 7, (0, 0, 100, 100), group=4)], [video, *chats], 200, 100)
+        self.assertEqual([p.group for p in result], [4, 5, 5, 5])
+        self.assertEqual([p.source for p in result[-2:]], [8, 0])
+        self.assertFalse(problem(result))
+
     def test_geometry_and_identity(self):
         panes = demo()['横屏']
         after = moved(panes, 1, 'l', -100, 0)
@@ -293,11 +410,11 @@ class PlaybackWallTests(unittest.TestCase):
 
     def drop(self, editor, rid, x, y):
         c = editor.canvas
-        if rid in editor.cards.cards:
-            mime = editor.cards.mimeData([editor.cards.cards[rid]])
-        else:
-            mime = QMimeData()
-            mime.setData(ROOM_MIME, rid.encode())
+        mime = QMimeData()
+        mime.setData(ROOM_MIME, rid.encode())
+        self.deliver(c, mime, x, y)
+
+    def deliver(self, c, mime, x, y):
         point = c.tile_rect((x, y, x, y)).topLeft().toPoint()
         for kind in (QDragEnterEvent, QDragMoveEvent, QDropEvent):
             event = kind(point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
@@ -310,7 +427,7 @@ class PlaybackWallTests(unittest.TestCase):
         handles = {rid: int(t.video.winId()) for rid, t in tiles.items()}
         editor = self.start_drawing(w)
         self.assertEqual(set(editor.cards.tiles), {'101', '102', '103'})
-        self.assertEqual(editor.cards.count(), 0)
+        self.assertEqual(set(editor.cards.rooms.values()), set(editor.cards.tiles))
         editor.ratio.setCurrentText('16:9')
         self.drop(editor, '103', 200, 200)
         QTest.mouseClick(editor.add_video, Qt.LeftButton)
@@ -337,7 +454,7 @@ class PlaybackWallTests(unittest.TestCase):
         key, = w.layout_presets.free.available()
         data = json.loads(next(self.directory.glob('*.json')).read_text(encoding='utf-8'))
         self.assertEqual(set(data), {'version', 'pages', 'name'})
-        self.assertTrue(all(set(p) == {'kind', 'number', 'box', 'source', 'overlay'} for p in data['pages']['横屏']))
+        self.assertTrue(all(set(p) == {'kind', 'number', 'box', 'source', 'overlay', 'group'} for p in data['pages']['横屏']))
         QTest.mouseClick(next(c for c in picker._cards[picker.group()] if c.property('layoutId') == key), Qt.LeftButton)
         self.assertEqual([str(t.room.get('room_id') or '') for t in w.wall.tiles], ['103', '101', ''])
         for rid, tile in zip(('103', '101'), w.wall.tiles):
@@ -385,17 +502,22 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(sb._layout.indexOf(drawer) + 1, sb._layout.indexOf(sb.account_row))
         self.assertLess(sb.scroll.geometry().bottom(), drawer.y())
         self.assertGreater(sb.scroll.viewport().height(), 40)
-        drawer.toggle.click()
-        self.assertFalse(drawer.scroll.isVisible())
-        drawer.toggle.click()
-        self.assertTrue(drawer.scroll.isVisible())
+        with patch('ddm.motion.enabled', return_value=False):
+            drawer.toggle.click()
+            self.assertFalse(drawer.scroll.isVisible())
+            drawer.toggle.click()
+            self.assertTrue(drawer.scroll.isVisible())
         w._build_arrangement('portrait')
         APP.processEvents()
+        self.assertEqual(editor.direction, '竖屏')
+        self.assertFalse(editor.views.buttons['横屏'].isEnabled())
         self.assertTrue(drawer.isVisible())
         self.assertGreater(sb._layout.indexOf(drawer), sb._layout.indexOf(sb.scroll))
         self.assertEqual(editor.canvas.geometry(), editor.rect())
         w._build_arrangement('landscape')
         APP.processEvents()
+        self.assertEqual(editor.direction, '横屏')
+        self.assertFalse(editor.views.buttons['竖屏'].isEnabled())
         self.assertEqual(sb._layout.indexOf(drawer) + 1, sb._layout.indexOf(sb.account_row))
         self.assertTrue(editor.cards.timer.isActive())
         editor.cancel()
@@ -403,6 +525,63 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertNotIn(drawer, sb._column_order)
         self.assertFalse(drawer.isVisible())
         self.assertFalse(editor.cards.timer.isActive())
+
+    def test_original_wall_preview_drag_import_and_canvas_extents(self):
+        w = self.host(2, '2x2')
+        area = w.wall._corner_area()
+        cells = list(capture_wall(w.wall)[1])
+        handles = [int(t.video.winId()) for t in w.wall.tiles]
+        editor = self.start_drawing(w)
+        self.assertEqual(editor.canvas.frame().toRect(), area)
+        preview = editor.cards
+        self.assertTrue(preview.isVisible())
+        self.assertLessEqual(preview.x(), 10)
+        self.assertLess(editor.height()-preview.geometry().bottom(), 10)
+        start = next(rect.center().toPoint() for rid, rect in preview.map.cells() if rid == '102')
+
+        with patch('ddm.sidebar_drag.widget_at', return_value=editor.canvas):
+            QTest.mousePress(preview.map, Qt.LeftButton, pos=start)
+            pos = start+QPoint(APP.startDragDistance()+2, 0)
+            QApplication.sendEvent(preview.map, QMouseEvent(QEvent.MouseMove, QPointF(pos),
+                QPointF(preview.map.mapToGlobal(pos)), Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+            session = w.sidebar.drag_session
+            self.assertIs(session.source, preview.map)
+            end = editor.canvas.tile_rect((500, 400, 500, 400)).topLeft().toPoint()
+            QTest.mouseRelease(editor.canvas, Qt.LeftButton, pos=end)
+            self.assertFalse(session.active)
+        self.assertEqual(editor.canvas.placements, {1: '102'})
+        preview.use_layout.click()
+        self.assertEqual(editor.panes, cells)
+        self.assertEqual(editor.canvas.placements, {1: '101', 2: '102'})
+        editor.undo_button.click()
+        self.assertEqual(editor.canvas.placements, {1: '102'})
+        editor.show_wall.click()
+        self.assertFalse(preview.isVisible())
+        self.assertEqual(editor.canvas.frame().toRect(), area)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            editor.cancel()
+        self.assertEqual([int(t.video.winId()) for t in w.wall.tiles], handles)
+
+    def test_drawer_slide_reverses_without_jumping(self):
+        w = self.host(0, '2x2')
+        with patch('ddm.motion.enabled', return_value=True):
+            editor = self.start_drawing(w)
+            drawer = editor.drawer
+            drawer.slide.setCurrentTime(drawer.slide.duration())
+            full = drawer.body.height()
+            drawer.toggle.click()
+            drawer.slide.setCurrentTime(drawer.slide.duration() // 3)
+            middle = drawer.body.height()
+            self.assertTrue(0 < middle < full, (middle, full))
+            drawer.toggle.click()
+            self.assertEqual(drawer.body.height(), middle)
+            drawer.slide.setCurrentTime(drawer.slide.duration())
+            self.assertEqual(drawer.body.height(), full)
+            drawer.toggle.click()
+            drawer.slide.setCurrentTime(drawer.slide.duration())
+            self.assertTrue(drawer.body.isHidden())
+            self.assertTrue(drawer.toggle.isVisible())
+            editor.cancel()
 
     def test_follow_drag_from_empty_wall_starts_only_on_apply(self):
         w = self.host(0, '2x2')
@@ -440,7 +619,8 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertTrue(editor.drawer.isAncestorOf(editor.grid_switch))
         saved = editor.saved
         QTest.mouseClick(editor.grid_switch, Qt.LeftButton)
-        editor.views.setValue('竖屏')
+        QTest.mouseClick(editor.views.buttons['竖屏'], Qt.LeftButton)
+        self.assertEqual(editor.direction, '横屏')
         self.assertFalse(editor.canvas.show_grid)
         self.assertEqual(encode(editor.name.text(), editor.pages), saved)
         self.assertFalse(w.current_state()['settings']['free_layout_show_grid'])
@@ -455,11 +635,14 @@ class PlaybackWallTests(unittest.TestCase):
         w = self.host(3, '2x2')
         w.sidebar.remove_room(w.sidebar.rooms()[-1])
         editor = self.start_drawing(w)
-        self.assertEqual(set(editor.cards.cards), {'103'})
+        self.assertIn('103', editor.cards.rooms.values())
         self.assertTrue(editor.cards.isVisible())
         editor.ratio.setCurrentText('4:3')
         for direction in ('横屏', '竖屏'):
-            editor.views.setValue(direction)
+            if direction == '竖屏':
+                w.resize(600, 1000)
+            w._build_arrangement('portrait' if direction == '竖屏' else 'landscape')
+            QTest.qWait(editor.drawer.slide.duration() + 80)
             sizes = []
             for tile, dims, point in zip(w.wall.tiles, ((1920, 1080), (1280, 720), (1920, 1080)),
                                          ((180, 180), (600, 180), (800, 680))):
@@ -469,7 +652,10 @@ class PlaybackWallTests(unittest.TestCase):
                 with patch.dict(w.players, {tile: player}):
                     self.drop(editor, rid, *point)
                 rect = editor.canvas.tile_rect(editor.panes[-1].box)
-                self.assertAlmostEqual(rect.width()/rect.height(), 9/16 if rid == '103' else 16/9, delta=.012)
+                aspect = 9/16 if rid == '103' else 16/9
+                frame = editor.canvas.frame()
+                self.assertAlmostEqual(rect.width(), rect.height()*aspect,
+                                       delta=(frame.width() + aspect*frame.height())/1000)
                 sizes.append(rect.size())
             self.assertEqual(sizes[0], sizes[1])
             before = list(editor.panes)
@@ -507,10 +693,10 @@ class PlaybackWallTests(unittest.TestCase):
         w = self.host(2, '2x2')
         for change_first in (True, False):
             editor = self.start_drawing(w)
-            editor.views.setValue('竖屏')
+            w._build_arrangement('portrait')
             editor.add_video.click()
             QTest.mouseClick(editor.canvas, Qt.LeftButton, pos=editor.canvas.frame().center().toPoint())
-            editor.views.setValue('横屏')
+            w._build_arrangement('landscape')
             editor.add_video.click()
             QTest.mouseClick(editor.canvas, Qt.LeftButton, pos=editor.canvas.frame().center().toPoint())
             editor.name.setText('留空')
