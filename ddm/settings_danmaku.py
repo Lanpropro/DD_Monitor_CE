@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 from . import config, theme
+from .danmaku_emoticon_preview import DanmakuEmoticonPreview
 from .super_chat_model import (
     DEFAULT_COLLAPSE_DELAY, MAX_DRAWER_COLUMNS, MAX_DRAWER_COLUMN_WIDTH, MAX_SC_DISPLAY_DURATION,
     MIN_DRAWER_COLUMN_WIDTH, SC_DURATION_DEFAULTS, SC_HISTORY_LIMIT, drawer_column_width,
@@ -102,6 +103,26 @@ class DanmakuSettingsPage(QWidget):
             self.emoticon_scale_spins[key] = spin
             grid.addWidget(label, row, 0)
             grid.addWidget(StepperControl(spin), row, 1, Qt.AlignRight)
+        general, official = self.emoticon_scale_spins.values()
+        link_label = QLabel('联动调整')
+        link_hint = '开启时先对齐到「其他表情大小」，此后调整任一项都会同步另一项。'
+        self.emoticon_scales_linked = ToggleSwitch(link_label.text())
+        self.emoticon_scales_linked.setChecked(settings.get('danmaku_emoticon_scales_linked') is True)
+        self.emoticon_scales_linked.setToolTip(link_hint)
+        link_label.setToolTip(link_hint)
+        link_label.setBuddy(self.emoticon_scales_linked)
+
+        def sync_scale(value, target):
+            if self.emoticon_scales_linked.isChecked():
+                target.setValue(value)
+
+        general.valueChanged.connect(lambda value: sync_scale(value, official))
+        official.valueChanged.connect(lambda value: sync_scale(value, general))
+        self.emoticon_scales_linked.toggled.connect(lambda _checked: sync_scale(general.value(), official))
+        self.emoticon_preview = DanmakuEmoticonPreview(self.size_spin, (general, official))
+        grid.addWidget(link_label, 5, 0)
+        grid.addWidget(self.emoticon_scales_linked, 5, 1, Qt.AlignRight)
+        grid.addWidget(self.emoticon_preview, 6, 0, 1, 2)
         self.sections.add_section('font_filter', font)
         floating = SettingsSection('弹幕浮窗')
         self.float_cell_mode = SegmentedControl((('reserve', '保留收回按钮'), ('reuse', '用于直播画面')),
@@ -485,6 +506,7 @@ class DanmakuSettingsPage(QWidget):
 
         self.font_box.setCurrentFont(QFont(theme.danmaku_font_family()))
         self.size_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_font_size"]))
+        self.emoticon_scales_linked.setChecked(config_module.DEFAULT_SETTINGS["danmaku_emoticon_scales_linked"])
         for key, spin in self.emoticon_scale_spins.items():
             spin.setValue(config_module.DEFAULT_SETTINGS[key])
         self.float_cell_mode.setValue('reserve')
@@ -526,6 +548,7 @@ class DanmakuSettingsPage(QWidget):
             "danmaku_font": family,
             "danmaku_font_size": int(self.size_spin.value()),
             **{key: spin.value() for key, spin in self.emoticon_scale_spins.items()},
+            "danmaku_emoticon_scales_linked": self.emoticon_scales_linked.isChecked(),
             "danmaku_float_reuse_cell": self.float_cell_mode.value() == 'reuse',
             "danmaku_float_keep_video_slots": self.float_keep_video_slots.isChecked(),
             "danmaku_float_glass_enabled": self.float_glass.isChecked(),

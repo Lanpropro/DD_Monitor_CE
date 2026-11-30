@@ -657,7 +657,7 @@ class SettingsLayoutTests(unittest.TestCase):
         font_card = page.sections.section('font_filter')
         self.assertEqual([label.text() for label in font_card.findChildren(QLabel) if label.isVisible()],
                          ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '最多保留',
-                          '其他表情大小', 'B 站默认表情大小'])
+                          '其他表情大小', 'B 站默认表情大小', '联动调整', '', 'Emoji', '', 'B 站默认表情'])
         for row, control, hint in (
             (0, page.font_box, '字体共用于弹幕格和画面弹幕。'),
             (1, page.size_spin, '这里的字号仅控制弹幕格，也可在弹幕格底部调整。'),
@@ -812,10 +812,19 @@ class SettingsLayoutTests(unittest.TestCase):
         page.reset()
         self.assertEqual([page.values()[key] for key in keys], [False, False])
 
-    def test_danmaku_emoticon_sizes_autosave_independently_and_reset(self):
+    def test_danmaku_emoticon_sizes_preview_link_autosave_and_reset(self):
         page = self.page(2)
         keys = config.DANMAKU_EMOTICON_SCALE_KEYS
+        link_key = 'danmaku_emoticon_scales_linked'
+        preview = page.emoticon_preview
+        self.assertTrue(preview.isVisible())
+
+        def preview_sizes():
+            return [round(sample.pixmap().deviceIndependentSize().height()) for sample in preview.samples]
+
         self.assertEqual([page.values()[key] for key in keys], [100, 100])
+        self.assertEqual(preview_sizes(), [13, 13])
+        self.assertFalse(page.emoticon_scales_linked.isChecked())
         self.dialog.auto_save.start()
         requested = []
         self.dialog.auto_save.requested.connect(requested.append)
@@ -824,8 +833,29 @@ class SettingsLayoutTests(unittest.TestCase):
             self.dialog.auto_save.flush()
             self.assertEqual(requested[-1]['settings'], {key: value})
             self.dialog.auto_save.acknowledge()
+        self.assertEqual(preview_sizes(), [10, 20])
+        page.emoticon_scales_linked.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {link_key: True, keys[1]: 80})
+        self.dialog.auto_save.acknowledge()
+        self.assertEqual(preview_sizes(), [10, 10])
+        for key, value, height in ((keys[0], 120, 16), (keys[1], 160, 21)):
+            page.emoticon_scale_spins[key].setValue(value)
+            self.dialog.auto_save.flush()
+            self.assertEqual(requested[-1]['settings'], dict.fromkeys(keys, value))
+            self.dialog.auto_save.acknowledge()
+            self.assertEqual(preview_sizes(), [height, height])
+        page.emoticon_scales_linked.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {link_key: False})
+        self.dialog.auto_save.acknowledge()
+        page.emoticon_scale_spins[keys[1]].setValue(200)
+        page.size_spin.setValue(32)
+        self.assertEqual(preview_sizes(), [51, 64])
         page.reset()
         self.assertEqual([page.values()[key] for key in keys], [100, 100])
+        self.assertFalse(page.values()[link_key])
+        self.assertEqual(preview_sizes(), [13, 13])
 
     def test_scale_curve_hint_stays_below_graph(self):
         page = self.page(2)
