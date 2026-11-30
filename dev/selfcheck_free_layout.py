@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QMouseEvent
+from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QKeyEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -168,6 +168,14 @@ class DrawingTests(unittest.TestCase):
         QTest.keyClick(other.canvas, Qt.Key_Escape)
         other.undo_button.click()
         self.assertEqual(len(other.panes), 2)
+        source_box = c.tile_rect(w.panes[0].box)
+        other.views.setValue('竖屏')
+        other.styles.activated.emit(1)
+        place(100, 200)
+        stamped_box = other.canvas.tile_rect(other.panes[0].box)
+        ratio = source_box.width() / source_box.height()
+        tolerance = (other.canvas.frame().width() + ratio*other.canvas.frame().height())/1000
+        self.assertAlmostEqual(stamped_box.width(), stamped_box.height()*ratio, delta=tolerance)
 
     def test_shift_during_drag_and_side_resize(self):
         QTest.mouseClick(self.w.add_video, Qt.LeftButton)
@@ -562,6 +570,29 @@ class PlaybackWallTests(unittest.TestCase):
             editor.cancel()
         self.assertEqual([int(t.video.winId()) for t in w.wall.tiles], handles)
 
+    def test_existing_design_keeps_visible_positions_when_edited_on_the_full_wall(self):
+        w = self.host(1, '2x2')
+        path = self.directory / ('b'*32 + '.json')
+        page = [Pane('画面', 1, (0, 0, 1000, 1000))]
+        raw = json.loads(encode('旧设计', {'横屏': page, '竖屏': page}))
+        raw['version'] = 1
+        path.write_text(json.dumps(raw), encoding='utf-8')
+        key = 'free:' + path.stem + ':landscape'
+        lib = w.layout_presets.free
+        self.assertTrue(w.layout_presets.apply(key))
+        APP.processEvents()
+        before = w.wall.tiles[0].geometry()
+        e = FreeLayoutEditor.open_on_wall(w, key)
+        APP.processEvents()
+        self.assertFalse(e.canvas.fitted)
+        self.assertEqual(e.canvas.frame().toRect(), w.wall._corner_area())
+        self.assertEqual(e.canvas.tile_rect(e.panes[0].box).toRect(), before)
+        e.save_button.click()
+        pair = lib.read_pair(key)
+        self.assertFalse(pair[key].fitted)
+        self.assertTrue(pair[key.replace('landscape','portrait')].fitted)
+        self.assertEqual(pair[key].geometry(w.wall._corner_area(), False)[0], before)
+
     def test_drawer_slide_reverses_without_jumping(self):
         w = self.host(0, '2x2')
         with patch('ddm.motion.enabled', return_value=True):
@@ -582,6 +613,22 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertTrue(drawer.body.isHidden())
             self.assertTrue(drawer.toggle.isVisible())
             editor.cancel()
+
+    def test_canvas_claims_drawing_shortcuts_inside_the_host(self):
+        w = self.host(1, '2x2')
+        e = self.start_drawing(w)
+        e.add_chat.click()
+        c = e.canvas
+        for key, mods in ((Qt.Key_Escape, Qt.NoModifier), (Qt.Key_G, Qt.ControlModifier),
+                          (Qt.Key_G, Qt.ControlModifier | Qt.ShiftModifier)):
+            override = QKeyEvent(QEvent.ShortcutOverride, key, mods)
+            override.ignore()
+            QApplication.sendEvent(c, override)
+            self.assertTrue(override.isAccepted())
+        QTest.keyClick(c, Qt.Key_Escape)
+        self.assertIsNone(c.tool)
+        self.assertFalse(e.add_chat.isChecked())
+        e.cancel()
 
     def test_follow_drag_from_empty_wall_starts_only_on_apply(self):
         w = self.host(0, '2x2')

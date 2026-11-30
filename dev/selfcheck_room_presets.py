@@ -110,7 +110,9 @@ def check_layout_only_presets(app, directory):
         app.processEvents()
         draft = next(d for d in window.findChildren(FreeLayoutEditor) if d.isVisible())
         QTest.mouseClick(draft.copy_wall, Qt.LeftButton)
-        assert len(draft.panes) == 6 and '已复制' in draft.hint.text(), draft.hint.text()
+        assert draft.cards.isAncestorOf(draft.copy_wall) and draft.copy_wall.text() == '沿用原墙排布'
+        assert len(draft.panes) == 6 and draft.canvas.placements == {
+            i: row[1] for i, row in enumerate(before, 1)}, draft.canvas.placements
         draft.undo()
         draft.close()
         assert [tile.geometry() for tile in wall.tiles] == before_geometry
