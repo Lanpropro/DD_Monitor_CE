@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt
-from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QKeyEvent, QMouseEvent
+from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QImage, QKeyEvent, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -84,9 +84,7 @@ class DrawingTests(unittest.TestCase):
             hidden = self.c.grab(sample).toImage()
             self.assertNotEqual(hidden, shown)
             self.assertTrue(self.c.snap)
-            self.assertEqual(self.c.offset([0], 497, [500], 5), 500)
             self.w.snap.click()
-            self.assertEqual(self.c.offset([0], 497, [500], 5), 497)
             QTest.mouseClick(switch, Qt.LeftButton)
             self.assertEqual(self.c.grab(sample).toImage(), shown)
             self.assertFalse(self.c.snap)
@@ -97,12 +95,124 @@ class DrawingTests(unittest.TestCase):
             self.w.snap.click()
         self.assertFalse(self.w.history)
 
+    def move_pointer(self, pos, modifiers=Qt.NoModifier):
+        QApplication.sendEvent(self.c, QMouseEvent(QEvent.MouseMove, QPointF(pos), QPointF(self.c.mapToGlobal(pos)),
+                                                  Qt.NoButton, Qt.LeftButton, modifiers))
+
+    def test_alt_locks_initial_axis_for_single_and_group_on_both_boards(self):
+        w, c = self.w, self.c
+        for direction, first, turn, axis in [('横屏', (13, 2), (24, 65), 0), ('竖屏', (2, 13), (65, 24), 1)]:
+            w.views.setValue(direction)
+            panes = [Pane('画面', 1, (90, 140, 220, 300)), Pane('弹幕', 1, (490, 140, 630, 300), 1)]
+            w.commit_edit(panes, 0)
+            for indices in ({0}, {0, 1}):
+                c.select(indices, 0)
+                start = self.point(.16, .22)
+                QTest.mousePress(c, Qt.LeftButton, Qt.AltModifier, pos=start)
+                self.move_pointer(start+QPoint(*first), Qt.AltModifier)
+                self.assertEqual(c.drag_axis, axis)
+                end = start+QPoint(*turn)
+                self.move_pointer(end, Qt.AltModifier)
+                QTest.keyRelease(c, Qt.Key_Alt)
+                self.assertNotEqual(c.candidate[0].box[1-axis], panes[0].box[1-axis])
+                self.move_pointer(start+QPoint(*first), Qt.AltModifier)
+                QTest.mouseRelease(c, Qt.LeftButton, Qt.AltModifier, pos=end)
+                for i in indices:
+                    self.assertEqual(w.panes[i].box[1-axis::2], panes[i].box[1-axis::2])
+                    self.assertNotEqual(w.panes[i].box[axis], panes[i].box[axis],
+                                        (direction, indices, w.hint.text(), w.panes))
+                self.assertIsNone(c.drag_axis)
+                w.undo_button.click()
+
+    def test_snap_contact_release_and_motion_preference(self):
+        c, w = self.c, self.w
+        w.commit_edit([Pane('画面', 1, (100, 180, 300, 370))], 0)
+        start = self.point(.2, .27)
+        contact = start + QPoint(round(c.frame().width()*.2)-3, 0)
+        for animate in (True, False):
+            with patch('ddm.motion.enabled', return_value=animate):
+                QTest.mousePress(c, Qt.LeftButton, pos=start)
+                self.move_pointer(contact)
+                self.assertEqual(c.candidate[0].box[2], 500)
+                self.assertEqual(c.guides.matches[0], (1, 500))
+                self.assertEqual(c.guides.timer.isActive(), animate)
+                if animate:
+                    QTest.qSleep(18)
+                    c.guides.step()
+                    self.assertGreater(c.guides.spread[0], 0.)
+                mark = self.point(.5, .75)
+                sample = QRect(mark-QPoint(1, 1), QSize(3, 3))
+                displayed = c.grab(sample).toImage()
+                self.move_pointer(contact+QPoint(10, 0))
+                self.assertEqual(c.candidate[0].box[2], 500)
+                self.move_pointer(contact+QPoint(16, 0))
+                self.assertIsNone(c.guides.matches[0])
+                self.assertNotEqual(c.grab(sample).toImage(), displayed)
+                self.move_pointer(contact)
+                w.snap.click()
+                self.move_pointer(contact)
+                self.assertNotEqual(c.candidate[0].box[2], 500)
+                self.assertFalse(any(c.guides.matches))
+                w.snap.click()
+                self.move_pointer(contact)
+                QTest.mouseRelease(c, Qt.LeftButton, pos=contact)
+                self.assertFalse(any(c.guides.matches))
+                self.assertFalse(c.guides.timer.isActive())
+                w.undo_button.click()
+
+    def test_selection_copy_is_immediate_and_validated_before_writing(self):
+        w, c = self.w, self.c
+        panes = [Pane('画面', 4, (100, 50, 260, 200), group=2),
+                 Pane('弹幕', 8, (260, 50, 360, 200), source=4, group=2),
+                 Pane('画面', 5, (0, 205, 360, 450)),
+                 Pane('弹幕', 9, (360, 50, 470, 200), source=5)]
+        w.commit_edit(panes, 0, {4: 'temporary'}, indices={0, 1, 3})
+        w.save_button.click()
+        valid_bytes = w.path.read_bytes()
+        QTest.mouseClick(w.duplicate, Qt.LeftButton)
+        copied = w.panes[4:]
+        self.assertEqual(c.indices, {4, 5, 6})
+        self.assertEqual([p.group for p in copied], [3, 3, 0])
+        self.assertEqual([p.source for p in copied[1:]], [copied[0].number, 5])
+        self.assertEqual(w.placements[w.direction], {4: 'temporary'})
+        gap = c.tile_rect(copied[0].box).top() - c.tile_rect(panes[0].box).bottom()
+        self.assertAlmostEqual(gap, 12, delta=1)
+        self.assertEqual(copied[0].box[::2], panes[0].box[::2])
+        self.assertTrue(problem(w.panes))
+        w.save_button.click()
+        self.assertIn('无法保存', w.hint.text())
+        self.assertEqual(w.path.read_bytes(), valid_bytes)
+        QTest.mouseClick(w.undo_button, Qt.LeftButton)
+        self.assertEqual(w.panes, panes)
+        self.assertEqual(c.indices, {0, 1, 3})
+        w.duplicate.click()
+        start = c.tile_rect(w.panes[4].box).center().toPoint()
+        end = start + QPoint(round(.49*c.frame().width()), 0)
+        QTest.mousePress(c, Qt.LeftButton, pos=start)
+        QTest.mouseRelease(c, Qt.LeftButton, pos=end)
+        self.assertFalse(problem(w.panes))
+        w.save_button.click()
+        self.assertEqual(decode(w.path.read_text(encoding='utf-8'))[1][w.direction], w.panes)
+
+    def test_bottom_copy_stays_reachable_and_both_pages_are_checked_on_save(self):
+        w, c = self.w, self.c
+        w.views.setValue('竖屏')
+        w.commit_edit([Pane('画面', 1, (200, 800, 700, 1000))], 0)
+        w.duplicate.click()
+        self.assertEqual(c.indices, {1})
+        self.assertEqual(c.hit(c.tile_rect(w.panes[1].box).center())[0], 1)
+        w.views.setValue('横屏')
+        w.commit_edit([Pane('画面', 1, (0, 0, 500, 500))], 0)
+        w.save_button.click()
+        self.assertIsNone(w.path)
+        self.assertIn('竖屏布局无法保存', w.hint.text())
+
     def test_preset_click_and_drag_on_both_boards(self):
         for direction in ('横屏', '竖屏'):
             self.w.views.setValue(direction)
             for label, ratio in [('16:9', 16/9), ('9:16', 9/16), ('4:3', 4/3), ('1:1', 1)]:
                 with self.subTest(direction=direction, label=label):
-                    self.w.ratio.setCurrentText(label)
+                    QTest.mouseClick(self.w.ratio.buttons[label], Qt.LeftButton)
                     QTest.mouseClick(self.w.add_video, Qt.LeftButton)
                     QTest.mouseClick(self.c, Qt.LeftButton, pos=self.point(.98, .98))
                     self.assert_aspect(self.w.panes[0], ratio)
@@ -358,7 +468,6 @@ class LayoutTests(unittest.TestCase):
             drag(((right-3)/1000, (bottom-4)/1000), (.92, .8))
             self.assertGreater(w.panes[1].box[3], 740)
             click(w.duplicate)
-            QTest.mouseClick(c, Qt.LeftButton, pos=point(.51, .04))
             self.assertEqual(w.panes[-1].number, 2)
             click(w.delete)
             self.assertEqual(len(w.panes), 2)
@@ -466,7 +575,7 @@ class PlaybackWallTests(unittest.TestCase):
         editor = self.start_drawing(w)
         self.assertEqual(set(editor.cards.tiles), {'101', '102', '103'})
         self.assertEqual(set(editor.cards.rooms.values()), set(editor.cards.tiles))
-        editor.ratio.setCurrentText('16:9')
+        editor.ratio.buttons['16:9'].click()
         self.drop(editor, '103', 200, 200)
         QTest.mouseClick(editor.add_video, Qt.LeftButton)
         QTest.mouseClick(editor.canvas, Qt.LeftButton, pos=editor.canvas.tile_rect((610, 120, 610, 120)).topLeft().toPoint())
@@ -730,12 +839,49 @@ class PlaybackWallTests(unittest.TestCase):
         e.cancel()
         self.assertFalse(preview.pending)
 
+    def test_locked_preview_keeps_the_live_wall_background(self):
+        w = self.host(0, '2x2')
+        key, _, _ = self.save_design(w, [Pane('画面', 1, (50, 80, 350, 330))])
+        self.assertTrue(w.layout_presets.apply(key))
+        layer = w.skin_controller.layer
+        self.addCleanup(theme.set_skin_active, False)
+        theme.set_skin_active(True, True)
+        layer.mask = 0
+        layer.image = QImage(32, 32, QImage.Format_RGB32)
+        layer.image.fill(QColor('#a04c28'))
+        layer.show()
+        layer.lower()
+        APP.processEvents()
+        root = w.centralWidget()
+        point = w.wall.mapTo(root, w.wall.rect().center())
+
+        def pixel():
+            return root.grab(QRect(point, QSize(1, 1))).toImage().pixelColor(0, 0)
+
+        expected = pixel()
+        self.assertEqual(expected, QColor('#a04c28'))
+        editor = self.start_drawing(w)
+        editor.copy_wall.click()
+        before = pixel()
+        self.assertNotEqual(before, expected)
+        editor.preview.click()
+        self.assertEqual(pixel(), expected)
+        layer.image.fill(QColor('#5c408c'))
+        layer.update()
+        self.assertEqual(pixel(), QColor('#5c408c'))
+        self.assertFalse(editor.cards.isVisible())
+        editor.preview.click()
+        self.assertEqual(pixel(), before)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            editor.cancel()
+
     def test_original_wall_has_pip_chrome_on_hover_and_keyboard_focus(self):
         from ddm.pip_window import PictureInPictureButton
         w = self.host(2, '2x2')
         e = self.start_drawing(w)
         preview = e.cards
         self.assertIsInstance(preview.use_layout, PictureInPictureButton)
+        self.assertEqual(preview.use_layout.kind, 'apply_layout')
         self.assertIsInstance(preview.dismiss, PictureInPictureButton)
         self.assertEqual(preview.map.geometry(), preview.rect())
         self.assertEqual(preview.use_layout.accessibleName(), '沿用原墙排布')
@@ -817,7 +963,7 @@ class PlaybackWallTests(unittest.TestCase):
         w.sidebar.add_room(dict(room_id='555', uname='新关注', live=True))
         item = w.sidebar.items()[0]
         canvas = editor.canvas
-        editor.ratio.setCurrentText('1:1')
+        editor.ratio.buttons['1:1'].click()
         pos = QPoint(40, 18)
         with patch('ddm.sidebar_drag.widget_at', return_value=canvas), patch(
                 'ddm.free_layout_stream.StreamResolver.start', autospec=True) as start_preview:
@@ -865,10 +1011,16 @@ class PlaybackWallTests(unittest.TestCase):
         for command in (editor.duplicate, editor.delete, editor.undo_button, editor.preview):
             self.assertTrue(editor.drawer.actions.isAncestorOf(command))
             self.assertFalse(editor.drawer.scroll.isAncestorOf(command))
-        for button in (editor.duplicate, editor.delete, editor.undo_button, editor.preview, editor.drawer.toggle):
+        for button in (editor.add_video, editor.add_chat, editor.duplicate, editor.delete,
+                       editor.undo_button, editor.preview, editor.drawer.toggle):
             self.assertFalse(button.text())
             self.assertTrue(button.accessibleName())
             self.assertTrue(button.toolTip())
+        parent = editor.ratio.parentWidget()
+        for button in editor.ratio.buttons.values():
+            self.assertTrue(parent.rect().contains(button.mapTo(parent, button.rect().center())))
+            self.assertGreaterEqual(button.width()-2*editor.ratio.item_padding,
+                                    button.fontMetrics().horizontalAdvance(button.text()))
         saved = editor.saved
         QTest.mouseClick(editor.grid_switch, Qt.LeftButton)
         QTest.mouseClick(editor.views.buttons['竖屏'], Qt.LeftButton)
@@ -889,7 +1041,7 @@ class PlaybackWallTests(unittest.TestCase):
         editor = self.start_drawing(w)
         self.assertIn('103', editor.cards.rooms.values())
         self.assertTrue(editor.cards.isVisible())
-        editor.ratio.setCurrentText('4:3')
+        editor.ratio.buttons['4:3'].click()
         for direction in ('横屏', '竖屏'):
             if direction == '竖屏':
                 w.resize(600, 1000)
