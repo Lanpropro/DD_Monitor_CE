@@ -8,7 +8,8 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QSizeGrip, QVBoxLayout)
 
-from .free_layout import DIRECTIONS, SIZE, Pane, blank, decode, demo, encode, insert_style, problem, read_design, remove
+from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, encode, encode_style,
+                          fit_style, problem, read_design, read_style, remove)
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
 from .free_layout_tools import DrawingDrawer
@@ -536,6 +537,7 @@ class FreeLayoutEditor(QDialog):
         self.add_chat.setChecked(not copying and kind == '弹幕')
         self.hint.setText('点击画板放置副本' if copying else f'连续绘制{kind}格，再点工具或按 Esc 结束')
         self.canvas.setCursor(Qt.CrossCursor)
+        self.canvas.setFocus()
         if kind == '弹幕':
             self.overlay.setChecked(p.overlay)
             self.overlay.setVisible(True)
@@ -597,11 +599,11 @@ class FreeLayoutEditor(QDialog):
         self.styles.addItem('插入组合样式…', None)
         for path in sorted((self.directory / 'styles').glob('*.json')):
             try:
-                name, pages = decode(path.read_text(encoding='utf-8'))
+                name, panes, aspect = read_style(path.read_text(encoding='utf-8'))
             except (KeyError, TypeError, ValueError, OSError):
                 continue
-            if len(pages['横屏']) >= 2:
-                self.styles.addItem(name, pages['横屏'])
+            if len(panes) >= 2:
+                self.styles.addItem(name, (panes, aspect))
         self.styles.setEnabled(self.styles.count() > 1 and not self.canvas.locked)
 
     def store_style(self):
@@ -611,10 +613,10 @@ class FreeLayoutEditor(QDialog):
             self.style_name.setFocus()
             return
         selected = [self.panes[i] for i in sorted(self.canvas.indices)]
-        pages = blank()
-        pages['横屏'] = insert_style([], selected, 0, 0)
+        frame = self.canvas.frame()
         try:
-            write_design(self.directory / 'styles' / f'{uuid4().hex}.json', encode(name, pages))
+            write_design(self.directory / 'styles' / f'{uuid4().hex}.json',
+                         encode_style(name, selected, frame.width() / frame.height()))
         except OSError as e:
             self.hint.setText(f'保存样式失败 · {e}')
             return
@@ -627,7 +629,9 @@ class FreeLayoutEditor(QDialog):
         self.styles.setCurrentIndex(0)
         if style and not self.canvas.locked:
             self.sync()
-            self.canvas.style_panes = style
+            panes, aspect = style
+            frame = self.canvas.frame()
+            self.canvas.style_panes = fit_style(panes, aspect, frame.width() / frame.height())
             self.canvas.setCursor(Qt.CrossCursor)
             self.canvas.setFocus()
             self.hint.setText('点击画板放置这组格子，按 Esc 取消')

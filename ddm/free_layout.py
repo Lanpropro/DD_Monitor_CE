@@ -1,6 +1,7 @@
 """Geometry and disk format for the independent free-layout editor."""
 from dataclasses import asdict, dataclass, replace
 import json
+from math import isfinite
 
 SIZE = 1000
 MIN_EDGE = 24
@@ -104,6 +105,35 @@ def insert_style(panes, style, x, y):
     stamped = [replace(p, group=group, number=numbers[p.kind, p.number],
                        source=numbers.get(('画面', p.source), 0)) for p in style]
     return [*panes, *translated(stamped, range(len(stamped)), x-left, y-top)]
+
+
+def encode_style(name, panes, aspect):
+    return json.dumps({'version': 1, 'name': name, 'aspect': aspect,
+                       'panes': [asdict(p) for p in insert_style([], panes, 0, 0)]}, ensure_ascii=False)
+
+
+def read_style(raw):
+    data = json.loads(raw)
+    if 'pages' in data:
+        name, pages = decode(raw)
+        return name, pages['横屏'], None
+    aspect = data['aspect']
+    if (data['version'] != 1 or not isinstance(data['name'], str) or not data['name'].strip()
+            or type(aspect) not in (int, float) or not isfinite(aspect) or aspect <= 0):
+        raise ValueError('无法识别组合样式')
+    return data['name'], decode_panes(data['panes']), aspect
+
+
+def fit_style(panes, original_aspect, target_aspect):
+    """Keep the group's physical proportions when stamping onto a differently shaped wall."""
+    if original_aspect is None or original_aspect == target_aspect:
+        return panes
+    ratio = original_aspect / target_aspect
+    sx, sy = min(1., ratio), min(1., 1 / ratio)
+    shortest = min(min((p.box[2]-p.box[0])*sx, (p.box[3]-p.box[1])*sy) for p in panes)
+    scale = max(1., MIN_EDGE / shortest)
+    return [replace(p, box=tuple(round(v * factor * scale) for v, factor in zip(p.box, (sx, sy)*2)))
+            for p in panes]
 
 
 def _scaled_box(box, edges, dx, dy):

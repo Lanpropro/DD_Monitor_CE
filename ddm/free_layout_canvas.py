@@ -1,7 +1,7 @@
 """Paint and manipulate a draft with no native video surfaces."""
 from dataclasses import replace
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -402,6 +402,16 @@ class LayoutCanvas(QWidget):
             self.candidate = self.proposal(pos, bool(modifiers & Qt.ShiftModifier))
             self.reason = problem(self.candidate)
             self.update()
+
+    def event(self, event):
+        # The host also registers Esc as a window shortcut for leaving fullscreen.
+        if event.type() == QEvent.ShortcutOverride and not self.locked:
+            if (event.key() == Qt.Key_Escape or
+                    event.key() == Qt.Key_G and event.modifiers() in
+                    (Qt.ControlModifier, Qt.ControlModifier | Qt.ShiftModifier)):
+                event.accept()
+                return True
+        return super().event(event)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
