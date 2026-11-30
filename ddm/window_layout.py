@@ -159,8 +159,15 @@ class WindowLayout:
         playback_ready = hasattr(host, 'plugins')
         overflow = wall.tiles[capacity:]
         stagger = wall.free_page is not None and len(overflow) > 1
+        if stagger and playback_ready:
+            for tile in overflow:
+                player = host.players.get(tile)
+                if player is not None and tile not in host.recorder.sessions and tile not in host._pending_capture:
+                    player.request_stop()
         for tile in overflow:
             if playback_ready and tile.room.get("room_id"):
+                if stagger and tile not in host.recorder.sessions and tile not in host._pending_capture:
+                    tile.hide()
                 host._clear_tile_room(tile)
             if tile in host.recorder.sessions:
                 tile.hide()
@@ -227,6 +234,7 @@ class WindowLayout:
                 and not (preserve_grid or edited_grid)):
             host.wall.snap_grid.prepare_entry(layout_id, inherit=host.settings.get('inherit_custom_grid_layout', False))
         page = host.layout_presets.free.applied.get(layout_id)
+        switching_free = page is not None or host.wall.free_page is not None
         panes_reset = not page and not preserve_rooms and host.wall.pane_danmaku.reset_preset(layout_id)
         want_portrait = layouts.is_portrait_layout(layout_id)
         reshape = (want_portrait != (host.orientation == "portrait")
@@ -278,7 +286,10 @@ class WindowLayout:
                 host._layout_by_orientation[previous_orientation] = previous_layout
         host.wall.set_layout(layout_id, relayout=False)
         self.clear_layout_overflow()
-        host.wall.relayout(force=True)
+        if switching_free and not reshape:
+            host.wall.layout_control.relayout_live_switch()
+        else:
+            host.wall.relayout(force=True)
         host.sidebar.set_layout_name(host.wall.layout_id)
         # 记在**当前方向**名下：横屏选的布局不该被竖屏覆盖，反之亦然
         key = f"layout_{host.orientation or 'landscape'}"

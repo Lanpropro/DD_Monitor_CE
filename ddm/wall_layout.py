@@ -10,6 +10,38 @@ from .tile_widgets import Tile
 class WallLayout:
     def __init__(self, host):
         self.host = host
+        self._switching_live = False
+        self._pending_restacks = {}
+        self._restack_timer = QTimer(host, interval=16)
+        self._restack_timer.timeout.connect(self._restack_next_tile)
+
+    def relayout_live_switch(self):
+        wall = self.host
+        self._switching_live = sum(tile._player_active and tile.isVisible() for tile in wall.tiles) > 1
+        try:
+            wall.relayout(force=True)
+        finally:
+            self._switching_live = False
+
+    def defer_switch_restack(self, tile):
+        if not self._switching_live or not tile._player_active or tile._overlay_visible or tile.underMouse():
+            return False
+        # All hit boxes and video clips are already at their final coordinates.
+        # Resizing sibling HWNDs preserves their order. Repair one idle pane per frame.
+        self._pending_restacks[tile] = None
+        if not self._restack_timer.isActive():
+            self._restack_timer.start()
+        return True
+
+    def _restack_next_tile(self):
+        while self._pending_restacks:
+            tile = next(iter(self._pending_restacks))
+            del self._pending_restacks[tile]
+            if tile in self.host.tiles and tile.isVisible():
+                tile.raise_overlays()
+                break
+        if not self._pending_restacks:
+            self._restack_timer.stop()
 
     def capacity(self) -> int:
         """当前布局能放几路；自动布局返回 0（格子数跟着房间数走）。"""
