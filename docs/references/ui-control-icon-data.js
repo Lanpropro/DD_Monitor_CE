@@ -1,5 +1,8 @@
 // Inline Qt SVG shapes from sidebar_navigation.py, settings_navigation.py and folder_icons.py.
 const labSourceGlyphs = [
+  ["画面墙", "rail-copy", "复制格子", "ddm/sidebar_navigation.py", "<rect x=\"8\" y=\"8\" width=\"12\" height=\"13\" rx=\"2\"/><path d=\"M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1\"/>"],
+  ["画面墙", "rail-undo", "撤销", "ddm/sidebar_navigation.py", "<path d=\"m8 4-5 5 5 5M4 9h9a7 7 0 0 1 0 14\" transform=\"translate(0 -1)\"/>"],
+  ["画面墙", "rail-eye", "锁定预览", "ddm/sidebar_navigation.py", "<path d=\"M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z\"/><circle cx=\"12\" cy=\"12\" r=\"2.5\"/>"],
   ["侧栏与功能栏", "rail-follow", "关注", "ddm/sidebar_navigation.py", "<path d=\"M12 21 3.5 12.5C-2 6 7 0 12 7c5-7 14-1 8.5 5.5Z\"/>"],
   ["侧栏与功能栏", "rail-functions", "功能中心", "ddm/sidebar_navigation.py", "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/>"],
   ["侧栏与功能栏", "rail-layout", "布局预设", "ddm/sidebar_navigation.py", "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M14 3v18M14 12h7\"/>"],
