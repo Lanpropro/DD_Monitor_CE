@@ -5,12 +5,13 @@ from uuid import uuid4
 
 from PySide6.QtCore import QIODevice, QPoint, QRectF, QSaveFile, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QScrollArea, QSizeGrip, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
+                               QLineEdit, QMessageBox, QSizeGrip, QVBoxLayout)
 
 from .free_layout import DIRECTIONS, SIZE, Pane, blank, decode, demo, encode, problem, remove
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
+from .free_layout_tools import DrawingDrawer
 from .free_layout_wall import PAGE_KEY, FreePage, default_directory
 from .ui import ActionButton, HintLabel, SegmentedControl, SelectControl
 
@@ -123,7 +124,10 @@ class FreeLayoutEditor(QDialog):
         if not on_wall:
             self.resize(min(1060, bounds.width() - 36), min(690, bounds.height() - 48))
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(18, 10, 18, 10)
+        if on_wall:
+            outer.setContentsMargins(0, 0, 0, 0)
+        else:
+            outer.setContentsMargins(18, 10, 18, 10)
         outer.setSpacing(10)
         tools = QHBoxLayout()
         if not on_wall:
@@ -138,26 +142,25 @@ class FreeLayoutEditor(QDialog):
         self.undo_button = self.button(actions, '撤销', self.undo)
         self.preview = self.button(actions, '锁定预览', self.lock)
         self.preview.setCheckable(True)
-        self.middle = middle = QBoxLayout(QBoxLayout.LeftToRight)
+        middle = QHBoxLayout()
         outer.addLayout(middle, 1)
         middle.addWidget(self.canvas, 1)
         panel = QFrame(objectName='PluginCard')
         if on_wall:
-            self.rail = QScrollArea()
-            self.rail.setFrameShape(QFrame.NoFrame)
-            self.rail.setWidgetResizable(True)
-            self.rail.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-            self.rail.setWidget(panel)
-            middle.addWidget(self.rail)
+            self.drawer = DrawingDrawer(self, panel)
             self.canvas.setMinimumSize(72, 72)
             self.canvas.setAcceptDrops(True)
         else:
             panel.setFixedWidth(218)
             middle.addWidget(panel)
         side = QVBoxLayout(panel)
-        side.setContentsMargins(12, 14, 12, 12)
+        if on_wall:
+            side.setContentsMargins(8, 6, 8, 6)
+        else:
+            side.setContentsMargins(12, 14, 12, 12)
         side.setSpacing(7)
-        side.addWidget(QLabel('绘制自由布局' if on_wall else '布局预设', objectName='SettingsSectionTitle'))
+        if not on_wall:
+            side.addWidget(QLabel('布局预设', objectName='SettingsSectionTitle'))
         self.library = QComboBox()
         self.library.setAccessibleName('打开布局草稿')
         self.library.setIconSize(QSize(54, 30))
@@ -173,16 +176,10 @@ class FreeLayoutEditor(QDialog):
             side.addLayout(tools)
             side.addLayout(create)
             self.cards = WallRoomCards(host, self.canvas)
-            if self.cards.count():
-                side.addWidget(QLabel('墙上房间', objectName='SettingsSectionTitle'))
-                side.addWidget(HintLabel('拖到画板空白处或画面格中'))
-            side.addWidget(self.cards, 1)
-            self.cards.setVisible(bool(self.cards.count()))
-        self.copy_wall = self.button(side, '从当前画面墙复制', self.import_wall)
-        self.copy_wall.setVisible(host is not None)
+            self.canvas.room_info = self.cards.room_info
         ratio_row = QHBoxLayout()
         side.addLayout(ratio_row)
-        ratio_row.addWidget(QLabel('新格比例'))
+        ratio_row.addWidget(QLabel('手绘比例' if on_wall else '新格比例'))
         self.ratio = SelectControl()
         self.ratio.setAccessibleName('新格比例')
         self.ratio.setToolTip('按画面实际宽高创建，支持单击放置或拖动绘制')
@@ -191,6 +188,13 @@ class FreeLayoutEditor(QDialog):
             self.ratio.addItem(label, value)
         self.ratio.currentIndexChanged.connect(self.set_creation_ratio)
         ratio_row.addWidget(self.ratio)
+        if on_wall:
+            if self.cards.count():
+                side.addWidget(QLabel('墙上临时房间', objectName='SettingsSectionTitle'))
+            side.addWidget(self.cards)
+            self.cards.setVisible(bool(self.cards.count()))
+        self.copy_wall = self.button(side, '从当前画面墙复制', self.import_wall)
+        self.copy_wall.setVisible(host is not None)
         side.addSpacing(6)
         self.detail = QLabel(objectName='SettingsSectionTitle')
         side.addWidget(self.detail)
@@ -200,7 +204,7 @@ class FreeLayoutEditor(QDialog):
         side.addLayout(row)
         self.duplicate = self.button(row, '复制格子', self.duplicate_selected)
         self.delete = self.button(row, '移除', self.delete_selected)
-        self.unplace = self.button(side, '移回房间栏，保留空格', self.unplace_selected)
+        self.unplace = self.button(side, '移出房间，保留空格', self.unplace_selected)
         self.source_label = QLabel('弹幕来源')
         side.addWidget(self.source_label)
         self.source = SelectControl()
@@ -217,10 +221,14 @@ class FreeLayoutEditor(QDialog):
             side.addLayout(actions)
         else:
             side.addWidget(HintLabel('示意预览 · 无直播连接'))
-        footer = QHBoxLayout()
-        outer.addLayout(footer)
         self.hint = HintLabel()
-        footer.addWidget(self.hint, 1)
+        if on_wall:
+            side.addWidget(self.hint)
+            footer = self.drawer.footer
+        else:
+            footer = QHBoxLayout()
+            outer.addLayout(footer)
+            footer.addWidget(self.hint, 1)
         self.button(footer, '取消编辑', self.cancel)
         self.save_button = self.button(footer, '保存布局', self.save)
         self.save_button.setObjectName('PrimaryButton')
@@ -238,15 +246,20 @@ class FreeLayoutEditor(QDialog):
         self.populate()
         self.sync(0)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self.on_wall and hasattr(self, 'rail'):
-            narrow = self.width() < 560
-            self.middle.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
-            self.rail.setMinimumWidth(0 if narrow else 220)
-            self.rail.setMaximumWidth(16777215 if narrow else 220)
-            self.rail.setMinimumHeight(0)
-            self.rail.setMaximumHeight(max(100, self.height()//3) if narrow else 16777215)
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.on_wall:
+            self.drawer.attach()
+            if self.cards.tiles:
+                self.cards.timer.start()
+
+    def hideEvent(self, event):
+        if self.on_wall:
+            self.cards.timer.stop()
+            self.cards.frame = None
+            if self.isHidden():
+                self.drawer.detach()
+        super().hideEvent(event)
 
     @staticmethod
     def button(layout, text, callback):

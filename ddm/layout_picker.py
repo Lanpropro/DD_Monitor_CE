@@ -358,7 +358,7 @@ class LayoutPicker(QFrame):
             if key in self._free_pages and key.split(':')[1] == path.stem:
                 page = self._free_pages[key]
                 direction = '竖屏' if layouts.is_portrait_layout(key) else '横屏'
-                if any(original_wall[1]):
+                if any(original_wall[1]) or placements[direction]:
                     self._drawing[key] = (original_wall, page, placements[direction].copy())
                 if chosen is None or direction == current_direction:
                     chosen = card
