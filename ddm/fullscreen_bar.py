@@ -25,7 +25,14 @@ class ChildPanelOcclusion(QObject):
         self.region = QRegion()
         self.timer = QTimer(self, singleShot=True)
         self.timer.timeout.connect(self.refresh)
+
+    def start_watching(self):
         QApplication.instance().installEventFilter(self)
+        self.timer.start(0)
+
+    def stop_watching(self):
+        QApplication.instance().removeEventFilter(self)
+        self.timer.stop()
 
     def is_panel(self, widget, owner):
         return (isinstance(widget, QWidget) and not widget.isWindow()
@@ -35,7 +42,12 @@ class ChildPanelOcclusion(QObject):
                 and not widget.testAttribute(Qt.WA_TransparentForMouseEvents))
 
     def eventFilter(self, watched, event):
-        if (event.type() in (QEvent.Show, QEvent.Hide, QEvent.Move, QEvent.Resize, QEvent.ParentChange)
+        event_type = event.type()
+        if (event_type == QEvent.DeferredDelete and isinstance(watched, QWidget)
+                and (watched is self.wall or watched.isAncestorOf(self.wall))):
+            # Native child windows can dispatch events during the wall's destruction.
+            self.stop_watching()
+        elif (event_type in (QEvent.Show, QEvent.Hide, QEvent.Move, QEvent.Resize, QEvent.ParentChange)
                 and self.is_panel(watched, self.wall.window())):
             self.timer.start(0)
         return False

@@ -142,14 +142,14 @@ class WindowLayoutTests(unittest.TestCase):
         current, hidden, empty = Tile('current', True), Tile('hidden', True), Tile('', False)
         hidden.hide = Mock()
         host.wall.tiles, host.wall._capacity = [current, hidden, empty], lambda: 1
-        host.wall._drop_tile = Mock(side_effect=host.wall.tiles.remove)
+        host.wall._drop_tile = Mock(side_effect=lambda tile, *, stagger: host.wall.tiles.remove(tile))
         host._fullscreen_tile = None
         host.plugins = Mock()
         host.recorder = SimpleNamespace(sessions={hidden: object()})
         host._preset_retired_tiles = set()
         host.window_layout.clear_layout_overflow()
         host._clear_tile_room.assert_called_once_with(hidden)
-        host.wall._drop_tile.assert_called_once_with(empty)
+        host.wall._drop_tile.assert_called_once_with(empty, stagger=False)
         hidden.hide.assert_called_once_with()
         self.assertEqual(host.wall.tiles, [current])
         self.assertEqual(host._preset_retired_tiles, {hidden})
