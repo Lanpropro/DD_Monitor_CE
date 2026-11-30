@@ -347,6 +347,7 @@ class DanmakuSettingsPage(QWidget):
                                                           strength=int(settings.get('video_danmaku_scale_strength', 35)))
         reset_curve = self.video_danmaku_scale_curve.reset_button
         self.video_danmaku_scale_curve.layout().removeWidget(reset_curve)
+        self.video_danmaku_scale_curve.setMinimumHeight(0)
         reset_curve.setText('返回默认')
         reset_curve.setToolTip('恢复默认曲线')
         video = SettingsSection('画面弹幕缩放', heading_action=reset_curve)
