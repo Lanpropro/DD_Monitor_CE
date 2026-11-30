@@ -1542,6 +1542,39 @@ class PaneDanmakuTests(unittest.TestCase):
                         self.assertEqual(image.pixelColor(round(x * scale), round(291 * scale)).name(), '#ff00ff')
                     self.assertNotEqual(image.pixelColor(round(180 * scale), round(291 * scale)).name(), '#ff00ff')
 
+    def test_docked_danmaku_send_bar_squares_and_restores_corners_with_seamless_layout(self):
+        from ddm import continuous_corners
+
+        host = QWidget()
+        self.addCleanup(host.deleteLater)
+        self.addCleanup(host.close)
+        host.setObjectName('SeamlessDanmakuFixture')
+        host.setStyleSheet('#SeamlessDanmakuFixture {background: #ff00ff;}')
+        host.setGeometry(-10000, -10000, 480, 350)
+        wall = WallGrid([], '2x2', host)
+        wall.resize(host.size())
+        panel = wall.danmaku
+        host.show()
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            self.app.setStyleSheet(theme.qss())
+            for seamless in (False, True, False):
+                with self.subTest(theme=mode, seamless=seamless):
+                    wall.set_seamless(seamless)
+                    panel.setGeometry(0, 0, 400, 275)
+                    panel.show()
+                    panel.composer_bar.show()
+                    self.app.processEvents()
+                    values = continuous_corners._filter.values(panel.composer_bar)
+                    for side in ('left', 'right'):
+                        self.assertEqual(values[f'border-bottom-{side}-radius'], '0' if seamless else '10px')
+                    image = host.grab().toImage()
+                    scale = image.devicePixelRatio()
+                    bottom = panel.geometry().bottom()
+                    reference = image.pixelColor(round(8 * scale), round(bottom * scale))
+                    corner = image.pixelColor(0, round(bottom * scale))
+                    self.assertEqual(corner == reference, seamless, (corner.name(), reference.name()))
+
     def test_avatar_motion_is_right_anchored_interruptible_and_stops_when_hidden(self):
         from ddm import motion
         window = self.wall_window()

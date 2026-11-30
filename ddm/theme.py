@@ -99,7 +99,8 @@ WALL_PANE_SEAMLESS_STYLE = '''
     border-top-left-radius: 0;
     border-top-right-radius: 0;
 }
-#WallGrid[seamless="true"] > #DanmakuPanel #DanmakuBody {
+#WallGrid[seamless="true"] > #DanmakuPanel #DanmakuBody,
+#WallGrid[seamless="true"] > #DanmakuPanel #DanmakuBar {
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
 }
