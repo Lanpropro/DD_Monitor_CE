@@ -21,7 +21,7 @@ if NATIVE:
 import selfcheck_main_notices as fixtures
 from PySide6.QtCore import QAbstractAnimation, QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QPixmap
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QTabBar, QWidget
 from ddm import config, layouts, room_presets, theme
 from ddm.app import MainWindow
@@ -621,9 +621,16 @@ class PaneDanmakuTests(unittest.TestCase):
             QTest.keyClick(panel.body, Qt.Key_M, Qt.ControlModifier)
             self.assertEqual(target.muted, original_mute)
             hit.return_value = target.video
-            with patch.object(host, '_handle_shortcut', return_value=True) as handle:
+            close_target = QSignalSpy(target.closeRequested)
+            close_source = QSignalSpy(source.closeRequested)
+            target.closeRequested.disconnect(host._on_close_tile)
+            try:
                 QTest.keyClick(panel.body, Qt.Key_Delete)
-                handle.assert_called_once_with(host.shortcuts['close_tile'])
+                self.assertEqual(close_target.count(), 1)
+                self.assertEqual(close_target.at(0)[0]['room_id'], target.room['room_id'])
+                self.assertEqual(close_source.count(), 0)
+            finally:
+                target.closeRequested.connect(host._on_close_tile)
             self.assertEqual(floating.tabs.panels(), [panel])
 
             hit.return_value = target.bottom
