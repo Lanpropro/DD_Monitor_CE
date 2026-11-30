@@ -355,11 +355,14 @@ class TilePresentation:
         elif not fullscreen:
             host.bottom.show()
         host._layout_cover()
+        wall_layout = getattr(host.parentWidget(), 'layout_control', None)
         if host._interactive_resize:
             # Resizing existing HWNDs preserves their stacking order. Keep the
             # Quick clip current, then restore the complete order on release.
             host._update_quick_danmaku_mask()
             host._resize_raise_pending = True
+        elif wall_layout and wall_layout.defer_switch_restack(host):
+            host._update_quick_danmaku_mask()
         else:
             host.raise_overlays()
 

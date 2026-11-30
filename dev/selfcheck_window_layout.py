@@ -154,6 +154,26 @@ class WindowLayoutTests(unittest.TestCase):
         self.assertEqual(host.wall.tiles, [current])
         self.assertEqual(host._preset_retired_tiles, {hidden})
 
+    def test_free_layout_requests_all_discarded_decoders_to_stop_before_releasing_any(self):
+        host = Host()
+        kept, first, second, recording = [Tile(str(i), True) for i in range(4)]
+        host.wall.tiles, host.wall._capacity, host.wall.free_page = [kept, first, second, recording], lambda: 1, object()
+        host.wall._drop_tile = Mock(side_effect=lambda tile, *, stagger: host.wall.tiles.remove(tile))
+        host._fullscreen_tile, host.plugins, host._pending_capture = None, Mock(), {}
+        host.recorder, host._preset_retired_tiles = SimpleNamespace(sessions={recording: object()}), set()
+        host.players = {tile: Mock() for tile in host.wall.tiles}
+        order = []
+        for tile in host.wall.tiles:
+            tile.hide = Mock()
+            host.players[tile].request_stop.side_effect = lambda t=tile: order.append(('stop', t))
+        host._clear_tile_room.side_effect = lambda tile: order.append(('clear', tile))
+        host.window_layout.clear_layout_overflow()
+        self.assertEqual(order, [('stop', first), ('stop', second), ('clear', first),
+                                 ('clear', second), ('clear', recording)])
+        recording.hide.assert_called_once_with()
+        self.assertEqual(host.wall.tiles, [kept])
+        self.assertEqual(host._preset_retired_tiles, {recording})
+
     def test_shrinking_keeps_sound_at_position_and_preserves_player_identity(self):
         host = Host()
         offline, live, other = Tile('off', False, 20, True, 3), Tile('live', True, 75, False, 0), Tile('other', True)

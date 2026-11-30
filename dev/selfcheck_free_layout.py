@@ -902,6 +902,29 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertIs(wall.tiles[0], retained)
         self.assertEqual(retained.room['room_id'], '101')
 
+    def test_switch_sets_live_hit_boxes_before_restacks_and_can_shrink_again(self):
+        w = self.host(4, '2x2')
+        wall = w.wall
+        panes = [Pane('画面', i+1, (i*250, 0, (i+1)*250, 840)) for i in range(4)]
+        key, _, _ = self.save_design(w, panes)
+        for tile in wall.tiles:
+            tile.set_video_active(True)
+            tile.set_controls_visible(False)
+            tile.setAttribute(Qt.WA_UnderMouse, False)
+        self.assertTrue(w.layout_presets.apply(key))
+        control = wall.layout_control
+        self.assertTrue(control._pending_restacks)
+        for tile in wall.tiles:
+            self.assertEqual(tile.video_danmaku.geometry(), tile.video.geometry())
+            self.assertLessEqual(tile.bottom.layout_top + tile.bottom.height(), tile.height())
+            self.assertEqual(wall._pane_borders[tile].size(), tile.size())
+        key, _, _ = self.save_design(w, panes[:1])
+        self.assertTrue(w.layout_presets.apply(key))
+        QTest.qWait(360)
+        self.assertFalse(control._pending_restacks)
+        self.assertFalse(control._restack_timer.isActive())
+        self.assertEqual(len(wall.tiles), 1)
+
     def test_locked_and_applied_free_wall_share_the_custom_grid_veil(self):
         w = self.host(0, '2x2')
         key, _, _ = self.save_design(w, [Pane('画面', 1, (20, 20, 370, 380))])
