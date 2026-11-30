@@ -157,7 +157,9 @@ class WindowLayout:
             host._exit_fullscreen()
         # 录制结束回调仍需要格子；从画面墙移出，等回调负责销毁。
         playback_ready = hasattr(host, 'plugins')
-        for tile in wall.tiles[capacity:]:
+        overflow = wall.tiles[capacity:]
+        stagger = wall.free_page is not None and len(overflow) > 1
+        for tile in overflow:
             if playback_ready and tile.room.get("room_id"):
                 host._clear_tile_room(tile)
             if tile in host.recorder.sessions:
@@ -165,7 +167,7 @@ class WindowLayout:
                 wall.tiles.remove(tile)
                 host._preset_retired_tiles.add(tile)
             else:
-                wall._drop_tile(tile)
+                wall._drop_tile(tile, stagger=stagger)
         if playback_ready:
             host._save_timer.start()
 

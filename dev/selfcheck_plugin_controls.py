@@ -89,8 +89,10 @@ class ControlsTests(unittest.TestCase):
         self.manager.attach_tile(first)
         second = self.tile({'room_id': '12'})
         self.assertEqual(len(self.controls), 2)
+        empty_room = dict(first.room)
+        self.assertFalse(empty_room.get('room_id'))
         first.set_room({'room_id': '11'})
-        self.assertEqual(self.controls[0].rooms, [{}, {'room_id': '11'}])
+        self.assertEqual(self.controls[0].rooms, [empty_room, {'room_id': '11'}])
         self.assertFalse(self.controls[0].widget.isHidden())
 
     def test_equal_tiles_share_volume_style_across_pixel_rounding(self):
@@ -709,8 +711,16 @@ class ControlsTests(unittest.TestCase):
         dropped = wall.tiles[0]
         self.manager.attach_tile(dropped)
         old_control = self.controls[0]
+        controls = dropped._plugin_controls
+        retiring = [dropped, controls.widget, controls.spacer, controls.entries[0].wrapper]
+        parents = [widget.parentWidget() for widget in retiring]
         wall._drop_tile(dropped)
+        self.assertNotIn(dropped, wall.tiles)
+        for widget, parent in zip(retiring, parents):
+            self.assertIs(widget.parentWidget(), parent)
+            self.assertTrue(widget.isHidden())
         APP.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertTrue(all(not shiboken6.isValid(widget) for widget in retiring))
         self.assertFalse(shiboken6.isValid(dropped))
         live = self.tile({'room_id': '13'})
         self.register('next')
@@ -825,12 +835,13 @@ class ControlsTests(unittest.TestCase):
         tile = self.tile({'room_id': '12'})
         control = self.controls[0]
         invalidate = control.ctx.invalidate_layout
+        initial_room = dict(tile.room)
         self.manager.detach_tile(tile)
         tile.set_room({'room_id': 'replacement'})
         invalidate()
         self.manager.unload()
         self.assertEqual(control.stops, 1)
-        self.assertEqual(control.rooms, [{'room_id': '12'}])
+        self.assertEqual(control.rooms, [initial_room])
 
     def test_detach_restores_ordinary_bar_without_a_resize(self):
         tile = self.tile({'room_id': '12'})

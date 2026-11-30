@@ -1,4 +1,5 @@
 """Video-wall composition, pane geometry and resize presentation."""
+from collections import deque
 import math
 import os
 import sys
@@ -67,6 +68,7 @@ class WallGrid(QWidget):
         self.layout_id = layout_id if self.free_page or layout_id in layouts.BY_ID else layouts.DEFAULT_LAYOUT
         self.setAcceptDrops(bool(self.snap_grid.size))
         self.tiles: list[Tile] = []
+        self._retired_tiles = deque()
         self.picture_in_picture_tiles = None
         self.picture_in_picture_columns = 0
         self.picture_in_picture_primary = 0
@@ -209,6 +211,7 @@ class WallGrid(QWidget):
         self._danmaku_cell = layouts.danmaku_cell(layout_id)
         self._columns = -1
         self._last_height = 0
+        self.update()  # Exposed gaps may now use a different wall backdrop.
         if relayout:
             self.relayout(force=True)
 
@@ -275,7 +278,12 @@ class WallGrid(QWidget):
         self.tileCreated.emit(tile)
         return tile
 
-    def _drop_tile(self, tile: Tile) -> None:
+    def _delete_next_retired_tile(self):
+        self._retired_tiles.popleft().deleteLater()
+        if self._retired_tiles:
+            QTimer.singleShot(16, self, self._delete_next_retired_tile)
+
+    def _drop_tile(self, tile: Tile, *, stagger=False) -> None:
         controls = getattr(tile, '_plugin_controls', None)
         if controls is not None:
             controls.shutdown()
@@ -290,11 +298,17 @@ class WallGrid(QWidget):
                 self._quick_danmaku_layer.remove_group(group)
                 tile.video_danmaku._quick_group = None
                 tile.video_danmaku._quick_layer = None
-        tile.hide()                     # 先隐藏，否则 setParent(None) 会让它变成独立窗口
-        tile.setParent(None)
-        tile.deleteLater()
+        # Keep the native children on the wall until Qt processes DeferredDelete.
+        tile.hide()
         if tile in self.tiles:
             self.tiles.remove(tile)
+        if stagger:
+            # Deleting a wall of native video widgets in one event stalls input after the first paint.
+            self._retired_tiles.append(tile)
+            if len(self._retired_tiles) == 1:
+                QTimer.singleShot(16, self, self._delete_next_retired_tile)
+        else:
+            tile.deleteLater()
 
     def _capacity(self) -> int:
         """当前布局能放几路；自动布局返回 0（格子数跟着房间数走）。"""
@@ -595,10 +609,10 @@ class WallGrid(QWidget):
         else:
             super().contextMenuEvent(event)
 
-    def paint_backdrop(self, painter, exposed, *, area=None, snap_grid=False):
+    def paint_backdrop(self, painter, exposed, *, area=None, custom_layout=False):
         if theme._skin_active:
             controller = getattr(self.window(), 'skin_controller', None)
-            if snap_grid and controller is not None and controller.layer.mask > 0:
+            if custom_layout and controller is not None and controller.layer.mask > 0:
                 backdrop = theme.qcolor(theme.BG)
                 backdrop.setAlphaF(.84)
                 painter.fillRect(exposed, backdrop)
@@ -611,11 +625,11 @@ class WallGrid(QWidget):
             self.style().drawPrimitive(QStyle.PE_Widget, option, painter, self)
 
     def paintEvent(self, event) -> None:
-        snap_grid = self.snap_grid.size and self.picture_in_picture_tiles is None
-        if theme._skin_active and not snap_grid:
+        custom_layout = self.picture_in_picture_tiles is None and (self.free_page is not None or self.snap_grid.size)
+        if theme._skin_active and not custom_layout:
             return
         with QPainter(self) as painter:
-            self.paint_backdrop(painter, event.rect(), snap_grid=snap_grid)
+            self.paint_backdrop(painter, event.rect(), custom_layout=custom_layout)
 
     def set_interactive_resize(self, active: bool) -> None:
         return self.layout_control.set_interactive_resize(active)

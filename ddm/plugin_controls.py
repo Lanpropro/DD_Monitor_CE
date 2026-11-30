@@ -343,7 +343,6 @@ class TileControls:
             try:
                 self._group(entry.control).layout().removeWidget(entry.wrapper)
                 entry.wrapper.hide()
-                entry.wrapper.setParent(None)
                 entry.wrapper.deleteLater()
             except RuntimeError:
                 pass  # Qt already disposed the tile.
@@ -372,7 +371,9 @@ class TileControls:
         for widget in (self.widget, self.spacer, self.recording_group):
             try:
                 widget.hide()
-                widget.setParent(None)
+                parent = widget.parentWidget()
+                if parent is not None and parent.layout() is not None:
+                    parent.layout().removeWidget(widget)
                 widget.deleteLater()
             except RuntimeError:
                 pass
