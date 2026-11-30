@@ -104,6 +104,7 @@
 - `dev/selfcheck_data_paths.py`
 - `dev/build_setup.py`
 - `dev/build_program_inventory.py`
+- `dev/build_update_delta.py`
 - `dev/selfcheck_legacy_cleanup.py`
 - `dev/installer/ChineseSimplified.isl`
 - `dev/installer/ChineseSimplified-LICENSE.txt`
