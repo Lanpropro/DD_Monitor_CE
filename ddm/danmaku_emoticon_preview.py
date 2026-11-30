@@ -48,15 +48,14 @@ class DanmakuEmoticonPreview(DanmakuPanel):
         self.title.setText('弹幕栏预览')
         self.setAcceptDrops(False)
         self.unsetCursor()
-        self.font_controls.hide()
         self.count.hide()
         self.body.messageClicked.disconnect(self._message_clicked)
-        self.setFixedHeight(192)
+        self.setFixedHeight(204)
         emoji = 'preview:emoji'
         official = 'preview:official-emoticon'
         self._images.update({emoji: _sample_pixmap(False), official: _sample_pixmap(True)})
         self.add_events((
-            {'uname': '观众甲', 'text': '晚上好！'},
-            {'uname': '观众乙', 'text': '这个片段好看 [笑]', 'emoticons': {'[笑]': emoji}},
+            {'uname': '观众甲', 'text': '晚上好！ 😀'},
+            {'uname': '观众乙', 'text': '[笑]', 'emoticon': emoji},
             {'uname': '观众丙', 'text': '[狗头]', 'emoticon': official, 'emoticon_unique': 'official_preview'},
         ))

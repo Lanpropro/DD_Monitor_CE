@@ -252,6 +252,7 @@ class VideoDanmaku(BadgeSurface):
         values['super_chat_scale_curve'] = settings.get('super_chat_scale_curve')
         values['video_danmaku_scale_curve'] = settings.get('video_danmaku_scale_curve')
         values.update(zip(config.DANMAKU_EMOTICON_SCALE_KEYS, config.danmaku_emoticon_scales(settings)))
+        values['danmaku_emoticon_scales_linked'] = settings.get('danmaku_emoticon_scales_linked', True)
         if values != self.settings:
             if self._quick_animated() and self.timer.isActive():
                 self._tick()

@@ -3,7 +3,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPo
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 from .config import danmaku_emoticon_scales
-from .danmaku_content import is_official_emoticon
+from .danmaku_content import has_unicode_emoji, is_official_emoticon
 from .danmaku_raster import CommentRaster, CommentRasterJob
 from .images import AvatarLoader
 
@@ -84,7 +84,7 @@ class VideoDanmakuRaster:
 
     def render_content(self, text, color, runs, self_sent=False, *, official=False) -> QPixmap:
         host = self.host
-        if not any(url in host._images for _, url in runs if url):
+        if not has_unicode_emoji(text) and not any(url in host._images for _, url in runs if url):
             return host._render_text(text, color, self_sent)
         return QPixmap.fromImage(host._comment_renderer()._render_content(text, color, runs, self_sent, official=official))
 

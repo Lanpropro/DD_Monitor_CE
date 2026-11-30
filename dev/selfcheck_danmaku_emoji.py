@@ -179,6 +179,7 @@ def main():
 
             overlay.clear()
             inline = {"text": "[emoji]", "emoticons": {"[emoji]": URL}}
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scales_linked=False))
             assert overlay.add_event(inline) and overlay.add_event(single)
             wait_comment_raster(app, overlay)
             inline_comment, official_comment = overlay.comments
@@ -198,6 +199,21 @@ def main():
             overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=100))
             wait_comment_raster(app, overlay)
             assert overlay.comments[0].image.size() == default_size
+
+            unicode_text = "A😀👍🏽👨‍👩‍👧‍👦🇭🇰1️⃣☀️☀︎B"
+            unicode_runs = content_runs({"text": unicode_text})
+            markup = content_html(unicode_runs, {}, 24, emoji_pixels=36)
+            assert markup.count('font-size:36px') == 1
+            assert '>😀👍🏽👨‍👩‍👧‍👦🇭🇰1️⃣☀️</span>☀︎B' in markup
+            overlay.clear()
+            assert overlay.add_event({"text": unicode_text})
+            wait_comment_raster(app, overlay)
+            unicode_comment = overlay.comments[0]
+            original_size = unicode_comment.image.size()
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scale=80))
+            assert unicode_comment.image.size() == original_size
+            overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=175))
+            assert unicode_comment.image.width() > original_size.width()
         # Exercise real QThread completion without network, including retry after failure.
         failed = "https://example.invalid/retry.png"
         with patch("ddm.images.load_pixmap", return_value=None):

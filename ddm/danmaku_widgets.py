@@ -277,13 +277,6 @@ class DanmakuPanel(QFrame):
         font_box = QHBoxLayout(self.font_controls)
         font_box.setContentsMargins(0, 0, 0, 0)
         font_box.setSpacing(6)
-        self.font_button = QPushButton("字号", objectName="TileToggle")
-        self.font_button.setCheckable(True)
-        self.font_button.setFixedSize(34, 24)
-        self.font_button.setCursor(Qt.PointingHandCursor)
-        self.font_button.setAccessibleName("调整弹幕字号")
-        self.font_button.setToolTip("显示字号滑块")
-        font_box.addWidget(self.font_button)
         self.font_slider = QSlider(Qt.Horizontal)
         self.font_slider.setRange(self.MIN_FONT_SIZE, self.MAX_FONT_SIZE)
         self.font_slider.setMinimumWidth(12)
@@ -302,7 +295,6 @@ class DanmakuPanel(QFrame):
         font_box.addWidget(self.font_value, 0, Qt.AlignVCenter)
         self.font_slider.hide()
         self.font_value.hide()
-        self.font_button.toggled.connect(self._show_font_slider)
         header_box.addWidget(self.font_controls, 0, Qt.AlignVCenter)
         header_box.addStretch(1)
         header_box.addWidget(self.count, 0, Qt.AlignVCenter)
@@ -364,26 +356,23 @@ class DanmakuPanel(QFrame):
             QTimer.singleShot(0, self, self.document_control.refresh_medal_scale)
         return result
 
-    def _show_font_slider(self, visible: bool) -> None:
+    def set_font_slider_visible(self, visible: bool) -> None:
         self.font_slider.setVisible(visible)
         self.font_value.setVisible(visible)
-        self.font_button.setToolTip("收起字号滑块" if visible else "显示字号滑块")
         self._layout_header()
 
     def _layout_header(self) -> None:
         box = self.header.layout()
         margins = box.contentsMargins()
-        button_width = self.font_button.width()
-        minimum = button_width + 2 * self.font_controls.layout().spacing()
-        minimum += self.font_slider.minimumWidth() + self.font_value.width()
+        minimum = self.font_slider.minimumWidth() + self.font_value.width() + self.font_controls.layout().spacing()
         used = (margins.left() + margins.right() + 4 * box.spacing()
                 + sum(box.itemAt(i).widget().sizeHint().width() for i in (0, 1))
                 + self.count.width())
         trigger = self.super_chat_drawer.trigger
         if not trigger.isHidden():
             used += trigger.width() + box.spacing()
-        expanded = max(minimum, min(button_width + 130, self.width() - used))
-        self.font_controls.setMaximumWidth(expanded if self.font_button.isChecked() else button_width)
+        expanded = max(minimum, min(124, self.width() - used))
+        self.font_controls.setMaximumWidth(0 if self.font_slider.isHidden() else expanded)
 
     def eventFilter(self, watched, event):
         if watched is self.body.viewport() and event.type() == QEvent.Resize:

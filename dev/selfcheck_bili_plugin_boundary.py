@@ -535,6 +535,17 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             send.assert_not_called()
             self.assertIn('无法使用此表情', composer.feedback.text())
 
+    def test_danmaku_font_slider_follows_saved_settings(self):
+        panel = self.window.wall.danmaku
+        self.assertTrue(panel.font_slider.isHidden())
+        self.window._on_video_danmaku_settings_changed({'danmaku_font_slider_visible': True})
+        self.assertFalse(panel.font_slider.isHidden())
+        panel.font_slider.setValue(19)
+        self.assertEqual(self.window.settings['danmaku_font_size'], 19)
+        self.window._on_video_danmaku_settings_changed({'danmaku_font_slider_visible': False})
+        self.assertTrue(panel.font_slider.isHidden())
+        self.assertEqual(panel.font_slider.value(), 19)
+
     def test_danmaku_panel_scales_default_and_other_emoticons_independently(self):
         panel = DanmakuPanel()
         self.addCleanup(panel.close)

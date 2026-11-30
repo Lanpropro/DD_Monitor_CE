@@ -66,12 +66,18 @@ class DanmakuSettingsPage(QWidget):
         self.size_spin.setSuffix(' px')
         self.size_spin.setValue(int(settings.get('danmaku_font_size', 13)))
         self.size_spin.setAccessibleName('弹幕格字号')
-        self.size_spin.setToolTip('仅控制弹幕栏字号，也可通过弹幕栏顶部的「字号」按钮调整。')
+        self.size_spin.setToolTip('仅控制弹幕栏字号。')
         self.size_stepper = StepperControl(self.size_spin)
         size_label = QLabel('弹幕格字号')
         size_label.setToolTip(self.size_spin.toolTip())
         grid.addWidget(size_label, 1, 0)
         grid.addWidget(self.size_stepper, 1, 1, Qt.AlignRight)
+        slider_label = QLabel('显示弹幕栏字号滑块')
+        self.font_slider_visible = ToggleSwitch(slider_label.text())
+        self.font_slider_visible.setChecked(settings.get('danmaku_font_slider_visible') is True)
+        slider_label.setBuddy(self.font_slider_visible)
+        grid.addWidget(slider_label, 2, 0)
+        grid.addWidget(self.font_slider_visible, 2, 1, Qt.AlignRight)
         self.keep_spin = QSpinBox()
         self.keep_spin.setRange(50, 10000)
         self.keep_spin.setSingleStep(50)
@@ -82,16 +88,17 @@ class DanmakuSettingsPage(QWidget):
         self.keep_stepper = StepperControl(self.keep_spin)
         keep_label = QLabel('最多保留')
         keep_label.setToolTip(self.keep_spin.toolTip())
-        grid.addWidget(keep_label, 2, 0)
-        grid.addWidget(self.keep_stepper, 2, 1, Qt.AlignRight)
+        grid.addWidget(keep_label, 3, 0)
+        grid.addWidget(self.keep_stepper, 3, 1, Qt.AlignRight)
         self.emoticon_scale_spins = {}
         scales = config.danmaku_emoticon_scales(settings)
-        for row, (key, scale, name, hint) in enumerate(zip(
-                config.DANMAKU_EMOTICON_SCALE_KEYS, scales,
-                ('其他表情大小', 'B 站默认表情大小'),
-                ('调整 Emoji 图片与其他表情，应用于弹幕栏和画面弹幕。',
-                 '独立调整 B 站默认表情。100% 时与默认大小的 Emoji 图片等高。')), start=3):
+        for row, key, scale, name, hint in zip(
+                (4, 6), config.DANMAKU_EMOTICON_SCALE_KEYS, scales,
+                ('表情大小', 'Emoji 和类 Emoji 表情大小'),
+                ('调整普通图片表情，应用于弹幕栏和画面弹幕。',
+                 '调整 Unicode emoji 和 B 站默认表情，应用于弹幕栏和画面弹幕。')):
             label = QLabel(name)
+            label.setWordWrap(True)
             label.setToolTip(hint)
             spin = QSpinBox()
             spin.setAccessibleName(name)
@@ -103,37 +110,47 @@ class DanmakuSettingsPage(QWidget):
             self.emoticon_scale_spins[key] = spin
             grid.addWidget(label, row, 0)
             grid.addWidget(StepperControl(spin), row, 1, Qt.AlignRight)
-        general, official = self.emoticon_scale_spins.values()
+        general, emoji = self.emoticon_scale_spins.values()
+        emoji_label = grid.itemAtPosition(6, 0).widget()
+        emoji_stepper = emoji.parentWidget()
         link_label = QLabel('联动调整')
-        link_hint = '开启后，B 站默认表情大小跟随「其他表情大小」。'
+        link_hint = '开启后，Emoji 和类 Emoji 表情大小跟随「表情大小」。'
         self.emoticon_scales_linked = ToggleSwitch(link_label.text())
-        self.emoticon_scales_linked.setChecked(settings.get('danmaku_emoticon_scales_linked') is True)
+        self.emoticon_scales_linked.setChecked(settings.get('danmaku_emoticon_scales_linked', True) is True)
         self.emoticon_scales_linked.setToolTip(link_hint)
         link_label.setToolTip(link_hint)
         link_label.setBuddy(self.emoticon_scales_linked)
 
-        def update_link(checked):
-            official.parentWidget().setEnabled(not checked)
-            if checked:
-                official.setValue(general.value())
+        def sync_scale(value):
+            if self.emoticon_scales_linked.isChecked():
+                emoji.setValue(value)
 
-        general.valueChanged.connect(lambda _value: update_link(self.emoticon_scales_linked.isChecked()))
-        self.emoticon_scales_linked.toggled.connect(update_link)
-        update_link(self.emoticon_scales_linked.isChecked())
+        def update_link(checked):
+            emoji_label.setVisible(not checked)
+            emoji_stepper.setVisible(not checked)
+            sync_scale(general.value())
+            self.sections.refresh_section('font_filter')
+
+        general.valueChanged.connect(sync_scale)
         self.emoticon_preview = DanmakuEmoticonPreview()
+        self.emoticon_preview.set_font_slider_visible(self.font_slider_visible.isChecked())
+        self.font_slider_visible.toggled.connect(self.emoticon_preview.set_font_slider_visible)
+        self.emoticon_preview.fontSizeChanged.connect(self.size_spin.setValue)
 
         def refresh_emoticon_preview():
             self.emoticon_preview.apply_style(self.font_box.currentFont().family(), self.size_spin.value(),
-                                              emoticon_scales=(general.value(), official.value()))
+                                              emoticon_scales=(general.value(), emoji.value()))
 
         self.font_box.currentFontChanged.connect(refresh_emoticon_preview)
-        for spin in (self.size_spin, general, official):
+        for spin in (self.size_spin, general, emoji):
             spin.valueChanged.connect(refresh_emoticon_preview)
         refresh_emoticon_preview()
         grid.addWidget(link_label, 5, 0)
         grid.addWidget(self.emoticon_scales_linked, 5, 1, Qt.AlignRight)
-        grid.addWidget(self.emoticon_preview, 6, 0, 1, 2)
+        grid.addWidget(self.emoticon_preview, 7, 0, 1, 2)
         self.sections.add_section('font_filter', font)
+        self.emoticon_scales_linked.toggled.connect(update_link)
+        update_link(self.emoticon_scales_linked.isChecked())
         floating = SettingsSection('弹幕浮窗')
         self.float_cell_mode = SegmentedControl((('reserve', '保留收回按钮'), ('reuse', '用于直播画面')),
             'reuse' if settings.get('danmaku_float_reuse_cell', False) else 'reserve')
@@ -516,6 +533,7 @@ class DanmakuSettingsPage(QWidget):
 
         self.font_box.setCurrentFont(QFont(theme.danmaku_font_family()))
         self.size_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_font_size"]))
+        self.font_slider_visible.setChecked(config_module.DEFAULT_SETTINGS["danmaku_font_slider_visible"])
         self.emoticon_scales_linked.setChecked(config_module.DEFAULT_SETTINGS["danmaku_emoticon_scales_linked"])
         for key, spin in self.emoticon_scale_spins.items():
             spin.setValue(config_module.DEFAULT_SETTINGS[key])
@@ -557,6 +575,7 @@ class DanmakuSettingsPage(QWidget):
         return {
             "danmaku_font": family,
             "danmaku_font_size": int(self.size_spin.value()),
+            "danmaku_font_slider_visible": self.font_slider_visible.isChecked(),
             **{key: spin.value() for key, spin in self.emoticon_scale_spins.items()},
             "danmaku_emoticon_scales_linked": self.emoticon_scales_linked.isChecked(),
             "danmaku_float_reuse_cell": self.float_cell_mode.value() == 'reuse',

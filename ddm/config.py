@@ -160,9 +160,10 @@ DEFAULT_SETTINGS = {
     "recording_lock_quality": True,  # 录制期间锁定原画，结束后恢复画质
     "danmaku_font": "",       # 弹幕字体（空 = 内置思源黑体）
     "danmaku_font_size": 13,  # 弹幕字号（面板上也能拖滑块实时改）
+    "danmaku_font_slider_visible": False,
     "danmaku_emoticon_scale": 100,
     "danmaku_official_emoticon_scale": 100,
-    "danmaku_emoticon_scales_linked": False,
+    "danmaku_emoticon_scales_linked": True,
     "danmaku_float_reuse_cell": False,
     "danmaku_float_keep_video_slots": False,
     "danmaku_float_glass_enabled": False,
@@ -214,7 +215,7 @@ def danmaku_emoticon_scales(settings):
     for key in DANMAKU_EMOTICON_SCALE_KEYS:
         value = settings.get(key)
         scales.append(max(low, min(high, value)) if type(value) is int else DEFAULT_SETTINGS[key])
-    if settings.get('danmaku_emoticon_scales_linked') is True:
+    if settings.get('danmaku_emoticon_scales_linked', True) is True:
         scales[1] = scales[0]
     return tuple(scales)
 

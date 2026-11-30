@@ -659,12 +659,12 @@ class SettingsLayoutTests(unittest.TestCase):
         font_card = page.sections.section('font_filter')
         labels = font_card.findChildren(QLabel, options=Qt.FindDirectChildrenOnly)
         self.assertEqual([label.text() for label in labels if label.isVisible()],
-                         ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '最多保留',
-                          '其他表情大小', 'B 站默认表情大小', '联动调整'])
+                         ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '显示弹幕栏字号滑块',
+                          '最多保留', '表情大小', '联动调整'])
         for row, control, hint in (
             (0, page.font_box, '字体共用于弹幕格和画面弹幕。'),
-            (1, page.size_spin, '仅控制弹幕栏字号，也可通过弹幕栏顶部的「字号」按钮调整。'),
-            (2, page.keep_spin, '超过保留上限后移除最早的内容。'),
+            (1, page.size_spin, '仅控制弹幕栏字号。'),
+            (3, page.keep_spin, '超过保留上限后移除最早的内容。'),
         ):
             self.assertEqual(font_card.grid.itemAtPosition(row, 0).widget().toolTip(), hint)
             self.assertIn(hint, control.toolTip())
@@ -816,13 +816,17 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual([page.values()[key] for key in keys], [False, False])
 
     def test_danmaku_emoticon_sizes_preview_link_autosave_and_reset(self):
+        from PySide6.QtGui import QTextFormat
+
         page = self.page(2)
         keys = config.DANMAKU_EMOTICON_SCALE_KEYS
         link_key = 'danmaku_emoticon_scales_linked'
+        slider_key = 'danmaku_font_slider_visible'
         preview = page.emoticon_preview
+        emoji = page.emoticon_scale_spins[keys[1]]
         self.assertTrue(preview.isVisible())
-        self.assertIn('这个片段好看', preview.body.toPlainText())
-        self.assertTrue(preview.font_controls.isHidden())
+        self.assertIn('晚上好！ 😀', preview.body.toPlainText())
+        self.assertTrue(preview.font_slider.isHidden())
 
         def preview_sizes():
             sizes = []
@@ -836,39 +840,51 @@ class SettingsLayoutTests(unittest.TestCase):
             return sizes
 
         self.assertEqual([page.values()[key] for key in keys], [100, 100])
-        self.assertEqual(preview_sizes(), [13, 13])
-        self.assertFalse(page.emoticon_scales_linked.isChecked())
+        self.assertEqual(preview_sizes(), [48, 13])
+        self.assertTrue(page.emoticon_scales_linked.isChecked())
+        self.assertFalse(emoji.parentWidget().isVisible())
         self.dialog.auto_save.start()
         requested = []
         self.dialog.auto_save.requested.connect(requested.append)
+        page.font_slider_visible.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {slider_key: True})
+        self.dialog.auto_save.acknowledge()
+        self.assertTrue(preview.font_slider.isVisible())
+        page.emoticon_scales_linked.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {link_key: False})
+        self.dialog.auto_save.acknowledge()
+        self.assertTrue(emoji.parentWidget().isVisible())
         for key, value in zip(keys, (80, 150)):
             page.emoticon_scale_spins[key].setValue(value)
             self.dialog.auto_save.flush()
             self.assertEqual(requested[-1]['settings'], {key: value})
             self.dialog.auto_save.acknowledge()
-        self.assertEqual(preview_sizes(), [10, 20])
+        self.assertEqual(preview_sizes(), [38, 20])
+        formats = [part.fragment().charFormat() for part in preview.body.document().begin()
+                   if '😀' in part.fragment().text()]
+        self.assertEqual([fmt.property(QTextFormat.FontPixelSize) for fmt in formats], [20])
         page.emoticon_scales_linked.click()
         self.dialog.auto_save.flush()
         self.assertEqual(requested[-1]['settings'], {link_key: True, keys[1]: 80})
         self.dialog.auto_save.acknowledge()
-        self.assertEqual(preview_sizes(), [10, 10])
-        official = page.emoticon_scale_spins[keys[1]]
-        self.assertFalse(official.isEnabled())
-        official.parentWidget().plus.click()
-        self.assertEqual(official.value(), 80)
+        self.assertEqual(preview_sizes(), [38, 10])
+        self.assertFalse(emoji.parentWidget().isVisible())
         page.emoticon_scale_spins[keys[0]].setValue(160)
         self.dialog.auto_save.flush()
         self.assertEqual(requested[-1]['settings'], dict.fromkeys(keys, 160))
         self.dialog.auto_save.acknowledge()
-        self.assertEqual(preview_sizes(), [21, 21])
+        self.assertEqual(preview_sizes(), [77, 21])
         page.emoticon_scales_linked.click()
         self.dialog.auto_save.flush()
         self.assertEqual(requested[-1]['settings'], {link_key: False})
         self.dialog.auto_save.acknowledge()
-        self.assertTrue(official.isEnabled())
-        official.setValue(200)
-        page.size_spin.setValue(32)
-        self.assertEqual(preview_sizes(), [51, 64])
+        self.assertTrue(emoji.parentWidget().isVisible())
+        emoji.setValue(200)
+        preview.font_slider.setValue(32)
+        self.assertEqual(page.size_spin.value(), 32)
+        self.assertEqual(preview_sizes(), [138, 64])
         self.assertEqual(preview._font_size(), 32)
         page.font_box.setCurrentIndex((page.font_box.currentIndex() + 1) % page.font_box.count())
         self.assertEqual(preview.body.document().defaultFont().family(), page.font_box.currentFont().family())
@@ -876,8 +892,11 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(preview.body.document().defaultFont().family(), page.font_box.currentFont().family())
         page.reset()
         self.assertEqual([page.values()[key] for key in keys], [100, 100])
-        self.assertFalse(page.values()[link_key])
-        self.assertEqual(preview_sizes(), [13, 13])
+        self.assertTrue(page.values()[link_key])
+        self.assertFalse(page.values()[slider_key])
+        self.assertTrue(preview.font_slider.isHidden())
+        self.assertFalse(emoji.parentWidget().isVisible())
+        self.assertEqual(preview_sizes(), [48, 13])
 
     def test_scale_curve_hint_stays_below_graph(self):
         page = self.page(2)
