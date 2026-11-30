@@ -397,6 +397,10 @@ class PaneDanmaku:
 
     def _open_window(self, panel, cell, rect, released, source, slot=None, reserved=()):
         window = self._create_floating_window(rect)
+        border = self.wall._pane_borders.pop(panel, None)
+        if border is not None:
+            border.hide()
+            border.deleteLater()
         self.floating[panel] = FloatingPane(window, slot, cell, released, source, reserved)
         self._set_float_button(panel, True)
         # Return the composer to the source tile before reparenting its chat panel.
@@ -531,6 +535,7 @@ class PaneDanmaku:
         floating.window.release_panel(panel, self.wall)
         self._set_float_button(panel, False)
         if floating.slot is not None:
+            self.wall._pane_borders.pop(floating.slot, None)
             floating.slot.hide()
             floating.slot.deleteLater()
         self._discard_empty_window(floating.window)

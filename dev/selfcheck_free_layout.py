@@ -296,6 +296,14 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(wall.free_overlay_region.boundingRect(), panes.panels[17].geometry())
         panes.request(16, tiles[1])
         self.assertIs(panes.target(panes.panels[16]), tiles[1])
+        panel = panes.panels[16]
+        panes.toggle_floating(panel)
+        placeholder = panes.wall_widget(panel)
+        self.assertIn(placeholder, wall._pane_borders)
+        self.assertNotIn(panel, wall._pane_borders)
+        panes.return_floating(panel)
+        self.assertNotIn(placeholder, wall._pane_borders)
+        self.assertIs(panes.target(panel), tiles[1])
         w.layout_presets.select_builtin('4x4')
         self.assertFalse(panes.rendered())
         self.assertTrue(w.layout_presets.apply(key))
@@ -338,6 +346,14 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(wall.free_page, saved_page)
         self.assertEqual([t.room.get('room_id') for t in wall.tiles], ['101', '102'])
         self.assertEqual(w.orientation, 'landscape')
+        from ddm import config
+        state = json.loads(json.dumps(w.current_state()))
+        rooms, slots = config.build_rooms(state)
+        reopened = type(w)(rooms, slots, state=state)
+        self.addCleanup(self.fixture.close_window, reopened)
+        self.assertEqual(reopened.wall.layout_id, key)
+        self.assertEqual(reopened.wall.free_page, saved_page)
+        self.assertEqual([t.room.get('room_id') for t in reopened.wall.tiles], ['101', '102'])
 
     def test_chat_only_and_invalid_edit_do_not_allocate_players(self):
         w = self.host(2, '2x2')

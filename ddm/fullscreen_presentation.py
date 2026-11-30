@@ -2,6 +2,7 @@
 import os
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
+from PySide6.QtGui import QRegion
 from PySide6.QtWidgets import QApplication
 
 from . import window_fullscreen
@@ -187,6 +188,8 @@ class FullscreenPresentation(QObject):
             self._hide_wall(tile)
         layer = wall._quick_danmaku_layer
         if layer is not None:
+            if not wall.free_overlay_region.isEmpty():
+                layer.set_child_occlusion(QRegion())
             if in_main_window:
                 layer.resize()
             else:
@@ -283,6 +286,8 @@ class FullscreenPresentation(QObject):
             tile.bottom.repaint()
         wall._fullscreen_layout_pending = False
         wall.grid.setEnabled(self._grid_enabled)
+        if layer is not None and not wall.free_overlay_region.isEmpty():
+            layer.set_child_occlusion(wall.free_overlay_region)
         self._visible = self._borders = []
         if self.window.isVisible() and not self.window.testAttribute(Qt.WA_ShowWithoutActivating):
             self.window.activateWindow()
