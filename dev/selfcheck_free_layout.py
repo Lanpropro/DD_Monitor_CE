@@ -659,11 +659,15 @@ class PlaybackWallTests(unittest.TestCase):
         from ddm.super_chat_avatar import paint_sc_avatar
         w = self.host(1, '2x2')
         tile = w.wall.tiles[0]
-        tile.room['uname'] = 'CS-advent'
+        tile.room['uname'] = '旧墙昵称'
         face = QPixmap(30, 30)
         face.fill(QColor('#f15a38'))
-        w.sidebar.items()[0].set_room_avatar(face)
+        follow = w.sidebar.items()[0]
+        follow.set_uname('关注卡昵称')
+        follow.set_room_avatar(face)
         e = self.start_drawing(w)
+        self.assertEqual(e.canvas.room_previews['101'][0], '关注卡昵称')
+        follow.set_uname('CS-advent')
         self.drop(e, '101', 400, 300)
         painted = []
 
