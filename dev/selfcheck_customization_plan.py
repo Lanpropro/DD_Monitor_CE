@@ -8,9 +8,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     current = (ROOT / "docs/features/customization-plan.md").read_text(encoding="utf-8")
-    assert "状态：草案" in current and "尚未实现" in current
-    assert "不创建新的行列或跨格结构" in current
-    assert "自定义布局与内置预设一起显示" in current
+    assert "开发版已接入播放墙" in current and "布局预设 → 已保存" in current
+    for feature in ("弹幕格跟随", "组合恢复", "run.cmd --check-free-layout"):
+        assert feature in current, feature
     assert "[历史计划](../archive/customization-plan-202610.md)" in current
     content = (ROOT / "docs/archive/customization-plan-202610.md").read_text(encoding="utf-8")
     for heading in ("目标与现状", "第一阶段：深浅色模式", "第二阶段：皮肤",

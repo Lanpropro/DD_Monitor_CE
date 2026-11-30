@@ -4,6 +4,7 @@ from copy import deepcopy
 from PySide6.QtGui import QKeySequence
 
 from . import layouts
+from .free_layout_wall import FreeLayouts
 from .room_presets import validate_ratios
 from .shortcut_actions import WHEEL_SHORTCUTS
 
@@ -14,8 +15,9 @@ def _shortcut(text):
 
 
 class LayoutPresets:
-    def __init__(self, host, saved, overrides=None):
+    def __init__(self, host, saved, overrides=None, free_pages=None):
         self.host = host
+        self.free = FreeLayouts(free_pages)
         self.overrides = {}
         for base, record in (overrides.items() if isinstance(overrides, dict) else ()):
             if base not in layouts.BY_ID or not isinstance(record, dict):
@@ -142,6 +144,12 @@ class LayoutPresets:
         host = self.host
         if host._fullscreen_tile is not None or host._closing:
             return False
+        if key.startswith('free:'):
+            if not self.free.select(key):
+                return False
+            host.window_layout.on_layout_changed(key)
+            host._save_timer.start()
+            return True
         item = self.overrides.get(key, {}) if key in layouts.BY_ID else self.items[key]
         if host.picture_in_picture.moves_main_wall:
             host.picture_in_picture.restore()

@@ -4,7 +4,7 @@ import os
 import sys
 
 from PySide6.QtCore import QRect, QSize, QTimer, Qt, Signal
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QGridLayout, QStyle, QStyleOption, QWidget
 
 from . import layouts, resize_layout, theme
@@ -41,7 +41,7 @@ class WallGrid(QWidget):
 
     def __init__(self, rooms: list[dict], layout_id: str = "", parent=None, *, prepare_room=None,
                  corner_ratios=None, layout_ratios=None, pane_layouts=None, seamless=False,
-                 snap_grid_auto_portraits=None, room_danmaku_switches=None):
+                 snap_grid_auto_portraits=None, room_danmaku_switches=None, free_layouts=None):
         super().__init__(parent)
         self.presentation_control = WallPresentation(self)
         self.layout_control = WallLayout(self)
@@ -54,6 +54,7 @@ class WallGrid(QWidget):
         self.setProperty('seamless', bool(seamless))
         self.setAttribute(Qt.WA_StyledBackground, True)
         self._quick_danmaku_layer = None
+        self.free_overlay_region = QRegion()
         self._quick_danmaku_attempted = False
         self._quick_danmaku_requested = (
             os.environ.get("DDM_QTQUICK_DANMAKU") == "1" and sys.platform == "win32"
@@ -61,7 +62,10 @@ class WallGrid(QWidget):
         if self._quick_danmaku_requested:
             self.setAttribute(Qt.WA_NativeWindow, True)
         # 老配置里可能存着已经删掉的布局，回落到自动布局
-        self.layout_id = layout_id if layout_id in layouts.BY_ID else layouts.DEFAULT_LAYOUT
+        from .free_layout_wall import FreeLayouts
+        self.free_layouts = free_layouts or FreeLayouts()
+        self.free_page = self.free_layouts.applied.get(layout_id)
+        self.layout_id = layout_id if self.free_page or layout_id in layouts.BY_ID else layouts.DEFAULT_LAYOUT
         self.setAcceptDrops(bool(self.snap_grid.size))
         self.tiles: list[Tile] = []
         self.picture_in_picture_tiles = None
@@ -170,6 +174,14 @@ class WallGrid(QWidget):
     def ensure_quick_danmaku_layer(self):
         return self.presentation_control.ensure_quick_danmaku_layer()
 
+    def set_free_overlay_region(self, region):
+        if region != self.free_overlay_region:
+            self.free_overlay_region = region
+            if self._quick_danmaku_layer is not None:
+                self._quick_danmaku_layer.set_child_occlusion(region)
+            if self.control_bar_occlusion is not None:
+                self.control_bar_occlusion.timer.start(0)
+
     def set_picture_in_picture(self, tiles, columns=0, aspects=None, primary=0):
         return self.presentation_control.set_picture_in_picture(tiles, columns, aspects, primary)
 
@@ -177,7 +189,8 @@ class WallGrid(QWidget):
         return self.presentation_control.relayout_picture_in_picture()
 
     def set_layout(self, layout_id: str, *, relayout: bool = True) -> None:
-        if layout_id == self.layout_id:
+        page = self.free_layouts.applied.get(layout_id)
+        if layout_id == self.layout_id and self.free_page is page:
             return
         self.snap_grid.cancel_pending_drops()
         self.pane_danmaku.return_all_floating()
@@ -186,6 +199,12 @@ class WallGrid(QWidget):
         self._relayout_timer.stop()
         self._cancel_border_drag()
         self._preset_dividers = {}
+        if self.free_page and not page:
+            for tile in self.tiles:
+                tile.setMinimumSize(*Tile.WALL_MINIMUM)
+        if self.free_page or page:
+            self.pane_danmaku.groups.clear()
+        self.free_page = page
         self.layout_id = layout_id
         self.setAcceptDrops(bool(self.snap_grid.size))
         self._danmaku_cell = layouts.danmaku_cell(layout_id)
@@ -380,6 +399,8 @@ class WallGrid(QWidget):
             self._drop_tile(empty)
 
     def _clear(self) -> None:
+        if not self.free_overlay_region.isEmpty():
+            self.set_free_overlay_region(QRegion())
         self._cancel_border_drag()
         for border in self._pane_borders.values():
             border.hide()
@@ -544,7 +565,7 @@ class WallGrid(QWidget):
 
     def video_slots(self) -> list[Tile]:
         """当前布局分配的画面格，包含因窗口状态暂时隐藏的空位。"""
-        if not self._capacity():
+        if not self.free_page and not self._capacity():
             return self.tiles
         panes = self.pane_danmaku
         chat_cells = panes.bindings()
@@ -641,13 +662,16 @@ class WallGrid(QWidget):
             self._quick_danmaku_layer.resize()
         self._cancel_border_drag()
         if (self._interactive_resize and self.fullscreen_tile is None
-                and (self.layout_id == "corner" or self.layout_id in self._partitions)):
+                and (self.free_page or self.layout_id == "corner" or self.layout_id in self._partitions)):
             self._resize_pending = True
             if not self._resize_timer.isActive():
                 self._resize_timer.start()
             return
         if self.fullscreen_tile is None and self.layout_id == "corner":
             self._relayout_corner()
+            return
+        if self.fullscreen_tile is None and self.free_page:
+            self.layout_control.relayout_free()
             return
         if (self.fullscreen_tile is None and hasattr(self, "_partitions")
                 and self.layout_id in self._partitions):

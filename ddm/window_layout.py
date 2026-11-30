@@ -55,7 +55,7 @@ class WindowLayout:
                     else layouts.PORTRAIT_AUTO)
         # 老配置里的 "auto"（以及任何已经删掉的布局 id）折算成兜底布局：
         # 「自动」已经按用户要求从菜单里去掉了
-        if saved not in layouts.BY_ID:
+        if saved not in layouts.BY_ID and saved not in host.layout_presets.free.applied:
             return layouts.DEFAULT_LAYOUT
         return saved
 
@@ -107,7 +107,11 @@ class WindowLayout:
                 # 「主画面 + 5 小环绕」和「六分」都是 6 路，只按容量折算的话，从竖屏
                 # 切回来会被换成六分 —— 用户报的「布局被改了」就是这个。
                 remembered = host._layout_by_orientation.get(orientation, "")
-                if remembered and host._layout_fits(remembered, portrait):
+                paired = host.wall.layout_id.rsplit(':', 1)[0] + ':' + orientation if host.wall.free_page else ''
+                if paired in host.layout_presets.free.applied:
+                    layout_id = paired
+                elif remembered and host._layout_fits(remembered, portrait) and (
+                        remembered in layouts.BY_ID or remembered in host.layout_presets.free.applied):
                     layout_id = remembered
                 else:
                     # 本次会话第一次进这个方向：跟着当前这套找最相似的那套
@@ -122,10 +126,12 @@ class WindowLayout:
                     else:
                         layout_id = layouts.PORTRAIT_AUTO if portrait else layouts.DEFAULT_LAYOUT
             if layout_id != host.wall.layout_id:
-                if hasattr(host, 'plugins'):
+                if not first and hasattr(host, 'plugins'):
                     self.clear_layout_overflow()
                 host.wall.set_layout(layout_id, relayout=False)
                 host.sidebar.set_layout_name(layout_id)
+            if host.wall.free_page:
+                host.state.setdefault('ui', {})[f'layout_{orientation}'] = layout_id
             self.clear_layout_overflow()
             # 换了排布/换了布局，画面墙的尺寸和格子可见性都要重算一次
             if host._settling_resize:
@@ -145,7 +151,7 @@ class WindowLayout:
         host = self.host
         wall = host.wall
         capacity = wall._capacity()
-        if not capacity or len(wall.tiles) <= capacity:
+        if (not capacity and not wall.free_page) or len(wall.tiles) <= capacity:
             return
         if host._fullscreen_tile in wall.tiles[capacity:]:
             host._exit_fullscreen()
@@ -168,6 +174,8 @@ class WindowLayout:
         host = self.host
         capacity = layouts.capacity(layout_id) - int(layouts.danmaku_cell(layout_id) is not None and
                         layout_id not in host.wall.pane_danmaku.settings)
+        if page := host.layout_presets.free.applied.get(layout_id):
+            capacity = page.video_count
         tiles = host.wall.tiles
         if (capacity <= 0 or capacity >= len(tiles)
                 or capacity >= (host.wall._capacity() or len(tiles))):
@@ -216,13 +224,14 @@ class WindowLayout:
         if (layouts.snap_grid_size(layout_id) and not host.wall.snap_grid.size
                 and not (preserve_grid or edited_grid)):
             host.wall.snap_grid.prepare_entry(layout_id, inherit=host.settings.get('inherit_custom_grid_layout', False))
-        panes_reset = not preserve_rooms and host.wall.pane_danmaku.reset_preset(layout_id)
+        page = host.layout_presets.free.applied.get(layout_id)
+        panes_reset = not page and not preserve_rooms and host.wall.pane_danmaku.reset_preset(layout_id)
         want_portrait = layouts.is_portrait_layout(layout_id)
         reshape = (want_portrait != (host.orientation == "portrait")
                    or want_portrait != (host._resize_orientation() == "portrait"))
-        if layout_id == host.wall.layout_id and not reshape:
+        if layout_id == host.wall.layout_id and not reshape and host.wall.free_page is page:
             self.clear_layout_overflow()
-            if preserve_rooms:
+            if page or preserve_rooms:
                 host.wall.relayout(force=True)
                 if layouts.snap_grid_size(layout_id):
                     host._sync_tile_playback(start_visible=True)

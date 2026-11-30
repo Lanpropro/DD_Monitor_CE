@@ -1,0 +1,142 @@
+"""Saved free-layout pages, slot numbering and geometry shared by the real wall and snapshots."""
+from dataclasses import asdict, dataclass, replace
+from functools import cached_property
+import re
+
+from PySide6.QtCore import QRect, QRectF
+
+from .data_paths import user_home
+from .free_layout import DIRECTIONS, SIZE, decode, decode_panes, moved, problem
+
+PAGE_KEY = re.compile(r'free:([0-9a-f]{32}):(landscape|portrait)')
+
+
+def default_directory():
+    # Keep designs made with the standalone editor available in the host.
+    return user_home() / 'free-layout-preview'
+
+
+@dataclass(frozen=True)
+class FreePage:
+    name: str
+    panes: tuple
+
+    @classmethod
+    def ordered(cls, name, panes):
+        # Stable video numbers map to consecutive real player slots. Chat cells
+        # follow them and never allocate hidden players.
+        return cls(name, tuple(sorted(panes, key=lambda p: (p.kind == '弹幕', p.number))))
+
+    @classmethod
+    def from_state(cls, state):
+        if not isinstance(state, dict) or not isinstance(state.get('name'), str) or not state['name'].strip():
+            raise ValueError('自由布局名称无效')
+        panes = decode_panes(state.get('panes'))
+        if not panes:
+            raise ValueError('自由布局为空')
+        return cls.ordered(state['name'], panes)
+
+    def state(self):
+        return dict(name=self.name, panes=[asdict(p) for p in self.panes])
+
+    @cached_property
+    def video_count(self):
+        return sum(p.kind == '画面' for p in self.panes)
+
+    @cached_property
+    def cells(self):
+        return [(t, l, b - t, r - l) for l, t, r, b in (p.box for p in self.panes)]
+
+    @cached_property
+    def sources(self):
+        slots = {p.number: i for i, p in enumerate(self.panes[:self.video_count])}
+        return {i: slots.get(p.source, -1) for i, p in enumerate(self.panes) if p.kind == '弹幕'}
+
+    def rebind(self, bindings, tiles):
+        numbers = {t: p.number for t, p in zip(tiles, self.panes[:self.video_count])}
+        return FreePage(self.name, tuple(replace(p, source=numbers.get(bindings[i], 0))
+                                         if i in self.sources else p for i, p in enumerate(self.panes)))
+
+    @staticmethod
+    def board(area, portrait):
+        # Fit the designed board into the available wall. Round shared endpoints
+        # together so adjacent panes meet and a 16:9 video stays 16:9.
+        aspect = 9 / 16 if portrait else 16 / 9
+        w = min(area.width(), area.height() * aspect)
+        h = w / aspect
+        x = area.x() + (area.width() - w) / 2
+        y = area.y() + (area.height() - h) / 2
+        return QRectF(x, y, w, h)
+
+    def resized(self, cell, edges, delta, area, portrait, proportional):
+        board = self.board(area, portrait)
+        if board.isEmpty():
+            return None
+        panes = moved(self.panes, cell, ''.join(edge[0] for edge in edges),
+                      round(delta.x()*SIZE/board.width()), round(delta.y()*SIZE/board.height()), proportional)
+        return None if problem(panes) else FreePage(self.name, tuple(panes))
+
+    def geometry(self, area, portrait):
+        x, y, w, h = self.board(area, portrait).getRect()
+        rects = {}
+        for i, p in enumerate(self.panes):
+            l, t, r, b = p.box
+            left, right = round(x + w*l/SIZE), round(x + w*r/SIZE)
+            top, bottom = round(y + h*t/SIZE), round(y + h*b/SIZE)
+            rects[i] = QRect(left, top, max(1, right-left), max(1, bottom-top))
+        return rects
+
+    @staticmethod
+    def borders(rects):
+        lines = {}
+        for cell, rect in rects.items():
+            for edge, x in (('left', rect.left()), ('right', rect.right())):
+                lines[cell, edge] = QRect(x, rect.top(), 1, rect.height())
+            for edge, y in (('top', rect.top()), ('bottom', rect.bottom())):
+                lines[cell, edge] = QRect(rect.left(), y, rect.width(), 1)
+        return lines
+
+
+class FreeLayouts:
+    """Disk presets and the applied versions have independent lifetimes."""
+    def __init__(self, saved=None, directory=None):
+        self.directory = directory or default_directory()
+        self.applied = {}
+        for key, state in (saved.items() if isinstance(saved, dict) else ()):
+            if isinstance(key, str) and PAGE_KEY.fullmatch(key):
+                try:
+                    self.applied[key] = FreePage.from_state(state)
+                except ValueError:
+                    pass
+
+    def read(self, path):
+        try:
+            name, pages = decode(path.read_text(encoding='utf-8-sig'))
+        except (KeyError, TypeError, ValueError, OSError):
+            return {}
+        return {f'free:{path.stem}:{orientation}': FreePage.ordered(name, pages[d])
+                for d, orientation in zip(DIRECTIONS, ('landscape', 'portrait')) if pages[d]}
+
+    def available(self):
+        pages = {}
+        for path in sorted(self.directory.glob('*.json')):
+            if re.fullmatch('[0-9a-f]{32}', path.stem):
+                pages.update(self.read(path))
+        return pages
+
+    def select(self, key):
+        match = PAGE_KEY.fullmatch(key)
+        if not match:
+            return False
+        pair = self.read(self.directory / (match[1] + '.json'))
+        if key not in pair:
+            return False
+        for orientation in ('landscape', 'portrait'):
+            self.applied.pop(f'free:{match[1]}:{orientation}', None)
+        self.applied.update(pair)
+        return True
+
+    def state(self, keys):
+        # Retain the paired orientation even if it has not been visited yet.
+        pairs = {k.rsplit(':', 1)[0] for k in keys if k in self.applied}
+        return {k: p.state() for k, p in self.applied.items() if k.rsplit(':', 1)[0] in pairs}

@@ -3,7 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QIODevice, QPoint, QRectF, QSaveFile, QSize, QStandardPaths, Qt
+from PySide6.QtCore import QIODevice, QPoint, QRectF, QSaveFile, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QSizeGrip, QVBoxLayout)
@@ -11,11 +11,14 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayou
 from . import theme
 from .free_layout import DIRECTIONS, SIZE, Pane, blank, decode, demo, encode, problem, remove
 from .free_layout_canvas import LayoutCanvas
+from .free_layout_wall import default_directory
 from .ui import ActionButton, HintLabel, SegmentedControl, SelectControl
 from .window_chrome import install_window_chrome
 
 
 def capture_wall(wall):
+    if page := getattr(wall, 'free_page', None):
+        return ('竖屏' if wall.layout_id.endswith(':portrait') else '横屏'), list(page.panes)
     area = wall._corner_area()
     result = []
     numbers = {}
@@ -63,11 +66,11 @@ def thumbnail(panes):
 class FreeLayoutEditor(QDialog):
     def __init__(self, host=None, directory=None):
         super().__init__(host)
-        self.setWindowTitle('自由布局 · 交互样版')
+        self.setWindowTitle('自由布局编辑器')
         self.setWindowFlag(Qt.WindowMaximizeButtonHint)
         self.host = host
-        self.directory = directory or (Path(QStandardPaths.writableLocation(
-            QStandardPaths.GenericDataLocation)) / 'DDMonitorCE' / 'free-layout-preview')
+        library = getattr(getattr(host, 'layout_presets', None), 'free', None)
+        self.directory = directory or (library.directory if library else default_directory())
         self.pages = demo()
         self.path = None
         self.history = []
@@ -398,7 +401,7 @@ class FreeLayoutEditor(QDialog):
         self.name.setText(name)
         self.path, self.saved = path, raw
         self.populate()
-        self.hint.setText(f'已保存「{name}」的横屏与竖屏布局')
+        self.hint.setText(f'已保存「{name}」，可在布局预设的「已保存」中应用。')
 
     def cancel(self):
         if self.may_discard():

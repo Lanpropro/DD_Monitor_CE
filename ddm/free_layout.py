@@ -136,13 +136,22 @@ def encode(name, pages):
         d: [asdict(p) for p in pages[d]] for d in DIRECTIONS}}, ensure_ascii=False)
 
 
+def decode_panes(rows):
+    if not isinstance(rows, list):
+        raise ValueError('格子数据无效')
+    try:
+        panes = [replace(Pane(**row), box=tuple(row['box'])) for row in rows]
+        reason = problem(panes)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError('格子数据无效') from error
+    if reason:
+        raise ValueError(reason)
+    return panes
+
+
 def decode(raw):
     data = json.loads(raw)
     if data['version'] != 1 or not isinstance(data['name'], str) or not data['name'].strip():
         raise ValueError('无法识别布局')
-    pages = {d: [replace(Pane(**row), box=tuple(row['box'])) for row in data['pages'][d]]
-             for d in DIRECTIONS}
-    for panes in pages.values():
-        if reason := problem(panes):
-            raise ValueError(reason)
+    pages = {d: decode_panes(data['pages'][d]) for d in DIRECTIONS}
     return data['name'], pages

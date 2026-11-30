@@ -136,7 +136,7 @@ class MainWindow(QMainWindow):
         from .layout_presets import LayoutPresets
         layout_ui = self.state.get('ui') or {}
         self.layout_presets = LayoutPresets(self, layout_ui.get('custom_layout_presets'),
-                                            layout_ui.get('layout_preset_overrides'))
+                                            layout_ui.get('layout_preset_overrides'), layout_ui.get('free_layout_pages'))
         self._active_room_preset_id = (self.state.get("ui") or {}).get("room_preset_id", "")
         self._applying_room_preset = False
         self._room_preset_fullscreen_layout = None
@@ -304,6 +304,7 @@ class MainWindow(QMainWindow):
             layout_id if layout_id and layout_id != "auto"
             else self._saved_layout("landscape"), prepare_room=self._prepare_room,
             room_danmaku_switches=config_module.room_danmaku_switches(self.state),
+            free_layouts=self.layout_presets.free,
             corner_ratios=ui.get("corner_ratios"),
             layout_ratios=self.layout_presets.restore_wall_ratios(ui.get("layout_ratios")),
             pane_layouts=ui.get("pane_layouts"), seamless=self.settings.get('wall_seamless', False),
@@ -807,6 +808,8 @@ class MainWindow(QMainWindow):
                 "layout_picker_size": self.sidebar.presentation_control.layout_picker.size_state(),
                 "custom_layout_presets": self.layout_presets.state(),
                 "layout_preset_overrides": self.layout_presets.override_state(),
+                "free_layout_pages": self.layout_presets.free.state((
+                    self.wall.layout_id, self._saved_layout("landscape"), self._saved_layout("portrait"))),
                 "room_add_followed_live_only": self.room_placement.catalog.followed_live_only,
                 "picture_in_picture": self.picture_in_picture.state(),
                 "wall_replay_minutes": dict(self.wall_replay.durations),

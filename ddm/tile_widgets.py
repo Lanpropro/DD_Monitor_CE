@@ -50,6 +50,7 @@ class Tile(QFrame):
     """一个播放格子：画面 + 底部信息条 + 独立控制。"""
 
     CONTROL_IDLE_SECONDS = 3.0
+    WALL_MINIMUM = (200, 150)
 
     clicked = Signal(dict)
     qualityChanged = Signal(dict, int)
@@ -108,7 +109,7 @@ class Tile(QFrame):
         self._controls_mask_key = None
         self._cover_key = None
         self._cover_cached = QPixmap()
-        self.setMinimumSize(200, 150)
+        self.setMinimumSize(*self.WALL_MINIMUM)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setCursor(Qt.PointingHandCursor)
         self.setProperty("focused", False)

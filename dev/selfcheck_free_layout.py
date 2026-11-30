@@ -1,5 +1,6 @@
 """Exercise free layout editing, serialization and the preset page entry."""
 from dataclasses import replace
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 from ddm import theme
 from ddm.free_layout import Pane, decode, demo, encode, moved, problem, remove
 from ddm.free_layout_editor import FreeLayoutEditor, capture_wall
+from ddm.free_layout_wall import FreeLayouts
 from ddm.layout_picker import LayoutPicker
 
 APP = QApplication.instance() or QApplication([])
@@ -231,6 +233,131 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(editor.pages, demo())
         editor.close()
         host.close()
+
+
+class PlaybackWallTests(unittest.TestCase):
+    def setUp(self):
+        from selfcheck_main_notices import MainNoticesTests
+        self.fixture = MainNoticesTests()
+        self.fixture.setUpClass()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+
+    def host(self, count, layout):
+        rooms = [dict(room_id=str(i+101), live=True) for i in range(count)]
+        w = self.fixture.window(rooms, offscreen=True, layout_id=layout)
+        w.layout_presets.free.directory = self.directory
+        return w
+
+    def save_design(self, host, landscape, portrait=()):
+        editor = FreeLayoutEditor(host)
+        editor.pages = {'横屏': list(landscape), '竖屏': list(portrait)}
+        editor.name.setText('直播与弹幕')
+        editor.save_button.click()
+        self.assertTrue(editor.path.is_file())
+        editor.close()
+        key = 'free:' + editor.path.stem + ':'
+        return key + 'landscape', key + 'portrait', editor.path
+
+    def test_saved_menu_applies_sixteen_players_and_linked_chat(self):
+        w = self.host(16, '4x4')
+        wall = w.wall
+        tiles = list(wall.tiles)
+        handles = [int(t.video.winId()) for t in tiles]
+        video = [Pane('画面', 2*i+1, (i%4*200, i//4*250, (i%4+1)*200, (i//4+1)*250))
+                 for i in range(16)]
+        other = [Pane('弹幕', 1, (800, 0, 1000, 1000), video[10].number),
+                 Pane('弹幕', 3, (0, 0, 160, 160), video[0].number, True)]
+        key, _, _ = self.save_design(w, list(reversed(video)) + other)
+        picker = LayoutPicker('4x4', w, presets_host=w)
+        picker.show()
+        picker.set_group(picker.custom_layouts_key)
+        APP.processEvents()
+        listing = picker.custom_layouts_page.list
+        self.assertEqual(listing.count(), 1)
+        QTest.mouseClick(listing.viewport(), Qt.LeftButton, pos=listing.visualItemRect(listing.item(0)).center())
+        self.assertFalse(picker.isVisible())
+        self.assertEqual(wall.layout_id, key)
+        self.assertEqual(wall.tiles, tiles)
+        self.assertEqual([int(t.video.winId()) for t in tiles], handles)
+        panes = wall.pane_danmaku
+        self.assertEqual(panes.bindings(), {16: tiles[10], 17: tiles[0]})
+        self.assertEqual(panes.target(panes.panels[16]), tiles[10])
+        self.assertTrue(all(p.isVisibleTo(wall) for p in panes.rendered()))
+        self.assertEqual(capture_wall(wall), ('横屏', video + other))
+        self.assertEqual(panes.panels[17].geometry(), wall.free_page.geometry(wall._corner_area(), False)[17])
+        self.assertEqual(wall.free_overlay_region.boundingRect(), panes.panels[17].geometry())
+        wall.set_fullscreen_tile(tiles[0])
+        self.assertTrue(wall.free_overlay_region.isEmpty())
+        wall.set_fullscreen_tile(None)
+        self.assertEqual(wall.free_overlay_region.boundingRect(), panes.panels[17].geometry())
+        panes.request(16, tiles[1])
+        self.assertIs(panes.target(panes.panels[16]), tiles[1])
+        w.layout_presets.select_builtin('4x4')
+        self.assertFalse(panes.rendered())
+        self.assertTrue(w.layout_presets.apply(key))
+        self.assertIs(panes.target(panes.panels[16]), tiles[10])
+        self.assertEqual([int(t.video.winId()) for t in tiles], handles)
+
+    def test_shared_edge_preview_snapshot_and_restore(self):
+        w = self.host(2, '2x2')
+        wall = w.wall
+        cells = [Pane('画面', 5, (0, 0, 500, 1000)), Pane('画面', 8, (500, 0, 1000, 1000))]
+        key, portrait, path = self.save_design(w, cells, [Pane('画面', 1, (0, 0, 1000, 1000))])
+        self.assertTrue(w.layout_presets.apply(key))
+        before = [t.geometry() for t in wall.tiles]
+        border = wall._pane_borders[wall.tiles[0]]
+        start = QPoint(border.width()-2, border.height()//2)
+        end = start-QPoint(30, 0)
+        QTest.mousePress(border, Qt.LeftButton, pos=start)
+        QTest.mouseMove(border, end)
+        wall._border_interaction.flush()
+        self.assertTrue(wall._border_preview.guides)
+        self.assertEqual([t.geometry() for t in wall.tiles], before)
+        QTest.mouseRelease(border, Qt.LeftButton, pos=end)
+        self.assertLess(wall.tiles[0].width(), before[0].width())
+        self.assertEqual(wall.tiles[0].geometry().right()+1, wall.tiles[1].x())
+        saved_page = wall.free_page
+        record = w.save_room_preset('拖动后')
+        ui = json.loads(json.dumps(w.current_state()['ui']))
+        restored = FreeLayouts(ui['free_layout_pages'], self.directory)
+        self.assertEqual(restored.applied[key], saved_page)
+        self.assertIn(portrait, restored.applied)
+        w.layout_presets.apply(key)
+        self.assertEqual(wall.tiles[0].geometry(), before[0])
+        w.layout_presets.apply(portrait)
+        self.assertEqual(w.orientation, 'portrait')
+        self.assertEqual(len(wall.tiles), 1)
+        path.unlink()
+        self.assertFalse(w.layout_presets.apply(key))
+        self.assertEqual(wall.layout_id, portrait)
+        self.assertTrue(w.apply_room_preset(record))
+        self.assertEqual(wall.free_page, saved_page)
+        self.assertEqual([t.room.get('room_id') for t in wall.tiles], ['101', '102'])
+        self.assertEqual(w.orientation, 'landscape')
+
+    def test_chat_only_and_invalid_edit_do_not_allocate_players(self):
+        w = self.host(2, '2x2')
+        key, _, path = self.save_design(w, [Pane('弹幕', 3, (0, 0, 1000, 1000))])
+        self.assertTrue(w.layout_presets.apply(key))
+        self.assertFalse(w.wall.tiles)
+        self.assertTrue(w.wall.isVisible())
+        self.assertFalse(w.empty_hint.isVisible())
+        self.assertEqual(w.wall.pane_danmaku.bindings(), {0: -1})
+        w.add_to_wall(dict(room_id='300'))
+        self.assertFalse(w.wall.tiles)
+        page = w.wall.free_page
+        path.write_text(encode('无效', {'横屏': [Pane('弹幕', 2, (0, 0, 1000, 1000), 9)], '竖屏': []}),
+                        encoding='utf-8')
+        self.assertFalse(w.layout_presets.apply(key))
+        self.assertIs(w.wall.free_page, page)
+        self.assertEqual(w.room_preset_snapshot()['slots'], [])
+        w.layout_presets.select_builtin('2x2')
+        self.assertEqual(len(w.wall.tiles), 4)
+        self.assertFalse(any(t.room.get('room_id') for t in w.wall.tiles))
 
 
 if __name__ == '__main__':
