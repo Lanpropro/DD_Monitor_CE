@@ -89,6 +89,7 @@ class LayoutCanvas(QWidget):
         self.outside = self.last_drag_pos = None
         self.from_margin = False
         self.snap = True
+        self.show_grid = True
         self.pick_video = False
         self.reason = ''
         self.placements = {}
@@ -146,7 +147,7 @@ class LayoutCanvas(QWidget):
         p.fillRect(frame, theme.qcolor(theme.BG))
         p.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
         p.drawRect(frame)
-        if not self.locked:
+        if self.show_grid and not self.locked:
             for axis in range(1, 12):
                 x = frame.left() + axis * frame.width() / 12
                 p.drawLine(QPointF(x, frame.top()), QPointF(x, frame.bottom()))
