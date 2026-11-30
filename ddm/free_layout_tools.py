@@ -1,9 +1,68 @@
 """Collapsible wall drawing tools hosted beside the account row during editing."""
-from PySide6.QtCore import QEvent, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QAbstractButton, QApplication, QFrame, QHBoxLayout, QScrollArea, QSizePolicy, QVBoxLayout
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QFrame, QGridLayout,
+                               QHBoxLayout, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from . import motion, theme
+
+
+class DrawingRatios(QWidget):
+    ratioChanged = Signal(object)
+    ratios = {'自由': None, '16:9': 16/9, '9:16': 9/16, '4:3': 4/3, '1:1': 1.0}
+
+    def __init__(self):
+        super().__init__()
+        self.setAccessibleName('手绘比例')
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(4)
+        self.buttons = {}
+        group = QButtonGroup(self)
+        for index, label in enumerate(self.ratios):
+            button = QToolButton(objectName='LayoutCard')
+            button.setText(label)
+            button.setAccessibleName('自由绘制' if label == '自由' else f'按 {label} 绘制')
+            button.setToolTip(button.accessibleName())
+            button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            button.setIconSize(QSize(25, 20))
+            button.setCursor(Qt.PointingHandCursor)
+            button.setCheckable(True)
+            button.setChecked(index == 0)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            grid.addWidget(button, index // 3, index % 3)
+            grid.setColumnStretch(index % 3, 1)
+            group.addButton(button)
+            self.buttons[label] = button
+        group.buttonClicked.connect(lambda button: self.ratioChanged.emit(self.ratios[button.text()]))
+        theme.signals().changed.connect(self.refresh_icons)
+        self.refresh_icons()
+
+    def refresh_icons(self):
+        for label, button in self.buttons.items():
+            ratio = self.ratios[label]
+            icon = QIcon()
+            for state, color in ((QIcon.Off, theme.TEXT2), (QIcon.On, theme.ACCENT)):
+                image = QPixmap(50, 40)
+                image.setDevicePixelRatio(2)
+                image.fill(Qt.transparent)
+                with QPainter(image) as p:
+                    p.setRenderHint(QPainter.Antialiasing)
+                    p.setPen(QPen(theme.qcolor(color), 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                    if ratio is None:
+                        path = QPainterPath()
+                        for x, dx in ((2, 1), (23, -1)):
+                            for y, dy in ((3, 1), (17, -1)):
+                                path.moveTo(x + 4*dx, y)
+                                path.lineTo(x, y)
+                                path.lineTo(x, y + 4*dy)
+                        p.drawPath(path)
+                    else:
+                        h = min(18, 23 / ratio)
+                        w = h * ratio
+                        p.drawRoundedRect(QRectF((25-w)/2, (20-h)/2, w, h), 2, 2)
+                icon.addPixmap(image, QIcon.Normal, state)
+            button.setIcon(icon)
 
 
 class DrawerHandle(QAbstractButton):
