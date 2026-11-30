@@ -301,7 +301,7 @@ class RoomPlacement:
             return
         if empty_only:
             return
-        if wall._capacity():
+        if wall._capacity() or wall.free_page:
             print('当前布局没有空闲的画面格')
             return
         if len(wall.tiles) >= max_tiles:

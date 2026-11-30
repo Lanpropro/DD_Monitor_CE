@@ -42,7 +42,7 @@ class ChildPanelOcclusion(QObject):
 
     def refresh(self):
         owner = self.wall.window()
-        region = QRegion()
+        region = self.wall.free_overlay_region.translated(self.wall.mapTo(owner, QPoint()))
         for child in owner.children():
             if self.is_panel(child, owner) and child.isVisible():
                 mask = child.mask()

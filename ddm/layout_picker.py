@@ -54,7 +54,10 @@ class LayoutPicker(QFrame):
         self.header = QHBoxLayout()
         self.header.addWidget(TitleLabel('布局预设'))
         active_layout = layouts.BY_ID.get(current, layouts.BY_ID[layouts.DEFAULT_LAYOUT])
-        self.current_label = ElidedLabel('当前 · ' + active_layout['name'])
+        library = getattr(self.layout_presets, 'free', None)
+        free_pages = library.available() if library else {}
+        current_free = library.applied.get(current) if library else None
+        self.current_label = ElidedLabel('当前 · ' + (current_free.name if current_free else active_layout['name']))
         self.current_label.setObjectName('SettingsHint')
         self.current_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.header.addWidget(self.current_label, 1)
@@ -63,8 +66,10 @@ class LayoutPicker(QFrame):
         groups = [(name, group) for name, group in layouts.GROUPS if group]
         active = next((name for name, group in groups if any(item['id'] == current for item in group)), groups[0][0])
         keys = [name for name, _group in groups]
-        if self.layout_presets is not None and self.layout_presets.items:
+        if self.layout_presets is not None and (self.layout_presets.items or free_pages):
             keys.append(self.custom_layouts_key)
+            if current in free_pages:
+                active = self.custom_layouts_key
         if presets_host is not None:
             keys.append(self._presets_key)
         tab_labels = {self.custom_layouts_key: '已保存'}
@@ -103,10 +108,13 @@ class LayoutPicker(QFrame):
             from .layout_presets_ui import LayoutPresetsPage
             self._cards[self.custom_layouts_key] = []
             self._sections[self.custom_layouts_key] = []
-            self.custom_layouts_page = LayoutPresetsPage(self, presets_host)
+            self.custom_layouts_page = LayoutPresetsPage(self, presets_host, free_pages)
             outer.addWidget(self.custom_layouts_page, 1)
         if self.layout_presets is not None:
             footer = QHBoxLayout()
+            self.free_layout = ActionButton('编辑自由布局…', self)
+            self.free_layout.clicked.connect(lambda: self._open_free_layout(presets_host))
+            footer.addWidget(self.free_layout)
             footer.addStretch(1)
             self.edit_button = ActionButton('修改布局', self)
             self.edit_button.clicked.connect(self._request_edit)
@@ -315,6 +323,14 @@ class LayoutPicker(QFrame):
     def _request_edit(self):
         self._choosing_edit = not self._choosing_edit
         self._update_edit_button()
+
+    def _open_free_layout(self, host):
+        from .free_layout_editor import FreeLayoutEditor
+        self.close()
+        editor = FreeLayoutEditor(host)
+        editor.setAttribute(Qt.WA_DeleteOnClose)
+        editor.setWindowModality(Qt.WindowModal)
+        editor.show()
 
     def group(self) -> str:
         return self._group

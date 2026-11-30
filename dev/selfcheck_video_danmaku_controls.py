@@ -457,7 +457,8 @@ def check_recording_subscriptions():
                            danmaku_button=SimpleNamespace(isChecked=lambda: False))
     normal = SimpleNamespace(room=room, room_id='1001', recording=True, stopping=False)
     clip = SimpleNamespace(room=room, room_id='1001', wants_danmaku=True, recording=False, stopping=False)
-    host = SimpleNamespace(_closing=False, plugins=True, _danmaku_room='', _danmaku_clients={},
+    host = SimpleNamespace(_closing=False, plugins=True, settings=dict(config.DEFAULT_SETTINGS),
+        _danmaku_room='', _danmaku_clients={},
         wall=SimpleNamespace(tiles=[tile], pane_danmaku=panes, has_danmaku=False,
                              danmaku=object(), sync_sc_placement=MagicMock()),
         recorder=SimpleNamespace(sessions={'original': normal, 'clip': clip}))

@@ -123,7 +123,7 @@ class PaneDanmaku:
 
     @property
     def custom(self):
-        return self.wall.layout_id in self.settings
+        return self.wall.free_page is not None or self.wall.layout_id in self.settings
 
     def restore_sources(self):
         for bindings in self.settings.values():
@@ -140,6 +140,9 @@ class PaneDanmaku:
                 for identifier, bindings in self.settings.items()}
 
     def bindings(self):
+        if page := self.wall.free_page:
+            tiles = self.wall.tiles
+            return {cell: tiles[i] if 0 <= i < len(tiles) else -1 for cell, i in page.sources.items()}
         if self.custom:
             return self.settings[self.wall.layout_id]
         cell = self.wall._danmaku_cell
@@ -225,6 +228,8 @@ class PaneDanmaku:
         return min(cells, key=distance)
 
     def remove_at(self, global_point):
+        if self.wall.free_page:
+            return False
         for panel in self.rendered():
             if panel in self.floating or not panel.isVisible():
                 continue
@@ -249,6 +254,10 @@ class PaneDanmaku:
 
     def arrange(self, rectangles, widgets, *, gap=None):
         """Join adjacent sources only when their bounding rectangle covers no other cell."""
+        if self.wall.free_page:
+            # Each explicit free-layout pane owns its rectangle, even when two
+            # neighbouring chat panes display the same source.
+            return widgets
         self.rectangles = {cell: QRect(rect) for cell, rect in rectangles.items()}
         if not self.panels:
             self.groups = {}
@@ -372,7 +381,7 @@ class PaneDanmaku:
             return
         from .danmaku_float_window import DanmakuFloatSlot
         owner = self.wall.window()
-        reuse = bool(getattr(owner, 'settings', {}).get('danmaku_float_reuse_cell', False))
+        reuse = not self.wall.free_page and bool(getattr(owner, 'settings', {}).get('danmaku_float_reuse_cell', False))
         bindings = self.bindings()
         group = self.cells_for(cell)
         released = {index: bindings[index] for index in group} if reuse else {}
@@ -388,6 +397,10 @@ class PaneDanmaku:
 
     def _open_window(self, panel, cell, rect, released, source, slot=None, reserved=()):
         window = self._create_floating_window(rect)
+        border = self.wall._pane_borders.pop(panel, None)
+        if border is not None:
+            border.hide()
+            border.deleteLater()
         self.floating[panel] = FloatingPane(window, slot, cell, released, source, reserved)
         self._set_float_button(panel, True)
         # Return the composer to the source tile before reparenting its chat panel.
@@ -436,7 +449,7 @@ class PaneDanmaku:
 
     def floating_dock_available(self):
         wall = self.wall
-        return (wall.fullscreen_tile is None and not wall._fullscreen_layout_pending
+        return (not wall.free_page and wall.fullscreen_tile is None and not wall._fullscreen_layout_pending
                 and wall.picture_in_picture_tiles is None and bool(wall._cells()))
 
     def _floating_dock_target(self, point):
@@ -522,6 +535,7 @@ class PaneDanmaku:
         floating.window.release_panel(panel, self.wall)
         self._set_float_button(panel, False)
         if floating.slot is not None:
+            self.wall._pane_borders.pop(floating.slot, None)
             floating.slot.hide()
             floating.slot.deleteLater()
         self._discard_empty_window(floating.window)
@@ -582,6 +596,13 @@ class PaneDanmaku:
     def apply(self, bindings, *, exchange=None):
         wall = self.wall
         previous = self.bindings()
+        if wall.free_page:
+            if bindings.keys() != previous.keys() or exchange:
+                raise ValueError('请在自由布局编辑器中调整格子类型和位置')
+            wall.free_page = wall.free_page.rebind(bindings, wall.tiles)
+            wall.free_layouts.applied[wall.layout_id] = wall.free_page
+            wall._sync_danmaku_controls()
+            return
         layout_changed = not self.custom or set(bindings) != set(previous)
         old = dict(self.cell_tiles())
         if not self.custom and wall._danmaku_cell is not None:
@@ -631,6 +652,8 @@ class PaneDanmaku:
                     bindings[cell] = first
 
     def move(self, cell, tile):
+        if self.wall.free_page:
+            return
         destination = self.cell_for_tile(tile)
         bindings = dict(self.bindings())
         if cell not in bindings or destination is None or destination in bindings:
@@ -650,7 +673,7 @@ class PaneDanmaku:
             return
         key = 'danmaku_drag_linked_swap' if self.target(panel) is not None else 'danmaku_drag_unlinked_swap'
         settings = getattr(self.wall.window(), 'settings', {})
-        if panel not in self.floating and settings.get(key, False):
+        if not self.wall.free_page and panel not in self.floating and settings.get(key, False):
             if (cell := self.cell_at(panel, point)) is not None:
                 self.move(cell, tile)
         else:
@@ -751,7 +774,7 @@ class PaneDanmaku:
 
     def create_menu(self, cell):
         menu = QMenu(self.wall)
-        if cell not in range(len(self.wall._cells())):
+        if self.wall.free_page or cell not in range(len(self.wall._cells())):
             return menu
         if cell in self.bindings():
             label = '移除弹幕格' if self.wall.snap_grid.size else '恢复直播画面'
@@ -777,5 +800,6 @@ class PaneDanmaku:
 
     def open_menu(self, cell, point):
         menu = self.create_menu(cell)
-        menu.exec(point)
+        if not menu.isEmpty():
+            menu.exec(point)
         menu.deleteLater()

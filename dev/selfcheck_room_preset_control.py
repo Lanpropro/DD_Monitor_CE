@@ -24,7 +24,7 @@ def host_fixture():
             self.set_audio_channel = lambda value: setattr(self, 'audio_channel', value)
 
     tile = Tile()
-    wall = SimpleNamespace(layout_id='1x1', tiles=[tile], _layout_ratios={},
+    wall = SimpleNamespace(layout_id='1x1', free_page=None, tiles=[tile], _layout_ratios={},
         _preset_dividers={}, _danmaku_cell=None,
         pane_danmaku=SimpleNamespace(custom=False, settings={}, return_all_floating=Mock()),
         _cancel_border_drag=Mock(), set_layout=Mock(), relayout=Mock())

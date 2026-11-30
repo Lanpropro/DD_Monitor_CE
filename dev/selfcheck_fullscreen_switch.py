@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, QTimer, Qt
-from PySide6.QtGui import QResizeEvent
+from PySide6.QtGui import QRegion, QResizeEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
@@ -422,8 +422,15 @@ def main():
                     assert int(window.winId()) == handles
                     assert [int(tile.video.winId()) for tile in tiles] == video_handles
             tiles[7].hide()
+            cutout = QRegion(10, 20, 100, 75)
+            window.wall.set_free_overlay_region(cutout)
             window._on_fullscreen(tiles[0])
+            if layer is not None:
+                assert layer._child_occlusion.isEmpty()
             window._exit_fullscreen()
+            if layer is not None:
+                assert layer._child_occlusion == cutout
+            window.wall.set_free_overlay_region(QRegion())
             assert not tiles[7].isVisible(), 'A previously hidden pane must stay hidden on return'
             tiles[7].show()
             window._on_fullscreen(tiles[0])

@@ -62,6 +62,8 @@ if /i "%~1"=="--check-startup-announcements" goto startupAnnouncementsCheck
 if /i "%~1"=="--check-app-updates" goto appUpdatesCheck
 if /i "%~1"=="--check-update-progress" goto updateProgressCheck
 if /i "%~1"=="--preview-updates" goto updatePreview
+if /i "%~1"=="--preview-free-layout" goto freeLayoutPreview
+if /i "%~1"=="--check-free-layout" goto freeLayoutCheck
 if /i "%~1"=="--check-bili-profile" goto biliProfileCheck
 if /i "%~1"=="--check-bili-interaction" goto biliInteractionCheck
 if /i "%~1"=="--check-settings-control" goto settingsControlCheck
@@ -97,6 +99,15 @@ set "PYTHONPATH="
 if exist "%PROJ%work\deps\PySide6\QtCore.pyd" set "PYTHONPATH=%PROJ%work\deps"
 start "" "%PY%" "%PROJ%main.py"
 exit /b 0
+
+:freeLayoutPreview
+start "" "%PY%" "%PROJ%dev\free_layout_preview.py"
+exit /b %errorlevel%
+
+:freeLayoutCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_free_layout
+exit /b %errorlevel%
 
 :liveElapsedCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
@@ -536,7 +547,7 @@ exit /b %errorlevel%
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_preset_control
 if errorlevel 1 exit /b %errorlevel%
-"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_presets
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_presets --timeout 720
 exit /b %errorlevel%
 
 :widgetLifetimeCheck

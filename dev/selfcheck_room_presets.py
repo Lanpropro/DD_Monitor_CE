@@ -86,6 +86,7 @@ def check_portrait_preset_cards():
 
 def check_layout_only_presets(app, directory):
     from ddm.layout_preset_editor import LayoutPresetEditor
+    from ddm.free_layout_editor import FreeLayoutEditor
     from ddm.layout_presets_ui import edit_shortcut
 
     rooms = [dict(room_id=str(n), uname=str(n), live=False) for n in range(20, 26)]
@@ -102,6 +103,17 @@ def check_layout_only_presets(app, directory):
                    int(tile.video.winId())) for tile in wall.tiles]
         before_geometry = [tile.geometry() for tile in wall.tiles]
 
+        window.sidebar.open_layout_picker()
+        picker = window.sidebar._picker
+        QTest.mouseClick(picker.free_layout, Qt.LeftButton)
+        app.processEvents()
+        draft = next(d for d in window.findChildren(FreeLayoutEditor) if d.isVisible())
+        QTest.mouseClick(draft.copy_wall, Qt.LeftButton)
+        assert len(draft.panes) == 6 and '已复制' in draft.hint.text(), draft.hint.text()
+        draft.undo()
+        draft.close()
+        assert [tile.geometry() for tile in wall.tiles] == before_geometry
+
         def button(editor, label):
             return next(item for item in editor.actions.findChildren(QPushButton) if item.text() == label)
 
@@ -113,7 +125,7 @@ def check_layout_only_presets(app, directory):
             assert picker.edit_button.text() == '修改布局'
             footer = picker.layout().itemAt(picker.layout().count() - 1).layout()
             assert [item.widget() for index in range(footer.count())
-                    if (item := footer.itemAt(index)).widget()] == [picker.edit_button]
+                    if (item := footer.itemAt(index)).widget()] == [picker.free_layout, picker.edit_button]
             QTest.mouseClick(picker.edit_button, Qt.LeftButton)
             assert picker.isVisible() and picker.edit_button.text() == '选择要修改的布局'
             card = next(card for card in picker._cards[picker.group()] if card.property('layoutId') == 'corner')

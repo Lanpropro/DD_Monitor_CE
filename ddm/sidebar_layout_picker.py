@@ -34,8 +34,10 @@ class SidebarLayoutPicker(QObject):
         host = self.host
         host._layout_id = layout_id
         layout = layouts.BY_ID.get(layout_id) or layouts.BY_ID[layouts.DEFAULT_LAYOUT]
+        owner = getattr(host, 'room_presets_host', None)
+        page = owner.layout_presets.free.applied.get(layout_id) if owner and layout_id.startswith('free:') else None
         host.layout_button.setText("布局预设")
-        host.layout_button.setToolTip(f"当前布局：{layout['name']}　（点击切换）")
+        host.layout_button.setToolTip(f"当前布局：{page.name if page else layout['name']}　（点击切换）")
 
     def open_layout_picker(self) -> None:
         # 只列当前方向能用的布局：横屏不列竖屏预设（套上去画面会变形）

@@ -408,6 +408,8 @@
 - `dev/selfcheck_update_preview.py`
 - `dev/folder_stress_preview.py`
 - `dev/update_preview.py`
+- `dev/free_layout_preview.py`
+- `dev/selfcheck_free_layout.py`
 - `dev/update_preview_server.py`
 - `dev/selfcheck_user_notice.py`
 - `dev/accept_live_translate.py`
