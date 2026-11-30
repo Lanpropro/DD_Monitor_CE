@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import QWidget
 
 from . import theme
-from .free_layout import SIZE, Pane, moved, problem
+from .free_layout import SIZE, Pane, bounds, insert_style, members, moved, problem, translated
 from .free_layout_rooms import ROOM_MIME
 from .free_layout_wall import FreePage
 from .sidebar_drag import ROOM_MIME as FOLLOW_ROOM_MIME
@@ -72,6 +72,8 @@ class LayoutCanvas(QWidget):
     committed = Signal(list, int)
     roomDropped = Signal(str, list, int)
     selected = Signal(int)
+    groupRequested = Signal(bool)
+    escapeRequested = Signal()
     message = Signal(str)
 
     def __init__(self):
@@ -82,6 +84,11 @@ class LayoutCanvas(QWidget):
         self.panes = []
         self.direction = '横屏'
         self.index = self.hover = -1
+        self.indices = set()
+        self.marquee = None
+        self.style_panes = None
+        self.wall_margins = None
+        self.fitted = False
         self.locked = False
         self.tool = self.drag = self.candidate = None
         self.creation_ratio = None
@@ -100,6 +107,9 @@ class LayoutCanvas(QWidget):
         self.drop_preview = None
 
     def frame(self):
+        if self.wall_margins is not None:
+            area = QRectF(self.rect().marginsRemoved(self.wall_margins))
+            return FreePage.board(area, self.direction == '竖屏') if self.fitted else area
         area = QRectF(self.rect()).adjusted(15, 16, -15, -16)
         return FreePage.board(area, self.direction == '竖屏')
 
@@ -116,11 +126,18 @@ class LayoutCanvas(QWidget):
 
     def reset_gesture(self):
         self.drag = self.candidate = self.tool = None
+        self.marquee = self.style_panes = None
         self.outside = self.last_drag_pos = None
         self.from_margin = self.copying = False
         self.pick_video = False
         self.reason = ''
         self.unsetCursor()
+        self.update()
+
+    def select(self, indices, primary=-1):
+        self.indices = members(self.panes, indices)
+        self.index = primary if primary in self.indices else min(self.indices, default=-1)
+        self.selected.emit(self.index)
         self.update()
 
     def hit(self, pos):
@@ -155,21 +172,31 @@ class LayoutCanvas(QWidget):
                 y = frame.top() + axis * frame.height() / 8
                 p.drawLine(QPointF(frame.left(), y), QPointF(frame.right(), y))
         panes = self.candidate if self.candidate is not None else self.panes
-        index = len(panes) - 1 if self.drag and self.tool else self.index
+        selected = self.indices
+        if self.drag and self.tool and self.candidate:
+            selected = {len(panes) - 1}
+        elif self.style_panes and self.candidate:
+            selected = set(range(len(self.panes), len(panes)))
         for i in self.order(panes):
             pane = panes[i]
             room = self.room_previews.get(self.placements.get(pane.number)) if pane.kind == '画面' else None
             paint_tile(p, self.tile_rect(pane.box), pane,
-                       not self.locked and i == index, not self.locked and i == self.hover, room)
-        if not self.locked and 0 <= index < len(panes):
-            rect = self.tile_rect(panes[index].box).normalized().adjusted(3, 3, -3, -3)
+                       not self.locked and i in selected, not self.locked and i == self.hover, room)
+        if not self.locked and selected:
+            rect = self.tile_rect(bounds([panes[i] for i in selected])).normalized().adjusted(3, 3, -3, -3)
             color = QColor(theme.ERROR if self.reason else theme.ACCENT)
             p.setPen(QPen(color, 2))
             p.setBrush(Qt.NoBrush)
             p.drawRoundedRect(rect, 6, 6)
-            p.setBrush(color)
-            for a in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
-                p.drawEllipse(a, 3, 3)
+            if len(selected) == 1:
+                p.setBrush(color)
+                for a in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
+                    p.drawEllipse(a, 3, 3)
+        if self.marquee:
+            start, end, _ = self.marquee
+            p.setPen(QPen(QColor(theme.ACCENT), 1, Qt.DashLine))
+            p.setBrush(QColor(0, 161, 214, 38))
+            p.drawRect(QRectF(start, end).normalized())
         if self.drop_preview:
             rect = self.tile_rect(self.drop_preview).adjusted(2, 2, -2, -2)
             p.setPen(QPen(QColor(theme.ACCENT), 2, Qt.DashLine))
@@ -177,7 +204,7 @@ class LayoutCanvas(QWidget):
             p.drawRoundedRect(rect, 6, 6)
         elif not panes and not self.drag:
             p.setPen(theme.qcolor(theme.TEXT2))
-            hint = '拖入关注卡或临时房间，或选择工具绘制空格' if self.room_info else '选择添加工具，在画布上拖出一个格子'
+            hint = '拖入关注卡或原墙画面，或选择工具绘制空格' if self.room_info else '选择添加工具，在画布上拖出一个格子'
             p.drawText(frame, Qt.AlignCenter, hint)
 
     def room_target(self, pos):
@@ -249,14 +276,34 @@ class LayoutCanvas(QWidget):
             self.begin_outside(event.position())
             return
         self.setFocus()
+        if self.style_panes:
+            self.candidate = insert_style(self.panes, self.style_panes, *self.units(event.position()))
+            if reason := problem(self.candidate):
+                self.message.emit(reason)
+            else:
+                self.committed.emit(self.candidate, len(self.panes))
+            self.update()
+            return
         i, edges = self.hit(event.position())
         if not self.tool:
-            self.index = i
-            picking = self.pick_video
-            self.selected.emit(i)
-            if picking or i < 0:
-                self.update()
+            if self.pick_video:
+                self.selected.emit(i)
                 return
+            additive = bool(event.modifiers() & Qt.ControlModifier)
+            if i < 0:
+                base = self.indices.copy() if additive else set()
+                self.select(base)
+                self.marquee = (event.position(), event.position(), base)
+                return
+            if additive:
+                unit = members(self.panes, {i})
+                self.select(self.indices - unit if i in self.indices else self.indices | unit, i)
+                if i not in self.indices:
+                    return
+            else:
+                self.select(self.indices if i in self.indices else {i}, i)
+            if len(self.indices) > 1:
+                edges = 'move'
         self.drag = (self.units(event.position()), edges)
         self.update()
 
@@ -297,7 +344,7 @@ class LayoutCanvas(QWidget):
     def proposal(self, pos, shift=False):
         (ox, oy), edge = self.drag
         x, y = self.units(pos)
-        peers = [p for i, p in enumerate(self.panes) if self.tool or i != self.index]
+        peers = [p for i, p in enumerate(self.panes) if self.tool or i not in self.indices]
         marks = []
         for axis in (0, 1):
             targets = {0, SIZE // 2, SIZE}
@@ -337,13 +384,15 @@ class LayoutCanvas(QWidget):
                 x, y = ax + sx * round(height * ratio), ay + sy * round(height)
             box = (min(ax, x), min(ay, y), max(ax, x), max(ay, y))
             return [*self.panes, replace(self.tool, box=box)]
-        l, t, r, b = self.panes[self.index].box
+        l, t, r, b = bounds([self.panes[i] for i in self.indices])
         if (x, y) == (ox, oy):
             return self.panes
         xs = [l, r, (l + r) // 2] if edge == 'move' else [l if 'l' in edge else r]
         ys = [t, b, (t + b) // 2] if edge == 'move' else [t if 't' in edge else b]
         dx = self.offset(xs, x - ox, marks[0], fx)
         dy = self.offset(ys, y - oy, marks[1], fy)
+        if len(self.indices) > 1:
+            return translated(self.panes, self.indices, dx, dy)
         return moved(self.panes, self.index, edge, dx, dy, proportional=shift)
 
     def preview_drag(self, pos, modifiers):
@@ -355,7 +404,11 @@ class LayoutCanvas(QWidget):
             self.update()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Shift and self.last_drag_pos is not None:
+        if event.key() == Qt.Key_Escape:
+            self.escapeRequested.emit()
+        elif event.key() == Qt.Key_G and event.modifiers() & Qt.ControlModifier and not self.locked:
+            self.groupRequested.emit(not bool(event.modifiers() & Qt.ShiftModifier))
+        elif event.key() == Qt.Key_Shift and self.last_drag_pos is not None:
             self.preview_drag(self.last_drag_pos, Qt.ShiftModifier)
         else:
             super().keyPressEvent(event)
@@ -369,18 +422,36 @@ class LayoutCanvas(QWidget):
     def mouseMoveEvent(self, event):
         if self.locked:
             return
-        if self.drag or self.outside is not None:
+        if self.marquee:
+            self.update_marquee(event.position())
+        elif self.style_panes:
+            self.candidate = insert_style(self.panes, self.style_panes, *self.units(event.position()))
+            self.reason = problem(self.candidate)
+        elif self.drag or self.outside is not None:
             self.preview_drag(event.position(), event.modifiers())
         else:
             self.hover, edge = self.hit(event.position())
             cursors = {'l': Qt.SizeHorCursor, 'r': Qt.SizeHorCursor, 't': Qt.SizeVerCursor,
                        'b': Qt.SizeVerCursor, 'lt': Qt.SizeFDiagCursor, 'rb': Qt.SizeFDiagCursor,
                        'rt': Qt.SizeBDiagCursor, 'lb': Qt.SizeBDiagCursor, 'move': Qt.SizeAllCursor}
+            if self.hover in self.indices and len(self.indices) > 1:
+                edge = 'move'
             self.setCursor(Qt.CrossCursor if self.tool or self.pick_video else cursors.get(edge, Qt.ArrowCursor))
         self.update()
 
+    def update_marquee(self, pos):
+        start, _, base = self.marquee
+        self.marquee = (start, pos, base)
+        area = QRectF(start, pos).normalized()
+        self.select(base | {i for i, p in enumerate(self.panes) if area.intersects(self.tile_rect(p.box))})
+
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
+            if self.marquee:
+                self.update_marquee(event.position())
+                self.marquee = None
+                self.update()
+                return
             self.finish_drag(event.position(), event.modifiers())
 
     def finish_drag(self, pos, modifiers):
@@ -398,10 +469,11 @@ class LayoutCanvas(QWidget):
         if reason:
             self.message.emit(reason)
         else:
-            self.tool = None
             self.committed.emit(proposal, index)
         self.update()
 
     def leaveEvent(self, event):
         self.hover = -1
+        if self.style_panes:
+            self.candidate = None
         self.update()

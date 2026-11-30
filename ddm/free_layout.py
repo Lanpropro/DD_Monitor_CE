@@ -14,6 +14,7 @@ class Pane:
     box: tuple  # left, top, right, bottom in thousandths of the wall
     source: int = 0
     overlay: bool = False
+    group: int = 0
 
     @property
     def label(self):
@@ -47,6 +48,7 @@ def problem(panes):
         x, y, r, b = p.box
         if (p.kind not in ('画面', '弹幕') or type(p.number) is not int or p.number < 1
                 or type(p.source) is not int or type(p.overlay) is not bool
+                or type(p.group) is not int or p.group < 0
                 or any(type(v) is not int for v in p.box)):
             return '格子数据无效'
         if p.kind == '画面' and (p.source or p.overlay) or p.source and p.source not in videos:
@@ -68,6 +70,40 @@ def remove(panes, index):
     deleted = panes[index]
     return [replace(p, source=0) if deleted.kind == '画面' and p.source == deleted.number else p
             for i, p in enumerate(panes) if i != index]
+
+
+def members(panes, indices):
+    groups = {panes[i].group for i in indices if panes[i].group}
+    return set(indices) | {i for i, p in enumerate(panes) if p.group in groups}
+
+
+def bounds(panes):
+    return (min(p.box[0] for p in panes), min(p.box[1] for p in panes),
+            max(p.box[2] for p in panes), max(p.box[3] for p in panes))
+
+
+def translated(panes, indices, dx, dy):
+    left, top, right, bottom = bounds([panes[i] for i in indices])
+    dx = max(-left, min(dx, SIZE - right))
+    dy = max(-top, min(dy, SIZE - bottom))
+    return [replace(p, box=(p.box[0]+dx, p.box[1]+dy, p.box[2]+dx, p.box[3]+dy))
+            if i in indices else p for i, p in enumerate(panes)]
+
+
+def insert_style(panes, style, x, y):
+    """Stamp one new group; only chat sources inside the saved selection travel with it."""
+    group = max((p.group for p in panes), default=0) + 1
+    numbers = {}
+    for kind in ('画面', '弹幕'):
+        last = max((p.number for p in panes if p.kind == kind), default=0)
+        for p in style:
+            if p.kind == kind:
+                last += 1
+                numbers[kind, p.number] = last
+    left, top, _, _ = bounds(style)
+    stamped = [replace(p, group=group, number=numbers[p.kind, p.number],
+                       source=numbers.get(('画面', p.source), 0)) for p in style]
+    return [*panes, *translated(stamped, range(len(stamped)), x-left, y-top)]
 
 
 def _scaled_box(box, edges, dx, dy):
@@ -131,9 +167,12 @@ def moved(panes, index, edges, dx, dy, proportional=False):
     return [replace(p, box=tuple(box)) for p, box in zip(panes, boxes)]
 
 
-def encode(name, pages):
-    return json.dumps({'version': 1, 'name': name, 'pages': {
-        d: [asdict(p) for p in pages[d]] for d in DIRECTIONS}}, ensure_ascii=False)
+def encode(name, pages, fitted=()):
+    data = {'version': 2, 'name': name, 'pages': {
+        d: [asdict(p) for p in pages[d]] for d in DIRECTIONS}}
+    if fitted:
+        data['fitted'] = sorted(fitted)
+    return json.dumps(data, ensure_ascii=False)
 
 
 def decode_panes(rows):
@@ -149,9 +188,15 @@ def decode_panes(rows):
     return panes
 
 
-def decode(raw):
+def read_design(raw):
     data = json.loads(raw)
-    if data['version'] != 1 or not isinstance(data['name'], str) or not data['name'].strip():
+    if data['version'] not in (1, 2) or not isinstance(data['name'], str) or not data['name'].strip():
         raise ValueError('无法识别布局')
     pages = {d: decode_panes(data['pages'][d]) for d in DIRECTIONS}
-    return data['name'], pages
+    fitted = set(DIRECTIONS if data['version'] == 1 else data.get('fitted', ()))
+    return data['name'], pages, fitted.intersection(d for d in DIRECTIONS if pages[d])
+
+
+def decode(raw):
+    name, pages, _ = read_design(raw)
+    return name, pages

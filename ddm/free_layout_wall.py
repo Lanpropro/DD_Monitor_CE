@@ -6,7 +6,7 @@ import re
 from PySide6.QtCore import QRect, QRectF
 
 from .data_paths import user_home
-from .free_layout import DIRECTIONS, SIZE, decode, decode_panes, moved, problem
+from .free_layout import DIRECTIONS, SIZE, decode_panes, moved, problem, read_design
 
 PAGE_KEY = re.compile(r'free:([0-9a-f]{32}):(landscape|portrait)')
 
@@ -20,12 +20,13 @@ def default_directory():
 class FreePage:
     name: str
     panes: tuple
+    fitted: bool = False
 
     @classmethod
-    def ordered(cls, name, panes):
+    def ordered(cls, name, panes, fitted=False):
         # Stable video numbers map to consecutive real player slots. Chat cells
         # follow them and never allocate hidden players.
-        return cls(name, tuple(sorted(panes, key=lambda p: (p.kind == '弹幕', p.number))))
+        return cls(name, tuple(sorted(panes, key=lambda p: (p.kind == '弹幕', p.number))), fitted)
 
     @classmethod
     def from_state(cls, state):
@@ -34,10 +35,10 @@ class FreePage:
         panes = decode_panes(state.get('panes'))
         if not panes:
             raise ValueError('自由布局为空')
-        return cls.ordered(state['name'], panes)
+        return cls.ordered(state['name'], panes, state.get('fitted', True))
 
     def state(self):
-        return dict(name=self.name, panes=[asdict(p) for p in self.panes])
+        return dict(name=self.name, panes=[asdict(p) for p in self.panes], fitted=self.fitted)
 
     @cached_property
     def video_count(self):
@@ -54,7 +55,7 @@ class FreePage:
 
     def rebind(self, bindings, tiles):
         numbers = {t: p.number for t, p in zip(tiles, self.panes[:self.video_count])}
-        return FreePage(self.name, tuple(replace(p, source=numbers.get(bindings[i], 0))
+        return replace(self, panes=tuple(replace(p, source=numbers.get(bindings[i], 0))
                                          if i in self.sources else p for i, p in enumerate(self.panes)))
 
     @staticmethod
@@ -68,16 +69,30 @@ class FreePage:
         y = area.y() + (area.height() - h) / 2
         return QRectF(x, y, w, h)
 
+    @classmethod
+    def expand_fitted(cls, panes, area, portrait):
+        """Express the old board's four edges in whole-wall coordinates."""
+        board = cls.board(area, portrait)
+
+        def x(value):
+            return round(((board.left() - area.left())*SIZE + value*board.width()) / area.width())
+
+        def y(value):
+            return round(((board.top() - area.top())*SIZE + value*board.height()) / area.height())
+
+        return [replace(p, box=(x(p.box[0]), y(p.box[1]), x(p.box[2]), y(p.box[3]))) for p in panes]
+
     def resized(self, cell, edges, delta, area, portrait, proportional):
-        board = self.board(area, portrait)
+        board = self.board(area, portrait) if self.fitted else QRectF(area)
         if board.isEmpty():
             return None
         panes = moved(self.panes, cell, ''.join(edge[0] for edge in edges),
                       round(delta.x()*SIZE/board.width()), round(delta.y()*SIZE/board.height()), proportional)
-        return None if problem(panes) else FreePage(self.name, tuple(panes))
+        return None if problem(panes) else replace(self, panes=tuple(panes))
 
     def geometry(self, area, portrait):
-        x, y, w, h = self.board(area, portrait).getRect()
+        board = self.board(area, portrait) if self.fitted else area
+        x, y, w, h = board.getRect()
         rects = {}
         for i, p in enumerate(self.panes):
             l, t, r, b = p.box
@@ -111,10 +126,10 @@ class FreeLayouts:
 
     def read(self, path):
         try:
-            name, pages = decode(path.read_text(encoding='utf-8-sig'))
+            name, pages, fitted = read_design(path.read_text(encoding='utf-8-sig'))
         except (KeyError, TypeError, ValueError, OSError):
             return {}
-        return {f'free:{path.stem}:{orientation}': FreePage.ordered(name, pages[d])
+        return {f'free:{path.stem}:{orientation}': FreePage.ordered(name, pages[d], d in fitted)
                 for d, orientation in zip(DIRECTIONS, ('landscape', 'portrait')) if pages[d]}
 
     def available(self):

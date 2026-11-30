@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QSizeGrip, QVBoxLayout)
 
-from .free_layout import DIRECTIONS, SIZE, Pane, blank, decode, demo, encode, problem, remove
+from .free_layout import DIRECTIONS, SIZE, Pane, blank, decode, demo, encode, insert_style, problem, read_design, remove
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
 from .free_layout_tools import DrawingDrawer
@@ -19,7 +19,14 @@ from .window_chrome import install_window_chrome
 
 def capture_wall(wall):
     if page := getattr(wall, 'free_page', None):
-        return ('竖屏' if wall.layout_id.endswith(':portrait') else '横屏'), list(page.panes)
+        portrait = wall.layout_id.endswith(':portrait')
+        panes = list(page.panes)
+        area = wall._corner_area()
+        if page.fitted and not area.isEmpty():
+            expanded = FreePage.expand_fitted(panes, area, portrait)
+            if not problem(expanded):
+                panes = expanded
+        return ('竖屏' if portrait else '横屏'), panes
     area = wall._corner_area()
     result = []
     numbers = {}
@@ -67,6 +74,14 @@ def thumbnail(panes, portrait=False):
     return QIcon(pix)
 
 
+def write_design(path, raw):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file = QSaveFile(str(path))
+    payload = raw.encode('utf-8')
+    if not file.open(QIODevice.WriteOnly) or file.write(payload) != len(payload) or not file.commit():
+        raise OSError(file.errorString())
+
+
 class FreeLayoutEditor(QDialog):
     @classmethod
     def open_on_wall(cls, host, key=None):
@@ -80,18 +95,16 @@ class FreeLayoutEditor(QDialog):
             host.picture_in_picture.restore()
         editor = cls(host, on_wall=True)
         idx = 1
-        direction = '竖屏' if host.orientation == 'portrait' else '横屏'
         if key:
             match = PAGE_KEY.fullmatch(key)
             idx = editor.library.findData(str(editor.directory / (match[1] + '.json'))) if match else -1
             if idx < 0:
                 editor.deleteLater()
                 return None
-            direction = '竖屏' if match[2] == 'portrait' else '横屏'
         editor.load_choice(idx)
-        editor.views.setValue(direction)
+        editor.follow_wall_direction(host.sidebar.side)
         if key and key == host.wall.layout_id:
-            editor.placements[direction] = editor.wall_placements(host.wall.free_page.panes)
+            editor.placements[editor.direction] = editor.wall_placements(host.wall.free_page.panes)
             editor.sync()
         editor.original_placements = {d: m.copy() for d, m in editor.placements.items()}
         workspace.show_page('自由布局', editor)
@@ -116,6 +129,7 @@ class FreeLayoutEditor(QDialog):
         library = getattr(getattr(host, 'layout_presets', None), 'free', None)
         self.directory = directory or (library.directory if library else default_directory())
         self.pages = demo()
+        self.fitted = set()
         self.path = None
         self.history = []
         self.saved = encode('赛事监控', self.pages)
@@ -139,6 +153,8 @@ class FreeLayoutEditor(QDialog):
         actions = QHBoxLayout() if on_wall else tools
         self.add_video = self.button(create, '＋ 画面格', lambda: self.arm('画面'))
         self.add_chat = self.button(create, '＋ 弹幕格', lambda: self.arm('弹幕'))
+        self.add_video.setCheckable(True)
+        self.add_chat.setCheckable(True)
         tools.addStretch()
         self.undo_button = self.button(actions, '撤销', self.undo)
         self.preview = self.button(actions, '锁定预览', self.lock)
@@ -151,6 +167,7 @@ class FreeLayoutEditor(QDialog):
             self.drawer = DrawingDrawer(self, panel)
             self.canvas.setMinimumSize(72, 72)
             self.canvas.setAcceptDrops(True)
+            self.canvas.wall_margins = host.wall.grid.contentsMargins()
         else:
             panel.setFixedWidth(218)
             middle.addWidget(panel)
@@ -176,7 +193,11 @@ class FreeLayoutEditor(QDialog):
         if on_wall:
             side.addLayout(tools)
             side.addLayout(create)
-            self.cards = WallRoomCards(host, self.canvas)
+            try:
+                _, original = capture_wall(host.wall)
+            except ValueError:
+                original = []
+            self.cards = WallRoomCards(host, self.canvas, original, self.wall_placements(original))
             self.canvas.room_info = self.cards.room_info
         ratio_row = QHBoxLayout()
         side.addLayout(ratio_row)
@@ -199,12 +220,17 @@ class FreeLayoutEditor(QDialog):
         grid_row.addWidget(self.grid_switch)
         side.addLayout(grid_row)
         if on_wall:
-            if self.cards.count():
-                side.addWidget(QLabel('墙上临时房间', objectName='SettingsSectionTitle'))
-            side.addWidget(self.cards)
-            self.cards.setVisible(bool(self.cards.count()))
-        self.copy_wall = self.button(side, '从当前画面墙复制', self.import_wall)
-        self.copy_wall.setVisible(host is not None)
+            self.show_wall = QCheckBox('显示原墙预览')
+            self.show_wall.setChecked(bool(self.cards.rooms))
+            self.show_wall.setEnabled(bool(self.cards.panes))
+            side.addWidget(self.show_wall)
+            self.show_wall.toggled.connect(self.cards.setVisible)
+            self.cards.setVisible(self.show_wall.isChecked())
+            self.copy_wall = self.cards.use_layout
+            self.copy_wall.clicked.connect(self.import_wall)
+        else:
+            self.copy_wall = self.button(side, '沿用原墙排布', self.import_wall)
+            self.copy_wall.setVisible(host is not None)
         side.addSpacing(6)
         self.detail = QLabel(objectName='SettingsSectionTitle')
         side.addWidget(self.detail)
@@ -214,6 +240,23 @@ class FreeLayoutEditor(QDialog):
         side.addLayout(row)
         self.duplicate = self.button(row, '复制格子', self.duplicate_selected)
         self.delete = self.button(row, '移除', self.delete_selected)
+        grouping = QHBoxLayout()
+        side.addLayout(grouping)
+        self.group_button = self.button(grouping, '组合', lambda: self.group_selection(True))
+        self.ungroup = self.button(grouping, '解组', lambda: self.group_selection(False))
+        self.group_button.setToolTip('Ctrl+G')
+        self.ungroup.setToolTip('Ctrl+Shift+G')
+        style_row = QHBoxLayout()
+        side.addLayout(style_row)
+        self.style_name = QLineEdit(placeholderText='组合样式名称')
+        self.style_name.setMaxLength(60)
+        style_row.addWidget(self.style_name, 1)
+        self.save_style = self.button(style_row, '存为样式', self.store_style)
+        self.styles = SelectControl()
+        self.styles.setAccessibleName('插入组合样式')
+        side.addWidget(self.styles)
+        self.styles.activated.connect(self.choose_style)
+        self.populate_styles()
         self.unplace = self.button(side, '移出房间，保留空格', self.unplace_selected)
         self.source_label = QLabel('弹幕来源')
         side.addWidget(self.source_label)
@@ -222,8 +265,7 @@ class FreeLayoutEditor(QDialog):
         self.pick = self.button(side, '在画布点选来源', self.pick_source)
         self.overlay = QCheckBox('允许覆盖画面')
         side.addWidget(self.overlay)
-        if self.cards is None or not self.cards.count():
-            side.addStretch()
+        side.addStretch()
         self.snap = QCheckBox('边缘与中心吸附')
         self.snap.setChecked(True)
         side.addWidget(self.snap)
@@ -249,11 +291,15 @@ class FreeLayoutEditor(QDialog):
         self.canvas.committed.connect(self.commit_edit)
         self.canvas.roomDropped.connect(self.drop_room)
         self.canvas.selected.connect(self.selection)
+        self.canvas.groupRequested.connect(self.group_selection)
+        self.canvas.escapeRequested.connect(self.escape_tool)
         self.canvas.message.connect(self.hint.setText)
         self.source.activated.connect(self.bind_combo)
         self.overlay.clicked.connect(self.set_overlay)
         self.snap.toggled.connect(lambda on: setattr(self.canvas, 'snap', on))
         self.populate()
+        if on_wall:
+            host.sidebar.sideChanged.connect(self.follow_wall_direction)
         self.sync(0)
         if not on_wall:
             install_window_chrome(self)
@@ -262,11 +308,15 @@ class FreeLayoutEditor(QDialog):
         super().showEvent(event)
         if self.on_wall:
             self.drawer.attach()
+            self.expand_legacy_page()
             if self.cards.tiles:
                 self.cards.timer.start()
 
     def hideEvent(self, event):
         if self.on_wall:
+            drag = self.host.sidebar.drag_session
+            if drag.source is self.cards.map:
+                drag.cancel()
             self.cards.timer.stop()
             self.cards.frame = None
             if self.isHidden():
@@ -314,6 +364,7 @@ class FreeLayoutEditor(QDialog):
             return
         key = self.library.itemData(i)
         path = None
+        fitted = set()
         if key == 'blank':
             name, pages = '我的布局', blank()
         elif key == 'demo':
@@ -322,12 +373,13 @@ class FreeLayoutEditor(QDialog):
             path = Path(key)
             try:
                 raw = path.read_text(encoding='utf-8')
-                name, pages = decode(raw.lstrip('\ufeff'))
+                name, pages, fitted = read_design(raw.lstrip('\ufeff'))
             except (ValueError, KeyError, TypeError, OSError) as e:
                 self.hint.setText(f'无法打开布局 · {e}')
                 self.library.setCurrentIndex(self.choice)
                 return
         self.pages, self.path, self.choice = pages, path, i
+        self.fitted = fitted
         self.placements = {d: {} for d in DIRECTIONS}
         self.original_placements = {d: {} for d in DIRECTIONS}
         self.disk_text = raw if path is not None else None
@@ -336,19 +388,20 @@ class FreeLayoutEditor(QDialog):
         self.history.clear()
         self.sync(0 if self.panes else -1)
 
-    def sync(self, index=-1):
+    def sync(self, index=-1, indices=None):
         self.picking = False
         self.canvas.reset_gesture()
+        self.add_video.setChecked(False)
+        self.add_chat.setChecked(False)
         self.canvas.panes = self.panes
         self.canvas.placements = self.placements[self.direction]
-        if self.cards is not None:
-            self.cards.mark_placements(self.canvas.placements)
-        self.canvas.index = index
+        self.canvas.fitted = self.direction in self.fitted
         self.canvas.hover = -1
-        self.selection(index)
-        self.undo_button.setEnabled(bool(self.history) and not self.canvas.locked)
+        self.canvas.select(indices if indices is not None else ({index} if index >= 0 else set()), index)
+        self.undo_button.setEnabled(any(not self.on_wall or h[0] == self.direction for h in self.history)
+                                    and not self.canvas.locked)
         self.hint.setText('预览已锁定，点击「继续编辑」可调整布局' if self.canvas.locked else
-                          '拖动格子移动，拖边或角缩放。按住 Shift 保持原比例。')
+                          'Ctrl 点选或从空白处框选多个格子。拖边缩放，按 Shift 等比。')
 
     def selection(self, index):
         if self.picking:
@@ -360,16 +413,28 @@ class FreeLayoutEditor(QDialog):
                 self.sync(chat_index)
                 self.hint.setText('请选择画面格作为弹幕来源')
             return
-        p = self.panes[index] if index >= 0 else None
+        selected = self.canvas.indices
+        multi = len(selected) > 1
+        p = self.panes[index] if index >= 0 and not multi else None
         editable = not self.canvas.locked
-        self.detail.setText(p.label if p else '格子属性')
+        grouped = {self.panes[i].group for i in selected}
+        single_group = multi and len(grouped) == 1 and 0 not in grouped
+        self.detail.setText((f'组合 · {len(selected)} 格' if single_group else f'已选 {len(selected)} 格')
+                            if multi else p.label if p else '格子属性')
         if p:
             x, y, r, b = p.box
             self.geometry_hint.setText(f'宽 {(r-x)/10:g}%   ·   高 {(b-y)/10:g}%')
         else:
-            self.geometry_hint.setText('点击画布上的格子查看属性')
+            self.geometry_hint.setText('拖动任一选中格即可一起移动' if multi else '点击画布上的格子查看属性')
         self.duplicate.setEnabled(bool(p and editable))
-        self.delete.setEnabled(bool(p and editable))
+        self.delete.setEnabled(bool(selected) and editable)
+        self.group_button.setVisible(multi)
+        self.group_button.setEnabled(editable and not single_group)
+        self.ungroup.setVisible(bool(grouped - {0}))
+        self.ungroup.setEnabled(editable)
+        self.style_name.setVisible(multi)
+        self.save_style.setVisible(multi)
+        self.save_style.setEnabled(editable)
         self.unplace.setVisible(bool(self.on_wall and p and p.kind == '画面' and p.number in self.canvas.placements))
         self.unplace.setEnabled(editable)
         chat = p is not None and p.kind == '弹幕'
@@ -386,20 +451,58 @@ class FreeLayoutEditor(QDialog):
             self.overlay.setChecked(p.overlay)
 
     def set_direction(self, direction):
+        if self.on_wall and direction != self.wall_direction():
+            self.views.setValue(self.wall_direction())
+            return
         self.canvas.direction = direction
         self.sync()
+        if self.on_wall and self.isVisible():
+            self.expand_legacy_page()
 
-    def commit_edit(self, panes, index, placements=None):
+    def wall_direction(self):
+        return '竖屏' if self.host.sidebar.side == 'top' else '横屏'
+
+    def follow_wall_direction(self, side):
+        direction = '竖屏' if side == 'top' else '横屏'
+        for key, button in self.views.buttons.items():
+            button.setEnabled(key == direction)
+        self.views.setValue(direction)
+
+    def expand_legacy_page(self):
+        if self.direction not in self.fitted:
+            return
+        area = QRectF(self.canvas.rect().marginsRemoved(self.canvas.wall_margins))
+        if area.isEmpty():
+            return
+        panes = FreePage.expand_fitted(self.panes, area, self.direction == '竖屏')
+        if problem(panes):
+            return  # A legacy minimum-size cell cannot always fit the full-wall coordinate precision.
+        clean = self.saved == encode(self.name.text(), self.pages)
+        self.pages[self.direction] = panes
+        self.fitted.remove(self.direction)
+        if clean:
+            self.saved = encode(self.name.text(), self.pages)
+        self.sync()
+
+    def commit_edit(self, panes, index, placements=None, *, indices=None):
         if self.canvas.locked:
             return
+        c = self.canvas
+        brush = c.tool if c.tool and not c.copying else None
+        if indices is None and c.style_panes:
+            indices = set(range(len(self.panes), len(panes)))
+        elif indices is None and not c.tool and index == c.index and len(panes) == len(self.panes):
+            indices = c.indices
         old = self.placements[self.direction]
         if placements is None:
             placements = {p.number: old[p.number] for p in panes if p.kind == '画面' and p.number in old}
         if panes != self.panes or placements != old:
-            self.history.append((self.direction, self.panes, self.canvas.index, old))
+            self.history.append((self.direction, self.panes, c.index, set(c.indices), old))
             self.pages[self.direction] = panes
             self.placements[self.direction] = placements
-        self.sync(index)
+        self.sync(index, indices)
+        if brush:
+            self.set_brush(brush)
 
     def drop_room(self, rid, panes, index):
         placed = {n: r for n, r in self.placements[self.direction].items() if r != rid}
@@ -414,16 +517,25 @@ class FreeLayoutEditor(QDialog):
     def arm(self, kind, template=None):
         if self.canvas.locked:
             return
+        same = self.canvas.tool and self.canvas.tool.kind == kind and not self.canvas.copying
+        if same and template is None:
+            self.sync(self.canvas.index, self.canvas.indices)
+            return
+        self.sync()
+        self.set_brush(template or Pane(kind, 0, (0, 0, 250, 250)), copying=template is not None)
+
+    def set_brush(self, p, copying=False):
+        kind = p.kind
         existing = [p.number for p in self.panes if p.kind == kind]
         if kind == '画面' and len(existing) >= 16:
             self.hint.setText('这一版已有 16 个画面格')
             return
-        self.sync()
-        p = template or Pane(kind, 0, (0, 0, 250, 250))
-        self.canvas.tool = replace(p, number=max(existing, default=0) + 1)
-        self.canvas.copying = template is not None
-        self.hint.setText('单击放置，或拖入画板绘制。按 Esc 取消。' if template else
-                          '单击放置或拖出格子。自由比例下按 Shift 画正方形。')
+        self.canvas.tool = replace(p, number=max(existing, default=0) + 1, group=0)
+        self.canvas.copying = copying
+        self.add_video.setChecked(not copying and kind == '画面')
+        self.add_chat.setChecked(not copying and kind == '弹幕')
+        self.hint.setText('点击画板放置副本' if copying else f'连续绘制{kind}格，再点工具或按 Esc 结束')
+        self.canvas.setCursor(Qt.CrossCursor)
         if kind == '弹幕':
             self.overlay.setChecked(p.overlay)
             self.overlay.setVisible(True)
@@ -464,7 +576,61 @@ class FreeLayoutEditor(QDialog):
             super().mouseReleaseEvent(event)
 
     def delete_selected(self):
-        self.commit_edit(remove(self.panes, self.canvas.index), -1)
+        panes = self.panes
+        for index in sorted(self.canvas.indices, reverse=True):
+            panes = remove(panes, index)
+        self.commit_edit(panes, -1)
+
+    def group_selection(self, group):
+        selected = self.canvas.indices
+        if self.canvas.locked or len(selected) < 2:
+            return
+        groups = {self.panes[i].group for i in selected}
+        if group and len(groups) == 1 and 0 not in groups:
+            return
+        value = max((p.group for p in self.panes), default=0) + 1 if group else 0
+        panes = [replace(p, group=value) if i in selected else p for i, p in enumerate(self.panes)]
+        self.commit_edit(panes, self.canvas.index, indices=selected)
+
+    def populate_styles(self):
+        self.styles.clear()
+        self.styles.addItem('插入组合样式…', None)
+        for path in sorted((self.directory / 'styles').glob('*.json')):
+            try:
+                name, pages = decode(path.read_text(encoding='utf-8'))
+            except (KeyError, TypeError, ValueError, OSError):
+                continue
+            if len(pages['横屏']) >= 2:
+                self.styles.addItem(name, pages['横屏'])
+        self.styles.setEnabled(self.styles.count() > 1 and not self.canvas.locked)
+
+    def store_style(self):
+        name = self.style_name.text().strip()
+        if not name or self.styles.findText(name) >= 0:
+            self.hint.setText('请为这组格子输入一个新的样式名称')
+            self.style_name.setFocus()
+            return
+        selected = [self.panes[i] for i in sorted(self.canvas.indices)]
+        pages = blank()
+        pages['横屏'] = insert_style([], selected, 0, 0)
+        try:
+            write_design(self.directory / 'styles' / f'{uuid4().hex}.json', encode(name, pages))
+        except OSError as e:
+            self.hint.setText(f'保存样式失败 · {e}')
+            return
+        self.populate_styles()
+        self.style_name.clear()
+        self.hint.setText(f'已保存「{name}」，可在其他布局中插入')
+
+    def choose_style(self, i):
+        style = self.styles.itemData(i)
+        self.styles.setCurrentIndex(0)
+        if style and not self.canvas.locked:
+            self.sync()
+            self.canvas.style_panes = style
+            self.canvas.setCursor(Qt.CrossCursor)
+            self.canvas.setFocus()
+            self.hint.setText('点击画板放置这组格子，按 Esc 取消')
 
     def change_pane(self, i, **values):
         panes = list(self.panes)
@@ -485,35 +651,44 @@ class FreeLayoutEditor(QDialog):
         self.change_pane(self.canvas.index, source=self.source.itemData(i))
 
     def pick_source(self):
+        self.sync(self.canvas.index)
         self.picking = True
         self.canvas.pick_video = True
         self.bind_index = self.canvas.index
         self.hint.setText('点击要读取弹幕的画面格')
 
     def undo(self):
-        if self.history and not self.canvas.locked:
-            direction, panes, index, placed = self.history.pop()
+        steps = [i for i, h in enumerate(self.history) if not self.on_wall or h[0] == self.direction]
+        if steps and not self.canvas.locked:
+            direction, panes, index, indices, placed = self.history.pop(steps[-1])
             self.pages[direction] = panes
             self.placements[direction] = placed
             self.views.setValue(direction)
-            self.sync(index if index < len(panes) else -1)
+            self.sync(index, indices)
 
     def lock(self, on):
         self.canvas.locked = on
         self.preview.setText('继续编辑' if on else '锁定预览')
+        self.styles.setEnabled(not on and self.styles.count() > 1)
+        if self.cards is not None:
+            self.cards.setVisible(not on and self.show_wall.isChecked())
+            self.show_wall.setEnabled(not on and bool(self.cards.panes))
         for control in (self.add_video, self.add_chat, self.copy_wall, self.ratio, self.grid_switch, self.snap, self.name):
             control.setEnabled(not on)
         self.sync()
 
     def import_wall(self):
-        try:
-            direction, panes = capture_wall(self.host.wall)
-        except ValueError as e:
-            self.hint.setText(f'无法复制当前墙 · {e}')
-            return
-        self.views.setValue(direction)
-        self.commit_edit(panes, 0, self.wall_placements(panes) if self.on_wall else None)
-        self.hint.setText('已复制墙上格子的位置与可用的弹幕绑定')
+        if self.cards is not None:
+            self.commit_edit(list(self.cards.panes), 0, self.cards.rooms.copy())
+        else:
+            try:
+                direction, panes = capture_wall(self.host.wall)
+            except ValueError as e:
+                self.hint.setText(str(e))
+                return
+            self.views.setValue(direction)
+            self.commit_edit(panes, 0)
+        self.hint.setText('已沿用进入绘制时的排布和弹幕来源，可撤销')
 
     def wall_placements(self, panes):
         videos = (p for p in panes if p.kind == '画面')
@@ -529,22 +704,17 @@ class FreeLayoutEditor(QDialog):
             self.hint.setText('请先画一个画面格或弹幕格，再保存布局')
             return
         path = self.path or self.directory / f'{uuid4().hex}.json'
-        raw = encode(name, self.pages)
+        raw = encode(name, self.pages, self.fitted)
         try:
-            self.directory.mkdir(parents=True, exist_ok=True)
             if self.path and path.read_text(encoding='utf-8') != self.disk_text:
                 self.hint.setText('此布局已在另一窗口更新，请重新打开后编辑')
                 return
-            file = QSaveFile(str(path))
-            payload = raw.encode('utf-8')
-            if (not file.open(QIODevice.WriteOnly) or file.write(payload) != len(payload)
-                    or not file.commit()):
-                raise OSError(file.errorString())
+            write_design(path, raw)
         except OSError as e:
             self.hint.setText(f'保存失败 · {e}')
             return
         self.name.setText(name)
-        self.path, self.saved, self.disk_text = path, raw, raw
+        self.path, self.saved, self.disk_text = path, encode(name, self.pages), raw
         if self.on_wall:
             self.original_placements = {d: m.copy() for d, m in self.placements.items()}
             self.close()
@@ -566,7 +736,13 @@ class FreeLayoutEditor(QDialog):
         event.setAccepted(self.host._closing or self.may_discard())
 
     def reject(self):
-        if self.canvas.tool or self.canvas.drag or self.picking:
-            self.sync(self.canvas.index)
+        if self.canvas.tool or self.canvas.drag or self.canvas.style_panes or self.canvas.marquee or self.picking:
+            self.escape_tool()
         else:
             self.cancel()
+
+    def escape_tool(self):
+        if self.canvas.tool or self.canvas.drag or self.canvas.style_panes or self.canvas.marquee or self.picking:
+            self.sync(self.canvas.index, self.canvas.indices)
+        else:
+            self.sync()
