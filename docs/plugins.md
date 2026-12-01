@@ -548,6 +548,8 @@ B 站互动由本体提供，其他平台的互动能力通过插件扩展。
 
 `context.show_workspace(widget, manages_content=False, pause_wall_playback=False)` 将 QWidget 嵌入主内容区并替换画面墙显示，返回是否成功。功能页必须使用普通 QWidget 而非独立窗口；返回/关闭页面恢复原内容的可见状态，后台任务由插件管理，不能因返回而取消。播放型功能页可设置 `pause_wall_playback=True`，在显示期间暂停画面墙观看，退出后恢复。录制继续进行，保留的播放器在功能页显示期间静音。
 
+在 `context.show_workspace()` 成功后，插件可以按自己的开关调用 `context.collapse_workspace_follow()`，把关注栏收起到头像栏。只有当前内嵌工作区的所属插件可调用此操作。关闭工作区时保留关注栏当前状态，用户可使用宿主控件展开。兼容旧宿主的插件可用 `getattr` 检查接口。
+
 `context.settings_presentation()` 返回本体设置页的材质和滚轮偏好快照。复用 `SettingsWindow` 的插件可以在显示或重新激活时调用 `set_material(values)` 和 `input_focus.set_wheel_speed(values['settings_wheel_speed'])`。设置窗口的 `skinPart` 使用 `settings` 可沿用当前皮肤的设置窗口配色。宿主返回的是可独立使用的字典，插件可自行安排分类和卡片布局。
 
 `context.create_workspace_player(video_widget)` 在 GUI 线程为功能页的 QWidget 创建本体原生播放器。插件在视频承载控件显示后使用 `play(url, profile, headers=None)` 开始播放，通过 `stateChanged` 接收 `connecting`、`buffering`、`playing`、`frozen` 和 `error` 等状态。`set_muted(bool)` 控制声音。页面关闭或插件卸载时调用 `release()` 释放播放资源，重新播放时可创建新的播放器。旧宿主需先检查此方法是否存在。

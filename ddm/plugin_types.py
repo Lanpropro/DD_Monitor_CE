@@ -369,6 +369,19 @@ class PluginContext:
         return host_workspace(self.window, self._manager).show_page(
             self.name, widget, manages_content=manages_content, pause_wall_playback=pause_wall_playback)
 
+    def collapse_workspace_follow(self) -> bool:
+        """Collapse the host follow sidebar for the currently embedded plugin."""
+        if not self._active:
+            raise RuntimeError('Plugin context is inactive')
+        pages = self._manager._workspace_pages
+        if pages is None or pages.active is None or pages.active[0] != self.name:
+            return False
+        sidebar = getattr(self.window, 'sidebar', None)
+        if sidebar is None:
+            return False
+        sidebar.set_collapsed(True, animate=False)
+        return True
+
     def workspace_background_mask(self) -> int:
         """Return the effective host background-mask strength as a percentage."""
         controller = getattr(self.window, 'skin_controller', None)
