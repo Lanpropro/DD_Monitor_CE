@@ -127,7 +127,6 @@ class FullscreenPresentation(QObject):
                 for peer in self._covered_tiles:
                     if peer.bottom.windowed_overlay:
                         peer.bottom.hide()
-                self._hide_wall(tile)
                 if bar_visible and not bar.qt_composited:
                     # Flush the strip the native child bar used to cover before
                     # Windows can expose it at a different client origin.
@@ -155,6 +154,10 @@ class FullscreenPresentation(QObject):
             fullscreen_region = QRegion(QRect(QPoint(), geometry.size()))
             tile.video.setMask(fullscreen_region)
             tile.video_danmaku.setMask(fullscreen_region)
+            if in_main_window:
+                # Commit the wall origin before growing its child video HWND.
+                self._hide_wall(tile)
+                self._activate_main_layout()
             tile.setGeometry(geometry)
             # Expose the existing video HWND before rebuilding the native bar.
             tile.presentation_control.layout_video_area()
@@ -240,16 +243,9 @@ class FullscreenPresentation(QObject):
             else:
                 self.window.setWindowState(self._windowed_state)
             self._windowed_state = self._windowed_geometry = None
-            # Commit the sidebar's space before resizing the video. Otherwise
-            # the restored-size video is first exposed at the fullscreen origin.
             sidebar = self.window.sidebar
-            sidebar.setVisible(next(visible for pane, visible in self._visible if pane is sidebar))
-            self._activate_main_layout()
-            if sidebar.isVisible():
-                sidebar._refresh_visible_covers()
-                sidebar.repaint()
-            # Map embedded peers after the native frame has settled, while the
-            # large video still covers the restored wall.
+            restore_sidebar = next(visible for pane, visible in self._visible if pane is sidebar)
+            # Prepare the peers while the fullscreen video still covers them.
             for peer in self._covered_tiles:
                 peer.show()
         else:
@@ -275,8 +271,23 @@ class FullscreenPresentation(QObject):
             if not in_main_window:
                 tile.setWindowFlags(self._flags)
                 tile.setAttribute(Qt.WA_ShowWithoutActivating, self._show_without_activating)
+            elif restore_sidebar:
+                # Reserve the sidebar slot without exposing it alongside an
+                # oversized video. Resize the target at the restored origin.
+                sidebar_policy = sidebar.sizePolicy()
+                reserved = sidebar.sizePolicy()
+                reserved.setRetainSizeWhenHidden(True)
+                sidebar.setSizePolicy(reserved)
+                self.window.centralWidget().layout().invalidate()
+                self._activate_main_layout()
             tile.setGeometry(self._geometry)
             tile.presentation_control.layout_video_area()
+            if in_main_window and restore_sidebar:
+                sidebar.setVisible(True)
+                sidebar.setSizePolicy(sidebar_policy)
+                self._activate_main_layout()
+                sidebar._refresh_visible_covers()
+                sidebar.update()
             for pane, visible in self._visible:
                 if pane is tile:
                     pane.setVisible(visible)
