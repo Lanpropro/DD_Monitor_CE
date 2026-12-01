@@ -106,6 +106,7 @@ class Tile(QFrame):
         self._move_repaint_pending = False
         self._video_mask_key = None
         self._controls_mask_key = None
+        self._fullscreen_peer_size = None
         self._cover_key = None
         self._cover_cached = QPixmap()
         self.setMinimumSize(200, 150)
@@ -797,6 +798,9 @@ class Tile(QFrame):
         return super().eventFilter(watched, event)
 
     def hideEvent(self, event) -> None:
+        fullscreen_tile = getattr(self.parentWidget(), 'fullscreen_tile', None)
+        self._fullscreen_peer_size = (self.size() if fullscreen_tile is not None
+                                      and fullscreen_tile is not self else None)
         if self.bottom.windowed_overlay:
             self.bottom.hide()
         self._mask_refresh_timer.stop()
@@ -828,11 +832,18 @@ class Tile(QFrame):
     def showEvent(self, event) -> None:
         # 需要在窗口真正显示之后再设为原生窗口，否则 Qt 会抱怨不是顶层窗口
         super().showEvent(event)
+        fullscreen_tile = getattr(self.parentWidget(), 'fullscreen_tile', None)
+        restoring_peer = (fullscreen_tile is not None and fullscreen_tile is not self
+                          and self._fullscreen_peer_size == self.size())
+        self._fullscreen_peer_size = None
         for widget in (self.stream_badge, self.title_badge,
                        self.time_badge, self.controls,
                        self.spinner, self.pause_overlay):
             if not widget.testAttribute(Qt.WA_NativeWindow):
                 widget.setAttribute(Qt.WA_NativeWindow, True)
+            elif restoring_peer and widget.isHidden() and widget.internalWinId():
+                # Hidden hover, loading and pause indicators restack on reveal.
+                continue
             widget.raise_()
         self._round_video()
         self._update_controls_mask()
