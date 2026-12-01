@@ -186,7 +186,14 @@ class DrawingDrawer(QFrame):
         self.slide.valueChanged.connect(self.set_extent)
         self.slide.finished.connect(lambda: self.body.setVisible(self.target_extent > 0))
         self.target_extent = -1
+        theme.signals().changed.connect(self.style_body)
         self.hide()
+
+    def style_body(self, *_args):
+        color = theme.qcolor(theme.CONTENT).name()
+        self.body.setStyleSheet(f'QFrame#DrawingDrawerBody {{ background: {color}; '
+                                f'border: 1px solid {theme.BORDER_STRONG}; border-radius: {theme.RADIUS_MD}px; }}'
+                                if self.portrait else '')
 
     def attach(self):
         sb = self.sidebar
@@ -253,6 +260,10 @@ class DrawingDrawer(QFrame):
         self.toggle.press_at = None
         self.toggle.dragging = False
         self.toggle.setDown(False)
+        self.body.setObjectName('DrawingDrawerBody' if portrait else '')
+        inset = 6 if portrait else 0
+        self.body.layout().setContentsMargins(inset, inset, inset, inset)
+        self.style_body()
         if portrait:
             self.box.setDirection(QBoxLayout.LeftToRight)
             self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
@@ -285,7 +296,7 @@ class DrawingDrawer(QFrame):
         if self.portrait:
             margins = self.sidebar._layout.contentsMargins()
             width = self.sidebar.width() - margins.left() - margins.right()
-            return max(0, min(340, round(width * 0.53)))
+            return max(0, min(340, max(238, round(width * 0.53)), width - 96))
         height = self.sidebar.window().height()
         limit = min(480, height * 2 // 5)
         self.scroll.setFixedHeight(max(80, limit))

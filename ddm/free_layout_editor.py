@@ -6,7 +6,7 @@ from uuid import uuid4
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QSizeGrip, QVBoxLayout, QWidget)
+                               QLineEdit, QMessageBox, QSizeGrip, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, duplicate, encode, encode_style,
                           fit_style, problem, read_design, read_style, remove)
@@ -164,6 +164,18 @@ class FreeLayoutEditor(QDialog):
         panel = QFrame(objectName='PluginCard')
         if on_wall:
             self.drawer = DrawingDrawer(self, panel)
+            self._portrait_header = QWidget()
+            self._portrait_header.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+            header = QHBoxLayout(self._portrait_header)
+            header.setContentsMargins(0, 0, 0, 0)
+            header.setSpacing(6)
+            self._portrait_more = ActionButton('更多工具')
+            self._portrait_more.setAutoDefault(False)
+            self._portrait_more.setCheckable(True)
+            self._portrait_more.toggled.connect(self.show_portrait_details)
+            header.addWidget(self._portrait_more)
+            self.drawer.body.layout().insertWidget(0, self._portrait_header)
+            self._portrait_header.hide()
             self.canvas.setMinimumSize(72, 72)
             self.canvas.setAcceptDrops(True)
             self.canvas.wall_margins = host.wall.grid.contentsMargins()
@@ -205,7 +217,11 @@ class FreeLayoutEditor(QDialog):
         self.ratio.ratioChanged.connect(lambda value: setattr(self.canvas, 'creation_ratio', value))
         side.addWidget(self.ratio)
         if on_wall:
-            create.insertWidget(3, self.ratio.compact, 1)
+            self._compact_ratio_label = QLabel('比例')
+            self._compact_ratio_label.setBuddy(self.ratio.compact)
+            self._compact_ratio_label.hide()
+            create.insertWidget(3, self._compact_ratio_label)
+            create.insertWidget(4, self.ratio.compact)
         self.grid_switch = self.switch(side, '网格参考线')
         if host is not None:
             self.canvas.show_grid = host.settings.get('free_layout_show_grid', True)
@@ -323,26 +339,66 @@ class FreeLayoutEditor(QDialog):
         drawer = self.drawer
         body = drawer.body.layout()
         create = self._create_row.layout()
+        header = self._portrait_header.layout()
         if portrait:
+            panel.removeWidget(self.name)
+            header.insertWidget(0, self.name, 1)
             panel.removeWidget(self._create_row)
-            body.insertWidget(0, self._create_row)
+            body.insertWidget(1, self._create_row)
             drawer.commands.removeWidget(self.undo_button)
-            create.insertWidget(3, self.undo_button)
+            drawer.footer.insertWidget(0, self.undo_button)
             drawer.actions.layout().removeWidget(drawer.commands_row)
-            panel.insertWidget(panel.indexOf(self.name) + 1, drawer.commands_row)
+            panel.insertWidget(panel.indexOf(self.detail), drawer.commands_row)
         else:
             body.removeWidget(self._create_row)
+            header.removeWidget(self.name)
+            panel.insertWidget(panel.indexOf(self.library) + 1, self.name)
             panel.removeWidget(drawer.commands_row)
             panel.insertWidget(panel.indexOf(self.name) + 2, self._create_row)
             drawer.actions.layout().insertWidget(0, drawer.commands_row)
-            create.removeWidget(self.undo_button)
+            drawer.footer.removeWidget(self.undo_button)
             drawer.commands.insertWidget(2, self.undo_button)
+            self._portrait_more.setChecked(False)
+            drawer.scroll.show()
+            drawer.actions.show()
+        self._portrait_header.setVisible(portrait)
+        body.setStretchFactor(drawer.scroll, int(portrait))
+        self.name.show()
         self._create_row.show()
         self.undo_button.show()
         drawer.commands_row.show()
+        for button, short in ((self.add_video, '画面格'), (self.add_chat, '弹幕格'), (self.undo_button, '撤销')):
+            button.setText(short if portrait else button.accessibleName())
+            button.set_navigation_mode(not portrait)
+            button.setStyleSheet('QPushButton#IconButton { padding: 0 5px; }' if portrait else '')
+        self.ratio.compact.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        create.setSpacing(4 if portrait else -1)
+        drawer.footer.setSpacing(4 if portrait else -1)
+        for button in (self.add_video, self.add_chat):
+            if portrait:
+                button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            create.setStretchFactor(button, int(portrait))
+        create.setStretch(create.count() - 1, int(not portrait))
         for widget in (self._create_heading, self.views, self._ratio_heading, self.ratio):
             widget.setVisible(not portrait)
+        self._compact_ratio_label.setVisible(portrait)
         self.ratio.compact.setVisible(portrait)
+        if portrait:
+            self.show_portrait_details(self._portrait_more.isChecked())
+
+    def show_portrait_details(self, opened):
+        if not self.drawer.portrait:
+            return
+        self._portrait_more.setText('返回绘制' if opened else '更多工具')
+        self._create_row.setVisible(not opened)
+        self.drawer.actions.setVisible(not opened)
+        self.drawer.scroll.setVisible(opened)
+
+    def show_save_error(self, message):
+        self.hint.setText(message)
+        if self.on_wall and self.drawer.portrait and self.save_button.isVisible():
+            QToolTip.showText(self.save_button.mapToGlobal(self.save_button.rect().bottomLeft()),
+                              message, self.save_button)
 
     @staticmethod
     def switch(layout, text):
@@ -747,24 +803,24 @@ class FreeLayoutEditor(QDialog):
     def save(self):
         name = self.name.text().strip()
         if not name:
-            self.hint.setText('请输入布局名称')
+            self.show_save_error('请输入布局名称')
             return
         if not any(self.pages.values()):
-            self.hint.setText('请先画一个画面格或弹幕格，再保存布局')
+            self.show_save_error('请先画一个画面格或弹幕格，再保存布局')
             return
         for direction, panes in self.pages.items():
             if reason := problem(panes):
-                self.hint.setText(f'{direction}布局无法保存 · {reason}')
+                self.show_save_error(f'{direction}布局无法保存 · {reason}')
                 return
         path = self.path or self.directory / f'{uuid4().hex}.json'
         raw = encode(name, self.pages, self.fitted)
         try:
             if self.path and path.read_text(encoding='utf-8') != self.disk_text:
-                self.hint.setText('此布局已在另一窗口更新，请重新打开后编辑')
+                self.show_save_error('此布局已在另一窗口更新，请重新打开后编辑')
                 return
             write_design(path, raw)
         except OSError as e:
-            self.hint.setText(f'保存失败 · {e}')
+            self.show_save_error(f'保存失败 · {e}')
             return
         self.name.setText(name)
         self.path, self.saved, self.disk_text = path, encode(name, self.pages), raw

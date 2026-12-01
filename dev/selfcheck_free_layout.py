@@ -776,6 +776,8 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertFalse(editor.views.buttons['竖屏'].isEnabled())
         self.assertEqual(sb._layout.indexOf(drawer) + 1, sb._layout.indexOf(sb.account_row))
         self.assertFalse(editor.ratio.compact.isVisible())
+        self.assertTrue(drawer.scroll.isVisible())
+        self.assertEqual(editor.add_video.text(), '')
         self.assertTrue(editor.cards.timer.isActive())
         editor.cancel()
         self.assertTrue(sb.collapsed)
@@ -804,11 +806,28 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertTrue(editor.add_video.isVisible())
             self.assertTrue(editor.ratio.compact.isVisible())
             self.assertTrue(editor.save_button.isVisible())
-            for button in (editor.add_video, editor.add_chat, editor.undo_button, editor.ratio.compact, editor.save_button):
-                self.assertTrue(drawer.body.rect().contains(button.mapTo(drawer.body, button.rect().center())))
-            name = editor.name
-            self.assertTrue(drawer.scroll.viewport().rect().contains(
-                name.mapTo(drawer.scroll.viewport(), name.rect().bottomLeft())))
+            self.assertEqual([editor.add_video.text(), editor.add_chat.text(), editor.undo_button.text()],
+                             ['画面格', '弹幕格', '撤销'])
+            self.assertFalse(drawer.scroll.isVisible())
+            self.assertGreaterEqual(editor.ratio.compact.width(), editor.ratio.compact.sizeHint().width())
+            for control in (editor.name, editor._portrait_more, editor.add_video, editor.add_chat,
+                            editor.undo_button, editor.ratio.compact, editor.save_button):
+                self.assertTrue(drawer.body.rect().contains(
+                    QRect(control.mapTo(drawer.body, QPoint()), control.size())), control.accessibleName())
+            editor._portrait_more.click()
+            APP.processEvents()
+            self.assertEqual(editor._portrait_more.text(), '返回绘制')
+            self.assertTrue(drawer.scroll.isVisible())
+            self.assertGreaterEqual(drawer.scroll.viewport().height(), 70)
+            self.assertTrue(editor.grid_switch.isVisible())
+            self.assertFalse(editor.add_video.isVisible())
+            self.assertEqual(editor.canvas.geometry(), canvas)
+            editor._portrait_more.click()
+            APP.processEvents()
+            self.assertFalse(drawer.scroll.isVisible())
+            with patch('ddm.free_layout_editor.QToolTip.showText') as feedback:
+                editor.save_button.click()
+                self.assertIn('再保存布局', feedback.call_args.args[1])
             editor.ratio.compact.setCurrentText('9:16')
             self.assertTrue(editor.ratio.buttons['9:16'].isChecked())
             self.assertEqual(editor.canvas.creation_ratio, 9/16)
