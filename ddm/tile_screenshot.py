@@ -14,12 +14,13 @@ def screenshot_directory():
 
 
 class TileScreenshot(QObject):
-    finished = Signal(str)
+    finished = Signal(str, str)
 
-    def __init__(self, tile, players):
+    def __init__(self, tile, players, show_notice):
         super().__init__(tile)
         self.tile = tile
         self.players = players
+        self.show_notice = show_notice
         self.finished.connect(self.notify)
 
     def playing_core(self):
@@ -39,7 +40,7 @@ class TileScreenshot(QObject):
             directory.mkdir(parents=True, exist_ok=True)
             future = core.command_async('screenshot-to-file', str(path), 'video')
         except (OSError, RuntimeError, ValueError):
-            self.notify('截图失败，请检查保存目录或当前画面。')
+            self.notify('截图失败，请检查保存目录或当前画面。', '')
             return
         future.add_done_callback(lambda result: self._complete(result, path))
 
@@ -49,12 +50,19 @@ class TileScreenshot(QObject):
         except (CancelledError, OSError):
             saved = False
         try:
-            self.finished.emit(f'截图已保存\n{path}' if saved else '截图失败，未能保存当前画面。')
+            if saved:
+                self.finished.emit('截图已保存：', str(path))
+            else:
+                self.finished.emit('截图失败，未能保存当前画面。', '')
         except RuntimeError:
             # The tile may have been closed while mpv was saving the frame.
             pass
 
-    @Slot(str)
-    def notify(self, message):
-        if self.tile.isVisible():
-            QToolTip.showText(self.tile.mapToGlobal(QPoint(12, 32)), message, self.tile)
+    @Slot(str, str)
+    def notify(self, message, path):
+        if path:
+            self.show_notice(message, file_path=path)
+        else:
+            self.show_notice(message, kind='warning')
+        if self.tile.property('pictureInPicture') and self.tile.isVisible():
+            QToolTip.showText(self.tile.mapToGlobal(QPoint(12, 32)), message + Path(path).name, self.tile)

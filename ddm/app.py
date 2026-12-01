@@ -573,7 +573,9 @@ class MainWindow(QMainWindow):
         self.sidebar.set_sort_mode(str(self.state.get("sort") or "custom"), notify=False)
         self.sidebar.apply_pins(self.state.get("pinned") or [])
         self.sidebar.set_folders(self.state.get("follow_folders") or [])
-        self.shortcuts = configured_shortcuts((self.state.get("ui") or {}).get("shortcuts") or {})
+        ui = self.state.get("ui") or {}
+        self.shortcuts = configured_shortcuts(ui.get("shortcuts") or {},
+                                              migrate_screenshot=not ui.get("screenshot_shortcut_default_q"))
         # 旧版画面弹幕的默认键为 D，随本次默认键调整到 B；其他自定义键保留。
         if (not (self.state.get("ui") or {}).get("danmaku_shortcut_default_b")
                 and self.shortcuts.get("video_danmaku") == "D"):
@@ -827,6 +829,7 @@ class MainWindow(QMainWindow):
                 "pane_layouts": self.wall.pane_danmaku.state(),
                 "shortcuts": dict(self.shortcuts),
                 "danmaku_shortcut_default_b": True,
+                "screenshot_shortcut_default_q": True,
             },
             "pinned": list(self.sidebar.pinned),
             "sort": self.sidebar.sort_mode,
@@ -1305,7 +1308,7 @@ class MainWindow(QMainWindow):
         tile.codecSettingsRequested.connect(lambda t=tile: self._open_tile_codecs(t))
         tile.streamInfoRequested.connect(lambda t=tile: self._open_tile_stream_info(t))
         tile.menu_control.bind_room_navigation(self.settings, self.room_placement.navigation)
-        tile.menu_control.bind_screenshot(self.players)
+        tile.menu_control.bind_screenshot(self.players, self._show_notice)
         tile.liveCatchupToggled.connect(lambda enabled: self.stream_playback.set_live_catchup(tile, enabled))
         tile.muteToggled.connect(self._on_mute_changed)
         tile.volumeChanged.connect(self._on_volume_changed)

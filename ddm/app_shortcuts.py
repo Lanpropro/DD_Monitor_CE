@@ -248,6 +248,8 @@ class AppShortcuts(QObject):
         return window_fullscreen.key_message_point(receiver, timestamp)
 
     def handle_key_press(self, sequence, event):
+        if sequence and sequence == self.host.shortcuts.get('screenshot') and event.isAutoRepeat():
+            return True
         if not sequence or sequence != self.host.shortcuts.get('close_tile'):
             return self.host._handle_shortcut(sequence)
         snapshot, self._close_key = self._close_key, None

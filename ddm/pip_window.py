@@ -3,7 +3,7 @@ import math
 import sys
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, QTimer, Qt
 from PySide6.QtGui import QColor, QCursor, QKeySequence, QPainter, QPainterPath, QPen, QRegion
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QTextEdit, QWidget
 from . import theme
 from .danmaku_widgets import DanmakuPanel
 from .pip_geometry import composition_ratio
@@ -474,6 +474,8 @@ class PictureInPictureWindow(QWidget):
                     any(pressed == sequence for key, sequence in shortcuts.items() if not key.startswith('pip_'))):
                 event.accept()
                 return True
+            return False
+        if action == 'screenshot' and isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit)):
             return False
         event.accept()
         if event.type() == QEvent.ShortcutOverride:
