@@ -1378,6 +1378,60 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual([entry['id'] for entry in editor.values()], [key for key, _label in MENU_ITEMS])
         self.dialog.auto_save.acknowledge()
 
+    def test_tile_browser_menu_defaults_off_and_uses_current_room_and_order(self):
+        from types import SimpleNamespace
+        from ddm.room_navigation import RoomNavigation
+        from ddm.tile_menu import OPEN_ROOM_BROWSER
+        from ddm.tile_widgets import Tile
+
+        editor = self.page(self.dialog.PAGE_INDEX['tray']).tile_menu
+        switch = editor.checks[OPEN_ROOM_BROWSER]
+        self.assertFalse(switch.isChecked())
+        editor.set_choices([{'id': 'reload', 'enabled': True}])
+        self.assertFalse(switch.isChecked())
+        self.assertNotIn(OPEN_ROOM_BROWSER, dict(editor.preview.rows()))
+
+        tile = Tile({'room_id': '123'})
+        self.addCleanup(tile.deleteLater)
+        platform = SimpleNamespace(room_url=lambda room_id: 'https://example.invalid/live/' + room_id.split(':')[1])
+        navigation = RoomNavigation(SimpleNamespace(plugins=SimpleNamespace(platforms={'fixture': platform})))
+        settings = {'tile_context_menu': editor.values()}
+        tile.menu_control.bind_room_navigation(settings, navigation)
+
+        def actions():
+            menu = tile.build_menu()
+            self.addCleanup(menu.deleteLater)
+            return {action.data(): action for action in menu.actions() if not action.isSeparator()}
+
+        self.assertNotIn(OPEN_ROOM_BROWSER, actions())
+        switch.click()
+        editor.move_before(OPEN_ROOM_BROWSER, 'reload')
+        settings['tile_context_menu'] = editor.values()
+        self.assertIn(OPEN_ROOM_BROWSER, dict(editor.preview.rows()))
+        with patch('ddm.room_navigation.webbrowser.open', return_value=True) as browser:
+            ordered = actions()
+            self.assertLess(list(ordered).index(OPEN_ROOM_BROWSER), list(ordered).index('reload'))
+            action = ordered[OPEN_ROOM_BROWSER]
+            self.assertEqual(action.text(), '用默认浏览器打开直播间')
+            action.trigger()
+            browser.assert_called_once_with('https://live.bilibili.com/123')
+            tile.set_room({'room_id': 'fixture:456'})
+            tile.setProperty('fullscreen', True)
+            actions()[OPEN_ROOM_BROWSER].trigger()
+            self.assertEqual(browser.call_args.args, ('https://example.invalid/live/456',))
+            tile.setProperty('fullscreen', False)
+            tile.setProperty('pictureInPictureIndependent', True)
+            self.assertIn(OPEN_ROOM_BROWSER, actions())
+            tile.set_room({'room_id': 'unsupported:789'})
+            self.assertNotIn(OPEN_ROOM_BROWSER, actions())
+            tile.set_room({})
+            self.assertNotIn(OPEN_ROOM_BROWSER, actions())
+            self.assertEqual(browser.call_count, 2)
+
+        editor.set_choices(None)
+        self.assertFalse(switch.isChecked())
+        self.assertNotIn(OPEN_ROOM_BROWSER, dict(editor.preview.rows()))
+
     def test_separate_menu_sections_preserve_drafts_and_save_only_tray_edits(self):
         from ddm.tray_menu import tray_menu_choices
         from ddm.dialogs import TraySettingsPage

@@ -8,6 +8,12 @@ from .ui.slider import SettingsSlider
 class TileContextMenu:
     def __init__(self, host):
         self.host = host
+        self._settings = None
+        self._room_navigation = None
+
+    def bind_room_navigation(self, settings, navigation):
+        self._settings = settings
+        self._room_navigation = navigation
 
     def build_menu(self, *, menu_type) -> QMenu:
         QMenu = menu_type
@@ -97,6 +103,15 @@ class TileContextMenu:
             if not (host.property("pictureInPicture") or host.property("fullscreen")):
                 menu.addAction("切换为弹幕", host.paneEditRequested.emit).setData('switch_danmaku')
             menu.addAction("关闭这一路", lambda: host.closeRequested.emit(host.room)).setData('close')
-        from .tile_menu import arrange_menu
-        arrange_menu(menu, host._video_danmaku_global_settings.get('tile_context_menu'))
+        from .tile_menu import OPEN_ROOM_BROWSER, arrange_menu, menu_choices
+        settings = host._video_danmaku_global_settings if self._settings is None else self._settings
+        choices = settings.get('tile_context_menu')
+        navigation = self._room_navigation
+        if navigation is not None and any(entry['enabled'] and entry['id'] == OPEN_ROOM_BROWSER
+                                          for entry in menu_choices(choices)):
+            url = navigation.room_browser_url(host.room)
+            if url:
+                menu.addAction("用默认浏览器打开直播间",
+                               lambda: navigation.open_room_browser(url)).setData(OPEN_ROOM_BROWSER)
+        arrange_menu(menu, choices)
         return menu
