@@ -626,12 +626,17 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(p.free_layout.accessibleName(), '新建自由布局')
         self.assertEqual(p.free_layout.kind, 'plus')
         viewport = p.scroll.viewport()
+        heading = p.drawn_header.layout().itemAt(0).widget()
+        builtin_heading = p._sections[group][0]
+        self.assertEqual(heading.text(), '我绘制的布局')
         for width in (345, 560):
             p.resize(width, 480)
             APP.processEvents()
-            center = p.drawn_header.mapTo(viewport, p.drawn_header.rect().center())
-            self.assertLessEqual(abs(center.x() - viewport.rect().center().x()), 1)
-            self.assertGreater(center.y(), p._cards[group][-1].mapTo(viewport, p._cards[group][-1].rect().bottomLeft()).y())
+            self.assertEqual(heading.mapTo(viewport, QPoint()).x(),
+                             builtin_heading.mapTo(viewport, QPoint()).x())
+            self.assertGreater(p.free_layout.x(), heading.geometry().right())
+            self.assertGreater(p.drawn_header.mapTo(viewport, QPoint()).y(),
+                               p._cards[group][-1].mapTo(viewport, p._cards[group][-1].rect().bottomLeft()).y())
         self.assertIn('custom_grid9', p.card_ids())
         p.set_group('普通布局')
         self.assertFalse(p.free_layout.isVisible())

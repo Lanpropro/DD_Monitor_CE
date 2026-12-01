@@ -127,7 +127,7 @@ class LayoutPicker(QFrame):
             self.free_layout.setFixedSize(28, 28)
             self.free_layout.clicked.connect(self._open_free_layout)
             row.addWidget(self.free_layout)
-            board_layout.addWidget(self.drawn_header, 0, Qt.AlignHCenter)
+            board_layout.addWidget(self.drawn_header, 0, Qt.AlignLeft)
             self._drawn_grid = QGridLayout()
             self._drawn_grid.setSpacing(self._grid.spacing())
             self._drawn_grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
