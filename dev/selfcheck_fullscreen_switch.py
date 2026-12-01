@@ -100,9 +100,9 @@ def check_window_capture(window):
                 original_video = QRect(tile.video.geometry())
                 original_video_origin = tile.video.mapToGlobal(QPoint())
                 original_bar = QRect(tile.bottom.geometry())
-                original_origin = wall.mapToGlobal(QPoint())
                 sidebar = window.sidebar
                 original_sidebar_size = sidebar.size()
+                original_sidebar_policy = sidebar.sizePolicy()
                 original_account_rect = QRect(sidebar.account_row.geometry())
                 original_rail_rect = QRect(sidebar.navigation.rail.geometry())
                 original_max_height = sidebar.maximumHeight()
@@ -119,13 +119,23 @@ def check_window_capture(window):
                 peers = [pane for pane in (*visible, *panels, window.sidebar) if pane is not tile]
                 entry_exposures, old_bar_paints, exit_exposures, restored_sizes = [], [], [], []
                 exit_bar_modes = []
-                sidebar_repaints = []
+                sidebar_updates = []
                 exit_native = window_fullscreen.exit
+                embedded = [peer for peer in visible if peer is not tile and not peer.bottom.isWindow()]
+
+                def covered_by_video(peer):
+                    center = peer.geometry().center()
+                    hit = wall.childAt(center)
+                    return (tile.video.geometry().contains(tile.mapFrom(wall, center))
+                            and hit is not None and (hit is tile or tile.isAncestorOf(hit)))
 
                 class RestoreEvents(QObject):
                     def eventFilter(self, watched, event):
                         if watched is tile.video and event.type() == QEvent.Resize and tile.property('fullscreen'):
-                            entry_exposures.append((sum(pane.isVisible() for pane in peers), bool(old_bar_paints)))
+                            visible_peers = [pane for pane in peers if pane.isVisible()]
+                            entry_exposures.append((
+                                all(peer in embedded and covered_by_video(peer) for peer in visible_peers),
+                                tile.video.mask().boundingRect() == tile.video.rect(), bool(old_bar_paints)))
                         elif (watched is tile and event.type() == QEvent.Paint and tile.bottom.isHidden()
                               and tile.geometry() == original_panes[0]
                               and event.region().intersects(original_bar)):
@@ -136,14 +146,15 @@ def check_window_capture(window):
                             exit_bar_modes.append((tile.bottom.isHidden(), tile.bottom.qt_composited,
                                                    tile.video.mapToGlobal(QPoint())))
                         elif watched in peers and watched is not window.sidebar and event.type() == QEvent.Show:
-                            exit_exposures.append(QRect(tile.video.geometry()))
+                            exit_exposures.append(tile.video.geometry() == original_video or
+                                                  (watched in embedded and covered_by_video(watched)))
                         return False
 
                 def enter_with_prepared_video(widget):
                     assert tile.video.geometry() == QRect(QPoint(), widget.screen().size()), (
                         'The selected video must be ready before changing the native frame', tile.video.geometry())
-                    assert wall.mapToGlobal(QPoint()) == original_origin, (
-                        'The sidebar layout moved the ordinary wall before the native frame changed')
+                    assert wall.mapTo(root, QPoint()) == QPoint(), (
+                        'The expanded video must start at the client origin before the frame changes')
                     return enter_native(widget)
 
                 def exit_with_prepared_bar(widget, frame):
@@ -158,10 +169,12 @@ def check_window_capture(window):
                     root.resize(fullscreen_size)
                     return result
 
-                repaint_sidebar = window.sidebar.repaint
+                update_sidebar = window.sidebar.update
                 set_sidebar_visible = sidebar.setVisible
 
                 def show_sidebar_with_late_parent_resize(visible):
+                    if visible and sidebar.isHidden():
+                        assert tile.video.geometry() == original_video, tile.video.geometry()
                     if state == Qt.WindowMaximized and visible and sidebar.isHidden():
                         # QWidget::show can activate the still-fullscreen Qt parent layout.
                         root.resize(screen.size())
@@ -173,11 +186,12 @@ def check_window_capture(window):
                         QTimer.singleShot(0, root, restore_parent_size)
                     return set_sidebar_visible(visible)
 
-                def repaint_sidebar_before_video_shrinks():
-                    sidebar_repaints.append((QRect(tile.video.geometry()), sidebar.size(),
-                                             QRect(sidebar.account_row.geometry()),
-                                             QRect(sidebar.navigation.rail.geometry())))
-                    return repaint_sidebar()
+                def update_restored_sidebar(*args):
+                    if not args and sidebar.isVisible():
+                        sidebar_updates.append((QRect(tile.video.geometry()), sidebar.size(),
+                                                QRect(sidebar.account_row.geometry()),
+                                                QRect(sidebar.navigation.rail.geometry())))
+                    return update_sidebar(*args)
 
                 events = RestoreEvents()
                 tile.video.installEventFilter(events)
@@ -190,8 +204,8 @@ def check_window_capture(window):
                 finally:
                     tile.video.removeEventFilter(events)
                     tile.removeEventFilter(events)
-                assert entry_exposures and all(count == 0 and painted for count, painted in entry_exposures), (
-                    'Video expanded before hiding the other panes and painting the old bar area', entry_exposures)
+                assert entry_exposures and all(all(checks) for checks in entry_exposures), (
+                    'First expanded frame needs full clipping, covered peers and the old bar repainted', entry_exposures)
                 QTest.qWait(90)
                 assert window.isFullScreen(), 'The capture target must fill the screen itself'
                 assert window.geometry() == window.screen().geometry()
@@ -219,11 +233,15 @@ def check_window_capture(window):
                             patch.object(user32, 'SetWindowPos', wraps=user32.SetWindowPos) as exit_frame, \
                             patch.object(window_fullscreen, 'exit', side_effect=exit_with_prepared_bar), \
                             patch.object(sidebar, 'setVisible', side_effect=show_sidebar_with_late_parent_resize), \
-                            patch.object(window.sidebar, 'repaint', side_effect=repaint_sidebar_before_video_shrinks):
+                            patch.object(sidebar, 'update', side_effect=update_restored_sidebar), \
+                            patch.object(tile.presentation_control, 'refresh_moved_overlays',
+                                         wraps=tile.presentation_control.refresh_moved_overlays) as repair:
+                        tile._move_repaint_timer.start(0)
                         next(shortcut for shortcut in window._window_shortcuts
                              if shortcut.key().toString() == window.shortcuts['restore']).activated.emit()
                         refresh_meta.assert_not_called()
                         repaint.assert_not_called()
+                        repair.assert_called_with(queued=True)
                         QTest.qWait(90)
                         refresh_meta.assert_called()
                 finally:
@@ -231,15 +249,17 @@ def check_window_capture(window):
                         widget.removeEventFilter(events)
                 assert exit_bar_modes and all(hidden and not composited and origin == original_video_origin
                     for hidden, composited, origin in exit_bar_modes), (
-                    'The normal video must resize directly at its final screen position', exit_bar_modes)
-                assert sidebar_repaints == [(QRect(QPoint(), screen.size()), original_sidebar_size,
-                    original_account_rect, original_rail_rect)], (
-                    'The sidebar must paint at its final size before the video shrinks', sidebar_repaints)
+                    'The normal video must resize directly at its final screen position',
+                    state, original_video_origin, exit_bar_modes)
+                assert sidebar_updates and all(value == (original_video, original_sidebar_size,
+                    original_account_rect, original_rail_rect) for value in sidebar_updates), (
+                    'The sidebar must appear beside a restored-size video', sidebar_updates)
                 assert sidebar.maximumHeight() == original_max_height
                 assert sidebar.minimumHeight() == original_min_height
+                assert sidebar.sizePolicy() == original_sidebar_policy
                 assert root.layout().itemAt(root.layout().indexOf(sidebar)).alignment() == original_alignment
-                assert exit_exposures and all(rect == original_video for rect in exit_exposures), (
-                    'Wall panes were shown before the target video returned to its slot', exit_exposures)
+                assert exit_exposures and all(exit_exposures), (
+                    'Wall panes must stay behind the video until it returns to its slot', exit_exposures)
                 assert not window.isFullScreen() and window.windowState() == original_state
                 assert window.geometry() == original_geometry and wall.geometry() == original_wall
                 assert window.normalGeometry() == normal_geometry
@@ -259,6 +279,47 @@ def check_window_capture(window):
                 assert not player.play.called and not player.release.called
                 assert notice.isVisible() and notice.windowHandle().transientParent() is window.windowHandle()
                 notice.dismiss(animate=False)
+            window.settings['windowed_transparent_controls'] = True
+            try:
+                for peer in visible:
+                    peer._layout_areas()
+                embedded = [peer for peer in visible if peer is not tile]
+                assert embedded and all(peer.bottom.isWindow() and peer.bottom.isVisible() for peer in embedded)
+                old_bar_visible = []
+                layout_video = tile.presentation_control.layout_video_area
+
+                def layout_during_handoff():
+                    if tile.property('fullscreen') and tile.bottom.windowed_overlay:
+                        tile.bottom.sync_windowed_visibility()
+                        old_bar_visible.append(tile.bottom.isVisible())
+                    return layout_video()
+
+                with patch.object(tile.presentation_control, 'layout_video_area', side_effect=layout_during_handoff):
+                    window._on_fullscreen(tile)
+                assert old_bar_visible and not any(old_bar_visible), 'The old windowed bar remapped over the video'
+                assert all(not peer.bottom.isVisible() for peer in embedded)
+                peer = embedded[0]
+                connecting = embedded[1]
+                status = connecting._status_text, connecting._status_detail
+                connecting.set_status('连接失败', detail='无法连接直播间' * 40)
+                try:
+                    connecting.set_status('连接中…')
+                    assert peer.pause_overlay.isHidden()
+                    with patch.object(peer.pause_overlay, 'raise_', wraps=peer.pause_overlay.raise_) as raise_hidden:
+                        window._exit_fullscreen()
+                        raise_hidden.assert_not_called()
+                    assert connecting.spinner._presentation_scale == 1.0
+                    assert connecting.spinner.x() == max(0, (connecting.video.width() - connecting.spinner.width()) // 2)
+                finally:
+                    connecting.set_status(status[0], detail=status[1])
+                assert all(peer.bottom.controls_exposed() for peer in embedded)
+                for peer in embedded:
+                    assert peer.bottom.geometry() == peer.bottom._tile_rect.translated(peer.mapToGlobal(QPoint()))
+            finally:
+                window._exit_fullscreen()
+                window.settings['windowed_transparent_controls'] = False
+                for peer in visible:
+                    peer._layout_areas()
     finally:
         window._exit_fullscreen()
         window.players.pop(tile, None)
@@ -394,10 +455,19 @@ def main():
                 assert not [w for w in set(QApplication.topLevelWidgets())-before_windows if isinstance(w, QLabel)]
                 handoff.bar_paints = dict.fromkeys(handoff.bar_paints, 0)
                 target.bottom.setUpdatesEnabled(False)
+                peer = tiles[3]
+                peer.set_buffering(True)
+                assert peer.isHidden() and not peer.spinner.isHidden()
+                assert peer.pause_overlay.isHidden() and peer.pause_overlay.internalWinId()
                 with patch.object(window.wall, 'relayout', wraps=window.wall.relayout) as relayout, \
+                        patch.object(peer.pause_overlay, 'raise_', wraps=peer.pause_overlay.raise_) as raise_pause, \
+                        patch.object(peer.spinner, 'raise_', wraps=peer.spinner.raise_) as raise_spinner, \
                         patch.object(bar, 'set_fullscreen', side_effect=rebuild_after_video):
                     window._exit_fullscreen()
                     assert relayout.call_count == 0, 'Restoring the original rectangle must not relayout the wall'
+                    assert not raise_pause.called, 'Do not restack a hidden native indicator on an unchanged peer'
+                    assert raise_spinner.called and peer.spinner.isVisible(), 'Show buffering that began during fullscreen'
+                peer.set_buffering(False)
                 assert rebuilt == [True, False] and bar.isVisible()
                 assert handoff.leave and all(handoff.leave), 'Presentation disappeared before peers were restored'
                 assert handoff.leave_bars_ready and all(handoff.leave_bars_ready), 'Presentation disappeared before restored bars painted'

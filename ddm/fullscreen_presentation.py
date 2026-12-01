@@ -2,6 +2,7 @@
 import os
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
+from PySide6.QtGui import QRegion
 from PySide6.QtWidgets import QApplication
 
 from . import window_fullscreen
@@ -100,7 +101,14 @@ class FullscreenPresentation(QObject):
         if native_maximized:
             self._windowed_sidebar_height = self.window.sidebar.height()
         self._visible = [(pane, pane.isVisible()) for pane in (*wall.tiles, *wall_widgets)]
-        self._borders = [border for border in wall._pane_borders.values() if border.isVisible()]
+        # Embedded peers can change visibility behind the selected video. Tool
+        # windows have their own stacking order and must leave before expansion.
+        self._covered_tiles = [pane for pane in wall.tiles if in_main_window and pane is not tile
+                               and pane.isVisible() and not pane.isWindow()]
+        self._visible = [(pane, visible) for pane, visible in self._visible if pane not in self._covered_tiles]
+        # Borders parented to covered peers already follow their owner's visibility.
+        self._borders = [border for border in wall._pane_borders.values()
+                         if border.parentWidget() not in self._covered_tiles and border.isVisible()]
         self._owner_hidden = False
         wall._fullscreen_layout_pending = True
         wall.grid.setEnabled(False)
@@ -116,20 +124,15 @@ class FullscreenPresentation(QObject):
         try:
             bar.hide()
             if in_main_window:
-                # The expanded video shares the wall HWND hierarchy. Hide the
-                # ordinary panes before it can overlap their native controls.
-                self._hide_wall(tile)
-                if native_maximized and bar_visible and not bar.qt_composited:
+                for peer in self._covered_tiles:
+                    if peer.bottom.windowed_overlay:
+                        peer.bottom.hide()
+                if bar_visible and not bar.qt_composited:
                     # Flush the strip the native child bar used to cover before
                     # Windows can expose it at a different client origin.
                     tile.repaint(bar.geometry())
                 # Keep the video in its original HWND hierarchy for window capture.
-                if native_maximized:
-                    geometry = QRect(QPoint(), geometry.size())
-                else:
-                    self.window.setWindowState(Qt.WindowFullScreen)
-                    self._activate_main_layout()
-                    geometry = wall.rect()
+                geometry = QRect(QPoint(), geometry.size())
             else:
                 flags = Qt.Window | Qt.FramelessWindowHint
                 background = (self._show_without_activating
@@ -144,16 +147,31 @@ class FullscreenPresentation(QObject):
             _repolish(tile)
             if not in_main_window:
                 tile.winId()
+            if in_main_window:
+                tile.raise_()
+            # A rounded native window region stays at the old pixel size when
+            # its HWND grows. Fullscreen is rectangular from its first resize.
+            fullscreen_region = QRegion(QRect(QPoint(), geometry.size()))
+            tile.video.setMask(fullscreen_region)
+            tile.video_danmaku.setMask(fullscreen_region)
+            if in_main_window:
+                # Commit the wall origin before growing its child video HWND.
+                self._hide_wall(tile)
+                self._activate_main_layout()
             tile.setGeometry(geometry)
             # Expose the existing video HWND before rebuilding the native bar.
             tile.presentation_control.layout_video_area()
             tile.show()
-            tile.raise_()
-            if native_maximized:
-                # Applying the native frame can dispatch intermediate paints.
-                # Give them the fullscreen video instead of the old video rectangle.
-                self._maximized_frame = window_fullscreen.enter(self.window)
+            for peer in self._covered_tiles:
+                peer.hide()
+            if in_main_window:
+                if native_maximized:
+                    self._maximized_frame = window_fullscreen.enter(self.window)
+                else:
+                    self.window.setWindowState(Qt.WindowFullScreen)
                 self._activate_main_layout()
+            else:
+                tile.raise_()
         finally:
             tile._presentation_changing = False
         tile._layout_areas()
@@ -223,14 +241,11 @@ class FullscreenPresentation(QObject):
             else:
                 self.window.setWindowState(self._windowed_state)
             self._windowed_state = self._windowed_geometry = None
-            # Commit the sidebar's space before resizing the video. Otherwise
-            # the restored-size video is first exposed at the fullscreen origin.
             sidebar = self.window.sidebar
-            sidebar.setVisible(next(visible for pane, visible in self._visible if pane is sidebar))
-            self._activate_main_layout()
-            if sidebar.isVisible():
-                sidebar._refresh_visible_covers()
-                sidebar.repaint()
+            restore_sidebar = next(visible for pane, visible in self._visible if pane is sidebar)
+            # Prepare the peers while the fullscreen video still covers them.
+            for peer in self._covered_tiles:
+                peer.show()
         else:
             wall.pane_danmaku.set_floating_fullscreen_owner(None)
             self._restore_wall(tile, repaint_covered_bars=native_bar)
@@ -254,8 +269,23 @@ class FullscreenPresentation(QObject):
             if not in_main_window:
                 tile.setWindowFlags(self._flags)
                 tile.setAttribute(Qt.WA_ShowWithoutActivating, self._show_without_activating)
+            elif restore_sidebar:
+                # Reserve the sidebar slot without exposing it alongside an
+                # oversized video. Resize the target at the restored origin.
+                sidebar_policy = sidebar.sizePolicy()
+                reserved = sidebar.sizePolicy()
+                reserved.setRetainSizeWhenHidden(True)
+                sidebar.setSizePolicy(reserved)
+                self.window.centralWidget().layout().invalidate()
+                self._activate_main_layout()
             tile.setGeometry(self._geometry)
             tile.presentation_control.layout_video_area()
+            if in_main_window and restore_sidebar:
+                sidebar.setVisible(True)
+                sidebar.setSizePolicy(sidebar_policy)
+                self._activate_main_layout()
+                sidebar._refresh_visible_covers()
+                sidebar.update()
             for pane, visible in self._visible:
                 if pane is tile:
                     pane.setVisible(visible)
@@ -276,14 +306,21 @@ class FullscreenPresentation(QObject):
             wall.update()
             wall.pane_danmaku.set_floating_fullscreen_owner(None)
         wall.fullscreen_tile = None
+        for peer in self._covered_tiles:
+            if peer.bottom.windowed_overlay:
+                peer.bottom.sync_windowed_visibility()
         wall._sync_danmaku_controls()
         tile._layout_areas()
         tile.bottom.setUpdatesEnabled(True)
+        if in_main_window and tile._move_repaint_timer.isActive():
+            # The restored children already have a pending frame. Include the
+            # moved-text repair in it instead of flushing each HWND separately.
+            tile._refresh_moved_overlays(queued=True)
         if native_bar and (not in_main_window or tile.bottom.qt_composited):
             tile.bottom.repaint()
         wall._fullscreen_layout_pending = False
         wall.grid.setEnabled(self._grid_enabled)
-        self._visible = self._borders = []
+        self._visible = self._borders = self._covered_tiles = []
         if self.window.isVisible() and not self.window.testAttribute(Qt.WA_ShowWithoutActivating):
             self.window.activateWindow()
         if dialog is not None and dialog.isVisible():

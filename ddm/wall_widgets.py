@@ -73,6 +73,7 @@ class WallGrid(QWidget):
         self._defer_show = False
         self._pending_reveal: list[Tile] = []
         self._fullscreen_layout_pending = False
+        self._applied_preset_viewport = None
         self._stagger_first: Tile | None = None
         self._sidebar_animating = False
         self._sidebar_layout = None
@@ -186,6 +187,7 @@ class WallGrid(QWidget):
         self._relayout_timer.stop()
         self._cancel_border_drag()
         self._preset_dividers = {}
+        self._applied_preset_viewport = None
         self.layout_id = layout_id
         self.setAcceptDrops(bool(self.snap_grid.size))
         self._danmaku_cell = layouts.danmaku_cell(layout_id)
@@ -380,6 +382,7 @@ class WallGrid(QWidget):
             self._drop_tile(empty)
 
     def _clear(self) -> None:
+        self._applied_preset_viewport = None
         self._cancel_border_drag()
         for border in self._pane_borders.values():
             border.hide()
@@ -452,6 +455,9 @@ class WallGrid(QWidget):
 
     def _relayout_preset(self, apply_visibility=False):
         return self.layout_control.relayout_preset(apply_visibility)
+
+    def _preset_viewport(self):
+        return self.layout_id, self._corner_area(), self.grid.spacing(), self.devicePixelRatioF()
 
     def _sync_pane_borders(self, widgets, dividers):
         return self.layout_control.sync_pane_borders(widgets, dividers, border_type=WallPaneBorder)
@@ -646,12 +652,15 @@ class WallGrid(QWidget):
             if not self._resize_timer.isActive():
                 self._resize_timer.start()
             return
-        if self.fullscreen_tile is None and self.layout_id == "corner":
-            self._relayout_corner()
-            return
         if (self.fullscreen_tile is None and hasattr(self, "_partitions")
-                and self.layout_id in self._partitions):
-            self._relayout_preset()
+                and (self.layout_id == "corner" or self.layout_id in self._partitions)):
+            # The native fullscreen frame can deliver the restored wall size
+            # after the presenter already put the target in its original slot.
+            if self._applied_preset_viewport != self._preset_viewport() or self._resize_on_show:
+                if self.layout_id == "corner":
+                    self._relayout_corner()
+                else:
+                    self._relayout_preset()
             return
         # 兼容未指定预设的旧自动模式，仍由网格布局管理。
         if self.fullscreen_tile is None and self.layout_id == "auto":

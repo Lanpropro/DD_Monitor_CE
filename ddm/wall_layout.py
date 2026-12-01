@@ -228,6 +228,7 @@ class WallLayout:
         minimum = tree.minimum(gap, host._preset_minimum)
         host.setMinimumSize(minimum.width() + margins.left() + margins.right(),
                             minimum.height() + margins.top() + margins.bottom())
+        viewport = host._preset_viewport()
         area = host._corner_area()
         # 顶层窗口尺寸变更可能在下一次事件循环才完成，计算区域也遵守最小尺寸。
         area.setWidth(max(area.width(), minimum.width()))
@@ -274,6 +275,7 @@ class WallLayout:
             host.update(rect)
         host._columns = layouts.BY_ID[host.layout_id]["spec"][1]
         host._sync_pane_borders(widgets, dividers)
+        host._applied_preset_viewport = viewport
 
     def sync_pane_borders(self, widgets, dividers, *, border_type):
         host = self.host
@@ -509,6 +511,7 @@ class WallLayout:
             host.setMinimumSize(minimum_width + margins.left() + margins.right(),
                                 minimum_top + gap + minimum_bottom + margins.top() + margins.bottom())
         area = host._corner_area()
+        viewport = host._preset_viewport()
         tree, weights, widgets, minimum, defaults = host._border_model()
         rectangles, host._divider_rects = host._corner_rectangles(weights, area)
         for cell, rect in rectangles.items():
@@ -535,6 +538,7 @@ class WallLayout:
                     for node, index, _handle, rect, sizes in dividers]
         host.pane_danmaku.dividers = dividers
         host._sync_pane_borders(widgets, dividers)
+        host._applied_preset_viewport = viewport
 
     def set_interactive_resize(self, active: bool) -> None:
         host = self.host
