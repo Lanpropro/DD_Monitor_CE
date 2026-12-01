@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from contextlib import ExitStack
 import zipfile
 
@@ -54,7 +54,6 @@ def check_frame_conversion(app):
         layer._frame(frame)
         assert entered.wait(1) and layer._frame_pending
         for _ in range(50):
-            layer._last_frame = 0
             layer._frame(frame)
         assert len(threads) == 1 and threads[0] != threading.get_ident(), '转换必须在后台且不能堆积任务'
         layer._generation += 1
@@ -62,16 +61,86 @@ def check_frame_conversion(app):
         layer._frame_pool.waitForDone()
         app.processEvents()
         assert layer.image is None and not layer._frame_pending, '过期转换结果不能覆盖新源'
-        layer._last_frame = 0
+        entered.clear()
+        release.clear()
         layer._frame(frame)
+        assert entered.wait(1)
+        newest = image.copy()
+        newest.fill(QColor('#905010'))
+        dropped = SimpleNamespace(isValid=lambda: True, toImage=Mock())
+        layer._frame(dropped)
+        layer._frame(SimpleNamespace(isValid=lambda: True, toImage=lambda: newest))
+        release.set()
         layer._frame_pool.waitForDone()
         app.processEvents()
         assert layer.image == image
+        layer._frame_pool.waitForDone()
+        app.processEvents()
+        assert layer.image == newest and not layer._frame_pending
+        dropped.toImage.assert_not_called()
     finally:
         release.set()
         layer._frame_pool.waitForDone()
         layer.player = None
         root.close()
+
+
+def check_fullscreen_background(app):
+    from types import SimpleNamespace
+    from PySide6.QtCore import QRect
+    from ddm.skins import BackgroundLayer
+    root = QWidget()
+    root.resize(300, 180)
+    layer = BackgroundLayer(root, root)
+    tile = QWidget(root)
+    tile.setGeometry(50, 30, 120, 100)
+    tile.video = QWidget(tile)
+    tile.video.setGeometry(4, 4, 110, 75)
+    output = QRect(5, 5, 80, 60)
+    tile.video.exposed_player_rect = lambda: output
+    tile.video.setMask(QRegion(QRect(10, 0, 80, 70)))
+    root.show()
+    app.processEvents()
+    tile._player_active = True
+    player = SimpleNamespace(_bound_hwnd=int(tile.video.winId()))
+    root.players = {tile: player}
+    root.wall = SimpleNamespace(fullscreen_tile=None)
+    assert not layer._covered_by_video()
+    root.wall.fullscreen_tile = tile
+    assert not layer._covered_by_video(), 'A partially covered wall still needs its background'
+    tile.setGeometry(root.rect())
+    tile.video.setGeometry(tile.rect())
+    tile.video.exposed_player_rect = tile.video.rect
+    assert not layer._covered_by_video(), 'The masked area leaves the wallpaper exposed'
+    tile.video.clearMask()
+    assert layer._covered_by_video()
+    for field in ('hidden', 'inactive', 'detached'):
+        tile.setVisible(field != 'hidden')
+        tile._player_active = field != 'inactive'
+        player._bound_hwnd = 0 if field == 'detached' else int(tile.video.winId())
+        assert not layer._covered_by_video(), field
+    player._bound_hwnd = int(tile.video.winId())
+    layer.player = SimpleNamespace(source=lambda: QUrl('file:///fixture.mp4'))
+    layer.path = 'fixture.mp4'
+    read = []
+    def convert():
+        read.append(True)
+        return QImage(2, 2, QImage.Format_RGB32)
+    frame = SimpleNamespace(isValid=lambda: True, toImage=convert)
+    layer._frame(frame)
+    assert not layer._frame_pending and not read, 'A fully covered wallpaper must skip conversion'
+    layer.frameReady.connect(lambda: None)
+    layer._awaiting_paint = True
+    stale = SimpleNamespace(isValid=lambda: True, toImage=Mock())
+    layer._latest_frame = (layer._generation, stale)
+    layer._frame(frame)
+    layer._frame_pool.waitForDone()
+    app.processEvents()
+    assert read, 'The settings preview still needs frames when the video covers the wall'
+    assert not layer._frame_pending
+    stale.toImage.assert_not_called()
+    layer.player = None
+    root.close()
 
 
 def check_parts(app):
@@ -799,6 +868,7 @@ def main():
     app = QApplication([])
     QFontDatabase.addApplicationFont('C:/Windows/Fonts/msyh.ttc')
     check_frame_conversion(app)
+    check_fullscreen_background(app)
     if '--playback-only' not in sys.argv:
         check_parts(app)
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
