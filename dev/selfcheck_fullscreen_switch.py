@@ -230,11 +230,15 @@ def check_window_capture(window):
                             patch.object(user32, 'SetWindowPos', wraps=user32.SetWindowPos) as exit_frame, \
                             patch.object(window_fullscreen, 'exit', side_effect=exit_with_prepared_bar), \
                             patch.object(sidebar, 'setVisible', side_effect=show_sidebar_with_late_parent_resize), \
-                            patch.object(window.sidebar, 'repaint', side_effect=repaint_sidebar_before_video_shrinks):
+                            patch.object(window.sidebar, 'repaint', side_effect=repaint_sidebar_before_video_shrinks), \
+                            patch.object(tile.presentation_control, 'refresh_moved_overlays',
+                                         wraps=tile.presentation_control.refresh_moved_overlays) as repair:
+                        tile._move_repaint_timer.start(0)
                         next(shortcut for shortcut in window._window_shortcuts
                              if shortcut.key().toString() == window.shortcuts['restore']).activated.emit()
                         refresh_meta.assert_not_called()
                         repaint.assert_not_called()
+                        repair.assert_called_with(queued=True)
                         QTest.qWait(90)
                         refresh_meta.assert_called()
                 finally:

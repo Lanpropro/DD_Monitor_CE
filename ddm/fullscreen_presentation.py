@@ -301,6 +301,10 @@ class FullscreenPresentation(QObject):
         wall._sync_danmaku_controls()
         tile._layout_areas()
         tile.bottom.setUpdatesEnabled(True)
+        if in_main_window and tile._move_repaint_timer.isActive():
+            # The restored children already have a pending frame. Include the
+            # moved-text repair in it instead of flushing each HWND separately.
+            tile._refresh_moved_overlays(queued=True)
         if native_bar and (not in_main_window or tile.bottom.qt_composited):
             tile.bottom.repaint()
         wall._fullscreen_layout_pending = False
