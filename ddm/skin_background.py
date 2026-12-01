@@ -97,11 +97,11 @@ class BackgroundLayer(QWidget):
                     self.sink.videoFrameChanged.connect(lambda frame, source=self.sink:
                         self._frame(frame) if source is self.sink else None)
                     self.player.setSource(QUrl.fromLocalFile(str(asset)))
-                    self._visibility()
             except (OSError, ValueError) as error:
                 self.error = str(error)
                 self.failed.emit(self.error)
         self.setVisible(bool(path))
+        self._visibility()
         self.lower()
         self.update()
 
@@ -187,14 +187,19 @@ class BackgroundLayer(QWidget):
         self.image = None
         self.update()
         self.error = '视频背景无法播放：' + message
+        self._visibility()
         self.failed.emit(self.error)
 
     def _visibility(self):
-        if self.player is None or self.player.source().isEmpty() or self.error:
+        from .continuous_corners import set_wallpaper_animation
+        ready = self.player is not None and not self.player.source().isEmpty() and not self.error
+        visible = self._window.isVisible() and not self._window.isMinimized()
+        animated = bool(ready and visible and self.video_enabled and self.mask < 100)
+        set_wallpaper_animation(self._window, animated)
+        if not ready:
             return
         needs_frame = not self.video_enabled and self.image is None
-        if (self._window.isVisible() and not self._window.isMinimized()
-                and (needs_frame or (self.video_enabled and self.mask < 100))):
+        if animated or (visible and needs_frame):
             self.player.play()
         else:
             self.player.pause()

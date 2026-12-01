@@ -878,7 +878,8 @@ def main():
     if '--parts-only' in sys.argv:
         return
     module.StatusPoller = module.StatsPoller = SilentPoller
-    with tempfile.TemporaryDirectory() as directory, patch.object(config, 'REPO', directory):
+    with tempfile.TemporaryDirectory() as directory, patch.object(config, 'REPO', directory), \
+            patch.object(module.MainWindow, '_check_startup_update'):
         folder = Path(directory)
         image = QImage(160, 90, QImage.Format_RGB32)
         image.fill(QColor('#E95C93'))

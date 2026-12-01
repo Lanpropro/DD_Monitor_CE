@@ -3,12 +3,14 @@
 Qt style sheets only expose circular corner arcs. Keep their layout and text
 rules, and draw the rectangular fills/outlines with one shared path instead.
 """
+from collections import OrderedDict
 from functools import lru_cache
 from hashlib import sha256
+import math
 import re
 from weakref import WeakKeyDictionary
 
-from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QAbstractItemView, QCheckBox, QMenu,
                               QStyle, QStyleOptionButton, QWidget)
@@ -219,7 +221,76 @@ def _image(path):
     return QPixmap(path)
 
 
+_wallpaper_caches = WeakKeyDictionary()
+
+
+class _WallpaperSurfaceCache:
+    """Reuse translucent fills and outlines while wallpaper repaints the same controls."""
+    limit = 12 * 1024 * 1024
+
+    def __init__(self):
+        self.images = OrderedDict()
+        self.bytes = 0
+
+    def draw(self, painter, rect, values, palette):
+        fill = values.get('background-color', values.get('background', 'transparent'))
+        if fill.startswith(('url(', 'qlineargradient', 'qradialgradient')):
+            return False
+        trans = painter.deviceTransform()
+        scale = painter.device().devicePixelRatioF()
+        if (trans.m11() != scale or trans.m22() != scale or trans.m12() or trans.m21()
+                or not trans.isAffine() or painter.opacity() != 1
+                or painter.compositionMode() != QPainter.CompositionMode_SourceOver
+                or not rect.isValid() or values.get('border-image')):
+            return _draw_surface(painter, rect, values, palette)
+        # Begin at a device-pixel boundary. Fractional DPI and nested widget
+        # origins can put the antialiased outline between two physical pixels.
+        dx = (trans.dx() + rect.x() * scale) % 1
+        dy = (trans.dy() + rect.y() * scale) % 1
+        width, height = rect.width(), rect.height()
+        pixels_w, pixels_h = math.ceil(width * scale + dx), math.ceil(height * scale + dy)
+        cost = pixels_w * pixels_h * 4
+        if cost > self.limit // 2:
+            return _draw_surface(painter, rect, values, palette)
+        key = (tuple(values.items()), width, height, scale, dx, dy, QApplication.palette().cacheKey())
+        image = self.images.get(key)
+        if image is None:
+            image = QPixmap(pixels_w, pixels_h)
+            if image.isNull():
+                return _draw_surface(painter, rect, values, palette)
+            image.setDevicePixelRatio(scale)
+            image.fill(Qt.transparent)
+            with QPainter(image) as brush:
+                if not _draw_surface(brush, QRectF(dx / scale, dy / scale, width, height), values, palette):
+                    return False
+            while self.bytes + cost > self.limit:
+                _, oldest = self.images.popitem(last=False)
+                self.bytes -= oldest.width() * oldest.height() * 4
+            self.images[key] = image
+            self.bytes += cost
+        else:
+            self.images.move_to_end(key)
+        painter.drawPixmap(QPointF(rect.x() - dx / scale, rect.y() - dy / scale), image)
+        return True
+
+
+def set_wallpaper_animation(window, active):
+    if active:
+        if window not in _wallpaper_caches:
+            _wallpaper_caches[window] = _WallpaperSurfaceCache()
+    else:
+        _wallpaper_caches.pop(window, None)
+
+
 def _paint(painter, rect, values, palette):
+    if _wallpaper_caches and isinstance(device := painter.device(), QWidget):
+        cache = _wallpaper_caches.get(device.window())
+        if cache is not None and any(key.endswith('radius') for key in values):
+            return cache.draw(painter, rect, values, palette)
+    return _draw_surface(painter, rect, values, palette)
+
+
+def _draw_surface(painter, rect, values, palette):
     radius = _number(values.get('border-radius', '0'))
     radii = tuple(_number(values.get('border-'+corner+'-radius', str(radius)))
                   for corner in ('top-left','top-right','bottom-right','bottom-left'))

@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainterPath
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFontComboBox, QFrame, QLineEdit, QMenu, QPushButton,
                               QToolButton, QVBoxLayout, QWidget)
@@ -90,6 +90,73 @@ class ContinuousCornersTests(unittest.TestCase):
         self.assertEqual(corners._filter.values(button)['border-color'],'#cc3344')
         self.assertEqual(button.size(),before)
         self.assertEqual(button.grab().toImage().pixelColor(button.width()//2,4),QColor('#227744'))
+
+    def test_animated_wallpaper_surfaces_keep_fractional_edges_and_transparency(self):
+        cache = corners._WallpaperSurfaceCache()
+        for scale in (1, 1.25, 1.5, 1.75):
+            images = []
+            for draw in (corners._draw_surface, cache.draw, cache.draw):
+                image = QImage(120, 80, QImage.Format_ARGB32_Premultiplied)
+                image.setDevicePixelRatio(scale)
+                image.fill(QColor('#27252a'))
+                with QPainter(image) as painter:
+                    painter.translate(3.5, 2)
+                    draw(painter, QRectF(5, 4, 52, 30), {
+                        'border-radius': '8px', 'background': 'rgba(23,91,190,0.67)',
+                        'border': '1px solid #13bc93'}, APP.palette())
+                images.append(bytes(image.constBits()))
+            self.assertEqual(images[1], images[2])
+            # Offscreen premultiplication can round twice on antialiased pixels.
+            self.assertLessEqual(max(abs(a-b) for a, b in zip(*images[:2])), 3)
+        self.assertEqual(len(cache.images), 4)
+        with QPainter(image) as painter, patch.object(corners, 'QPixmap') as allocate:
+            self.assertFalse(cache.draw(painter, QRectF(0, 0, 50, 30), {
+                'border-radius': '6px', 'background': 'qlineargradient(x1:0,x2:1)'}, APP.palette()))
+            allocate.assert_not_called()
+
+    def test_animated_wallpaper_cache_tracks_control_state_and_releases_its_budget(self):
+        panel = QPushButton('', self.host)
+        panel.setCheckable(True)
+        panel.setStyleSheet('QPushButton {background: #345678; border-radius: 6px;} '
+                            'QPushButton:checked {background: #227744;}')
+        self.box.addWidget(panel)
+        self.show()
+        corners.set_wallpaper_animation(self.host, True)
+        try:
+            cache = corners._wallpaper_caches[self.host]
+            cache.limit = round(22000 * panel.devicePixelRatioF() ** 2)
+            panel.setFixedSize(100, 24)
+            for width in range(92, 101):
+                panel.setFixedWidth(width)
+                panel.grab()
+                self.assertLessEqual(cache.bytes, cache.limit)
+            self.assertGreater(cache.bytes, 0)
+            for checked, ink in ((True, '#227744'), (False, '#345678')):
+                panel.setChecked(checked)
+                self.assertEqual(panel.grab().toImage().pixelColor(10, 10), QColor(ink))
+        finally:
+            corners.set_wallpaper_animation(self.host, False)
+        self.assertNotIn(self.host, corners._wallpaper_caches)
+
+    def test_video_layer_uses_surface_cache_only_during_visible_animation(self):
+        from types import SimpleNamespace
+        from PySide6.QtCore import QUrl
+        from ddm.skin_background import BackgroundLayer
+        layer = BackgroundLayer(self.host, self.host)
+        layer.player = SimpleNamespace(source=lambda: QUrl('file:///test.mp4'),
+                                       play=lambda: None, pause=lambda: None)
+        self.show()
+        try:
+            for mask, video, active in ((35, True, True), (100, True, False),
+                                        (20, False, False), (20, True, True)):
+                layer.mask, layer.video_enabled = mask, video
+                layer._visibility()
+                self.assertEqual(self.host in corners._wallpaper_caches, active)
+            self.host.hide()
+            self.assertNotIn(self.host, corners._wallpaper_caches)
+        finally:
+            layer.player = None
+            layer._visibility()
 
     def test_ancestor_state_is_read_only_for_state_selectors(self):
         parent = QFrame(self.host)
