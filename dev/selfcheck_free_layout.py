@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QImage, QKeyEvent, QMouseEvent
+from PySide6.QtGui import QColor, QContextMenuEvent, QDragEnterEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QImage, QKeyEvent, QMouseEvent
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -23,6 +23,27 @@ theme.apply('dark')
 
 
 class DrawingTests(unittest.TestCase):
+    def test_delete_key_uses_canvas_selection_and_undo(self):
+        w, c = self.w, self.c
+        panes = [Pane('画面', 1, (0, 0, 200, 200)), Pane('画面', 2, (250, 0, 450, 200)),
+                 Pane('弹幕', 1, (500, 0, 700, 200), 1)]
+        w.commit_edit(panes, 0, indices={0, 1})
+        w.name.setText('AB')
+        w.name.setCursorPosition(0)
+        QTest.keyClick(w.name, Qt.Key_Delete)
+        self.assertEqual(w.name.text(), 'B')
+        self.assertEqual(w.panes, panes)
+        w.preview.click()
+        QTest.keyClick(c, Qt.Key_Delete)
+        self.assertEqual(w.panes, panes)
+        w.preview.click()
+        w.sync(0, {0, 1})
+        QTest.keyClick(c, Qt.Key_Delete)
+        self.assertEqual(w.panes, [replace(panes[2], source=0)])
+        w.undo_button.click()
+        self.assertEqual(w.panes, panes)
+        self.assertEqual(c.indices, {0, 1})
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -560,6 +581,49 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(editor.geometry(), w._content.rect())
         self.assertEqual(editor.panes, [])
         return editor
+
+    def test_right_click_drawn_card_reveals_delete_without_applying(self):
+        w = self.host(1, '2x2')
+        pane = Pane('画面', 1, (0, 0, 500, 500))
+        land, portrait, path = self.save_design(w, [pane], [pane])
+        other, _, other_path = self.save_design(w, [pane])
+        self.assertTrue(w.layout_presets.apply(land))
+        tile = w.wall.tiles[0]
+        w.sidebar.open_layout_picker()
+        p = w.sidebar._picker
+        group = layouts.CUSTOM_GRID_GROUP
+        p.set_group(group)
+
+        def reveal(key):
+            card = next(c for c in p._cards[group] if c.property('layoutId') == key)
+            pos = card.rect().center()
+            QApplication.sendEvent(card, QContextMenuEvent(QContextMenuEvent.Mouse, pos, card.mapToGlobal(pos)))
+            APP.processEvents()
+            actions = p._card_actions
+            self.assertTrue(actions.isVisibleTo(card))
+            button = actions.layout().itemAt(1).widget()
+            self.assertIs(card.childAt(button.mapTo(card, button.rect().center())), button)
+            self.assertLess(card.width() - button.mapTo(card, button.rect().topRight()).x(), 8)
+            self.assertLess(button.mapTo(card, QPoint()).y(), 8)
+            return button
+
+        old = reveal(other)
+        delete = reveal(land)
+        self.assertFalse(old.isVisible())
+        QTest.mouseClick(delete, Qt.LeftButton)
+        self.assertTrue(p.isVisible())
+        self.assertNotIn(land, p.card_ids())
+        self.assertIn(portrait, p.card_ids())
+        self.assertEqual(set(FreeLayouts(directory=self.directory).available()), {other, portrait})
+        self.assertEqual(w.wall.layout_id, land)
+        self.assertIs(w.wall.tiles[0], tile)
+        QTest.mouseClick(reveal(portrait), Qt.LeftButton)
+        self.assertFalse(path.exists())
+        self.assertTrue(other_path.exists())
+        QTest.mouseClick(reveal(other), Qt.LeftButton)
+        self.assertNotIn('我绘制的布局', [h.text() for h in p._sections[group]])
+        self.assertIn('custom_grid9', p.card_ids())
+        p.close()
 
     def drop(self, editor, rid, x, y):
         c = editor.canvas

@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 
 from . import layouts, theme
 from .panel_resize import resize_edges, resized_rect, set_resize_cursor
-from .ui import ActionButton, ElidedLabel, SegmentedControl, TitleLabel
+from .ui import ActionButton, ElidedLabel, NavigationButton, SegmentedControl, TitleLabel
 
 
 class _LayoutCard(QToolButton):
@@ -44,6 +44,7 @@ class LayoutPicker(QFrame):
         self.setMouseTracking(True)
         self._choosing_edit = False
         self._drawing = {}
+        self._card_actions = None
         self.presets_page = None
         self.custom_layouts_page = None
         self.layout_presets = getattr(presets_host, 'layout_presets', None)
@@ -144,7 +145,7 @@ class LayoutPicker(QFrame):
                 direction = '竖屏' if layouts.is_portrait_layout(key) else '横屏'
                 group.append(dict(id=key, name=f'{page.name} · {direction}',
                                   section='我绘制的布局' if index == 0 else '',
-                                  hint=f'{page.name} · {direction}\n{page.video_count} 个画面格，{len(page.sources)} 个弹幕格'))
+                                  hint=f'{page.name} · {direction}\n{page.video_count} 个画面格，{len(page.sources)} 个弹幕格\n右键显示编辑和删除按钮'))
         for index, item in enumerate(group):
             section = self._section(name, index, item)
             if section:
@@ -260,6 +261,7 @@ class LayoutPicker(QFrame):
         QApplication.instance().installEventFilter(self)
 
     def hideEvent(self, event):
+        self._hide_card_actions()
         QApplication.instance().removeEventFilter(self)
         self._drawing.clear()
         self._resize_gesture = None
@@ -305,6 +307,7 @@ class LayoutPicker(QFrame):
     def set_group(self, name: str) -> None:
         if name not in self._cards:
             return
+        self._hide_card_actions()
         self._group = name
         self._choosing_edit = False
         with QSignalBlocker(self.tabs):
@@ -392,15 +395,73 @@ class LayoutPicker(QFrame):
         self.close()
         self.layout_presets.edit(layout_id)
 
+    def _hide_card_actions(self):
+        if self._card_actions is not None:
+            self._card_actions.hide()
+            self._card_actions = None
+
+    def _show_card_actions(self, card, key):
+        self._hide_card_actions()
+        if card.layout() is None:
+            overlay = QVBoxLayout(card)
+            overlay.setContentsMargins(3, 3, 3, 3)
+            actions = QWidget(card)
+            row = QHBoxLayout(actions)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(2)
+            edit = NavigationButton('编辑自由布局', 'rename', actions)
+            remove = NavigationButton('删除' + card.text(), 'close', actions)
+            edit.clicked.connect(lambda: self._open_free_layout(key=key))
+            remove.clicked.connect(lambda: self._delete_free(key))
+            for button in (edit, remove):
+                button.setFixedSize(24, 24)
+                row.addWidget(button)
+            overlay.addWidget(actions, 0, Qt.AlignTop | Qt.AlignRight)
+        self._card_actions = card.layout().itemAt(0).widget()
+        self._card_actions.show()
+
     def _layout_menu(self, card, point):
         from .layout_presets_ui import edit_shortcut
         base = card.property('layoutId')
+        if base in self._free_pages:
+            self._show_card_actions(card, base)
+            return
+        self._hide_card_actions()
         menu = QMenu(card)
         menu.aboutToHide.connect(menu.deleteLater)
-        if base in self._free_pages:
-            menu.addAction('编辑自由布局', lambda: self._open_free_layout(key=base))
-        else:
-            if layouts.capacity(base) > 1:
-                menu.addAction('修改布局', lambda: self._edit_layout(base))
-            menu.addAction('设置快捷键', lambda: edit_shortcut(self, self.layout_presets, base))
+        if layouts.capacity(base) > 1:
+            menu.addAction('修改布局', lambda: self._edit_layout(base))
+        menu.addAction('设置快捷键', lambda: edit_shortcut(self, self.layout_presets, base))
         menu.popup(card.mapToGlobal(point))
+
+    def _delete_free(self, key):
+        library = self.layout_presets.free
+        try:
+            library.delete(key)
+        except (OSError, ValueError) as error:
+            self.current_label.setText(f'删除布局失败 · {error}')
+            return
+        self._hide_card_actions()
+        pair = library.read_pair(key)
+        prefix = key.rsplit(':', 1)[0] + ':'
+        group = layouts.CUSTOM_GRID_GROUP
+        cards = self._cards[group]
+        for card in cards[:]:
+            lid = card.property('layoutId')
+            if lid.startswith(prefix) and lid not in pair:
+                self._drawing.pop(lid, None)
+                self._free_pages.pop(lid)
+                cards.remove(card)
+                self._grid.removeWidget(card)
+                card.hide()
+                card.deleteLater()
+        remaining = [card for card in cards if card.property('layoutId') in self._free_pages]
+        if remaining:
+            remaining[0].setProperty('layoutSection', '我绘制的布局')
+        else:
+            heading = self._sections[group].pop()
+            self._grid.removeWidget(heading)
+            heading.hide()
+            heading.deleteLater()
+        self._grid_arrangement = None
+        self._reflow()

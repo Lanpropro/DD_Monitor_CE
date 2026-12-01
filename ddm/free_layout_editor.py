@@ -3,7 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QIODevice, QPoint, QRectF, QSaveFile, QSize, Qt
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QMessageBox, QSizeGrip, QVBoxLayout)
@@ -14,7 +14,7 @@ from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
 from .free_layout_tools import DrawingDrawer, DrawingRatios
 from .sidebar_navigation import NavigationButton
-from .free_layout_wall import PAGE_KEY, FreePage, default_directory
+from .free_layout_wall import PAGE_KEY, FreePage, default_directory, write_design
 from .ui import ActionButton, HintLabel, SegmentedControl, SelectControl, ToggleSwitch
 from .window_chrome import install_window_chrome
 
@@ -74,14 +74,6 @@ def thumbnail(panes, portrait=False):
                          .adjusted(.6, .6, -.6, -.6), QColor('#64a995' if p.kind == '弹幕' else '#587f9b'))
     painter.end()
     return QIcon(pix)
-
-
-def write_design(path, raw):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    file = QSaveFile(str(path))
-    payload = raw.encode('utf-8')
-    if not file.open(QIODevice.WriteOnly) or file.write(payload) != len(payload) or not file.commit():
-        raise OSError(file.errorString())
 
 
 class FreeLayoutEditor(QDialog):
@@ -234,6 +226,7 @@ class FreeLayoutEditor(QDialog):
             side.addLayout(actions)
         self.duplicate = self.icon_button(actions, '复制格子', 'copy', self.duplicate_selected)
         self.delete = self.icon_button(actions, '移除', 'clear', self.delete_selected)
+        self.delete.setToolTip('移除选中的格子（Delete）')
         self.undo_button = self.icon_button(actions, '撤销', 'undo', self.undo)
         self.preview = self.icon_button(actions, '锁定预览', 'eye', self.lock)
         self.preview.setCheckable(True)
@@ -288,6 +281,7 @@ class FreeLayoutEditor(QDialog):
         self.canvas.roomDropped.connect(self.drop_room)
         self.canvas.selected.connect(self.selection)
         self.canvas.groupRequested.connect(self.group_selection)
+        self.canvas.deleteRequested.connect(self.delete_selected)
         self.canvas.escapeRequested.connect(self.escape_tool)
         self.canvas.message.connect(self.hint.setText)
         self.source.activated.connect(self.bind_combo)
