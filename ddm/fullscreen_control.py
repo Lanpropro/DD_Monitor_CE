@@ -62,7 +62,7 @@ class FullscreenControl:
         if tile not in host.wall.tiles or not tile.room.get("room_id"):
             return
         host._cancel_interactive_resize()
-        if host._fullscreen_tile is None and host.wall.layout_id in layouts.BY_ID:
+        if host._fullscreen_tile is None and (host.wall.free_page or host.wall.layout_id in layouts.BY_ID):
             host._room_preset_fullscreen_layout = deepcopy(host.room_preset_snapshot()["layout"])
         if host._fullscreen_tile is tile:
             host._exit_fullscreen()

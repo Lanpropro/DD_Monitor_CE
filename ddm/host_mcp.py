@@ -48,7 +48,7 @@ def dispatch(host, request):
         return dict(pages=[dict(id=key, label=label) for key, label in SETTINGS_PAGES])
     presets = host.layout_presets
     if operation == 'layouts':
-        return dict(builtin=list(layouts.BY_ID), saved=list(presets.items))
+        return dict(builtin=list(layouts.BY_ID), saved=[*presets.items, *presets.free.available()])
     if host._closing or host._fullscreen_tile is not None:
         raise ValueError('host-busy')
     if operation == 'settings_open':
@@ -94,9 +94,12 @@ def dispatch(host, request):
                     sync_ms=round((time.perf_counter() - started) * 1000, 3))
     if operation == 'set_layout':
         key = request['layout']
-        if type(key) is not str or key not in layouts.BY_ID and key not in presets.items:
+        if type(key) is str and key.startswith('free:'):
+            if not presets.apply(key):
+                raise ValueError('unknown-layout')
+        elif type(key) is not str or key not in layouts.BY_ID and key not in presets.items:
             raise ValueError('unknown-layout')
-        if key in layouts.BY_ID:
+        elif key in layouts.BY_ID:
             presets.select_builtin(key)
         else:
             presets.apply(key)

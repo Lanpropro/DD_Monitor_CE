@@ -2,6 +2,7 @@
 from itertools import accumulate, pairwise
 import math
 from PySide6.QtCore import QRect, QSize, QTimer, Qt, Signal
+from PySide6.QtGui import QRegion
 from . import layouts, resize_layout, snap_grid, theme
 from .tile_widgets import Tile
 
@@ -9,6 +10,36 @@ from .tile_widgets import Tile
 class WallLayout:
     def __init__(self, host):
         self.host = host
+
+    def relayout_live_switch(self):
+        wall = self.host
+        wall._switching_live = sum(tile._player_active and tile.isVisible() for tile in wall.tiles) > 1
+        try:
+            wall.relayout(force=True)
+        finally:
+            wall._switching_live = False
+
+    def defer_switch_restack(self, tile):
+        wall = self.host
+        if not wall._switching_live or not tile._player_active or tile._overlay_visible or tile.underMouse():
+            return False
+        # All hit boxes and video clips are already at their final coordinates.
+        # Resizing sibling HWNDs preserves their order. Repair one idle pane per frame.
+        wall._pending_restacks[tile] = None
+        if not wall._restack_timer.isActive():
+            wall._restack_timer.start()
+        return True
+
+    def restack_next_tile(self):
+        wall = self.host
+        while wall._pending_restacks:
+            tile = next(iter(wall._pending_restacks))
+            del wall._pending_restacks[tile]
+            if tile in wall.tiles and tile.isVisible():
+                tile.raise_overlays()
+                break
+        if not wall._pending_restacks:
+            wall._restack_timer.stop()
 
     def capacity(self) -> int:
         """当前布局能放几路；自动布局返回 0（格子数跟着房间数走）。"""
@@ -19,6 +50,8 @@ class WallLayout:
 
     def cells(self) -> list:
         host = self.host
+        if host.free_page:
+            return host.free_page.cells
         layout = layouts.BY_ID.get(host.layout_id)
         if not layout or not layout.get("spec"):
             return []
@@ -27,6 +60,8 @@ class WallLayout:
     def cell_order(self) -> list[int]:
         """画面格子依次用哪些 cell（跳过弹幕占的那一格）。"""
         host = self.host
+        if host.free_page:
+            return list(range(host.free_page.video_count))
         cells = host._cells()
         if host.pane_danmaku.custom:
             return list(range(len(cells)))
@@ -98,17 +133,19 @@ class WallLayout:
             host._resize_pending = False
         host.ensure_slots()          # 按布局补空位
         host._sync_danmaku_controls()
-        if not host.tiles:
+        if not host.tiles and not host.free_page:
             return
         layout = layouts.BY_ID.get(host.layout_id)     # 老配置可能存着已经删掉的布局
         spec = None if layout is None else layout.get("spec")
-        if not force and spec is None:
+        if not force and spec is None and not host.free_page:
             # 自动模式：列数没变就不用重排
             if host._auto_columns() == host._columns:
                 return
-        host._clear()
-        for widget in host.pane_danmaku.wall_widgets():
-            widget.hide()
+        manual = host.fullscreen_tile is None and (host.free_page is not None or spec is not None)
+        host._clear(keep_borders=manual)
+        if not manual:
+            for widget in host.pane_danmaku.wall_widgets():
+                widget.hide()
 
         if host.fullscreen_tile is not None:
             for tile in host.tiles:
@@ -119,6 +156,10 @@ class WallLayout:
                     tile.setVisible(False)
             host.grid.setColumnStretch(0, 1)
             host.grid.setRowStretch(0, 1)
+            return
+
+        if host.free_page:
+            self.relayout_free(apply_visibility=True)
             return
 
         if host.layout_id == "corner":
@@ -143,6 +184,57 @@ class WallLayout:
         host = self.host
         return {identifier: {key: list(values) for key, values in ratios.items()}
                 for identifier, ratios in host._layout_ratios.items() if ratios}
+
+    def relayout_free(self, apply_visibility=False):
+        host = self.host
+        if host.picture_in_picture_tiles is not None or host._fullscreen_layout_pending:
+            return
+        page = host.free_page
+        area = host._corner_area()
+        if area.isEmpty():
+            return
+        rects = page.geometry(area, layouts.is_portrait_layout(host.layout_id))
+        panes = host.pane_danmaku
+        panes.rectangles = rects
+        panes.dividers = []
+        host._divider_rects = page.borders(rects)
+        host._resize_on_show = False
+        widgets = host._preset_widgets()
+        for i, widget in widgets.items():
+            if i not in rects or widget is None:
+                continue
+            if apply_visibility:
+                widget.setMinimumSize(0, 0)
+                if page.panes[i].overlay:
+                    widget.setAttribute(Qt.WA_NativeWindow)
+            if widget.geometry() != rects[i]:
+                widget.setGeometry(rects[i])
+            if apply_visibility:
+                if isinstance(widget, Tile) and host._defer_show and widget is not host._stagger_first:
+                    host._pending_reveal.append(widget)
+                else:
+                    widget.show()
+            border = host._pane_borders.get(widget)
+            if border is None:
+                from .wall_border import WallPaneBorder
+                border = host._pane_borders[widget] = WallPaneBorder(widget, host)
+            targets = {edge: (i, edge) for edge in ('left', 'right', 'top', 'bottom')}
+            if border.targets != targets or border.size() != widget.size() or border.isHidden():
+                border.sync(targets)
+        if apply_visibility:
+            for tile in host.tiles[page.video_count:]:
+                tile.hide()
+            for widget in panes.wall_widgets():
+                if widget not in widgets.values():
+                    widget.hide()
+            for i in page.sources:
+                if page.panes[i].overlay and i in widgets:
+                    widgets[i].raise_()
+        occlusion = QRegion()
+        for i in page.sources:
+            if page.panes[i].overlay and i in widgets and not widgets[i].isHidden():
+                occlusion |= widgets[i].geometry()
+        host.set_free_overlay_region(occlusion)
 
     def set_preset_ratios(self, identifier, ratios):
         if identifier == 'corner':
@@ -327,6 +419,8 @@ class WallLayout:
 
     def reset_border(self, border, edges):
         host = self.host
+        if host.free_page:
+            return
         if host.fullscreen_tile is not None or not border.isVisible() or not edges:
             return
         host._cancel_border_drag()
@@ -566,3 +660,5 @@ class WallLayout:
             host._relayout_corner()
         elif host.layout_id in host._partitions:
             host._relayout_preset()
+        elif host.free_page:
+            self.relayout_free()

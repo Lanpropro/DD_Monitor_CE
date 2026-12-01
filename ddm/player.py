@@ -155,7 +155,7 @@ class TilePlayer(QObject):
             setattr(self.player, name.replace("-", "_"), value)
 
     def request_video_frame(self):
-        if self.player is None or self._released or self.silent:
+        if self.player is None or self._released:
             return None
         session = self.play_session
 
@@ -345,6 +345,11 @@ class TilePlayer(QObject):
             self._hls_proxy.stop()
             self._hls_proxy = None
         self._media = None
+
+    def request_stop(self) -> None:
+        """Let a retiring wall of decoders start stopping before release waits on each core."""
+        if self.player is not None and not self._released:
+            self.player.command_async("stop")
 
     def stop(self, *, keep_core: bool = False) -> None:
         if self._released:

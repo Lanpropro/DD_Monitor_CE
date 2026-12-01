@@ -19,10 +19,12 @@ class RoomPresetController:
         dm = None if custom else (layouts.danmaku_cell(identifier) if
             layouts.is_portrait_layout(identifier) else wall._danmaku_cell)
         pane_layout = dict(id=identifier, ratios=ratios, danmaku_cell=dm)
-        if custom:
+        if wall.free_page:
+            pane_layout['free'] = wall.free_page.state()
+        elif custom:
             panes = wall.pane_danmaku
             pane_layout["panels"] = encode_panels(panes.bindings(), panes.cell_for_tile)
-        order = [cell for cell in range(layouts.capacity(identifier)) if cell != dm]
+        order = wall._cell_order() if wall.free_page else [cell for cell in range(layouts.capacity(identifier)) if cell != dm]
         saved_layout = (host._room_preset_fullscreen_layout if host._fullscreen_tile is not None else None)
         return room_presets.validate({"layout": deepcopy(saved_layout) if saved_layout else pane_layout,
             "slots": [dict(cell=cell, room_id=str(tile.room.get("room_id") or ""),
@@ -92,6 +94,11 @@ class RoomPresetController:
             raise ValueError("组合数据版本暂不支持")
         record = next((item for item in host.room_presets["items"] if item.get("id") == preset_id), None)
         snapshot = room_presets.validate(record)
+        return self.apply_snapshot(snapshot, preset_id)
+
+    def apply_snapshot(self, snapshot, preset_id=""):
+        """Apply validated slots, reserving their current players before filling empty cells."""
+        host = self.host
         if room_presets.same(snapshot, host.room_preset_snapshot()):
             if host._active_room_preset_id != preset_id:
                 host._active_room_preset_id = preset_id
@@ -123,7 +130,8 @@ class RoomPresetController:
         if affected:
             from PySide6.QtWidgets import QMessageBox
             names = "、".join(str(tile.room.get("uname") or tile.room.get("room_id")) for tile in affected)
-            if QMessageBox.question(host, "恢复直播间组合", f"将结束以下直播间的录制后恢复组合：\n{names}\n是否继续？",
+            action = "恢复直播间组合" if preset_id else "应用自由布局"
+            if QMessageBox.question(host, action, f"{action}将结束以下直播间的录制：\n{names}\n是否继续？",
                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
                 return False
         if host._fullscreen_tile is not None:
@@ -150,6 +158,9 @@ class RoomPresetController:
                         host.wall._drop_tile(tile)
             host.wall.tiles = assigned
             identifier = snapshot["layout"]["id"]
+            if 'free' in snapshot['layout']:
+                from .free_layout_wall import FreePage
+                host.wall.free_layouts.applied[identifier] = FreePage.from_state(snapshot['layout']['free'])
             portrait = layouts.is_portrait_layout(identifier)
             previous_orientation, previous_layout = host.orientation, host.wall.layout_id
             host.wall.pane_danmaku.settings.pop(identifier, None)
@@ -163,7 +174,7 @@ class RoomPresetController:
             host.wall._danmaku_cell = snapshot["layout"]["danmaku_cell"]
             if identifier == "corner":
                 host.wall.restore_corner_ratios(snapshot["layout"]["ratios"])
-            else:
+            elif not host.wall.free_page:
                 host.wall._layout_ratios[identifier] = deepcopy(snapshot["layout"]["ratios"])
             if portrait != (host.orientation == "portrait"):
                 host._reshape_window(portrait)

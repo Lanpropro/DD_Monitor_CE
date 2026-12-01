@@ -1,5 +1,6 @@
 """轻量界面动效；尊重 Windows 的系统动画开关。"""
 import ctypes
+import math
 import sys
 
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QPoint, QPointF, QRectF, QPropertyAnimation, Qt, QVariantAnimation
@@ -24,6 +25,19 @@ def enabled() -> bool:
         if ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(allowed), 0):
             return bool(allowed.value)
     return True
+
+
+def spring_step(value, velocity, target, elapsed, *, response=.5, damping_ratio=.84):
+    """Advance one interruptible spring in small steps, including after a delayed UI frame."""
+    elapsed = min(.08, elapsed)
+    steps = max(1, math.ceil(elapsed * 120))
+    dt = elapsed / steps
+    omega = 2 * math.pi / response
+    stiffness, damping = omega * omega, 2 * damping_ratio * omega
+    for _ in range(steps):
+        velocity += (-damping * velocity - stiffness * (value - target)) * dt
+        value += velocity * dt
+    return value, velocity
 
 
 class AnimatedDialog(QDialog):

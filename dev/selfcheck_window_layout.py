@@ -32,12 +32,12 @@ class Host:
         self.orientation, self._layout_by_orientation, self._pending_layout = 'landscape', {}, ''
         self.state, self._applying_room_preset, self._settling_resize = {}, False, False
         self.settings = {}
-        self.layout_presets = SimpleNamespace(overrides={})
+        self.layout_presets = SimpleNamespace(overrides={}, free=SimpleNamespace(applied={}))
         self.picture_in_picture = Mock(active=False, moves_main_wall=False)
         self._root_layout, self._content, self.sidebar = Mock(), Mock(), Mock()
         self._root_layout.isEnabled.return_value = True
         self._root_layout.indexOf.side_effect = lambda widget: 0 if widget is self.sidebar else 1
-        self.wall = SimpleNamespace(layout_id='2x2', tiles=[], _capacity=lambda: 4,
+        self.wall = SimpleNamespace(layout_id='2x2', free_page=None, tiles=[], _capacity=lambda: 4,
             pane_danmaku=SimpleNamespace(settings={}, reset_preset=Mock(return_value=False)),
             relayout=Mock(), reset_layout_ratios=Mock(), setMinimumSize=Mock(),
             set_interactive_resize=Mock())
@@ -142,17 +142,37 @@ class WindowLayoutTests(unittest.TestCase):
         current, hidden, empty = Tile('current', True), Tile('hidden', True), Tile('', False)
         hidden.hide = Mock()
         host.wall.tiles, host.wall._capacity = [current, hidden, empty], lambda: 1
-        host.wall._drop_tile = Mock(side_effect=host.wall.tiles.remove)
+        host.wall._drop_tile = Mock(side_effect=lambda tile, *, stagger: host.wall.tiles.remove(tile))
         host._fullscreen_tile = None
         host.plugins = Mock()
         host.recorder = SimpleNamespace(sessions={hidden: object()})
         host._preset_retired_tiles = set()
         host.window_layout.clear_layout_overflow()
         host._clear_tile_room.assert_called_once_with(hidden)
-        host.wall._drop_tile.assert_called_once_with(empty)
+        host.wall._drop_tile.assert_called_once_with(empty, stagger=False)
         hidden.hide.assert_called_once_with()
         self.assertEqual(host.wall.tiles, [current])
         self.assertEqual(host._preset_retired_tiles, {hidden})
+
+    def test_free_layout_requests_all_discarded_decoders_to_stop_before_releasing_any(self):
+        host = Host()
+        kept, first, second, recording = [Tile(str(i), True) for i in range(4)]
+        host.wall.tiles, host.wall._capacity, host.wall.free_page = [kept, first, second, recording], lambda: 1, object()
+        host.wall._drop_tile = Mock(side_effect=lambda tile, *, stagger: host.wall.tiles.remove(tile))
+        host._fullscreen_tile, host.plugins, host._pending_capture = None, Mock(), {}
+        host.recorder, host._preset_retired_tiles = SimpleNamespace(sessions={recording: object()}), set()
+        host.players = {tile: Mock() for tile in host.wall.tiles}
+        order = []
+        for tile in host.wall.tiles:
+            tile.hide = Mock()
+            host.players[tile].request_stop.side_effect = lambda t=tile: order.append(('stop', t))
+        host._clear_tile_room.side_effect = lambda tile: order.append(('clear', tile))
+        host.window_layout.clear_layout_overflow()
+        self.assertEqual(order, [('stop', first), ('stop', second), ('clear', first),
+                                 ('clear', second), ('clear', recording)])
+        recording.hide.assert_called_once_with()
+        self.assertEqual(host.wall.tiles, [kept])
+        self.assertEqual(host._preset_retired_tiles, {recording})
 
     def test_shrinking_keeps_sound_at_position_and_preserves_player_identity(self):
         host = Host()

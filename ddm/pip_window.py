@@ -45,6 +45,8 @@ class PictureInPictureButton(QPushButton):
                           else QColor(45, 49, 55, 210) if active else QColor(0, 0, 0, 170))
         else:
             background = theme.qcolor(theme.ACCENT) if active else QColor(0, 0, 0, 170)
+        if self.kind == 'apply_layout' and self.isDown():
+            background = theme.qcolor(theme.ACCENT).darker(125)
         painter.setBrush(background)
         painter.drawEllipse(QRectF(self.rect()))
         painter.setPen(QPen(QColor('#e7ebf0'), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -53,6 +55,14 @@ class PictureInPictureButton(QPushButton):
             for x in (6, 13):
                 for y in (6, 13):
                     painter.drawRoundedRect(QRectF(x, y, 5, 5), 1, 1)
+        elif self.kind == 'apply_layout':
+            # An arrow carries the miniature wall onto the larger canvas.
+            painter.drawRoundedRect(QRectF(4, 12, 8, 7), 1.3, 1.3)
+            painter.drawLine(7, 5, 19, 5)
+            painter.drawLine(19, 5, 19, 16)
+            painter.drawLine(10, 14, 16, 8)
+            painter.drawLine(12, 8, 16, 8)
+            painter.drawLine(16, 8, 16, 12)
         elif self.kind == 'pin':
             painter.drawLine(9, 6, 15, 6)
             painter.drawLine(10, 6, 9, 12)
