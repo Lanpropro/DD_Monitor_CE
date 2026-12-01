@@ -233,6 +233,10 @@ class FullscreenBar(QWidget):
         if not self.windowed_overlay:
             return
         tile = self.parentWidget()
+        target = getattr(tile.parentWidget(), 'fullscreen_tile', None)
+        if target is not None and target is not tile and not target.isWindow():
+            self.hide()
+            return
         owner = tile.window()
         auto_hide = getattr(owner, 'settings', {}).get('windowed_auto_hide_controls', False)
         composited = self.qt_composited
