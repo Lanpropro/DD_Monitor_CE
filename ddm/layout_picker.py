@@ -93,7 +93,12 @@ class LayoutPicker(QFrame):
         self.scroll.setWidgetResizable(True)
         board = QWidget()
         board.setObjectName('LayoutPresetBoard')
-        self._grid = QGridLayout(board)
+        board_layout = QVBoxLayout(board)
+        board_layout.setContentsMargins(0, 0, 0, 0)
+        board_layout.setSpacing(8)
+        board_layout.setAlignment(Qt.AlignTop)
+        self._grid = QGridLayout()
+        board_layout.addLayout(self._grid)
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setSpacing(8)
         self._grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
@@ -113,10 +118,21 @@ class LayoutPicker(QFrame):
             self.custom_layouts_page = LayoutPresetsPage(self, presets_host)
             outer.addWidget(self.custom_layouts_page, 1)
         if self.layout_presets is not None:
-            footer = QHBoxLayout()
-            self.free_layout = ActionButton('新建自由布局', self)
+            self.drawn_header = QWidget(board)
+            row = QHBoxLayout(self.drawn_header)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(4)
+            row.addWidget(QLabel('我绘制的布局', objectName='SectionLabel'))
+            self.free_layout = NavigationButton('新建自由布局', 'plus', self.drawn_header)
+            self.free_layout.setFixedSize(28, 28)
             self.free_layout.clicked.connect(self._open_free_layout)
-            footer.addWidget(self.free_layout)
+            row.addWidget(self.free_layout)
+            board_layout.addWidget(self.drawn_header, 0, Qt.AlignHCenter)
+            self._drawn_grid = QGridLayout()
+            self._drawn_grid.setSpacing(self._grid.spacing())
+            self._drawn_grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+            board_layout.addLayout(self._drawn_grid)
+            footer = QHBoxLayout()
             footer.addStretch(1)
             self.edit_button = ActionButton('修改布局', self)
             self.edit_button.clicked.connect(self._request_edit)
@@ -141,10 +157,9 @@ class LayoutPicker(QFrame):
         cards, sections = [], []
         if name == layouts.CUSTOM_GRID_GROUP:
             group = list(group)
-            for index, (key, page) in enumerate(self._free_pages.items()):
+            for key, page in self._free_pages.items():
                 direction = '竖屏' if layouts.is_portrait_layout(key) else '横屏'
                 group.append(dict(id=key, name=f'{page.name} · {direction}',
-                                  section='我绘制的布局' if index == 0 else '',
                                   hint=f'{page.name} · {direction}\n{page.video_count} 个画面格，{len(page.sources)} 个弹幕格\n右键显示编辑和删除按钮'))
         for index, item in enumerate(group):
             section = self._section(name, index, item)
@@ -202,7 +217,12 @@ class LayoutPicker(QFrame):
             self._grid.takeAt(self._grid.count() - 1)
         headings = iter(self._sections[self._group])
         row = column = 0
+        drawn = 0
         for card in cards:
+            if card.property('layoutId') in self._free_pages:
+                self._drawn_grid.addWidget(card, drawn // columns, drawn % columns)
+                drawn += 1
+                continue
             if card.property('layoutSection'):
                 if column:
                     row, column = row + 1, 0
@@ -335,7 +355,7 @@ class LayoutPicker(QFrame):
     def _update_edit_button(self):
         if self.edit_button is None:
             return
-        self.free_layout.setVisible(self._group == layouts.CUSTOM_GRID_GROUP)
+        self.drawn_header.setVisible(self._group == layouts.CUSTOM_GRID_GROUP)
         self.edit_button.setText('选择要修改的布局' if self._choosing_edit else '修改布局')
         self.edit_button.setVisible(any(layouts.capacity(key) > 1 for key in self.card_ids()))
 
@@ -452,16 +472,8 @@ class LayoutPicker(QFrame):
                 self._drawing.pop(lid, None)
                 self._free_pages.pop(lid)
                 cards.remove(card)
-                self._grid.removeWidget(card)
+                self._drawn_grid.removeWidget(card)
                 card.hide()
                 card.deleteLater()
-        remaining = [card for card in cards if card.property('layoutId') in self._free_pages]
-        if remaining:
-            remaining[0].setProperty('layoutSection', '我绘制的布局')
-        else:
-            heading = self._sections[group].pop()
-            self._grid.removeWidget(heading)
-            heading.hide()
-            heading.deleteLater()
         self._grid_arrangement = None
         self._reflow()

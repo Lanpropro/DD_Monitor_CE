@@ -129,7 +129,7 @@ def check_layout_only_presets(app, directory):
             assert picker.edit_button.text() == '修改布局'
             footer = picker.layout().itemAt(picker.layout().count() - 1).layout()
             assert [item.widget() for index in range(footer.count())
-                    if (item := footer.itemAt(index)).widget()] == [picker.free_layout, picker.edit_button]
+                    if (item := footer.itemAt(index)).widget()] == [picker.edit_button]
             QTest.mouseClick(picker.edit_button, Qt.LeftButton)
             assert picker.isVisible() and picker.edit_button.text() == '选择要修改的布局'
             card = next(card for card in picker._cards[picker.group()] if card.property('layoutId') == 'corner')

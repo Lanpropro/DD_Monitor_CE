@@ -621,9 +621,25 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertTrue(other_path.exists())
         QTest.mouseClick(reveal(other), Qt.LeftButton)
-        self.assertNotIn('我绘制的布局', [h.text() for h in p._sections[group]])
+        APP.processEvents()
+        self.assertTrue(p.free_layout.isVisible())
+        self.assertEqual(p.free_layout.accessibleName(), '新建自由布局')
+        self.assertEqual(p.free_layout.kind, 'plus')
+        viewport = p.scroll.viewport()
+        for width in (345, 560):
+            p.resize(width, 480)
+            APP.processEvents()
+            center = p.drawn_header.mapTo(viewport, p.drawn_header.rect().center())
+            self.assertLessEqual(abs(center.x() - viewport.rect().center().x()), 1)
+            self.assertGreater(center.y(), p._cards[group][-1].mapTo(viewport, p._cards[group][-1].rect().bottomLeft()).y())
         self.assertIn('custom_grid9', p.card_ids())
-        p.close()
+        p.set_group('普通布局')
+        self.assertFalse(p.free_layout.isVisible())
+        p.set_group(group)
+        QTest.mouseClick(p.free_layout, Qt.LeftButton)
+        editor = w.plugins._workspace_pages.active[1]
+        self.assertEqual(editor.panes, [])
+        editor.cancel()
 
     def drop(self, editor, rid, x, y):
         c = editor.canvas
