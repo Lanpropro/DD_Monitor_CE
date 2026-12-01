@@ -466,7 +466,7 @@ class PictureInPictureWindow(QWidget):
             return False
         shortcuts = self.controller.host.shortcuts
         actions = ('pip_exit',) if window is self.audio_panel else (
-            'pip_exit', 'pip_volume_up', 'pip_volume_down', 'pip_mute', 'pip_solo')
+            'pip_exit', 'pip_volume_up', 'pip_volume_down', 'pip_mute', 'pip_solo', 'screenshot')
         action = next((key for key in actions if pressed == shortcuts.get(key, DEFAULT_SHORTCUTS[key])), None)
         if action is None:
             # Keep Qt from dispatching a main-window binding for a key delivered to PiP.
@@ -482,6 +482,10 @@ class PictureInPictureWindow(QWidget):
             self._escape()
             return True
         tile = self._tile_at(QCursor.pos()) if self._pointer_over() else None
+        if action == 'screenshot':
+            if tile is not None and not event.isAutoRepeat():
+                tile.menu_control.capture_screenshot()
+            return True
         if tile is not None:
             if action in ('pip_volume_up', 'pip_volume_down'):
                 tile.set_volume(tile.volume + (5 if action == 'pip_volume_up' else -5))

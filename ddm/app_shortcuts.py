@@ -18,7 +18,7 @@ _LIVE_CURSOR = object()
 _CLOSE_KEY_QUEUE_LIMIT_MS = 150
 
 
-FLOAT_PLAYBACK_ACTIONS = ('focus', 'mute', 'audio_cycle', 'record', 'video_danmaku', 'solo', 'danmaku_input')
+FLOAT_PLAYBACK_ACTIONS = ('focus', 'mute', 'audio_cycle', 'record', 'screenshot', 'video_danmaku', 'solo', 'danmaku_input')
 
 
 class AppShortcuts(QObject):
@@ -74,6 +74,7 @@ class AppShortcuts(QObject):
                 shortcut.setContext(Qt.WindowShortcut)
                 shortcut.setAutoRepeat(False)
                 shortcut.setProperty('folderToggle', sequence == host.shortcuts.get('toggle_folders'))
+                shortcut.setProperty('videoScreenshot', sequence == host.shortcuts.get('screenshot'))
                 shortcut.setProperty('fullscreenVolume', sequence in fullscreen_volume)
                 shortcut.setProperty('layoutPreset', sequence in layout_sequences)
                 shortcut.setProperty("danmakuInput", sequence in (
@@ -278,7 +279,8 @@ class AppShortcuts(QObject):
             if shortcut.property('layoutPreset'):
                 shortcut.setEnabled(not editing and host._fullscreen_tile is None)
             elif (sequence in ("Up", "Down") or shortcut.property("fullscreenVolume")
-                    or shortcut.property("danmakuInput") or shortcut.property('folderToggle')):
+                    or shortcut.property("danmakuInput") or shortcut.property('folderToggle')
+                    or shortcut.property('videoScreenshot')):
                 shortcut.setEnabled(not editing)
 
     def tile_under_cursor(self, point=None):
@@ -334,6 +336,12 @@ class AppShortcuts(QObject):
             tile = host._tile_under_cursor()
             if tile is not None and tile.room.get("room_id"):
                 host._toggle_recording(tile)
+        elif pressed and pressed == shortcuts.get('screenshot'):
+            if isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit)):
+                return False
+            tile = host._tile_under_cursor()
+            if tile is not None:
+                tile.menu_control.capture_screenshot()
         elif pressed and pressed == shortcuts.get("video_danmaku"):
             tile = host._tile_under_cursor()
             if tile is not None:

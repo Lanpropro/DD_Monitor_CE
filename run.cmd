@@ -39,6 +39,7 @@ if /i "%~1"=="--check-douyu-source-recovery" goto douyuSourceRecoveryCheck
 if /i "%~1"=="--check-live-buffering" goto liveBufferingCheck
 if /i "%~1"=="--check-playback-feedback" goto playbackFeedbackCheck
 if /i "%~1"=="--check-playback-controls" goto playbackControlsCheck
+if /i "%~1"=="--check-tile-screenshot" goto tileScreenshotCheck
 if /i "%~1"=="--check-live-elapsed" goto liveElapsedCheck
 if /i "%~1"=="--check-functional-modules" goto functionalModulesCheck
 if /i "%~1"=="--check-widget-boundaries" goto widgetBoundariesCheck
@@ -780,6 +781,14 @@ exit /b %errorlevel%
 :liveBufferingCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_player_lifetime -- LiveBufferingTests
+exit /b %errorlevel%
+
+:tileScreenshotCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+set "DDM_NO_SAVE=1"
+set "DDM_CHECK_MODE=offline"
+set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_tile_screenshot.py"
 exit /b %errorlevel%
 
 :playbackFeedbackCheck

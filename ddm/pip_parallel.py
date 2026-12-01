@@ -42,6 +42,7 @@ class ParallelPictureInPicture:
                 tile.codecSettingsRequested.connect(lambda t=tile: self.host._open_tile_codecs(t))
                 tile.streamInfoRequested.connect(lambda t=tile: self.host._open_tile_stream_info(t))
                 tile.menu_control.bind_room_navigation(self.host.settings, self.host.room_placement.navigation)
+                tile.menu_control.bind_screenshot(self.host.players)
                 tile.liveCatchupToggled.connect(
                     lambda enabled, t=tile: self.host.stream_playback.set_live_catchup(t, enabled))
                 self.tiles[room_id] = tile

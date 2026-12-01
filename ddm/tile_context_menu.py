@@ -2,6 +2,7 @@
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget, QWidgetAction
 from .streamer_defaults import source_quality_option
+from .tile_screenshot import TileScreenshot
 from .ui.slider import SettingsSlider
 
 
@@ -10,10 +11,18 @@ class TileContextMenu:
         self.host = host
         self._settings = None
         self._room_navigation = None
+        self.screenshot = None
 
     def bind_room_navigation(self, settings, navigation):
         self._settings = settings
         self._room_navigation = navigation
+
+    def bind_screenshot(self, players):
+        self.screenshot = TileScreenshot(self.host, players)
+
+    def capture_screenshot(self):
+        if self.screenshot is not None:
+            self.screenshot.capture()
 
     def build_menu(self, *, menu_type) -> QMenu:
         QMenu = menu_type
@@ -91,6 +100,10 @@ class TileContextMenu:
                     and host.room.get('supports_live_danmaku') is not False):
                 menu.addAction("打开弹幕浮窗", host.open_danmaku_float).setData('danmaku_float')
         menu.addAction("刷新重连", lambda: host.reloadRequested.emit(host.room)).setData('reload')
+        if self.screenshot is not None and host.room.get('room_id'):
+            capture = menu.addAction("截取直播画面", self.capture_screenshot)
+            capture.setData('screenshot')
+            capture.setEnabled(self.screenshot.playing_core() is not None)
         if not independent:
             menu.addAction("全屏查看", lambda: host.fullscreenRequested.emit(host)).setData('fullscreen')
         if host.plugin_actions:
