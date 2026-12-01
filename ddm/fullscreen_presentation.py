@@ -17,9 +17,8 @@ class FullscreenPresentation(QObject):
         self._owner_hidden = False
         self._windowed_state = None
         self._windowed_geometry = None
-        self._windowed_sidebar_height = None
-        self._sidebar_height_limit = None
         self._maximized_frame = None
+        self._content_geometry = None
         window.installEventFilter(self)
 
     def save_window_geometry(self):
@@ -27,30 +26,11 @@ class FullscreenPresentation(QObject):
             return self._windowed_geometry
         return self.window.saveGeometry()
 
-    def _activate_main_layout(self):
-        self.window.centralWidget().layout().activate()
-        self.window._content.layout().activate()
-
-    def _limit_sidebar_height(self, fullscreen_height, restored_height):
+    def _skip_covered_sidebar(self, _previous, focused):
         sidebar = self.window.sidebar
-        if sidebar.side != 'left' or fullscreen_height == restored_height:
-            return
-        layout = self.window.centralWidget().layout()
-        alignment = layout.itemAt(layout.indexOf(sidebar)).alignment()
-        self._sidebar_height_limit = (fullscreen_height, sidebar.minimumHeight(), sidebar.maximumHeight(), alignment)
-        # QWidget::show can reapply a parent layout still using the old height.
-        layout.setAlignment(sidebar, (alignment & ~Qt.AlignVertical_Mask) | Qt.AlignTop)
-        sidebar.setFixedHeight(restored_height)
-
-    def _release_sidebar_height(self):
-        if self._sidebar_height_limit is None:
-            return
-        _, minimum_height, maximum_height, alignment = self._sidebar_height_limit
-        self._sidebar_height_limit = None
-        sidebar = self.window.sidebar
-        sidebar.setMinimumHeight(minimum_height)
-        sidebar.setMaximumHeight(maximum_height)
-        self.window.centralWidget().layout().setAlignment(sidebar, alignment)
+        if (focused is not None and focused.window() is self.window
+                and (focused is sidebar or sidebar.isAncestorOf(focused))):
+            self.tile.setFocus(Qt.OtherFocusReason)
 
     def _set_comments_changing(self, active):
         wall = self.window.wall
@@ -77,7 +57,6 @@ class FullscreenPresentation(QObject):
             border.show()
 
     def enter(self, tile, geometry=None):
-        self._release_sidebar_height()
         wall = self.window.wall
         in_main_window = (geometry is None and QApplication.platformName() == 'windows'
                           and os.environ.get('DDM_FULLSCREEN_WINDOW_CAPTURE') != '0')
@@ -96,10 +75,17 @@ class FullscreenPresentation(QObject):
         if in_main_window:
             self._windowed_state = self.window.windowState()
             self._windowed_geometry = self.window.saveGeometry()
-            wall_widgets.extend((self.window.sidebar, self.window.empty_hint))
-        native_maximized = in_main_window and bool(self._windowed_state & Qt.WindowMaximized)
-        if native_maximized:
-            self._windowed_sidebar_height = self.window.sidebar.height()
+            root = self.window.centralWidget()
+            self._root_layout_enabled = root.layout().isEnabled()
+            self._content_geometry = QRect(self.window._content.geometry())
+            root.layout().setEnabled(False)
+            sidebar_search = self.window.sidebar.find_shortcut
+            self._sidebar_search_enabled = sidebar_search.isEnabled()
+            sidebar_search.setEnabled(False)
+            application = QApplication.instance()
+            application.focusChanged.connect(self._skip_covered_sidebar)
+            self._skip_covered_sidebar(None, application.focusWidget())
+            wall_widgets.append(self.window.empty_hint)
         self._visible = [(pane, pane.isVisible()) for pane in (*wall.tiles, *wall_widgets)]
         # Embedded peers can change visibility behind the selected video. Tool
         # windows have their own stacking order and must leave before expansion.
@@ -155,9 +141,7 @@ class FullscreenPresentation(QObject):
             tile.video.setMask(fullscreen_region)
             tile.video_danmaku.setMask(fullscreen_region)
             if in_main_window:
-                # Commit the wall origin before growing its child video HWND.
                 self._hide_wall(tile)
-                self._activate_main_layout()
             tile.setGeometry(geometry)
             # Expose the existing video HWND before rebuilding the native bar.
             tile.presentation_control.layout_video_area()
@@ -165,11 +149,16 @@ class FullscreenPresentation(QObject):
             for peer in self._covered_tiles:
                 peer.hide()
             if in_main_window:
-                if native_maximized:
+                # The sidebar stays laid out at its normal size under the wall.
+                # Moving the content preserves the native ancestry of every video.
+                content = self.window._content
+                content.raise_()
+                content.setGeometry(geometry)
+                content.layout().activate()
+                if self._windowed_state & Qt.WindowMaximized:
                     self._maximized_frame = window_fullscreen.enter(self.window)
                 else:
                     self.window.setWindowState(Qt.WindowFullScreen)
-                self._activate_main_layout()
             else:
                 tile.raise_()
         finally:
@@ -235,16 +224,11 @@ class FullscreenPresentation(QObject):
             finally:
                 tile._presentation_changing = False
             if self._maximized_frame is not None:
-                fullscreen_height = self.window.centralWidget().height()
                 window_fullscreen.exit(self.window, self._maximized_frame)
                 self._maximized_frame = None
-                self._limit_sidebar_height(fullscreen_height, self._windowed_sidebar_height)
-                self._windowed_sidebar_height = None
             else:
                 self.window.setWindowState(self._windowed_state)
             self._windowed_state = self._windowed_geometry = None
-            sidebar = self.window.sidebar
-            restore_sidebar = next(visible for pane, visible in self._visible if pane is sidebar)
             # Prepare the peers while the fullscreen video still covers them.
             for peer in self._covered_tiles:
                 peer.show()
@@ -258,6 +242,9 @@ class FullscreenPresentation(QObject):
         if not in_main_window and layer is not None:
             layer.set_presentation_window(None)
         tile.removeEventFilter(self)
+        if in_main_window:
+            QApplication.instance().focusChanged.disconnect(self._skip_covered_sidebar)
+            self.window.sidebar.find_shortcut.setEnabled(self._sidebar_search_enabled)
         self.tile = None
         for notice in tuple(getattr(self.window, '_notices', ())):
             notice.set_presentation_owner(self.window)
@@ -271,23 +258,14 @@ class FullscreenPresentation(QObject):
             if not in_main_window:
                 tile.setWindowFlags(self._flags)
                 tile.setAttribute(Qt.WA_ShowWithoutActivating, self._show_without_activating)
-            elif restore_sidebar:
-                # Reserve the sidebar slot without exposing it alongside an
-                # oversized video. Resize the target at the restored origin.
-                sidebar_policy = sidebar.sizePolicy()
-                reserved = sidebar.sizePolicy()
-                reserved.setRetainSizeWhenHidden(True)
-                sidebar.setSizePolicy(reserved)
-                self.window.centralWidget().layout().invalidate()
-                self._activate_main_layout()
             tile.setGeometry(self._geometry)
             tile.presentation_control.layout_video_area()
-            if in_main_window and restore_sidebar:
-                sidebar.setVisible(True)
-                sidebar.setSizePolicy(sidebar_policy)
-                self._activate_main_layout()
-                sidebar._refresh_visible_covers()
-                sidebar.update()
+            if in_main_window:
+                content = self.window._content
+                content.setGeometry(self._content_geometry)
+                content.layout().activate()
+                self._content_geometry = None
+                self.window.centralWidget().layout().setEnabled(self._root_layout_enabled)
             for pane, visible in self._visible:
                 if pane is tile:
                     pane.setVisible(visible)
@@ -297,12 +275,6 @@ class FullscreenPresentation(QObject):
         if in_main_window:
             # The normal wall can now show without the fullscreen-sized video.
             self._restore_wall(tile)
-            self._activate_main_layout()
-            if self._sidebar_height_limit is not None:
-                fullscreen_height = self._sidebar_height_limit[0]
-                root_height = self.window.centralWidget().height()
-                if root_height == self.window.height() and root_height != fullscreen_height:
-                    self._release_sidebar_height()
             if layer is not None:
                 layer.resize()
             wall.update()
@@ -332,10 +304,6 @@ class FullscreenPresentation(QObject):
         self._set_comments_changing(False)
 
     def eventFilter(self, watched, event):
-        if (watched is self.window and event.type() == QEvent.Resize
-                and self._sidebar_height_limit is not None
-                and event.size().height() != self._sidebar_height_limit[0]):
-            self._release_sidebar_height()
         tile = self.tile
         if tile is not None:
             if watched is tile and event.type() == QEvent.Close:

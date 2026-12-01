@@ -116,10 +116,10 @@ def check_window_capture(window):
                 notice = window._result_notice
 
                 enter_native = window_fullscreen.enter
-                peers = [pane for pane in (*visible, *panels, window.sidebar) if pane is not tile]
+                peers = [pane for pane in (*visible, *panels) if pane is not tile]
                 entry_exposures, old_bar_paints, exit_exposures, restored_sizes = [], [], [], []
                 exit_bar_modes = []
-                sidebar_updates = []
+                sidebar_changes = []
                 exit_native = window_fullscreen.exit
                 embedded = [peer for peer in visible if peer is not tile and not peer.bottom.isWindow()]
 
@@ -142,9 +142,11 @@ def check_window_capture(window):
                             old_bar_paints.append(True)
                         elif watched is window and event.type() == QEvent.Resize:
                             restored_sizes.append(event.size())
+                        elif watched is sidebar and event.type() in (QEvent.Resize, QEvent.Hide, QEvent.Show):
+                            sidebar_changes.append((event.type(), sidebar.size()))
                         elif watched is tile.video and event.type() == QEvent.Resize:
                             exit_bar_modes.append((tile.bottom.isHidden(), tile.bottom.qt_composited,
-                                                   tile.video.mapToGlobal(QPoint())))
+                                                   tile.video.size()))
                         elif watched in peers and watched is not window.sidebar and event.type() == QEvent.Show:
                             exit_exposures.append(tile.video.geometry() == original_video or
                                                   (watched in embedded and covered_by_video(watched)))
@@ -166,36 +168,18 @@ def check_window_capture(window):
                     result = exit_native(widget, frame)
                     # The capture shows Win32 returning before Qt delivers the
                     # restored client height. Reproduce that size at the handoff.
-                    root.resize(fullscreen_size)
-                    return result
-
-                update_sidebar = window.sidebar.update
-                set_sidebar_visible = sidebar.setVisible
-
-                def show_sidebar_with_late_parent_resize(visible):
-                    if visible and sidebar.isHidden():
-                        assert tile.video.geometry() == original_video, tile.video.geometry()
-                    if state == Qt.WindowMaximized and visible and sidebar.isHidden():
-                        # QWidget::show can activate the still-fullscreen Qt parent layout.
-                        root.resize(screen.size())
-
+                    if state == Qt.WindowMaximized:
+                        root.resize(fullscreen_size)
                         def restore_parent_size():
                             root.resize(original_root_size)
                             QCoreApplication.sendEvent(window, QResizeEvent(original_root_size, screen.size()))
-
                         QTimer.singleShot(0, root, restore_parent_size)
-                    return set_sidebar_visible(visible)
-
-                def update_restored_sidebar(*args):
-                    if not args and sidebar.isVisible():
-                        sidebar_updates.append((QRect(tile.video.geometry()), sidebar.size(),
-                                                QRect(sidebar.account_row.geometry()),
-                                                QRect(sidebar.navigation.rail.geometry())))
-                    return update_sidebar(*args)
+                    return result
 
                 events = RestoreEvents()
                 tile.video.installEventFilter(events)
                 tile.installEventFilter(events)
+                sidebar.installEventFilter(events)
                 try:
                     with patch.object(window_fullscreen, 'enter', side_effect=enter_with_prepared_video) as native, \
                             patch.object(user32, 'SetWindowPos', wraps=user32.SetWindowPos) as enter_frame:
@@ -221,7 +205,9 @@ def check_window_capture(window):
                 assert tile.bottom.windowHandle().transientParent() is window.windowHandle()
                 assert not user32.GetClassLongW(int(tile.bottom.winId()), -26) & 0x0800, (
                     'Fullscreen controls must not use the CS_SAVEBITS window class')
-                assert not window.sidebar.isVisible() and wall.visible_tiles() == [tile]
+                hit = root.childAt(sidebar.geometry().center())
+                assert hit is tile or tile.isAncestorOf(hit), 'The live video must cover the original sidebar'
+                assert sidebar.isVisible() and sidebar.size() == original_sidebar_size and wall.visible_tiles() == [tile]
                 assert all(not panel.isVisible() for panel in panels)
                 assert window.players[tile] is player
 
@@ -232,8 +218,6 @@ def check_window_capture(window):
                             patch.object(tile.bottom, 'repaint', wraps=tile.bottom.repaint) as repaint, \
                             patch.object(user32, 'SetWindowPos', wraps=user32.SetWindowPos) as exit_frame, \
                             patch.object(window_fullscreen, 'exit', side_effect=exit_with_prepared_bar), \
-                            patch.object(sidebar, 'setVisible', side_effect=show_sidebar_with_late_parent_resize), \
-                            patch.object(sidebar, 'update', side_effect=update_restored_sidebar), \
                             patch.object(tile.presentation_control, 'refresh_moved_overlays',
                                          wraps=tile.presentation_control.refresh_moved_overlays) as repair:
                         tile._move_repaint_timer.start(0)
@@ -247,13 +231,14 @@ def check_window_capture(window):
                 finally:
                     for widget in (window, tile.video, *peers):
                         widget.removeEventFilter(events)
-                assert exit_bar_modes and all(hidden and not composited and origin == original_video_origin
-                    for hidden, composited, origin in exit_bar_modes), (
-                    'The normal video must resize directly at its final screen position',
-                    state, original_video_origin, exit_bar_modes)
-                assert sidebar_updates and all(value == (original_video, original_sidebar_size,
-                    original_account_rect, original_rail_rect) for value in sidebar_updates), (
-                    'The sidebar must appear beside a restored-size video', sidebar_updates)
+                    sidebar.removeEventFilter(events)
+                assert exit_bar_modes and all(hidden and not composited and size == original_video.size()
+                    for hidden, composited, size in exit_bar_modes), (
+                    'The normal video must resize directly to its original slot', state, exit_bar_modes)
+                assert tile.video.mapToGlobal(QPoint()) == original_video_origin
+                assert not sidebar_changes, ('The sidebar should keep its original layout during fullscreen', sidebar_changes)
+                assert sidebar.account_row.geometry() == original_account_rect
+                assert sidebar.navigation.rail.geometry() == original_rail_rect
                 assert sidebar.maximumHeight() == original_max_height
                 assert sidebar.minimumHeight() == original_min_height
                 assert sidebar.sizePolicy() == original_sidebar_policy
@@ -324,6 +309,71 @@ def check_window_capture(window):
         window._exit_fullscreen()
         window.players.pop(tile, None)
     print('PASS: capture fullscreen keeps the video under one HWND and restores normal/maximized geometry')
+
+
+def check_sidebar_arrangements(window):
+    window.showNormal()
+    QTest.qWait(90)
+    root = window.centralWidget()
+    sidebar = window.sidebar
+    content = window._content
+    tile = window.wall.tiles[0]
+    original = QRect(window.geometry())
+    side, collapsed, hidden = sidebar.side, sidebar.collapsed, sidebar.isHidden()
+    try:
+        for orientation, fold, hide in (('landscape', False, False), ('landscape', True, False),
+                                        ('landscape', False, True), ('portrait', False, False)):
+            window._build_arrangement(orientation)
+            sidebar.set_collapsed(fold, animate=False)
+            sidebar.setVisible(not hide)
+            root.layout().activate()
+            QTest.qWait(30)
+            normal_content, normal_sidebar = QRect(content.geometry()), QRect(sidebar.geometry())
+            toggle = sidebar.toggle_button
+            can_focus = toggle.isVisible()
+            if orientation == 'landscape' and not fold and not hide:
+                assert can_focus, 'The expanded sidebar toggle must exercise keyboard traversal'
+            if can_focus:
+                QApplication.setActiveWindow(window)
+                toggle.setFocus(Qt.OtherFocusReason)
+                assert QApplication.focusWidget() is toggle
+            window._on_fullscreen(tile)
+            assert not sidebar.find_shortcut.isEnabled()
+            assert sidebar.isHidden() == hide and sidebar.collapsed == fold
+            assert sidebar.geometry() == normal_sidebar and tile.video.mapToGlobal(QPoint()) == window.mapToGlobal(QPoint())
+            if not hide:
+                hit = root.childAt(normal_sidebar.center())
+                assert hit is tile or tile.isAncestorOf(hit)
+            if can_focus:
+                for modifier in (Qt.NoModifier, Qt.ShiftModifier):
+                    QTest.keyClick(window.windowHandle(), Qt.Key_Tab, modifier)
+                    focus = QApplication.focusWidget()
+                    assert focus is not sidebar and (focus is None or not sidebar.isAncestorOf(focus))
+                toggle.setFocus(Qt.TabFocusReason)
+                assert QApplication.focusWidget() is tile
+                QTest.keyClick(window.windowHandle(), Qt.Key_Space)
+                assert sidebar.collapsed == fold
+            window._exit_fullscreen()
+            QTest.qWait(60)
+            assert sidebar.isHidden() == hide and sidebar.geometry() == normal_sidebar
+            assert sidebar.find_shortcut.isEnabled()
+            if can_focus:
+                QApplication.setActiveWindow(window)
+                toggle.setFocus(Qt.OtherFocusReason)
+                assert QApplication.focusWidget() is toggle
+            assert content.geometry() == normal_content and root.layout().isEnabled()
+        window._build_arrangement('landscape')
+        root.layout().activate()
+        width = content.width()
+        window.resize(window.width() + 60, window.height())
+        QTest.qWait(90)
+        assert content.width() > width, 'The box layout must respond to subsequent window resizing'
+    finally:
+        window._exit_fullscreen()
+        window.setGeometry(original)
+        window._build_arrangement('portrait' if side == 'top' else 'landscape')
+        sidebar.set_collapsed(collapsed, animate=False)
+        sidebar.setVisible(not hidden)
 
 
 def check_queued_fullscreen_key(window):
@@ -559,6 +609,7 @@ def main():
             with patch.object(presentation, 'enter', enter):
                 check_window_capture(window)
                 check_queued_fullscreen_key(window)
+                check_sidebar_arrangements(window)
             window._on_fullscreen(tiles[0])
         finally:
             # Release stored focus while fixture buttons are still alive;
