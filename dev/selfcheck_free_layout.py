@@ -764,19 +764,77 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(editor.direction, '竖屏')
         self.assertFalse(editor.views.buttons['横屏'].isEnabled())
         self.assertTrue(drawer.isVisible())
-        self.assertGreater(sb._layout.indexOf(drawer), sb._layout.indexOf(sb.scroll))
+        row = sb._portrait_follow_row
+        self.assertEqual(row.indexOf(drawer), row.indexOf(sb.scroll) + 1)
+        self.assertLess(sb.scroll.geometry().right(), drawer.geometry().left())
+        self.assertEqual(sb.scroll.height(), drawer.height())
+        self.assertTrue(editor.ratio.compact.isVisible())
         self.assertEqual(editor.canvas.geometry(), editor.rect())
         w._build_arrangement('landscape')
         APP.processEvents()
         self.assertEqual(editor.direction, '横屏')
         self.assertFalse(editor.views.buttons['竖屏'].isEnabled())
         self.assertEqual(sb._layout.indexOf(drawer) + 1, sb._layout.indexOf(sb.account_row))
+        self.assertFalse(editor.ratio.compact.isVisible())
         self.assertTrue(editor.cards.timer.isActive())
         editor.cancel()
         self.assertTrue(sb.collapsed)
         self.assertNotIn(drawer, sb._column_order)
         self.assertFalse(drawer.isVisible())
         self.assertFalse(editor.cards.timer.isActive())
+
+    def test_portrait_drawer_returns_width_and_saves_from_its_footer(self):
+        w = self.host(6, '2x2')
+        w._build_arrangement('portrait')
+        w.resize(440, 820)
+        APP.processEvents()
+        sb = w.sidebar
+        scroll_parent = sb.scroll.parentWidget()
+        with patch('ddm.motion.enabled', return_value=False):
+            editor = self.start_drawing(w)
+            drawer = editor.drawer
+            APP.processEvents()
+            available = sb.scroll.width()
+            canvas = editor.canvas.geometry()
+            self.assertIs(sb.scroll.parentWidget(), scroll_parent)
+            self.assertGreater(available, 120)
+            self.assertTrue(sb.scroll.horizontal_only)
+            self.assertLess(sb.scroll.geometry().right(), drawer.geometry().left())
+            self.assertEqual(sb.scroll.height(), drawer.height())
+            self.assertTrue(editor.add_video.isVisible())
+            self.assertTrue(editor.ratio.compact.isVisible())
+            self.assertTrue(editor.save_button.isVisible())
+            for button in (editor.add_video, editor.add_chat, editor.undo_button, editor.ratio.compact, editor.save_button):
+                self.assertTrue(drawer.body.rect().contains(button.mapTo(drawer.body, button.rect().center())))
+            name = editor.name
+            self.assertTrue(drawer.scroll.viewport().rect().contains(
+                name.mapTo(drawer.scroll.viewport(), name.rect().bottomLeft())))
+            editor.ratio.compact.setCurrentText('9:16')
+            self.assertTrue(editor.ratio.buttons['9:16'].isChecked())
+            self.assertEqual(editor.canvas.creation_ratio, 9/16)
+            drawer.toggle.click()
+            APP.processEvents()
+            self.assertGreater(sb.scroll.width(), available)
+            self.assertEqual(editor.canvas.geometry(), canvas)
+            self.assertFalse(drawer.body.isVisible())
+            self.assertTrue(drawer.toggle.isVisible())
+            handle = drawer.toggle
+            point = handle.rect().center()
+            start = handle.mapToGlobal(point)
+            QTest.mousePress(handle, Qt.LeftButton, pos=point)
+            end = start - QPoint(40, 0)
+            for kind, button, buttons in ((QEvent.MouseMove, Qt.NoButton, Qt.LeftButton),
+                                          (QEvent.MouseButtonRelease, Qt.LeftButton, Qt.NoButton)):
+                QApplication.sendEvent(handle, QMouseEvent(kind, QPointF(handle.mapFromGlobal(end)),
+                    QPointF(end), button, buttons, Qt.NoModifier))
+            APP.processEvents()
+            self.assertTrue(drawer.body.isVisible())
+            self.assertEqual(sb.scroll.width(), available)
+            editor.commit_edit([Pane('画面', 1, (100, 100, 500, 500))], 0)
+            editor.save_button.click()
+            self.assertTrue(editor.path.is_file())
+            self.assertIsNone(sb._portrait_follow_row)
+            self.assertGreaterEqual(sb._layout.indexOf(sb.scroll), 0)
 
     def test_original_wall_preview_drag_import_and_canvas_extents(self):
         w = self.host(2, '2x2')

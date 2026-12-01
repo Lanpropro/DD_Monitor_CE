@@ -6,7 +6,7 @@ from uuid import uuid4
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QSizeGrip, QVBoxLayout)
+                               QLineEdit, QMessageBox, QSizeGrip, QVBoxLayout, QWidget)
 
 from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, duplicate, encode, encode_style,
                           fit_style, problem, read_design, read_style, remove)
@@ -143,8 +143,14 @@ class FreeLayoutEditor(QDialog):
             outer.addLayout(tools)
         self.views = SegmentedControl([(d, d) for d in DIRECTIONS], '横屏')
         tools.addWidget(self.views)
-        create = QHBoxLayout() if on_wall else tools
-        create.addWidget(QLabel('绘制工具'))
+        if on_wall:
+            self._create_row = QWidget()
+            create = QHBoxLayout(self._create_row)
+            create.setContentsMargins(0, 0, 0, 0)
+        else:
+            create = tools
+        self._create_heading = QLabel('绘制工具')
+        create.addWidget(self._create_heading)
         self.add_video = self.icon_button(create, '绘制画面格', 'filter_all', lambda: self.arm('画面'))
         self.add_chat = self.icon_button(create, '绘制弹幕格', 'danmaku', lambda: self.arm('弹幕'))
         if on_wall:
@@ -184,18 +190,22 @@ class FreeLayoutEditor(QDialog):
         self.name.setMaxLength(60)
         side.addWidget(self.name)
         if on_wall:
+            self._tools_panel = side
             side.addLayout(tools)
-            side.addLayout(create)
+            side.addWidget(self._create_row)
             try:
                 _, original = capture_wall(host.wall)
             except ValueError:
                 original = []
             self.cards = WallRoomCards(host, self.canvas, original, self.wall_placements(original))
             self.canvas.room_info = self.cards.room_info
-        side.addWidget(QLabel('手绘比例'))
+        self._ratio_heading = QLabel('手绘比例')
+        side.addWidget(self._ratio_heading)
         self.ratio = DrawingRatios()
         self.ratio.ratioChanged.connect(lambda value: setattr(self.canvas, 'creation_ratio', value))
         side.addWidget(self.ratio)
+        if on_wall:
+            create.insertWidget(3, self.ratio.compact, 1)
         self.grid_switch = self.switch(side, '网格参考线')
         if host is not None:
             self.canvas.show_grid = host.settings.get('free_layout_show_grid', True)
@@ -307,6 +317,32 @@ class FreeLayoutEditor(QDialog):
             if self.isHidden():
                 self.drawer.detach()
         super().hideEvent(event)
+
+    def set_portrait_tools(self, portrait):
+        panel = self._tools_panel
+        drawer = self.drawer
+        body = drawer.body.layout()
+        create = self._create_row.layout()
+        if portrait:
+            panel.removeWidget(self._create_row)
+            body.insertWidget(0, self._create_row)
+            drawer.commands.removeWidget(self.undo_button)
+            create.insertWidget(3, self.undo_button)
+            drawer.actions.layout().removeWidget(drawer.commands_row)
+            panel.insertWidget(panel.indexOf(self.name) + 1, drawer.commands_row)
+        else:
+            body.removeWidget(self._create_row)
+            panel.removeWidget(drawer.commands_row)
+            panel.insertWidget(panel.indexOf(self.name) + 2, self._create_row)
+            drawer.actions.layout().insertWidget(0, drawer.commands_row)
+            create.removeWidget(self.undo_button)
+            drawer.commands.insertWidget(2, self.undo_button)
+        self._create_row.show()
+        self.undo_button.show()
+        drawer.commands_row.show()
+        for widget in (self._create_heading, self.views, self._ratio_heading, self.ratio):
+            widget.setVisible(not portrait)
+        self.ratio.compact.setVisible(portrait)
 
     @staticmethod
     def switch(layout, text):
