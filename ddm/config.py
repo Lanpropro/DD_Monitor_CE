@@ -57,6 +57,7 @@ DEFAULT_SETTINGS = {
     **APPEARANCE_DEFAULTS,
     "settings_wheel_speed": 1,
     "tile_context_menu": None,
+    "screenshot_dir": "",
     "tray_context_menu": None,
     "tray_preview_audio": False,
     "native_crash_dump": False,

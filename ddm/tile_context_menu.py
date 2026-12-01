@@ -17,8 +17,8 @@ class TileContextMenu:
         self._settings = settings
         self._room_navigation = navigation
 
-    def bind_screenshot(self, players, show_notice):
-        self.screenshot = TileScreenshot(self.host, players, show_notice)
+    def bind_screenshot(self, players, settings, notices):
+        self.screenshot = TileScreenshot(self.host, players, settings, notices)
 
     def capture_screenshot(self):
         if self.screenshot is not None:

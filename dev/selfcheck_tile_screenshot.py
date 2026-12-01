@@ -14,8 +14,11 @@ from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 
 from ddm.app_shortcuts import AppShortcuts
+from ddm.app_notices import AppNotices
+from ddm.notification_center import NotificationButton, NoticeRow
 from ddm.pip_window import PictureInPictureWindow
 from ddm.player import TilePlayer
+from ddm.settings_general import GeneralSettingsPage
 from ddm.settings_shortcuts import ShortcutSettingsPage
 from ddm.shortcut_actions import configured_shortcuts
 from ddm.tile_widgets import Tile
@@ -31,10 +34,10 @@ class TileScreenshotTests(unittest.TestCase):
         self.addCleanup(window.deleteLater)
         first, second = Tile({'room_id': '1'}, window), Tile({'room_id': '2'}, window)
         cores = [Mock(), Mock()]
-        notify = Mock()
+        notices = Mock()
         players = {tile: SimpleNamespace(player=core) for tile, core in zip((first, second), cores)}
         for tile in (first, second):
-            tile.menu_control.bind_screenshot(players, notify)
+            tile.menu_control.bind_screenshot(players, {}, notices)
         window._fullscreen_tile = None
         window.shortcuts = configured_shortcuts({})
         window.wall = SimpleNamespace(tiles=[first, second])
@@ -55,17 +58,17 @@ class TileScreenshotTests(unittest.TestCase):
             command, filename, flags = cores[0].command_async.call_args.args
             self.assertEqual((command, flags), ('screenshot-to-file', 'video'))
             cores[1].command_async.assert_not_called()
-            notify.assert_not_called()
+            notices.screenshot_saved.assert_not_called()
             Path(filename).write_bytes(b'fixture')
             result.set_result(None)
-            self.assertIn('截图已保存', spy.at(0)[0])
-            notify.assert_called_once_with('截图已保存：', file_path=filename)
+            self.assertEqual(spy.at(0)[1], filename)
+            notices.screenshot_saved.assert_called_once_with(first.room, filename)
             failed = Future()
             cores[0].command_async.return_value = failed
             action.trigger()
             failed.set_exception(RuntimeError('fixture'))
             self.assertIn('截图失败', spy.at(1)[0])
-            self.assertEqual(notify.call_args.kwargs, {'kind': 'warning'})
+            self.assertEqual(notices.show_notice.call_args.kwargs, {'kind': 'warning'})
             self.assertTrue(shortcuts.handle_shortcut('Q'))
             self.assertEqual(cores[0].command_async.call_count, 2)
             cores[1].command_async.assert_called_once()
@@ -132,6 +135,70 @@ class TileScreenshotTests(unittest.TestCase):
                 self.assertEqual(configured_shortcuts({'screenshot': old}, migrate_screenshot=True)['screenshot'], expected)
                 self.assertEqual(configured_shortcuts({'screenshot': old})['screenshot'], old)
 
+    def test_directory_picker_and_restore_notify_settings_autosave(self):
+        from ddm.dialogs import SettingsDialog
+        dialog = SettingsDialog({'screenshot_dir': 'D:/Existing'}, {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.auto_save.stop)
+        requested = QSignalSpy(dialog.auto_save.requested)
+        dialog.auto_save.start()
+        page = dialog.general_page
+        self.assertIsInstance(page, GeneralSettingsPage)
+        self.assertEqual(page.values()['screenshot_dir'], 'D:/Existing')
+        changed = QSignalSpy(page.changed)
+        with patch('ddm.settings_general.QFileDialog.getExistingDirectory', return_value='D:/New') as chooser:
+            page._browse_screenshot_directory()
+            chooser.assert_called_once_with(page, '选择截图保存目录', 'D:/Existing')
+        self.assertEqual(page.values()['screenshot_dir'], 'D:/New')
+        self.assertEqual(changed.count(), 1)
+        self.assertTrue(dialog.auto_save.timer.isActive())
+        dialog.auto_save.flush()
+        self.assertEqual(requested.at(0)[0]['settings'], {'screenshot_dir': 'D:/New'})
+        page.reset()
+        self.assertEqual(page.values()['screenshot_dir'], '')
+        self.assertTrue(page.screenshot_directory.placeholderText())
+        self.assertEqual(changed.count(), 2)
+
+    def test_rapid_results_share_a_notice_and_keep_the_latest_file_action(self):
+        host = QWidget()
+        host.setAttribute(Qt.WA_ShowWithoutActivating)
+        host.setGeometry(-15000, -15000, 480, 360)
+        host.settings = {}
+        host._closing = False
+        host.sidebar = SimpleNamespace(_items=[], notification_button=NotificationButton(host))
+        notices = AppNotices(host)
+        host.show()
+        center = host.sidebar.notification_button.center
+        room = {'room_id': '1', 'uname': '示例主播'}
+        try:
+            with patch('ddm.app_notices.monotonic', side_effect=(10, 11, 12, 13, 15)):
+                notices.screenshot_saved(room, 'D:/Pictures/first.png')
+                banner = host._result_notice
+                notices.screenshot_saved(room, 'D:/Pictures/second.png')
+                self.assertIs(host._result_notice, banner)
+                self.assertEqual(banner.category.text(), '示例主播')
+                self.assertEqual(banner.title.text(), '已成功截图 2 张')
+                self.assertIn('1', banner._avatars)
+                self.assertEqual(banner.toolTip(), '')
+                self.assertEqual(banner.action.text(), '打开文件位置')
+                entry = center.entries[0]
+                self.assertEqual(len(center.entries), 1)
+                history = NoticeRow(entry, host)
+                self.assertEqual(history.category.text(), '示例主播')
+                self.assertEqual(history.message.text(), '已成功截图 2 张')
+                self.assertEqual(history.message.toolTip(), '')
+                with patch('ddm.notification_center.reveal_file') as reveal:
+                    entry.callback()
+                    reveal.assert_called_once_with('D:/Pictures/second.png')
+                notices.screenshot_saved({'room_id': '2', 'uid': '200'}, 'D:/Pictures/third.png')
+                notices.screenshot_saved(room, 'D:/Other/fourth.png')
+                notices.screenshot_saved(room, 'D:/Pictures/fifth.png')
+                self.assertEqual([item.message for item in center.entries],
+                                 ['已成功截图 2 张', '已成功截图 1 张', '已成功截图 1 张', '已成功截图 1 张'])
+        finally:
+            host.close()
+            host.deleteLater()
+
     @unittest.skipUnless(sys.platform == 'win32', 'Requires the Windows libmpv runtime')
     def test_native_video_frame_is_written_at_source_resolution(self):
         if self.app.platformName() != 'windows':
@@ -143,8 +210,9 @@ class TileScreenshotTests(unittest.TestCase):
         tile.show()
         player = TilePlayer(tile.video, tile)
         player.set_muted(True)
-        notify = Mock()
-        tile.menu_control.bind_screenshot({tile: player}, notify)
+        notices = Mock()
+        settings = {}
+        tile.menu_control.bind_screenshot({tile: player}, settings, notices)
         try:
             with TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -160,14 +228,14 @@ class TileScreenshotTests(unittest.TestCase):
                 self.assertTrue(player._prop('vo-configured', False))
                 tile.set_video_active(True)
                 output = root / '图片'
+                settings['screenshot_dir'] = str(output)
                 spy = QSignalSpy(tile.menu_control.screenshot.finished)
-                with patch('ddm.tile_screenshot.screenshot_directory', return_value=output):
-                    tile.menu_control.capture_screenshot()
-                    self.assertTrue(spy.count() or spy.wait(5000), 'mpv did not report completion')
-                self.assertIn('截图已保存', spy.at(0)[0])
+                tile.menu_control.capture_screenshot()
+                self.assertTrue(spy.count() or spy.wait(5000), 'mpv did not report completion')
                 path = next(output.glob('*.png'))
+                self.assertEqual(spy.at(0)[1], str(path))
                 self.app.processEvents()
-                notify.assert_called_once_with('截图已保存：', file_path=str(path))
+                notices.screenshot_saved.assert_called_once_with(tile.room, str(path))
                 captured = QImage(str(path))
                 self.assertEqual(captured.size(), image.size())
                 self.assertGreater(captured.pixelColor(80, 45).blue(), 200)

@@ -131,7 +131,9 @@ class NoticeRow(QFrame):
         self.entry = entry
         self.setObjectName('HistoryNotice')
         self.setProperty('customControlSurface', True)
-        self.setToolTip(entry.file_path)
+        screenshot = entry.kind == 'screenshot'
+        if not screenshot:
+            self.setToolTip(entry.file_path)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 14, 12, 12)
@@ -140,6 +142,8 @@ class NoticeRow(QFrame):
         header.setSpacing(8)
         self.avatars = {}
         category, symbol = self.TYPES.get(entry.kind, ('操作提示', 'i'))
+        if screenshot:
+            category = screenshot_streamer(entry.rooms)
         from .room_artwork import RoomArtwork, add_platform_logos, style_room_notice
         if entry.rooms:
             from .images import load_cached_avatar, load_room_avatar
@@ -161,11 +165,12 @@ class NoticeRow(QFrame):
                 avatar.move(index * 12, 0)
                 self.avatars[room_id] = avatar
             identity_layout.addWidget(strip, 0, Qt.AlignHCenter)
-            platforms = QHBoxLayout()
-            platforms.setAlignment(Qt.AlignHCenter)
-            platforms.setSpacing(2)
-            add_platform_logos(platforms, entry.rooms, identity)
-            identity_layout.addLayout(platforms)
+            if not screenshot:
+                platforms = QHBoxLayout()
+                platforms.setAlignment(Qt.AlignHCenter)
+                platforms.setSpacing(2)
+                add_platform_logos(platforms, entry.rooms, identity)
+                identity_layout.addLayout(platforms)
             header.addWidget(identity, 0, Qt.AlignTop)
         else:
             icon = QLabel(symbol)
@@ -182,7 +187,7 @@ class NoticeRow(QFrame):
         self.category.setWordWrap(True)
         category_row = QHBoxLayout()
         category_row.setSpacing(4)
-        self.artwork = RoomArtwork(entry.rooms)
+        self.artwork = RoomArtwork(() if screenshot else entry.rooms)
         theme.signals().changed.connect(self._refresh_artwork_theme)
         category_row.addWidget(self.category)
         category_row.addStretch()
@@ -194,7 +199,8 @@ class NoticeRow(QFrame):
         content.addLayout(category_row)
         self.message = NoticeMessage(entry.message)
         self.message.setObjectName('NoticeText')
-        self.message.setToolTip(entry.file_path)
+        if not screenshot:
+            self.message.setToolTip(entry.file_path)
         self.message.setMinimumWidth(0)
         self.message.setTextInteractionFlags(Qt.TextSelectableByMouse)
         content.addWidget(self.message)
@@ -621,6 +627,11 @@ class NotificationButton(QPushButton):
             painter.drawEllipse(QPointF(6, -6), 3, 3)
 
 
+def screenshot_streamer(rooms):
+    room = rooms[0] if rooms else {}
+    return str(room.get('uname') or room.get('uid') or room.get('display_room_id') or room.get('room_id') or '主播')
+
+
 def remember_result(parent, message, *, kind='info', on_click=None, file_path=None, rooms=(),
                     notice_key=None, pending=False):
     sidebar = getattr(parent, 'sidebar', None)
@@ -634,7 +645,8 @@ def remember_result(parent, message, *, kind='info', on_click=None, file_path=No
     if file_path:
         callback = None if pending else lambda path=str(file_path): reveal_file(path)
         action = '打开文件位置'
-        message = message + Path(str(file_path).replace('\\', '/')).name
+        if kind != 'screenshot':
+            message = message + Path(str(file_path).replace('\\', '/')).name
     else:
         callback = on_click
         action = live_notice_action(parent) if kind == 'live' else (

@@ -1,12 +1,12 @@
 """Settings general; owned page implementations with legacy exports in dialogs."""
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QAbstractSpinBox, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 )
 from .config import DEFAULT_SETTINGS, DEFAULT_VOLUME, DECODE_HINTS, DECODE_MODES, codec_settings
 from .motion import AnimatedDialog
-from .ui import SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
+from .ui import ActionButton, SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
 from .settings_layout import SettingsColumns, SettingsSection, section_grid
 from .bili import BILI_CODECS
 
@@ -153,6 +153,8 @@ class CodecSettingsDialog(AnimatedDialog):
 
 class GeneralSettingsPage(QWidget):
     """常规：关注列表、直播预览、解码与新格子初始声音。"""
+
+    changed = Signal()
 
     ITEMS = [
         ("default_muted", "新建格子初始静音"),
@@ -314,6 +316,28 @@ class GeneralSettingsPage(QWidget):
         self._show_folder_collapse_hint(self.folder_collapse_mode.value())
         for key in ('playback', 'following', 'codecs'):
             self.sections.section(key).setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        from .tile_screenshot import screenshot_directory
+        screenshot = SettingsSection('截图')
+        self.screenshot_directory = QLineEdit(str(settings.get('screenshot_dir') or ''))
+        self.screenshot_directory.setReadOnly(True)
+        self.screenshot_directory.setPlaceholderText(str(screenshot_directory()))
+        label = QLabel('截图保存目录')
+        label.setBuddy(self.screenshot_directory)
+        self.screenshot_directory.setAccessibleName(label.text())
+        self.screenshot_directory.textChanged.connect(self.changed)
+        browse = ActionButton('浏览…')
+        browse.setAccessibleName('选择截图保存目录')
+        browse.clicked.connect(self._browse_screenshot_directory)
+        restore = ActionButton('恢复默认')
+        restore.setAccessibleName('恢复默认截图保存目录')
+        restore.clicked.connect(self.screenshot_directory.clear)
+        controls = QHBoxLayout()
+        controls.addWidget(self.screenshot_directory, 1)
+        controls.addWidget(browse)
+        controls.addWidget(restore)
+        screenshot.grid.addWidget(label, 0, 0, 1, 2)
+        screenshot.grid.addLayout(controls, 1, 0, 1, 2)
+        self.sections.add_section('screenshot', screenshot, wide=True)
         self.bilibili_logo = QCheckBox("显示 B 站 Logo")
         self.bilibili_logo.setChecked(bool(settings.get("sidebar_bilibili_logo", True)))
         self.sections._arrange()
@@ -326,6 +350,13 @@ class GeneralSettingsPage(QWidget):
 
     def _show_folder_collapse_hint(self, mode):
         self.folder_collapse_hint.setVisible(mode == 'previous')
+
+    def _browse_screenshot_directory(self):
+        field = self.screenshot_directory
+        directory = QFileDialog.getExistingDirectory(self, '选择截图保存目录',
+                                                      field.text() or field.placeholderText())
+        if directory:
+            field.setText(directory)
 
     def plugin_controls(self):
         return self.contributions.checks()
@@ -348,6 +379,7 @@ class GeneralSettingsPage(QWidget):
         self.bilibili_logo.setChecked(config_module.DEFAULT_SETTINGS["sidebar_bilibili_logo"])
         self.codec_editor.set_values(codec_settings(config_module.DEFAULT_SETTINGS))
         self.volume_slider.setValue(config_module.DEFAULT_SETTINGS["default_volume"])
+        self.screenshot_directory.clear()
 
     def values(self) -> dict:
         result = {
@@ -359,6 +391,7 @@ class GeneralSettingsPage(QWidget):
             "sidebar_compact_threshold": int(self.compact_threshold_spin.value()),
             "folder_collapse_mode": self.folder_collapse_mode.value(),
             "sidebar_bilibili_logo": self.bilibili_logo.isChecked(),
+            "screenshot_dir": self.screenshot_directory.text(),
             **self.codec_editor.values(),
         }
         for key, _label in self.ITEMS:
