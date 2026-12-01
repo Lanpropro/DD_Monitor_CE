@@ -13,14 +13,14 @@ from ddm import tile_widgets
 from ddm import widgets
 
 
-def check_fullscreen_resize_receipt(app, wall):
-    wall.set_layout('4x4')
+def check_fullscreen_resize_receipt(app, wall, layout_id, method, capacity):
+    wall.set_layout(layout_id)
     app.processEvents()
     assert wall.isVisible()
     original = wall.size()
     panes = [tile.geometry() for tile in wall.tiles]
-    assert len(panes) == 16
-    with patch.object(wall, '_relayout_preset', wraps=wall._relayout_preset) as layout:
+    assert len(wall.visible_tiles()) == capacity
+    with patch.object(wall, method, wraps=getattr(wall, method)) as layout:
         # The fullscreen presenter keeps the original wall placement while the
         # window grows. Qt may deliver the return to the old viewport later.
         wall._fullscreen_layout_pending = True
@@ -422,7 +422,8 @@ def main():
         check_interactive_decorations(app, wall)
         check_covers(app, wall)
         check_reshow(app, wall)
-        check_fullscreen_resize_receipt(app, wall)
+        check_fullscreen_resize_receipt(app, wall, '4x4', '_relayout_preset', 16)
+        check_fullscreen_resize_receipt(app, wall, 'corner', '_relayout_corner', 6)
         check_cancellation(app, wall)
         print('PASS: sustained latest-size throttle, final flush, masks, covers, IDs and cancellation')
     finally:

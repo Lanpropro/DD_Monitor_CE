@@ -696,18 +696,18 @@ class WallGrid(QWidget):
             if not self._resize_timer.isActive():
                 self._resize_timer.start()
             return
-        if self.fullscreen_tile is None and self.layout_id == "corner":
-            self._relayout_corner()
-            return
         if self.fullscreen_tile is None and self.free_page:
             self.layout_control.relayout_free()
             return
         if (self.fullscreen_tile is None and hasattr(self, "_partitions")
-                and self.layout_id in self._partitions):
+                and (self.layout_id == "corner" or self.layout_id in self._partitions)):
             # The native fullscreen frame can deliver the restored wall size
             # after the presenter already put the target in its original slot.
             if self._applied_preset_viewport != self._preset_viewport() or self._resize_on_show:
-                self._relayout_preset()
+                if self.layout_id == "corner":
+                    self._relayout_corner()
+                else:
+                    self._relayout_preset()
             return
         # 兼容未指定预设的旧自动模式，仍由网格布局管理。
         if self.fullscreen_tile is None and self.layout_id == "auto":
