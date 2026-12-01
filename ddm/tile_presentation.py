@@ -124,7 +124,7 @@ class TilePresentation:
                 extensions.spacer.setFixedWidth(max(0, right - 2 * spacing - x - fitted))
         layout.activate()
 
-    def raise_overlays(self) -> None:
+    def raise_overlays(self, *, visible_only=False) -> None:
         """把浮层重新抬到**原生视频窗口**之上。
 
         画面是原生子窗口（HWND），默认压在所有 Qt 子控件上面；浮层只有也是原生
@@ -138,16 +138,16 @@ class TilePresentation:
             host._resize_raise_pending = True
             host._update_quick_danmaku_mask()
             return
-        compact = bool(host.property('pictureInPicture'))
+        visible_only = visible_only or host.property('pictureInPicture')
         if host._replay_view is not None:
             host._replay_view.sync_surface()
         host.video_danmaku.raise_()
         for corner in host.video_corners:
-            if not compact or corner.isVisible():
+            if not visible_only or corner.isVisible():
                 corner.raise_()
         for widget in (host.controls, host.stream_badge, host.title_badge,
                        host.time_badge, host.spinner, host.pause_overlay, host.bottom):
-            if not compact or widget.isVisible():
+            if not visible_only or widget.isVisible():
                 widget.raise_()
         host._update_quick_danmaku_mask()
         wall = host.parentWidget()
@@ -281,7 +281,7 @@ class TilePresentation:
                                max(1, video_height - inset))
         return inset, video_height
 
-    def layout_areas(self) -> None:
+    def layout_areas(self, *, visible_overlays_only=False) -> None:
         """统一摆放：视频区、浮标、控制条、信息条。"""
         host = self.host
         if getattr(host, '_presentation_changing', False):
@@ -353,6 +353,10 @@ class TilePresentation:
             # Quick clip current, then restore the complete order on release.
             host._update_quick_danmaku_mask()
             host._resize_raise_pending = True
+        elif visible_overlays_only:
+            # Child state may change while covered. Restore the current overlay
+            # order without issuing native raises for hidden controls.
+            self.raise_overlays(visible_only=True)
         else:
             host.raise_overlays()
 

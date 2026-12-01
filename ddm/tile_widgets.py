@@ -849,7 +849,10 @@ class Tile(QFrame):
         self._update_controls_mask()
         self._layout_cover()
         if self.bottom.windowed_overlay:
-            self._layout_areas()
+            if restoring_peer and not fullscreen_tile.isWindow():
+                self.presentation_control.layout_areas(visible_overlays_only=True)
+            else:
+                self._layout_areas()
 
     # ---- 直播时长 ----
     def _elapsed_visible(self) -> bool:

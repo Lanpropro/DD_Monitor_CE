@@ -234,7 +234,7 @@ class FullscreenBar(QWidget):
             return
         tile = self.parentWidget()
         target = getattr(tile.parentWidget(), 'fullscreen_tile', None)
-        if target is not None and target is not tile and not target.isWindow():
+        if target is not None and (target is tile or not target.isWindow()):
             self.hide()
             return
         owner = tile.window()
