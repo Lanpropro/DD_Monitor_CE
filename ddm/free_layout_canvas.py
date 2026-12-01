@@ -172,6 +172,7 @@ class LayoutCanvas(QWidget):
     roomDropped = Signal(str, list, int)
     selected = Signal(int)
     groupRequested = Signal(bool)
+    deleteRequested = Signal()
     escapeRequested = Signal()
     message = Signal(str)
 
@@ -564,6 +565,10 @@ class LayoutCanvas(QWidget):
             self.update()
 
     def event(self, event):
+        if (event.type() == QEvent.ShortcutOverride and event.key() == Qt.Key_Delete
+                and event.modifiers() == Qt.NoModifier):
+            event.accept()
+            return True
         # The host also registers Esc as a window shortcut for leaving fullscreen.
         if event.type() == QEvent.ShortcutOverride and not self.locked:
             if (event.key() == Qt.Key_Escape or
@@ -574,7 +579,11 @@ class LayoutCanvas(QWidget):
         return super().event(event)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape:
+        if event.key() == Qt.Key_Delete and event.modifiers() == Qt.NoModifier:
+            if self.indices and not self.locked and not self.drag and not event.isAutoRepeat():
+                self.deleteRequested.emit()
+            event.accept()
+        elif event.key() == Qt.Key_Escape:
             self.escapeRequested.emit()
         elif event.key() == Qt.Key_G and event.modifiers() & Qt.ControlModifier and not self.locked:
             self.groupRequested.emit(not bool(event.modifiers() & Qt.ShiftModifier))

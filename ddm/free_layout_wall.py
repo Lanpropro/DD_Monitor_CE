@@ -3,10 +3,10 @@ from dataclasses import asdict, dataclass, replace
 from functools import cached_property
 import re
 
-from PySide6.QtCore import QRect, QRectF
+from PySide6.QtCore import QIODevice, QRect, QRectF, QSaveFile
 
 from .data_paths import user_home
-from .free_layout import DIRECTIONS, SIZE, decode_panes, moved, problem, read_design
+from .free_layout import DIRECTIONS, SIZE, decode_panes, encode, moved, problem, read_design
 
 PAGE_KEY = re.compile(r'free:([0-9a-f]{32}):(landscape|portrait)')
 
@@ -112,6 +112,14 @@ class FreePage:
         return lines
 
 
+def write_design(path, raw):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file = QSaveFile(str(path))
+    payload = raw.encode('utf-8')
+    if not file.open(QIODevice.WriteOnly) or file.write(payload) != len(payload) or not file.commit():
+        raise OSError(file.errorString())
+
+
 class FreeLayouts:
     """Disk presets and the applied versions have independent lifetimes."""
     def __init__(self, saved=None, directory=None):
@@ -142,6 +150,25 @@ class FreeLayouts:
     def read_pair(self, key):
         match = PAGE_KEY.fullmatch(key)
         return self.read(self.directory / (match[1] + '.json')) if match else {}
+
+    def delete(self, key):
+        match = PAGE_KEY.fullmatch(key)
+        if not match:
+            raise ValueError('请选择绘制的布局')
+        path = self.directory / (match[1] + '.json')
+        try:
+            name, pages, fitted = read_design(path.read_text(encoding='utf-8-sig'))
+        except FileNotFoundError:
+            return
+        except (KeyError, TypeError) as error:
+            raise ValueError('无法识别布局') from error
+        direction = '横屏' if match[2] == 'landscape' else '竖屏'
+        pages[direction] = []
+        fitted.discard(direction)
+        if any(pages.values()):
+            write_design(path, encode(name, pages, fitted))
+        else:
+            path.unlink(missing_ok=True)
 
     def select(self, key, pair=None):
         if pair is None:
