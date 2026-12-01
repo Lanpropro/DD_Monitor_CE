@@ -405,6 +405,10 @@ context.set_setting("show_badge", False)     # 写，并通知本体落盘
 `playbackGlassPopup` 属性为 `True`，让弹窗在宿主修改毛玻璃设置时重绘。弹窗应保留所属窗口的
 Qt 父子关系。旧宿主使用插件自己的底板绘制。
 
+带设置控件的锚定菜单可以探测 `ddm.ui.PlaybackSettingsMenu`，将它用作 `QMenu` 基类，构造时传入
+弹窗的 Qt 父控件以及 `settings_owner=context.window`。本体负责在显示时应用系统毛玻璃和底色不透明度，
+并在可见时响应本体的材质设置变更。菜单中覆盖底板的容器需要使用透明背景。旧宿主可继续使用 `QMenu`。
+
 ## 格子字幕覆盖层
 
 插件可在 GUI 线程调用以下接口，在当前播放格上显示宿主管理的独立字幕，不需要把文本写入弹幕列表或访问播放器内部状态：
