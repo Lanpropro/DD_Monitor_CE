@@ -313,7 +313,7 @@ class Tile(QFrame):
         self.close_button = self._make_control("×", "关闭这一路")
         # 固定成方钮：宽度不再依赖样式表，免得被 min-width 撑成画质按钮那么宽
         self.close_button.setFixedSize(theme.TILE_CONTROL_HEIGHT, theme.TILE_CONTROL_HEIGHT)
-        self.close_button.clicked.connect(lambda: self.closeRequested.emit(self.room))
+        self.close_button.clicked.connect(self.controls_control.close_from_button)
         for button in (self.quality_button, self.reload_button, self.close_button):
             button.setParent(self.controls)
         for button in (self.quality_button, self.reload_button, self.close_button,

@@ -277,6 +277,20 @@ class GeneralSettingsPage(QWidget):
             ('codecs', '编解码', (14,), False),
             ('normalization', '音量均衡', (4, row), True),
         ), anchor=self._checks['sidebar_platform_logos'])
+        playback = self.sections.section('playback').grid
+        close_label = QLabel("全屏右上角 ×")
+        close_label.setWordWrap(True)
+        self.fullscreen_close_action = SelectControl()
+        self.fullscreen_close_action.setAccessibleName(close_label.text())
+        for title, action in (("关闭直播格并退出全屏", "close_room"), ("仅退出全屏", "exit_fullscreen")):
+            self.fullscreen_close_action.addItem(title, action)
+        self.fullscreen_close_action.setCurrentIndex(max(0, self.fullscreen_close_action.findData(
+            settings.get("fullscreen_close_action", DEFAULT_SETTINGS["fullscreen_close_action"]))))
+        close_label.setBuddy(self.fullscreen_close_action)
+        close_row = playback.rowCount()
+        playback.addWidget(close_label, close_row, 0)
+        playback.addWidget(self.fullscreen_close_action, close_row, 1, Qt.AlignRight)
+
         following = self.sections.section('following').grid
         collapse_label = QLabel('全部展开后的收起方式')
         collapse_label.setWordWrap(True)
@@ -328,6 +342,8 @@ class GeneralSettingsPage(QWidget):
             self._checks[key].setChecked(bool(config_module.DEFAULT_SETTINGS[key]))
         self.compact_threshold_spin.setValue(
             config_module.DEFAULT_SETTINGS["sidebar_compact_threshold"])
+        self.fullscreen_close_action.setCurrentIndex(self.fullscreen_close_action.findData(
+            config_module.DEFAULT_SETTINGS["fullscreen_close_action"]))
         self.folder_collapse_mode.setValue(config_module.DEFAULT_SETTINGS['folder_collapse_mode'])
         self.bilibili_logo.setChecked(config_module.DEFAULT_SETTINGS["sidebar_bilibili_logo"])
         self.codec_editor.set_values(codec_settings(config_module.DEFAULT_SETTINGS))
@@ -338,6 +354,7 @@ class GeneralSettingsPage(QWidget):
             **self._hidden_values,
             "poll_minutes": int(self.poll_spin.value()),
             "default_volume": int(self.volume_slider.value()),
+            "fullscreen_close_action": self.fullscreen_close_action.currentData(),
             "volume_normalization_curve": self.normalization_editor.values(),
             "sidebar_compact_threshold": int(self.compact_threshold_spin.value()),
             "folder_collapse_mode": self.folder_collapse_mode.value(),

@@ -700,6 +700,62 @@ def check_windowed_overlay_after_grid_redrop(app):
     print('PASS: windowed overlay follows the native video after restoring and refilling the tall grid slot')
 
 
+def check_fullscreen_close_action(app, window, tile):
+    room = dict(tile.room)
+    enter = window._fullscreen_presentation.enter
+    with patch.object(window, '_upgrade_fullscreen_quality'), \
+            patch.object(window._fullscreen_presentation, 'enter',
+                         side_effect=lambda target: enter(target, QRect(-20000, -20000, 1100, 800))):
+        window._on_fullscreen(tile)
+        assert window._fullscreen_tile is tile
+        tile.set_offline()
+        assert tile.room['room_id'] == room['room_id'] and not tile.room['live']
+        assert tile.close_button.toolTip() == '关闭直播格并退出全屏'
+        tile.close_button.click()
+        assert window._fullscreen_tile is None and window.wall.fullscreen_tile is None
+        assert not tile.room.get('room_id') and tile in window.wall.tiles
+
+        page = GeneralSettingsPage(window.settings)
+        assert page.values()['fullscreen_close_action'] == 'close_room'
+        action = page.fullscreen_close_action
+        action.setCurrentIndex(action.findData('exit_fullscreen'))
+        saved = page.values()['fullscreen_close_action']
+        assert GeneralSettingsPage({'fullscreen_close_action': saved}).values()['fullscreen_close_action'] == 'exit_fullscreen'
+        tile.set_room(room)
+        window._on_fullscreen(tile)
+        dialog = Mock(restart_requested=False)
+        dialog.settings.return_value = {'fullscreen_close_action': saved}
+        dialog.shortcuts.return_value = window.shortcuts
+        dialog.enabled_plugins.return_value = []
+        dialog._loaded_pages = {}
+        plugins = window.plugins
+        before = (plugins.enabled, plugins._platform_owner, plugins._removed)
+        with patch('ddm.config.save') as save:
+            assert window._apply_settings_dialog(dialog, before)
+            assert save.call_args.args[0]['settings']['fullscreen_close_action'] == 'exit_fullscreen'
+        assert window.current_state()['settings']['fullscreen_close_action'] == 'exit_fullscreen'
+        assert tile.close_button.toolTip() == '退出全屏'
+        tile.close_button.click()
+        assert window._fullscreen_tile is None and tile.room['room_id'] == room['room_id']
+        assert tile.close_button.toolTip() == '关闭这一路'
+        tile.close_button.click()
+        assert not tile.room.get('room_id'), 'Windowed close must still clear the slot'
+
+        tile.set_room(room)
+        window._on_fullscreen(tile)
+        tile.set_room(None)
+        tile.fullscreen_button.click()
+        assert window._fullscreen_tile is None and window.wall.fullscreen_tile is None
+        tile.fullscreen_button.click()
+        assert window._fullscreen_tile is None, 'An empty windowed slot cannot enter fullscreen'
+        page.reset()
+        window.settings['fullscreen_close_action'] = page.values()['fullscreen_close_action']
+        assert window.settings['fullscreen_close_action'] == 'close_room'
+        page.deleteLater()
+        tile.set_room(room)
+        app.processEvents()
+
+
 def main():
     app = QApplication([])
     if '--windowed' in sys.argv:
@@ -729,6 +785,11 @@ def main():
     tile = window.wall.tiles[0]
     cursor = window._fullscreen_cursor
     try:
+        if '--close-action' in sys.argv or app.platformName() == 'windows':
+            check_fullscreen_close_action(app, window, tile)
+        if '--close-action' in sys.argv:
+            print('PASS: fullscreen close action, empty-slot exit and settings round trip')
+            return
         for mode in ('dark', 'light'):
             theme.apply(mode)
             app.processEvents()
