@@ -19,6 +19,7 @@ from ddm import sidebar_widgets as module
 from ddm.account_widgets import AccountRow
 from ddm.avatar_widgets import RoomStrip
 from ddm.capture_control import CaptureControl
+from ddm.room_status import RoomStatus
 from ddm.sidebar_account_control import SidebarAccountControl
 from ddm.sidebar_presentation import SidebarPresentation
 from ddm.sidebar_navigation import RAIL_WIDTH
@@ -145,6 +146,30 @@ class SidebarPresentationTests(unittest.TestCase):
         control.set_monitored_rooms(set())
         self.assertEqual(avatar.recording_state, '')
         self.assertEqual(new.thumb.face.recording_state, '')
+
+    def test_offline_refresh_preserves_portrait_follow_collapse(self):
+        sidebar = self.sidebar
+        room, = sidebar.items()
+        room.set_live(True)
+        sidebar.set_side('top')
+        sidebar.toggle_button.click()
+        self.assertTrue(sidebar.collapsed)
+        self.assertTrue(sidebar.scroll.isHidden())
+        self.assertFalse(sidebar._head_scroll.isHidden())
+        host = SimpleNamespace(sidebar=sidebar, wall=SimpleNamespace(tiles=[]),
+                               hover_preview=SimpleNamespace(_room_id=lambda: None),
+                               _sync_replay_scope=Mock(), sync_danmaku=Mock(), _load_room_banners=Mock())
+
+        RoomStatus(host).apply_status({'fixture:1': {'live': False, 'title': ''}})
+
+        self.assertFalse(room.room['live'])
+        self.assertTrue(sidebar.collapsed)
+        self.assertTrue(sidebar.scroll.isHidden())
+        self.assertFalse(sidebar._head_scroll.isHidden())
+        sidebar.toggle_button.click()
+        self.assertFalse(sidebar.collapsed)
+        self.assertFalse(sidebar.scroll.isHidden())
+        self.assertTrue(sidebar._head_scroll.isHidden())
 
     def test_monitor_only_avatar_animates_in_both_collapsed_follow_views(self):
         sidebar = self.sidebar
