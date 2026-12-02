@@ -1666,8 +1666,10 @@ class MainWindow(QMainWindow):
         return self.shortcut_control.toggle_solo_audio()
 
 
-def _launch_restart() -> bool:
+def _launch_restart(*, pending_plugin_removal=False) -> bool:
     arguments = list(sys.argv[1:])
+    if pending_plugin_removal and sys.platform == 'win32':
+        arguments[:0] = ['--wait-plugin-uninstall', str(os.getpid())]
     if not getattr(sys, "frozen", False):
         arguments.insert(0, os.path.join(config_module.REPO, "main.py"))
     started, _pid = QProcess.startDetached(sys.executable, arguments, config_module.REPO)
@@ -1801,8 +1803,10 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
                 icon_sync_started = launch_sync(window.settings.get("app_icon_style"), restart_arguments)
         except (OSError, ValueError, KeyError) as error:
             QMessageBox.warning(None, "EXE 图标同步未完成", f"{error}\n下次完全退出软件时会重试。")
-        if window._restart_requested and not icon_sync_started and not _launch_restart():
-            QMessageBox.critical(None, "重启失败", "无法重新启动软件，请手动打开程序。设置已保存。")
+        if window._restart_requested and not icon_sync_started:
+            from .plugin_packages import pending_removals
+            if not _launch_restart(pending_plugin_removal=bool(pending_removals(window.plugins.plugins_dir))):
+                QMessageBox.critical(None, "重启失败", "无法重新启动软件，请手动打开程序。设置已保存。")
     # 关窗时可能还有网络线程在收尾，Qt / 播放器 的析构顺序会偶发崩在退出瞬间，
     # 配置在 closeEvent 里已经存好了，这里直接退出进程最稳。
     try:

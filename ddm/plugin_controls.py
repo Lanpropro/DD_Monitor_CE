@@ -162,7 +162,7 @@ class TileControls:
         tile = self._tile()
         if self._panel is not None:
             self._panel.composer_bar.layout().removeWidget(self.widget)
-            self._panel.composer_bar.hide()
+            self._set_panel_controls_visible(False)
             self._panel._tile_controls = None
         else:
             tile.bottom.layout().removeWidget(self.widget)
@@ -183,11 +183,24 @@ class TileControls:
         tile._bottom_layout_signature_value = None
         tile._layout_bottom_controls()
 
+    def _set_panel_controls_visible(self, visible):
+        panel = self._panel
+        update = getattr(panel, 'set_composer_controls_visible', None)
+        if update is None:
+            # Plugin send rows own a bar containing only these controls.
+            panel.composer_bar.setVisible(visible)
+        else:
+            update(visible)
+
     def layout_panel(self):
         if self._panel is not None and not self._disposed:
-            width = max(0, self._panel.width() - 16)
+            panel = self._panel
+            targets = getattr(getattr(panel, 'source_picker', None), 'send_targets', None)
+            width = max(0, panel.width() - 16)
+            if targets is not None and not targets.isHidden():
+                width -= targets.width() + panel.composer_bar.layout().spacing()
             fitted = self._allocate(width)
-            self._panel.composer_bar.setVisible(bool(fitted))
+            self._set_panel_controls_visible(bool(fitted))
             self.spacer.hide()
 
     def add(self, owner, key, factory, priority, order):
@@ -354,7 +367,7 @@ class TileControls:
         self._disposed = True
         if self._panel is not None:
             try:
-                self._panel.composer_bar.hide()
+                self._set_panel_controls_visible(False)
                 self._panel._tile_controls = None
             except RuntimeError:
                 pass  # The wall can destroy the panel before its tiles.

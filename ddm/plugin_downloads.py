@@ -5,6 +5,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 from . import online, plugin_delta, plugin_updates
 from .plugin_manifest import UNLISTED_STORE_PLUGINS
+from .plugin_packages import pending_removals
 from .update_errors import error_message
 from .online_tasks import (_retired_online_tasks, _release_online_task,
                            _wait_online_tasks_on_exit)
@@ -26,6 +27,7 @@ class PluginDownloads(QObject):
         plugin_id = offer['id']
         if (plugin_id in UNLISTED_STORE_PLUGINS or self.stopping or not self.manager or not offer.get('available')
                 or any(task.key == plugin_id for task in self.jobs)
+                or plugin_id in pending_removals(self.manager.plugins_dir)
                 or plugin_id in plugin_updates.pending_versions(self.manager)):
             return
         from .online_ui import OnlineTask

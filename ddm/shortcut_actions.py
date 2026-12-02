@@ -25,9 +25,15 @@ SHORTCUT_ACTIONS = [
     # Keep the saved action IDs from the original portrait-only shortcuts.
     ("layout_portrait_tall", "增加鼠标所在直播格的高度，保持宽度", "Alt+WheelUp"),
     ("layout_portrait_short", "减少鼠标所在直播格的高度，保持宽度", "Alt+WheelDown"),
+    ("drawing_delete", "移除画板上选中的格子", "Del"),
+    ("drawing_delete_alt", "移除选中格子的第二个按键", "Backspace"),
+    ("drawing_group", "将选中的格子组合在一起", "Ctrl+G"),
+    ("drawing_ungroup", "取消选中格子的组合", "Ctrl+Shift+G"),
+    ("drawing_cancel", "取消当前绘制操作或清除选区", "Esc"),
 ]
 
 DEFAULT_SHORTCUTS = {key: default for key, _description, default in SHORTCUT_ACTIONS}
+DRAWING_SHORTCUTS = tuple(key for key in DEFAULT_SHORTCUTS if key.startswith('drawing_'))
 VOLUME_WHEEL_SHORTCUTS = ('volume_up', 'volume_down')
 LAYOUT_RESIZE_SHORTCUTS = ('layout_grow', 'layout_shrink')
 LAYOUT_HEIGHT_SHORTCUTS = ('layout_portrait_tall', 'layout_portrait_short')

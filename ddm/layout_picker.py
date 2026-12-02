@@ -318,7 +318,19 @@ class LayoutPicker(QFrame):
                 key = card.property('layoutId')
                 if key in self._free_pages:
                     from .free_layout_editor import thumbnail
-                    card.setIcon(thumbnail(self._free_pages[key].panes, portrait=layouts.is_portrait_layout(key)))
+                    host = self.layout_presets.host
+                    page = self._free_pages[key]
+                    portrait = layouts.is_portrait_layout(key)
+                    area = host.wall._corner_area()
+                    aspect = page.default_aspect(portrait)
+                    if not area.isEmpty() and portrait == (host.sidebar.side == 'top'):
+                        size = area.width(), area.height()
+                        aspect = size[0] / size[1]
+                        if host.sidebar.collapsed:
+                            expanded = host.sidebar.presentation_control.collapse.wall_size_for(size, False)
+                            page = page.for_collapsed(*size, portrait, expanded[0] / expanded[1])
+                    card.setIcon(thumbnail(page.panes, portrait, (page.aspect or page.default_aspect(portrait))
+                                           if page.fitted else aspect))
                     continue
                 item = layouts.BY_ID[key]
                 size = card.iconSize().toTuple()

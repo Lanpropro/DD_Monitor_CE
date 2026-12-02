@@ -632,28 +632,39 @@ def check_fonts(app):
 
     for settings in ({}, dict(config.DEFAULT_SETTINGS)):
         page = DanmakuSettingsPage(settings)
-        assert page.font_box.currentFont().family() == family
+        assert page.font_box.currentText() == '默认'
         assert page.values()["danmaku_font"] == ""
+        assert page.emoticon_preview.body.document().defaultFont().family() == theme.FONT_DEFAULT
         page.close()
     panel = DanmakuPanel()
     overlay = VideoDanmaku()
     page = DanmakuSettingsPage({"danmaku_font": theme.FONT_DEFAULT})
     try:
         assert panel._font_family == family
-        assert panel.body.font().family() == family
-        for selection in ("", theme.FONT_DEFAULT):
+        panel.add_message('测试昵称', '字体与字重 ABC')
+        for selection in ("", family, theme.FONT_DEFAULT):
             panel.apply_style(selection, 18)
             overlay.apply_settings({"danmaku_font": selection, "video_danmaku_size": 32,
                                     "video_danmaku_scale": False})
-            expected = selection or family
-            assert panel._font_family == expected
-            assert panel.body.font().family() == expected
-            assert overlay._font().family() == expected
+            expected = selection or theme.FONT_DEFAULT
+            document = panel.body.document()
+            assert document.defaultFont().family() == expected
+            assert document.defaultFont().weight() == QFont.Weight.Normal
+            panel.body.setStyleSheet('QTextBrowser {font-family: Arial; font-weight: 700;}')
+            assert document.defaultFont().family() == expected
+            panel.body.setStyleSheet('')
+            panel.font_slider.setValue(16)
+            assert document.defaultFont().family() == expected
+            assert document.defaultFont().pixelSize() == 16
+            assert overlay._font().family() == (selection or family)
             assert overlay._font().pixelSize() == 32
             assert not overlay._render_text("思源黑体弹幕 ABC 123", theme.qcolor(theme.TEXT1)).isNull()
         assert page.values()["danmaku_font"] == theme.FONT_DEFAULT, "保留已有自定义字体"
+        page.font_box.setCurrentFont(QFont(family))
+        assert page.values()["danmaku_font"] == family
+        assert page.emoticon_preview.body.document().defaultFont().family() == family
         page.reset()
-        assert page.font_box.currentFont().family() == family
+        assert page.font_box.currentText() == '默认'
         assert page.values()["danmaku_font"] == ""
     finally:
         page.close()

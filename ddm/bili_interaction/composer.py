@@ -228,7 +228,7 @@ class DanmakuComposer(QWidget):
         if self.edit.text().strip():
             self._send(self.edit.text(), 0)
 
-    def _send(self, message, dm_type, *, check_emoticon=False):
+    def _send(self, message, dm_type, *, check_emoticon=False, close_picker=False):
         cookies = self.sync_credentials()
         if self._closing or self.busy or not self.supported:
             return
@@ -239,7 +239,7 @@ class DanmakuComposer(QWidget):
         keys = self.recent.sent_keys(message, dm_type, self._packages or [])
         context = (*self._context(), self._revision, dm_type, keys)
         self._pending = context
-        if dm_type == 0 and self.popup:
+        if self.popup and (dm_type == 0 or close_picker):
             self.popup.hide()
         self._feedback("正在检测表情权限…" if check_emoticon else "正在发送…")
         self._update_buttons()
@@ -333,7 +333,8 @@ class DanmakuComposer(QWidget):
             self.edit.setFocus(Qt.OtherFocusReason)
         elif pkg_type in (1, 2, 5) and emote.get("emoticon_unique"):
             identifier = str(emote["emoticon_unique"])
-            self._send(identifier, 1, check_emoticon=identifier.startswith(bili.CHARGE_EMOTICON_PREFIX))
+            self._send(identifier, 1, check_emoticon=identifier.startswith(bili.CHARGE_EMOTICON_PREFIX),
+                       close_picker=True)
 
     def _toggle_emoticons(self):
         if self.popup and self.popup.isVisible():

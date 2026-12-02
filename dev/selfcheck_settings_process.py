@@ -28,6 +28,8 @@ def embedded_page_indices(action):
         'embed-scroll': ('appearance', 'shortcuts', 'updates', 'appearance', 'updates'),
         'embed-coordinates': ('appearance', 'general', 'recording', 'updates', 'general', 'plugins',
                               'appearance', 'updates'),
+        'embed-coordinates-cross-screen': ('appearance', 'appearance', 'updates', 'updates',
+                                           'general', 'recording', 'recording', 'appearance'),
         'embed-update-retry': ('general', 'updates'),
         'embed-appearance': ('appearance', 'general', 'appearance', 'plugins', 'appearance'),
     }
@@ -43,16 +45,21 @@ def scaled_secondary_screen(app):
                  and not screen.geometry().topLeft().isNull() and screen.devicePixelRatio() != 1), None)
 
 
+def other_screen(app):
+    return next((screen for screen in app.screens() if screen != app.primaryScreen()), None)
+
+
 def child(action):
     expected_qt = os.environ.get('DDM_SETTINGS_TEST_QT')
     assert expected_qt is None or qVersion() == expected_qt, 'Worker must use the host Qt runtime'
     from ddm import dialogs
     original = dialogs.SettingsDialog
     coordinates_check = action.startswith('embed-coordinates')
+    cross_screen = action == 'embed-coordinates-cross-screen'
 
     class AutomatedDialog(original):
         def nativeEvent(self, event_type, message):
-            if action in ('embed-scroll', 'embed-update-retry'):
+            if cross_screen or action in ('embed-scroll', 'embed-update-retry'):
                 import ctypes
                 from ctypes import wintypes
                 if wintypes.MSG.from_address(int(message)).message == 0x8051:
@@ -202,6 +209,10 @@ def child(action):
                 self.confirm_button.click()
 
         def step(self):
+            if action == 'embed-update-retry' and not self.host_surface_ready:
+                # Let the initial Updates page attach before switching away.
+                QTimer.singleShot(25, self, self.step)
+                return
             index = next(self.sequence, None)
             if index is None:
                 if action == 'embed-save' or action.startswith('embed-restart-'):
@@ -213,7 +224,14 @@ def child(action):
             if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
                 control = self.shortcut_page.wheel_speed
                 control.setCurrentIndex(control.findData(3))
-            if coordinates_check:
+            if cross_screen:
+                if self.host_surface_ready:
+                    app = QApplication.instance()
+                    screen = other_screen(app) if self.screen() == app.primaryScreen() else app.primaryScreen()
+                    area = screen.availableGeometry()
+                    self.move(area.x() + 40, area.y() + 50)
+                    assert self.screen() == screen, (self.screen().name(), screen.name())
+            elif coordinates_check:
                 self.move(self.x() + 9, self.y() + 7)
                 self.resize(self.width() + 8, self.height() + 4)
             def observed():
@@ -237,6 +255,7 @@ def child(action):
                     extra['header_bottom'] = origin.y + round((self.window_header.y() + self.window_header.height()) * scale)
                     extra['client_bottom'] = origin.y + round(self.height() * scale)
                     extra['scale'] = scale
+                    extra['screen_origin'] = self.screen().geometry().topLeft().toTuple()
                     start = self.host_container.mapTo(self, QPoint())
                     extra['container_geometry'] = list(self.host_container.geometry().getRect())
                     extra['stack_geometry'] = list(self.stack.geometry().getRect())
@@ -248,7 +267,7 @@ def child(action):
                     'glass': self._native_glass,
                     'embedded': self.host_container is not None,
                     'size': [self.width(), self.height()], **extra}), flush=True)
-                if action not in ('embed-scroll', 'embed-shutdown', 'embed-update-retry'):
+                if not cross_screen and action not in ('embed-scroll', 'embed-shutdown', 'embed-update-retry'):
                     QTimer.singleShot(50, self.step)
             QTimer.singleShot(200, self, observed)
 
@@ -262,6 +281,12 @@ def child(action):
                 # Expose the layered child at the captured user's positive screen origin.
                 # Off-screen windows never flush their backing store and missed this bug.
                 dialog.setGeometry(670, 291, 1200, 800)
+            elif cross_screen:
+                app = QApplication.instance()
+                primary = app.primaryScreen().availableGeometry()
+                secondary = other_screen(app).availableGeometry()
+                width = min(980, primary.width() - 40, secondary.width() - 40)
+                dialog.setGeometry(primary.x() + 40, primary.y() + 50, width, 720)
             elif action != 'embed-coordinates-secondary':
                 dialog.setGeometry(-10000, -10000, 720 if action == 'embed-footer' else 980,
                                    650 if action == 'embed-footer' else 720)
@@ -813,6 +838,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 app.installEventFilter(extension)
                 stack.callback(app.removeEventFilter, extension)
         coordinates_check = action.startswith('embed-coordinates')
+        cross_screen = action == 'embed-coordinates-cross-screen'
         if coordinates_check or action == 'embed-appearance':
             from PySide6.QtCore import Qt
             window.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -833,6 +859,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
         stack.enter_context(patch.object(settings_process, 'worker_command', return_value=command))
         if action.startswith('embed-'):
             errors = []
+            embedded_handles = set()
             def report_error(kind, error, trace):
                 import traceback
                 traceback.print_exception(kind, error, trace)
@@ -854,6 +881,9 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 user32 = ctypes.windll.user32
                 user32.GetAncestor.restype = ctypes.c_void_p
                 handle = ctypes.c_void_p(int(session.stack.winId()))
+                if cross_screen:
+                    embedded_handles.add(handle.value)
+                    assert len(embedded_handles) == 1, 'Host content HWND was recreated during screen changes'
                 assert user32.GetAncestor(handle, 2) == message['hwnd'], 'Host page is not inside worker shell'
                 assert user32.GetDpiForWindow(handle) == user32.GetDpiForWindow(ctypes.c_void_p(message['hwnd']))
                 assert session.stack.isVisible()
@@ -871,7 +901,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                             page.windowed_auto_hide_controls.click()
                 assert session.dialog.nav.currentRow() == (message['index'] if message['index'] in settings_process.HOST_PAGES else -1)
                 if message['index'] in settings_process.HOST_PAGES:
-                    if action == 'embed-scroll':
+                    if action == 'embed-scroll' or (cross_screen and message['index'] == PAGE_INDEX['updates']):
                         from ctypes import wintypes
                         from PySide6.QtCore import QPoint
                         page = session.dialog._loaded_pages[message['index']]
@@ -901,6 +931,8 @@ def check_host_application(app, action='save', *, installed_controls=False):
                             from PySide6.QtCore import QEvent
                             assert session.stack.windowHandle().isExposed()
                             handle_window = session.stack.windowHandle()
+                            assert handle_window.screen().geometry().topLeft().toTuple() == tuple(message['screen_origin']), message
+                            assert session.stack.devicePixelRatioF() == message['scale'], message
                             assert not handle_window.isTopLevel()
                             assert handle_window.geometry() == session.stack.geometry(), 'Qt must retain child coordinates before a layered flush'
                             session.stack.repaint()
@@ -930,7 +962,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                         page.action.click()
                 if action == 'embed-scroll' and message['index'] == PAGE_INDEX['shortcuts']:
                     wait(app, lambda: session.stack.property('settings_wheel_speed') == 3, timeout=3)
-                if action == 'embed-scroll':
+                if cross_screen or action == 'embed-scroll':
                     # Acknowledge this step only after both process endpoints pass.
                     user32.PostMessageW(ctypes.c_void_p(message['hwnd']), 0x8051, 0, 0)
                 if action == 'embed-update-retry':
@@ -1011,7 +1043,11 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 shells = [message for message in messages if message['kind'] == 'shell']
                 assert [message['index'] for message in shells] == list(embedded_page_indices(action))
                 assert len({message['hwnd'] for message in shells}) == 1, 'Shell was recreated'
-                if coordinates_check:
+                if cross_screen:
+                    origins = [list(screen.geometry().topLeft().toTuple())
+                               for screen in (app.primaryScreen(), other_screen(app))]
+                    assert [message['screen_origin'] for message in shells] == origins * (len(shells) // 2)
+                elif coordinates_check:
                     assert len({tuple(message['size']) for message in shells}) == len(shells)
                 else:
                     assert len({tuple(message['size']) for message in shells}) == 1, 'Shell geometry changed'
@@ -1027,6 +1063,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 if coordinates_check or action == 'embed-footer':
                     process_pid = client.process.processId()
                     messages.clear()
+                    embedded_handles.clear()
                     client.open(window.settings, window.shortcuts)
                     wait(app, lambda: any(message['kind'] == 'result' for message in messages), timeout=25)
                     assert client.process.processId() == process_pid, 'Reopen must reuse the worker'
@@ -1343,6 +1380,18 @@ def main():
         else:
             check_host_application(app, 'embed-coordinates-secondary')
             print('PASS: all embedded pages stay inside the settings window on a scaled secondary screen after reopen')
+        return 0
+    if sys.argv[1:] == ['--cross-screen-native']:
+        assert app.platformName() == 'windows'
+        secondary = other_screen(app)
+        if secondary is None:
+            print('SKIP: cross-screen settings check requires two displays')
+            return 0
+        for screen in (app.primaryScreen(), secondary):
+            print(f'{screen.name()}: {screen.size().width()}×{screen.size().height()} '
+                  f'logical, Qt scale {screen.devicePixelRatio():g}', flush=True)
+        check_host_application(app, 'embed-coordinates-cross-screen')
+        print('PASS: settings navigation and hosted content use the same screen and scale on repeated moves')
         return 0
     if sys.argv[1:] == ['--update-retry-native']:
         assert app.platformName() == 'windows'

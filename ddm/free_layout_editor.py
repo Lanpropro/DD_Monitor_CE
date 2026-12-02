@@ -4,15 +4,17 @@ from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QSizeGrip, QToolTip, QVBoxLayout)
+                               QLayout, QLineEdit, QScrollArea, QSizeGrip, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
-from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, duplicate, encode, encode_style,
-                          fit_style, problem, read_design, read_style, remove)
+from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, Pane, blank, collapsed_slots, decode, demo, duplicate, encode,
+                          encode_style, fit_style, grid_spec, problem, read_drawing, read_style, remove)
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
-from .free_layout_tools import DrawingDrawer, DrawingRatios
+from .free_layout_tools import DrawingDrawer, DrawingRatios, GridOptions, PaneGeometryFields
+from .motion import AnimatedDialog
+from .settings_window import SettingsTitleBar
 from .sidebar_navigation import NavigationButton
 from .free_layout_wall import PAGE_KEY, FreePage, default_directory, write_design
 from .ui import ActionButton, HintLabel, SegmentedControl, SelectControl, ToggleSwitch
@@ -21,10 +23,12 @@ from .ui import ActionButton, HintLabel, SegmentedControl, SelectControl, Toggle
 def capture_wall(wall):
     if page := getattr(wall, 'free_page', None):
         portrait = wall.layout_id.endswith(':portrait')
-        panes = list(page.panes)
         area = wall._corner_area()
+        if not area.isEmpty():
+            page = wall.layout_control.free_presentation(area)
+        panes = list(page.panes)
         if page.fitted and not area.isEmpty():
-            expanded = FreePage.expand_fitted(panes, area, portrait)
+            expanded = FreePage.expand_fitted(panes, area, portrait, page.aspect)
             if not problem(expanded):
                 panes = expanded
         return ('竖屏' if portrait else '横屏'), panes
@@ -59,11 +63,11 @@ def capture_wall(wall):
     return direction, result
 
 
-def thumbnail(panes, portrait=False):
+def thumbnail(panes, portrait=False, aspect=None):
     pix = QPixmap(76, 42)
     pix.fill(Qt.transparent)
     painter = QPainter(pix)
-    area = FreePage.board(pix.rect(), portrait)
+    area = FreePage.board(pix.rect(), portrait, aspect)
     painter.fillRect(area, QColor('#171e25'))
     for i in LayoutCanvas.order(panes):
         p = panes[i]
@@ -96,12 +100,17 @@ class FreeLayoutEditor(QDialog):
                 return None
         editor.load_choice(idx)
         editor.follow_wall_direction(host.sidebar.side)
+        if key and key.endswith(':portrait'):
+            editor.views.setValue('竖屏')
         if key and key == host.wall.layout_id:
             editor.placements[editor.direction] = editor.wall_placements(host.wall.free_page.panes)
             editor.sync()
         editor.original_placements = {d: m.copy() for d, m in editor.placements.items()}
         workspace.show_page('自由布局', editor)
-        editor.canvas.setFocus()
+        if key:
+            editor.canvas.setFocus()
+        else:
+            editor.arm('画面')
         return editor
 
     def __init__(self, host=None, directory=None, *, on_wall=False):
@@ -120,10 +129,20 @@ class FreeLayoutEditor(QDialog):
         if not on_wall:
             self.setWindowFlag(Qt.WindowMaximizeButtonHint)
         self.host = host
+        settings = host.settings if host is not None else {}
+        saved_grids = settings.get('free_layout_grid_specs')
+        self.grid_specs = {direction: grid_spec(saved_grids.get(direction) if isinstance(saved_grids, dict) else None)
+                           for direction in DIRECTIONS}
         library = getattr(getattr(host, 'layout_presets', None), 'free', None)
         self.directory = directory or (library.directory if library else default_directory())
         self.pages = demo()
         self.fitted = set()
+        self.aspects = {}
+        self.compact_pages = {}
+        self.compact_aspects = {}
+        self.saved_compact = {}
+        self.edit_collapsed = False
+        self.visible_compact_panes = []
         self.path = None
         self.history = []
         self.saved = encode('赛事监控', self.pages)
@@ -139,7 +158,9 @@ class FreeLayoutEditor(QDialog):
             outer.setContentsMargins(18, 10, 18, 10)
         outer.setSpacing(10)
         tools = QHBoxLayout()
-        if not on_wall:
+        if on_wall:
+            tools.addStretch()
+        else:
             outer.addLayout(tools)
         self.views = SegmentedControl([(d, d) for d in DIRECTIONS], '横屏')
         tools.addWidget(self.views)
@@ -162,8 +183,15 @@ class FreeLayoutEditor(QDialog):
             self.canvas.setAcceptDrops(True)
             self.canvas.wall_margins = host.wall.grid.contentsMargins()
         else:
-            panel.setFixedWidth(218)
-            middle.addWidget(panel)
+            scroll = QScrollArea()
+            self.tools_scroll = scroll
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            scroll.setWidgetResizable(True)
+            scroll.setFixedWidth(235)
+            panel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            scroll.setWidget(panel)
+            middle.addWidget(scroll)
         self._tools_panel = QBoxLayout(QBoxLayout.TopToBottom, panel)
         if on_wall:
             self._tools_panel.setContentsMargins(8, 6, 8, 6)
@@ -204,12 +232,39 @@ class FreeLayoutEditor(QDialog):
         self.ratio = DrawingRatios()
         self.ratio.ratioChanged.connect(lambda value: setattr(self.canvas, 'creation_ratio', value))
         side.addWidget(self.ratio)
+        if on_wall:
+            variant_row = self.tool_block()
+            self.layout_variant = SegmentedControl([('expanded', '展开排布'), ('collapsed', '收起排布')], 'expanded')
+            self.layout_variant.setAccessibleName('关注栏排布')
+            self.layout_variant.setToolTip('选择关注栏展开或收起时使用的排布')
+            variant_row.addWidget(self.layout_variant)
+            self.layout_variant.valueChanged.connect(self.set_layout_variant)
+        side = self.tool_block()
+        self.aspect_lock = self.switch(side, '锁定格子比例')
+        description = '缩放已有单格时保持原比例，新建格子时沿用当前手绘比例'
+        self.aspect_lock.setToolTip(description)
+        self.aspect_lock.setAccessibleDescription(description)
+        self.canvas.aspect_locked = host is not None and host.settings.get('free_layout_aspect_locked') is True
+        self.aspect_lock.setChecked(self.canvas.aspect_locked)
+        self.aspect_lock.toggled.connect(self.set_aspect_lock)
         side = self.tool_block()
         self.grid_switch = self.switch(side, '网格参考线')
         if host is not None:
             self.canvas.show_grid = host.settings.get('free_layout_show_grid', True)
         self.grid_switch.setChecked(self.canvas.show_grid)
         self.grid_switch.toggled.connect(self.set_grid_visible)
+        side = self.tool_block()
+        self.grid_options = GridOptions()
+        self.grid_options.set_spec(self.grid_specs[self.direction])
+        self.canvas.set_grid_spec(self.grid_specs[self.direction])
+        self.grid_options.specChanged.connect(self.set_grid_spec)
+        side.addWidget(self.grid_options)
+        side = self.tool_block()
+        self.grid_snap = self.switch(side, '吸附到网格')
+        self.grid_snap.setToolTip('拖动格子或绘制时吸附到当前网格。隐藏参考线后仍可吸附。')
+        self.grid_snap.setChecked(settings.get('free_layout_snap_grid') is True)
+        self.canvas.set_grid_snap(self.grid_snap.isChecked())
+        self.grid_snap.toggled.connect(self.set_grid_snap)
         self.snap = self.switch(side, '边缘与中心吸附')
         self.snap.setChecked(True)
         if on_wall:
@@ -228,6 +283,9 @@ class FreeLayoutEditor(QDialog):
         side = self.tool_block()
         self.detail = QLabel(objectName='SettingsSectionTitle')
         side.addWidget(self.detail)
+        self.geometry_fields = PaneGeometryFields()
+        self.geometry_fields.submitted.connect(self.apply_geometry)
+        side.addWidget(self.geometry_fields)
         self.geometry_hint = HintLabel()
         side.addWidget(self.geometry_hint)
         actions = self.drawer.commands if on_wall else QHBoxLayout()
@@ -235,7 +293,6 @@ class FreeLayoutEditor(QDialog):
             side.addLayout(actions)
         self.duplicate = self.icon_button(actions, '复制格子', 'copy', self.duplicate_selected)
         self.delete = self.icon_button(actions, '移除', 'clear', self.delete_selected)
-        self.delete.setToolTip('移除选中的格子（Delete）')
         self.undo_button = self.icon_button(actions, '撤销', 'undo', self.undo)
         self.preview = self.icon_button(actions, '锁定预览', 'eye', self.lock)
         self.preview.setCheckable(True)
@@ -244,8 +301,9 @@ class FreeLayoutEditor(QDialog):
         side.addLayout(grouping)
         self.group_button = self.button(grouping, '组合', lambda: self.group_selection(True))
         self.ungroup = self.button(grouping, '解组', lambda: self.group_selection(False))
-        self.group_button.setToolTip('Ctrl+G')
-        self.ungroup.setToolTip('Ctrl+Shift+G')
+        self.set_shortcuts(getattr(host, 'shortcuts', {}))
+        if shortcut_control := getattr(host, 'shortcut_control', None):
+            shortcut_control.bindingsChanged.connect(self.set_shortcuts)
         side = self.tool_block()
         self._style_block = QBoxLayout(QBoxLayout.TopToBottom)
         self._style_block.setSpacing(7)
@@ -278,7 +336,7 @@ class FreeLayoutEditor(QDialog):
         self._source_row.addWidget(self.source)
         self.pick = self.button(side, '在画布点选来源', self.pick_source)
         self.overlay = QCheckBox('允许覆盖画面')
-        side.addWidget(self.overlay)
+        side.addWidget(self.overlay, alignment=Qt.AlignLeft)
         self._tools_panel.addStretch()
         if not on_wall:
             side.addWidget(HintLabel('示意预览 · 无直播连接'))
@@ -301,6 +359,7 @@ class FreeLayoutEditor(QDialog):
         self.canvas.committed.connect(self.commit_edit)
         self.canvas.roomDropped.connect(self.drop_room)
         self.canvas.selected.connect(self.selection)
+        self.canvas.geometryPreviewed.connect(self.geometry_fields.set_box)
         self.canvas.groupRequested.connect(self.group_selection)
         self.canvas.deleteRequested.connect(self.delete_selected)
         self.canvas.escapeRequested.connect(self.escape_tool)
@@ -311,14 +370,27 @@ class FreeLayoutEditor(QDialog):
         self.populate()
         if on_wall:
             host.sidebar.sideChanged.connect(self.follow_wall_direction)
+            self.canvas.viewportChanged.connect(self.sync_variant_viewport)
         self.sync(0)
 
     def showEvent(self, event):
         super().showEvent(event)
         if self.on_wall:
-            self.drawer.attach()
-            self.expand_legacy_page()
+            collapsed = self.host.sidebar.collapsed
+            if self.drawer.attach():
+                self.expand_legacy_page()
+                self.follow_sidebar_collapse(collapsed)
             self.cards.sync_sources()
+
+    def set_shortcuts(self, shortcuts):
+        self.canvas.drawing_shortcuts = shortcuts
+        for button, label, actions in (
+            (self.delete, '移除选中的格子', ('drawing_delete', 'drawing_delete_alt')),
+            (self.group_button, '组合格子', ('drawing_group',)),
+            (self.ungroup, '解组', ('drawing_ungroup',)),
+        ):
+            keys = ' / '.join(filter(None, map(self.canvas.drawing_shortcut, actions)))
+            button.setToolTip(f'{label}（{keys}）' if keys else label)
 
     def hideEvent(self, event):
         if self.on_wall:
@@ -334,9 +406,12 @@ class FreeLayoutEditor(QDialog):
         panel = self._tools_panel
         if not self.on_wall:
             return panel
-        block = QVBoxLayout()
+        section = QWidget()
+        block = QVBoxLayout(section)
+        block.setContentsMargins(0, 0, 0, 0)
         block.setSpacing(7)
-        panel.addLayout(block)
+        block.setSizeConstraint(QLayout.SetMinimumSize)
+        panel.addWidget(section)
         return block
 
     def set_portrait_tools(self, portrait):
@@ -365,7 +440,7 @@ class FreeLayoutEditor(QDialog):
             body.addWidget(drawer.actions)
         drawer.actions.show()
         for index in range(panel.count()):
-            item = panel.itemAt(index).layout()
+            item = panel.itemAt(index).widget()
             if item is not None:
                 panel.setAlignment(item, Qt.AlignTop if portrait else Qt.AlignmentFlag(0))
 
@@ -408,7 +483,59 @@ class FreeLayoutEditor(QDialog):
 
     @property
     def panes(self):
+        if self.edit_collapsed:
+            return self.visible_compact_panes
         return self.pages[self.direction]
+
+    def set_layout_variant(self, mode):
+        collapsed = mode == 'collapsed'
+        if collapsed and not self.pages[self.direction]:
+            self.layout_variant.setValue('expanded')
+            return
+        if self.edit_collapsed != collapsed:
+            self.edit_collapsed = collapsed
+            self.sync()
+            self.canvas.setFocus()
+
+    def follow_sidebar_collapse(self, collapsed):
+        self.layout_variant.setValue('collapsed' if collapsed and self.pages[self.direction] else 'expanded')
+        self.sync_variant_viewport()
+
+    def sync_variant_viewport(self):
+        if self.isVisible() and (self.edit_collapsed or self.host.sidebar.collapsed):
+            self.sync(self.canvas.index, self.canvas.indices)
+        elif self.canvas.frame_aspect is not None:
+            self.sync(self.canvas.index, self.canvas.indices)
+
+    def configure_variant_canvas(self):
+        self.canvas.frame_aspect = None
+        if not self.on_wall:
+            return
+        sidebar = self.host.sidebar
+        viewport = self.canvas.available_frame()
+        size = viewport.width(), viewport.height()
+        if viewport.isEmpty():
+            return
+        direction = self.direction
+        matching = direction == self.wall_direction()
+        collapse = sidebar.presentation_control.collapse
+        expanded = collapse.wall_size_for(size, False) if matching else size
+        if not self.edit_collapsed:
+            if matching and sidebar.collapsed and direction not in self.fitted:
+                self.canvas.frame_aspect = expanded[0] / expanded[1]
+            return
+        width, height = collapse.wall_size_for(size, True) if matching else size
+        aspect = self.compact_aspects.get(direction, width / height)
+        self.canvas.frame_aspect = aspect
+        if direction in self.compact_pages:
+            draft = self.compact_pages[direction]
+            mapped = collapsed_slots(self.pages[direction], draft)
+            self.visible_compact_panes = draft if mapped is None else mapped
+        else:
+            base = FreePage.ordered('', self.pages[direction], direction in self.fitted,
+                                    self.aspects.get(direction))
+            page = base.for_collapsed(width, height, direction == '竖屏', expanded[0] / expanded[1])
+            self.visible_compact_panes = list(page.panes)
 
     def populate(self):
         self.library.clear()
@@ -425,9 +552,46 @@ class FreeLayoutEditor(QDialog):
         self.choice = self.library.currentIndex()
 
     def may_discard(self):
-        return ((self.saved == encode(self.name.text(), self.pages) and self.placements == self.original_placements) or
-                QMessageBox.question(self, '未保存的布局', '放弃当前草稿中的修改？',
-                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes)
+        if (self.saved == encode(self.name.text(), self.pages) and self.placements == self.original_placements
+                and self.compact_pages == self.saved_compact):
+            return True
+        prompt = AnimatedDialog(self)
+        prompt.setWindowTitle('未保存的布局')
+        prompt.setWindowFlag(Qt.FramelessWindowHint)
+        prompt.setAttribute(Qt.WA_TranslucentBackground)
+        prompt.setObjectName('DiscardLayoutPrompt')
+        prompt.setStyleSheet('#DiscardLayoutPrompt { background: palette(window); '
+                             'border: 1px solid palette(mid); border-radius: 22px; }')
+        prompt.setMinimumWidth(328)
+        outer = QVBoxLayout(prompt)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        titlebar = SettingsTitleBar(prompt)
+        titlebar.row.setContentsMargins(18, 6, 10, 6)
+        titlebar.breadcrumb.setText(prompt.windowTitle())
+        outer.addWidget(titlebar)
+        body = QVBoxLayout()
+        body.setContentsMargins(18, 6, 18, 16)
+        body.setSpacing(16)
+        body.addWidget(QLabel('当前草稿的修改尚未保存。', wordWrap=True))
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        buttons.addStretch()
+        discard = ActionButton('放弃修改')
+        discard.setAutoDefault(False)
+        discard.clicked.connect(prompt.accept)
+        buttons.addWidget(discard)
+        keep_editing = ActionButton('继续编辑')
+        keep_editing.setObjectName('PrimaryButton')
+        keep_editing.setDefault(True)
+        keep_editing.clicked.connect(prompt.reject)
+        buttons.addWidget(keep_editing)
+        body.addLayout(buttons)
+        outer.addLayout(body)
+        keep_editing.setFocus()
+        discarded = prompt.exec() == QDialog.Accepted
+        prompt.deleteLater()
+        return discarded
 
     def load_choice(self, i):
         if not self.may_discard():
@@ -435,7 +599,7 @@ class FreeLayoutEditor(QDialog):
             return
         key = self.library.itemData(i)
         path = None
-        fitted = set()
+        fitted, aspects, collapsed = set(), {}, {}
         if key == 'blank':
             name, pages = '我的布局', blank()
         elif key == 'demo':
@@ -444,13 +608,17 @@ class FreeLayoutEditor(QDialog):
             path = Path(key)
             try:
                 raw = path.read_text(encoding='utf-8')
-                name, pages, fitted = read_design(raw.lstrip('\ufeff'))
+                name, pages, fitted, aspects, collapsed = read_drawing(raw.lstrip('\ufeff'))
             except (ValueError, KeyError, TypeError, OSError) as e:
                 self.hint.setText(f'无法打开布局 · {e}')
                 self.library.setCurrentIndex(self.choice)
                 return
         self.pages, self.path, self.choice = pages, path, i
         self.fitted = fitted
+        self.aspects = aspects
+        self.compact_pages = {d: variant.apply(pages[d]) for d, variant in collapsed.items()}
+        self.compact_aspects = {d: variant.aspect for d, variant in collapsed.items()}
+        self.saved_compact = self.compact_pages.copy()
         self.placements = {d: {} for d in DIRECTIONS}
         self.original_placements = {d: {} for d in DIRECTIONS}
         self.disk_text = raw if path is not None else None
@@ -464,14 +632,19 @@ class FreeLayoutEditor(QDialog):
         self.canvas.reset_gesture()
         self.add_video.setChecked(False)
         self.add_chat.setChecked(False)
+        self.configure_variant_canvas()
+        if self.on_wall:
+            self.layout_variant.buttons['collapsed'].setEnabled(bool(self.pages[self.direction]))
         self.canvas.panes = self.panes
         self.canvas.placements = self.placements[self.direction]
         if self.cards is not None and self.isVisible():
             self.cards.sync_sources()
-        self.canvas.fitted = self.direction in self.fitted
+        self.canvas.fitted = not self.edit_collapsed and self.direction in self.fitted
         self.canvas.hover = -1
-        self.canvas.select(indices if indices is not None else ({index} if index >= 0 else set()), index)
-        self.undo_button.setEnabled(any(not self.on_wall or h[0] == self.direction for h in self.history)
+        selected = indices if indices is not None else {index}
+        self.canvas.select({i for i in selected if 0 <= i < len(self.panes)}, index)
+        self.undo_button.setEnabled(any(not self.on_wall or h[:2] == (self.direction, self.edit_collapsed)
+                                        for h in self.history)
                                     and not self.canvas.locked)
         issue = problem(self.panes)
         self.hint.setText('再点眼睛图标可继续编辑' if self.canvas.locked else
@@ -496,11 +669,15 @@ class FreeLayoutEditor(QDialog):
         single_group = multi and len(grouped) == 1 and 0 not in grouped
         self.detail.setText((f'组合 · {len(selected)} 格' if single_group else f'已选 {len(selected)} 格')
                             if multi else p.label if p else '格子属性')
+        self.geometry_fields.setVisible(p is not None)
+        self.geometry_fields.setEnabled(editable)
+        self.geometry_hint.setVisible(p is None)
         if p:
-            x, y, r, b = p.box
-            self.geometry_hint.setText(f'宽 {(r-x)/10:g}%   ·   高 {(b-y)/10:g}%')
-        else:
+            self.geometry_fields.set_box(p.box)
+        elif editable:
             self.geometry_hint.setText('拖动任一选中格即可一起移动' if multi else '点击画布上的格子查看属性')
+        else:
+            self.geometry_hint.hide()
         self.duplicate.setEnabled(bool(selected) and editable)
         self.delete.setEnabled(bool(selected) and editable)
         self.group_button.setVisible(multi)
@@ -512,7 +689,7 @@ class FreeLayoutEditor(QDialog):
         self.style_hint.setText('给选区命名，点「存为样式」，即可在其他布局插入。' if multi else
                                 '按住 Ctrl 点选至少两个格子，或从空白处框选，即可存为样式。')
         self.style_hint.setVisible(editable)
-        chat = p is not None and p.kind == '弹幕'
+        chat = p is not None and p.kind == '弹幕' and not self.edit_collapsed
         for control in (self.source, self.source_label, self.pick, self.overlay):
             control.setVisible(chat)
             control.setEnabled(editable)
@@ -525,11 +702,34 @@ class FreeLayoutEditor(QDialog):
             self.source.setCurrentIndex(self.source.findData(p.source))
             self.overlay.setChecked(p.overlay)
 
+    def apply_geometry(self):
+        canvas = self.canvas
+        if canvas.locked or len(canvas.indices) != 1:
+            return
+        try:
+            box = self.geometry_fields.box()
+        except ValueError as error:
+            reason = str(error)
+        else:
+            panes = list(self.panes)
+            index = canvas.index
+            panes[index] = replace(panes[index], box=box)
+            reason = problem(panes)
+            if not reason:
+                self.commit_edit(panes, index)
+                return
+        self.geometry_hint.setText(reason)
+        self.geometry_hint.show()
+
     def set_direction(self, direction):
-        if self.on_wall and direction != self.wall_direction():
-            self.views.setValue(self.wall_direction())
+        if self.on_wall and self.wall_direction() == '竖屏' and direction == '横屏':
+            self.views.setValue('竖屏')
             return
         self.canvas.direction = direction
+        self.grid_options.set_spec(self.grid_specs[direction])
+        self.canvas.set_grid_spec(self.grid_specs[direction])
+        if self.edit_collapsed and not self.pages[direction]:
+            self.layout_variant.setValue('expanded')
         self.sync()
         if self.on_wall and self.isVisible():
             self.expand_legacy_page()
@@ -539,12 +739,15 @@ class FreeLayoutEditor(QDialog):
 
     def follow_wall_direction(self, side):
         direction = '竖屏' if side == 'top' else '横屏'
-        for key, button in self.views.buttons.items():
-            button.setEnabled(key == direction)
-        self.views.setValue(direction)
+        self.canvas.wall_direction = direction
+        self.views.buttons['横屏'].setEnabled(side != 'top')
+        if self.direction != direction:
+            self.views.setValue(direction)
+        else:
+            self.canvas.update()
 
     def expand_legacy_page(self):
-        if self.direction not in self.fitted:
+        if self.edit_collapsed or self.direction not in self.fitted or self.direction != self.wall_direction():
             return
         area = QRectF(self.canvas.rect().marginsRemoved(self.canvas.wall_margins))
         if area.isEmpty():
@@ -555,6 +758,7 @@ class FreeLayoutEditor(QDialog):
         clean = self.saved == encode(self.name.text(), self.pages)
         self.pages[self.direction] = panes
         self.fitted.remove(self.direction)
+        self.aspects[self.direction] = area.width() / area.height()
         if clean:
             self.saved = encode(self.name.text(), self.pages)
         self.sync()
@@ -570,10 +774,17 @@ class FreeLayoutEditor(QDialog):
             indices = c.indices
         old = self.placements[self.direction]
         if placements is None:
-            placements = {p.number: old[p.number] for p in panes if p.kind == '画面' and p.number in old}
+            placements = (old if self.edit_collapsed else
+                          {p.number: old[p.number] for p in panes if p.kind == '画面' and p.number in old})
         if panes != self.panes or placements != old:
-            self.history.append((self.direction, self.panes, c.index, set(c.indices), old))
-            self.pages[self.direction] = panes
+            drafts = self.compact_pages if self.edit_collapsed else self.pages
+            aspects = self.compact_aspects if self.edit_collapsed else self.aspects
+            self.history.append((self.direction, self.edit_collapsed, drafts.get(self.direction),
+                                 c.index, set(c.indices), old, aspects.get(self.direction)))
+            drafts[self.direction] = panes
+            frame = c.frame()
+            if self.on_wall and not frame.isEmpty():
+                aspects[self.direction] = frame.width() / frame.height()
             self.placements[self.direction] = placements
         self.sync(index, indices)
         if brush:
@@ -628,6 +839,25 @@ class FreeLayoutEditor(QDialog):
             self.host.settings['free_layout_show_grid'] = visible
             self.host._save_timer.start()
 
+    def set_grid_spec(self, spec):
+        self.grid_specs[self.direction] = spec
+        self.canvas.set_grid_spec(spec)
+        if self.host is not None:
+            self.host.settings['free_layout_grid_specs'] = self.grid_specs.copy()
+            self.host._save_timer.start()
+
+    def set_grid_snap(self, enabled):
+        self.canvas.set_grid_snap(enabled)
+        if self.host is not None:
+            self.host.settings['free_layout_snap_grid'] = enabled
+            self.host._save_timer.start()
+
+    def set_aspect_lock(self, locked):
+        self.canvas.aspect_locked = locked
+        if self.host is not None:
+            self.host.settings['free_layout_aspect_locked'] = locked
+            self.host._save_timer.start()
+
     def mousePressEvent(self, event):
         # Accept a gesture starting on empty dialog margins as well as on the canvas.
         pos = self.canvas.mapFrom(self, event.position())
@@ -664,6 +894,7 @@ class FreeLayoutEditor(QDialog):
         value = max((p.group for p in self.panes), default=0) + 1 if group else 0
         panes = [replace(p, group=value) if i in selected else p for i, p in enumerate(self.panes)]
         self.commit_edit(panes, self.canvas.index, indices=selected)
+        self.canvas.setFocus()
 
     def populate_styles(self):
         self.styles.clear()
@@ -736,11 +967,22 @@ class FreeLayoutEditor(QDialog):
         self.hint.setText('点击要读取弹幕的画面格')
 
     def undo(self):
-        steps = [i for i, h in enumerate(self.history) if not self.on_wall or h[0] == self.direction]
+        steps = [i for i, h in enumerate(self.history)
+                 if not self.on_wall or h[:2] == (self.direction, self.edit_collapsed)]
         if steps and not self.canvas.locked:
-            direction, panes, index, indices, placed = self.history.pop(steps[-1])
-            self.pages[direction] = panes
-            self.placements[direction] = placed
+            direction, collapsed, panes, index, indices, placed, aspect = self.history.pop(steps[-1])
+            drafts = self.compact_pages if collapsed else self.pages
+            aspects = self.compact_aspects if collapsed else self.aspects
+            if panes is None:
+                drafts.pop(direction, None)
+            else:
+                drafts[direction] = panes
+            if aspect is None:
+                aspects.pop(direction, None)
+            else:
+                aspects[direction] = aspect
+            if not collapsed:
+                self.placements[direction] = placed
             self.views.setValue(direction)
             self.sync(index, indices)
 
@@ -753,7 +995,8 @@ class FreeLayoutEditor(QDialog):
         if self.cards is not None:
             self.cards.setVisible(not on and self.show_wall.isChecked())
             self.show_wall.setEnabled(not on and bool(self.cards.panes))
-        for control in (self.add_video, self.add_chat, self.copy_wall, self.ratio, self.grid_switch, self.snap, self.name):
+        for control in (self.add_video, self.add_chat, self.copy_wall, self.ratio,
+                        self.aspect_lock, self.grid_switch, self.snap, self.grid_snap, self.grid_options, self.name):
             control.setEnabled(not on)
         self.sync()
 
@@ -787,8 +1030,22 @@ class FreeLayoutEditor(QDialog):
             if reason := problem(panes):
                 self.show_save_error(f'{direction}布局无法保存 · {reason}')
                 return
+        collapsed = {}
+        for direction, panes in self.compact_pages.items():
+            original = self.pages[direction]
+            if not original:
+                continue
+            remapped = collapsed_slots(original, panes)
+            if remapped is None:
+                self.show_save_error(f'{direction}收起排布需要和展开排布有相同数量的画面格及弹幕格，请切换排布调整')
+                return
+            if reason := problem(remapped):
+                self.show_save_error(f'{direction}收起排布无法保存 · {reason}')
+                return
+            if remapped:
+                collapsed[direction] = CollapsedLayout.from_panes(self.compact_aspects[direction], remapped)
         path = self.path or self.directory / f'{uuid4().hex}.json'
-        raw = encode(name, self.pages, self.fitted)
+        raw = encode(name, self.pages, self.fitted, aspects=self.aspects, collapsed=collapsed)
         try:
             if self.path and path.read_text(encoding='utf-8') != self.disk_text:
                 self.show_save_error('此布局已在另一窗口更新，请重新打开后编辑')
@@ -799,6 +1056,7 @@ class FreeLayoutEditor(QDialog):
             return
         self.name.setText(name)
         self.path, self.saved, self.disk_text = path, encode(name, self.pages), raw
+        self.saved_compact = self.compact_pages.copy()
         if self.on_wall:
             self.original_placements = {d: m.copy() for d, m in self.placements.items()}
             self.close()
@@ -824,6 +1082,13 @@ class FreeLayoutEditor(QDialog):
             self.escape_tool()
         else:
             self.cancel()
+
+    def keyPressEvent(self, event):
+        if self.canvas.hasFocus() and event.matches(QKeySequence.StandardKey.Cancel):
+            # An unbound Esc on the canvas must not fall back to QDialog.reject().
+            event.ignore()
+            return
+        super().keyPressEvent(event)
 
     def escape_tool(self):
         if self.canvas.tool or self.canvas.drag or self.canvas.style_panes or self.canvas.marquee or self.picking:

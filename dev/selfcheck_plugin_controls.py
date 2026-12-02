@@ -218,6 +218,63 @@ class ControlsTests(unittest.TestCase):
         self.assertIsNone(panel._tile_controls)
         self.assertTrue(panel.composer_bar.isHidden())
 
+    def test_plugin_send_row_owns_its_composer_bar(self):
+        panel = QWidget()
+        self.addCleanup(panel.deleteLater)
+        panel.composer_bar = QWidget(panel)
+        QHBoxLayout(panel.composer_bar)
+        panel.resize(340, 40)
+        tile = self.tile({'room_id': '12'})
+        controls = tile._plugin_controls
+        controls.set_panel(panel)
+        self.assertTrue(panel.composer_bar.isHidden())
+        self.register()
+        self.assertIs(controls.widget.parentWidget(), panel.composer_bar)
+        self.assertFalse(panel.composer_bar.isHidden())
+        self.assertEqual(controls.widget.width(), panel.width() - 16)
+        edit = controls.entries[0].control.widget
+        edit.setText('unsent')
+        controls.set_panel(None)
+        self.assertTrue(panel.composer_bar.isHidden())
+        self.assertIsNone(panel._tile_controls)
+        self.assertIs(controls.widget.parentWidget(), tile.bottom)
+        controls.set_panel(panel)
+        self.assertEqual(edit.text(), 'unsent')
+        self.manager.detach_tile(tile)
+        self.assertTrue(panel.composer_bar.isHidden())
+        self.assertIsNone(panel._tile_controls)
+        self.assertEqual(self.controls[0].stops, 1)
+
+    def test_mixed_wall_picker_retains_its_space_and_bar_without_controls(self):
+        self.register()
+        wall = WallGrid([{'room_id': '12'}, {'room_id': '13'}], layout_id='2x2')
+        self.addCleanup(wall.deleteLater)
+        self.addCleanup(wall.close)
+        wall.resize(1200, 700)
+        wall.show()
+        first = wall.tiles[0]
+        self.manager.attach_tile(first)
+        wall.pane_danmaku.apply({3: first})
+        APP.processEvents()
+        panel = wall.pane_danmaku.panels[3]
+        controls, picker = panel._tile_controls, panel.source_picker
+        self.assertTrue(picker.send_targets.isHidden())
+        full_width = panel.width() - 16
+        self.assertEqual(controls.widget.width(), full_width)
+        picker.mix.selected = ('13',)
+        picker.mix.extras(picker.available_rooms(), '12')
+        picker.refresh()
+        self.assertTrue(picker.send_targets.isVisible())
+        self.assertEqual(controls.widget.width(),
+                         full_width - picker.send_targets.width() - panel.composer_bar.layout().spacing())
+        self.manager._remove_tile_owner('demo')
+        self.assertTrue(controls.widget.isHidden())
+        self.assertTrue(panel.composer_bar.isVisible())
+        self.manager.detach_tile(first)
+        self.assertIsNone(panel._tile_controls)
+        self.assertTrue(picker.send_targets.isVisible())
+        self.assertTrue(panel.composer_bar.isVisible())
+
     def test_recording_slot_stays_between_gear_and_rec_when_composer_moves(self):
         self.register()
 

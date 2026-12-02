@@ -6,6 +6,20 @@ from math import isfinite
 SIZE = 1000
 MIN_EDGE = 24
 DIRECTIONS = ('横屏', '竖屏')
+DEFAULT_GRID = (12, 8)
+GRID_PRESETS = (DEFAULT_GRID, (2, 2), (3, 3), (4, 4))
+MAX_GRID_DIVISIONS = 32
+
+
+def grid_spec(value):
+    if (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(type(n) is int and 1 <= n <= MAX_GRID_DIVISIONS for n in value)):
+        return tuple(value)
+    return DEFAULT_GRID
+
+
+def grid_marks(divisions):
+    return tuple(round(i * SIZE / divisions) for i in range(1, divisions))
 
 
 @dataclass(frozen=True)
@@ -216,11 +230,70 @@ def moved(panes, index, edges, dx, dy, proportional=False):
     return [replace(p, box=tuple(box)) for p, box in zip(panes, boxes)]
 
 
-def encode(name, pages, fitted=()):
+def layout_aspect(value):
+    if type(value) not in (float, int):
+        return None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
+    return value if value > 0 and isfinite(value) else None
+
+
+def collapsed_slots(original, edited):
+    """Reuse the expanded slots even if a redrawn draft has new local numbers."""
+    originals = sorted(original, key=lambda p: (p.kind, p.number))
+    draft = sorted(edited, key=lambda p: (p.kind, p.number))
+    if [p.kind for p in originals] != [p.kind for p in draft]:
+        return None
+    slots = {(p.kind, p.number): base for p, base in zip(draft, originals)}
+    result = []
+    for p in edited:
+        base = slots[p.kind, p.number]
+        result.append(replace(p, number=base.number, source=base.source, overlay=base.overlay))
+    return result
+
+
+@dataclass(frozen=True)
+class CollapsedLayout:
+    aspect: float
+    boxes: tuple
+
+    @classmethod
+    def from_panes(cls, aspect, panes):
+        return cls(aspect, tuple(sorted((p.kind, p.number, p.box) for p in panes)))
+
+    @classmethod
+    def read(cls, data, panes):
+        if not isinstance(data, dict) or not (aspect := layout_aspect(data.get('aspect'))):
+            return None
+        try:
+            boxes = tuple(sorted((kind, number, tuple(box)) for kind, number, box in data['boxes']))
+            layout = cls(aspect, boxes)
+            return layout if layout.apply(panes) is not None else None
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def state(self):
+        return dict(aspect=self.aspect, boxes=[(kind, number, list(box)) for kind, number, box in self.boxes])
+
+    def apply(self, panes):
+        boxes = {(kind, number): box for kind, number, box in self.boxes}
+        if len(boxes) != len(self.boxes) or boxes.keys() != {(p.kind, p.number) for p in panes}:
+            return None
+        resolved = [replace(p, box=boxes[p.kind, p.number]) for p in panes]
+        return None if problem(resolved) else resolved
+
+
+def encode(name, pages, fitted=(), *, aspects=None, collapsed=None):
     data = {'version': 2, 'name': name, 'pages': {
         d: [asdict(p) for p in pages[d]] for d in DIRECTIONS}}
     if fitted:
         data['fitted'] = sorted(fitted)
+    if aspects:
+        data['aspects'] = aspects
+    if collapsed:
+        data['collapsed'] = {direction: layout.state() for direction, layout in collapsed.items()}
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -237,13 +310,28 @@ def decode_panes(rows):
     return panes
 
 
-def read_design(raw):
+def read_drawing(raw):
     data = json.loads(raw)
     if data['version'] not in (1, 2) or not isinstance(data['name'], str) or not data['name'].strip():
         raise ValueError('无法识别布局')
     pages = {d: decode_panes(data['pages'][d]) for d in DIRECTIONS}
     fitted = set(DIRECTIONS if data['version'] == 1 else data.get('fitted', ()))
-    return data['name'], pages, fitted.intersection(d for d in DIRECTIONS if pages[d])
+    aspects, collapsed = {}, {}
+    stored_aspects = data.get('aspects', {})
+    stored_collapsed = data.get('collapsed', {})
+    for direction in DIRECTIONS:
+        if not pages[direction]:
+            continue
+        if isinstance(stored_aspects, dict) and (aspect := layout_aspect(stored_aspects.get(direction))):
+            aspects[direction] = aspect
+        if isinstance(stored_collapsed, dict) and (variant := CollapsedLayout.read(
+                stored_collapsed.get(direction), pages[direction])):
+            collapsed[direction] = variant
+    return data['name'], pages, fitted.intersection(d for d in DIRECTIONS if pages[d]), aspects, collapsed
+
+
+def read_design(raw):
+    return read_drawing(raw)[:3]
 
 
 def decode(raw):

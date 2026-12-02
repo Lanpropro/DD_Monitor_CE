@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from .shortcut_actions import (
-    DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_WHEEL_VOLUME_STEP, FULLSCREEN_VOLUME_SHORTCUTS,
+    DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_WHEEL_VOLUME_STEP, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
     LAYOUT_WHEEL_SHORTCUTS, SHORTCUT_ACTIONS, VOLUME_WHEEL_SHORTCUTS, WHEEL_SHORTCUTS, wheel_volume_step
 )
 from .settings_layout import SettingsColumns, SettingsSection
@@ -28,6 +28,8 @@ _SHORTCUT_TITLES = {
     'pip_mute': '画中画静音', 'pip_solo': '画中画单路声音', 'pip_exit': '退出画中画',
     'layout_grow': '等比放大直播格', 'layout_shrink': '等比缩小直播格',
     'layout_portrait_tall': '增加直播格高度', 'layout_portrait_short': '减少直播格高度',
+    'drawing_delete': '删除选中格子', 'drawing_delete_alt': '删除选中格子（备用）',
+    'drawing_group': '组合格子', 'drawing_ungroup': '解组', 'drawing_cancel': '取消当前操作',
 }
 
 
@@ -75,6 +77,7 @@ class ShortcutSettingsPage(QWidget):
             ('wheel', '滚轮设置', VOLUME_WHEEL_SHORTCUTS),
             ('pip', '画中画快捷键', ('pip_volume_up', 'pip_volume_down', 'pip_mute', 'pip_solo', 'pip_exit')),
             ('custom_layout', '自定义布局 · 窗口快捷键', LAYOUT_WHEEL_SHORTCUTS),
+            ('drawing', '自由布局 · 绘制', DRAWING_SHORTCUTS),
         )
         actions_by_key = {key: item for item in SHORTCUT_ACTIONS for key in (item[0],)}
         for key, title, keys in groups:
@@ -113,7 +116,7 @@ class ShortcutSettingsPage(QWidget):
                 edit.setProperty('mouseShortcut', True)
             if isinstance(edit, QKeySequenceEdit):
                 edit.setClearButtonEnabled(True)
-                if group == 'pip':
+                if group in ('pip', 'drawing'):
                     edit.setMaximumSequenceLength(1)
             edit.setFixedWidth(150)
             edit.setToolTip('输入滚轮组合键，例如 Shift+WheelUp。' if special_mouse else
