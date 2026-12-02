@@ -140,7 +140,8 @@ class PluginSettingsPage(QWidget):
         installed_layout.addStretch(1)
         entries = manager.catalog() if manager else []
         self._initial_enabled = {entry["id"]: entry["enabled"] for entry in entries}
-        self._files_changed = any(entry["status"] == "待重启" for entry in entries) or bool(
+        self._files_changed = any(entry["status"] == "待重启" or entry.get('pending_removal')
+                                  for entry in entries) or bool(
             getattr(manager, "_removed", None))
         from .plugin_updates import pending_versions
         self._files_changed = self._files_changed or bool(manager and pending_versions(manager))
@@ -193,7 +194,8 @@ class PluginSettingsPage(QWidget):
         from .plugin_updates import pending_versions
         pending = pending_versions(self.manager)
         for entry in self.manager.catalog():
-            entry["enabled"] = previous.get(entry["id"], entry["enabled"])
+            if not entry.get('pending_removal'):
+                entry["enabled"] = previous.get(entry["id"], entry["enabled"])
             if entry["id"] in pending:
                 entry["status"] = "更新至 " + pending[entry["id"]] + " · 待重启"
             self._add_card(entry)
@@ -248,10 +250,11 @@ class PluginSettingsPage(QWidget):
                 or (scope == 2 and not enabled) or (scope == 3 and plugin_id in self._available_update_ids))
             self._installed_cards[plugin_id].setVisible(matches)
             status = entry['status']
-            if enabled != self._initial_enabled.get(plugin_id, entry['enabled']):
+            if not entry.get('pending_removal') and enabled != self._initial_enabled.get(plugin_id, entry['enabled']):
                 status += ' · 重启后' + ('启用' if enabled else '禁用')
             self.card_details[plugin_id][1].setText(status)
-            self.card_details[plugin_id][1].setToolTip(status)
+            self.card_details[plugin_id][1].setToolTip(
+                status + '\n' + entry['reason'] if entry.get('pending_removal') else status)
             if matches:
                 visible.append(entry)
         order = self.installed_browser.sort.currentIndex()
@@ -350,6 +353,7 @@ class PluginSettingsPage(QWidget):
         check.setText('启用')
         check.setAccessibleDescription('启用或停用更改在重启后生效')
         check.setChecked(entry["enabled"])
+        check.setEnabled(not entry.get('pending_removal'))
         self.checks[entry["id"]] = check
         check.toggled.connect(self._installed_selection_changed)
         enabled_label = QLabel('启用')
@@ -362,6 +366,7 @@ class PluginSettingsPage(QWidget):
         update.clicked.connect(lambda: self._update_plugin(entry["id"]))
         self.update_buttons[entry["id"]] = update
         remove = ActionButton("删除")
+        remove.setEnabled(not entry.get('pending_removal'))
         remove.clicked.connect(lambda: self._remove(entry["id"], card))
         details = DisclosureButton(card)
         details.setText('详情')
@@ -407,9 +412,16 @@ class PluginSettingsPage(QWidget):
             if prompt.exec() != PluginRemovePrompt.Accepted:
                 return
             try:
-                self.manager.remove_plugin(plugin_id)
+                removed = self.manager.remove_plugin(plugin_id)
             except (OSError, ValueError) as error:
                 prompt.show_error(error)
+                return
+            if removed is False:
+                self._store_installed(plugin_id)
+                self.store_page.show_offers(self.store_page.offers)
+                self.store_page.offersChanged.emit(self.store_page.offers)
+                from .online_ui import show_result
+                show_result(self.window(), '插件文件暂时无法删除。点击「重启以应用」后将自动继续卸载。')
                 return
         finally:
             prompt.deleteLater()

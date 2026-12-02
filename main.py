@@ -94,6 +94,9 @@ except (OSError, ValueError) as error:
 if __name__ == "__main__":
     from ddm import diagnostics
     diagnostics.start(os.path.join(config.data_root(), 'logs'))
+    if sys.argv[1:2] == ['--wait-plugin-uninstall']:
+        from ddm.plugin_packages import wait_for_removal_restart
+        wait_for_removal_restart(sys.argv)
 
 from ddm.app import main         # noqa: E402
 

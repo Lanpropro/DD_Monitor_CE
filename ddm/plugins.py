@@ -154,6 +154,7 @@ class PluginManager:
     def load(self) -> None:
         if not os.path.isdir(self.plugins_dir):
             return
+        removing = self.package_control.finish_pending_removals()
         from .plugin_updates import apply_pending
         apply_pending(self)
         for old, new in RENAMED_PLUGINS.items():
@@ -166,7 +167,7 @@ class PluginManager:
                 previous = self.plugin_settings.pop(old)
                 self.plugin_settings[new] = {**previous, **self.plugin_settings.get(new, {})}
         from .plugin_replacements import prepare
-        for entry in prepare(self, read_manifest):
+        for entry in prepare(self, read_manifest, removing=removing):
             if entry in self._replaced_plugins:
                 continue
             if entry.startswith((".", "_")) or entry in RETIRED_BUNDLED_PLUGINS:
@@ -324,8 +325,8 @@ class PluginManager:
         """安装单插件 ZIP；本次进程不执行新插件代码。"""
         return self.package_control.install_zip(archive, manifest_reader=read_manifest, directory_replace=replace_directory)
 
-    def remove_plugin(self, plugin_id: str) -> None:
-        """删除插件目录；已装载的实例在本次进程结束前仍然运行。"""
+    def remove_plugin(self, plugin_id: str) -> bool:
+        """删除插件目录；返回 False 表示将在下次启动时继续卸载。"""
         return self.package_control.remove_plugin(plugin_id)
 
     def catalog(self) -> list[dict]:

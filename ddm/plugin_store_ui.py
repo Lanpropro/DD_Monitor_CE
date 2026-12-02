@@ -340,7 +340,11 @@ class PluginStorePage(OnlinePage):
             note = offer.get('reason', '')
             allowed = offer.get('available', False) and self.manager is not None
             existing = installed.get(offer['id'])
-            if offer['id'] in pending:
+            if existing and existing.get('pending_removal'):
+                button.setText('待重启卸载')
+                note = existing['reason']
+                allowed = False
+            elif offer['id'] in pending:
                 button.setText('待重启')
                 note = '新版本已下载'
                 allowed = False
