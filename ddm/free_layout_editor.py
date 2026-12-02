@@ -215,7 +215,7 @@ class FreeLayoutEditor(QDialog):
         side.addWidget(self.ratio)
         side = self.tool_block()
         self.aspect_lock = self.switch(side, '锁定格子比例')
-        description = '自由绘制时按 1:1 新建，缩放单格时保持原比例'
+        description = '缩放已有单格时保持原比例，新建格子时沿用当前手绘比例'
         self.aspect_lock.setToolTip(description)
         self.aspect_lock.setAccessibleDescription(description)
         self.canvas.aspect_locked = host is not None and host.settings.get('free_layout_aspect_locked') is True

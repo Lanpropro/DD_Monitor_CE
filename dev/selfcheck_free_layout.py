@@ -93,7 +93,7 @@ class DrawingTests(unittest.TestCase):
         tolerance = (self.c.frame().width() + ratio*self.c.frame().height()) / 1000
         self.assertAlmostEqual(rect.width(), rect.height()*ratio, delta=tolerance)
 
-    def test_aspect_lock_draws_and_resizes_without_shift(self):
+    def test_aspect_lock_keeps_resize_ratio_and_preserves_drawing_choices(self):
         w, c = self.w, self.c
         w.snap.setChecked(False)
         self.assertFalse(w.aspect_lock.isChecked())
@@ -112,9 +112,10 @@ class DrawingTests(unittest.TestCase):
         self.assert_aspect(w.panes[0], ratio)
 
         w.add_video.click()
-        QTest.mousePress(c, Qt.LeftButton, pos=self.point(.55, .38))
-        QTest.mouseRelease(c, Qt.LeftButton, pos=self.point(.82, .47))
-        self.assert_aspect(w.panes[1], 1)
+        start, end = self.point(.55, .38), self.point(.82, .47)
+        QTest.mousePress(c, Qt.LeftButton, pos=start)
+        QTest.mouseRelease(c, Qt.LeftButton, pos=end)
+        self.assertEqual(w.panes[1].box, (*c.units(start), *c.units(end)))
         w.ratio.buttons['9:16'].click()
         QTest.mousePress(c, Qt.LeftButton, pos=self.point(.10, .52))
         QTest.mouseRelease(c, Qt.LeftButton, pos=self.point(.24, .82))
