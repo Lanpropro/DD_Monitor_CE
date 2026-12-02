@@ -159,6 +159,7 @@ class GeneralSettingsPage(QWidget):
     ITEMS = [
         ("default_muted", "新建格子初始静音"),
         ("audio_follows_room", "交换时声音跟随"),
+        ("danmaku_follows_room", "交换时画面弹幕跟随"),
         ("fullscreen_solo_audio", "全屏独享"),
         ("volume_normalization", "音量均衡（减小直播间音量差异）"),
         ("fullscreen_auto_hide_controls", "全屏时自动收起控制栏"),
@@ -224,6 +225,8 @@ class GeneralSettingsPage(QWidget):
                     toggle_row.addStretch(1)
                 grid.addLayout(toggle_row, row, 0, 1, 2)
             box.setChecked(bool(settings.get(key, DEFAULT_SETTINGS[key])))
+            if key == "danmaku_follows_room":
+                box.setToolTip("交换画面时，弹幕开关和独立样式随主播移动。关闭时，设置留在原格位。")
             if key == "volume_normalization":
                 box.setToolTip("自动调整偏轻或偏响的声音；保存后应用于所有播放格子，仍可独立调节音量。")
             if key == "wall_seamless":
@@ -274,10 +277,10 @@ class GeneralSettingsPage(QWidget):
         self.normalization_editor = AudioNormalizationEditor(settings.get('volume_normalization_curve'))
         grid.addWidget(self.normalization_editor, row, 0, 1, 2)
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (1, 13, 2, 3, 5, 11, 12), False),
-            ('following', '关注与预览', (0, 6, 7, 8, 9), False),
-            ('codecs', '编解码', (14,), False),
-            ('normalization', '音量均衡', (4, row), True),
+            ('playback', '播放与声音', (1, 14, 2, 3, 4, 6, 12, 13), False),
+            ('following', '关注与预览', (0, 7, 8, 9, 10), False),
+            ('codecs', '编解码', (15,), False),
+            ('normalization', '音量均衡', (5, row), True),
         ), anchor=self._checks['sidebar_platform_logos'])
         playback = self.sections.section('playback').grid
         close_label = QLabel("全屏右上角 ×")

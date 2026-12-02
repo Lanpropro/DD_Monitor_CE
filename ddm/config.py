@@ -97,6 +97,7 @@ DEFAULT_SETTINGS = {
     "streamer_defaults": {},
     "streamer_defaults_merge_identical": False,
     "audio_follows_room": False,
+    "danmaku_follows_room": False,
     "hover_wheel_volume": False,
     "hover_wheel_volume_step": DEFAULT_HOVER_WHEEL_VOLUME_STEP,
     "wheel_volume_step": DEFAULT_WHEEL_VOLUME_STEP,

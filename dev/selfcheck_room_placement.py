@@ -19,6 +19,10 @@ class Tile:
         self.video_danmaku_overrides = None
         self.apply_video_danmaku_settings = Mock()
         self.room = dict(room_id=room_id, uname=room_id, live=True, **room)
+        self.danmaku_button = SimpleNamespace(
+            isChecked=lambda: bool(self.room.get('video_danmaku_enabled')),
+            setChecked=lambda value: self.room.update(video_danmaku_enabled=value))
+        self.blockSignals = Mock(return_value=False)
         self.sync_audio_ui = Mock()
         self.raise_overlays = Mock()
         self._refresh_moved_overlays = Mock()
@@ -154,6 +158,7 @@ class RoomPlacementTests(unittest.TestCase):
         source, target = Tile('first', video_danmaku_enabled=True), Tile('second')
         host = Host(source, target)
         host._hot_swap = Mock(return_value=False)
+        host.settings['danmaku_follows_room'] = True
         original = source.room
         host.placement.drop_room(target, 'first')
         self.assertEqual([source.room['room_id'], target.room['room_id']], ['second', 'first'])

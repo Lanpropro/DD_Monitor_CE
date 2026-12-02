@@ -358,7 +358,7 @@ class Tile(QFrame):
         self.volume_menu.installEventFilter(self)
         self.set_recording_state("")
         if not room.get("room_id"):
-            self.set_room(None)          # 空格子：显示"拖入直播间"
+            self.set_room({"video_danmaku_enabled": self.danmaku_button.isChecked()})
 
     # ---- 播放状态 ----
     def set_room(self, room: dict | None, cover: QPixmap | None = None) -> None:

@@ -47,8 +47,10 @@ class TileState:
         host.spinner.set_ad_waiting(False)
         host.set_video_active(False)
         host.set_buffering(False)
-        # 开关属于当前房间；新主播默认关闭，换位则恢复该房间保存的开关。
-        host.danmaku_button.setChecked(bool(host.room.get("video_danmaku_enabled", False)))
+        enabled = bool(host.room.get("video_danmaku_enabled", False))
+        if empty:
+            host.room.pop("video_danmaku_enabled", None)
+        host.danmaku_button.setChecked(enabled)
         host._layout_areas()
 
         if empty:
@@ -91,7 +93,8 @@ class TileState:
 
     def toggle_video_danmaku(self, enabled: bool) -> None:
         host = self.host
-        host.room["video_danmaku_enabled"] = bool(enabled)
+        if host.room.get("room_id"):
+            host.room["video_danmaku_enabled"] = bool(enabled)
         host.danmaku_button.setToolTip("关闭画面弹幕（默认 B）" if enabled
                                        else "开启画面弹幕（默认 B）")
         host.video_danmaku.set_enabled(enabled)
