@@ -1,13 +1,14 @@
 """Right-anchored room avatars for choosing a chat pane's video source."""
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QScrollArea, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QWidget
 
 from . import motion, theme
 from .avatar_widgets import Avatar
 from .corner_geometry import continuous_path
 from .danmaku_sources import is_live_danmaku_source
-from .pane_chat_mix import PaneChatMix, PaneChatMixDialog
+from .pane_chat_mix import PaneChatMix
+from .sidebar_navigation import NavigationButton
 
 
 class SourceAvatar(QPushButton):
@@ -25,6 +26,11 @@ class SourceAvatar(QPushButton):
         self.identity = None
         self.face_key = None
         self.pointer_activation = True
+        self.mark = QLabel(self, alignment=Qt.AlignCenter)
+        self.mark.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.mark.setFixedSize(11, 11)
+        self.mark.move(15, 15)
+        self.mark.hide()
 
     def mousePressEvent(self, event):
         self.pointer_activation = True
@@ -42,12 +48,12 @@ class SourceAvatar(QPushButton):
                 self.avatar.deleteLater()
             self.avatar = None
             self.identity, self.face_key = identity, None
-        if room_id and pixmap is not None and not pixmap.isNull():
+        if room_id:
             if self.avatar is None:
                 self.avatar = Avatar(name, index, size=24, parent=self)
                 self.avatar.move(1, 1)
                 self.avatar.show()
-            if pixmap.cacheKey() != self.face_key:
+            if pixmap is not None and not pixmap.isNull() and pixmap.cacheKey() != self.face_key:
                 self.avatar.set_pixmap_image(pixmap)
                 self.face_key = pixmap.cacheKey()
         if self.property('sourceEmpty') != (self.avatar is None):
@@ -57,6 +63,14 @@ class SourceAvatar(QPushButton):
         self.setToolTip(name)
         self.setAccessibleName(name)
         self.update()
+
+    def set_source_mark(self, mark):
+        if mark:
+            self.mark.setText(mark)
+            self.mark.setStyleSheet(f'background: {theme.ACCENT}; color: {theme.CONTENT};'
+                                    'border-radius: 5px; font-size: 9px; font-weight: bold;')
+            self.mark.raise_()
+        self.mark.setVisible(bool(mark))
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -83,7 +97,7 @@ class SourcePicker(QWidget):
         super().__init__(panel.header)
         self.panel, self.controller = panel, controller
         self.mix = PaneChatMix(panel)
-        self.mix_dialog = None
+        self.summary = {}
         self.setFixedSize(self.SIZE, self.SIZE)
         self.anchor = SourceAvatar(self)
         self.anchor.installEventFilter(self)
@@ -94,10 +108,26 @@ class SourcePicker(QWidget):
         self.tray.setStyleSheet('#PaneSourceTray {background: transparent; border: none;}')
         self.tray.setAttribute(Qt.WA_StyledBackground)
         self.tray.hide()
-        self.mix_button = QPushButton('混合来源', self.tray)
-        self.mix_button.setObjectName('SecondaryButton')
-        self.mix_button.setFixedSize(68, self.SIZE)
-        self.mix_button.clicked.connect(self.open_mix)
+        self.mix_button = self._mix_tool('多选弹幕来源', 'multiselect', self.tray)
+        self.mix_button.toggled.connect(self._show_mix_tools)
+        self.mix_tools = QFrame(self.panel, objectName='DanmakuHeader')
+        self.mix_tools.setFixedHeight(28)
+        tools = QHBoxLayout(self.mix_tools)
+        tools.setContentsMargins(6, 0, 10, 0)
+        tools.setSpacing(4)
+        tools.addStretch()
+        self.primary_button = self._mix_tool('设置主房间：点选已勾选的头像', 'pin', self.mix_tools)
+        self.avatar_button = self._mix_tool('在弹幕中显示来源头像', 'person', self.mix_tools)
+        self.color_button = self._mix_tool('按来源为发言者昵称着色', 'palette', self.mix_tools)
+        for button in (self.primary_button, self.avatar_button, self.color_button):
+            tools.addWidget(button)
+        self.primary_button.toggled.connect(lambda _: self.refresh())
+        self.avatar_button.setChecked(self.mix.show_avatar)
+        self.color_button.setChecked(self.mix.color_names)
+        self.avatar_button.toggled.connect(self._update_mix_display)
+        self.color_button.toggled.connect(self._update_mix_display)
+        panel.layout().insertWidget(1, self.mix_tools)
+        self.mix_tools.hide()
         self.scroll = QScrollArea(self.tray)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -124,6 +154,12 @@ class SourcePicker(QWidget):
         layout = panel.header.layout()
         layout.insertWidget(layout.indexOf(panel.count), self)
 
+    def _mix_tool(self, label, icon, parent):
+        button = NavigationButton(label, icon, parent)
+        button.setFixedSize(self.SIZE, self.SIZE)
+        button.setCheckable(True)
+        return button
+
     def wall_sources(self):
         controller = self.controller
         return [(cell, tile) for cell, tile in controller.cell_tiles().items()
@@ -137,40 +173,16 @@ class SourcePicker(QWidget):
         return {str(item.room.get('room_id')): item.thumb.face_pixmap()
                 for item in sidebar.items()} if sidebar is not None else {}
 
-    def open_mix(self):
-        if self.mix_dialog is not None:
-            return
-        choices = self.available_rooms()
-        primary = self.controller.target(self.panel)
-        primary_id = str(primary.room['room_id']) if primary is not None else ''
-        if primary is not None:
-            choices = {primary_id: primary, **choices}
-        names = {room_id: str(tile.room.get('uname') or room_id) for room_id, tile in choices.items()}
-        faces = self.sidebar_faces()
-        self.set_expanded(False, animate=False)
-        dialog = PaneChatMixDialog(self.panel, names, primary_id, self.mix, faces)
-        self.mix_dialog = dialog
-        dialog.accepted.connect(lambda: self.apply_mix(dialog))
-        dialog.finished.connect(lambda: setattr(self, 'mix_dialog', None))
-        dialog.open()
+    def _show_mix_tools(self):
+        self.mix_tools.setVisible(self.expanded and self.mix_button.isChecked())
+        if not self.mix_tools.isVisible():
+            self.primary_button.setChecked(False)
+        self.refresh()
 
-    def apply_mix(self, dialog):
-        choices = self.available_rooms()
-        current = self.controller.target(self.panel)
-        if current is not None:
-            choices[str(current.room['room_id'])] = current
-        selected = tuple(room_id for room_id in dialog.selected_rooms() if room_id in choices)
-        if not selected:
-            return
-        primary_id = dialog.primary.currentData()
-        if primary_id not in selected:
-            primary_id = selected[0]
-        self.mix.selected = tuple(room_id for room_id in selected if room_id != primary_id)
-        self.mix.show_avatar = dialog.show_avatar.isChecked()
-        self.mix.color_names = dialog.color_names.isChecked()
-        if choices[primary_id] is not current:
-            self.controller.choose_source(self.panel, choices[primary_id])
-        self.controller.wall.window().sync_danmaku()
+    def _update_mix_display(self):
+        self.mix.show_avatar = self.avatar_button.isChecked()
+        self.mix.color_names = self.color_button.isChecked()
+        self.refresh()
         if self.panel._blocks:
             self.panel._render_all()
 
@@ -179,9 +191,12 @@ class SourcePicker(QWidget):
         tiles = self.wall_sources()
         faces = self.sidebar_faces()
         selected = controller.target(self.panel)
+        selecting_mix = self.expanded and self.mix_button.isChecked()
+        if selecting_mix and selected is not None and all(tile is not selected for _, tile in tiles):
+            tiles.insert(0, (controller.cell_for_tile(selected) or 0, selected))
         self.order = [tile for _cell, tile in tiles]
         for tile in list(self.buttons):
-            if tile not in [item for _cell, item in tiles]:
+            if tile not in self.order:
                 button = self.buttons.pop(tile)
                 button.hide()
                 button.deleteLater()
@@ -191,13 +206,25 @@ class SourcePicker(QWidget):
                 button.clicked.connect(lambda _checked=False, t=tile: self.choose(t))
                 button.installEventFilter(self)
                 self.buttons[tile] = button
-            name = str(tile.room.get('uname') or tile.room['room_id'])
-            self.buttons[tile].sync(name, cell, str(tile.room['room_id']), faces.get(str(tile.room['room_id'])))
-            self.buttons[tile].setChecked(tile is selected)
+            room_id = str(tile.room['room_id'])
+            name = str(tile.room.get('uname') or room_id)
+            button = self.buttons[tile]
+            button.sync(name, cell, room_id, faces.get(room_id))
+            is_main = tile is selected
+            included = is_main or selecting_mix and room_id in self.mix.active
+            button.setChecked(included)
+            button.set_source_mark(('●' if is_main else '✓') if selecting_mix and included else '')
+            if selecting_mix:
+                action = ('主房间' if is_main else '已加入 · 点击设为主房间' if included and self.primary_button.isChecked()
+                          else '已加入 · 点击移除' if included else '点击加入混合')
+                button.setToolTip(f'{name} · {action}')
+                button.setAccessibleName(f'{name} · {action}')
         if selected is not None:
-            name = str(selected.room.get('uname') or selected.room['room_id'])
+            room_id = str(selected.room['room_id'])
+            name = str(selected.room.get('uname') or room_id)
+            face = self.mix.face(room_id, faces) if self.mix.active else faces.get(room_id)
             self.anchor.sync(name, controller.cell_for_tile(selected) or 0,
-                             str(selected.room['room_id']), faces.get(str(selected.room['room_id'])))
+                             room_id, face)
             self.anchor.setToolTip(name + ' · 点击更换弹幕来源，按住拖动可应用到其他弹幕栏')
         else:
             self.anchor.sync('选择弹幕来源', 0, '', None)
@@ -212,13 +239,47 @@ class SourcePicker(QWidget):
         if mixed:
             label = f'混合 {len(mixed)} 路弹幕'
             self.anchor.setAccessibleName(label)
-            self.anchor.setToolTip(label + ' · ' + self.anchor.toolTip())
+            self.anchor.setToolTip(label + ' · ' + '、'.join(name for name, _ in self.mix.rooms.values())
+                                   + '\n点击展开 · 按住拖动主房间')
+        self.anchor.set_source_mark('●' if mixed and selected is not None else '')
+        self._sync_summary(mixed, selected, faces)
         self.mix_button.setEnabled(bool(tiles))
+        self.primary_button.setEnabled(len(mixed) > 1)
         floating = controller.floating.get(self.panel)
         show_float_button = bool(selected or mixed) if floating is None else floating.window.tabs.count() <= 1
         self.panel.float_button.setVisible(show_float_button)
         self.empty.setVisible(not tiles)
         self._place()
+
+    def _sync_summary(self, mixed, primary, faces):
+        others = {room_id: tile for room_id, tile in mixed.items() if tile is not primary}
+        for room_id in self.summary.keys() - others.keys():
+            button = self.summary.pop(room_id)
+            button.hide()
+            button.deleteLater()
+        for index, (room_id, tile) in enumerate(others.items()):
+            if room_id not in self.summary:
+                button = SourceAvatar(self)
+                button.setCheckable(False)
+                button.clicked.connect(self.anchor.click)
+                self.summary[room_id] = button
+            name = str(tile.room.get('uname') or room_id)
+            self.summary[room_id].sync(name, index, room_id, self.mix.face(room_id, faces))
+            self.summary[room_id].setToolTip(f'{name} · 点击展开弹幕来源')
+
+    def _place_summary(self, header_width):
+        count = len(self.summary)
+        # Leave room for the title, SC, float action and connection indicator.
+        budget = min(header_width // 2, header_width - 150)
+        step = max(1, min(self.SIZE - 2, (budget - self.SIZE) // max(1, count)))
+        offset = count * step
+        self.setFixedWidth(self.SIZE + offset)
+        self.anchor.move(offset, 0)
+        for index, button in enumerate(self.summary.values()):
+            button.move(index * step, 0)
+            button.setVisible(not self.expanded and not self.tray.isVisible())
+            button.raise_()
+        self.anchor.raise_()
 
     def _place(self):
         if self._placing:
@@ -231,6 +292,7 @@ class SourcePicker(QWidget):
 
     def _place_header(self):
         header = self.panel.header
+        self._place_summary(header.width())
         layout = header.layout()
         left = layout.contentsMargins().left()
         if self.covered is not None:
@@ -276,6 +338,7 @@ class SourcePicker(QWidget):
     def _settled(self):
         if not self.expanded:
             self.tray.hide()
+            self._place_summary(self.panel.header.width())
             if self.covered is not None:
                 self._move_float_button(expanded=False)
                 for widget in self.covered:
@@ -289,6 +352,8 @@ class SourcePicker(QWidget):
         progress = self.progress
         self.animation.stop()
         self.expanded = expanded
+        self.mix_button.setChecked(expanded and (self.mix_button.isChecked() or bool(self.mix.active)))
+        self.mix_tools.setVisible(expanded and self.mix_button.isChecked())
         if expanded:
             if self.covered is None:
                 layout = self.panel.header.layout()
@@ -329,10 +394,46 @@ class SourcePicker(QWidget):
     def choose(self, tile):
         if tile not in self.buttons:
             return
+        if self.mix_button.isChecked():
+            self._choose_mixed(tile)
+            return
+        if self.mix.selected:
+            self.mix.selected = ()
+            self.controller.wall.window().sync_danmaku()
         self.controller.choose_source(self.panel, tile)
         self.refresh()
         if self.controller.target(self.panel) is tile:
             self.set_expanded(False, animate=self.buttons[tile].pointer_activation)
+
+    def _choose_mixed(self, tile):
+        current = self.controller.target(self.panel)
+        primary_id = str(current.room['room_id']) if current is not None else ''
+        room_id = str(tile.room['room_id'])
+        choices = self.available_rooms()
+        extras = [source for source in self.mix.active if source in choices]
+        primary = current
+        if self.primary_button.isChecked():
+            self.primary_button.setChecked(False)
+            if room_id not in extras:
+                self.refresh()
+                return
+            extras.remove(room_id)
+            if primary_id:
+                extras.insert(0, primary_id)
+            primary = tile
+        elif primary is None:
+            primary = tile
+            extras = [source for source in extras if source != room_id]
+        elif room_id == primary_id and extras:
+            primary = choices[extras.pop(0)]
+        elif room_id in extras:
+            extras.remove(room_id)
+        elif room_id != primary_id:
+            extras.append(room_id)
+        self.mix.selected = tuple(extras)
+        if primary is not current:
+            self.controller.choose_source(self.panel, primary)
+        self.controller.wall.window().sync_danmaku()
 
     def eventFilter(self, watched, event):
         kind = event.type()
@@ -343,8 +444,6 @@ class SourcePicker(QWidget):
             self._place()
         elif watched is self.panel and kind == QEvent.Hide:
             self.set_expanded(False, animate=False)
-            if self.mix_dialog is not None:
-                self.mix_dialog.reject()
         elif self.expanded and kind == QEvent.ShortcutOverride and event.key() == Qt.Key_Escape:
             event.accept()
             return True
@@ -354,7 +453,9 @@ class SourcePicker(QWidget):
             return True
         elif self.expanded and kind == QEvent.MouseButtonPress:
             point = event.globalPosition().toPoint()
-            if not self.tray.rect().contains(self.tray.mapFromGlobal(point)):
+            inside_tools = self.mix_tools.isVisible() and self.mix_tools.rect().contains(
+                self.mix_tools.mapFromGlobal(point))
+            if not inside_tools and not self.tray.rect().contains(self.tray.mapFromGlobal(point)):
                 self.set_expanded(False)
         elif self.expanded and kind == QEvent.ApplicationDeactivate:
             self.set_expanded(False, animate=False)

@@ -122,30 +122,42 @@ class PaneDanmakuTests(unittest.TestCase):
         window = self.wall_window()
         wall = window.wall
         panes = wall.pane_danmaku
-        first, second = wall.tiles[:2]
+        first, second, third = wall.tiles[:3]
         window.configure_wall_panes({3: first})
         panel = panes.panels[3]
         picker = panel.source_picker
         face = QPixmap(24, 24)
         face.fill(QColor('orange'))
-        with patch.object(picker, 'sidebar_faces', return_value={'1001': face, '1002': face}):
+        with patch.object(picker, 'sidebar_faces', return_value=dict.fromkeys(('1001', '1002', '1003'), face)):
             picker.anchor.click()
             self.assertTrue(picker.expanded)
-            picker.mix_button.click()
-            dialog = picker.mix_dialog
-            self.assertEqual([dialog.rooms.item(i).data(Qt.UserRole) for i in range(dialog.rooms.count())],
-                             ['1001', '1002', '1003'])
-            self.assertEqual(dialog.primary.currentData(), '1001')
-            dialog.rooms.item(1).setCheckState(Qt.Checked)
-            dialog.reject()
-            self.assertEqual(picker.mix.active, ())
-            picker.open_mix()
-            dialog = picker.mix_dialog
-            dialog.rooms.item(1).setCheckState(Qt.Checked)
-            dialog.accept()
+            self.assertEqual(picker.mix_button.text(), '')
+            QTest.mouseClick(picker.mix_button, Qt.LeftButton)
+            self.assertTrue(picker.mix_tools.isVisible())
+            self.assertEqual(list(picker.buttons), [first, second, third])
+            QTest.mouseClick(picker.buttons[second], Qt.LeftButton)
+            QTest.mouseClick(picker.buttons[third], Qt.LeftButton)
+            self.assertEqual(picker.mix.active, ('1002', '1003'))
+            self.assertEqual(picker.buttons[first].mark.text(), '●')
+            self.assertEqual(picker.buttons[second].mark.text(), '✓')
+            QTest.keyClick(picker.mix_button, Qt.Key_Escape)
+            self.assertFalse(picker.expanded)
+            self.assertCountEqual(picker.summary, ('1002', '1003'))
+            panel.resize(210, 300)
+            self.app.processEvents()
+            positions = [button.x() for button in picker.summary.values()] + [picker.anchor.x()]
+            self.assertEqual(positions, sorted(set(positions)))
+            self.assertTrue(all(button.isVisible() and button.face_key == face.cacheKey()
+                                for button in (*picker.summary.values(), picker.anchor)))
+            # The visible secondary portrait is also an entry into the same inline selector.
+            QTest.mouseClick(picker.summary['1002'], Qt.LeftButton)
+            self.assertTrue(picker.mix_button.isChecked())
+            self.assertTrue(picker.mix_tools.isVisible())
+            picker.buttons[third].click()
             self.assertEqual(picker.mix.active, ('1002',))
             self.assertEqual(panel._linked_room_id, '1001')
             clients = window._danmaku_clients
+            second_client = clients['1002']
             for room_id, label in (('1001', 'first'), ('1002', 'second'), ('1003', 'excluded')):
                 clients[room_id].message.emit(dict(uname=label, text='hello'))
             self.app.processEvents()
@@ -153,34 +165,32 @@ class PaneDanmakuTests(unittest.TestCase):
             left, right = [picker.mix.format_name(room_id, '#00a1d6', 17) for room_id in ('1001', '1002')]
             self.assertIn('chat-source:', right[0])
             self.assertNotEqual(left[1], right[1])
-            picker.open_mix()
-            dialog = picker.mix_dialog
-            dialog.show_avatar.setChecked(False)
-            dialog.accept()
+            QTest.mouseClick(picker.avatar_button, Qt.LeftButton)
+            self.assertTrue(picker.expanded)
             self.assertEqual(picker.mix.format_name('1002', '#00a1d6', 17), ('', right[1]))
-            picker.open_mix()
-            dialog = picker.mix_dialog
-            dialog.color_names.setChecked(False)
-            dialog.accept()
+            QTest.mouseClick(picker.color_button, Qt.LeftButton)
             self.assertEqual(picker.mix.format_name('1002', '#00a1d6', 17), ('', '#00a1d6'))
+            QTest.keyClick(picker.mix_button, Qt.Key_Escape)
+            self.assertTrue(picker.summary['1002'].isVisible())
             self.assertIs(panes.target(panel), first)
             with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
                 panel.float_button.click()
             self.assertIn(panel, panes.floating)
             self.assertEqual(picker.mix.active, ('1002',))
-            self.assertIs(clients['1002'], window._danmaku_clients['1002'])
-            panes.return_floating(panel)
-            self.assertEqual(picker.mix.active, ('1002',))
-            picker.open_mix()
-            dialog = picker.mix_dialog
-            dialog.primary.setCurrentIndex(dialog.primary.findData('1002'))
-            dialog.accept()
+            self.assertIs(second_client, window._danmaku_clients['1002'])
+            picker.anchor.click()
+            self.assertTrue(picker.mix_tools.isVisible())
+            QTest.mouseClick(picker.primary_button, Qt.LeftButton)
+            picker.buttons[second].click()
             self.assertEqual(panel._linked_room_id, '1002')
             self.assertEqual(picker.mix.active, ('1001',))
-            picker.open_mix()
-            dialog = picker.mix_dialog
-            dialog.primary.setCurrentIndex(dialog.primary.findData('1001'))
-            dialog.accept()
+            panes.return_floating(panel)
+            self.assertEqual(picker.mix.active, ('1001',))
+            picker.anchor.click()
+            picker.buttons[second].click()  # Tapping the current main removes it and promotes the other source.
+            self.assertEqual(panel._linked_room_id, '1001')
+            self.assertEqual(picker.mix.active, ())
+            picker.buttons[second].click()
             second.set_room({**second.room, 'supports_live_danmaku': False})
             window.sync_danmaku()
             self.assertEqual(picker.mix.active, ())

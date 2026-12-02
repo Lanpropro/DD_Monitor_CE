@@ -1,12 +1,7 @@
 """Additional wall-room subscriptions and source marks for a single chat pane."""
 from html import escape
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QIcon
-from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QListWidget,
-    QListWidgetItem, QVBoxLayout,
-)
+from PySide6.QtGui import QColor
 
 from . import images, theme
 from .avatar_widgets import circular_pixmap
@@ -71,59 +66,3 @@ class PaneChatMix:
                 prefix = (f'<img src="{key}" width="{size}" height="{size}" '
                           f'alt="{escape(name, quote=True)}" style="vertical-align:middle">&#160;')
         return prefix, color if self.color_names else default_color
-
-
-class PaneChatMixDialog(QDialog):
-    def __init__(self, parent, rooms, primary_id, mix, faces):
-        super().__init__(parent)
-        self.setWindowTitle('混合弹幕来源')
-        self.setAttribute(Qt.WA_DeleteOnClose)
-        self.resize(360, 340)
-        layout = QVBoxLayout(self)
-        hint = QLabel('勾选要接收弹幕的直播间。只勾选一路可切回单路。'
-                      '发送弹幕、礼物和 SC，以及 SC 抽屉，都使用主房间。', wordWrap=True)
-        hint.setObjectName('SettingsHint')
-        layout.addWidget(hint)
-        self.rooms = QListWidget(self)
-        self.rooms.setAccessibleName('直播间来源')
-        self.rooms.setIconSize(QSize(22, 22))
-        for room_id, name in rooms.items():
-            primary = room_id == primary_id
-            item = QListWidgetItem(name, self.rooms)
-            item.setData(Qt.UserRole, room_id)
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-            item.setCheckState(Qt.Checked if primary or room_id in mix.selected else Qt.Unchecked)
-            if (face := faces.get(room_id)) is not None:
-                item.setIcon(QIcon(circular_pixmap(face, 22)))
-        layout.addWidget(self.rooms)
-        self.primary = QComboBox(self)
-        self.primary.setAccessibleName('主房间')
-        form = QFormLayout()
-        form.addRow('主房间', self.primary)
-        layout.addLayout(form)
-        self.show_avatar = QCheckBox('在发言者昵称前显示主播头像')
-        self.show_avatar.setChecked(mix.show_avatar)
-        layout.addWidget(self.show_avatar)
-        self.color_names = QCheckBox('按直播间为发言者昵称着色')
-        self.color_names.setChecked(mix.color_names)
-        layout.addWidget(self.color_names)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        self.apply_button = buttons.button(QDialogButtonBox.Ok)
-        self.apply_button.setText('应用')
-        buttons.button(QDialogButtonBox.Cancel).setText('取消')
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-        self.refresh_primary(rooms, primary_id)
-        self.rooms.itemChanged.connect(lambda _: self.refresh_primary(rooms, self.primary.currentData()))
-
-    def refresh_primary(self, rooms, room_id):
-        self.primary.clear()
-        for selected in self.selected_rooms():
-            self.primary.addItem(rooms[selected], selected)
-        self.primary.setCurrentIndex(max(0, self.primary.findData(room_id)))
-        self.apply_button.setEnabled(self.primary.count() > 0)
-
-    def selected_rooms(self):
-        return tuple(item.data(Qt.UserRole) for row in range(self.rooms.count())
-                     if (item := self.rooms.item(row)).checkState() == Qt.Checked)
