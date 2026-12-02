@@ -17,9 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["DDM_NO_SAVE"] = "1"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QThread, Signal  # noqa: E402
+from PySide6.QtGui import QPixmap  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from ddm.app import MainWindow  # noqa: E402
 from ddm import live_danmaku as dm, plugins  # noqa: E402
+from ddm.danmaku_content import content_runs  # noqa: E402
 
 
 def tars_string(tag, value):
@@ -36,12 +38,71 @@ def huya_fixture(text="直播测试", name="测试用户"):
     return dm.tars_int(0, 7) + dm.tars_bytes(1, push)
 
 
-def douyin_fixture(method="WebcastChatMessage", text="直播测试", name="测试用户", compressed=True, mid=0, uid=0):
+def douyin_fixture(method="WebcastChatMessage", text="直播测试", name="测试用户", compressed=True, mid=0, uid=0,
+                   rich=b""):
     user = dm.proto_field(3, name) + (dm.proto_field(1, uid) if uid else b"")
-    chat = dm.proto_field(2, user) + dm.proto_field(5 if method == "WebcastEmojiChatMessage" else 3, text)
+    chat = dm.proto_field(2, user) + dm.proto_field(5 if method == "WebcastEmojiChatMessage" else 3, text) + rich
     message = dm.proto_field(1, method) + dm.proto_field(2, chat) + (dm.proto_field(3, mid) if mid else b"")
     response = dm.proto_field(1, message) + dm.proto_field(5, "seq:42") + dm.proto_field(9, 1)
     return dm.proto_field(2, 999) + dm.proto_field(8, gzip.compress(response) if compressed else response)
+
+
+DOUYIN_STICKER_URL = "https://example.invalid/sticker.png"
+DOUYIN_INLINE_URL = "https://example.invalid/inline.png"
+
+
+def douyin_rich_fixture(tag, *, mixed=False, legacy=False, url=DOUYIN_STICKER_URL):
+    field = dm.proto_field
+    image = field(1, url) + field(8, field(4, "[订阅表情]"))
+    image_piece = field(4, field(8 if legacy else 25, field(1, image)))
+    if not mixed:
+        return field(tag, image_piece)
+    text_tag = 3 if legacy else 11
+    return field(tag, field(4, field(text_tag, "前[比心]")) + image_piece + field(4, field(text_tag, "后")))
+
+
+def check_douyin_emoticons(app):
+    frame = douyin_fixture("WebcastEmojiChatMessage", text="", mid=10, uid=42, rich=douyin_rich_fixture(4))
+    event, = dm.douyin_events(frame)[1]
+    assert event == {"kind": "danmaku", "uname": "测试用户", "text": "[订阅表情]",
+                     "emoticon": DOUYIN_STICKER_URL, "message_id": "10", "uid": "42"}
+    for tag in (41, 40, 22):
+        frame = douyin_fixture(text="", rich=douyin_rich_fixture(tag, mixed=True, legacy=tag == 22))
+        mixed, = dm.douyin_events(frame)[1]
+        assert mixed["text"] == "前[比心][订阅表情]后"
+        mixed["emoticons"] = {"[比心]": DOUYIN_INLINE_URL}
+        assert content_runs(mixed) == [("前", ""), ("[比心]", DOUYIN_INLINE_URL),
+                                       ("[订阅表情]", DOUYIN_STICKER_URL), ("后", "")]
+    broken, = dm.douyin_events(douyin_fixture(rich=dm.proto_field(41, b"\x0a\xff")))[1]
+    assert broken["text"] == "直播测试" and "content_parts" not in broken
+    fallback, = dm.douyin_events(douyin_fixture("WebcastEmojiChatMessage", text="[备用]",
+                                               rich=douyin_rich_fixture(4, url="")))[1]
+    assert fallback["text"] == "[备用]" and "emoticon" not in fallback
+
+    from ddm.danmaku_widgets import DanmakuPanel
+    from ddm.video_danmaku import VideoDanmaku
+
+    panel = DanmakuPanel()
+    overlay = VideoDanmaku()
+    try:
+        pixmap = QPixmap(16, 16)
+        pixmap.fill()
+        for url in (DOUYIN_INLINE_URL, DOUYIN_STICKER_URL):
+            panel._on_emoticon_loaded(url, pixmap)
+        panel.add_event(mixed)
+        html = panel.body.document().toHtml()
+        assert html.index(DOUYIN_INLINE_URL) < html.index(DOUYIN_STICKER_URL)
+        overlay.resize(800, 400)
+        overlay.enabled = overlay.active = True
+        overlay.show()
+        app.processEvents()
+        with patch.object(overlay, "_ensure_emoticon") as fetch:
+            assert overlay.add_event(mixed)
+            assert [call.args[0] for call in fetch.call_args_list] == [DOUYIN_INLINE_URL, DOUYIN_STICKER_URL]
+    finally:
+        overlay.close()
+        panel.close()
+    print("PASS: Douyin sticker, rich-text variants, textual fallback, panel and video overlay")
 
 
 def check_protocols():
@@ -216,11 +277,16 @@ async def check_douyu_recovery(platform):
 async def check_websocket(platform, *, mapped=False):
     kind = platform.kind
     client = platform.danmaku_client(kind + ":123")
+    receiver = getattr(client, "_receiver", client)
     received, statuses, sent = [], [], []
     if mapped:
         platform.restore_follow_rooms([{"room_id": "douyin:123", "anchor_uid": "101"}])
     done, ack_done, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    client.message.connect(lambda event: (received.append(event), done.set()))
+    def receive(event):
+        received.append(event)
+        if len(received) == (3 if kind == "douyin" else 1):
+            done.set()
+    client.message.connect(receive)
     client.status.connect(statuses.append)
     async def room_page(_request):
         assert not mapped, "Mapped anchor fell back to captcha page"
@@ -241,6 +307,13 @@ async def check_websocket(platform, *, mapped=False):
         response = web.Response(text='<script>self.__rsc_f.push([1,' + json.dumps(chunk) + '])</script>')
         response.set_cookie("ttwid", "fixture-visitor")
         return response
+    catalog_calls = []
+    async def catalog(_request):
+        catalog_calls.append(True)
+        if mapped:
+            return web.Response(status=503)
+        return web.json_response({"emoji_list": [{"display_name": "[比心]",
+            "emoji_url": {"url_list": [None, DOUYIN_INLINE_URL]}}]})
     async def socket(request):
         assert request.headers["Origin"] == ("https://www.huya.com" if kind == "huya" else "https://live.douyin.com")
         assert request.headers["Referer"] == platform.room_url(client.room_id)
@@ -259,6 +332,8 @@ async def check_websocket(platform, *, mapped=False):
                 await ws.send_bytes(huya_fixture())
             else:
                 await ws.send_bytes(douyin_fixture())
+                await ws.send_bytes(douyin_fixture(text="前[比心][未知]后"))
+                await ws.send_bytes(douyin_fixture(text="[比心]"))
             async for packet in ws:
                 if packet.type == aiohttp.WSMsgType.BINARY:
                     sent.append(packet.data)
@@ -272,6 +347,7 @@ async def check_websocket(platform, *, mapped=False):
     application.router.add_get("/lookup", lookup)
     application.router.add_get("/share", share)
     application.router.add_get("/ws", socket)
+    application.router.add_get("/emoji", catalog)
     runner = web.AppRunner(application)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -281,6 +357,8 @@ async def check_websocket(platform, *, mapped=False):
         async with aiohttp.ClientSession() as session:
             get, connect = session.get, session.ws_connect
             def redirect_page(url, **kwargs):
+                if url == dm.DOUYIN_EMOJI_LIST:
+                    return get(base + "/emoji", **kwargs)
                 if mapped:
                     if url.endswith("/webcast/room/info_by_user/"):
                         assert kwargs["params"]["user_id"] == "101"
@@ -299,13 +377,17 @@ async def check_websocket(platform, *, mapped=False):
                     assert query["enter_from"] == ["web_live"]
                 return connect(base.replace("http:", "ws:") + "/ws", **kwargs)
             with patch.object(session, "get", redirect_page), patch.object(session, "ws_connect", redirect_ws):
-                task = asyncio.create_task(client._websocket(session, 0))
+                task = asyncio.create_task(receiver._websocket(session, 0))
                 try:
                     await asyncio.wait_for(done.wait(), 2)
                     assert statuses == ["已连接"] and received[0]["text"] == "直播测试"
                     if kind == "douyin":
                         await asyncio.wait_for(ack_done.wait(), 1)
                         assert dm.proto_field(7, "hb") in sent
+                        assert len(catalog_calls) == 1
+                        assert received[1]["text"] == "前[比心][未知]后" and received[2]["text"] == "[比心]"
+                        for event in received[1:]:
+                            assert event.get("emoticons") == (None if mapped else {"[比心]": DOUYIN_INLINE_URL})
                 finally:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
@@ -387,6 +469,7 @@ def check_cancel(app, manager):
     # HTTP 准备、长连接、重连等待都必须能从 UI 线程及时取消。
     for mode in ("setup", "connected", "reconnect"):
         client = platform.danmaku_client("douyin:123")
+        receiver = getattr(client, "_receiver", client)
         entered = threading.Event()
         async def blocked(_session, _retries):
             entered.set()
@@ -395,16 +478,17 @@ def check_cancel(app, manager):
             await asyncio.Event().wait()
         statuses = []
         client.status.connect(statuses.append)
-        with patch.object(client, "_websocket", blocked):
+        with patch.object(receiver, "_websocket", blocked):
             client.start()
             assert entered.wait(1)
             time.sleep(.03)
             client.stop()
-            assert client.wait(500) and client._loop is None and client._task is None
+            assert client.wait(500) and receiver._loop is None and receiver._task is None
         app.processEvents()
         assert not any("出错" in status for status in statuses)
     # 分享资料尚未响应时，直接取消 HTTP，不等待网络超时。
     client = platform.danmaku_client("douyin:123")
+    receiver = getattr(client, "_receiver", client)
     entered = threading.Event()
     class PendingResponse:
         async def __aenter__(self):
@@ -416,10 +500,10 @@ def check_cancel(app, manager):
         client.start()
         assert entered.wait(1)
         client.stop()
-        assert client.wait(500) and client._loop is None and client._task is None
+        assert client.wait(500) and receiver._loop is None and receiver._task is None
     client = platform.danmaku_client("douyin:123")
     client.stop()
-    with patch.object(client, "_websocket", side_effect=AssertionError("停止后不能启动网络")):
+    with patch.object(getattr(client, "_receiver", client), "_websocket", side_effect=AssertionError("停止后不能启动网络")):
         client.start()
         assert client.wait(500)
     print("PASS: cancel during setup/receive/retry and before thread start; no surviving async tasks")
@@ -439,6 +523,7 @@ def check_window_cleanup():
                 window.wall.tiles[0].set_room({"room_id": "douyin:123", "platform": "douyin", "live": True})
                 window.sync_danmaku()
                 client = window._danmaku
+                receiver = getattr(client, "_receiver", client)
                 assert entered.wait(1) and client.isRunning()
                 if action == "close":
                     window.close()
@@ -449,7 +534,7 @@ def check_window_cleanup():
                     window.wall.set_layout("2x2")
                     window.sync_danmaku()
                 assert window._danmaku is None and client.wait(500)
-                assert client._stopped.is_set() and client._task is None and client._loop is None
+                assert receiver._stopped.is_set() and receiver._task is None and receiver._loop is None
         finally:
             window.close()
     print("PASS: real QThread cleanup through window close, plugin disable and ordinary layout")
@@ -460,6 +545,7 @@ def main():
     manager = plugins.PluginManager(enabled=["domestic_live"])
     manager.load()
     check_protocols()
+    check_douyin_emoticons(app)
     asyncio.run(check_tcp(manager.platforms["douyu"]))
     asyncio.run(check_douyu_recovery(manager.platforms["douyu"]))
     for kind in ("huya", "douyin"):

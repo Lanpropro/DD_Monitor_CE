@@ -58,6 +58,7 @@ class DanmakuDocument:
             "dm_type": event.get("dm_type", 0),
             "emoticon_unique": event.get("emoticon_unique") or "",
             "emoticons": event.get("emoticons") or {},
+            "content_parts": event.get("content_parts") or (),
             "bilibili_inline_emoji": event.get("bilibili_inline_emoji") is True,
             "self_sent": bool(event.get("self_sent")),
         }

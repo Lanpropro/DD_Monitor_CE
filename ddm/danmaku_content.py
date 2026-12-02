@@ -67,15 +67,22 @@ def content_runs(event: dict) -> list[tuple[str, str]]:
     text = str(event.get("text") or "")
     if event.get("emoticon"):
         return [(text, str(event["emoticon"]))]
+    parts = event.get("content_parts") or [(text, "")]
     emotes = event.get("emoticons") or {}
     if not isinstance(emotes, dict):
-        return [(text, "")]
+        return parts
     emotes = {key: url for key, url in emotes.items()
               if isinstance(key, str) and key and isinstance(url, str) and url}
     if not emotes:
-        return [(text, "")]
+        return parts
     pattern = "(" + "|".join(re.escape(key) for key in sorted(emotes, key=len, reverse=True)) + ")"
-    return [(part, emotes.get(part, "")) for part in re.split(pattern, text) if part]
+    runs = []
+    for label, url in parts:
+        if url:
+            runs.append((label, url))
+        else:
+            runs.extend((part, emotes.get(part, "")) for part in re.split(pattern, label) if part)
+    return runs
 
 
 def content_html(runs, images, height: int, *, fit_line: bool = False, emoji_pixels: int | None = None) -> str:
