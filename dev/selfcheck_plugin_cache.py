@@ -1,5 +1,6 @@
 """Release ZIP discovery and verified catalog caching; synthetic requests and temporary packages only."""
 import base64
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -61,6 +62,110 @@ def published(items, etag='first'):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_incremental_metadata_cache_and_upgrade(self):
+        from ddm import plugin_delta, plugin_updates
+        from ddm.plugins import PluginManager
+
+        plugin_id, version = 'new_plugin', '1.1'
+        native = b'unchanged binary' * 8192
+        content = package(version=version, files={'runtime.exe': native})
+        patch_data = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(content)) as target, zipfile.ZipFile(patch_data, 'w') as delta:
+            records = {}
+            for name in ('plugin.json', 'plugin.py', 'runtime.exe'):
+                payload = target.read(plugin_id + '/' + name)
+                records[name] = [len(payload), hashlib.sha256(payload).hexdigest()]
+                if name == 'plugin.json':
+                    delta.writestr(plugin_id + '/' + name, payload)
+            delta.writestr(plugin_id + '/.ddm-delta.json', json.dumps(
+                dict(schema=1, id=plugin_id, from_version='1.0', version=version, files=records)))
+        full = asset('new_plugin-1.1.zip', content)
+        patch_asset = asset('new_plugin-1.1.delta.zip', patch_data.getvalue())
+        metadata = dict(schema=1, id=plugin_id, version=version, name='新插件', description='来自发布元数据',
+                        min_app_version='0.7.3', author='community-author', icon_png=CATALOG_LOGO,
+                        full_sha256=full['digest'][7:], delta=dict(name=patch_asset['name'], from_version='1.0',
+                                                                  sha256=patch_asset['digest'][7:],
+                                                                  size=patch_asset['size']))
+        body = json.dumps(metadata).encode()
+        sidecar = asset('new_plugin-1.1.meta.json', body)
+        item = release(version=version, assets=[full, patch_asset, sidecar])
+        client = Client([published([item]), Response(body)])
+        offer, = online.plugin_catalog(client, '0.8')
+        self.assertEqual(offer['description'], '来自发布元数据')
+        self.assertEqual(offer['icon_png'], CATALOG_LOGO)
+        self.assertEqual([url for url, _ in client.calls[1:]], [sidecar['browser_download_url']])
+        cached = Client([published([item])])
+        self.assertEqual(online.plugin_catalog(cached, '0.8', cache={'offers': [offer]}), [offer])
+        without_patch = dict(item, assets=[full, sidecar])
+        fresh, = online.plugin_catalog(Client([published([without_patch]), Response(body)]), '0.8',
+                                       cache={'offers': [offer]})
+        self.assertNotIn('delta', fresh)
+        stale = json.dumps(dict(metadata, full_sha256='0' * 64)).encode()
+        wrong = dict(item, assets=[full, patch_asset, asset(sidecar['name'], stale)])
+        legacy, = online.plugin_catalog(Client([published([wrong]), Response(stale), Response(content)]), '0.8')
+        self.assertTrue(legacy['available'])
+        self.assertNotIn('delta', legacy)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manager = PluginManager(plugins_dir=str(root / 'plugins'), enabled=[])
+            initial = root / 'old.zip'
+            initial.write_bytes(package(files={'runtime.exe': native}))
+            manager.install_zip(str(initial))
+            installed = Path(manager.plugins_dir) / plugin_id
+            (installed / 'personal.txt').write_bytes(b'user data')
+
+            def download(client, installed_offer, cancelled=lambda: False):
+                return plugin_delta.download_package(offer, installed_offer, root, client, cancelled,
+                                                      lambda *_: None, plugins_root=manager.plugins_dir)
+
+            before, = manager.catalog()
+            new_install = Client([Response(content)])
+            self.assertEqual(Path(download(new_install, None)).read_bytes(), content)
+            self.assertEqual(new_install.calls[0][0], full['browser_download_url'])
+            mismatch = Client([Response(content)])
+            self.assertEqual(Path(download(mismatch, dict(before, version='0.9'))).read_bytes(), content)
+            corrupt = Client([Response(b'wrong delta'), Response(content)])
+            self.assertEqual(Path(download(corrupt, before)).read_bytes(), content)
+            self.assertEqual([url for url, _ in corrupt.calls],
+                             [patch_asset['browser_download_url'], full['browser_download_url']])
+            (installed / 'runtime.exe').write_bytes(b'\0' * len(native))
+            damaged = Client([Response(patch_data.getvalue()), Response(content)])
+            self.assertEqual(Path(download(damaged, before)).read_bytes(), content)
+            self.assertEqual([url for url, _ in damaged.calls],
+                             [patch_asset['browser_download_url'], full['browser_download_url']])
+            (installed / 'runtime.exe').write_bytes(native)
+            cancelled = Client([])
+            with self.assertRaises(InterruptedError):
+                download(cancelled, before, lambda: True)
+            self.assertFalse(cancelled.calls)
+
+            incremental = Client([Response(patch_data.getvalue())])
+            archive = download(incremental, before)
+            self.assertEqual([url for url, _ in incremental.calls], [patch_asset['browser_download_url']])
+            with zipfile.ZipFile(archive) as actual, zipfile.ZipFile(io.BytesIO(content)) as expected:
+                self.assertEqual(set(actual.namelist()), set(expected.namelist()))
+                self.assertTrue(all(actual.read(name) == expected.read(name) for name in expected.namelist()))
+            self.assertEqual(plugin_updates.install(manager, archive, offer), plugin_id)
+            self.assertEqual(plugin_updates.pending_versions(manager), {plugin_id: version})
+            self.assertEqual(manager.catalog()[0]['version'], '1.0')
+            (installed / 'late-data.txt').write_bytes(b'written after download')
+            from ddm.file_ops import replace_directory
+
+            def fail_replace(source, destination):
+                if Path(source).parent.name.startswith('.merge-'):
+                    raise OSError('simulated replacement failure')
+                return replace_directory(source, destination)
+
+            with patch.object(plugin_updates, 'replace_directory', side_effect=fail_replace):
+                plugin_updates.apply_pending(manager)
+            self.assertEqual(manager.catalog()[0]['version'], '1.0')
+            self.assertEqual(plugin_updates.pending_versions(manager), {plugin_id: version})
+            plugin_updates.apply_pending(manager)
+            self.assertEqual(manager.catalog()[0]['version'], version)
+            self.assertEqual((installed / 'personal.txt').read_bytes(), b'user data')
+            self.assertEqual((installed / 'late-data.txt').read_bytes(), b'written after download')
+
     def test_unlisted_domestic_bundle_is_skipped_in_live_and_cached_catalogs(self):
         retired = release('domestic_live', '2.0')
         for preview in (False, True):

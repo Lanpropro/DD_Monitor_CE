@@ -66,6 +66,124 @@ def check_exe_icon_variants():
             assert notify.call_count == 3
 
 
+def check_delta():
+    import hashlib
+    from build_update_delta import build_delta, verify_delta
+    from ddm import online, update_delta
+
+    with tempfile.TemporaryDirectory(prefix='ddm-delta-test-') as temporary:
+        root = Path(temporary)
+        previous, current = root / 'previous.zip', root / 'full.zip'
+        install = root / 'installed'
+        spec = {'version': '1.1', 'update_protocol': 1, 'platform': 'windows-x64'}
+        build = {'ddm-build.json': json.dumps(dict(spec, source_commit='1' * 40)).encode()}
+        stable = os.urandom(96 * 1024)
+        # Both archives have the same default EXE; a real installation may use the alternate icon EXE.
+        common = {update_delta.MAIN_EXE: b'canonical executable', '_internal/runtime.dll': stable}
+        target_build = json.dumps(dict(spec, revision=1, source_commit='2' * 40)).encode()
+        before = dict(common, **build, **{'assets/old.txt': b'obsolete'})
+        after = {'assets/new.txt': b'added', **common, 'ddm-build.json': target_build}
+        for archive_path, files in ((previous, before), (current, after)):
+            with zipfile.ZipFile(archive_path, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, data in files.items():
+                    archive.writestr('program/' + name, data)
+        metadata = root / 'app-update.json'
+        full_name = 'DDMonitorCE-v1.1-exe.zip'
+        manifest = {'version': '1.1', 'revision': 1, 'release_tag': 'v1.1', 'asset_name': full_name,
+                    'size': current.stat().st_size, 'sha256': hashlib.sha256(current.read_bytes()).hexdigest(),
+                    'url': f'https://github.com/{online.APP_REPOSITORY}/releases/download/v1.1/{full_name}'}
+        metadata.write_text(json.dumps(manifest), encoding='utf-8')
+        delta = build_delta(previous, current, metadata)
+        offer = online.manifest_offer(json.loads(metadata.read_text(encoding='utf-8')), online.APP_REPOSITORY)
+        assert verify_delta(offer, current, root) == delta
+        exe = install / update_delta.MAIN_EXE
+        for name, data in before.items():
+            destination = install / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+        exe.write_bytes(b'alternate icon executable')
+        (install / updater.MANIFEST).write_text(json.dumps(list(before)), encoding='utf-8')
+        user_data = install / 'plugins_user' / 'personal.txt'
+        user_data.parent.mkdir()
+        user_data.write_bytes(b'user data')
+        downloads, progress_states = [], []
+
+        def download(asset, _target, _client, cancelled, progress):
+            downloads.append(asset['name'])
+            if cancelled():
+                raise InterruptedError('cancelled')
+            progress(0, asset['size'])
+            return delta if asset['name'].endswith('-delta.zip') else current
+
+        def prepare(cancelled=lambda: False):
+            with patch.object(online, 'download', download):
+                return update_delta.download_and_prepare(offer, root / 'download.zip', None, cancelled,
+                                                         lambda *state: progress_states.append(state),
+                                                         root=install, executable=exe,
+                                                         data_root=root / 'profile')
+
+        base, _ = update_delta.select_delta(offer, install)
+        assert base == {'version': '1.1', 'revision': 0, 'source_commit': '1' * 40}
+        wrong_source = dict(offer['delta'], base=dict(base, source_commit='3' * 40))
+        assert update_delta.select_delta(dict(offer, delta=wrong_source), install) is None
+        wrong_url = dict(offer['delta'], url=offer['delta']['url'].replace('/v1.1/', '/v1.0/'))
+        assert update_delta.select_delta(dict(offer, delta=wrong_url), install) is None
+        runtime = install / '_internal' / 'runtime.dll'
+        for corrupted in (None, b'\0' * len(stable)):
+            if corrupted is None:
+                runtime.unlink()
+            else:
+                runtime.write_bytes(corrupted)
+            plan = prepare()
+            try:
+                assert downloads[-2:] == [delta.name, full_name]
+                assert progress_states[-2:] == [(0, delta.stat().st_size), (0, current.stat().st_size)]
+                assert Path(json.loads(Path(plan).read_text())['stage'], '_internal/runtime.dll').read_bytes() == stable
+            finally:
+                updater.discard_plan(plan, install)
+            runtime.write_bytes(stable)
+        try:
+            prepare(lambda: True)
+            raise AssertionError('cancelled delta must stop the download')
+        except InterruptedError:
+            assert downloads[-1] == delta.name
+
+        plan_path = prepare()
+        try:
+            assert downloads[-1] == delta.name
+            plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+            assert set(plan['files']) == after.keys()
+            for name, contents in after.items():
+                assert (Path(plan['stage']) / name).read_bytes() == contents
+            assert plan['result_root'] == str(root / 'profile')
+            replace = os.replace
+
+            def fail_main(source, target):
+                if target == exe:
+                    raise OSError('simulated EXE replacement failure')
+                return replace(source, target)
+
+            with patch.object(updater.os, 'replace', side_effect=fail_main):
+                try:
+                    updater.apply_plan(plan_path)
+                    raise AssertionError('replacement should fail')
+                except OSError:
+                    assert exe.read_bytes() == b'alternate icon executable'
+                    assert updater.installed_revision(install, '1.1') == 0
+                    assert (install / 'assets/old.txt').read_bytes() == b'obsolete'
+                    assert not (install / 'assets/new.txt').exists()
+            updater.apply_plan(plan_path)
+            assert not (install / 'assets/old.txt').exists()
+            assert user_data.read_bytes() == b'user data'
+            assert updater.installed_revision(install, '1.1') == 1
+            assert json.loads((install / updater.MANIFEST).read_text()) == plan['files']
+            for name, contents in after.items():
+                assert (install / name).read_bytes() == contents
+            assert update_delta.select_delta(offer, install) is None
+        finally:
+            updater.discard_plan(plan_path, install)
+
+
 def check_replacement_failures():
     def denied():
         error = PermissionError('access denied')
@@ -169,6 +287,7 @@ def check_result_identity():
 def main():
     check_replacement_failures()
     check_exe_icon_variants()
+    check_delta()
     check_result_identity()
     stages = []
     # Match the published 0.5 fixed EXE name and the 0.5.1 documentation layout.
@@ -305,7 +424,8 @@ finally:
     for stage in stages:
         if stage.exists():
             shutil.rmtree(stage)
-    print('PASS: EXE update staging, build protocol, user data, rollback, managed files, PID wait, helper restart and EXE icon variants')
+    print('PASS: full and incremental staging, fallback, build protocol, user data, rollback, managed files, '
+          'PID wait, helper restart and EXE icon variants')
 
 
 if __name__ == '__main__':

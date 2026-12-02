@@ -2,12 +2,27 @@
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget, QWidgetAction
 from .streamer_defaults import source_quality_option
+from .tile_screenshot import TileScreenshot
 from .ui.slider import SettingsSlider
 
 
 class TileContextMenu:
     def __init__(self, host):
         self.host = host
+        self._settings = None
+        self._room_navigation = None
+        self.screenshot = None
+
+    def bind_room_navigation(self, settings, navigation):
+        self._settings = settings
+        self._room_navigation = navigation
+
+    def bind_screenshot(self, players, settings, notices):
+        self.screenshot = TileScreenshot(self.host, players, settings, notices)
+
+    def capture_screenshot(self):
+        if self.screenshot is not None:
+            self.screenshot.capture()
 
     def build_menu(self, *, menu_type) -> QMenu:
         QMenu = menu_type
@@ -81,10 +96,14 @@ class TileContextMenu:
                 lambda: host.danmaku_settings_menu.open_at(
                     host.danmaku_button, host.video_danmaku.settings))).setData('danmaku_settings')
             if (host.open_danmaku_float is not None and not host.property('pictureInPicture')
-                    and not host.property('fullscreen') and host.room.get('room_id')
+                    and host.room.get('room_id')
                     and host.room.get('supports_live_danmaku') is not False):
                 menu.addAction("打开弹幕浮窗", host.open_danmaku_float).setData('danmaku_float')
         menu.addAction("刷新重连", lambda: host.reloadRequested.emit(host.room)).setData('reload')
+        if self.screenshot is not None and host.room.get('room_id'):
+            capture = menu.addAction("截取直播画面", self.capture_screenshot)
+            capture.setData('screenshot')
+            capture.setEnabled(self.screenshot.playing_core() is not None)
         if not independent:
             menu.addAction("全屏查看", lambda: host.fullscreenRequested.emit(host)).setData('fullscreen')
         if host.plugin_actions:
@@ -97,6 +116,15 @@ class TileContextMenu:
             if not (host.property("pictureInPicture") or host.property("fullscreen")):
                 menu.addAction("切换为弹幕", host.paneEditRequested.emit).setData('switch_danmaku')
             menu.addAction("关闭这一路", lambda: host.closeRequested.emit(host.room)).setData('close')
-        from .tile_menu import arrange_menu
-        arrange_menu(menu, host._video_danmaku_global_settings.get('tile_context_menu'))
+        from .tile_menu import OPEN_ROOM_BROWSER, arrange_menu, menu_choices
+        settings = host._video_danmaku_global_settings if self._settings is None else self._settings
+        choices = settings.get('tile_context_menu')
+        navigation = self._room_navigation
+        if navigation is not None and any(entry['enabled'] and entry['id'] == OPEN_ROOM_BROWSER
+                                          for entry in menu_choices(choices)):
+            url = navigation.room_browser_url(host.room)
+            if url:
+                menu.addAction("用默认浏览器打开直播间",
+                               lambda: navigation.open_room_browser(url)).setData(OPEN_ROOM_BROWSER)
+        arrange_menu(menu, choices)
         return menu

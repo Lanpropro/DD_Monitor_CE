@@ -15,6 +15,7 @@ from ddm import config, system_tray
 from ddm.app import MainWindow
 from ddm.dialogs import GeneralSettingsPage, SettingsDialog, TraySettingsPage
 from ddm.single_instance import restore_main_window
+from dev.selfcheck_video_danmaku import Client, Snapshot
 
 
 class FakeTray(QObject):
@@ -68,6 +69,8 @@ class SystemTrayTests(unittest.TestCase):
         self.stack.enter_context(patch.object(config, 'CONFIG_PATH', str(root / 'config.json')))
         self.stack.enter_context(patch.dict(os.environ, {'DDM_NO_SAVE': ''}))
         self.stack.enter_context(patch.object(system_tray, 'QSystemTrayIcon', FakeTray))
+        self.stack.enter_context(patch('ddm.app.DanmakuClient', Client))
+        self.stack.enter_context(patch('ddm.app.SuperChatSnapshot', Snapshot))
         FakeTray.supported = True
         self.windows = []
 
@@ -192,7 +195,10 @@ class SystemTrayTests(unittest.TestCase):
     def test_default_hide_releases_watching_and_restore_reconnects(self):
         window = self.window('tray')
         tile = window.wall.tiles[0]
-        tile.set_room({'room_id': '123', 'uname': 'Fixture', 'live': True})
+        with patch.object(window, 'start_tile'):
+            window.add_to_wall({'room_id': '123', 'uname': 'Fixture', 'live': True})
+        self.assertTrue(tile.danmaku_button.isChecked())
+        self.assertIsInstance(window._danmaku_clients['123'], Client)
         player, resolver = Mock(), Mock()
         window.players[tile] = player
         window._resolvers[tile] = resolver

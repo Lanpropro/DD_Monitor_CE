@@ -111,11 +111,31 @@ class ProjectWorkflowTests(unittest.TestCase):
             self.assertIn(text, source)
         self.assertFalse((ROOT / 'dev/restart-client.ps1').exists())
 
+    def test_development_integration_precedes_user_acceptance_and_packaging(self):
+        agents = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+        contributing = (ROOT / 'CONTRIBUTING.md').read_text(encoding='utf-8')
+        release = (ROOT / 'docs/releases/README.md').read_text(encoding='utf-8')
+        template = (ROOT / '.github/PULL_REQUEST_TEMPLATE.md').read_text(encoding='utf-8')
+
+        for source in (agents, contributing):
+            with self.subTest(guide=source.splitlines()[0]):
+                self.assertIn('先集成到日常开发版', source)
+                self.assertIn('待集成', source)
+                self.assertIn('根目录 `run.cmd`', source)
+        self.assertNotIn('人工验收通过后，将对应改动纳入日常开发版', contributing)
+        self.assertIn('开发版提交 SHA', template)
+        self.assertIn('冻结候选源码前', release)
+        self.assertIn('本轮遗漏核对', release)
+        self.assertIn('集成提交 SHA', release)
+        self.assertIn('按实际文件差异核对', release)
+
     def test_results_keep_only_final_deliverables(self):
         source = (ROOT / 'docs/development/workspace-maintenance.md').read_text(encoding='utf-8')
         for text in ('同一版本号只保留最终修订', '一个可直接运行的解压入口',
                      '每个插件 ID 最新正式版本的 ZIP', '宣传片最终成片',
-                     '除此之外', 'ZIP 外的运行配置和日志', 'results/archive/'):
+                     '除此之外', 'ZIP 外的运行配置和日志',
+                     '正式 ZIP 直接平铺在 `results/archive/` 顶层',
+                     '解压副本归入 `work/release-archives/`'):
             self.assertIn(text, source)
 
     def test_release_build_rejects_results_as_staging_output(self):

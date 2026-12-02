@@ -23,6 +23,7 @@ from ddm.wall_quality import WallQualityRequest, allows_wall_quality, wall_quali
 class Resolver(QObject):
     resolved = Signal(str, str, int, str, list)
     failed = Signal(str, str)
+    ad_wait_changed = Signal(bool)
     finished = Signal()
 
     def __init__(self, room_id, quality, parent, **options):
@@ -429,6 +430,51 @@ class StreamPlaybackTests(unittest.TestCase):
                 pending.failed.emit('1001', 'fixture failure')
         self.host._play_on.assert_not_called()
         self.host.refresh_status.assert_not_called()
+
+    def test_indicator_updates_only_for_the_current_resolver(self):
+        from threading import Thread
+
+        self.host.start_tile(self.tile)
+        first = self.host._resolvers[self.tile]
+        worker = Thread(target=lambda: first.ad_wait_changed.emit(True))
+        worker.start()
+        worker.join()
+        self.tile.state_control.set_ad_waiting.assert_called_once_with(False)
+        self.app.processEvents()
+        self.tile.state_control.set_ad_waiting.assert_called_with(True)
+
+        self.host.start_tile(self.tile)
+        second = self.host._resolvers[self.tile]
+        first.ad_wait_changed.emit(True)
+        second.ad_wait_changed.emit(True)
+        second.ad_wait_changed.emit(False)
+        self.tile.state_control.set_ad_waiting.reset_mock()
+        self.app.processEvents()
+        self.assertEqual([call.args for call in self.tile.state_control.set_ad_waiting.call_args_list],
+                         [(True,), (False,)])
+
+        second.ad_wait_changed.emit(True)
+        self.app.processEvents()
+        second.finished.emit()
+        self.tile.state_control.set_ad_waiting.assert_called_with(False)
+
+    def test_platform_ad_callback_reaches_the_worker_signal(self):
+        from ddm.plugins import Platform
+
+        class GuestPlatform(Platform):
+            def play_url(self, room_id, quality, *, cancelled, on_ad_wait):
+                self.cancelled = cancelled()
+                on_ad_wait(True)
+                on_ad_wait(False)
+                return "fixture:stream", 0, "guest"
+
+        platform = GuestPlatform()
+        resolver = StreamResolver("guest:1", platform=platform, codec="hevc")
+        states = []
+        resolver.ad_wait_changed.connect(states.append)
+        self.assertEqual(resolver._platform_play_url(), ("fixture:stream", 0, "guest", {}))
+        self.assertFalse(platform.cancelled)
+        self.assertEqual(states, [True, False])
 
     def test_resolving_feedback_stays_until_current_request_finishes(self):
         self.host._play_on = Mock()

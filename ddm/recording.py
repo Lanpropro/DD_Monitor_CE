@@ -29,6 +29,7 @@ from .encoders import (
 from .recording_output import (SEGMENT_SECONDS, chzzk_recording_input_options, ffmpeg_path, safe_name,
                                output_path, input_args, segment_extension_for, segment_args)
 CHECK_MS = 2000
+STOP_TIMEOUT_SECONDS = 5
 
 #: 纯缓存的会话多久裁一次分段。ffmpeg 每 SEGMENT_SECONDS 秒落一个文件，
 #: 30 秒能攒下 3 个，来得及；再密就是白扫目录（`_prune_cache` 要 glob 整个
@@ -253,6 +254,8 @@ class RecordingManager(QObject):
         if session is None or session.stopping:
             return
         session.stopping = True
+        if getattr(session, 'recording_mode', '') in ('clip', 'both'):
+            session.stop_deadline = time.monotonic() + STOP_TIMEOUT_SECONDS
         session.stopped_on_offline = confirmed_offline
         session.save_cache_on_stop = bool(save_cache)
         self._cancel_source(session)
@@ -420,6 +423,16 @@ class RecordingManager(QObject):
                 continue
             if process.poll() is None:
                 now = time.monotonic()
+                if session.stopping and session.stop_deadline is not None and now >= session.stop_deadline:
+                    # A network read can prevent FFmpeg from reaching the quit command.
+                    # The backend only needs segments that FFmpeg has already sealed.
+                    try:
+                        process.kill()
+                    except OSError as error:
+                        self._say(f"{session.name} 无法结束录制进程：{error}", session.room)
+                    else:
+                        self._say(f"{session.name} 停止录制超时，正在保存已写完的分段", session.room)
+                    session.stop_deadline = None
                 if now - session.started_at > 30:
                     session.retry_count = 0
                 if not session.stopping:
@@ -589,7 +602,7 @@ class RecordingManager(QObject):
         for session in list(self.sessions.values()):
             if session.process:
                 try:
-                    session.process.wait(timeout=5)
+                    session.process.wait(timeout=STOP_TIMEOUT_SECONDS)
                 except subprocess.TimeoutExpired:
                     self._say(f"{session.name} 收尾超时；原始分段保留", session.room)
                     session.process.terminate()

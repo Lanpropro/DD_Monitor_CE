@@ -24,7 +24,7 @@
 
 测试输出默认写入 `work/checks/` 或 `work/test-artifacts/<任务>/`。`results/` 只允许以下最终交付物：
 
-- 本体旧版本的 ZIP 统一放在 `results/archive/`；每次新本体正式发布并核对产物后，将上一版本移入该目录。同一版本号只保留最终修订，历史版本不保留展开目录。
+- 本体旧版本的正式 ZIP 直接平铺在 `results/archive/` 顶层，保留官方附件的文件名和 SHA-256。同一版本号只保留最终修订，历史版本不保留展开目录。
 - 最新正式本体的公开发布附件（ZIP、安装器、更新清单与校验文件），以及一个可直接运行的解压入口。
 - 每个插件 ID 最新正式版本的 ZIP，版本和 SHA-256 以插件仓库对应 GitHub Release 附件为准；本地同名构建包不能替代。
 - 宣传片最终成片及其正式封面和校验文件。
@@ -35,7 +35,8 @@
 ### results 写入与发布收尾
 
 - 产物生成者在运行前确定输出目录。本体临时构建默认写入 `work/release-builds/`。候选插件包留在插件仓库的 `dist/` 或宿主的 `work/test-artifacts/<任务>/`，截图、试装包和测试日志也写入各自的工作目录。
-- 正式发布的执行者在核对 Release 附件 SHA-256 后，将正式本体附件放入 `results/release-v<版本>/attachments/`，同版只保留一个可运行的解压入口。正式插件放入 `results/plugins/`，按插件 ID 核对版本和 SHA-256。更新本体后，上一版正式 ZIP 和配套校验材料归入 `results/archive/`。
+- 正式发布的执行者在核对 Release 附件 SHA-256 后，将正式本体附件放入 `results/release-v<版本>/attachments/`，同版只保留一个可运行的解压入口。正式插件放入 `results/plugins/`，按插件 ID 核对版本和 SHA-256。
+- 更新本体后，上一版正式 ZIP 按原文件名平铺到 `results/archive/` 顶层。旧安装器、更新清单、校验文件和需保留的解压副本归入 `work/release-archives/`，用迁移清单关联 ZIP 与配套资料的路径。
 - 发布操作结束前，核对 `results/` 顶层及本次涉及的发布目录。发现候选包或过程文件时，确认归属后移入对应 `work/` 目录，记录原路径、现路径及校验结果，确保仍能找到正在验收的包。归属或占用状态尚未确认的条目列入交付记录，由所属任务确认去向。验收以正式产物清单和过程文件的已核对去向为准。
 
 当前工作区摘要保留在根目录 `PROJECT_STATE.md`；原累计交接按阶段归入被 Git 忽略的 `docs/local/archive/handoffs/project-state-20261116/`，完整原稿、分档范围和迁移校验保存在本机整理记录中。其他历史交接仍从 `docs/local/archive/handoffs/` 索引进入。交接文件不能当成当前实现或发布状态，也不进入 `results/` 和发布包。

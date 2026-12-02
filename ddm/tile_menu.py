@@ -10,18 +10,22 @@ from .corner_geometry import continuous_path
 from .ui import ActionButton, ToggleSwitch
 
 
+OPEN_ROOM_BROWSER = 'open_room_browser'
+
 MENU_ITEMS = (
     ('volume', '音量'), ('quality', '画质'), ('live_catchup', '自动追帧'),
     ('codec', '当前窗口编解码设置'),
     ('stream_info', '直播流信息'), ('audio_channel', '声道'), ('mute', '静音／取消静音'),
     ('danmaku_settings', '弹幕观看设置'), ('danmaku_float', '打开弹幕浮窗'),
-    ('reload', '刷新重连'), ('fullscreen', '全屏查看'),
+    ('reload', '刷新重连'), ('screenshot', '截取直播画面'),
+    (OPEN_ROOM_BROWSER, '用默认浏览器打开直播间'), ('fullscreen', '全屏查看'),
     ('plugins', '插件扩展功能'), ('switch_danmaku', '切换为弹幕'), ('close', '关闭这一路'),
 )
 
 
 MENU_GROUPS = {'volume': 0, 'quality': 1, 'live_catchup': 1, 'codec': 1, 'stream_info': 1, 'audio_channel': 1,
-               'mute': 2, 'danmaku_settings': 2, 'danmaku_float': 2, 'reload': 2, 'fullscreen': 2,
+               'mute': 2, 'danmaku_settings': 2, 'danmaku_float': 2, 'reload': 2, 'screenshot': 2,
+               OPEN_ROOM_BROWSER: 2, 'fullscreen': 2,
                'plugins': 3, 'switch_danmaku': 4, 'close': 4}
 
 def menu_choices(value):
@@ -30,9 +34,10 @@ def menu_choices(value):
     seen = set()
     for entry in value if isinstance(value, list) else ():
         if isinstance(entry, dict) and entry.get('id') in known and entry['id'] not in seen:
-            seen.add(entry['id'])
-            choices.append({'id': entry['id'], 'enabled': bool(entry.get('enabled', True))})
-    choices.extend({'id': key, 'enabled': True} for key, _label in MENU_ITEMS if key not in seen)
+            key = entry['id']
+            seen.add(key)
+            choices.append({'id': key, 'enabled': bool(entry.get('enabled', key != OPEN_ROOM_BROWSER))})
+    choices.extend({'id': key, 'enabled': key != OPEN_ROOM_BROWSER} for key, _label in MENU_ITEMS if key not in seen)
     return choices
 
 

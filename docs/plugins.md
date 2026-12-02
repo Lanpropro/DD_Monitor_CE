@@ -1,10 +1,14 @@
 # 插件接口
 
+> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：1.1 ｜ 更新：2026-12-02 ｜ 读者：插件作者
+
 `context.retain_media_source(factory, prepared)` 将插件已准备的二进制媒体读取器交给播放器，返回随机路径的本机回环 HTTP 地址。读取器实现 `read(size)`、幂等 `close()`，可选 `network_speed()`；`factory(cancelled)` 为录制等额外消费者创建独立读取器，不共享消费位置。插件负责协议、分片和复用，宿主负责 HTTP 交付及停止生命周期。播放器切档、停止或插件卸载时关闭读取器；取消后未使用的地址也会清理。该接口不读取账号配置。
 
 `context.ffmpeg_executable()` 返回宿主录制功能所用的 FFmpeg 路径。平台的 `play_url`、`preview_url` 可声明 `cancelled` 回调，后台取流器会传入取消状态；旧签名保持兼容。回归入口为根 `run.cmd --check-media-sources`。
 
-> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-11-16 ｜ 读者：插件作者
+画面墙取流时，平台的 `play_url` 或 `play_url_for_codec` 也可以声明可选的
+`on_ad_wait` 回调。插件在确认官网广告开始／结束时调用 `on_ad_wait(True/False)`，
+宿主在当前请求的播放格显示／清除广告提示。插件继续按原流程等待官网播放器进入正片。
 
 ## 本页导航
 
@@ -400,10 +404,20 @@ context.set_setting("show_badge", False)     # 写，并通知本体落盘
 不支持的房间无需重新注册，移除格子或卸载时 `shutdown()` 只调用一次。
 注册在 `on_load` 成功之后生效；不要修改格子私有布局或包裹本体方法。
 
+录制相关的紧凑按钮可在 `TileControl` 子类中设置
+`placement = 'before_recording'`，进入弹幕设置与录制按钮之间的底栏区域。
+可覆盖 `shortcut_sequence()` 返回单次按键的 `QKeySequence`，并在
+`activate_shortcut()` 中复用按钮的操作。快捷键作用于鼠标所在格子或当前全屏格，
+输入框有焦点时交回文本输入。仅当前可用、且有底栏空间的控件参与匹配。
+
 播放控件的圆角弹窗可通过 `getattr(ddm.ui, 'paint_playback_popup', None)` 探测材质绘制入口。
 支持时，在透明弹窗的 `paintEvent` 中传入 `(popup, painter, rect, radius)` 绘制底板，并设置
 `playbackGlassPopup` 属性为 `True`，让弹窗在宿主修改毛玻璃设置时重绘。弹窗应保留所属窗口的
 Qt 父子关系。旧宿主使用插件自己的底板绘制。
+
+带设置控件的锚定菜单可以探测 `ddm.ui.PlaybackSettingsMenu`，将它用作 `QMenu` 基类，构造时传入
+弹窗的 Qt 父控件以及 `settings_owner=context.window`。本体负责在显示时应用系统毛玻璃和底色不透明度，
+并在可见时响应本体的材质设置变更。菜单中覆盖底板的容器需要使用透明背景。旧宿主可继续使用 `QMenu`。
 
 ## 格子字幕覆盖层
 
@@ -491,6 +505,10 @@ context.notify("【示例主播（房间 120）】发送失败：登录失效，
 ## 内置 B 站直播互动
 
 在本体账号界面登录 B 站后，可从直播格或对应弹幕栏使用弹幕输入、表情和礼物。礼物和表情面板跟随「设置 → 外观」的毛玻璃与底色不透明度。
+当前主播提供充电表情时，可在表情面板查看。已解锁的表情可以点选，发送前会重新核对当前账号与房间的权限，发送结果以 B 站返回为准。
+表情面板用白色闪电标识充电表情。「设置 → 弹幕」的预览会实时更新字体、字号和表情大小。「显示弹幕栏字号滑块」默认关闭，开启后在弹幕栏顶部显示滑块。表情大小可设为 25% 至 400%，同时用于弹幕栏和画面弹幕。「联动调整」默认开启，两类表情共用上方比例，关闭后恢复 Unicode emoji 和 B 站默认表情的独立比例。
+两类表情使用相同的字号基准。弹幕栏预览分别使用装扮表情「贴贴」和默认表情分类中的「[dog]」。素材来自 B 站图床的 [「贴贴」原图](https://i0.hdslb.com/bfs/garb/83047f97169d8e85ebc7fb507148a5b04ec43e74.png) 和 [「[dog]」原图](https://i0.hdslb.com/bfs/live/4428c84e694fbf4e0ef6c06e958d9352c3582740.png)。
+
 新版宿主自动使用内置实现，磁盘上保留原 `bili_live` 插件目录及表情排序数据以便回退。插件商店仅面向仍独立分发的功能。
 内置实现位于 `ddm/bili_interaction/`，源自 DD_Monitor_Plugins 的 `bili_live`，作者 reon-nynes，迁移基线为包含弹窗材质接入的提交 `eac153e`，沿用 LGPL-2.1。
 
@@ -533,6 +551,8 @@ B 站互动由本体提供，其他平台的互动能力通过插件扩展。
 ### 嵌入主界面的功能页
 
 `context.show_workspace(widget, manages_content=False, pause_wall_playback=False)` 将 QWidget 嵌入主内容区并替换画面墙显示，返回是否成功。功能页必须使用普通 QWidget 而非独立窗口；返回/关闭页面恢复原内容的可见状态，后台任务由插件管理，不能因返回而取消。播放型功能页可设置 `pause_wall_playback=True`，在显示期间暂停画面墙观看，退出后恢复。录制继续进行，保留的播放器在功能页显示期间静音。
+
+在 `context.show_workspace()` 成功后，插件可以按自己的开关调用 `context.collapse_workspace_follow()`，把关注栏收起到头像栏。只有当前内嵌工作区的所属插件可调用此操作。关闭工作区时保留关注栏当前状态，用户可使用宿主控件展开。兼容旧宿主的插件可用 `getattr` 检查接口。
 
 `context.settings_presentation()` 返回本体设置页的材质和滚轮偏好快照。复用 `SettingsWindow` 的插件可以在显示或重新激活时调用 `set_material(values)` 和 `input_focus.set_wheel_speed(values['settings_wheel_speed'])`。设置窗口的 `skinPart` 使用 `settings` 可沿用当前皮肤的设置窗口配色。宿主返回的是可独立使用的字典，插件可自行安排分类和卡片布局。
 

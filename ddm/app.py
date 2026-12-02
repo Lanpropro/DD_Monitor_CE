@@ -136,7 +136,7 @@ class MainWindow(QMainWindow):
         from .layout_presets import LayoutPresets
         layout_ui = self.state.get('ui') or {}
         self.layout_presets = LayoutPresets(self, layout_ui.get('custom_layout_presets'),
-                                            layout_ui.get('layout_preset_overrides'))
+                                            layout_ui.get('layout_preset_overrides'), layout_ui.get('free_layout_pages'))
         self._active_room_preset_id = (self.state.get("ui") or {}).get("room_preset_id", "")
         self._applying_room_preset = False
         self._room_preset_fullscreen_layout = None
@@ -303,6 +303,8 @@ class MainWindow(QMainWindow):
             [self.room_placement.prepare_wall_entry(room) for room in (wall_rooms or ())],
             layout_id if layout_id and layout_id != "auto"
             else self._saved_layout("landscape"), prepare_room=self._prepare_room,
+            room_danmaku_switches=config_module.room_danmaku_switches(self.state),
+            free_layouts=self.layout_presets.free,
             corner_ratios=ui.get("corner_ratios"),
             layout_ratios=self.layout_presets.restore_wall_ratios(ui.get("layout_ratios")),
             pane_layouts=ui.get("pane_layouts"), seamless=self.settings.get('wall_seamless', False),
@@ -570,7 +572,9 @@ class MainWindow(QMainWindow):
         self.sidebar.set_sort_mode(str(self.state.get("sort") or "custom"), notify=False)
         self.sidebar.apply_pins(self.state.get("pinned") or [])
         self.sidebar.set_folders(self.state.get("follow_folders") or [])
-        self.shortcuts = configured_shortcuts((self.state.get("ui") or {}).get("shortcuts") or {})
+        ui = self.state.get("ui") or {}
+        self.shortcuts = configured_shortcuts(ui.get("shortcuts") or {},
+                                              migrate_screenshot=not ui.get("screenshot_shortcut_default_q"))
         # 旧版画面弹幕的默认键为 D，随本次默认键调整到 B；其他自定义键保留。
         if (not (self.state.get("ui") or {}).get("danmaku_shortcut_default_b")
                 and self.shortcuts.get("video_danmaku") == "D"):
@@ -771,6 +775,7 @@ class MainWindow(QMainWindow):
         return {
             "version": config_module.STATE_VERSION,
             "room_presets": deepcopy(self.room_presets),
+            "room_danmaku_switches": dict(self.wall.room_danmaku_switches),
             "user_notice_accepted": bool(self.state.get("user_notice_accepted", False)),
             "official_announcement_id": self.state.get("official_announcement_id", ""),
             "suspended_platform_rooms": self.state.get("suspended_platform_rooms", {}),
@@ -805,6 +810,8 @@ class MainWindow(QMainWindow):
                 "layout_picker_size": self.sidebar.presentation_control.layout_picker.size_state(),
                 "custom_layout_presets": self.layout_presets.state(),
                 "layout_preset_overrides": self.layout_presets.override_state(),
+                "free_layout_pages": self.layout_presets.free.state((
+                    self.wall.layout_id, self._saved_layout("landscape"), self._saved_layout("portrait"))),
                 "room_add_followed_live_only": self.room_placement.catalog.followed_live_only,
                 "picture_in_picture": self.picture_in_picture.state(),
                 "wall_replay_minutes": dict(self.wall_replay.durations),
@@ -822,6 +829,7 @@ class MainWindow(QMainWindow):
                 "pane_layouts": self.wall.pane_danmaku.state(),
                 "shortcuts": dict(self.shortcuts),
                 "danmaku_shortcut_default_b": True,
+                "screenshot_shortcut_default_q": True,
             },
             "pinned": list(self.sidebar.pinned),
             "sort": self.sidebar.sort_mode,
@@ -1299,6 +1307,8 @@ class MainWindow(QMainWindow):
         tile.qualityChanged.connect(self._on_quality_changed)
         tile.codecSettingsRequested.connect(lambda t=tile: self._open_tile_codecs(t))
         tile.streamInfoRequested.connect(lambda t=tile: self._open_tile_stream_info(t))
+        tile.menu_control.bind_room_navigation(self.settings, self.room_placement.navigation)
+        tile.menu_control.bind_screenshot(self.players, self.settings, self.notice_control)
         tile.liveCatchupToggled.connect(lambda enabled: self.stream_playback.set_live_catchup(tile, enabled))
         tile.muteToggled.connect(self._on_mute_changed)
         tile.volumeChanged.connect(self._on_volume_changed)

@@ -22,6 +22,8 @@ class WallPresentation:
         try:
             from .video_danmaku_quick import QuickDanmakuLayer
             host._quick_danmaku_layer = QuickDanmakuLayer(host)
+            if not host.free_overlay_region.isEmpty():
+                host._quick_danmaku_layer.set_child_occlusion(host.free_overlay_region)
             for tile in host.tiles:
                 tile.video_danmaku.attach_quick_layer(host._quick_danmaku_layer)
             if host.fullscreen_tile is not None and host.fullscreen_tile.isWindow():
@@ -184,7 +186,7 @@ class WallPresentation:
                 layout_state = (host.layout_id, tuple(host.tiles),
                                 host.fullscreen_tile, host._danmaku_cell)
                 if (layout_state == host._sidebar_layout and host.fullscreen_tile is None
-                        and (host.layout_id == 'corner' or host.layout_id in host._partitions)):
+                        and (host.free_page or host.layout_id == 'corner' or host.layout_id in host._partitions)):
                     # Set all video rectangles before repairing the native overlays.
                     tiles = [tile for tile in host.visible_tiles() if not tile._interactive_resize]
                     for tile in tiles:

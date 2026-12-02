@@ -2,6 +2,19 @@
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 
 
+def host_workspace(host, manager):
+    if manager._workspace_pages is None:
+        pages = WorkspacePages(host._content, getattr(host, 'set_match_sync_playback', None))
+        manager._workspace_pages = pages
+        controls = getattr(getattr(host, 'sidebar', None), 'workspace_controls', None)
+        if controls is not None:
+            controls.bind_pages(pages)
+        notices = getattr(host, 'notice_control', None)
+        if notices is not None:
+            pages.changed.connect(notices.refresh_live_room_actions)
+    return manager._workspace_pages
+
+
 def workspace_room_action(sidebar):
     controls = getattr(sidebar, 'workspace_controls', None)
     pages = getattr(controls, 'pages', None)

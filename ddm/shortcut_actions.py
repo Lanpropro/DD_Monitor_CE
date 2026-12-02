@@ -8,6 +8,7 @@ SHORTCUT_ACTIONS = [
     ("mute", "静音鼠标所在那一路（再按一次取消）", "M"),
     ("audio_cycle", "轮换声道与静音", "E"),
     ("record", "开始／停止鼠标所在格子的录制", "R"),
+    ("screenshot", "将鼠标所在格子的直播画面保存为 PNG", "Q"),
     ("video_danmaku", "切换鼠标所在格子的画面弹幕", "B"),
     ("solo", "只保留鼠标所在那一路的声音", "Alt+M"),
     ("volume_up", "按住设定的修饰键向上滚动以提高音量", "Shift+WheelUp"),
@@ -66,9 +67,11 @@ def wheel_volume_step(value, default=DEFAULT_WHEEL_VOLUME_STEP):
     return value if type(value) is int and 1 <= value <= 100 else default
 
 
-def configured_shortcuts(saved):
-    """Copy old shared bindings into each newly independent setting once."""
+def configured_shortcuts(saved, *, migrate_screenshot=False):
+    """Load defaults and migrate bindings saved by earlier versions."""
     bindings = {**DEFAULT_SHORTCUTS, **saved}
+    if migrate_screenshot and saved.get('screenshot') == 'Ctrl+Shift+S':
+        bindings['screenshot'] = DEFAULT_SHORTCUTS['screenshot']
     for key, previous in (('fullscreen_volume_up', 'pip_volume_up'),
                           ('fullscreen_volume_down', 'pip_volume_down'),
                           ('pip_mute', 'mute'), ('pip_solo', 'solo')):

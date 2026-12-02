@@ -13,6 +13,7 @@ class StreamResolver(QThread):
 
     resolved = Signal(str, str, int, str, list)   # room_id, url, 实际画质, 通道, 可选档位
     failed = Signal(str, str)       # room_id, 原因
+    ad_wait_changed = Signal(bool)
 
     def __init__(self, room_id: str, quality: int = 250, parent=None,
                  *, source_offset: int = 0, platform=None, preview: bool = False,
@@ -74,8 +75,11 @@ class StreamResolver(QThread):
                 raise api.Cancelled()
             try:
                 if callable(hook):
-                    arguments = ({'cancelled': self.is_cancelled} if
-                                 'cancelled' in inspect.signature(hook).parameters else {})
+                    parameters = inspect.signature(hook).parameters
+                    arguments = {name: callback for name, callback in
+                                 (('cancelled', self.is_cancelled),
+                                  ('on_ad_wait', self.ad_wait_changed.emit))
+                                 if name in parameters}
                     result = hook(self.room_id, self.quality, codec=codec, **arguments)
                     if not isinstance(result, (tuple, list)) or len(result) != 5:
                         raise ValueError("平台编码接口必须返回五项取流结果")

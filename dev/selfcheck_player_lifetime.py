@@ -162,6 +162,18 @@ class PlayerLifetimeTests(unittest.TestCase):
             player.release()
             widget.close()
 
+    def test_batch_stop_keeps_core_owned_until_release(self):
+        player = TilePlayer(Mock())
+        core = player.player = Mock()
+        player.request_stop()
+        core.command_async.assert_called_once_with('stop')
+        self.assertIs(player.player, core)
+        core.terminate.assert_not_called()
+        player.release()
+        player.request_stop()
+        core.command_async.assert_called_once_with('stop')
+        core.terminate.assert_called_once_with()
+
     def test_audio_refresh_uses_core_thread_and_waits_for_completion(self):
         player = TilePlayer(Mock())
         core = player.player = Mock()

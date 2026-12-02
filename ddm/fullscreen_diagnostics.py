@@ -1,5 +1,7 @@
 """Bounded fullscreen evidence; never poll mpv properties on the GUI thread."""
 import cProfile
+import ctypes
+from ctypes import wintypes
 import functools
 import sys
 import threading
@@ -17,6 +19,17 @@ def _key_queue_ms(timestamp):
     if sys.platform != 'win32':
         return None
     return window_fullscreen.key_message_age_ms(timestamp, window_fullscreen.keyboard_tick_ms())
+
+
+def _key_cursor_positions(timestamp):
+    if sys.platform != 'win32':
+        return {}
+    user32 = ctypes.windll.user32
+    point = wintypes.POINT()
+    dispatch = [point.x, point.y] if user32.GetCursorPos(ctypes.byref(point)) else None
+    posted = window_fullscreen.posted_key_cursor_px(timestamp)
+    return {'cursor_at_post_px': list(posted) if posted is not None else None,
+            'cursor_at_dispatch_px': dispatch}
 
 
 class FullscreenCapture(QObject):
@@ -188,7 +201,7 @@ class FullscreenCapture(QObject):
                 or isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit))):
             return
         host = self.window
-        for action in ('focus', 'restore'):
+        for action in ('focus', 'restore', 'close_tile'):
             shortcut = QKeySequence(host.shortcuts.get(action, ''))
             if shortcut.count() == 1 and shortcut[0] == event.keyCombination():
                 break
@@ -199,9 +212,11 @@ class FullscreenCapture(QObject):
                 for tile in host.wall.tiles):
             return
         edge = 'press' if event.type() == QEvent.ShortcutOverride else 'release'
+        timestamp = event.timestamp()
+        positions = _key_cursor_positions(timestamp) if action == 'close_tile' and edge == 'press' else {}
         self.key_samples += 1
-        self.probe.write('fullscreen-key', action=action, edge=edge, input_tick=event.timestamp(),
-                         queue_ms=_key_queue_ms(event.timestamp()))
+        self.probe.write('fullscreen-key', action=action, edge=edge, input_tick=timestamp,
+                         queue_ms=_key_queue_ms(timestamp), **positions)
 
     def stage(self, name, started):
         record = self.record
@@ -356,6 +371,29 @@ def install(path, *, profile_calls=False, native_windows=False, window=None, cle
 
     replace_hook(cleanup, MainWindow, '_on_fullscreen', operation(MainWindow._on_fullscreen, 'toggle'))
     replace_hook(cleanup, MainWindow, '_exit_fullscreen', operation(MainWindow._exit_fullscreen, 'exit'))
+
+    if native_windows:
+        from .room_placement import RoomPlacement
+        original_close = RoomPlacement.on_close_tile
+
+        @functools.wraps(original_close)
+        def close_tile(placement, room):
+            host = placement.host
+            capture = getattr(host, '_fullscreen_probe', None)
+            if capture is None or capture.probe.stopped.is_set():
+                return original_close(placement, room)
+            tile = host._sender_tile() or host._tile_of(str(room.get('room_id')))
+            tiles = host.wall.tiles
+            slot = tiles.index(tile) + 1 if tile in tiles else None
+            started = time.perf_counter()
+            capture.probe.write('close-tile', edge='begin', slot=slot)
+            try:
+                return original_close(placement, room)
+            finally:
+                capture.probe.write('close-tile', edge='end', slot=slot,
+                                    duration_ms=round((time.perf_counter() - started) * 1000, 3))
+
+        replace_hook(cleanup, RoomPlacement, 'on_close_tile', close_tile)
 
     def stage(method, label):
         @functools.wraps(method)

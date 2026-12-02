@@ -19,14 +19,20 @@ class Tile:
         self.video_danmaku_overrides = None
         self.apply_video_danmaku_settings = Mock()
         self.room = dict(room_id=room_id, uname=room_id, live=True, **room)
+        self.danmaku_button = SimpleNamespace(
+            isChecked=lambda: bool(self.room.get('video_danmaku_enabled')),
+            setChecked=lambda value: self.room.update(video_danmaku_enabled=value))
+        self.state_control = SimpleNamespace(restore_video_danmaku=self.danmaku_button.setChecked)
         self.sync_audio_ui = Mock()
         self.raise_overlays = Mock()
         self._refresh_moved_overlays = Mock()
         self.bottom = Mock()
         self.bottom.updatesEnabled.return_value = True
 
-    def set_room(self, room):
+    def set_room(self, room, *, danmaku_enabled=None):
         self.room = dict(room or {})
+        if danmaku_enabled is not None:
+            self.room["video_danmaku_enabled"] = danmaku_enabled
         self.volume = self.room.pop('_streamer_initial_volume', self.volume)
         self.room.update(volume=self.volume, muted=self.muted, audio_channel=self.audio_channel)
 
@@ -154,6 +160,7 @@ class RoomPlacementTests(unittest.TestCase):
         source, target = Tile('first', video_danmaku_enabled=True), Tile('second')
         host = Host(source, target)
         host._hot_swap = Mock(return_value=False)
+        host.settings['danmaku_follows_room'] = True
         original = source.room
         host.placement.drop_room(target, 'first')
         self.assertEqual([source.room['room_id'], target.room['room_id']], ['second', 'first'])

@@ -370,7 +370,7 @@ class MainNoticesTests(unittest.TestCase):
         wall.set_layout('dm_main3')
         with patch.object(wall, '_clear', wraps=wall._clear) as clear:
             wall.set_sidebar_animating(False)
-        clear.assert_called_once_with()
+        clear.assert_called_once_with(keep_borders=True)
         self.assertEqual(len(wall.visible_tiles()), 3)
         self.assertTrue(wall.danmaku.isVisible())
         self.assertTrue(wall.updatesEnabled() and wall.grid.isEnabled())
@@ -1763,7 +1763,8 @@ class MainNoticesTests(unittest.TestCase):
         self.assertTrue(window._startup_status_complete)
 
     def test_b_targets_one_tile_remaps_and_preserves_typing(self):
-        window = self.window([{'room_id': '1001'}, {'room_id': '1001'}])
+        window = self.window([{'room_id': '1001', 'video_danmaku_enabled': False},
+                              {'room_id': '1002', 'video_danmaku_enabled': False}])
         first, second = window.wall.tiles[:2]
         cursor = self.stack.enter_context(patch.object(window, '_tile_under_cursor', return_value=second))
         self.assertEqual(window.shortcuts['video_danmaku'], 'B')

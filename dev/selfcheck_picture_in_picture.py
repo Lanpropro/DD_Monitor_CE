@@ -514,8 +514,11 @@ def check_quick_mask_batch():
     window.end_mask_batch()
     assert not window.mask().contains(QPoint(20, 20)) and not window.mask().contains(QPoint(90, 20))
     assert window.mask().contains(QPoint(200, 100)), 'The final clip must retain unaffected areas'
-    window.cancel_move(1)
-    window.cancel_move(2)
+    window.commit_move(1)
+    window.commit_move(2)
+    epoch = window._move_epoch
+    window._after_move_sync(epoch)
+    window._after_move_frame(epoch)
     assert window.mask() == base
     window.deleteLater()
 

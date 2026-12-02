@@ -81,8 +81,11 @@ class FunctionalModulesTests(unittest.TestCase):
         from ddm.tile_widgets import Tile
         tile = Tile({'room_id': 'fixture:1', 'uname': 'Fixture'})
         self.widgets.append(tile)
-        for name in ('controls_control', 'presentation_control', 'menu_control'):
+        for name in ('controls_control', 'presentation_control'):
             self.assertEqual(vars(getattr(tile, name)), {'host': tile})
+        self.assertEqual(vars(tile.menu_control), {
+            'host': tile, '_settings': None, '_room_navigation': None, 'screenshot': None,
+        })
         self.assertEqual(vars(tile.state_control), {
             'host': tile, 'source_resolution': '', 'pending_grid_aspect': None,
         })
@@ -126,7 +129,7 @@ class FunctionalModulesTests(unittest.TestCase):
                 expected.update(_fullscreen_toggle_finished=None, _queued_fullscreen_toggle=False,
                                 _close_key=None, _shortcut_fullscreen_tile=None, _close_layout_changed=None)
             if module == 'app_notices':
-                expected.update(official_announcement=None, _windows_live={})
+                expected.update(official_announcement=None, _windows_live={}, _screenshot_bursts={})
             self.assertEqual(state, expected)
 
     def test_super_chat_model_is_independent_and_legacy_exports_keep_identity(self):
@@ -184,6 +187,7 @@ class FunctionalModulesTests(unittest.TestCase):
                 expected.update(_pip_placement=(), _pip_chat_widgets=())
             self.assertEqual(vars(getattr(wall, name)), expected)
         self.assertIs(wall._resize_timer.parent(), wall)
+        self.assertIs(wall._restack_timer.parent(), wall)
         self.assertIs(wall._border_drag_timer.parent(), wall._border_interaction)
 
     def test_recording_session_and_replay_share_original_manager_state(self):
@@ -241,13 +245,16 @@ class FunctionalModulesTests(unittest.TestCase):
                 (video, ('raster_control', 'surface_control'))):
             for name in fields:
                 control = getattr(owner, name)
-                expected = {'host': owner}
                 if name == 'document_control':
-                    refresh = control._emoticon_refresh
-                    self.assertIs(refresh.parent(), panel)
-                    self.assertTrue(refresh.isSingleShot())
-                    expected.update(_medal_style=None, _loaded_emoticons=set(),
-                                    _emoticon_blocks={}, _emoticon_refresh=refresh)
+                    self.assertIs(control.host, panel)
+                    self.assertIs(control._emoticon_refresh.parent(), panel)
+                    self.assertTrue(control._emoticon_refresh.isSingleShot())
+                    self.assertIs(control._emoticon_results.parent(), panel)
+                    self.assertFalse(control._emoticon_results.isActive())
+                    self.assertFalse(control._emoticon_downloads)
+                    self.assertIs(control._emoticon_pool.parent(), self.app)
+                    continue
+                expected = {'host': owner}
                 if name == 'raster_control':
                     expected.update(motion_flush_timer=None, pending_motion_damage=None,
                                     joined_motion_updates=0, standalone_motion_updates=0)
@@ -271,31 +278,65 @@ class FunctionalModulesTests(unittest.TestCase):
             self.assertIsInstance(editor.background_controls, SkinSettings)
             self.assertIs(editor.parentWidget(), window)
 
-    def test_chat_document_uses_original_emoticon_loader_and_queued_result(self):
-        from PySide6.QtCore import QObject, Signal
+    def test_chat_emoticons_load_without_constructing_avatar_threads(self):
+        from threading import get_ident
         from PySide6.QtGui import QPixmap
-        from ddm import danmaku_widgets
-        class Loader(QObject):
-            loaded = Signal(str, QPixmap)
-            finished = Signal()
-            def __init__(self, items, parent, **kwargs):
-                super().__init__(parent)
-            def start(self):
-                pass
-            def isRunning(self):
-                return True
-        panel = danmaku_widgets.DanmakuPanel()
+        from PySide6.QtTest import QTest
+        from ddm import image_workers, images
+        from ddm.danmaku_widgets import DanmakuPanel
+
+        panel = DanmakuPanel()
         self.widgets.append(panel)
-        with patch.object(danmaku_widgets, 'AvatarLoader', Loader):
-            panel._ensure_emoticon('fixture:first')
-            panel._ensure_emoticon('fixture:second')
-        self.assertEqual(len(panel._emoticon_loaders), 2)
-        loader = panel._emoticon_loaders[-1]
-        self.assertIs(loader.parent(), panel)
+        gui_thread = get_ident()
+        loaded = []
         pixmap = QPixmap(8, 8)
         pixmap.fill()
-        loader.loaded.emit('fixture:second', pixmap)
-        self.assertIn('fixture:second', panel._images)
+
+        def load(url, kind, *, stamp):
+            loaded.append((url, get_ident()))
+            if url == 'fixture:first' and sum(loaded_url == url for loaded_url, _ in loaded) == 1:
+                return None
+            return pixmap
+
+        with patch.object(image_workers.AvatarLoader, '__init__', side_effect=AssertionError(
+                'a panel emoticon must not construct a QThread')), patch.object(images, 'load_pixmap', load):
+            for url in ('fixture:first', 'fixture:second', 'fixture:first'):
+                panel._ensure_emoticon(url)
+            for _ in range(100):
+                if not panel.document_control._emoticon_downloads:
+                    break
+                QTest.qWait(20)
+            self.assertEqual(set(panel._images), {'fixture:second'})
+            panel._ensure_emoticon('fixture:first')
+            for _ in range(100):
+                if len(panel._images) == 2:
+                    break
+                QTest.qWait(20)
+        self.assertEqual(set(panel._images), {'fixture:first', 'fixture:second'})
+        self.assertCountEqual([url for url, _ in loaded], ['fixture:first', 'fixture:first', 'fixture:second'])
+        self.assertTrue(all(thread != gui_thread for _, thread in loaded))
+        self.assertFalse(panel.document_control._emoticon_results.isActive())
+
+    def test_destroying_chat_panel_cancels_queued_emoticons(self):
+        from concurrent.futures import Future
+        from PySide6.QtGui import QImage
+        from ddm.danmaku_widgets import DanmakuPanel
+
+        panel = DanmakuPanel()
+        self.widgets.append(panel)
+        document = panel.document_control
+        running, queued = Future(), Future()
+        running.set_running_or_notify_cancel()
+        with patch('ddm.danmaku_document.queue_panel_emoticon', side_effect=[running, queued]):
+            panel._ensure_emoticon('fixture:running')
+            panel._ensure_emoticon('fixture:queued')
+        panel.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertFalse(isValid(panel))
+        self.assertTrue(queued.cancelled())
+        running.set_result(QImage(8, 8, QImage.Format_ARGB32))
+        QCoreApplication.processEvents()
+        self.assertFalse(document._emoticon_downloads)
 
     def test_worker_and_protocol_imports_are_independent_and_keep_legacy_aliases(self):
         self.child("import sys; import ddm.live_danmaku_protocol; "

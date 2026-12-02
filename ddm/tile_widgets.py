@@ -50,6 +50,7 @@ class Tile(QFrame):
     """一个播放格子：画面 + 底部信息条 + 独立控制。"""
 
     CONTROL_IDLE_SECONDS = 3.0
+    WALL_MINIMUM = (200, 150)
 
     clicked = Signal(dict)
     qualityChanged = Signal(dict, int)
@@ -77,7 +78,7 @@ class Tile(QFrame):
     videoDanmakuAdvancedRequested = Signal()
     pluginMenuRequested = Signal()     # 右键菜单要弹了，请外部先把插件菜单项填好
 
-    def __init__(self, room: dict, parent=None):
+    def __init__(self, room: dict, parent=None, *, room_danmaku_switches=None):
         super().__init__(parent)
         self.menu_control = TileContextMenu(self)
         self.presentation_control = TilePresentation(self)
@@ -96,6 +97,7 @@ class Tile(QFrame):
         self.stream_codec = ""
         self.stream_headers: dict = {}
         self.room = dict(room)
+        self.room_danmaku_switches = room_danmaku_switches if room_danmaku_switches is not None else {}
         self.room.pop('_streamer_initial_volume', None)
         self._cover_source = room.get("cover")
         self._status_text = ""
@@ -105,9 +107,10 @@ class Tile(QFrame):
         self._move_repaint_pending = False
         self._video_mask_key = None
         self._controls_mask_key = None
+        self._fullscreen_peer_size = None
         self._cover_key = None
         self._cover_cached = QPixmap()
-        self.setMinimumSize(200, 150)
+        self.setMinimumSize(*self.WALL_MINIMUM)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setCursor(Qt.PointingHandCursor)
         self.setProperty("focused", False)
@@ -217,7 +220,7 @@ class Tile(QFrame):
         self.danmaku_button.setFixedSize(34, 26)
         self.danmaku_button.setToolTip("切换这一路的画面弹幕（默认 B）；右侧齿轮可调整观看设置")
         self.danmaku_button.toggled.connect(self._toggle_video_danmaku)
-        self.danmaku_button.setChecked(bool(room.get("video_danmaku_enabled", False)))
+        self.state_control.restore_video_danmaku(room.get("video_danmaku_enabled"))
         self.danmaku_button.setToolTip("关闭画面弹幕（默认 B）" if self.danmaku_button.isChecked()
                                        else "开启画面弹幕（默认 B）")
         self.danmaku_settings_button = DanmakuSettingsButton()
@@ -311,7 +314,7 @@ class Tile(QFrame):
         self.close_button = self._make_control("×", "关闭这一路")
         # 固定成方钮：宽度不再依赖样式表，免得被 min-width 撑成画质按钮那么宽
         self.close_button.setFixedSize(theme.TILE_CONTROL_HEIGHT, theme.TILE_CONTROL_HEIGHT)
-        self.close_button.clicked.connect(lambda: self.closeRequested.emit(self.room))
+        self.close_button.clicked.connect(self.controls_control.close_from_button)
         for button in (self.quality_button, self.reload_button, self.close_button):
             button.setParent(self.controls)
         for button in (self.quality_button, self.reload_button, self.close_button,
@@ -356,12 +359,13 @@ class Tile(QFrame):
         self.volume_menu.installEventFilter(self)
         self.set_recording_state("")
         if not room.get("room_id"):
-            self.set_room(None)          # 空格子：显示"拖入直播间"
+            self.set_room(None, danmaku_enabled=self.danmaku_button.isChecked())
 
     # ---- 播放状态 ----
-    def set_room(self, room: dict | None, cover: QPixmap | None = None) -> None:
+    def set_room(self, room: dict | None, cover: QPixmap | None = None, *,
+                 danmaku_enabled: bool | None = None) -> None:
         """换这一个格子播放的房间；音量和静音属于格子，不跟着房间移动。"""
-        self.state_control.set_room(room, cover)
+        self.state_control.set_room(room, cover, danmaku_enabled=danmaku_enabled)
         self.roomChanged.emit()
 
     def _toggle_video_danmaku(self, enabled: bool) -> None:
@@ -796,6 +800,9 @@ class Tile(QFrame):
         return super().eventFilter(watched, event)
 
     def hideEvent(self, event) -> None:
+        fullscreen_tile = getattr(self.parentWidget(), 'fullscreen_tile', None)
+        self._fullscreen_peer_size = (self.size() if fullscreen_tile is not None
+                                      and fullscreen_tile is not self else None)
         if self.bottom.windowed_overlay:
             self.bottom.hide()
         self._mask_refresh_timer.stop()
@@ -827,17 +834,27 @@ class Tile(QFrame):
     def showEvent(self, event) -> None:
         # 需要在窗口真正显示之后再设为原生窗口，否则 Qt 会抱怨不是顶层窗口
         super().showEvent(event)
+        fullscreen_tile = getattr(self.parentWidget(), 'fullscreen_tile', None)
+        restoring_peer = (fullscreen_tile is not None and fullscreen_tile is not self
+                          and self._fullscreen_peer_size == self.size())
+        self._fullscreen_peer_size = None
         for widget in (self.stream_badge, self.title_badge,
                        self.time_badge, self.controls,
                        self.spinner, self.pause_overlay):
             if not widget.testAttribute(Qt.WA_NativeWindow):
                 widget.setAttribute(Qt.WA_NativeWindow, True)
+            elif restoring_peer and widget.isHidden() and widget.internalWinId():
+                # Hidden hover, loading and pause indicators restack on reveal.
+                continue
             widget.raise_()
         self._round_video()
         self._update_controls_mask()
         self._layout_cover()
         if self.bottom.windowed_overlay:
-            self._layout_areas()
+            if restoring_peer and not fullscreen_tile.isWindow():
+                self.presentation_control.layout_areas(visible_overlays_only=True)
+            else:
+                self._layout_areas()
 
     # ---- 直播时长 ----
     def _elapsed_visible(self) -> bool:

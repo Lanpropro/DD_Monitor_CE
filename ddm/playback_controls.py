@@ -59,6 +59,9 @@ class TileButton(QPushButton):
             painter.scale(self._press_scale, self._press_scale)
             painter.translate(-center)
 
+    def icon_color(self):
+        return _icon_color(self)
+
     def set_popup_open(self, open_):
         if self.property('playbackPopupOpen') == open_:
             return

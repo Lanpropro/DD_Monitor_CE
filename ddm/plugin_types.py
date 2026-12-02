@@ -131,7 +131,7 @@ class Platform:
         raise NotImplementedError
 
     def play_url_for_codec(self, room_id: str, quality: int = 250,
-                           *, codec: str = "avc", cancelled=None) -> tuple:
+                           *, codec: str = "avc", cancelled=None, on_ad_wait=None) -> tuple:
         """Strict selection: (url, quality, channel, headers, actual_codec).
 
         Implementations must identify the requested codec from source metadata;
@@ -141,8 +141,10 @@ class Platform:
         if codec != "avc":
             raise StreamCodecUnavailable("旧版平台插件不支持选择 HEVC 直播源")
         import inspect
-        options = ({'cancelled': cancelled} if cancelled is not None and
-                   'cancelled' in inspect.signature(self.play_url).parameters else {})
+        parameters = inspect.signature(self.play_url).parameters
+        options = {name: callback for name, callback in
+                   (('cancelled', cancelled), ('on_ad_wait', on_ad_wait))
+                   if callback is not None and name in parameters}
         result = self.play_url(room_id, quality, **options)
         return (*result[:3], dict(result[3]) if len(result) > 3 else {}, "")
 
@@ -365,18 +367,22 @@ class PluginContext:
         container = getattr(self.window, '_content', None)
         if container is None:
             return False
-        if self._manager._workspace_pages is None:
-            from .workspace_pages import WorkspacePages
-            self._manager._workspace_pages = WorkspacePages(
-                container, getattr(self.window, 'set_match_sync_playback', None))
-            controls = getattr(getattr(self.window, 'sidebar', None), 'workspace_controls', None)
-            if controls is not None:
-                controls.bind_pages(self._manager._workspace_pages)
-            notices = getattr(self.window, 'notice_control', None)
-            if notices is not None:
-                self._manager._workspace_pages.changed.connect(notices.refresh_live_room_actions)
-        return self._manager._workspace_pages.show_page(
+        from .workspace_pages import host_workspace
+        return host_workspace(self.window, self._manager).show_page(
             self.name, widget, manages_content=manages_content, pause_wall_playback=pause_wall_playback)
+
+    def collapse_workspace_follow(self) -> bool:
+        """Collapse the host follow sidebar for the currently embedded plugin."""
+        if not self._active:
+            raise RuntimeError('Plugin context is inactive')
+        pages = self._manager._workspace_pages
+        if pages is None or pages.active is None or pages.active[0] != self.name:
+            return False
+        sidebar = getattr(self.window, 'sidebar', None)
+        if sidebar is None:
+            return False
+        sidebar.set_collapsed(True, animate=False)
+        return True
 
     def workspace_background_mask(self) -> int:
         """Return the effective host background-mask strength as a percentage."""
