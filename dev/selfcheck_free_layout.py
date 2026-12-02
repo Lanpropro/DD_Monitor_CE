@@ -305,6 +305,39 @@ class DrawingTests(unittest.TestCase):
         QTest.mouseRelease(c, Qt.LeftButton, pos=end)
         self.assertEqual(w.panes[0].box, (333, 333, 667, 667))
 
+    def test_custom_grid_units_stay_outside_and_wheel_scrolls_without_editing(self):
+        w = self.w
+        options = w.grid_options
+        options.presets.setCurrentIndex(4)
+        scroll = w.tools_scroll
+        APP.processEvents()
+        units = options.custom.layout()
+        for spin, unit, number, index in ((options.columns, '列', 12, 1), (options.rows, '行', 8, 3)):
+            label = units.itemAt(index).widget()
+            self.assertEqual(label.text(), unit)
+            self.assertIs(label.buddy(), spin)
+            self.assertGreater(label.geometry().left(), spin.geometry().right())
+            self.assertEqual(spin.lineEdit().text(), str(number))
+
+        bar = scroll.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        for control in (options.presets, options.columns.lineEdit(), options.rows.lineEdit()):
+            control.setFocus()
+            bar.setValue(0)
+            center = control.rect().center()
+            wheel = QWheelEvent(QPointF(center), QPointF(control.mapToGlobal(center)), QPoint(), QPoint(0, -120),
+                                Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
+            QApplication.sendEvent(control, wheel)
+            self.assertGreater(bar.value(), 0, control.accessibleName())
+            self.assertIsNone(options.presets.currentData())
+            self.assertEqual(self.c.grid_spec, (12, 8))
+
+        field = options.columns.lineEdit()
+        field.selectAll()
+        QTest.keyClicks(field, '6')
+        QTest.keyClick(field, Qt.Key_Return)
+        self.assertEqual(self.c.grid_spec, (6, 8))
+
     def move_pointer(self, pos, modifiers=Qt.NoModifier):
         QApplication.sendEvent(self.c, QMouseEvent(QEvent.MouseMove, QPointF(pos), QPointF(self.c.mapToGlobal(pos)),
                                                   Qt.NoButton, Qt.LeftButton, modifiers))
@@ -1202,6 +1235,12 @@ class PlaybackWallTests(unittest.TestCase):
             for tool in (editor.add_video, editor.add_chat):
                 self.assertLess(direction.bottom(), bounds(tool).top())
             self.assertLess(bounds(editor.ratio).bottom(), bounds(editor.grid_switch).top())
+            presets = editor.grid_options.presets
+            self.assertEqual(presets.currentText(), '12 × 8')
+            for index in range(presets.count()):
+                label = presets.itemText(index)
+                self.assertEqual(presets.fontMetrics().elidedText(label, Qt.ElideRight, presets.width() - 46),
+                                 label)
             editor.cancel()
 
     def test_landscape_can_draw_portrait_and_portrait_rejects_landscape(self):
@@ -1278,6 +1317,14 @@ class PlaybackWallTests(unittest.TestCase):
             for control in (editor.grid_options.columns, editor.grid_options.rows):
                 rect = QRect(control.mapTo(viewport, QPoint()), control.size())
                 self.assertTrue(viewport.rect().contains(rect), (control.accessibleName(), rect, viewport.rect()))
+            field = editor.grid_options.columns.lineEdit()
+            point = field.rect().center()
+            before = bar.value()
+            wheel = QWheelEvent(QPointF(point), QPointF(field.mapToGlobal(point)), QPoint(), QPoint(0, -120),
+                                Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
+            QApplication.sendEvent(field, wheel)
+            self.assertGreater(bar.value(), before)
+            self.assertEqual(editor.canvas.grid_spec, (12, 8))
             scroll.ensureWidgetVisible(editor.grid_snap, 0, 0)
             self.assertTrue(viewport.rect().contains(QRect(editor.grid_snap.mapTo(viewport, QPoint()),
                                                         editor.grid_snap.size())))

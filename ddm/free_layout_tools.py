@@ -2,7 +2,7 @@
 import re
 
 from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QButtonGroup, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy, QSpinBox, QToolButton,
                                QVBoxLayout, QWidget)
@@ -55,6 +55,45 @@ class PaneGeometryFields(QWidget):
         return left, top, left + width, top + height
 
 
+def _scroll_grid_controls(widget, event):
+    parent = widget.parentWidget()
+    while parent is not None and not isinstance(parent, QScrollArea):
+        parent = parent.parentWidget()
+    if parent is None:
+        event.ignore()
+        return
+    viewport = parent.viewport()
+    position = event.globalPosition()
+    wheel = QWheelEvent(viewport.mapFromGlobal(position), position, event.pixelDelta(), event.angleDelta(),
+                        event.buttons(), event.modifiers(), event.phase(), event.inverted(),
+                        event.source(), event.pointingDevice())
+    QApplication.sendEvent(viewport, wheel)
+    event.accept()
+
+
+class _GridPresetSelect(SelectControl):
+    def sizeHint(self):
+        return super().sizeHint() + QSize(8, 0)
+
+    def wheelEvent(self, event):
+        _scroll_grid_controls(self, event)
+
+
+class _GridCountSpin(QSpinBox):
+    def __init__(self):
+        super().__init__()
+        self.lineEdit().installEventFilter(self)
+
+    def wheelEvent(self, event):
+        _scroll_grid_controls(self, event)
+
+    def eventFilter(self, watched, event):
+        if watched is self.lineEdit() and event.type() == QEvent.Wheel:
+            self.wheelEvent(event)
+            return event.isAccepted()
+        return super().eventFilter(watched, event)
+
+
 class GridOptions(QWidget):
     specChanged = Signal(object)
 
@@ -64,7 +103,7 @@ class GridOptions(QWidget):
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(5)
         title = QLabel('网格规格')
-        self.presets = SelectControl()
+        self.presets = _GridPresetSelect()
         self.presets.setAccessibleName(title.text())
         title.setBuddy(self.presets)
         row = QHBoxLayout()
@@ -78,15 +117,19 @@ class GridOptions(QWidget):
         counts = QHBoxLayout(self.custom)
         counts.setContentsMargins(0, 0, 0, 0)
         counts.setSpacing(5)
-        self.columns, self.rows = QSpinBox(), QSpinBox()
-        for spin, name, suffix in ((self.columns, '网格列数', ' 列'), (self.rows, '网格行数', ' 行')):
+        self.columns, self.rows = _GridCountSpin(), _GridCountSpin()
+        for spin, unit in ((self.columns, '列'), (self.rows, '行')):
             spin.setRange(1, MAX_GRID_DIVISIONS)
-            spin.setSuffix(suffix)
-            spin.setAccessibleName(name)
+            spin.setAlignment(Qt.AlignCenter)
+            spin.setAccessibleName(f'网格{unit}数')
             spin.setKeyboardTracking(False)
-            spin.setMaximumWidth(96)
+            spin.setMaximumWidth(76)
+            spin.setStyleSheet('QSpinBox QLineEdit { background: transparent; border: none; padding: 0; }')
             spin.valueChanged.connect(self._changed)
-            counts.addWidget(spin)
+            counts.addWidget(spin, 1)
+            label = QLabel(unit)
+            label.setBuddy(spin)
+            counts.addWidget(label)
         box.addWidget(self.custom)
         self.presets.currentIndexChanged.connect(self._changed)
 
