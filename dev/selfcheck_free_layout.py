@@ -203,6 +203,108 @@ class DrawingTests(unittest.TestCase):
             self.w.snap.click()
         self.assertFalse(self.w.history)
 
+    def test_geometry_inputs_commit_validate_follow_drag_and_undo(self):
+        w, c = self.w, self.c
+        video = Pane('画面', 1, (0, 0, 200, 200))
+        peer = Pane('画面', 2, (500, 0, 750, 450))
+        w.commit_edit([video, peer], 0, {1: 'temporary'})
+        left, top, width, height = w.geometry_fields.fields
+        self.assertEqual([field.text() for field in (left, top, width, height)], ['0%', '0%', '20%', '20%'])
+        for field, value in zip((left, top, width, height), ('10%', '5', '26.5', '18.2%')):
+            field.setText(value)
+        QTest.keyClick(height, Qt.Key_Return)
+        self.assertEqual(w.panes[0].box, (100, 50, 365, 232))
+        self.assertEqual(w.placements[w.direction], {1: 'temporary'})
+        edited = w.panes[0]
+        history = len(w.history)
+        for value, message in (('45%', '已有格子'), ('95%', '超出了画布'), ('0.25%', '一位小数')):
+            left.setText(value)
+            QTest.keyClick(left, Qt.Key_Return)
+            self.assertIn(message, w.geometry_hint.text())
+            self.assertEqual(w.panes[0], edited)
+            self.assertEqual(len(w.history), history)
+        w.undo()
+        self.assertEqual(w.panes[0], video)
+        self.assertEqual(width.text(), '20%')
+        start = self.point(.1, .1)
+        end = self.point(.2, .18)
+        QTest.mousePress(c, Qt.LeftButton, pos=start)
+        self.move_pointer(end)
+        self.assertEqual(w.geometry_fields.box(), c.candidate[0].box)
+        self.assertNotEqual(left.text(), '0%')
+        self.assertEqual(w.panes[0], video)
+        QTest.mouseRelease(c, Qt.LeftButton, pos=end)
+        self.assertEqual(w.geometry_fields.box(), w.panes[0].box)
+        c.select({0, 1}, 0)
+        self.assertTrue(w.geometry_fields.isHidden())
+
+    def test_grid_spec_and_snap_are_independent_of_visibility_and_edge_snap(self):
+        w, c = self.w, self.c
+        self.assertEqual(c.grid_spec, (12, 8))
+        self.assertFalse(w.grid_snap.isChecked())
+        sample = c.tile_rect((326, 155, 341, 195)).toAlignedRect()
+        default_grid = c.grab(sample).toImage()
+        w.grid_options.presets.setCurrentIndex(3)
+        self.assertEqual(c.grid_spec, (4, 4))
+        self.assertFalse(w.grid_options.custom.isVisible())
+        self.assertNotEqual(c.grab(sample).toImage(), default_grid)
+        w.views.setValue('竖屏')
+        self.assertEqual(c.grid_spec, (12, 8))
+        w.grid_options.presets.setCurrentIndex(4)
+        w.grid_options.columns.setValue(5)
+        w.grid_options.rows.setValue(7)
+        self.assertTrue(w.grid_options.custom.isVisible())
+        self.assertEqual(c.grid_spec, (5, 7))
+        w.views.setValue('横屏')
+        self.assertEqual(c.grid_spec, (4, 4))
+        w.views.setValue('竖屏')
+        self.assertEqual(c.grid_spec, (5, 7))
+        self.assertTrue(w.grid_options.custom.isVisible())
+
+        w.views.setValue('横屏')
+        w.grid_switch.setChecked(False)
+        w.snap.setChecked(False)
+        w.grid_snap.setChecked(True)
+        video = Pane('画面', 1, (100, 100, 200, 200))
+        w.commit_edit([video], 0)
+        start, end = self.point(.15, .15), self.point(.197, .15)
+        QTest.mousePress(c, Qt.LeftButton, pos=start)
+        self.move_pointer(end)
+        self.assertEqual(c.candidate[0].box[2], 250)
+        self.assertEqual(c.guides.matches[0][1], 250)
+        QTest.mouseRelease(c, Qt.LeftButton, pos=end)
+        self.assertEqual(w.panes[0].box[2], 250)
+        self.assertFalse(any(c.guides.matches))
+        w.undo()
+        w.grid_snap.setChecked(False)
+        QTest.mousePress(c, Qt.LeftButton, pos=start)
+        self.move_pointer(end)
+        self.assertNotEqual(c.candidate[0].box[2], 250)
+        self.assertFalse(any(c.guides.matches))
+        QTest.mouseRelease(c, Qt.LeftButton, pos=end)
+
+        peer = Pane('画面', 2, (239, 400, 360, 600))
+        w.commit_edit([video, peer], 0)
+        w.snap.setChecked(True)
+        w.grid_snap.setChecked(True)
+        for pointer, mark in ((.191, 239), (.198, 250)):
+            end = self.point(pointer, .15)
+            QTest.mousePress(c, Qt.LeftButton, pos=start)
+            self.move_pointer(end)
+            self.assertEqual(c.candidate[0].box[2], mark)
+            self.assertEqual(c.guides.matches[0][1], mark)
+            QTest.mouseRelease(c, Qt.LeftButton, pos=end)
+            w.undo()
+
+        w.commit_edit([], -1)
+        w.snap.setChecked(False)
+        w.grid_options.presets.setCurrentIndex(2)
+        w.add_video.click()
+        start, end = self.point(.332, .332), self.point(.668, .668)
+        QTest.mousePress(c, Qt.LeftButton, pos=start)
+        QTest.mouseRelease(c, Qt.LeftButton, pos=end)
+        self.assertEqual(w.panes[0].box, (333, 333, 667, 667))
+
     def move_pointer(self, pos, modifiers=Qt.NoModifier):
         QApplication.sendEvent(self.c, QMouseEvent(QEvent.MouseMove, QPointF(pos), QPointF(self.c.mapToGlobal(pos)),
                                                   Qt.NoButton, Qt.LeftButton, modifiers))
@@ -597,6 +699,10 @@ class LayoutTests(unittest.TestCase):
                 QTest.mouseRelease(c, Qt.LeftButton, pos=point(*end))
 
             def click(button):
+                if w.tools_scroll.isAncestorOf(button):
+                    APP.processEvents()
+                    w.tools_scroll.ensureWidgetVisible(button)
+                    APP.processEvents()
                 QTest.mouseClick(button, Qt.LeftButton)
 
             drag((.632, .2), (.5, .2))
@@ -614,6 +720,7 @@ class LayoutTests(unittest.TestCase):
             drag((.12, .45), (.42, .65))
             self.assertEqual([p.kind for p in w.panes], ['画面', '弹幕'])
             click(w.pick)
+            self.assertTrue(w.picking)
             QTest.mouseClick(c, Qt.LeftButton, pos=point(.25, .55))
             self.assertEqual(w.panes[1].source, 1)
             before = w.panes
@@ -1165,6 +1272,18 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertLess(editor.ratio.mapTo(panel, editor.ratio.rect().topRight()).x(),
                             editor.grid_switch.parentWidget().mapTo(panel, QPoint()).x())
             self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
+            editor.grid_options.presets.setCurrentIndex(4)
+            APP.processEvents()
+            scroll.ensureWidgetVisible(editor.grid_options.custom, 0, 0)
+            for control in (editor.grid_options.columns, editor.grid_options.rows):
+                rect = QRect(control.mapTo(viewport, QPoint()), control.size())
+                self.assertTrue(viewport.rect().contains(rect), (control.accessibleName(), rect, viewport.rect()))
+            scroll.ensureWidgetVisible(editor.grid_snap, 0, 0)
+            self.assertTrue(viewport.rect().contains(QRect(editor.grid_snap.mapTo(viewport, QPoint()),
+                                                        editor.grid_snap.size())))
+            editor.grid_options.presets.setCurrentIndex(0)
+            bar.setValue(0)
+            APP.processEvents()
             self.assertTrue(viewport.rect().contains(QRect(editor.add_video.mapTo(viewport, QPoint()),
                                                          editor.add_video.size())))
             self.assertTrue(viewport.rect().contains(QRect(editor.ratio.mapTo(viewport, QPoint()),
@@ -1186,6 +1305,9 @@ class PlaybackWallTests(unittest.TestCase):
                                                          editor.aspect_lock.size())))
             editor.commit_edit([Pane('弹幕', 1, (100, 100, 500, 500))], 0)
             APP.processEvents()
+            scroll.ensureWidgetVisible(editor.geometry_fields, 0, 0)
+            for control in editor.geometry_fields.fields:
+                self.assertTrue(viewport.rect().contains(QRect(control.mapTo(viewport, QPoint()), control.size())))
             for control in (editor.source, editor.pick, editor.overlay):
                 self.assertTrue(control.isVisible())
                 scroll.ensureWidgetVisible(control, 0, 0)
@@ -1684,7 +1806,7 @@ class PlaybackWallTests(unittest.TestCase):
         w = self.host(0, '2x2')
         editor = self.start_drawing(w)
         from ddm.ui import ToggleSwitch
-        for control in (editor.aspect_lock, editor.grid_switch, editor.show_wall, editor.snap):
+        for control in (editor.aspect_lock, editor.grid_switch, editor.show_wall, editor.snap, editor.grid_snap):
             self.assertIsInstance(control, ToggleSwitch)
             self.assertTrue(editor.drawer.isAncestorOf(control))
         for command in (editor.duplicate, editor.delete, editor.undo_button, editor.preview):
@@ -1710,19 +1832,30 @@ class PlaybackWallTests(unittest.TestCase):
         saved = editor.saved
         QTest.mouseClick(editor.aspect_lock, Qt.LeftButton)
         QTest.mouseClick(editor.grid_switch, Qt.LeftButton)
+        editor.grid_options.presets.setCurrentIndex(3)
+        editor.grid_snap.setChecked(True)
         QTest.mouseClick(editor.views.buttons['竖屏'], Qt.LeftButton)
         self.assertEqual(editor.direction, '竖屏')
         self.assertFalse(editor.canvas.show_grid)
+        editor.grid_options.presets.setCurrentIndex(1)
         self.assertEqual(encode(editor.name.text(), editor.pages), saved)
-        self.assertFalse(w.current_state()['settings']['free_layout_show_grid'])
-        self.assertTrue(w.current_state()['settings']['free_layout_aspect_locked'])
+        settings = json.loads(json.dumps(w.current_state()['settings']))
+        self.assertFalse(settings['free_layout_show_grid'])
+        self.assertTrue(settings['free_layout_aspect_locked'])
+        self.assertTrue(settings['free_layout_snap_grid'])
+        self.assertEqual(settings['free_layout_grid_specs'], {'横屏': [4, 4], '竖屏': [2, 2]})
         editor.cancel()
+        w.settings.update(settings)
         editor = self.start_drawing(w)
         self.assertFalse(editor.grid_switch.isChecked())
         self.assertFalse(editor.canvas.show_grid)
         self.assertTrue(editor.aspect_lock.isChecked())
         self.assertTrue(editor.canvas.aspect_locked)
         self.assertTrue(editor.canvas.snap)
+        self.assertTrue(editor.canvas.snap_grid)
+        self.assertEqual(editor.canvas.grid_spec, (4, 4))
+        editor.views.setValue('竖屏')
+        self.assertEqual(editor.canvas.grid_spec, (2, 2))
         editor.cancel()
 
     def test_measured_aspect_for_followed_and_temporary_rooms(self):

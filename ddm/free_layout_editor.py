@@ -6,13 +6,13 @@ from uuid import uuid4
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
-                               QLayout, QLineEdit, QSizeGrip, QToolTip, QVBoxLayout, QWidget)
+                               QLayout, QLineEdit, QScrollArea, QSizeGrip, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, Pane, blank, collapsed_slots, decode, demo, duplicate, encode,
-                          encode_style, fit_style, problem, read_drawing, read_style, remove)
+                          encode_style, fit_style, grid_spec, problem, read_drawing, read_style, remove)
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
-from .free_layout_tools import DrawingDrawer, DrawingRatios
+from .free_layout_tools import DrawingDrawer, DrawingRatios, GridOptions, PaneGeometryFields
 from .motion import AnimatedDialog
 from .settings_window import SettingsTitleBar
 from .sidebar_navigation import NavigationButton
@@ -129,6 +129,10 @@ class FreeLayoutEditor(QDialog):
         if not on_wall:
             self.setWindowFlag(Qt.WindowMaximizeButtonHint)
         self.host = host
+        settings = host.settings if host is not None else {}
+        saved_grids = settings.get('free_layout_grid_specs')
+        self.grid_specs = {direction: grid_spec(saved_grids.get(direction) if isinstance(saved_grids, dict) else None)
+                           for direction in DIRECTIONS}
         library = getattr(getattr(host, 'layout_presets', None), 'free', None)
         self.directory = directory or (library.directory if library else default_directory())
         self.pages = demo()
@@ -179,8 +183,15 @@ class FreeLayoutEditor(QDialog):
             self.canvas.setAcceptDrops(True)
             self.canvas.wall_margins = host.wall.grid.contentsMargins()
         else:
-            panel.setFixedWidth(218)
-            middle.addWidget(panel)
+            scroll = QScrollArea()
+            self.tools_scroll = scroll
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            scroll.setWidgetResizable(True)
+            scroll.setFixedWidth(235)
+            panel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            scroll.setWidget(panel)
+            middle.addWidget(scroll)
         self._tools_panel = QBoxLayout(QBoxLayout.TopToBottom, panel)
         if on_wall:
             self._tools_panel.setContentsMargins(8, 6, 8, 6)
@@ -242,6 +253,18 @@ class FreeLayoutEditor(QDialog):
             self.canvas.show_grid = host.settings.get('free_layout_show_grid', True)
         self.grid_switch.setChecked(self.canvas.show_grid)
         self.grid_switch.toggled.connect(self.set_grid_visible)
+        side = self.tool_block()
+        self.grid_options = GridOptions()
+        self.grid_options.set_spec(self.grid_specs[self.direction])
+        self.canvas.set_grid_spec(self.grid_specs[self.direction])
+        self.grid_options.specChanged.connect(self.set_grid_spec)
+        side.addWidget(self.grid_options)
+        side = self.tool_block()
+        self.grid_snap = self.switch(side, '吸附到网格')
+        self.grid_snap.setToolTip('拖动格子或绘制时吸附到当前网格。隐藏参考线后仍可吸附。')
+        self.grid_snap.setChecked(settings.get('free_layout_snap_grid') is True)
+        self.canvas.set_grid_snap(self.grid_snap.isChecked())
+        self.grid_snap.toggled.connect(self.set_grid_snap)
         self.snap = self.switch(side, '边缘与中心吸附')
         self.snap.setChecked(True)
         if on_wall:
@@ -260,6 +283,9 @@ class FreeLayoutEditor(QDialog):
         side = self.tool_block()
         self.detail = QLabel(objectName='SettingsSectionTitle')
         side.addWidget(self.detail)
+        self.geometry_fields = PaneGeometryFields()
+        self.geometry_fields.submitted.connect(self.apply_geometry)
+        side.addWidget(self.geometry_fields)
         self.geometry_hint = HintLabel()
         side.addWidget(self.geometry_hint)
         actions = self.drawer.commands if on_wall else QHBoxLayout()
@@ -310,7 +336,7 @@ class FreeLayoutEditor(QDialog):
         self._source_row.addWidget(self.source)
         self.pick = self.button(side, '在画布点选来源', self.pick_source)
         self.overlay = QCheckBox('允许覆盖画面')
-        side.addWidget(self.overlay)
+        side.addWidget(self.overlay, alignment=Qt.AlignLeft)
         self._tools_panel.addStretch()
         if not on_wall:
             side.addWidget(HintLabel('示意预览 · 无直播连接'))
@@ -333,6 +359,7 @@ class FreeLayoutEditor(QDialog):
         self.canvas.committed.connect(self.commit_edit)
         self.canvas.roomDropped.connect(self.drop_room)
         self.canvas.selected.connect(self.selection)
+        self.canvas.geometryPreviewed.connect(self.geometry_fields.set_box)
         self.canvas.groupRequested.connect(self.group_selection)
         self.canvas.deleteRequested.connect(self.delete_selected)
         self.canvas.escapeRequested.connect(self.escape_tool)
@@ -642,11 +669,15 @@ class FreeLayoutEditor(QDialog):
         single_group = multi and len(grouped) == 1 and 0 not in grouped
         self.detail.setText((f'组合 · {len(selected)} 格' if single_group else f'已选 {len(selected)} 格')
                             if multi else p.label if p else '格子属性')
+        self.geometry_fields.setVisible(p is not None)
+        self.geometry_fields.setEnabled(editable)
+        self.geometry_hint.setVisible(p is None)
         if p:
-            x, y, r, b = p.box
-            self.geometry_hint.setText(f'宽 {(r-x)/10:g}%   ·   高 {(b-y)/10:g}%')
-        else:
+            self.geometry_fields.set_box(p.box)
+        elif editable:
             self.geometry_hint.setText('拖动任一选中格即可一起移动' if multi else '点击画布上的格子查看属性')
+        else:
+            self.geometry_hint.hide()
         self.duplicate.setEnabled(bool(selected) and editable)
         self.delete.setEnabled(bool(selected) and editable)
         self.group_button.setVisible(multi)
@@ -671,11 +702,32 @@ class FreeLayoutEditor(QDialog):
             self.source.setCurrentIndex(self.source.findData(p.source))
             self.overlay.setChecked(p.overlay)
 
+    def apply_geometry(self):
+        canvas = self.canvas
+        if canvas.locked or len(canvas.indices) != 1:
+            return
+        try:
+            box = self.geometry_fields.box()
+        except ValueError as error:
+            reason = str(error)
+        else:
+            panes = list(self.panes)
+            index = canvas.index
+            panes[index] = replace(panes[index], box=box)
+            reason = problem(panes)
+            if not reason:
+                self.commit_edit(panes, index)
+                return
+        self.geometry_hint.setText(reason)
+        self.geometry_hint.show()
+
     def set_direction(self, direction):
         if self.on_wall and self.wall_direction() == '竖屏' and direction == '横屏':
             self.views.setValue('竖屏')
             return
         self.canvas.direction = direction
+        self.grid_options.set_spec(self.grid_specs[direction])
+        self.canvas.set_grid_spec(self.grid_specs[direction])
         if self.edit_collapsed and not self.pages[direction]:
             self.layout_variant.setValue('expanded')
         self.sync()
@@ -785,6 +837,19 @@ class FreeLayoutEditor(QDialog):
         self.canvas.update()
         if self.host is not None:
             self.host.settings['free_layout_show_grid'] = visible
+            self.host._save_timer.start()
+
+    def set_grid_spec(self, spec):
+        self.grid_specs[self.direction] = spec
+        self.canvas.set_grid_spec(spec)
+        if self.host is not None:
+            self.host.settings['free_layout_grid_specs'] = self.grid_specs.copy()
+            self.host._save_timer.start()
+
+    def set_grid_snap(self, enabled):
+        self.canvas.set_grid_snap(enabled)
+        if self.host is not None:
+            self.host.settings['free_layout_snap_grid'] = enabled
             self.host._save_timer.start()
 
     def set_aspect_lock(self, locked):
@@ -931,7 +996,7 @@ class FreeLayoutEditor(QDialog):
             self.cards.setVisible(not on and self.show_wall.isChecked())
             self.show_wall.setEnabled(not on and bool(self.cards.panes))
         for control in (self.add_video, self.add_chat, self.copy_wall, self.ratio,
-                        self.aspect_lock, self.grid_switch, self.snap, self.name):
+                        self.aspect_lock, self.grid_switch, self.snap, self.grid_snap, self.grid_options, self.name):
             control.setEnabled(not on)
         self.sync()
 

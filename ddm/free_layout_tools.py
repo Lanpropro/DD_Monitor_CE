@@ -1,10 +1,113 @@
 """Collapsible wall drawing tools hosted beside the account row during editing."""
-from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QVariantAnimation, Signal
+import re
+
+from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QButtonGroup, QFrame, QGridLayout,
-                               QHBoxLayout, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+                               QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy, QSpinBox, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from . import motion, theme
+from .free_layout import GRID_PRESETS, MAX_GRID_DIVISIONS, SIZE
+from .ui import SelectControl
+
+
+class PaneGeometryFields(QWidget):
+    submitted = Signal()
+
+    def __init__(self):
+        super().__init__()
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(5)
+        self.fields = []
+        for i, title in enumerate(('左', '上', '宽', '高')):
+            label = QLabel(title)
+            field = QLineEdit()
+            field.setAccessibleName(title + '（画布百分比）')
+            field.setToolTip('输入百分比，支持一位小数。按 Enter 应用。')
+            field.setMinimumWidth(52)
+            field.setMaximumWidth(96)
+            field.setAlignment(Qt.AlignCenter)
+            field.returnPressed.connect(self.submitted)
+            label.setBuddy(field)
+            self.fields.append(field)
+            row, column = divmod(i, 2)
+            grid.addWidget(label, row, column * 2)
+            grid.addWidget(field, row, column * 2 + 1)
+            grid.setColumnStretch(column * 2 + 1, 1)
+
+    def set_box(self, box):
+        left, top, right, bottom = box
+        for field, units in zip(self.fields, (left, top, right-left, bottom-top)):
+            text = f'{units * 100 / SIZE:g}%'
+            if field.text() != text:
+                field.setText(text)
+
+    def box(self):
+        values = []
+        for field in self.fields:
+            text = field.text().strip().removesuffix('%').strip()
+            if not re.fullmatch(r'[0-9]{1,3}(?:\.[0-9])?', text):
+                raise ValueError('请输入百分比，最多一位小数。')
+            values.append(round(float(text) * SIZE / 100))
+        left, top, width, height = values
+        return left, top, left + width, top + height
+
+
+class GridOptions(QWidget):
+    specChanged = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(5)
+        title = QLabel('网格规格')
+        self.presets = SelectControl()
+        self.presets.setAccessibleName(title.text())
+        title.setBuddy(self.presets)
+        row = QHBoxLayout()
+        row.addWidget(title)
+        row.addWidget(self.presets)
+        box.addLayout(row)
+        for columns, rows in GRID_PRESETS:
+            self.presets.addItem(f'{columns} × {rows}', (columns, rows))
+        self.presets.addItem('自定义', None)
+        self.custom = QWidget()
+        counts = QHBoxLayout(self.custom)
+        counts.setContentsMargins(0, 0, 0, 0)
+        counts.setSpacing(5)
+        self.columns, self.rows = QSpinBox(), QSpinBox()
+        for spin, name, suffix in ((self.columns, '网格列数', ' 列'), (self.rows, '网格行数', ' 行')):
+            spin.setRange(1, MAX_GRID_DIVISIONS)
+            spin.setSuffix(suffix)
+            spin.setAccessibleName(name)
+            spin.setKeyboardTracking(False)
+            spin.setMaximumWidth(96)
+            spin.valueChanged.connect(self._changed)
+            counts.addWidget(spin)
+        box.addWidget(self.custom)
+        self.presets.currentIndexChanged.connect(self._changed)
+
+    def set_spec(self, spec):
+        index = GRID_PRESETS.index(spec) if spec in GRID_PRESETS else len(GRID_PRESETS)
+        with QSignalBlocker(self.presets):
+            self.presets.setCurrentIndex(index)
+        self.sync_counts(spec)
+        self.custom.setVisible(spec not in GRID_PRESETS)
+
+    def _changed(self):
+        spec = self.presets.currentData()
+        self.custom.setVisible(spec is None)
+        if spec is not None:
+            self.sync_counts(spec)
+        self.specChanged.emit(spec or (self.columns.value(), self.rows.value()))
+
+    def sync_counts(self, spec):
+        with QSignalBlocker(self.columns), QSignalBlocker(self.rows):
+            self.columns.setValue(spec[0])
+            self.rows.setValue(spec[1])
 
 
 class DrawingRatios(QWidget):

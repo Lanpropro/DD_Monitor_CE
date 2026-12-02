@@ -6,6 +6,20 @@ from math import isfinite
 SIZE = 1000
 MIN_EDGE = 24
 DIRECTIONS = ('横屏', '竖屏')
+DEFAULT_GRID = (12, 8)
+GRID_PRESETS = (DEFAULT_GRID, (2, 2), (3, 3), (4, 4))
+MAX_GRID_DIVISIONS = 32
+
+
+def grid_spec(value):
+    if (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(type(n) is int and 1 <= n <= MAX_GRID_DIVISIONS for n in value)):
+        return tuple(value)
+    return DEFAULT_GRID
+
+
+def grid_marks(divisions):
+    return tuple(round(i * SIZE / divisions) for i in range(1, divisions))
 
 
 @dataclass(frozen=True)

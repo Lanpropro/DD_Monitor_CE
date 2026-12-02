@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QFont, QKeySequence, QLinearGradient, QPainter
 from PySide6.QtWidgets import QWidget
 
 from . import motion, theme
-from .free_layout import SIZE, Pane, bounds, insert_style, members, moved, problem, translated
+from .free_layout import DEFAULT_GRID, SIZE, Pane, bounds, grid_marks, insert_style, members, moved, problem, translated
 from .free_layout_rooms import ROOM_MIME, paint_room_identity
 from .free_layout_wall import FreePage
 from .shortcut_actions import DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS
@@ -177,6 +177,7 @@ class LayoutCanvas(QWidget):
     escapeRequested = Signal()
     viewportChanged = Signal()
     message = Signal(str)
+    geometryPreviewed = Signal(object)
 
     def __init__(self, wall=None):
         super().__init__()
@@ -202,6 +203,8 @@ class LayoutCanvas(QWidget):
         self.outside = self.last_drag_pos = None
         self.from_margin = False
         self.snap = True
+        self.snap_grid = False
+        self.grid_spec = DEFAULT_GRID
         self.guides = SnapGuides(self)
         self.drag_axis = None
         self.show_grid = True
@@ -295,12 +298,9 @@ class LayoutCanvas(QWidget):
             p.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
             p.drawRect(frame)
         if self.show_grid and not self.locked:
-            for axis in range(1, 12):
-                x = frame.left() + axis * frame.width() / 12
-                p.drawLine(QPointF(x, frame.top()), QPointF(x, frame.bottom()))
-            for axis in range(1, 8):
-                y = frame.top() + axis * frame.height() / 8
-                p.drawLine(QPointF(frame.left(), y), QPointF(frame.right(), y))
+            for axis, divisions in enumerate(self.grid_spec):
+                for mark in grid_marks(divisions):
+                    p.drawLine(self.guides.line(axis, mark))
         panes = self.candidate if self.candidate is not None else self.panes
         selected = self.indices
         if self.drag and self.tool and self.candidate:
@@ -478,17 +478,27 @@ class LayoutCanvas(QWidget):
 
     def set_snap(self, enabled):
         self.snap = enabled
-        if not enabled:
-            self.guides.show_matches([None, None])
+        self.guides.show_matches([None, None])
+
+    def set_grid_snap(self, enabled):
+        self.snap_grid = enabled
+        self.guides.show_matches([None, None])
+
+    def set_grid_spec(self, spec):
+        self.grid_spec = spec
+        self.guides.show_matches([None, None])
+        self.update()
 
     def proposal(self, pos, modifiers):
         shift = bool(modifiers & Qt.ShiftModifier)
         (ox, oy), edge = self.drag
         x, y = self.units(pos)
-        peers = [p for i, p in enumerate(self.panes) if self.tool or i not in self.indices]
+        peers = [p for i, p in enumerate(self.panes) if self.tool or i not in self.indices] if self.snap else []
         marks = []
-        for axis in (0, 1):
-            targets = {0, SIZE // 2, SIZE}
+        for axis, divisions in enumerate(self.grid_spec):
+            targets = {0, SIZE // 2, SIZE} if self.snap else set()
+            if self.snap_grid:
+                targets.update(grid_marks(divisions))
             for p in peers:
                 a, b = p.box[axis::2]
                 targets.update((a, (a + b) // 2, b))
@@ -497,7 +507,7 @@ class LayoutCanvas(QWidget):
         matches = [None, None]
 
         def offset(axis, values, delta, track=True):
-            if not self.snap:
+            if not marks[axis]:
                 return delta
             held = self.guides.matches[axis] if track else None
             adjusted, match = snap_offset(values, delta, marks[axis], (fx, fy)[axis], held)
@@ -580,6 +590,8 @@ class LayoutCanvas(QWidget):
             self.last_drag_pos = pos
             self.candidate = self.proposal(pos, modifiers)
             self.reason = problem(self.candidate)
+            if not self.tool and len(self.indices) == 1:
+                self.geometryPreviewed.emit(self.candidate[self.index].box)
             self.update()
 
     def drawing_shortcut(self, action):
@@ -674,6 +686,8 @@ class LayoutCanvas(QWidget):
         self.drag = self.candidate = None
         self.reason = ''
         if reason:
+            if not self.tool and len(self.indices) == 1:
+                self.geometryPreviewed.emit(self.panes[self.index].box)
             self.message.emit(reason)
         else:
             self.committed.emit(proposal, index)
