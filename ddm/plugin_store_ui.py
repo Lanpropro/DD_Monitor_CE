@@ -260,9 +260,8 @@ class PluginStorePage(OnlinePage):
             self.open_release.hide()
         def read(cancelled, progress):
             with online.session() as client:
-                if self.include_preview:
-                    return online.cached_plugin_catalog(client, version.VERSION, self.cache_path, force, include_preview=True)
-                return online.cached_plugin_catalog(client, version.VERSION, self.cache_path, force)
+                return online.cached_plugin_catalog(client, version.VERSION, self.cache_path, force,
+                    include_preview=self.include_preview, cancelled=cancelled)
         self.start(read, self._catalog_ready)
 
     def _catalog_ready(self, offers):

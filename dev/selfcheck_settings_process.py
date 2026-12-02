@@ -215,6 +215,11 @@ def child(action):
                 return
             index = next(self.sequence, None)
             if index is None:
+                if action in ('embed-restart-install', 'embed-restart-delete') and not (
+                        self.confirm_button.isVisible() and self.confirm_button.isEnabled()):
+                    # The host may still be confirming removal or publishing its new state.
+                    QTimer.singleShot(25, self, self.step)
+                    return
                 if action == 'embed-save' or action.startswith('embed-restart-'):
                     self.confirm_button.click()
                 else:
@@ -730,6 +735,7 @@ def check_host_save_validation():
     assert default_dialog.height() == min(800, available.height() - 72)
     default_dialog.deleteLater()
     dialog = Mock()
+    dialog.auto_save.defer.return_value = False
     dialog.confirm_button.isEnabled.return_value = True
     dialog.result.return_value = SettingsDialog.Accepted
     dialog.enabled_plugins.return_value = {'fixture'}
@@ -745,7 +751,13 @@ def check_host_save_validation():
                               values=lambda: {'auto_update': True}, sync=Mock(), pending_apply=None,
                               recording_settings_entry=None)
     changes = {'settings': {'default_volume': 17}, 'shortcuts': {'edit': 'E'}}
+    dialog.auto_save.defer.return_value = True
     SettingsHost.save(session, changes)
+    assert not client._send.called and session.pending_apply is None
+    resume = dialog.auto_save.defer.call_args.args[0]
+    session.save = lambda changes: SettingsHost.save(session, changes)
+    dialog.auto_save.defer.return_value = False
+    resume()
     assert not applied, 'Must wait for the worker to detach and close'
     assert session.pending_apply is not None
     SettingsHost.save(session, changes)
@@ -1126,13 +1138,14 @@ def check_navigation_reuse(app, window, client, messages):
         local.assert_not_called()
 
 
-def restart_host_fixture(action, path):
-    """Actual host event-loop exit, with only an owned synthetic plugin."""
+def restart_host_fixture(action, path, archive=None):
+    """Exercise the settings restart using an isolated plugin directory."""
     import ctypes
     from PySide6.QtCore import Qt
     from ddm import app as host, online_ui, plugins
     from ddm.dialogs import PluginRemovePrompt
     app = QApplication([])
+    app.setQuitOnLastWindowClosed(False)  # Match app.main, including ordinary close.
     root = Path(path).parent
     (root / 'main.py').write_text(
         "from pathlib import Path\nPath(__file__).with_name('restarted.txt').write_text('restarted')\n",
@@ -1187,8 +1200,14 @@ def restart_host_fixture(action, path):
                 source_handle[0] = int(session.stack.winId())
                 report(shell_hwnd=message['hwnd'])
                 if action == 'install':
-                    create_plugin()
-                    page.store_page._installed((plugin_id, True))
+                    if archive is None:
+                        create_plugin()
+                        page.store_page._installed((plugin_id, True))
+                    else:
+                        page._install_archive(archive)
+                        installed = [entry['id'] for entry in page.manager.catalog()]
+                        assert len(installed) == 1 and page.needs_restart(), installed
+                        report(installed=installed[0])
                 elif action == 'delete':
                     execute = PluginRemovePrompt.exec
                     def confirm(prompt):
@@ -1215,18 +1234,20 @@ def restart_host_fixture(action, path):
         report(settings_stopped=client.finish())
         report(restart_requested=window._restart_requested,
                restart_launched=host._launch_restart() if window._restart_requested else False)
-        # Match the real host's immediate process exit after requesting restart.
-        os._exit(0)
+        from ddm.restart_handoff import exit_after_cleanup
+        exit_after_cleanup(0)
 
 
-def check_restart_native():
+def check_restart_native(archive=None):
     import subprocess
     import psutil
     for action in ('install', 'delete', 'close'):
         with tempfile.TemporaryDirectory(prefix='ddm-settings-restart-') as temporary:
             path = Path(temporary) / 'result.json'
-            process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()),
-                '--restart-host-fixture', action, str(path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            command = [sys.executable, str(Path(__file__).resolve()), '--restart-host-fixture', action, str(path)]
+            if action == 'install' and archive is not None:
+                command.append(str(Path(archive).resolve(strict=True)))
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             worker = None
             try:
                 output, _ = process.communicate(timeout=20)
@@ -1341,10 +1362,10 @@ def main():
     if sys.argv[1:2] == ['--worker-check']:
         return child(sys.argv[2])
     if sys.argv[1:2] == ['--restart-host-fixture']:
-        return restart_host_fixture(sys.argv[2], sys.argv[3])
+        return restart_host_fixture(*sys.argv[2:])
     check_save_trace()
-    if sys.argv[1:] == ['--restart-native']:
-        return check_restart_native()
+    if sys.argv[1:2] == ['--restart-native']:
+        return check_restart_native(*sys.argv[2:])
     app = QApplication.instance() or QApplication([])
     os.environ['DDM_SETTINGS_TEST_QT'] = qVersion()
     app.setQuitOnLastWindowClosed(False)

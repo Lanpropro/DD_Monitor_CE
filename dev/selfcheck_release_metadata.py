@@ -86,7 +86,7 @@ def main():
         assert entry['sha256'] == hashlib.sha256(archive.read_bytes()).hexdigest()
         assert entry['size'] == archive.stat().st_size
         from selfcheck_online import asset
-        def download(offer, destination, client):
+        def download(offer, destination, client, cancelled):
             Path(destination).write_bytes(archive.read_bytes())
             return str(destination)
         with patch.object(online, 'releases', return_value=[{
