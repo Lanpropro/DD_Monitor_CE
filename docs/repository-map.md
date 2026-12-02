@@ -117,6 +117,7 @@
 - `dev/selfcheck_data_paths.py`
 - `dev/build_setup.py`
 - `dev/build_program_inventory.py`
+- `dev/build_update_delta.py`
 - `dev/selfcheck_legacy_cleanup.py`
 - `dev/installer/ChineseSimplified.isl`
 - `dev/installer/ChineseSimplified-LICENSE.txt`
@@ -411,6 +412,7 @@
 - `dev/selfcheck_tile_bottom_order.py`
 - `dev/selfcheck_tile_fullscreen.py`
 - `dev/selfcheck_tile_overlay.py`
+- `dev/selfcheck_tile_screenshot.py`
 - `dev/selfcheck_tile_ui.py`
 - `dev/selfcheck_ui3.py`
 - `dev/selfcheck_ui_motion.py`
@@ -422,6 +424,8 @@
 - `dev/selfcheck_update_preview.py`
 - `dev/folder_stress_preview.py`
 - `dev/update_preview.py`
+- `dev/free_layout_preview.py`
+- `dev/selfcheck_free_layout.py`
 - `dev/update_preview_server.py`
 - `dev/selfcheck_user_notice.py`
 - `dev/accept_live_translate.py`
@@ -542,6 +546,7 @@
 
 ### 版本说明
 
+- `docs/releases/RELEASE-v1.1.md`
 - `docs/releases/RELEASE-v1.0.1.md`
 - `docs/releases/RELEASE-v1.0.md`
 
@@ -581,6 +586,8 @@
 - `docs/README.md`
 - `docs/features/README.md`
 - `docs/references/README.md`
+- `docs/references/bililive-danmaku.md`
+- `docs/references/bililive-recorder.md`
 - `docs/references/biliup-recording.md`
 - `docs/references/ui-control-coverage.md`
 - `docs/references/ui-control-icon-data.js`

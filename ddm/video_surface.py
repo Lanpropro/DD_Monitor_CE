@@ -1,9 +1,10 @@
 """Keep libmpv's native rendering children inside the Qt video mask on Windows."""
 import ctypes
+import math
 import sys
 from ctypes import wintypes
 
-from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPainterPath, QTransform
 from PySide6.QtWidgets import QApplication, QFrame
 
@@ -60,6 +61,26 @@ class VideoSurface(QFrame):
         self._clip_timer.timeout.connect(self._retry_clip)
         self._clip_attempts = 0
         self._mask_clip_state = None
+        self._mpv_output = 0
+
+    def exposed_player_rect(self):
+        """Opaque libmpv client pixels, relative to the Qt surface in logical coordinates."""
+        root = wintypes.HWND(int(self.internalWinId()))
+        output = wintypes.HWND(self._mpv_output)
+        if not root or not output:
+            return QRect()
+        user32 = ctypes.windll.user32
+        if not user32.IsChild(root, output) or not user32.IsWindowVisible(output):
+            return QRect()
+        rect = wintypes.RECT()
+        if not user32.GetClientRect(output, ctypes.byref(rect)):
+            return QRect()
+        user32.MapWindowPoints(output, root, ctypes.cast(ctypes.byref(rect), ctypes.POINTER(wintypes.POINT)), 2)
+        dpr = self.devicePixelRatioF()
+        # Round inward so a fractional-DPI rim always gets the new background.
+        x, y = math.ceil(rect.left / dpr), math.ceil(rect.top / dpr)
+        return QRect(x, y, max(0, math.floor(rect.right / dpr) - x),
+                     max(0, math.floor(rect.bottom / dpr) - y))
 
     def _clip_state(self):
         return (self.mask(), self.size(), self.devicePixelRatioF(),
@@ -138,6 +159,7 @@ class VideoSurface(QFrame):
                 output_found.append(hwnd)
             return True
         user32.EnumChildWindows(root, callback_type(find_output), 0)
+        self._mpv_output = output_found[0] if output_found else 0
         if not output_found:
             # Idle/offline tiles still receive the retry timer. Qt already masks
             # their surface; native regions are only needed for an mpv output.

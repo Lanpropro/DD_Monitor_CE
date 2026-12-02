@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from pathlib import Path
 from ddm import config, theme
+from .bili_api import CHARGE_EMOTICON_PREFIX
 from .gift_media import _fetch
 from .emoticon_order import EmoticonOrder, emoticon_order
 from .recent_emoticons import RecentEmoticons
@@ -180,6 +181,31 @@ def _emoji_category_icon():
     painter.end()
     return QIcon(pixmap)
 
+
+def _charge_category_icon():
+    pixmap = QPixmap(48, 48)
+    pixmap.setDevicePixelRatio(2)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    bolt = QPainterPath(QPointF(13, 3))
+    for x, y in ((6, 13), (11, 13), (10, 21), (18, 10), (13, 10)):
+        bolt.lineTo(x, y)
+    bolt.closeSubpath()
+    pen = QPen(theme.qcolor('#424953'), 1.2)
+    pen.setJoinStyle(Qt.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.white)
+    painter.drawPath(bolt)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def _is_charge_package(package):
+    emotes = package.get("emoticons") or []
+    return bool(emotes) and all(isinstance(emote, dict) and
+                                str(emote.get("emoticon_unique") or "").startswith(CHARGE_EMOTICON_PREFIX)
+                                for emote in emotes)
 
 
 class _CenteredTabStyle(QProxyStyle):
@@ -381,14 +407,15 @@ class EmoticonPopup(AnchoredPopup):
             if package["pkg_type"] == 3 and name.lower() == "emoji":
                 name = "表情"
             index = self.tabs.addTab(name)
-            if package['pkg_type'] == 3:
-                self.tabs.setTabIcon(index, _emoji_category_icon())
+            charge = _is_charge_package(package)
+            if charge or package['pkg_type'] == 3:
+                self.tabs.setTabIcon(index, _charge_category_icon() if charge else _emoji_category_icon())
                 self.tabs.setTabText(index, '')
             self.tabs.setTabData(index, self.order.package_key(package))
             self.tabs.setTabToolTip(index, name)
             self.tabs.setAccessibleTabName(index, name)
             cover = package.get("current_cover")
-            if package["pkg_type"] != 3 and isinstance(cover, str) and cover.startswith(("https://", "http://")):
+            if not charge and package["pkg_type"] != 3 and isinstance(cover, str) and cover.startswith(("https://", "http://")):
                 self._covers.setdefault(cover, []).append(index)
                 if cover in self._pixmaps:
                     self.tabs.setTabIcon(index, QIcon(self._pixmaps[cover]))
@@ -416,7 +443,8 @@ class EmoticonPopup(AnchoredPopup):
         self._covers.clear()
         for index, package in enumerate(self._packages, 1):
             cover = package.get('current_cover')
-            if package['pkg_type'] != 3 and isinstance(cover, str) and cover.startswith(('https://', 'http://')):
+            if (package['pkg_type'] != 3 and not _is_charge_package(package) and
+                    isinstance(cover, str) and cover.startswith(('https://', 'http://'))):
                 self._covers.setdefault(cover, []).append(index)
         if not self._syncing_tabs:
             self.order.save_packages(self._packages)

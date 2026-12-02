@@ -1,5 +1,6 @@
 """Hidden sidebar layout/account contracts; fake identities, no browser, network or media."""
 from contextlib import ExitStack
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -19,13 +20,21 @@ from ddm import sidebar_widgets as module
 from ddm.account_widgets import AccountRow
 from ddm.avatar_widgets import RoomStrip
 from ddm.capture_control import CaptureControl
+from ddm.room_status import RoomStatus
 from ddm.sidebar_account_control import SidebarAccountControl
 from ddm.sidebar_presentation import SidebarPresentation
-from ddm.sidebar_navigation import RAIL_WIDTH
+from ddm.sidebar_navigation import RAIL_WIDTH, _PART_GLYPHS
 from ddm.widget_support import NAV_COMPACT_ITEM_HEIGHT, NAV_ITEM_GAP, NAV_ITEM_HEIGHT
 
 
 class SidebarPresentationTests(unittest.TestCase):
+    def test_gallery_matches_animated_icons_at_rest(self):
+        rows = (ROOT / "docs/references/ui-control-icon-data.js").read_text(encoding="utf-8").splitlines()
+        gallery = {key: svg for _, key, _, _, svg in
+                   (json.loads(line.strip().rstrip(",")) for line in rows if line.lstrip().startswith("["))}
+        for key, draw in _PART_GLYPHS.items():
+            self.assertEqual(gallery["rail-" + key], draw(1.0))
+
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
@@ -145,6 +154,30 @@ class SidebarPresentationTests(unittest.TestCase):
         control.set_monitored_rooms(set())
         self.assertEqual(avatar.recording_state, '')
         self.assertEqual(new.thumb.face.recording_state, '')
+
+    def test_offline_refresh_preserves_portrait_follow_collapse(self):
+        sidebar = self.sidebar
+        room, = sidebar.items()
+        room.set_live(True)
+        sidebar.set_side('top')
+        sidebar.toggle_button.click()
+        self.assertTrue(sidebar.collapsed)
+        self.assertTrue(sidebar.scroll.isHidden())
+        self.assertFalse(sidebar._head_scroll.isHidden())
+        host = SimpleNamespace(sidebar=sidebar, wall=SimpleNamespace(tiles=[]),
+                               hover_preview=SimpleNamespace(_room_id=lambda: None),
+                               _sync_replay_scope=Mock(), sync_danmaku=Mock(), _load_room_banners=Mock())
+
+        RoomStatus(host).apply_status({'fixture:1': {'live': False, 'title': ''}})
+
+        self.assertFalse(room.room['live'])
+        self.assertTrue(sidebar.collapsed)
+        self.assertTrue(sidebar.scroll.isHidden())
+        self.assertFalse(sidebar._head_scroll.isHidden())
+        sidebar.toggle_button.click()
+        self.assertFalse(sidebar.collapsed)
+        self.assertFalse(sidebar.scroll.isHidden())
+        self.assertTrue(sidebar._head_scroll.isHidden())
 
     def test_monitor_only_avatar_animates_in_both_collapsed_follow_views(self):
         sidebar = self.sidebar

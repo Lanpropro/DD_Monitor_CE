@@ -64,12 +64,17 @@ def main():
                 generations = [player.state_generation for player in players]
                 handles = {tile: int(tile.video.winId()) for tile in window.wall.tiles}
                 audio = [(tile.volume, tile.muted, tile.audio_channel) for tile in window.wall.tiles]
+                first.danmaku_button.setChecked(True)
+                first._set_video_danmaku_independent(True)
+                first._change_video_danmaku_settings({'video_danmaku_size': 44})
                 positions = [player._prop('time-pos') for player in players]
                 owners = dict(window.players)
                 assert first.room.get('room_id') == '1001'
                 with patch.object(window.recorder, 'stop', wraps=window.recorder.stop) as stop_recording:
                     window._on_tile_swapped('1001', second)
                     assert window.wall.tiles[0] is second and window.wall.tiles[1] is first
+                    assert second.video_danmaku.enabled and not first.video_danmaku.enabled
+                    assert second.video_danmaku.settings['video_danmaku_size'] == 44
                     window._on_room_dropped(empty, '1001')
                     assert window.wall.tiles[2] is first and window.wall.tiles[1] is empty
                     stop_recording.assert_not_called()
@@ -82,8 +87,11 @@ def main():
                 assert {tile: int(tile.video.winId()) for tile in window.wall.tiles} == handles
                 assert [(tile.volume, tile.muted, tile.audio_channel) for tile in window.wall.tiles] == audio
                 window.settings['audio_follows_room'] = True
+                window.settings['danmaku_follows_room'] = True
                 window._on_tile_swapped('1001', second)
                 assert window.wall.tiles[0] is first and window.wall.tiles[2] is second
+                assert second.video_danmaku.enabled and not first.video_danmaku.enabled
+                assert second.video_danmaku.settings['video_danmaku_size'] == 44
                 assert [(tile.volume, tile.muted, tile.audio_channel) for tile in window.wall.tiles] == [
                     audio[2], audio[1], audio[0], *audio[3:]]
                 assert window.players == owners
@@ -99,7 +107,7 @@ def main():
                 app.processEvents()
                 assert all(player._released for player in players)
         app.shutdown()
-    print('PASS: native libmpv swaps preserve playback with both audio modes; hover wheel and shutdown')
+    print('PASS: native libmpv swaps preserve playback with both audio and danmaku modes; hover wheel and shutdown')
 
 
 if __name__ == '__main__':

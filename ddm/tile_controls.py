@@ -59,6 +59,28 @@ class TileControls:
         host = self.host
         host._toggle_mute()
 
+    def _fullscreen_close_keeps_room(self) -> bool:
+        parent = self.host.parentWidget()
+        settings = getattr(parent.window(), 'settings', {}) if parent is not None else {}
+        return settings.get('fullscreen_close_action') == 'exit_fullscreen'
+
+    def sync_close_button_tooltip(self) -> None:
+        host = self.host
+        label = "关闭这一路"
+        if host.property('fullscreen'):
+            label = "退出全屏" if self._fullscreen_close_keeps_room() else "关闭直播格并退出全屏"
+        host.close_button.setToolTip(label)
+
+    def close_from_button(self) -> None:
+        host = self.host
+        if not host.property('fullscreen'):
+            host.closeRequested.emit(host.room)
+            return
+        if host.room.get('room_id') and not self._fullscreen_close_keeps_room():
+            host.closeRequested.emit(host.room)
+        if host.property('fullscreen'):
+            host.fullscreenRequested.emit(host)
+
     def show_volume_popup(self) -> None:
         host = self.host
         if not host.volume_button.isVisible() or not host.volume_slider.isHidden():

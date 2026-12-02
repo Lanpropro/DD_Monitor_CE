@@ -195,7 +195,8 @@ class SystemTrayTests(unittest.TestCase):
     def test_default_hide_releases_watching_and_restore_reconnects(self):
         window = self.window('tray')
         tile = window.wall.tiles[0]
-        tile.set_room({'room_id': '123', 'uname': 'Fixture', 'live': True})
+        with patch.object(window, 'start_tile'):
+            window.add_to_wall({'room_id': '123', 'uname': 'Fixture', 'live': True})
         self.assertTrue(tile.danmaku_button.isChecked())
         self.assertIsInstance(window._danmaku_clients['123'], Client)
         player, resolver = Mock(), Mock()

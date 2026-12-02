@@ -24,6 +24,8 @@
 
 ## 下载
 
+本地候选版本 **1.1**，详见[1.1 更新说明](docs/releases/RELEASE-v1.1.md)。
+
 当前已发布版本 **1.0.1**，支持 **Windows 10 / 11 64 位**。
 
 - **安装版**：下载并运行安装程序。[下载 1.0.1 安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.0.1/DDMonitorSetup.exe)

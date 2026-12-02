@@ -67,7 +67,7 @@ class SidebarPages(QObject):
                 widget.hide()
                 button.hide()
                 button.setChecked(False)
-            sidebar.scroll.show()
+            sidebar.scroll.setVisible(sidebar.side == 'left' or not sidebar.collapsed)
             return
         active = self.current is not None
         for key, (widget, button, _title, _handler) in self.entries.items():

@@ -240,6 +240,8 @@ class _Handler(_HandlerBase):
                 extra = {}
         emotes = extra.get("emots", {}) if isinstance(extra, dict) else {}
         emotes = emotes if isinstance(emotes, dict) else {}
+        inline_emoji = {text: item["url"] for text, item in emotes.items()
+                        if isinstance(item, dict) and isinstance(item.get("url"), str)}
         self._emit({
             "kind": "danmaku",
             "uid": str(getattr(message, 'uid', '') or ''),
@@ -251,8 +253,8 @@ class _Handler(_HandlerBase):
                 getattr(message, "uid", "")),
             "medal": _medal_info(message),
             "emoticon": emoticon.get("url", "") if isinstance(emoticon, dict) else "",
-            "emoticons": {text: item["url"] for text, item in emotes.items()
-                          if isinstance(item, dict) and isinstance(item.get("url"), str)},
+            "emoticons": inline_emoji,
+            "bilibili_inline_emoji": bool(inline_emoji),
         })
 
     def _on_gift(self, client, message):

@@ -19,11 +19,16 @@ param(
     [ValidateRange(0, 2147483647)]
     [int]$UpdateRevision = 0,
     [string]$ReleaseTag = "",
+    [string]$PreviousExeZip = "",
     [switch]$SkipZip,
     [switch]$SourceOnly
 )
 
 $ErrorActionPreference = "Stop"
+if ($PreviousExeZip) {
+    if ($SkipZip -or $SourceOnly) { throw "-PreviousExeZip 需要生成完整 EXE ZIP" }
+    $PreviousExeZip = (Resolve-Path -LiteralPath $PreviousExeZip).Path
+}
 # 使用当前 PowerShell 的内置模块，避免继承的 PS7 模块路径覆盖 WinPS 5.1。
 Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1") -Force
 $env:PYTHONIOENCODING = "utf-8"
@@ -109,7 +114,7 @@ $snapshot = Join-Path $OutDir "source-snapshot.zip"
 if ($LASTEXITCODE -ne 0) { throw "无法导出当前开发提交" }
 $extractSource = @'
 import fnmatch, sys, zipfile
-excluded = ('AGENTS.md', 'plugins/*', 'plugins_user/*', 'utils/*', 'videos/*', 'dev/*promo*',
+excluded = ('AGENTS.md', 'mobile/*', 'plugins/*', 'plugins_user/*', 'utils/*', 'videos/*', 'dev/*promo*',
             'dev/*highlight*', 'dev/*videotogether*', 'docs/*VIDEO*', 'docs/*PROMO*', 'HANDOFF-*')
 with zipfile.ZipFile(sys.argv[1]) as archive:
     for item in archive.infolist():
@@ -357,12 +362,17 @@ DDMonitorDiagnostics.exe 是独立诊断工具，软件无法启动时也可双�
         Compress-Archive -Path $exeDir -DestinationPath $exeZip -CompressionLevel Optimal
         $updateNotes = if (Test-Path -LiteralPath $releaseNotes) { Get-Content -LiteralPath $releaseNotes -Raw -Encoding UTF8 } else { "" }
         $remoteExeName = "DDMonitorCE-$version-exe.zip"
+        $updateManifest = Join-Path $OutDir "app-update.json"
         @{ version = $version.TrimStart('v'); revision = $UpdateRevision; release_tag = $ReleaseTag; asset_name = $remoteExeName;
            url = "https://github.com/Lanpropro/DD_Monitor_CE/releases/download/$ReleaseTag/$remoteExeName";
            sha256 = (Get-FileHash -LiteralPath $exeZip -Algorithm SHA256).Hash.ToLower();
            size = (Get-Item -LiteralPath $exeZip).Length; notes = [string]$updateNotes;
            release_url = "https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/$ReleaseTag" } |
-            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $OutDir "app-update.json") -Encoding UTF8
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $updateManifest -Encoding UTF8
+        if ($PreviousExeZip) {
+            & $py (Join-Path $repo "dev\build_update_delta.py") $PreviousExeZip $exeZip $updateManifest
+            if ($LASTEXITCODE -ne 0) { throw "生成增量更新包失败" }
+        }
         Write-Output ("  {0:N0} MB" -f ((Get-Item $exeZip).Length / 1MB))
     }
     $exeFiles = Get-ChildItem $exeDir -Recurse -File

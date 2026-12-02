@@ -13,6 +13,38 @@ from ddm import tile_widgets
 from ddm import widgets
 
 
+def check_fullscreen_resize_receipt(app, wall, layout_id, method, capacity):
+    wall.set_layout(layout_id)
+    app.processEvents()
+    assert wall.isVisible()
+    original = wall.size()
+    panes = [tile.geometry() for tile in wall.tiles]
+    assert len(wall.visible_tiles()) == capacity
+    with patch.object(wall, method, wraps=getattr(wall, method)) as layout:
+        # The fullscreen presenter keeps the original wall placement while the
+        # window grows. Qt may deliver the return to the old viewport later.
+        wall._fullscreen_layout_pending = True
+        try:
+            wall.resize(original.width() + 120, original.height() + 60)
+            app.processEvents()
+        finally:
+            wall._fullscreen_layout_pending = False
+        wall.resize(original)
+        app.processEvents()
+        assert not layout.called, layout.call_args_list
+        assert [tile.geometry() for tile in wall.tiles] == panes
+
+        # A different client size must immediately update the restored grid.
+        wall.resize(original.width() + 120, original.height() + 60)
+        app.processEvents()
+        assert layout.call_count == 1, layout.call_args_list
+        assert [tile.geometry() for tile in wall.tiles] != panes
+
+        # Explicit layout changes still apply at the exact same viewport size.
+        wall.reset_layout_ratios()
+        assert layout.call_count == 2
+
+
 def check_throttle(app, wall, layout_id):
     wall.set_layout(layout_id)
     wall.resize(2500, 1000)
@@ -390,6 +422,8 @@ def main():
         check_interactive_decorations(app, wall)
         check_covers(app, wall)
         check_reshow(app, wall)
+        check_fullscreen_resize_receipt(app, wall, '4x4', '_relayout_preset', 16)
+        check_fullscreen_resize_receipt(app, wall, 'corner', '_relayout_corner', 6)
         check_cancellation(app, wall)
         print('PASS: sustained latest-size throttle, final flush, masks, covers, IDs and cancellation')
     finally:

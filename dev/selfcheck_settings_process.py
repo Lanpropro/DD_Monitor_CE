@@ -687,6 +687,7 @@ def check_host_save_validation():
     from unittest.mock import Mock
     from ddm.dialogs import SettingsDialog
     from ddm.settings_host import SettingsHost
+    from ddm.settings_pages import PAGE_INDEX
     default_dialog = SettingsDialog(config.DEFAULT_SETTINGS, {}, preview=True)
     available = default_dialog.screen().availableGeometry()
     assert default_dialog.width() == min(1200, available.width() - 48)
@@ -696,7 +697,7 @@ def check_host_save_validation():
     dialog.confirm_button.isEnabled.return_value = True
     dialog.result.return_value = SettingsDialog.Accepted
     dialog.enabled_plugins.return_value = {'fixture'}
-    dialog._loaded_pages = {8: SimpleNamespace(install_requested=False)}
+    dialog._loaded_pages = {PAGE_INDEX['updates']: SimpleNamespace(install_requested=False)}
     dialog.restart_requested = True
     applied = []
     client = SimpleNamespace(_send=Mock(), closing=False)

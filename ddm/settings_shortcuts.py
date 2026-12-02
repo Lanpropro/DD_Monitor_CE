@@ -21,7 +21,7 @@ _SHORTCUT_TITLES = {
     'focus': '全屏查看', 'restore': '退出全屏', 'close_tile': '关闭直播格或弹幕格',
     'danmaku_input': '弹幕输入', 'mute': '静音', 'audio_cycle': '声音轮询',
     'toggle_folders': '全部关注文件夹',
-    'record': '录制', 'video_danmaku': '画面弹幕', 'solo': '单路声音',
+    'record': '录制', 'screenshot': '截取直播画面', 'video_danmaku': '画面弹幕', 'solo': '单路声音',
     'volume_up': '滚轮增大音量', 'volume_down': '滚轮减小音量',
     'fullscreen_volume_up': '全屏增大音量', 'fullscreen_volume_down': '全屏减小音量',
     'pip_volume_up': '画中画增大音量', 'pip_volume_down': '画中画减小音量',
@@ -70,7 +70,7 @@ class ShortcutSettingsPage(QWidget):
         self.sections = SettingsColumns()
         groups = (
             ('home', '主窗口 · 画面与关注', ('focus', 'restore', 'close_tile', 'danmaku_input', 'toggle_folders')),
-            ('general', '主窗口 · 播放控制', ('mute', 'audio_cycle', 'record', 'video_danmaku', 'solo')),
+            ('general', '主窗口 · 播放控制', ('mute', 'audio_cycle', 'record', 'screenshot', 'video_danmaku', 'solo')),
             ('fullscreen', '主窗口 · 全屏音量', FULLSCREEN_VOLUME_SHORTCUTS),
             ('wheel', '滚轮设置', VOLUME_WHEEL_SHORTCUTS),
             ('pip', '画中画快捷键', ('pip_volume_up', 'pip_volume_down', 'pip_mute', 'pip_solo', 'pip_exit')),

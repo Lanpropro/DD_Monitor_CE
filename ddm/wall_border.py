@@ -33,6 +33,11 @@ class WallPaneBorder(BadgeSurface):
         self.hide()
 
     def sync(self, targets):
+        free = self.wall.free_page is not None
+        if getattr(self, '_free_tooltip', False) != free:
+            self._free_tooltip = free
+            self.setToolTip('拖动边或角调整自由布局；按住 Shift 保持比例' if free else
+                            '拖动边框调整大小；拖动角落等比例缩放；双击恢复相邻区域比例')
         self.targets = targets
         if not self.underMouse():
             self.hover_edges = {}
@@ -79,6 +84,7 @@ class WallPaneBorder(BadgeSurface):
 
     def mouseMoveEvent(self, event):
         if self.wall._border_drag is not None and self.wall._border_drag["border"] is self:
+            self.wall._border_drag['proportional'] = bool(event.modifiers() & Qt.ShiftModifier)
             self.wall._move_border_drag(event.globalPosition().toPoint())
         else:
             self.hover_edges = self.edges_at(event.position().toPoint())
@@ -102,6 +108,8 @@ class WallPaneBorder(BadgeSurface):
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
+            if self.wall._border_drag:
+                self.wall._border_drag['proportional'] = bool(event.modifiers() & Qt.ShiftModifier)
             self.wall._finish_border_drag(self, event.globalPosition().toPoint())
             event.accept()
         else:
@@ -247,6 +255,15 @@ class WallBorderInteraction(QObject):
         if not edges or self.wall.fullscreen_tile is not None:
             return
         self.cancel()
+        if page := self.wall.free_page:
+            widgets = self.wall._preset_widgets()
+            cell = next(i for i, w in widgets.items() if w is border.parentWidget())
+            self.drag = dict(border=border, edges=edges, origin=position, cell=cell, page=page,
+                             area=self.wall._corner_area(), dividers=self.wall._divider_rects,
+                             candidate=None, proportional=False)
+            border.setFocus(Qt.MouseFocusReason)
+            self.set_hover()
+            return
         tree, weights, widgets, minimum, defaults = self.wall._border_model()
         cell = next(cell for cell, pane in widgets.items() if pane is border.parentWidget())
         minimums = {index: minimum(index) for index in widgets}
@@ -274,10 +291,23 @@ class WallBorderInteraction(QObject):
         if not self.timer.isActive():
             self.timer.start()
 
-    def flush(self):
+    def flush(self, *, show_guides=True):
         position, self.pending = self.pending, None
         state = self.drag
         if state is None or position is None or self.wall.fullscreen_tile is not None:
+            return
+        if page := state.get('page'):
+            portrait = self.wall.layout_id.endswith(':portrait')
+            candidate = page.resized(state['cell'], state['edges'], position - state['origin'],
+                                     state['area'], portrait, state['proportional'])
+            state['candidate'] = candidate
+            if not show_guides:
+                return
+            if candidate and candidate != page:
+                rects = candidate.geometry(state['area'], portrait)
+                self.preview.show_guides(rects, candidate.borders(rects), state['dividers'])
+            else:
+                self.preview.clear()
             return
         if position == state["origin"]:
             state["preview_weights"] = None
@@ -304,7 +334,17 @@ class WallBorderInteraction(QObject):
             return
         self.pending = position
         self.timer.stop()
-        self.flush()
+        self.flush(show_guides='page' not in state)
+        if 'page' in state:
+            self.drag = None
+            self.preview.clear()
+            page = state['candidate']
+            if page and page != self.wall.free_page:
+                self.wall.free_page = page
+                self.wall.free_layouts.applied[self.wall.layout_id] = page
+                self.wall.layout_control.relayout_free()
+                self.wall.layoutRatiosChanged.emit()
+            return
         before = state["before"]
         self.drag = None
         self.preview.clear()
