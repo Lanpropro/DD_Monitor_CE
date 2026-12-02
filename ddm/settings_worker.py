@@ -21,7 +21,7 @@ def run_worker():
     os.environ['DDM_NO_SAVE'] = '1'
     import tempfile
     import threading
-    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtCore import QEvent, QPoint, Qt
     from PySide6.QtGui import QWindow
     from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QVBoxLayout, QWidget
     from . import app_icon, config, theme
@@ -146,6 +146,14 @@ def run_worker():
         def settings(self):
             return {**super().settings(), **self.host_values}
 
+        def _publish_host_screen(self):
+            if self.host_container is None:
+                return
+            container = self.host_container
+            origin = container.mapTo(self, QPoint())
+            send({'kind': 'host-screen', 'screen_origin': self.screen().geometry().topLeft().toTuple(),
+                  'geometry': [origin.x(), origin.y(), container.width(), container.height()]})
+
         def _on_page_changed(self, index):
             if index not in host_api.HOST_PAGES:
                 super()._on_page_changed(index)
@@ -154,7 +162,12 @@ def run_worker():
                 if self.host_requested:
                     send({'kind': 'host-hidden'})
                 return
-            self.host_requested = True
+            if not self.host_requested:
+                self.winId()
+                if app.platformName() == 'windows':
+                    self.windowHandle().screenChanged.connect(
+                        lambda _screen: QTimer.singleShot(0, self, self._publish_host_screen))
+                self.host_requested = True
             self.stack.finish_transition()
             if self.host_container is None:
                 placeholder = self.stack.widget(index)
@@ -172,6 +185,7 @@ def run_worker():
             self.reset_button.setText('恢复本页默认')
             send({'kind': 'host-page', 'index': index,
                   'parent_hwnd': int(self.winId()),
+                  'screen_origin': self.screen().geometry().topLeft().toTuple(),
                   'settings': self.settings(), 'shortcuts': self.shortcuts()})
 
         def embed_host(self, hwnd):
@@ -193,6 +207,8 @@ def run_worker():
                 self.stack.layout().activate()
             if attached:
                 send({'kind': 'host-attached', 'size': [self.host_container.width(), self.host_container.height()]})
+                if app.platformName() == 'windows':
+                    self._publish_host_screen()
 
         def _reset_current(self):
             if self.nav.currentRow() in host_api.HOST_PAGES:
