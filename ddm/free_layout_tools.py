@@ -5,7 +5,6 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QButto
                                QHBoxLayout, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from . import motion, theme
-from .ui import SelectControl
 
 
 class DrawingRatios(QWidget):
@@ -19,10 +18,6 @@ class DrawingRatios(QWidget):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(4)
         self.buttons = {}
-        self.compact = SelectControl(self)
-        self.compact.setAccessibleName('手绘比例')
-        self.compact.setToolTip('手绘比例')
-        self.compact.hide()
         group = QButtonGroup(self)
         for index, label in enumerate(self.ratios):
             button = QToolButton(objectName='LayoutCard')
@@ -39,15 +34,17 @@ class DrawingRatios(QWidget):
             grid.setColumnStretch(index % 3, 1)
             group.addButton(button)
             self.buttons[label] = button
-            self.compact.addItem(label)
-        group.buttonClicked.connect(lambda button: self.compact.setCurrentText(button.text()))
-        self.compact.currentTextChanged.connect(self.select_ratio)
+        group.buttonClicked.connect(lambda button: self.ratioChanged.emit(self.ratios[button.text()]))
         theme.signals().changed.connect(self.refresh_icons)
         self.refresh_icons()
 
-    def select_ratio(self, label):
-        self.buttons[label].setChecked(True)
-        self.ratioChanged.emit(self.ratios[label])
+    def set_portrait(self, portrait):
+        grid = self.layout()
+        columns = len(self.buttons) if portrait else 3
+        for index, button in enumerate(self.buttons.values()):
+            grid.removeWidget(button)
+            grid.addWidget(button, index // columns, index % columns)
+            grid.setColumnStretch(index, int(index < columns))
 
     def refresh_icons(self):
         for label, button in self.buttons.items():
@@ -140,6 +137,18 @@ class DrawerHandle(QAbstractButton):
         super().mouseReleaseEvent(event)
 
 
+class DrawingToolScroll(QScrollArea):
+    def wheelEvent(self, event):
+        if self.verticalScrollBarPolicy() != Qt.ScrollBarAlwaysOff:
+            super().wheelEvent(event)
+            return
+        pixels, angles = event.pixelDelta(), event.angleDelta()
+        delta = pixels.x() or pixels.y() or angles.x() or angles.y()
+        bar = self.horizontalScrollBar()
+        bar.setValue(bar.value() - delta)
+        event.accept()
+
+
 class DrawingDrawer(QFrame):
     def __init__(self, editor, panel):
         super().__init__(editor)
@@ -159,7 +168,7 @@ class DrawingDrawer(QFrame):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(4)
         box.addWidget(self.body)
-        self.scroll = QScrollArea()
+        self.scroll = DrawingToolScroll()
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -186,14 +195,7 @@ class DrawingDrawer(QFrame):
         self.slide.valueChanged.connect(self.set_extent)
         self.slide.finished.connect(lambda: self.body.setVisible(self.target_extent > 0))
         self.target_extent = -1
-        theme.signals().changed.connect(self.style_body)
         self.hide()
-
-    def style_body(self, *_args):
-        color = theme.qcolor(theme.CONTENT).name()
-        self.body.setStyleSheet(f'QFrame#DrawingDrawerBody {{ background: {color}; '
-                                f'border: 1px solid {theme.BORDER_STRONG}; border-radius: {theme.RADIUS_MD}px; }}'
-                                if self.portrait else '')
 
     def attach(self):
         sb = self.sidebar
@@ -260,10 +262,6 @@ class DrawingDrawer(QFrame):
         self.toggle.press_at = None
         self.toggle.dragging = False
         self.toggle.setDown(False)
-        self.body.setObjectName('DrawingDrawerBody' if portrait else '')
-        inset = 6 if portrait else 0
-        self.body.layout().setContentsMargins(inset, inset, inset, inset)
-        self.style_body()
         if portrait:
             self.box.setDirection(QBoxLayout.LeftToRight)
             self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
@@ -272,12 +270,16 @@ class DrawingDrawer(QFrame):
             self.scroll.setMinimumHeight(0)
             self.scroll.setMaximumHeight(16_777_215)
             self.scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+            self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         else:
             self.box.setDirection(QBoxLayout.TopToBottom)
             self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             self.toggle.setFixedHeight(18)
             self.toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             self.scroll.setSizePolicy(self.scroll_policy)
+            self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.editor.set_portrait_tools(portrait)
         self.sync()
 

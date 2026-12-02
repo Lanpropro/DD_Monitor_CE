@@ -5,8 +5,8 @@ from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QSizeGrip, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
+                               QLineEdit, QMessageBox, QSizeGrip, QToolTip, QVBoxLayout)
 
 from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, duplicate, encode, encode_style,
                           fit_style, problem, read_design, read_style, remove)
@@ -143,14 +143,8 @@ class FreeLayoutEditor(QDialog):
             outer.addLayout(tools)
         self.views = SegmentedControl([(d, d) for d in DIRECTIONS], '横屏')
         tools.addWidget(self.views)
-        if on_wall:
-            self._create_row = QWidget()
-            create = QHBoxLayout(self._create_row)
-            create.setContentsMargins(0, 0, 0, 0)
-        else:
-            create = tools
-        self._create_heading = QLabel('绘制工具')
-        create.addWidget(self._create_heading)
+        create = QHBoxLayout() if on_wall else tools
+        create.addWidget(QLabel('绘制工具'))
         self.add_video = self.icon_button(create, '绘制画面格', 'filter_all', lambda: self.arm('画面'))
         self.add_chat = self.icon_button(create, '绘制弹幕格', 'danmaku', lambda: self.arm('弹幕'))
         if on_wall:
@@ -164,30 +158,19 @@ class FreeLayoutEditor(QDialog):
         panel = QFrame(objectName='PluginCard')
         if on_wall:
             self.drawer = DrawingDrawer(self, panel)
-            self._portrait_header = QWidget()
-            self._portrait_header.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-            header = QHBoxLayout(self._portrait_header)
-            header.setContentsMargins(0, 0, 0, 0)
-            header.setSpacing(6)
-            self._portrait_more = ActionButton('更多工具')
-            self._portrait_more.setAutoDefault(False)
-            self._portrait_more.setCheckable(True)
-            self._portrait_more.toggled.connect(self.show_portrait_details)
-            header.addWidget(self._portrait_more)
-            self.drawer.body.layout().insertWidget(0, self._portrait_header)
-            self._portrait_header.hide()
             self.canvas.setMinimumSize(72, 72)
             self.canvas.setAcceptDrops(True)
             self.canvas.wall_margins = host.wall.grid.contentsMargins()
         else:
             panel.setFixedWidth(218)
             middle.addWidget(panel)
-        side = QVBoxLayout(panel)
+        self._tools_panel = QBoxLayout(QBoxLayout.TopToBottom, panel)
         if on_wall:
-            side.setContentsMargins(8, 6, 8, 6)
+            self._tools_panel.setContentsMargins(8, 6, 8, 6)
         else:
-            side.setContentsMargins(12, 14, 12, 12)
-        side.setSpacing(7)
+            self._tools_panel.setContentsMargins(12, 14, 12, 12)
+        self._tools_panel.setSpacing(7)
+        side = self.tool_block()
         if not on_wall:
             side.addWidget(QLabel('布局预设', objectName='SettingsSectionTitle'))
         self.library = QComboBox()
@@ -200,28 +183,27 @@ class FreeLayoutEditor(QDialog):
         self.name.setAccessibleName('布局名称')
         self.name.setPlaceholderText('布局名称')
         self.name.setMaxLength(60)
-        side.addWidget(self.name)
         if on_wall:
-            self._tools_panel = side
-            side.addLayout(tools)
-            side.addWidget(self._create_row)
+            self._name_row = QBoxLayout(QBoxLayout.TopToBottom)
+            self._name_row.setSpacing(7)
+            self._name_row.addWidget(self.name)
+            self._name_row.addLayout(tools)
+            side.addLayout(self._name_row)
+            side.addLayout(create)
             try:
                 _, original = capture_wall(host.wall)
             except ValueError:
                 original = []
             self.cards = WallRoomCards(host, self.canvas, original, self.wall_placements(original))
             self.canvas.room_info = self.cards.room_info
-        self._ratio_heading = QLabel('手绘比例')
-        side.addWidget(self._ratio_heading)
+        else:
+            side.addWidget(self.name)
+        side = self.tool_block()
+        side.addWidget(QLabel('手绘比例'))
         self.ratio = DrawingRatios()
         self.ratio.ratioChanged.connect(lambda value: setattr(self.canvas, 'creation_ratio', value))
         side.addWidget(self.ratio)
-        if on_wall:
-            self._compact_ratio_label = QLabel('比例')
-            self._compact_ratio_label.setBuddy(self.ratio.compact)
-            self._compact_ratio_label.hide()
-            create.insertWidget(3, self._compact_ratio_label)
-            create.insertWidget(4, self.ratio.compact)
+        side = self.tool_block()
         self.grid_switch = self.switch(side, '网格参考线')
         if host is not None:
             self.canvas.show_grid = host.settings.get('free_layout_show_grid', True)
@@ -242,6 +224,7 @@ class FreeLayoutEditor(QDialog):
             self.copy_wall = self.button(side, '沿用原墙排布', self.import_wall)
             self.copy_wall.setVisible(host is not None)
         side.addSpacing(6)
+        side = self.tool_block()
         self.detail = QLabel(objectName='SettingsSectionTitle')
         side.addWidget(self.detail)
         self.geometry_hint = HintLabel()
@@ -262,11 +245,18 @@ class FreeLayoutEditor(QDialog):
         self.ungroup = self.button(grouping, '解组', lambda: self.group_selection(False))
         self.group_button.setToolTip('Ctrl+G')
         self.ungroup.setToolTip('Ctrl+Shift+G')
-        side.addWidget(QLabel('组合样式', objectName='SettingsSectionTitle'))
+        side = self.tool_block()
+        self._style_block = QBoxLayout(QBoxLayout.TopToBottom)
+        self._style_block.setSpacing(7)
+        side.addLayout(self._style_block)
+        style_details = QVBoxLayout()
+        style_details.setSpacing(7)
+        self._style_block.addLayout(style_details)
+        style_details.addWidget(QLabel('组合样式', objectName='SettingsSectionTitle'))
         self.style_hint = HintLabel()
-        side.addWidget(self.style_hint)
+        style_details.addWidget(self.style_hint)
         style_row = QHBoxLayout()
-        side.addLayout(style_row)
+        style_details.addLayout(style_row)
         self.style_name = QLineEdit(placeholderText='组合样式名称')
         self.style_name.setAccessibleName('组合样式名称')
         self.style_name.setMaxLength(60)
@@ -274,22 +264,27 @@ class FreeLayoutEditor(QDialog):
         self.save_style = self.button(style_row, '存为样式', self.store_style)
         self.styles = SelectControl()
         self.styles.setAccessibleName('插入组合样式')
-        side.addWidget(self.styles)
+        self._style_block.addWidget(self.styles, alignment=Qt.AlignTop)
         self.styles.activated.connect(self.choose_style)
         self.populate_styles()
+        side = self.tool_block()
+        self._source_row = QBoxLayout(QBoxLayout.TopToBottom)
+        self._source_row.setSpacing(7)
+        side.addLayout(self._source_row)
         self.source_label = QLabel('弹幕来源')
-        side.addWidget(self.source_label)
+        self._source_row.addWidget(self.source_label)
         self.source = SelectControl()
-        side.addWidget(self.source)
+        self._source_row.addWidget(self.source)
         self.pick = self.button(side, '在画布点选来源', self.pick_source)
         self.overlay = QCheckBox('允许覆盖画面')
         side.addWidget(self.overlay)
-        side.addStretch()
+        self._tools_panel.addStretch()
         if not on_wall:
             side.addWidget(HintLabel('示意预览 · 无直播连接'))
         self.hint = HintLabel()
         if on_wall:
-            side.addWidget(self.hint)
+            self._drawer_last_block = self.tool_block()
+            self._drawer_last_block.addWidget(self.hint)
             footer = self.drawer.footer
         else:
             footer = QHBoxLayout()
@@ -334,65 +329,40 @@ class FreeLayoutEditor(QDialog):
                 self.drawer.detach()
         super().hideEvent(event)
 
+    def tool_block(self):
+        panel = self._tools_panel
+        if not self.on_wall:
+            return panel
+        block = QVBoxLayout()
+        block.setSpacing(7)
+        panel.addLayout(block)
+        return block
+
     def set_portrait_tools(self, portrait):
         panel = self._tools_panel
+        direction = QBoxLayout.LeftToRight if portrait else QBoxLayout.TopToBottom
+        panel.setDirection(direction)
+        panel.setSpacing(16 if portrait else 7)
+        self._name_row.setDirection(direction)
+        self.name.setMinimumWidth(100 if portrait else 0)
+        self._style_block.setDirection(direction)
+        self._source_row.setDirection(direction)
+        self.ratio.set_portrait(portrait)
+        for hint, width in ((self.geometry_hint, 150), (self.style_hint, 200), (self.hint, 185)):
+            hint.setMinimumWidth(width if portrait else 0)
         drawer = self.drawer
         body = drawer.body.layout()
-        create = self._create_row.layout()
-        header = self._portrait_header.layout()
         if portrait:
-            panel.removeWidget(self.name)
-            header.insertWidget(0, self.name, 1)
-            panel.removeWidget(self._create_row)
-            body.insertWidget(1, self._create_row)
-            drawer.commands.removeWidget(self.undo_button)
-            drawer.footer.insertWidget(0, self.undo_button)
-            drawer.actions.layout().removeWidget(drawer.commands_row)
-            panel.insertWidget(panel.indexOf(self.detail), drawer.commands_row)
+            body.removeWidget(drawer.actions)
+            self._drawer_last_block.insertWidget(0, drawer.actions)
         else:
-            body.removeWidget(self._create_row)
-            header.removeWidget(self.name)
-            panel.insertWidget(panel.indexOf(self.library) + 1, self.name)
-            panel.removeWidget(drawer.commands_row)
-            panel.insertWidget(panel.indexOf(self.name) + 2, self._create_row)
-            drawer.actions.layout().insertWidget(0, drawer.commands_row)
-            drawer.footer.removeWidget(self.undo_button)
-            drawer.commands.insertWidget(2, self.undo_button)
-            self._portrait_more.setChecked(False)
-            drawer.scroll.show()
-            drawer.actions.show()
-        self._portrait_header.setVisible(portrait)
-        body.setStretchFactor(drawer.scroll, int(portrait))
-        self.name.show()
-        self._create_row.show()
-        self.undo_button.show()
-        drawer.commands_row.show()
-        for button, short in ((self.add_video, '画面格'), (self.add_chat, '弹幕格'), (self.undo_button, '撤销')):
-            button.setText(short if portrait else button.accessibleName())
-            button.set_navigation_mode(not portrait)
-            button.setStyleSheet('QPushButton#IconButton { padding: 0 5px; }' if portrait else '')
-        self.ratio.compact.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        create.setSpacing(4 if portrait else -1)
-        drawer.footer.setSpacing(4 if portrait else -1)
-        for button in (self.add_video, self.add_chat):
-            if portrait:
-                button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            create.setStretchFactor(button, int(portrait))
-        create.setStretch(create.count() - 1, int(not portrait))
-        for widget in (self._create_heading, self.views, self._ratio_heading, self.ratio):
-            widget.setVisible(not portrait)
-        self._compact_ratio_label.setVisible(portrait)
-        self.ratio.compact.setVisible(portrait)
-        if portrait:
-            self.show_portrait_details(self._portrait_more.isChecked())
-
-    def show_portrait_details(self, opened):
-        if not self.drawer.portrait:
-            return
-        self._portrait_more.setText('返回绘制' if opened else '更多工具')
-        self._create_row.setVisible(not opened)
-        self.drawer.actions.setVisible(not opened)
-        self.drawer.scroll.setVisible(opened)
+            self._drawer_last_block.removeWidget(drawer.actions)
+            body.addWidget(drawer.actions)
+        drawer.actions.show()
+        for index in range(panel.count()):
+            item = panel.itemAt(index).layout()
+            if item is not None:
+                panel.setAlignment(item, Qt.AlignTop if portrait else Qt.AlignmentFlag(0))
 
     def show_save_error(self, message):
         self.hint.setText(message)
