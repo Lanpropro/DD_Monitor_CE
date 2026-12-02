@@ -41,10 +41,14 @@ class DrawingRatios(QWidget):
     def set_portrait(self, portrait):
         grid = self.layout()
         columns = len(self.buttons) if portrait else 3
+        icon_size = QSize(18, 14) if portrait else QSize(25, 20)
+        padding = 'QToolButton#LayoutCard { padding: 1px 2px; }' if portrait else ''
         for index, button in enumerate(self.buttons.values()):
             grid.removeWidget(button)
             grid.addWidget(button, index // columns, index % columns)
             grid.setColumnStretch(index, int(index < columns))
+            button.setIconSize(icon_size)
+            button.setStyleSheet(padding)
 
     def refresh_icons(self):
         for label, button in self.buttons.items():

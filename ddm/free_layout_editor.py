@@ -184,6 +184,7 @@ class FreeLayoutEditor(QDialog):
         self.name.setPlaceholderText('布局名称')
         self.name.setMaxLength(60)
         if on_wall:
+            self._drawing_tools = side
             self._name_row = QBoxLayout(QBoxLayout.TopToBottom)
             self._name_row.setSpacing(7)
             self._name_row.addWidget(self.name)
@@ -198,8 +199,8 @@ class FreeLayoutEditor(QDialog):
             self.canvas.room_info = self.cards.room_info
         else:
             side.addWidget(self.name)
-        side = self.tool_block()
-        side.addWidget(QLabel('手绘比例'))
+        self._ratio_heading = QLabel('手绘比例')
+        side.addWidget(self._ratio_heading)
         self.ratio = DrawingRatios()
         self.ratio.ratioChanged.connect(lambda value: setattr(self.canvas, 'creation_ratio', value))
         side.addWidget(self.ratio)
@@ -343,10 +344,14 @@ class FreeLayoutEditor(QDialog):
         direction = QBoxLayout.LeftToRight if portrait else QBoxLayout.TopToBottom
         panel.setDirection(direction)
         panel.setSpacing(16 if portrait else 7)
+        inset = 4 if portrait else 6
+        panel.setContentsMargins(8, inset, 8, inset)
+        self._drawing_tools.setSpacing(3 if portrait else 7)
         self._name_row.setDirection(direction)
         self.name.setMinimumWidth(100 if portrait else 0)
         self._style_block.setDirection(direction)
         self._source_row.setDirection(direction)
+        self._ratio_heading.setVisible(not portrait)
         self.ratio.set_portrait(portrait)
         for hint, width in ((self.geometry_hint, 150), (self.style_hint, 200), (self.hint, 185)):
             hint.setMinimumWidth(width if portrait else 0)

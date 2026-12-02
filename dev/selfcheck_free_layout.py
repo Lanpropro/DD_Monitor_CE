@@ -738,6 +738,8 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertTrue(w.wall.isHidden())
         self.assertEqual(editor.canvas.geometry(), editor.rect())
         ratios = editor.ratio.layout()
+        ratio_card = editor.ratio.buttons['16:9']
+        landscape_icon = ratio_card.iconSize()
         self.assertEqual(ratios.getItemPosition(3)[:2], (1, 0))
         self.assertIs(drawer.parentWidget(), sb._column)
         self.assertEqual(sb._layout.indexOf(drawer) + 1, sb._layout.indexOf(sb.account_row))
@@ -773,6 +775,7 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(drawer.scroll.verticalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
         self.assertEqual(drawer.scroll.horizontalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
         self.assertEqual(ratios.getItemPosition(3)[:2], (0, 3))
+        self.assertLess(ratio_card.iconSize().width(), landscape_icon.width())
         self.assertTrue(drawer.scroll.widget().isAncestorOf(editor.save_button))
         self.assertEqual(editor.canvas.geometry(), editor.rect())
         w._build_arrangement('landscape')
@@ -783,6 +786,7 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(drawer.scroll.verticalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
         self.assertEqual(drawer.scroll.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
         self.assertEqual(ratios.getItemPosition(3)[:2], (1, 0))
+        self.assertEqual(ratio_card.iconSize(), landscape_icon)
         self.assertTrue(drawer.actions.isAncestorOf(editor.save_button))
         self.assertFalse(drawer.scroll.widget().isAncestorOf(editor.save_button))
         self.assertTrue(drawer.scroll.isVisible())
@@ -820,11 +824,19 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertEqual([editor.add_video.text(), editor.add_chat.text(), editor.undo_button.text()],
                              ['', '', ''])
             panel = scroll.widget()
-            self.assertLess(editor.add_video.mapTo(panel, QPoint()).x(), editor.ratio.mapTo(panel, QPoint()).x())
+            drawing_bottom = editor.add_video.mapTo(panel, editor.add_video.rect().bottomLeft()).y()
+            self.assertGreater(editor.ratio.mapTo(panel, QPoint()).y(), drawing_bottom)
+            self.assertEqual(editor.ratio.x(), editor.name.x())
             self.assertLess(editor.ratio.mapTo(panel, QPoint()).x(), editor.grid_switch.mapTo(panel, QPoint()).x())
             self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
             self.assertTrue(viewport.rect().contains(QRect(editor.add_video.mapTo(viewport, QPoint()),
                                                          editor.add_video.size())))
+            self.assertTrue(viewport.rect().contains(QRect(editor.ratio.mapTo(viewport, QPoint()),
+                                                         editor.ratio.size())))
+            ratio = editor.ratio.buttons['9:16']
+            QTest.mouseClick(ratio, Qt.LeftButton)
+            self.assertTrue(ratio.isChecked())
+            self.assertEqual(editor.canvas.creation_ratio, 9/16)
             center = viewport.rect().center()
             for pixels, angle, expected in ((QPoint(), QPoint(0, -120), 120),
                                             (QPoint(-35, 0), QPoint(), 155)):
@@ -833,12 +845,6 @@ class PlaybackWallTests(unittest.TestCase):
                 QApplication.sendEvent(viewport, event)
                 self.assertEqual(bar.value(), expected)
             self.assertEqual(editor.canvas.geometry(), canvas)
-            ratio = editor.ratio.buttons['9:16']
-            scroll.ensureWidgetVisible(ratio, 0, 0)
-            self.assertTrue(viewport.rect().contains(QRect(ratio.mapTo(viewport, QPoint()), ratio.size())))
-            QTest.mouseClick(ratio, Qt.LeftButton)
-            self.assertTrue(ratio.isChecked())
-            self.assertEqual(editor.canvas.creation_ratio, 9/16)
             editor.commit_edit([Pane('弹幕', 1, (100, 100, 500, 500))], 0)
             APP.processEvents()
             for control in (editor.source, editor.pick, editor.overlay):
