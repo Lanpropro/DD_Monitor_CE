@@ -24,6 +24,8 @@ _EMOJI_MARK = re.compile(rf"[{_EMOJI_PRESENTATION}](?!\ufe0e)|[\ufe0f\u20e3]")
 
 
 def uses_emoji_scale(event: dict) -> bool:
+    if event.get("platform") == "douyin":
+        return True
     if event.get("emoticon"):
         return str(event.get("emoticon_unique") or "").startswith(("official_", "emoji_"))
     return event.get("bilibili_inline_emoji") is True

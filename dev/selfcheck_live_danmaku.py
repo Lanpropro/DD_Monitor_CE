@@ -18,6 +18,7 @@ os.environ["DDM_NO_SAVE"] = "1"
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QThread, Signal  # noqa: E402
 from PySide6.QtGui import QPixmap  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from ddm.app import MainWindow  # noqa: E402
 from ddm import live_danmaku as dm, plugins  # noqa: E402
@@ -103,6 +104,57 @@ def check_douyin_emoticons(app):
         overlay.close()
         panel.close()
     print("PASS: Douyin sticker, rich-text variants, textual fallback, panel and video overlay")
+
+
+def check_douyin_emoticon_scale():
+    from ddm import config
+    from ddm.danmaku_widgets import DanmakuPanel
+    from ddm.video_danmaku import VideoDanmaku
+
+    sticker = {"platform": "douyin", "text": "[贴纸]", "emoticon": DOUYIN_STICKER_URL}
+    inline = {"platform": "douyin", "text": "文字[比心]",
+              "emoticons": {"[比心]": DOUYIN_INLINE_URL}}
+    mixed = {"platform": "douyin", "text": "前[贴纸]后",
+             "content_parts": [("前", ""), ("[贴纸]", DOUYIN_STICKER_URL), ("后", "")]}
+    panel, overlay = DanmakuPanel(), VideoDanmaku()
+    try:
+        pixmap = QPixmap(16, 16)
+        pixmap.fill()
+        for url in (DOUYIN_INLINE_URL, DOUYIN_STICKER_URL):
+            panel._on_emoticon_loaded(url, pixmap)
+            overlay._on_emoticon_loaded(url, pixmap)
+        panel.apply_style(font_size=20, emoticon_scales=(80, 140))
+        for event in (sticker, inline, mixed):
+            assert 'width="28"' in panel._body_html(panel._event_entry(event))
+        assert 'width="16"' in panel._body_html(panel._event_entry(dict(sticker, platform="bilibili")))
+        panel.apply_style(font_size=20, emoticon_scales=(80, 110))
+        assert 'width="22"' in panel._body_html(panel._event_entry(sticker))
+
+        overlay.resize(800, 400)
+        settings = dict(config.DEFAULT_SETTINGS, video_danmaku_scale=False,
+                        danmaku_emoticon_scales_linked=False, danmaku_emoticon_scale=80,
+                        danmaku_official_emoticon_scale=140)
+        overlay.apply_settings(settings)
+        overlay.enabled = overlay.active = True
+        overlay.show()
+        assert overlay.add_event(mixed)
+        for _ in range(50):
+            if overlay.comments:
+                break
+            QTest.qWait(10)
+        comment, = overlay.comments
+        emoji_width = comment.image.width()
+        settings['danmaku_official_emoticon_scale'] = 110
+        overlay.apply_settings(settings)
+        for _ in range(50):
+            if comment.image.width() < emoji_width:
+                break
+            QTest.qWait(10)
+        assert comment.image.width() < emoji_width
+    finally:
+        overlay.close()
+        panel.close()
+    print("PASS: Douyin sticker, inline emoji and rich text follow the Emoji size setting")
 
 
 def check_protocols():
@@ -546,6 +598,7 @@ def main():
     manager.load()
     check_protocols()
     check_douyin_emoticons(app)
+    check_douyin_emoticon_scale()
     asyncio.run(check_tcp(manager.platforms["douyu"]))
     asyncio.run(check_douyu_recovery(manager.platforms["douyu"]))
     for kind in ("huya", "douyin"):
