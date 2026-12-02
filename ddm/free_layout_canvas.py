@@ -184,6 +184,7 @@ class LayoutCanvas(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.panes = []
         self.direction = '横屏'
+        self.wall_direction = '横屏'
         self.index = self.hover = -1
         self.indices = set()
         self.marquee = None
@@ -213,7 +214,9 @@ class LayoutCanvas(QWidget):
     def frame(self):
         if self.wall_margins is not None:
             area = QRectF(self.rect().marginsRemoved(self.wall_margins))
-            return FreePage.board(area, self.direction == '竖屏') if self.fitted else area
+            if not self.fitted and self.direction == self.wall_direction:
+                return area
+            return FreePage.board(area, self.direction == '竖屏')
         area = QRectF(self.rect()).adjusted(15, 16, -15, -16)
         return FreePage.board(area, self.direction == '竖屏')
 

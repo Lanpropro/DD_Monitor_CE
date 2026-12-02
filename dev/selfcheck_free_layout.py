@@ -781,7 +781,7 @@ class PlaybackWallTests(unittest.TestCase):
         w._build_arrangement('landscape')
         APP.processEvents()
         self.assertEqual(editor.direction, '横屏')
-        self.assertFalse(editor.views.buttons['竖屏'].isEnabled())
+        self.assertTrue(editor.views.buttons['竖屏'].isEnabled())
         self.assertEqual(sb._layout.indexOf(drawer) + 1, sb._layout.indexOf(sb.account_row))
         self.assertEqual(drawer.scroll.verticalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
         self.assertEqual(drawer.scroll.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
@@ -797,6 +797,67 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertNotIn(drawer, sb._column_order)
         self.assertFalse(drawer.isVisible())
         self.assertFalse(editor.cards.timer.isActive())
+
+    def test_landscape_drawer_keeps_direction_and_ratio_previews_readable(self):
+        self.addCleanup(theme.apply, theme.mode())
+        self.addCleanup(theme.configure_appearance, theme._preferences.copy())
+        theme.configure_appearance({'appearance_font_size': 16})
+        theme.apply('dark')
+        w = self.host(0, '2x2')
+        w.resize(1500, 830)
+        with patch('ddm.motion.enabled', return_value=False):
+            editor = self.start_drawing(w)
+            drawer = editor.drawer
+            panel = drawer.scroll.widget()
+
+            def bounds(widget):
+                return QRect(widget.mapTo(panel, QPoint()), widget.size())
+
+            APP.processEvents()
+            for button in editor.ratio.buttons.values():
+                self.assertGreaterEqual(button.height(), button.sizeHint().height(), button.text())
+            direction = bounds(editor.views)
+            self.assertLessEqual(abs(direction.center().x() - bounds(editor.ratio).center().x()), 1)
+            for tool in (editor.add_video, editor.add_chat):
+                self.assertLess(direction.bottom(), bounds(tool).top())
+            self.assertLess(bounds(editor.ratio).bottom(), bounds(editor.grid_switch).top())
+            editor.cancel()
+
+    def test_landscape_can_draw_portrait_and_portrait_rejects_landscape(self):
+        w = self.host(0, '2x2')
+        w.resize(1400, 850)
+        with patch('ddm.motion.enabled', return_value=False):
+            editor = self.start_drawing(w)
+            landscape = [Pane('画面', 1, (0, 0, 600, 500))]
+            portrait = [Pane('画面', 1, (250, 100, 750, 500))]
+            editor.commit_edit(landscape, 0)
+            editor.views.buttons['竖屏'].click()
+            self.assertEqual(editor.direction, '竖屏')
+            self.assertEqual(w.sidebar.side, 'left')
+            board = editor.canvas.frame()
+            self.assertAlmostEqual(board.width() / board.height(), 9/16)
+            editor.commit_edit(portrait, 0)
+            editor.views.buttons['横屏'].click()
+            self.assertEqual(editor.panes, landscape)
+            editor.views.buttons['竖屏'].click()
+            self.assertEqual(editor.panes, portrait)
+            editor.save_button.click()
+            path = editor.path
+            _, saved = decode(path.read_text(encoding='utf-8'))
+            self.assertEqual(saved, {'横屏': landscape, '竖屏': portrait})
+            self.assertEqual(w.sidebar.side, 'left')
+            w.sidebar._picker._open_free_layout(key=f'free:{path.stem}:portrait')
+            APP.processEvents()
+            editor = w.plugins._workspace_pages.active[1]
+            self.assertEqual(editor.direction, '竖屏')
+            self.assertEqual(editor.panes, portrait)
+            w._build_arrangement('portrait')
+            APP.processEvents()
+            self.assertFalse(editor.views.buttons['横屏'].isEnabled())
+            editor.views.setValue('横屏')
+            self.assertEqual(editor.views.value(), '竖屏')
+            self.assertEqual(editor.panes, portrait)
+            editor.cancel()
 
     def test_portrait_drawer_scrolls_the_original_tool_blocks_and_saves(self):
         w = self.host(6, '2x2')
@@ -827,7 +888,8 @@ class PlaybackWallTests(unittest.TestCase):
             drawing_bottom = editor.add_video.mapTo(panel, editor.add_video.rect().bottomLeft()).y()
             self.assertGreater(editor.ratio.mapTo(panel, QPoint()).y(), drawing_bottom)
             self.assertEqual(editor.ratio.x(), editor.name.x())
-            self.assertLess(editor.ratio.mapTo(panel, QPoint()).x(), editor.grid_switch.mapTo(panel, QPoint()).x())
+            self.assertLess(editor.ratio.mapTo(panel, editor.ratio.rect().topRight()).x(),
+                            editor.grid_switch.parentWidget().mapTo(panel, QPoint()).x())
             self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
             self.assertTrue(viewport.rect().contains(QRect(editor.add_video.mapTo(viewport, QPoint()),
                                                          editor.add_video.size())))
@@ -1308,7 +1370,7 @@ class PlaybackWallTests(unittest.TestCase):
         saved = editor.saved
         QTest.mouseClick(editor.grid_switch, Qt.LeftButton)
         QTest.mouseClick(editor.views.buttons['竖屏'], Qt.LeftButton)
-        self.assertEqual(editor.direction, '横屏')
+        self.assertEqual(editor.direction, '竖屏')
         self.assertFalse(editor.canvas.show_grid)
         self.assertEqual(encode(editor.name.text(), editor.pages), saved)
         self.assertFalse(w.current_state()['settings']['free_layout_show_grid'])

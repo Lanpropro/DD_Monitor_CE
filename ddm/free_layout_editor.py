@@ -6,7 +6,7 @@ from uuid import uuid4
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QMessageBox, QSizeGrip, QToolTip, QVBoxLayout)
+                               QLayout, QLineEdit, QMessageBox, QSizeGrip, QToolTip, QVBoxLayout, QWidget)
 
 from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, duplicate, encode, encode_style,
                           fit_style, problem, read_design, read_style, remove)
@@ -96,6 +96,8 @@ class FreeLayoutEditor(QDialog):
                 return None
         editor.load_choice(idx)
         editor.follow_wall_direction(host.sidebar.side)
+        if key and key.endswith(':portrait'):
+            editor.views.setValue('竖屏')
         if key and key == host.wall.layout_id:
             editor.placements[editor.direction] = editor.wall_placements(host.wall.free_page.panes)
             editor.sync()
@@ -139,7 +141,9 @@ class FreeLayoutEditor(QDialog):
             outer.setContentsMargins(18, 10, 18, 10)
         outer.setSpacing(10)
         tools = QHBoxLayout()
-        if not on_wall:
+        if on_wall:
+            tools.addStretch()
+        else:
             outer.addLayout(tools)
         self.views = SegmentedControl([(d, d) for d in DIRECTIONS], '横屏')
         tools.addWidget(self.views)
@@ -334,9 +338,12 @@ class FreeLayoutEditor(QDialog):
         panel = self._tools_panel
         if not self.on_wall:
             return panel
-        block = QVBoxLayout()
+        section = QWidget()
+        block = QVBoxLayout(section)
+        block.setContentsMargins(0, 0, 0, 0)
         block.setSpacing(7)
-        panel.addLayout(block)
+        block.setSizeConstraint(QLayout.SetMinimumSize)
+        panel.addWidget(section)
         return block
 
     def set_portrait_tools(self, portrait):
@@ -365,7 +372,7 @@ class FreeLayoutEditor(QDialog):
             body.addWidget(drawer.actions)
         drawer.actions.show()
         for index in range(panel.count()):
-            item = panel.itemAt(index).layout()
+            item = panel.itemAt(index).widget()
             if item is not None:
                 panel.setAlignment(item, Qt.AlignTop if portrait else Qt.AlignmentFlag(0))
 
@@ -526,8 +533,8 @@ class FreeLayoutEditor(QDialog):
             self.overlay.setChecked(p.overlay)
 
     def set_direction(self, direction):
-        if self.on_wall and direction != self.wall_direction():
-            self.views.setValue(self.wall_direction())
+        if self.on_wall and self.wall_direction() == '竖屏' and direction == '横屏':
+            self.views.setValue('竖屏')
             return
         self.canvas.direction = direction
         self.sync()
@@ -539,12 +546,15 @@ class FreeLayoutEditor(QDialog):
 
     def follow_wall_direction(self, side):
         direction = '竖屏' if side == 'top' else '横屏'
-        for key, button in self.views.buttons.items():
-            button.setEnabled(key == direction)
-        self.views.setValue(direction)
+        self.canvas.wall_direction = direction
+        self.views.buttons['横屏'].setEnabled(side != 'top')
+        if self.direction != direction:
+            self.views.setValue(direction)
+        else:
+            self.canvas.update()
 
     def expand_legacy_page(self):
-        if self.direction not in self.fitted:
+        if self.direction not in self.fitted or self.direction != self.wall_direction():
             return
         area = QRectF(self.canvas.rect().marginsRemoved(self.canvas.wall_margins))
         if area.isEmpty():
