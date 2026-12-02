@@ -451,6 +451,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             APP.processEvents()
             popup.open_at(composer.emote_button)
             popup.set_packages([{'pkg_type': 3, 'pkg_id': 1, 'emoticons': emotes}])
+            popup.tabs.setCurrentIndex(1)
             for _ in range(100):
                 if len(popup._buttons) == len(emotes) and not popup._buttons[-1].icon().isNull():
                     break
@@ -477,8 +478,13 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         popup.hide()
         popup._holder_size = QSize(310, popup._holder_size.height())
         popup.open_at(composer.emote_button)
-        QTest.qWait(20)
-        self.assertEqual(popup.grid.getItemPosition(popup.grid.indexOf(first))[:2], (1, 1))
+        popup.tabs.setCurrentIndex(1)
+        for _ in range(100):
+            if len(popup._buttons) == len(emotes):
+                break
+            QTest.qWait(10)
+        buttons = popup._buttons
+        self.assertEqual(popup.grid.getItemPosition(popup.grid.indexOf(buttons[4]))[:2], (1, 1))
         self.assertEqual(popup.scroll.horizontalScrollBar().maximum(), 0)
         popup.scroll.ensureWidgetVisible(buttons[-1])
         self.assertTrue(popup.scroll.viewport().rect().contains(
@@ -502,9 +508,11 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             APP.processEvents()
             composer.open_emoticons()
             popup = composer.popup
-            self.assertEqual(popup.tabs.tabToolTip(0), '充电表情')
-            self.assertEqual(popup.tabs.tabText(0), '')
-            bolt = popup.tabs.tabIcon(0).pixmap(QSize(24, 24)).toImage()
+            self.assertEqual(popup.tabs.tabToolTip(0), '最近发送')
+            self.assertEqual(popup.tabs.tabToolTip(1), '充电表情')
+            popup.tabs.setCurrentIndex(1)
+            self.assertEqual(popup.tabs.tabText(1), '')
+            bolt = popup.tabs.tabIcon(1).pixmap(QSize(24, 24)).toImage()
             self.assertFalse(bolt.isNull())
             self.assertEqual(bolt.pixelColor(bolt.width() // 2, bolt.height() // 2), Qt.white)
             popup._build_batch()
@@ -527,9 +535,10 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             self.assertIn('未解锁', composer.feedback.text())
 
             composer.set_room('102')
-            self.assertEqual(popup.tabs.count(), 0)
+            self.assertEqual(popup.tabs.count(), 1)
             composer.open_emoticons()
-            self.assertEqual(popup.tabs.count(), 0)
+            self.assertEqual(popup.tabs.count(), 1)
+            self.assertEqual(popup.tabs.tabToolTip(0), '最近发送')
             composer._choose_cached_emoticon(5, unlocked)
             self.assertEqual(get.call_args.args, ('102',))
             send.assert_not_called()

@@ -98,8 +98,7 @@ class RoomPlacement:
         for tile, room, enabled in (
                 (first, second_room, second_enabled if follows_room else first_enabled),
                 (second, first_room, first_enabled if follows_room else second_enabled)):
-            incoming = room if room.get("room_id") else {}
-            tile.set_room({**incoming, "video_danmaku_enabled": enabled})
+            tile.set_room(room if room.get("room_id") else None, danmaku_enabled=enabled)
             if follows_room:
                 tile.apply_video_danmaku_settings()
 
@@ -210,11 +209,7 @@ class RoomPlacement:
         if not danmaku_follows_room and source_enabled != target_enabled:
             # Synchronize subscriptions once through _refresh_meta, with both tiles in place.
             for tile, enabled in ((source, target_enabled), (target, source_enabled)):
-                blocked = tile.blockSignals(True)
-                try:
-                    tile.danmaku_button.setChecked(enabled)
-                finally:
-                    tile.blockSignals(blocked)
+                tile.state_control.restore_video_danmaku(enabled)
         host._refresh_meta()
         print("两个格子的画面已秒切（格子互换位置，媒体没有中断）",
               file=sys.stderr, flush=True)

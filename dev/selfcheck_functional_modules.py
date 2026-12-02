@@ -81,8 +81,11 @@ class FunctionalModulesTests(unittest.TestCase):
         from ddm.tile_widgets import Tile
         tile = Tile({'room_id': 'fixture:1', 'uname': 'Fixture'})
         self.widgets.append(tile)
-        for name in ('controls_control', 'presentation_control', 'menu_control'):
+        for name in ('controls_control', 'presentation_control'):
             self.assertEqual(vars(getattr(tile, name)), {'host': tile})
+        self.assertEqual(vars(tile.menu_control), {
+            'host': tile, '_settings': None, '_room_navigation': None, 'screenshot': None,
+        })
         self.assertEqual(vars(tile.state_control), {
             'host': tile, 'source_resolution': '', 'pending_grid_aspect': None,
         })
@@ -126,7 +129,7 @@ class FunctionalModulesTests(unittest.TestCase):
                 expected.update(_fullscreen_toggle_finished=None, _queued_fullscreen_toggle=False,
                                 _close_key=None, _shortcut_fullscreen_tile=None, _close_layout_changed=None)
             if module == 'app_notices':
-                expected.update(official_announcement=None, _windows_live={})
+                expected.update(official_announcement=None, _windows_live={}, _screenshot_bursts={})
             self.assertEqual(state, expected)
 
     def test_super_chat_model_is_independent_and_legacy_exports_keep_identity(self):

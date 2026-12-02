@@ -1,5 +1,6 @@
 """Tile state; mutable state and Qt ownership stay with Tile."""
 import time
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QAction, QPixmap
 from PySide6.QtWidgets import QMenu
 from .auto_quality import AUTO_QUALITY, OVERSEAS_PLATFORMS
@@ -15,7 +16,26 @@ class TileState:
         self.source_resolution = ''
         self.pending_grid_aspect = None
 
-    def set_room(self, room: dict | None, cover: QPixmap | None = None) -> None:
+    def restore_video_danmaku(self, enabled: bool | None = None) -> None:
+        host = self.host
+        room = host.room
+        rid = str(room.get("room_id") or "")
+        if rid:
+            if enabled is None:
+                enabled = host.room_danmaku_switches.setdefault(
+                    rid, bool(room.get("video_danmaku_enabled", True)))
+            room["video_danmaku_enabled"] = enabled
+        else:
+            saved = room.pop("video_danmaku_enabled", False)
+            if enabled is None:
+                enabled = bool(saved)
+        if host.danmaku_button.isChecked() != enabled:
+            with QSignalBlocker(host.danmaku_button):
+                host.danmaku_button.setChecked(enabled)
+            self.apply_video_danmaku_enabled(enabled)
+
+    def set_room(self, room: dict | None, cover: QPixmap | None = None, *,
+                 danmaku_enabled: bool | None = None) -> None:
         """换这一个格子播放的房间；音量和静音属于格子，不跟着房间移动。"""
         host = self.host
         self.pending_grid_aspect = None
@@ -47,10 +67,7 @@ class TileState:
         host.spinner.set_ad_waiting(False)
         host.set_video_active(False)
         host.set_buffering(False)
-        enabled = bool(host.room.get("video_danmaku_enabled", False))
-        if empty:
-            host.room.pop("video_danmaku_enabled", None)
-        host.danmaku_button.setChecked(enabled)
+        self.restore_video_danmaku(danmaku_enabled)
         host._layout_areas()
 
         if empty:
@@ -93,8 +110,14 @@ class TileState:
 
     def toggle_video_danmaku(self, enabled: bool) -> None:
         host = self.host
-        if host.room.get("room_id"):
+        if rid := str(host.room.get("room_id") or ""):
+            host.room_danmaku_switches[rid] = bool(enabled)
             host.room["video_danmaku_enabled"] = bool(enabled)
+        self.apply_video_danmaku_enabled(enabled)
+        host.videoDanmakuChanged.emit(enabled)
+
+    def apply_video_danmaku_enabled(self, enabled: bool) -> None:
+        host = self.host
         host.danmaku_button.setToolTip("关闭画面弹幕（默认 B）" if enabled
                                        else "开启画面弹幕（默认 B）")
         host.video_danmaku.set_enabled(enabled)
@@ -103,7 +126,6 @@ class TileState:
             # Creating the layered danmaku HWND can expose Qt's rectangular
             # backing masks; restore native overlay contours after it settles.
             host._mask_refresh_timer.start(0)
-        host.videoDanmakuChanged.emit(enabled)
 
     def change_video_danmaku_settings(self, values: dict) -> None:
         host = self.host
