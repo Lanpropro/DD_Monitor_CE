@@ -1149,6 +1149,8 @@ def main():
                     muted=i % 2 == 0, audio_channel=(0, 3, 4)[i % 3]) for i in range(6)]
     with tempfile.TemporaryDirectory(prefix='ddm-combinations-') as temporary, ExitStack() as stack:
         stack.enter_context(patch.object(config, 'CONFIG_PATH', str(Path(temporary) / 'state.json')))
+        stack.enter_context(patch('ddm.free_layout_wall.default_directory',
+                                  return_value=Path(temporary) / 'free-layouts'))
         stack.enter_context(patch('ddm.plugins.DEFAULT_PLUGINS_DIR', str(Path(temporary) / 'plugins')))
         for method in ('start_tile', 'refresh_status', 'refresh_stats', 'refresh_account', 'sync_danmaku',
                        'load_avatars_for', 'load_room_avatars', 'load_cached_covers', 'load_cached_avatars',

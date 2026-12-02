@@ -13,7 +13,8 @@ from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from ddm import layouts, theme
-from ddm.free_layout import Pane, decode, demo, encode, insert_style, moved, problem, remove
+from ddm.free_layout import CollapsedLayout, Pane, decode, demo, encode, insert_style, moved, problem, read_drawing, remove
+from ddm.free_layout_adapt import adapt_collapsed
 from ddm.free_layout_editor import FreeLayoutEditor, capture_wall
 from ddm.free_layout_wall import FreeLayouts, FreePage
 from ddm.motion import AnimatedDialog
@@ -486,6 +487,51 @@ class DrawingTests(unittest.TestCase):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_auto_collapse_preserves_video_aspects_and_attached_overlay(self):
+        original = [Pane('画面', 1, (0, 0, 560, 650)), Pane('画面', 2, (560, 0, 1000, 650)),
+                    Pane('弹幕', 1, (0, 650, 1000, 1000), 1),
+                    Pane('弹幕', 2, (56, 130, 280, 390), 1, True)]
+        for width, height, reference, portrait in ((1100, 768, 912 / 768, False),
+                                                     (450, 800, 450 / 645, True)):
+            with self.subTest(portrait=portrait):
+                result = adapt_collapsed(original, reference, width, height, portrait)
+                self.assertFalse(problem(result))
+                for before, after in zip(original[:2], result[:2]):
+                    l, t, r, b = before.box
+                    x, y, u, v = after.box
+                    self.assertAlmostEqual((u-x)*width / ((v-y)*height), (r-l)*reference/(b-t), delta=.008)
+                x, y, u, v = result[0].box
+                l, t, r, b = result[3].box
+                self.assertAlmostEqual((l-x)/(u-x), .1, delta=.006)
+                self.assertAlmostEqual((t-y)/(v-y), .2, delta=.006)
+                self.assertAlmostEqual((r-x)/(u-x), .5, delta=.006)
+                self.assertAlmostEqual((b-y)/(v-y), .6, delta=.006)
+                self.assertEqual(result[3].source, 1)
+                l, t, r, b = result[2].box
+                self.assertGreater((r-l)*width/1000, 150)
+                self.assertGreater((b-t)*height/1000, 100)
+
+    def test_collapsed_variant_serializes_geometry_only_and_reuses_current_bindings(self):
+        layout = [Pane('画面', 5, (0, 0, 550, 1000)), Pane('画面', 8, (550, 0, 1000, 1000)),
+                  Pane('弹幕', 1, (10, 300, 400, 700), 5, True)]
+        edited = [replace(layout[0], box=(0, 0, 1000, 650)), replace(layout[1], box=(0, 650, 1000, 1000)),
+                  replace(layout[2], box=(300, 200, 850, 530))]
+        variant = CollapsedLayout.from_panes(1.4, edited)
+        raw = encode('两套排布', {'横屏': layout, '竖屏': []},
+                     aspects={'横屏': 1.1}, collapsed={'横屏': variant})
+        state = json.loads(raw)['collapsed']['横屏']
+        self.assertEqual(set(state), {'aspect', 'boxes'})
+        name, pages, _fitted, aspects, collapsed = read_drawing(raw)
+        self.assertEqual(collapsed['横屏'].apply(pages['横屏']), edited)
+        self.assertEqual(aspects, {'横屏': 1.1})
+        page = FreePage.ordered(name, layout, aspect=1.1, collapsed=variant)
+        self.assertEqual(FreePage.from_state(page.state()), page)
+        changed = replace(page, panes=tuple(replace(p, source=8) if p.kind == '弹幕' else p for p in page.panes))
+        self.assertEqual(changed.for_collapsed(1400, 1000, False, 1.1).sources, {2: 1})
+        bad = json.loads(raw)
+        bad['collapsed']['横屏']['boxes'].pop()
+        self.assertEqual(read_drawing(json.dumps(bad))[-1], {})
+
     def test_legacy_preset_and_snapshot_keep_their_fitted_playback(self):
         area = QRect(13, 17, 800, 700)
         with TemporaryDirectory() as tmp:
@@ -668,6 +714,133 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(editor.panes, [])
         return editor
 
+    def test_legacy_preset_auto_adapts_on_repeated_wall_collapse_in_both_orientations(self):
+        w = self.host(2, '2x2')
+        panes = [Pane('画面', 1, (0, 0, 500, 600)), Pane('画面', 2, (500, 0, 1000, 600)),
+                 Pane('弹幕', 1, (0, 600, 1000, 1000), 2),
+                 Pane('弹幕', 2, (150, 350, 450, 550), 1, True)]
+        land, port, path = self.save_design(w, panes, panes)
+        self.assertNotIn('collapsed', json.loads(path.read_text(encoding='utf-8')))
+        for key, size in ((land, (1240, 800)), (port, (580, 1000))):
+            with self.subTest(key=key):
+                w.resize(*size)
+                self.assertTrue(w.layout_presets.apply(key))
+                APP.processEvents()
+                wall = w.wall
+                before = tuple(tile.geometry() for tile in wall.tiles)
+                players = tuple(wall.tiles)
+                rooms = tuple(tile.room.get('room_id') for tile in players)
+                panels = wall.pane_danmaku.wall_widgets()
+                bindings = wall.pane_danmaku.bindings()
+                self.assertEqual(bindings, {2: players[1], 3: players[0]})
+                w.start_tile.reset_mock()
+                for _ in range(2):
+                    w.sidebar.set_collapsed(True, animate=False)
+                    APP.processEvents()
+                    after = tuple(tile.geometry() for tile in wall.tiles)
+                    self.assertNotEqual(after, before)
+                    for old, new in zip(before, after):
+                        self.assertAlmostEqual(new.width() / new.height(),
+                                               old.width() / old.height(), delta=.012)
+                    self.assertEqual(wall.pane_danmaku.wall_widgets(), panels)
+                    self.assertEqual(wall.pane_danmaku.bindings(), bindings)
+                    self.assertEqual(tuple(wall.tiles), players)
+                    self.assertEqual(tuple(tile.room.get('room_id') for tile in wall.tiles), rooms)
+                    w.sidebar.set_collapsed(False, animate=False)
+                    APP.processEvents()
+                    self.assertEqual(tuple(tile.geometry() for tile in wall.tiles), before)
+                w.start_tile.assert_not_called()
+
+    def test_editing_collapsed_arrangement_saves_one_card_and_restores_expanded_draft(self):
+        w = self.host(2, '2x2')
+        w.resize(1240, 800)
+        APP.processEvents()
+        original = [Pane('画面', 2, (0, 0, 500, 1000)), Pane('画面', 5, (500, 0, 1000, 1000)),
+                    Pane('弹幕', 2, (10, 650, 300, 950), 2, True)]
+        key, _, path = self.save_design(w, original)
+        self.assertTrue(w.layout_presets.apply(key))
+        APP.processEvents()
+        w.sidebar.set_collapsed(True, animate=False)
+        APP.processEvents()
+        expected_auto = w.wall.layout_control.free_presentation(w.wall._corner_area())
+        collapsed_size = w.wall._corner_area().size()
+        editor = FreeLayoutEditor.open_on_wall(w, key)
+        APP.processEvents()
+        self.assertTrue(editor.edit_collapsed)
+        self.assertEqual(editor.panes, list(expected_auto.panes))
+        self.assertAlmostEqual(editor.canvas.frame().width() / editor.canvas.frame().height(),
+                               collapsed_size.width() / collapsed_size.height(), delta=.005)
+        redrawn = [Pane('画面', 1, (0, 0, 1000, 520)),
+                   Pane('画面', 2, (0, 520, 1000, 1000)),
+                   Pane('弹幕', 1, (520, 300, 950, 500))]
+        editor.commit_edit(redrawn, 0)
+        editor.layout_variant.setValue('expanded')
+        self.assertEqual(editor.panes, original)
+        editor.layout_variant.setValue('collapsed')
+        self.assertEqual([p.box for p in editor.panes], [p.box for p in redrawn])
+        self.assertEqual([p.number for p in editor.panes], [2, 5, 2])
+        self.assertEqual(editor.panes[2].source, 2)
+        w.hide()
+        w.show()
+        APP.processEvents()
+        self.assertTrue(editor.edit_collapsed)
+        editor.save_button.click()
+        self.assertIsNone(w.plugins._workspace_pages.active)
+        saved = w.layout_presets.free.read_pair(key)[key]
+        self.assertEqual(list(saved.panes), original)
+        self.assertEqual(set(json.loads(path.read_text(encoding='utf-8'))['collapsed']['横屏']), {'aspect', 'boxes'})
+        self.assertEqual(saved.collapsed.apply(saved.panes)[2].source, 2)
+        picker = w.sidebar._picker
+        self.assertEqual(picker.card_ids().count(key), 1)
+        picker.close()
+        self.assertTrue(w.layout_presets.apply(key))
+        w.sidebar.set_collapsed(True, animate=False)
+        APP.processEvents()
+        expected = saved.for_collapsed(collapsed_size.width(), collapsed_size.height(), False, 1)
+        for index, rect in expected.geometry(w.wall._corner_area(), False).items():
+            self.assertEqual(w.wall.pane_danmaku.rectangles[index], rect)
+        reopened = FreeLayoutEditor.open_on_wall(w, key)
+        APP.processEvents()
+        self.assertEqual(reopened.panes, list(expected.panes))
+        reopened.layout_variant.setValue('expanded')
+        self.assertEqual(reopened.panes, original)
+        reopened.cancel()
+
+    def test_portrait_collapsed_draft_uses_the_same_geometry_as_the_wall(self):
+        w = self.host(2, '2x2')
+        original = [Pane('画面', 1, (0, 0, 1000, 660)), Pane('画面', 2, (0, 660, 1000, 1000))]
+        _, key, path = self.save_design(w, [], original)
+        w.resize(570, 930)
+        self.assertTrue(w.layout_presets.apply(key))
+        APP.processEvents()
+        w.sidebar.set_collapsed(True, animate=False)
+        APP.processEvents()
+        automatic = w.wall.layout_control.free_presentation(w.wall._corner_area())
+        editor = FreeLayoutEditor.open_on_wall(w, key)
+        APP.processEvents()
+        self.assertTrue(editor.edit_collapsed)
+        self.assertEqual(editor.panes, list(automatic.panes))
+        updated = [replace(original[0], box=(0, 0, 1000, 360)),
+                   replace(original[1], box=(0, 360, 1000, 1000))]
+        editor.commit_edit(updated, 0)
+        editor.undo()
+        self.assertEqual(editor.panes, list(automatic.panes))
+        editor.commit_edit(updated, 0)
+        editor.save_button.click()
+        self.assertEqual(set(json.loads(path.read_text(encoding='utf-8'))['collapsed']), {'竖屏'})
+        self.assertTrue(w.layout_presets.apply(key))
+        w.sidebar.set_collapsed(True, animate=False)
+        APP.processEvents()
+        actual = tuple(t.geometry() for t in w.wall.tiles)
+        reopened = FreeLayoutEditor.open_on_wall(w, key)
+        APP.processEvents()
+        self.assertTrue(reopened.edit_collapsed)
+        self.assertEqual(reopened.panes, updated)
+        for pane, rect in zip(reopened.panes, actual):
+            preview = reopened.canvas.tile_rect(pane.box)
+            self.assertAlmostEqual(rect.width() / rect.height(), preview.width() / preview.height(), delta=.009)
+        reopened.cancel()
+
     def test_right_click_drawn_card_reveals_delete_without_applying(self):
         w = self.host(1, '2x2')
         pane = Pane('画面', 1, (0, 0, 500, 500))
@@ -793,7 +966,7 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertIsNone(w.plugins._workspace_pages.active)
         key, = w.layout_presets.free.available()
         data = json.loads(next(self.directory.glob('*.json')).read_text(encoding='utf-8'))
-        self.assertEqual(set(data), {'version', 'pages', 'name'})
+        self.assertEqual(set(data), {'version', 'pages', 'name', 'aspects'})
         self.assertTrue(all(set(p) == {'kind', 'number', 'box', 'source', 'overlay', 'group'} for p in data['pages']['横屏']))
         QTest.mouseClick(next(c for c in picker._cards[picker.group()] if c.property('layoutId') == key), Qt.LeftButton)
         self.assertEqual([str(t.room.get('room_id') or '') for t in w.wall.tiles], ['103', '101', ''])
@@ -1773,6 +1946,32 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(reopened.wall.layout_id, key)
         self.assertEqual(reopened.wall.free_page, saved_page)
         self.assertEqual([t.room.get('room_id') for t in reopened.wall.tiles], ['101', '102'])
+
+    def test_wall_border_drag_only_changes_the_collapsed_geometry(self):
+        w = self.host(2, '2x2')
+        wall = w.wall
+        cells = [Pane('画面', 1, (0, 0, 500, 500)), Pane('画面', 2, (500, 0, 1000, 500))]
+        key, _, _ = self.save_design(w, cells)
+        self.assertTrue(w.layout_presets.apply(key))
+        APP.processEvents()
+        expanded = [tile.geometry() for tile in wall.tiles]
+        w.sidebar.set_collapsed(True, animate=False)
+        APP.processEvents()
+        border = wall._pane_borders[wall.tiles[0]]
+        start = QPoint(border.width()-2, border.height()//2)
+        width = wall.tiles[0].width()
+        QTest.mousePress(border, Qt.LeftButton, pos=start)
+        QTest.mouseRelease(border, Qt.LeftButton, pos=start-QPoint(30, 0))
+        self.assertLess(wall.tiles[0].width(), width)
+        self.assertEqual(list(wall.free_page.panes), cells)
+        self.assertIsNotNone(wall.free_page.collapsed)
+        adjusted = [tile.geometry() for tile in wall.tiles]
+        w.sidebar.set_collapsed(False, animate=False)
+        APP.processEvents()
+        self.assertEqual([tile.geometry() for tile in wall.tiles], expanded)
+        w.sidebar.set_collapsed(True, animate=False)
+        APP.processEvents()
+        self.assertEqual([tile.geometry() for tile in wall.tiles], adjusted)
 
     def test_chat_only_and_invalid_edit_do_not_allocate_players(self):
         w = self.host(2, '2x2')

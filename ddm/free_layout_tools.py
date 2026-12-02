@@ -204,7 +204,7 @@ class DrawingDrawer(QFrame):
     def attach(self):
         sb = self.sidebar
         if self in sb._column_order:
-            return
+            return False
         self.restore_collapsed = sb.collapsed
         if sb.collapsed:
             sb.set_collapsed(False, animate=False)
@@ -220,6 +220,7 @@ class DrawingDrawer(QFrame):
         self.sync(animate=True)
         sb.installEventFilter(self)
         self.show()
+        return True
 
     def detach(self):
         sb = self.sidebar
@@ -241,11 +242,14 @@ class DrawingDrawer(QFrame):
     def sidebar_collapsed(self, collapsed):
         self.restore_collapsed = False
         self.sync(animate=True)
+        self.editor.follow_sidebar_collapse(collapsed)
 
     def toggle_tools(self, checked):
         if self.sidebar.collapsed:
+            mode = self.editor.layout_variant.value()
             self.toggle.setChecked(True)
             self.sidebar.set_collapsed(False, animate=False)
+            self.editor.layout_variant.setValue(mode)
         self.sync(animate=True)
 
     def sync_orientation(self, side):

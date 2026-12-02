@@ -175,6 +175,7 @@ class LayoutCanvas(QWidget):
     groupRequested = Signal(bool)
     deleteRequested = Signal()
     escapeRequested = Signal()
+    viewportChanged = Signal()
     message = Signal(str)
 
     def __init__(self, wall=None):
@@ -192,6 +193,7 @@ class LayoutCanvas(QWidget):
         self.style_panes = None
         self.wall_margins = None
         self.fitted = False
+        self.frame_aspect = None
         self.locked = False
         self.drawing_shortcuts = {}
         self.tool = self.drag = self.candidate = None
@@ -214,14 +216,24 @@ class LayoutCanvas(QWidget):
         self.drag_aspect = None
         self.drop_preview = None
 
-    def frame(self):
+    def available_frame(self):
         if self.wall_margins is not None:
             area = QRectF(self.rect().marginsRemoved(self.wall_margins))
-            if not self.fitted and self.direction == self.wall_direction:
+            if self.direction == self.wall_direction:
                 return area
             return FreePage.board(area, self.direction == '竖屏')
         area = QRectF(self.rect()).adjusted(15, 16, -15, -16)
         return FreePage.board(area, self.direction == '竖屏')
+
+    def frame(self):
+        area = self.available_frame()
+        if self.frame_aspect is not None or self.fitted:
+            return FreePage.board(area, self.direction == '竖屏', self.frame_aspect)
+        return area
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.viewportChanged.emit()
 
     def tile_rect(self, box):
         frame = self.frame()

@@ -33,6 +33,8 @@ class WindowLayout:
         )
         if layout.indexOf(host.sidebar) < 0:
             layout.addWidget(host.sidebar)
+            if (wall := getattr(host, 'wall', None)) is not None:
+                host.sidebar.collapsedChanged.connect(wall.layout_control.sidebar_collapse_changed)
         if layout.indexOf(host._content) < 0:
             layout.addWidget(host._content, 1)
         layout.setStretch(layout.indexOf(host.sidebar), 0)

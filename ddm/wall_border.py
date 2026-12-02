@@ -1,4 +1,5 @@
 """Pane-border widgets and one wall's hover/drag session; layout models stay with the wall."""
+from dataclasses import replace
 import sys
 
 from PySide6.QtCore import QObject, QRect, QRectF, QTimer, Qt
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from . import resize_layout
 from .badge_surface import BadgeSurface
 from .corner_geometry import continuous_path
+from .free_layout import CollapsedLayout
 
 
 class WallPaneBorder(BadgeSurface):
@@ -256,10 +258,12 @@ class WallBorderInteraction(QObject):
             return
         self.cancel()
         if page := self.wall.free_page:
+            area = self.wall._corner_area()
+            displayed = self.wall.layout_control.free_presentation(area)
             widgets = self.wall._preset_widgets()
             cell = next(i for i, w in widgets.items() if w is border.parentWidget())
-            self.drag = dict(border=border, edges=edges, origin=position, cell=cell, page=page,
-                             area=self.wall._corner_area(), dividers=self.wall._divider_rects,
+            self.drag = dict(border=border, edges=edges, origin=position, cell=cell, page=displayed,
+                             collapsed=displayed is not page, area=area, dividers=self.wall._divider_rects,
                              candidate=None, proportional=False)
             border.setFocus(Qt.MouseFocusReason)
             self.set_hover()
@@ -339,7 +343,11 @@ class WallBorderInteraction(QObject):
             self.drag = None
             self.preview.clear()
             page = state['candidate']
-            if page and page != self.wall.free_page:
+            if page and page != state['page']:
+                if state['collapsed']:
+                    area = state['area']
+                    aspect = page.aspect or area.width() / area.height()
+                    page = replace(self.wall.free_page, collapsed=CollapsedLayout.from_panes(aspect, page.panes))
                 self.wall.free_page = page
                 self.wall.free_layouts.applied[self.wall.layout_id] = page
                 self.wall.layout_control.relayout_free()
