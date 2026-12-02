@@ -70,6 +70,7 @@ def main():
     panel.font_slider.setValue(17)
     app.processEvents()
     assert panel._font_size() == 17 and panel.font_value.text() == '17'
+    assert panel.body.document().defaultFont().pixelSize() == 17
     panel.set_font_slider_visible(False)
     assert panel.font_slider.isHidden() and panel.font_value.isHidden() and panel._font_size() == 17
     panel.set_status('正在连接服务器，请稍候')
