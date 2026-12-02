@@ -12,6 +12,9 @@ def wall_state(host):
         slots.append(dict(slot=index, occupied=bool(tile.room.get('room_id')),
                           visible=tile.isVisible(), state=getattr(player, 'state', 'idle'),
                           paused=bool(tile.paused or getattr(player, 'paused', False))))
+        lease = getattr(player, 'caption_playback', None)
+        if lease is not None and lease.active:
+            slots[-1]['caption_playback'] = dict(lease.metrics, position=lease.position())
     return dict(layout=host.wall.layout_id, orientation=host.orientation, slots=slots,
                 playing=sum(row['state'] == 'playing' and not row['paused'] for row in slots),
                 picture_in_picture=host.picture_in_picture.active,

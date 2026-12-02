@@ -457,6 +457,12 @@ context.clear_tile_caption(tile)
 
 `set_tile_caption()` 返回 `False` 表示当前宿主不支持覆盖层，插件应回退到自己的独立字幕窗。字幕正文不写入宿主日志或插件设置。
 
+需要把译文与直播内容对齐时，可调用 `context.begin_caption_playback(tile, source, url)`。传入这格最近一次 `stream.resolved` 的原始 `StreamSource` 和已就绪的 `http://127.0.0.1:端口/路径` 音画中继。此入口仅替换该格播放器的输入，录制等消费者仍使用原始来源。插件负责中继的缓存、时间戳和关闭。
+
+返回的租约通过 `position()` 给出中继容器时间轴上的音频播放秒数，尚未播放、暂停或等待缓存时返回 `None`。`active` 表示此租约是否仍拥有该格。换源、停止和卸载会释放租约。停用同步时调用 `close()` 以恢复普通播放。已被替换的租约可安全重复关闭。每格仅能有一个租约，原来源失效或发生冲突时抛出 `RuntimeError`。
+
+租约的 `update_metrics(mapping)` 可提供 `speech_pts`、`first_zh_error_ms`、`final_zh_error_ms`、`source_error_ms`、`segment_id`、`shown`、`total`、`delay_seconds`。宿主只接受这些字段的有限数值。MCP 的 `get_state` 在该格 `caption_playback` 中返回这些指标和 `position`。
+
 字幕所有者由 PluginManager 维护，公开接口位于 `plugin_types.py`。失活上下文不能再写入字幕，但可以清除仍属于自己的字幕；不会清除后续由其他上下文接管的内容。装载失败、卸载、格子换房和关闭均清理相应字幕。
 
 ## 登录快照与交互状态
