@@ -1323,6 +1323,34 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertFalse(e.add_chat.isChecked())
         e.cancel()
 
+    def test_default_ungroup_shortcut_after_clicking_group(self):
+        w = self.host(0, '2x2')
+        e = self.start_drawing(w)
+        c = e.canvas
+        panes = [Pane('画面', 1, (0, 0, 200, 200)), Pane('画面', 2, (250, 0, 450, 200))]
+        e.commit_edit(panes, 0)
+        QTest.mouseClick(c, Qt.LeftButton, Qt.ControlModifier,
+                         c.tile_rect(panes[1].box).center().toPoint())
+        self.assertEqual(c.indices, {0, 1})
+        if not e.drawer.toggle.isChecked():
+            e.drawer.toggle.click()
+        e.drawer.slide.setCurrentTime(e.drawer.slide.duration())
+        e.drawer.scroll.ensureWidgetVisible(e.group_button)
+        self.assertTrue(e.group_button.isVisible())
+        QTest.mouseClick(e.group_button, Qt.LeftButton)
+        self.assertEqual([pane.group for pane in e.panes], [1, 1])
+        QTest.keyClick(APP.focusWidget(), Qt.Key_G, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertEqual(e.panes, panes)
+        self.assertEqual(c.indices, {0, 1})
+        self.assertIs(APP.focusWidget(), c)
+        QTest.keyClick(APP.focusWidget(), Qt.Key_G, Qt.ControlModifier)
+        self.assertEqual([pane.group for pane in e.panes], [1, 1])
+        QTest.mouseClick(e.ungroup, Qt.LeftButton)
+        self.assertEqual(e.panes, panes)
+        self.assertIs(APP.focusWidget(), c)
+        e.commit_edit([], -1)
+        e.cancel()
+
     def test_drawing_shortcuts_refresh_and_stay_on_the_canvas(self):
         w = self.host(1, '2x2')
         e = self.start_drawing(w)

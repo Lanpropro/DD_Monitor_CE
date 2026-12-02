@@ -684,6 +684,7 @@ class FreeLayoutEditor(QDialog):
         value = max((p.group for p in self.panes), default=0) + 1 if group else 0
         panes = [replace(p, group=value) if i in selected else p for i, p in enumerate(self.panes)]
         self.commit_edit(panes, self.canvas.index, indices=selected)
+        self.canvas.setFocus()
 
     def populate_styles(self):
         self.styles.clear()
