@@ -19,6 +19,7 @@ class DanmakuDocument:
 
     def __init__(self, host):
         self.host = host
+        self._font_selection = ""
         self._emoticon_scales = (100, 100)
         self._medal_style = None
         self._loaded_emoticons = set()
@@ -58,6 +59,7 @@ class DanmakuDocument:
             "dm_type": event.get("dm_type", 0),
             "emoticon_unique": event.get("emoticon_unique") or "",
             "emoticons": event.get("emoticons") or {},
+            "content_parts": event.get("content_parts") or (),
             "bilibili_inline_emoji": event.get("bilibili_inline_emoji") is True,
             "self_sent": bool(event.get("self_sent")),
         }
@@ -110,11 +112,13 @@ class DanmakuDocument:
     def apply_style(self, font_family: str, font_size: int, *, emoticon_scales=(100, 100)) -> None:
         """应用弹幕样式，同步顶部滑块并重排现有消息。"""
         host = self.host
+        self._font_selection = font_family
         host._font_family = font_family or theme.danmaku_font_family()
         host._base_size = max(host.MIN_FONT_SIZE,
                               min(host.MAX_FONT_SIZE, int(font_size or host.BASE_FONT_SIZE)))
         self._emoticon_scales = emoticon_scales
-        host.body.apply_danmaku_font(theme.danmaku_font(host._font_family, host._base_size))
+        # Preserve the legacy panel text. The overlay and medal can still use the bundled default.
+        host.body.apply_danmaku_font(theme.danmaku_font(font_family or theme.FONT_DEFAULT, host._base_size))
         host.font_slider.blockSignals(True)
         host.font_slider.setValue(host._base_size)
         host.font_slider.blockSignals(False)
@@ -143,23 +147,23 @@ class DanmakuDocument:
     def on_font_slider(self, value: int) -> None:
         """面板上拖字号：立刻重排，并通知外面存进配置。"""
         host = self.host
-        host._base_size = int(value)
-        host.font_value.setText(str(host._base_size))
-        if host._blocks:
-            host._render_all()
+        self.apply_style(self._font_selection, value, emoticon_scales=self._emoticon_scales)
         host.fontSizeChanged.emit(host._base_size)
 
     def block_html(self, entry: dict) -> str:
         host = self.host
         size = host._font_size()
         color = "#202630" if theme.is_light() else "#e6e9ee"
-        name = (f'<span style="color:{entry["color"]}">{_escape(entry["uname"])}</span>')
+        picker = getattr(host, 'source_picker', None)
+        prefix, name_color = ('', entry['color']) if picker is None else picker.mix.format_name(
+            entry['room_id'], entry['color'], size)
+        name = f'<span style="color:{name_color}">{_escape(entry["uname"])}</span>'
         mark = (f'<span style="color:{theme.PINK};font-weight:700">▍</span> '
                 if entry.get("self_sent") else "")
         body = host._body_html(entry)
         line_height = self.EMOTICON_LINE_HEIGHT if '<img ' in body else 150
         return (f'<div style="font-size:{size}px;line-height:{line_height}%;margin:0 0 4px 0">'
-                f'{mark}{host._medal_html(entry["medal"])}{name}'
+                f'{mark}{prefix}{host._medal_html(entry["medal"])}{name}'
                 f'<span style="color:{color}">：{body}</span></div>')
 
     def body_html(self, entry: dict) -> str:

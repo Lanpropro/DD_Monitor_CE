@@ -458,18 +458,18 @@ class WallGrid(QWidget):
         desired = dict.fromkeys(panes.all_panels())
         shared = {}
         floating_rooms = {str(tile.room['room_id']) for panel in panes.floating
-                          if (tile := panes.target(panel)) is not None}
+                          if (tile := panes.send_target(panel)) is not None}
         panels = sorted((panel for panel in panes.rendered() if panel not in panes.floating),
                         key=lambda panel: (panel.geometry().bottom(), panel.geometry().right()), reverse=True)
         for panel in panels:
-            tile = panes.target(panel) if self.has_danmaku and self.fullscreen_tile is None else None
+            tile = panes.send_target(panel) if self.has_danmaku and self.fullscreen_tile is None else None
             target = getattr(tile, '_plugin_controls', None)
             room = str(tile.room.get('room_id') or '') if tile is not None else ''
             if target is not None and not target._disposed and room not in shared and room not in floating_rooms:
                 desired[panel] = target
                 shared[room] = target
         for panel in panes.all_panels():
-            tile = panes.target(panel)
+            tile = panes.send_target(panel)
             room = str(tile.room.get('room_id') or '') if tile is not None else ''
             panel._linked_controls = (getattr(tile, '_plugin_controls', None)
                                       if room in floating_rooms else shared.get(room))

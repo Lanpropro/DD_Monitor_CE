@@ -2,13 +2,14 @@
 from dataclasses import replace
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QLineF, QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import motion, theme
-from .free_layout import SIZE, Pane, bounds, insert_style, members, moved, problem, translated
+from .free_layout import DEFAULT_GRID, SIZE, Pane, bounds, grid_marks, insert_style, members, moved, problem, translated
 from .free_layout_rooms import ROOM_MIME, paint_room_identity
 from .free_layout_wall import FreePage
+from .shortcut_actions import DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS
 from .sidebar_drag import ROOM_MIME as FOLLOW_ROOM_MIME
 
 
@@ -174,7 +175,9 @@ class LayoutCanvas(QWidget):
     groupRequested = Signal(bool)
     deleteRequested = Signal()
     escapeRequested = Signal()
+    viewportChanged = Signal()
     message = Signal(str)
+    geometryPreviewed = Signal(object)
 
     def __init__(self, wall=None):
         super().__init__()
@@ -184,18 +187,24 @@ class LayoutCanvas(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.panes = []
         self.direction = '横屏'
+        self.wall_direction = '横屏'
         self.index = self.hover = -1
         self.indices = set()
         self.marquee = None
         self.style_panes = None
         self.wall_margins = None
         self.fitted = False
+        self.frame_aspect = None
         self.locked = False
+        self.drawing_shortcuts = {}
         self.tool = self.drag = self.candidate = None
         self.creation_ratio = None
+        self.aspect_locked = False
         self.outside = self.last_drag_pos = None
         self.from_margin = False
         self.snap = True
+        self.snap_grid = False
+        self.grid_spec = DEFAULT_GRID
         self.guides = SnapGuides(self)
         self.drag_axis = None
         self.show_grid = True
@@ -210,12 +219,24 @@ class LayoutCanvas(QWidget):
         self.drag_aspect = None
         self.drop_preview = None
 
-    def frame(self):
+    def available_frame(self):
         if self.wall_margins is not None:
             area = QRectF(self.rect().marginsRemoved(self.wall_margins))
-            return FreePage.board(area, self.direction == '竖屏') if self.fitted else area
+            if self.direction == self.wall_direction:
+                return area
+            return FreePage.board(area, self.direction == '竖屏')
         area = QRectF(self.rect()).adjusted(15, 16, -15, -16)
         return FreePage.board(area, self.direction == '竖屏')
+
+    def frame(self):
+        area = self.available_frame()
+        if self.frame_aspect is not None or self.fitted:
+            return FreePage.board(area, self.direction == '竖屏', self.frame_aspect)
+        return area
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.viewportChanged.emit()
 
     def tile_rect(self, box):
         frame = self.frame()
@@ -277,12 +298,9 @@ class LayoutCanvas(QWidget):
             p.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
             p.drawRect(frame)
         if self.show_grid and not self.locked:
-            for axis in range(1, 12):
-                x = frame.left() + axis * frame.width() / 12
-                p.drawLine(QPointF(x, frame.top()), QPointF(x, frame.bottom()))
-            for axis in range(1, 8):
-                y = frame.top() + axis * frame.height() / 8
-                p.drawLine(QPointF(frame.left(), y), QPointF(frame.right(), y))
+            for axis, divisions in enumerate(self.grid_spec):
+                for mark in grid_marks(divisions):
+                    p.drawLine(self.guides.line(axis, mark))
         panes = self.candidate if self.candidate is not None else self.panes
         selected = self.indices
         if self.drag and self.tool and self.candidate:
@@ -460,17 +478,27 @@ class LayoutCanvas(QWidget):
 
     def set_snap(self, enabled):
         self.snap = enabled
-        if not enabled:
-            self.guides.show_matches([None, None])
+        self.guides.show_matches([None, None])
+
+    def set_grid_snap(self, enabled):
+        self.snap_grid = enabled
+        self.guides.show_matches([None, None])
+
+    def set_grid_spec(self, spec):
+        self.grid_spec = spec
+        self.guides.show_matches([None, None])
+        self.update()
 
     def proposal(self, pos, modifiers):
         shift = bool(modifiers & Qt.ShiftModifier)
         (ox, oy), edge = self.drag
         x, y = self.units(pos)
-        peers = [p for i, p in enumerate(self.panes) if self.tool or i not in self.indices]
+        peers = [p for i, p in enumerate(self.panes) if self.tool or i not in self.indices] if self.snap else []
         marks = []
-        for axis in (0, 1):
-            targets = {0, SIZE // 2, SIZE}
+        for axis, divisions in enumerate(self.grid_spec):
+            targets = {0, SIZE // 2, SIZE} if self.snap else set()
+            if self.snap_grid:
+                targets.update(grid_marks(divisions))
             for p in peers:
                 a, b = p.box[axis::2]
                 targets.update((a, (a + b) // 2, b))
@@ -479,7 +507,7 @@ class LayoutCanvas(QWidget):
         matches = [None, None]
 
         def offset(axis, values, delta, track=True):
-            if not self.snap:
+            if not marks[axis]:
                 return delta
             held = self.guides.matches[axis] if track else None
             adjusted, match = snap_offset(values, delta, marks[axis], (fx, fy)[axis], held)
@@ -544,7 +572,7 @@ class LayoutCanvas(QWidget):
             if len(self.indices) > 1:
                 result = translated(self.panes, self.indices, dx, dy)
             else:
-                result = moved(self.panes, self.index, edge, dx, dy, proportional=shift)
+                result = moved(self.panes, self.index, edge, dx, dy, proportional=self.aspect_locked or shift)
             box = bounds([result[i] for i in self.indices])
 
         # Clamping and proportional sizing can supersede a pointer snap.
@@ -562,31 +590,38 @@ class LayoutCanvas(QWidget):
             self.last_drag_pos = pos
             self.candidate = self.proposal(pos, modifiers)
             self.reason = problem(self.candidate)
+            if not self.tool and len(self.indices) == 1:
+                self.geometryPreviewed.emit(self.candidate[self.index].box)
             self.update()
 
+    def drawing_shortcut(self, action):
+        return self.drawing_shortcuts.get(action, DEFAULT_SHORTCUTS[action])
+
+    def _drawing_action(self, event):
+        pressed = QKeySequence(event.keyCombination()).toString()
+        return next((action for action in DRAWING_SHORTCUTS
+                     if pressed and pressed == self.drawing_shortcut(action)), None)
+
     def event(self, event):
-        if (event.type() == QEvent.ShortcutOverride and event.key() == Qt.Key_Delete
-                and event.modifiers() == Qt.NoModifier):
+        # Canvas bindings take precedence over window shortcuts with the same key.
+        if event.type() == QEvent.ShortcutOverride and self._drawing_action(event):
             event.accept()
             return True
-        # The host also registers Esc as a window shortcut for leaving fullscreen.
-        if event.type() == QEvent.ShortcutOverride and not self.locked:
-            if (event.key() == Qt.Key_Escape or
-                    event.key() == Qt.Key_G and event.modifiers() in
-                    (Qt.ControlModifier, Qt.ControlModifier | Qt.ShiftModifier)):
-                event.accept()
-                return True
         return super().event(event)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Delete and event.modifiers() == Qt.NoModifier:
+        action = self._drawing_action(event)
+        if action in ('drawing_delete', 'drawing_delete_alt'):
             if self.indices and not self.locked and not self.drag and not event.isAutoRepeat():
                 self.deleteRequested.emit()
             event.accept()
-        elif event.key() == Qt.Key_Escape:
+        elif action == 'drawing_cancel':
             self.escapeRequested.emit()
-        elif event.key() == Qt.Key_G and event.modifiers() & Qt.ControlModifier and not self.locked:
-            self.groupRequested.emit(not bool(event.modifiers() & Qt.ShiftModifier))
+            event.accept()
+        elif action in ('drawing_group', 'drawing_ungroup'):
+            if not self.locked:
+                self.groupRequested.emit(action == 'drawing_group')
+            event.accept()
         elif event.key() in (Qt.Key_Shift, Qt.Key_Alt) and self.last_drag_pos is not None:
             flag = Qt.AltModifier if event.key() == Qt.Key_Alt else Qt.ShiftModifier
             self.preview_drag(self.last_drag_pos, event.modifiers() | flag)
@@ -651,6 +686,8 @@ class LayoutCanvas(QWidget):
         self.drag = self.candidate = None
         self.reason = ''
         if reason:
+            if not self.tool and len(self.indices) == 1:
+                self.geometryPreviewed.emit(self.panes[self.index].box)
             self.message.emit(reason)
         else:
             self.committed.emit(proposal, index)

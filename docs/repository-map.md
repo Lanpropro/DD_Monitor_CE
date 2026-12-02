@@ -431,6 +431,7 @@
 - `dev/accept_live_translate.py`
 - `dev/selfcheck_live_translate_acceptance.py`
 - `dev/selfcheck_video_caption.py`
+- `dev/selfcheck_caption_playback.py`
 - `dev/selfcheck_video_danmaku.py`
 - `dev/selfcheck_danmaku_color.py`
 - `dev/selfcheck_video_danmaku_controls.py`
@@ -547,6 +548,7 @@
 ### 版本说明
 
 - `docs/releases/RELEASE-v1.1.md`
+- `docs/releases/RELEASE-v1.1.1.md`
 - `docs/releases/RELEASE-v1.0.1.md`
 - `docs/releases/RELEASE-v1.0.md`
 

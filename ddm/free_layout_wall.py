@@ -6,7 +6,8 @@ import re
 from PySide6.QtCore import QIODevice, QRect, QRectF, QSaveFile
 
 from .data_paths import user_home
-from .free_layout import DIRECTIONS, SIZE, decode_panes, encode, moved, problem, read_design
+from .free_layout import CollapsedLayout, DIRECTIONS, SIZE, decode_panes, encode, layout_aspect, moved, problem, read_drawing
+from .free_layout_adapt import adapt_collapsed
 
 PAGE_KEY = re.compile(r'free:([0-9a-f]{32}):(landscape|portrait)')
 
@@ -21,12 +22,15 @@ class FreePage:
     name: str
     panes: tuple
     fitted: bool = False
+    aspect: float | None = None
+    collapsed: CollapsedLayout | None = None
 
     @classmethod
-    def ordered(cls, name, panes, fitted=False):
+    def ordered(cls, name, panes, fitted=False, aspect=None, collapsed=None):
         # Stable video numbers map to consecutive real player slots. Chat cells
         # follow them and never allocate hidden players.
-        return cls(name, tuple(sorted(panes, key=lambda p: (p.kind == '弹幕', p.number))), fitted)
+        return cls(name, tuple(sorted(panes, key=lambda p: (p.kind == '弹幕', p.number))),
+                   fitted, aspect, collapsed)
 
     @classmethod
     def from_state(cls, state):
@@ -35,10 +39,23 @@ class FreePage:
         panes = decode_panes(state.get('panes'))
         if not panes:
             raise ValueError('自由布局为空')
-        return cls.ordered(state['name'], panes, state.get('fitted', True))
+        return cls.ordered(state['name'], panes, state.get('fitted', True), layout_aspect(state.get('aspect')),
+                           CollapsedLayout.read(state.get('collapsed'), panes))
 
     def state(self):
-        return dict(name=self.name, panes=[asdict(p) for p in self.panes], fitted=self.fitted)
+        state = dict(name=self.name, panes=[asdict(p) for p in self.panes], fitted=self.fitted)
+        if self.aspect is not None:
+            state['aspect'] = self.aspect
+        if self.collapsed is not None:
+            state['collapsed'] = self.collapsed.state()
+        return state
+
+    def for_collapsed(self, width, height, portrait, expanded_aspect):
+        if self.collapsed is not None and (panes := self.collapsed.apply(self.panes)) is not None:
+            return replace(self, panes=tuple(panes), fitted=True, aspect=self.collapsed.aspect, collapsed=None)
+        source = self.aspect or (self.default_aspect(portrait) if self.fitted else expanded_aspect)
+        return replace(self, panes=adapt_collapsed(self.panes, source, width, height, portrait),
+                       fitted=False, aspect=None, collapsed=None)
 
     @cached_property
     def video_count(self):
@@ -59,10 +76,14 @@ class FreePage:
                                          if i in self.sources else p for i, p in enumerate(self.panes)))
 
     @staticmethod
-    def board(area, portrait):
+    def default_aspect(portrait):
+        return 9 / 16 if portrait else 16 / 9
+
+    @staticmethod
+    def board(area, portrait, aspect=None):
         # Fit the designed board into the available wall. Round shared endpoints
         # together so adjacent panes meet and a 16:9 video stays 16:9.
-        aspect = 9 / 16 if portrait else 16 / 9
+        aspect = aspect or FreePage.default_aspect(portrait)
         w = min(area.width(), area.height() * aspect)
         h = w / aspect
         x = area.x() + (area.width() - w) / 2
@@ -70,9 +91,9 @@ class FreePage:
         return QRectF(x, y, w, h)
 
     @classmethod
-    def expand_fitted(cls, panes, area, portrait):
+    def expand_fitted(cls, panes, area, portrait, aspect=None):
         """Express the old board's four edges in whole-wall coordinates."""
-        board = cls.board(area, portrait)
+        board = cls.board(area, portrait, aspect)
 
         def x(value):
             return round(((board.left() - area.left())*SIZE + value*board.width()) / area.width())
@@ -83,7 +104,7 @@ class FreePage:
         return [replace(p, box=(x(p.box[0]), y(p.box[1]), x(p.box[2]), y(p.box[3]))) for p in panes]
 
     def resized(self, cell, edges, delta, area, portrait, proportional):
-        board = self.board(area, portrait) if self.fitted else QRectF(area)
+        board = self.board(area, portrait, self.aspect) if self.fitted else QRectF(area)
         if board.isEmpty():
             return None
         panes = moved(self.panes, cell, ''.join(edge[0] for edge in edges),
@@ -91,7 +112,7 @@ class FreePage:
         return None if problem(panes) else replace(self, panes=tuple(panes))
 
     def geometry(self, area, portrait):
-        board = self.board(area, portrait) if self.fitted else area
+        board = self.board(area, portrait, self.aspect) if self.fitted else area
         x, y, w, h = board.getRect()
         rects = {}
         for i, p in enumerate(self.panes):
@@ -134,10 +155,11 @@ class FreeLayouts:
 
     def read(self, path):
         try:
-            name, pages, fitted = read_design(path.read_text(encoding='utf-8-sig'))
+            name, pages, fitted, aspects, collapsed = read_drawing(path.read_text(encoding='utf-8-sig'))
         except (KeyError, TypeError, ValueError, OSError):
             return {}
-        return {f'free:{path.stem}:{orientation}': FreePage.ordered(name, pages[d], d in fitted)
+        return {f'free:{path.stem}:{orientation}': FreePage.ordered(
+                    name, pages[d], d in fitted, aspects.get(d), collapsed.get(d))
                 for d, orientation in zip(DIRECTIONS, ('landscape', 'portrait')) if pages[d]}
 
     def available(self):
@@ -157,7 +179,7 @@ class FreeLayouts:
             raise ValueError('请选择绘制的布局')
         path = self.directory / (match[1] + '.json')
         try:
-            name, pages, fitted = read_design(path.read_text(encoding='utf-8-sig'))
+            name, pages, fitted, aspects, collapsed = read_drawing(path.read_text(encoding='utf-8-sig'))
         except FileNotFoundError:
             return
         except (KeyError, TypeError) as error:
@@ -165,8 +187,10 @@ class FreeLayouts:
         direction = '横屏' if match[2] == 'landscape' else '竖屏'
         pages[direction] = []
         fitted.discard(direction)
+        aspects.pop(direction, None)
+        collapsed.pop(direction, None)
         if any(pages.values()):
-            write_design(path, encode(name, pages, fitted))
+            write_design(path, encode(name, pages, fitted, aspects=aspects, collapsed=collapsed))
         else:
             path.unlink(missing_ok=True)
 

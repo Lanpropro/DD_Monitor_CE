@@ -103,6 +103,7 @@ class TilePlayer(QObject):
         self._bound = False
         self._bound_hwnd = 0
         self._media = None
+        self.caption_playback = None
         self._hls_proxy = None
         self.diagnostic_room = ""
         self.play_session = ""
@@ -259,12 +260,13 @@ class TilePlayer(QObject):
             self._startup_buffering = True
         self._play_media(url, profile, headers, options)
 
-    def _play_media(self, url, profile, headers, options) -> None:
-        self._stop_media()
+    def _play_media(self, url, profile, headers, options, *, caption_playback=None) -> None:
+        self._stop_media(url)
+        self.caption_playback = caption_playback
         self.bind()
         self.url = url
-        self.stream_profile = profile
-        self.play_session = uuid.uuid4().hex[:8]
+        self.stream_profile = self._play_request[1] if caption_playback is not None else profile
+        session_id = self.play_session = uuid.uuid4().hex[:8]
         self._reported_video_resolution = ''
         self.source_failure = ""
         self.paused = False
@@ -319,6 +321,8 @@ class TilePlayer(QObject):
         self._last_picture = self._last_time = None
         self._stall_ticks = self._frozen_ticks = 0
         self._set_state("connecting")
+        if self.play_session != session_id or self._media is None:
+            return  # A synchronous listener may have stopped or replaced this load.
         self._watch.start()
         self._picture_watch.start()
         self._live_catchup = (not self.silent and profile in BILI_PROFILES
@@ -334,7 +338,10 @@ class TilePlayer(QObject):
             self.player.command("loadfile", self._media, "replace")
             self._set("pause", self.paused)
 
-    def _stop_media(self):
+    def _stop_media(self, next_url=None):
+        lease, self.caption_playback = self.caption_playback, None
+        if lease is not None:
+            lease.detach(next_url)
         self._catchup_watch.stop()
         self._set_catchup_speed(1.0)
         self._live_catchup = False
@@ -612,8 +619,14 @@ class TilePlayer(QObject):
         mode = "none"
         self.decode_mode = mode
         self._decode_tried.add(mode)
-        url, profile, headers, options = self._play_request
-        self._play_media(url, profile, headers, options)
+        if self.caption_playback is not None:
+            # The caption relay has one consumer. Reconfigure the current
+            # decoder in place so audio, its media clock and the lease survive.
+            self._set("hwdec", HWDEC[mode])
+            self._decoder_error = False
+        else:
+            url, profile, headers, options = self._play_request
+            self._play_media(url, profile, headers, options)
         self.decoderFallback.emit(mode)
         return True
 

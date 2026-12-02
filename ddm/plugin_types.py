@@ -185,6 +185,7 @@ class PluginContext:
         self.name = name
         self._active = not manager._unloaded
         self._recording = None
+        self._caption_playbacks = set()
         self._caption_edits = weakref.WeakKeyDictionary()
         manager._contexts.add(self)
 
@@ -203,8 +204,15 @@ class PluginContext:
         return retain(factory, prepared, self)
 
     def _clear_media_sources(self):
+        for lease in tuple(self._caption_playbacks):
+            lease.close()
         from .media_sources import revoke
         revoke(self)
+
+    def begin_caption_playback(self, tile, source, url):
+        """Use a local synchronized AV source on this tile until close or replacement."""
+        from .caption_playback import begin
+        return begin(self, tile, source, url)
 
     def register_danmaku_sender(self, sender: DanmakuSender) -> None:
         self._manager.register_danmaku_sender(self.name, sender)

@@ -1,8 +1,10 @@
 """设置里的插件卡片使用实际插件接口，启用选择自动保存。"""
 import os
+import subprocess
 import sys
 import tempfile
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +16,9 @@ sys.path.insert(0, REPO)
 
 from ddm import plugins as plugin_api  # noqa: E402
 from ddm.dialogs import PluginRemovePrompt, SettingsDialog  # noqa: E402
+from ddm.plugin_packages import pending_removals  # noqa: E402
 from ddm.plugin_store_ui import PluginStoreLogo  # noqa: E402
+from ddm.plugin_updates import pending_versions  # noqa: E402
 
 
 def write_plugin(root, folder, source):
@@ -22,6 +26,110 @@ def write_plugin(root, folder, source):
     os.makedirs(path)
     with open(os.path.join(path, "plugin.py"), "w", encoding="utf-8") as handle:
         handle.write(source)
+
+
+def check_locked_removal():
+    with tempfile.TemporaryDirectory(prefix='ddm_plugin_removal_') as temporary:
+        root = Path(temporary)
+        source = 'from ddm.plugins import Plugin\nplugin = Plugin()\n'
+        write_plugin(root, 'locked', source)
+        write_plugin(root, 'other', source)
+        update = root / '.updates' / 'locked'
+        payload = root / 'locked' / 'payload.dll'
+        payload.write_bytes(b'fixture')
+        manager = plugin_api.PluginManager(plugins_dir=root, enabled=['locked', 'other'])
+        manager.plugin_settings['locked'] = {'fixture': True}
+        manager.load()
+        assert 'locked' in {item.context.name for item in manager.plugins}
+        write_plugin(root / '.updates', 'locked', source)
+        (update / 'plugin.json').write_text(
+            '{"id":"locked","name":"Locked","description":"Test","version":"2.0"}', encoding='utf-8')
+        assert pending_versions(manager) == {'locked': '2.0'}
+
+        # On Windows a normal open file handle denies delete sharing. Use a
+        # synthetic sharing violation only on platforms without that behavior.
+        sharing_error = PermissionError('fixture sharing violation')
+        sharing_error.winerror = 32
+        simulate_lock = (nullcontext() if sys.platform == 'win32'
+                         else patch('ddm.plugin_packages.os.rename', side_effect=sharing_error))
+        dialog = SettingsDialog({}, {}, plugin_manager=manager)
+        dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['plugins'])
+        card = dialog.plugin_page.checks['locked'].parentWidget()
+        delete = next(button for button in card.findChildren(QPushButton) if button.text() == '删除')
+        with payload.open('rb'), simulate_lock, \
+                patch.object(PluginRemovePrompt, 'exec', return_value=PluginRemovePrompt.Accepted):
+            delete.click()
+            assert pending_removals(root) == {'locked'}
+            check = dialog.plugin_page.checks['locked']
+            assert not check.isEnabled() and not check.isChecked()
+            assert dialog.confirm_button.text() == '重启以应用'
+            assert not dialog.confirm_button.isHidden()
+            assert pending_versions(manager) == {} and update.is_dir()
+            restarted = plugin_api.PluginManager(plugins_dir=root, enabled=manager.enabled)
+            restarted.plugin_settings = manager.plugin_settings.copy()
+            restarted.load()
+            assert {item.context.name for item in restarted.plugins} == {'other'}
+            pending = next(item for item in restarted.catalog() if item['id'] == 'locked')
+            assert pending['status'] == '待重启卸载' and '卸载尚未完成' in pending['reason']
+
+        finished = plugin_api.PluginManager(plugins_dir=root, enabled=restarted.enabled)
+        finished.plugin_settings = restarted.plugin_settings.copy()
+        finished.load()
+        assert not pending_removals(root) and not (root / 'locked').exists() and not update.exists()
+        assert 'locked' not in finished.enabled and 'locked' not in finished.plugin_settings
+        assert {item['id'] for item in finished.catalog()} == {'other'}
+        after_restart = SettingsDialog({}, {}, plugin_manager=finished)
+        assert not after_restart.plugin_page.needs_restart()
+        for window in (dialog, after_restart):
+            window.deleteLater()
+
+
+def check_restart_waits_for_lock_owner():
+    if sys.platform != 'win32':
+        return
+    from ddm import app as host
+
+    with tempfile.TemporaryDirectory(prefix='ddm_plugin_restart_') as temporary:
+        root = Path(temporary)
+        write_plugin(root, 'locked', 'raise AssertionError("pending plugin must not load")\n')
+        owner_script = '''import sys
+from pathlib import Path
+from ddm.plugins import PluginManager
+root = Path(sys.argv[1])
+with (root / 'locked' / 'plugin.py').open('rb'):
+    assert not PluginManager(plugins_dir=root).remove_plugin('locked')
+    print('queued', flush=True)
+    sys.stdin.read(1)
+'''
+        restart_script = '''import sys
+from pathlib import Path
+from ddm.plugin_packages import pending_removals, wait_for_removal_restart
+from ddm.plugins import PluginManager
+print('waiting', flush=True)
+wait_for_removal_restart(sys.argv)
+root = Path(sys.argv[1])
+PluginManager(plugins_dir=root).load()
+assert not pending_removals(root) and not (root / 'locked').exists()
+'''
+        with subprocess.Popen([sys.executable, '-c', owner_script, temporary],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=REPO) as owner:
+            assert owner.stdout.readline().strip() == 'queued'
+            with patch.object(host.QProcess, 'startDetached', return_value=(True, 123)) as launch, \
+                    patch.object(sys, 'argv', ['main.py', temporary]), \
+                    patch.object(host.os, 'getpid', return_value=owner.pid):
+                assert host._launch_restart(pending_plugin_removal=True)
+            restart_args = launch.call_args.args[1][1:]
+            with subprocess.Popen([sys.executable, '-c', restart_script, *restart_args],
+                                  stdout=subprocess.PIPE, text=True, cwd=REPO) as restarted:
+                assert restarted.stdout.readline().strip() == 'waiting'
+                try:
+                    restarted.wait(timeout=0.25)
+                except subprocess.TimeoutExpired:
+                    pass
+                else:
+                    raise AssertionError('Restart must wait while the old process still holds the file')
+                owner.stdin.close()
+                assert owner.wait(timeout=5) == 0 and restarted.wait(timeout=5) == 0
 
 
 def main():
@@ -108,7 +216,7 @@ def main():
         assert installed.pop("icon_png")
         assert installed == {
             "id": "new_plugin", "name": "新插件", "description": "来自清单",
-            "version": "2.0", "icon_png": "", "enabled": True, "status": "待重启", "reason": ""}
+            "version": "2.0", "enabled": True, "status": "待重启", "reason": ""}
         assert "new_plugin" in manager.enabled
         restarted = plugin_api.PluginManager(plugins_dir=root, enabled=manager.enabled)
         restarted.load()
@@ -211,8 +319,11 @@ def main():
         except ValueError:
             pass
         dialog.deleteLater()
+    with patch('ddm.online_ui.PluginStorePage.refresh_catalog'):
+        check_locked_removal()
+    check_restart_waits_for_lock_owner()
     app.processEvents()
-    print("插件卡片、状态和启用选择：通过")
+    print("插件卡片、状态、启用选择和占用后的自动卸载：通过")
 
 
 if __name__ == "__main__":

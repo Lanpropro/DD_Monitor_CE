@@ -1,13 +1,13 @@
 """Main window app shortcuts; window remains the only state and Qt lifetime owner."""
 import sys
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut, QWindow
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QTextEdit, QWidget
 from . import window_fullscreen
 from .playback_controls import VolumeButton
 from .sidebar_hit_test import widget_at
 from .shortcut_actions import (
-    DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
+    DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
     LAYOUT_HEIGHT_SHORTCUTS, LAYOUT_RESIZE_SHORTCUTS, WHEEL_SHORTCUTS,
     matches_wheel, wheel_action_step, wheel_volume_step
 )
@@ -22,6 +22,8 @@ FLOAT_PLAYBACK_ACTIONS = ('focus', 'mute', 'audio_cycle', 'record', 'screenshot'
 
 
 class AppShortcuts(QObject):
+    bindingsChanged = Signal(dict)
+
     def __init__(self, host):
         super().__init__(host)
         self.host = host
@@ -51,7 +53,8 @@ class AppShortcuts(QObject):
             if host._fullscreen_tile is not None else set()
         )
         sequences = [value for key, value in host.shortcuts.items()
-                     if key not in WHEEL_SHORTCUTS + FULLSCREEN_VOLUME_SHORTCUTS and not key.startswith('pip_')]
+                     if key not in WHEEL_SHORTCUTS + FULLSCREEN_VOLUME_SHORTCUTS + DRAWING_SHORTCUTS
+                     and not key.startswith('pip_')]
         sequences.extend(fullscreen_volume)
         if host.shortcuts.get("danmaku_input") == "Return":
             sequences.append("Enter")
@@ -85,6 +88,7 @@ class AppShortcuts(QObject):
         for floating in host.wall.pane_danmaku.floating_windows():
             self.refresh_floating_shortcuts(floating)
         host._sync_input_shortcuts()
+        self.bindingsChanged.emit(host.shortcuts)
 
     def refresh_floating_shortcuts(self, floating):
         shortcuts = getattr(self.host, 'shortcuts', DEFAULT_SHORTCUTS)

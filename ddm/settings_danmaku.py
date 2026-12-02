@@ -46,7 +46,9 @@ class DanmakuSettingsPage(QWidget):
         font = SettingsSection('弹幕字体与记录')
         font.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         grid = font.grid
+        theme.danmaku_font_family()  # Register the bundled font before enumerating the choices.
         self.font_box = FontSelectControl()
+        self.font_box.insertItem(0, '默认')
         self.font_box.setFixedWidth(theme.SETTINGS_STEPPER_WIDTH)
         self.font_box.setAccessibleName('弹幕字体')
         font_label = QLabel('弹幕字体')
@@ -54,9 +56,15 @@ class DanmakuSettingsPage(QWidget):
         font_label.setToolTip(font_hint)
 
         def update_font_tooltip(family):
-            self.font_box.setToolTip(f'{family}\n{font_hint}')
+            description = ('默认弹幕栏使用微软雅黑 UI，画面弹幕使用思源黑体。'
+                           if self.font_box.currentIndex() == 0 else family)
+            self.font_box.setToolTip(f'{description}\n{font_hint}')
 
-        self.font_box.setCurrentFont(QFont(str(settings.get('danmaku_font') or theme.danmaku_font_family())))
+        family = str(settings.get('danmaku_font') or '')
+        if family:
+            self.font_box.setCurrentFont(QFont(family))
+        else:
+            self.font_box.setCurrentIndex(0)
         update_font_tooltip(self.font_box.currentText())
         self.font_box.currentTextChanged.connect(update_font_tooltip)
         grid.addWidget(font_label, 0, 0)
@@ -129,7 +137,7 @@ class DanmakuSettingsPage(QWidget):
         def refresh_emoticon_preview():
             general_scale = general.value()
             emoji_scale = general_scale if self.emoticon_scales_linked.isChecked() else emoji.value()
-            self.emoticon_preview.apply_style(self.font_box.currentFont().family(), self.size_spin.value(),
+            self.emoticon_preview.apply_style(self._selected_font_family(), self.size_spin.value(),
                                               emoticon_scales=(general_scale, emoji_scale))
 
         def refresh_preview_layout():
@@ -151,6 +159,20 @@ class DanmakuSettingsPage(QWidget):
         self.emoticon_preview.heightChanged.connect(refresh_preview_layout, Qt.QueuedConnection)
         self.emoticon_scales_linked.toggled.connect(update_link)
         update_link(self.emoticon_scales_linked.isChecked())
+        mixed = SettingsSection('混合弹幕')
+        self.mix_switches = {}
+        for row, (key, text) in enumerate((
+                ('danmaku_mix_show_avatar', '显示消息来源的主播头像'),
+                ('danmaku_mix_color_names', '按来源为发言者昵称着色'))):
+            label = QLabel(text)
+            label.setWordWrap(True)
+            switch = ToggleSwitch(text)
+            switch.setChecked(settings.get(key, config.DEFAULT_SETTINGS[key]) is True)
+            label.setBuddy(switch)
+            mixed.grid.addWidget(label, row, 0)
+            mixed.grid.addWidget(switch, row, 1, Qt.AlignRight)
+            self.mix_switches[key] = switch
+        self.sections.add_section('danmaku_mix', mixed)
         floating = SettingsSection('弹幕浮窗')
         self.float_cell_mode = SegmentedControl((('reserve', '保留收回按钮'), ('reuse', '用于直播画面')),
             'reuse' if settings.get('danmaku_float_reuse_cell', False) else 'reserve')
@@ -537,9 +559,11 @@ class DanmakuSettingsPage(QWidget):
     def reset(self) -> None:
         from . import config as config_module
 
-        self.font_box.setCurrentFont(QFont(theme.danmaku_font_family()))
+        self.font_box.setCurrentIndex(0)
         self.size_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_font_size"]))
         self.font_slider_visible.setChecked(config_module.DEFAULT_SETTINGS["danmaku_font_slider_visible"])
+        for key, switch in self.mix_switches.items():
+            switch.setChecked(config_module.DEFAULT_SETTINGS[key])
         self.emoticon_scales_linked.setChecked(config_module.DEFAULT_SETTINGS["danmaku_emoticon_scales_linked"])
         for key, spin in self.emoticon_scale_spins.items():
             spin.setValue(config_module.DEFAULT_SETTINGS[key])
@@ -573,15 +597,16 @@ class DanmakuSettingsPage(QWidget):
         self.blocked_users.set_users([])
         self.blocked_users.changed.emit()
 
+    def _selected_font_family(self) -> str:
+        return self.font_box.currentText() if self.font_box.currentIndex() > 0 else ''
+
     def values(self) -> dict:
-        family = self.font_box.currentFont().family()
-        if family == theme.danmaku_font_family():
-            family = ""                     # 空值使用内置默认弹幕字体
         words = [line.strip() for line in self.block_edit.toPlainText().splitlines()]
         return {
-            "danmaku_font": family,
+            "danmaku_font": self._selected_font_family(),
             "danmaku_font_size": int(self.size_spin.value()),
             "danmaku_font_slider_visible": self.font_slider_visible.isChecked(),
+            **{key: switch.isChecked() for key, switch in self.mix_switches.items()},
             **{key: spin.value() for key, spin in self.emoticon_scale_spins.items()},
             "danmaku_emoticon_scales_linked": self.emoticon_scales_linked.isChecked(),
             "danmaku_float_reuse_cell": self.float_cell_mode.value() == 'reuse',
