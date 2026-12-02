@@ -97,7 +97,7 @@ class DanmakuFloatTabs(QTabBar):
         self._sources[panel] = source
         self.setTabToolTip(index, name)
         self._set_tab_label(index)
-        if anchor.avatar is not None:
+        if anchor.face_key is not None:
             icon = QIcon(anchor.avatar.pixmap())
         else:
             image = QPixmap(self.iconSize())

@@ -198,6 +198,7 @@ class DanmakuFloatWindow(QWidget):
         panel.setProperty('customControlSurface', bool(enabled))
         _repolish(panel)
         panel.body.viewport().setAutoFillBackground(not enabled)
+        panel.super_chat_drawer.set_floating_glass(bool(enabled))
         panel.update()
 
     def _sync_glass(self):
@@ -508,7 +509,7 @@ class DanmakuFloatWindow(QWidget):
         painter.fillPath(outline, color)
         panel = self.stack.currentWidget()
         if self.property('danmakuFloatGlass') and panel is not None:
-            text_top = panel.body.viewport().mapTo(self, QPoint()).y()
+            text_top = panel.header.mapTo(self, QPoint(0, panel.header.height())).y()
             # Fade under the header and share the outer contour so the scrim cannot draw an inner box.
             scrim = QLinearGradient(0, text_top, 0, text_top + self.CORNER_RADIUS)
             color.setAlpha(0)

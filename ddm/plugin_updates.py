@@ -7,6 +7,7 @@ import tempfile
 from .update_version import plugin_version_key, version_key
 from .file_ops import replace_directory
 from .plugin_manifest import RETIRED_BUNDLED_PLUGINS, UNLISTED_STORE_PLUGINS
+from .plugin_packages import pending_removals
 from .version import VERSION
 
 
@@ -20,6 +21,8 @@ def stage(manager, archive, plugin_id, expected_version):
     from .plugins import PluginManager, read_manifest
     if plugin_id in RETIRED_BUNDLED_PLUGINS:
         raise ValueError('此功能已由本体提供')
+    if plugin_id in pending_removals(manager.plugins_dir):
+        raise ValueError('插件正在等待卸载，请先重启软件')
     target = Path(manager.plugins_dir) / plugin_id
     if not target.is_dir() or target.is_symlink():
         raise ValueError('待升级插件不存在或目录无效')
@@ -48,9 +51,10 @@ def pending_versions(manager):
     from .plugins import PLUGIN_ID, read_manifest
     root = Path(manager.plugins_dir) / '.updates'
     result = {}
-    if root.is_dir() and not root.is_symlink():
+    if root.is_dir() and not root.is_symlink() and not root.is_junction():
+        removing = pending_removals(manager.plugins_dir)
         for folder in root.iterdir():
-            if folder.name in RETIRED_BUNDLED_PLUGINS:
+            if folder.name in RETIRED_BUNDLED_PLUGINS or folder.name in removing:
                 continue
             if folder.is_dir() and not folder.is_symlink() and PLUGIN_ID.fullmatch(folder.name):
                 try:

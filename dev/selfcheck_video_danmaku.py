@@ -282,11 +282,10 @@ def check_quick_occlusion(app):
 def check_quick_surface_recovery(app):
     from ddm.video_danmaku_quick import QuickDanmakuLayer
 
-    parent = Mock()
-    parent.width.return_value, parent.height.return_value = 800, 450
-    parent.mapToGlobal.return_value = QPoint(120, 80)
-    parent.isVisible.return_value = True
-    parent.window.return_value.isMinimized.return_value = False
+    parent = QWidget()
+    parent.setAttribute(Qt.WA_DontShowOnScreen)
+    parent.setGeometry(120, 80, 800, 450)
+    parent.show()
     layer = SimpleNamespace(parent=parent, window=Mock(), stage=Mock(), _presentation_window=None,
                             _presentation_changing=False, raise_=Mock(),
                             _surface_reset=QTimer(), _surface_dirty=False, _empty_hide=Mock(),
@@ -314,35 +313,36 @@ def check_quick_surface_recovery(app):
         layer.window.show.assert_called_once()
         assert not layer._surface_dirty and not layer._surface_reset.isActive()
     for state in (Qt.WindowMaximized, Qt.WindowFullScreen):
-        parent.windowState.return_value = state
+        parent.setWindowState(state)
         QuickDanmakuLayer.eventFilter(layer, parent, QWindowStateChangeEvent(Qt.WindowNoState))
         assert layer._surface_reset.isActive()
         QTest.qWait(160)
     layer.window.reset_mock()
-    parent.isVisible.return_value = False
+    parent.hide()
     layer.reset_surface()
     QTest.qWait(160)
     assert layer._surface_dirty
     layer.window.destroy.assert_not_called()
-    parent.isVisible.return_value = True
+    parent.show()
     layer.show()
     layer.window.show.assert_not_called()
     QTest.qWait(160)
     layer.window.destroy.assert_called_once()
     assert not layer._surface_dirty
     layer.window.reset_mock()
-    parent.window.return_value.isMinimized.return_value = True
+    parent.showMinimized()
     layer.reset_surface()
     QTest.qWait(160)
     layer.window.destroy.assert_not_called()
-    parent.window.return_value.isMinimized.return_value = False
+    parent.showNormal()
     layer.show()
     QTest.qWait(160)
     layer.window.destroy.assert_called_once()
     layer.window.reset_mock()
     assert not QuickDanmakuLayer.eventFilter(layer, parent, QEvent(QEvent.Move))
     assert not layer._surface_reset.isActive(), 'Ordinary moves must not recreate surfaces'
-    layer.window.setGeometry.assert_called_with(120, 80, 800, 450)
+    position = parent.mapToGlobal(QPoint())
+    layer.window.setGeometry.assert_called_with(position.x(), position.y(), parent.width(), parent.height())
     layer.window.reset_mock()
     layer.items.clear()
     layer.show()
@@ -387,11 +387,11 @@ def check_initial_background_raster(app):
     original = CommentRaster._render_content
     entered, release = threading.Event(), threading.Event()
     threads = []
-    def blocked(renderer, *args):
+    def blocked(renderer, *args, **kwargs):
         threads.append(QThread.currentThread())
         entered.set()
         assert release.wait(5), 'Initial raster worker timed out'
-        return original(renderer, *args)
+        return original(renderer, *args, **kwargs)
     def wait_entered():
         deadline = time.perf_counter() + 3
         while not entered.is_set():
@@ -503,9 +503,9 @@ def check_resize_rebuild_coalescing(app):
         progress = (overlay.width()-comment.x)/(overlay.width()+comment.image.width()/comment.image.devicePixelRatioF())
         threads = []
         original = CommentRaster._render_content
-        def paint(renderer, *args):
+        def paint(renderer, *args, **kwargs):
             threads.append(QThread.currentThread())
-            return original(renderer, *args)
+            return original(renderer, *args, **kwargs)
         with patch.object(CommentRaster, '_render_content', paint), \
                 patch.object(overlay, '_render_content', wraps=overlay._render_content) as gui_render:
             for width, height in ((720, 420), (1200, 800), (1000, 700), (960, 540)):
@@ -533,10 +533,10 @@ def check_resize_rebuild_coalescing(app):
             assert render.call_count == 1, 'Explicit settings must consume pending resize work'
         # A completed old job must not overwrite a newer size or block GUI events.
         entered, release = threading.Event(), threading.Event()
-        def blocked(renderer, *args):
+        def blocked(renderer, *args, **kwargs):
             entered.set()
             assert release.wait(5), 'Worker release timed out'
-            return original(renderer, *args)
+            return original(renderer, *args, **kwargs)
         with patch.object(CommentRaster, '_render_content', blocked):
             overlay.resize(1100, 650)
             app.processEvents()
@@ -583,11 +583,11 @@ def check_resize_rebuild_coalescing(app):
         overlay.set_paused(True)
         entered.clear()
         release.clear()
-        def blocked_rich(renderer, *args):
+        def blocked_rich(renderer, *args, **kwargs):
             if QThread.currentThread() != app.thread():
                 entered.set()
                 assert release.wait(5)
-            return original(renderer, *args)
+            return original(renderer, *args, **kwargs)
         with patch.object(CommentRaster, '_render_content', blocked_rich):
             overlay.resize(1200, 700)
             app.processEvents()
@@ -632,28 +632,39 @@ def check_fonts(app):
 
     for settings in ({}, dict(config.DEFAULT_SETTINGS)):
         page = DanmakuSettingsPage(settings)
-        assert page.font_box.currentFont().family() == family
+        assert page.font_box.currentText() == '默认'
         assert page.values()["danmaku_font"] == ""
+        assert page.emoticon_preview.body.document().defaultFont().family() == theme.FONT_DEFAULT
         page.close()
     panel = DanmakuPanel()
     overlay = VideoDanmaku()
     page = DanmakuSettingsPage({"danmaku_font": theme.FONT_DEFAULT})
     try:
         assert panel._font_family == family
-        assert panel.body.font().family() == family
-        for selection in ("", theme.FONT_DEFAULT):
+        panel.add_message('测试昵称', '字体与字重 ABC')
+        for selection in ("", family, theme.FONT_DEFAULT):
             panel.apply_style(selection, 18)
             overlay.apply_settings({"danmaku_font": selection, "video_danmaku_size": 32,
                                     "video_danmaku_scale": False})
-            expected = selection or family
-            assert panel._font_family == expected
-            assert panel.body.font().family() == expected
-            assert overlay._font().family() == expected
+            expected = selection or theme.FONT_DEFAULT
+            document = panel.body.document()
+            assert document.defaultFont().family() == expected
+            assert document.defaultFont().weight() == QFont.Weight.Normal
+            panel.body.setStyleSheet('QTextBrowser {font-family: Arial; font-weight: 700;}')
+            assert document.defaultFont().family() == expected
+            panel.body.setStyleSheet('')
+            panel.font_slider.setValue(16)
+            assert document.defaultFont().family() == expected
+            assert document.defaultFont().pixelSize() == 16
+            assert overlay._font().family() == (selection or family)
             assert overlay._font().pixelSize() == 32
             assert not overlay._render_text("思源黑体弹幕 ABC 123", theme.qcolor(theme.TEXT1)).isNull()
         assert page.values()["danmaku_font"] == theme.FONT_DEFAULT, "保留已有自定义字体"
+        page.font_box.setCurrentFont(QFont(family))
+        assert page.values()["danmaku_font"] == family
+        assert page.emoticon_preview.body.document().defaultFont().family() == family
         page.reset()
-        assert page.font_box.currentFont().family() == family
+        assert page.font_box.currentText() == '默认'
         assert page.values()["danmaku_font"] == ""
     finally:
         page.close()
@@ -951,7 +962,7 @@ def check_settings(app):
         assert "弹幕格字号" in labels and "屏蔽词" in labels
         assert not {"滚动速度", "顶部显示区域"}.intersection(labels)
         assert {box.accessibleName() or box.text() for box in page.findChildren(QCheckBox)} == {
-            '显示弹幕栏字号滑块', '联动调整',
+            '显示弹幕栏字号滑块', '联动调整', '显示消息来源的主播头像', '按来源为发言者昵称着色',
             '显示醒目留言', 'SC 随画面缩放', '同步画面与弹幕栏的 SC 位置', '弹幕随画面缩放',
             '关闭后保留直播格', '浮窗毛玻璃', '启用 SC 抽屉', '仅展开时保留过期 SC'}, \
             'Global danmaku settings expose SC and scaling curves without unrelated rolling-text controls'

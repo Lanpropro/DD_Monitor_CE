@@ -65,6 +65,7 @@ def main():
                 handles = {tile: int(tile.video.winId()) for tile in window.wall.tiles}
                 audio = [(tile.volume, tile.muted, tile.audio_channel) for tile in window.wall.tiles]
                 first.danmaku_button.setChecked(True)
+                second.danmaku_button.setChecked(False)
                 first._set_video_danmaku_independent(True)
                 first._change_video_danmaku_settings({'video_danmaku_size': 44})
                 positions = [player._prop('time-pos') for player in players]

@@ -176,6 +176,62 @@ def proto_first(fields, tag, default=b""):
     return fields.get(tag, [default])[0]
 
 
+def _douyin_subfields(value):
+    if isinstance(value, bytes):
+        try:
+            return proto_fields(value)
+        except ValueError:
+            pass  # An unusable rich-text field must not discard the plain chat.
+    return {}
+
+
+def _douyin_text(fields, tag):
+    value = proto_first(fields, tag)
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else ""
+
+
+def _douyin_text_pieces(value, *, legacy=False):
+    parts = []
+    for raw_piece in _douyin_subfields(value).get(4, ()):
+        piece = _douyin_subfields(raw_piece)
+        image_ref = _douyin_subfields(proto_first(piece, 8 if legacy else 25))
+        image = _douyin_subfields(proto_first(image_ref, 1))
+        if image:
+            labels = _douyin_subfields(proto_first(image, 8))
+            label = _douyin_text(labels, 4) or _douyin_text(labels, 1) or "[表情]"
+            url = next((item.decode("utf-8", "replace") for item in image.get(1, ())
+                        if isinstance(item, bytes) and item.startswith(b"https://")), "")
+            parts.append((label, url))
+            continue
+        mention = _douyin_subfields(proto_first(piece, 4 if legacy else 21))
+        name = _douyin_text(_douyin_subfields(proto_first(mention, 1)), 3)
+        text = "@" + name if name else _douyin_text(piece, 3 if legacy else 11)
+        if text:
+            parts.append((text, ""))
+    return parts
+
+
+def _douyin_chat_content(chat, method):
+    if method == b"WebcastEmojiChatMessage":
+        text = _douyin_text(chat, 5)
+        rich = proto_first(chat, 4)
+        parts = _douyin_text_pieces(rich)
+        image = next((part for part in parts if part[1]), None)
+        if image is None:
+            image = next((part for part in _douyin_text_pieces(rich, legacy=True) if part[1]), None)
+        if image:
+            return {"text": text or image[0], "emoticon": image[1]}
+        return {"text": text or "".join(part for part, _ in parts)}
+
+    text = _douyin_text(chat, 3)
+    # Current web payloads use 40/41. Older schemas used 22 and smaller piece tags.
+    for tag in (41, 40, 22):
+        parts = _douyin_text_pieces(proto_first(chat, tag), legacy=tag == 22)
+        if any(url for _, url in parts):
+            return {"text": text or "".join(part for part, _ in parts), "content_parts": parts}
+    return {"text": text}
+
+
 def douyin_events(data):
     frame = proto_fields(data)
     payload = proto_first(frame, 8)
@@ -201,10 +257,10 @@ def douyin_events(data):
             continue                       # 不接入人数、点赞等统计消息
         chat = proto_fields(proto_first(message, 2))
         user = proto_fields(proto_first(chat, 2))
-        text = proto_first(chat, 3 if method == b"WebcastChatMessage" else 5).decode("utf-8", "replace")
-        if text:
+        content = _douyin_chat_content(chat, method)
+        if content["text"]:
             event = {"kind": "danmaku", "uname": proto_first(user, 3).decode("utf-8", "replace"),
-                     "text": text}
+                     **content}
             common = proto_fields(proto_first(chat, 1))
             mid = proto_first(message, 3, 0) or proto_first(common, 2, 0)
             if isinstance(mid, int) and mid > 0:
