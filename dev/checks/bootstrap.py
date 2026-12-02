@@ -35,7 +35,7 @@ def install_native_stack():
 
 
 def native_qt_dll_directory():
-    if sys.platform == 'win32' and os.environ.get('QT_QPA_PLATFORM') == 'windows':
+    if sys.platform == 'win32':
         binding = find_spec('PySide6')
         if binding is not None and binding.origin:
             # The QML plugin loader also needs the binding's sibling Qt DLLs.
