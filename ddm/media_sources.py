@@ -40,7 +40,8 @@ class MediaSource:
                             return
                         source._readers.add(reader)
                     self.send_response(200)
-                    self.send_header('Content-Type', 'video/x-matroska')
+                    # Let the consumer detect the reader's native media container.
+                    self.send_header('Content-Type', 'application/octet-stream')
                     self.send_header('Accept-Ranges', 'none')
                     self.send_header('Connection', 'close')
                     self.end_headers()
