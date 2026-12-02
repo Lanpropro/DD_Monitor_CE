@@ -4,6 +4,10 @@
 
 `context.ffmpeg_executable()` 返回宿主录制功能所用的 FFmpeg 路径。平台的 `play_url`、`preview_url` 可声明 `cancelled` 回调，后台取流器会传入取消状态；旧签名保持兼容。回归入口为根 `run.cmd --check-media-sources`。
 
+画面墙取流时，平台的 `play_url` 或 `play_url_for_codec` 也可以声明可选的
+`on_ad_wait` 回调。插件在确认官网广告开始／结束时调用 `on_ad_wait(True/False)`，
+宿主在当前请求的播放格显示／清除广告提示。插件继续按原流程等待官网播放器进入正片。
+
 > 类型：参考 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-11-16 ｜ 读者：插件作者
 
 ## 本页导航

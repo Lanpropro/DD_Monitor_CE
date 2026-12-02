@@ -295,7 +295,7 @@ class TilePresentation:
             return
         width, height = host.width(), host.height()
         scale = 1.0
-        if host._status_detail:
+        if host._status_detail or host.spinner.ad_waiting:
             natural = host.spinner.natural_size()
             scale = min(1.0, max(1, width - 20) / natural.width(),
                         max(1, height - TILE_BAR_HEIGHT - 20) / natural.height())

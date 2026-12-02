@@ -131,7 +131,7 @@ class Platform:
         raise NotImplementedError
 
     def play_url_for_codec(self, room_id: str, quality: int = 250,
-                           *, codec: str = "avc", cancelled=None) -> tuple:
+                           *, codec: str = "avc", cancelled=None, on_ad_wait=None) -> tuple:
         """Strict selection: (url, quality, channel, headers, actual_codec).
 
         Implementations must identify the requested codec from source metadata;
@@ -141,8 +141,10 @@ class Platform:
         if codec != "avc":
             raise StreamCodecUnavailable("旧版平台插件不支持选择 HEVC 直播源")
         import inspect
-        options = ({'cancelled': cancelled} if cancelled is not None and
-                   'cancelled' in inspect.signature(self.play_url).parameters else {})
+        parameters = inspect.signature(self.play_url).parameters
+        options = {name: callback for name, callback in
+                   (('cancelled', cancelled), ('on_ad_wait', on_ad_wait))
+                   if callback is not None and name in parameters}
         result = self.play_url(room_id, quality, **options)
         return (*result[:3], dict(result[3]) if len(result) > 3 else {}, "")
 

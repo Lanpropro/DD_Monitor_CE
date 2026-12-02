@@ -44,6 +44,7 @@ class TileState:
         _repolish(host)
         host.set_controls_visible(False)
         host.set_paused(False)
+        host.spinner.set_ad_waiting(False)
         host.set_video_active(False)
         host.set_buffering(False)
         # 开关属于当前房间；新主播默认关闭，换位则恢复该房间保存的开关。
@@ -249,6 +250,17 @@ class TileState:
             host.spinner.stop()
         if not host._player_active:
             host._layout_cover()
+
+    def set_ad_waiting(self, active: bool) -> None:
+        host = self.host
+        if not host.spinner.set_ad_waiting(active):
+            return
+        if not self._showing_replay():
+            if active or host._status_detail or host._buffering or (host._connecting and not host._player_active):
+                host.spinner.start()
+            else:
+                host.spinner.stop()
+        host._layout_areas()
 
     def sync_status_label(self) -> None:
         """底栏保留空白布局区域；状态仍用于封面、加载图形及内部判断。"""
