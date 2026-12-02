@@ -506,9 +506,11 @@ class SourcePicker(QWidget):
             self.set_expanded(False, animate=False)
             self.anchor.setFocus(Qt.OtherFocusReason)
             return True
-        elif self.expanded and kind == QEvent.MouseButtonPress and watched is not self.mix_button:
+        elif self.expanded and kind == QEvent.MouseButtonPress:
             point = event.globalPosition().toPoint()
-            if not self.tray.rect().contains(self.tray.mapFromGlobal(point)):
+            # The window receives the press before Qt forwards it to the actual button.
+            inside_toggle = self.mix_button.rect().contains(self.mix_button.mapFromGlobal(point))
+            if not inside_toggle and not self.tray.rect().contains(self.tray.mapFromGlobal(point)):
                 self.set_expanded(False)
         elif self.expanded and kind == QEvent.ApplicationDeactivate:
             self.set_expanded(False, animate=False)

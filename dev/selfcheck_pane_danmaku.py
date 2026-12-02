@@ -118,6 +118,33 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertFalse(is_live_danmaku_source(dict(room_id='')))
         self.assertFalse(is_live_danmaku_source(None))
 
+    def test_second_window_mouse_click_closes_multiselect(self):
+        from ddm import motion
+
+        window = self.wall_window()
+        first, second = window.wall.tiles[:2]
+        window.configure_wall_panes({3: first})
+        picker = window.wall.pane_danmaku.panels[3].source_picker
+
+        def click_icon():
+            button = picker.mix_button
+            pos = button.mapTo(window, button.rect().center())
+            self.assertIs(window.childAt(pos), button)
+            QTest.mouseClick(window.windowHandle(), Qt.LeftButton, Qt.NoModifier, pos)
+
+        with patch.object(motion, 'enabled', return_value=True):
+            click_icon()
+            self.assertTrue(picker.expanded)
+            picker.animation.setCurrentTime(picker.animation.duration())
+            picker.buttons[second].click()
+            self.assertEqual(picker.mix.active, ('1002',))
+            click_icon()
+            self.assertFalse(picker.expanded)
+            picker.animation.setCurrentTime(picker.animation.duration())
+            self.assertTrue(picker.tray.isHidden())
+            self.assertFalse(picker.mix_button.isChecked())
+            self.assertEqual(picker.mix.active, ('1002',))
+
     def test_mixed_chat_selection_routes_wall_rooms_and_moves_with_panel(self):
         window = self.wall_window()
         wall = window.wall
