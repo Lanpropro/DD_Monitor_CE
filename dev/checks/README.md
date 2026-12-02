@@ -276,6 +276,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_video_danmaku_controls](../selfcheck_video_danmaku_controls.py) | `offline`；含按格独立设置、全局隔离、SC 范围、全屏、换格、空格及重启恢复 |
 | [selfcheck_caption_interaction](../selfcheck_caption_interaction.py) | 单项执行前核对；字幕交互与位置预览功能检查，原生视频／输入层级待人工验收 |
 | [selfcheck_video_caption](../selfcheck_video_caption.py) | `smoke` / `offline`；独立字幕样式边界、逐行背景、PiP 隐藏、播放栏安全区域及插件接口生命周期 |
+| [selfcheck_caption_playback](../selfcheck_caption_playback.py) | `offline`，检查字幕同步播放租约、音频时钟、解码回退、原源恢复与 MCP 指标 |
 | [selfcheck_live_translate_acceptance](../selfcheck_live_translate_acceptance.py) | `offline`；根入口验收配置与插件副本隔离、摘要验证、已有改动拒绝覆盖，不加载模型或真实账号 |
 | [selfcheck_danmaku_color](../selfcheck_danmaku_color.py) | `offline`；根入口 `run.cmd --check-danmaku-color` 另验 Windows Quick RGB 纹理；合成文字，无直播连接 |
 | [selfcheck_video_danmaku_native](../selfcheck_video_danmaku_native.py) | 单项执行前核对 |
