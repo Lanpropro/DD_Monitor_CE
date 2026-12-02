@@ -86,6 +86,7 @@ def check_portrait_preset_cards():
 
 def check_layout_only_presets(app, directory):
     from ddm.layout_preset_editor import LayoutPresetEditor
+    from ddm.free_layout_editor import FreeLayoutEditor
     from ddm.layout_presets_ui import edit_shortcut
 
     rooms = [dict(room_id=str(n), uname=str(n), live=False) for n in range(20, 26)]
@@ -101,6 +102,21 @@ def check_layout_only_presets(app, directory):
         before = [(tile, tile.room['room_id'], tile.volume, tile.muted, tile.audio_channel,
                    int(tile.video.winId())) for tile in wall.tiles]
         before_geometry = [tile.geometry() for tile in wall.tiles]
+
+        window.sidebar.open_layout_picker()
+        picker = window.sidebar._picker
+        picker.set_group(layouts.CUSTOM_GRID_GROUP)
+        QTest.mouseClick(picker.free_layout, Qt.LeftButton)
+        app.processEvents()
+        draft = next(d for d in window.findChildren(FreeLayoutEditor) if d.isVisible())
+        draft.cards.setFocus(Qt.TabFocusReason)
+        QTest.mouseClick(draft.copy_wall, Qt.LeftButton)
+        assert draft.cards.isAncestorOf(draft.copy_wall) and draft.copy_wall.accessibleName() == '沿用原墙排布'
+        assert len(draft.panes) == 6 and draft.canvas.placements == {
+            i: row[1] for i, row in enumerate(before, 1)}, draft.canvas.placements
+        draft.undo()
+        draft.close()
+        assert [tile.geometry() for tile in wall.tiles] == before_geometry
 
         def button(editor, label):
             return next(item for item in editor.actions.findChildren(QPushButton) if item.text() == label)

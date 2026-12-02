@@ -43,7 +43,7 @@ class DanmakuLifecycle:
             return                     # 插件装载完成后 _sync_platform_rooms 会再次同步
         wall = host.wall
         panes = wall.pane_danmaku
-        if wall.has_danmaku and wall.fullscreen_tile is None and wall.picture_in_picture_tiles is None:
+        if wall.has_danmaku and not wall.free_page and wall.fullscreen_tile is None and wall.picture_in_picture_tiles is None:
             widgets = panes.arrange(panes.rectangles, wall._preset_widgets())
             wall._sync_pane_borders(widgets, panes.dividers)
         wall.sync_sc_placement()
@@ -229,7 +229,9 @@ class DanmakuLifecycle:
         host = self.host
         panel._danmaku_blocking = host.danmaku_blocking
         panel.apply_style(str(host.settings.get('danmaku_font') or ''),
-                          int(host.settings.get('danmaku_font_size') or 13))
+                          int(host.settings.get('danmaku_font_size') or 13),
+                          emoticon_scales=config_module.danmaku_emoticon_scales(host.settings))
+        panel.set_font_slider_visible(host.settings.get('danmaku_font_slider_visible') is True)
         panel.set_max_blocks(int(host.settings.get('danmaku_max_blocks') or 3000))
         panel.apply_super_chat_settings(host.settings)
         panel.fontSizeChanged.connect(host._on_danmaku_font_size)
@@ -295,9 +297,12 @@ class DanmakuLifecycle:
     def apply_danmaku_settings(self) -> None:
         """把设置里的弹幕字体、字号、保留条数交给弹幕格。"""
         host = self.host
+        scales = config_module.danmaku_emoticon_scales(host.settings)
+        show_font_slider = host.settings.get('danmaku_font_slider_visible') is True
         for panel in self.panels():
             panel.apply_style(str(host.settings.get("danmaku_font") or ""),
-                              int(host.settings.get("danmaku_font_size") or 13))
+                              int(host.settings.get("danmaku_font_size") or 13), emoticon_scales=scales)
+            panel.set_font_slider_visible(show_font_slider)
             panel.set_max_blocks(int(host.settings.get("danmaku_max_blocks") or 3000))
             panel.apply_super_chat_settings(host.settings)
         for tile in self._video_tiles():

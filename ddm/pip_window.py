@@ -3,7 +3,7 @@ import math
 import sys
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, QTimer, Qt
 from PySide6.QtGui import QColor, QCursor, QKeySequence, QPainter, QPainterPath, QPen, QRegion
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QTextEdit, QWidget
 from . import theme
 from .danmaku_widgets import DanmakuPanel
 from .pip_geometry import composition_ratio
@@ -45,6 +45,8 @@ class PictureInPictureButton(QPushButton):
                           else QColor(45, 49, 55, 210) if active else QColor(0, 0, 0, 170))
         else:
             background = theme.qcolor(theme.ACCENT) if active else QColor(0, 0, 0, 170)
+        if self.kind == 'apply_layout' and self.isDown():
+            background = theme.qcolor(theme.ACCENT).darker(125)
         painter.setBrush(background)
         painter.drawEllipse(QRectF(self.rect()))
         painter.setPen(QPen(QColor('#e7ebf0'), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -53,6 +55,14 @@ class PictureInPictureButton(QPushButton):
             for x in (6, 13):
                 for y in (6, 13):
                     painter.drawRoundedRect(QRectF(x, y, 5, 5), 1, 1)
+        elif self.kind == 'apply_layout':
+            # An arrow carries the miniature wall onto the larger canvas.
+            painter.drawRoundedRect(QRectF(4, 12, 8, 7), 1.3, 1.3)
+            painter.drawLine(7, 5, 19, 5)
+            painter.drawLine(19, 5, 19, 16)
+            painter.drawLine(10, 14, 16, 8)
+            painter.drawLine(12, 8, 16, 8)
+            painter.drawLine(16, 8, 16, 12)
         elif self.kind == 'pin':
             painter.drawLine(9, 6, 15, 6)
             painter.drawLine(10, 6, 9, 12)
@@ -456,7 +466,7 @@ class PictureInPictureWindow(QWidget):
             return False
         shortcuts = self.controller.host.shortcuts
         actions = ('pip_exit',) if window is self.audio_panel else (
-            'pip_exit', 'pip_volume_up', 'pip_volume_down', 'pip_mute', 'pip_solo')
+            'pip_exit', 'pip_volume_up', 'pip_volume_down', 'pip_mute', 'pip_solo', 'screenshot')
         action = next((key for key in actions if pressed == shortcuts.get(key, DEFAULT_SHORTCUTS[key])), None)
         if action is None:
             # Keep Qt from dispatching a main-window binding for a key delivered to PiP.
@@ -465,6 +475,8 @@ class PictureInPictureWindow(QWidget):
                 event.accept()
                 return True
             return False
+        if action == 'screenshot' and isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit)):
+            return False
         event.accept()
         if event.type() == QEvent.ShortcutOverride:
             return True
@@ -472,6 +484,10 @@ class PictureInPictureWindow(QWidget):
             self._escape()
             return True
         tile = self._tile_at(QCursor.pos()) if self._pointer_over() else None
+        if action == 'screenshot':
+            if tile is not None and not event.isAutoRepeat():
+                tile.menu_control.capture_screenshot()
+            return True
         if tile is not None:
             if action in ('pip_volume_up', 'pip_volume_down'):
                 tile.set_volume(tile.volume + (5 if action == 'pip_volume_up' else -5))

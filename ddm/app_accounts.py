@@ -360,6 +360,7 @@ class AppAccounts:
         focused = next((tile for tile in host.wall.tiles if tile.property("focused")), None)
         if focused is not None:
             host.sidebar.select_room(focused.room)
-        host.wall.setVisible(bool(host.wall.tiles))
-        host.empty_hint.setVisible(not host.wall.tiles)
+        has_wall = bool(host.wall.tiles or host.wall.free_page)
+        host.wall.setVisible(has_wall)
+        host.empty_hint.setVisible(not has_wall)
         host.sync_danmaku()

@@ -3,13 +3,15 @@
 Qt style sheets only expose circular corner arcs. Keep their layout and text
 rules, and draw the rectangular fills/outlines with one shared path instead.
 """
+from collections import OrderedDict
 from functools import lru_cache
 from hashlib import sha256
+import math
 import re
 from weakref import WeakKeyDictionary
 
-from PySide6.QtCore import QEvent, QObject, QRectF, Qt
-from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QCursor, QPainter, QPainterPath, QPalette, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (QApplication, QAbstractItemView, QCheckBox, QMenu,
                               QStyle, QStyleOptionButton, QWidget)
 
@@ -26,6 +28,7 @@ _compiled = {}
 _roots = set()
 _ancestor_properties = set()
 _filter = None
+_POPUP_GEOMETRY_EVENTS = (QEvent.Polish, QEvent.Resize, QEvent.Show, QEvent.StyleChange)
 
 
 def _terminal(selector):
@@ -218,7 +221,76 @@ def _image(path):
     return QPixmap(path)
 
 
+_wallpaper_caches = WeakKeyDictionary()
+
+
+class _WallpaperSurfaceCache:
+    """Reuse translucent fills and outlines while wallpaper repaints the same controls."""
+    limit = 12 * 1024 * 1024
+
+    def __init__(self):
+        self.images = OrderedDict()
+        self.bytes = 0
+
+    def draw(self, painter, rect, values, palette):
+        fill = values.get('background-color', values.get('background', 'transparent'))
+        if fill.startswith(('url(', 'qlineargradient', 'qradialgradient')):
+            return False
+        trans = painter.deviceTransform()
+        scale = painter.device().devicePixelRatioF()
+        if (trans.m11() != scale or trans.m22() != scale or trans.m12() or trans.m21()
+                or not trans.isAffine() or painter.opacity() != 1
+                or painter.compositionMode() != QPainter.CompositionMode_SourceOver
+                or not rect.isValid() or values.get('border-image')):
+            return _draw_surface(painter, rect, values, palette)
+        # Begin at a device-pixel boundary. Fractional DPI and nested widget
+        # origins can put the antialiased outline between two physical pixels.
+        dx = (trans.dx() + rect.x() * scale) % 1
+        dy = (trans.dy() + rect.y() * scale) % 1
+        width, height = rect.width(), rect.height()
+        pixels_w, pixels_h = math.ceil(width * scale + dx), math.ceil(height * scale + dy)
+        cost = pixels_w * pixels_h * 4
+        if cost > self.limit // 2:
+            return _draw_surface(painter, rect, values, palette)
+        key = (tuple(values.items()), width, height, scale, dx, dy, QApplication.palette().cacheKey())
+        image = self.images.get(key)
+        if image is None:
+            image = QPixmap(pixels_w, pixels_h)
+            if image.isNull():
+                return _draw_surface(painter, rect, values, palette)
+            image.setDevicePixelRatio(scale)
+            image.fill(Qt.transparent)
+            with QPainter(image) as brush:
+                if not _draw_surface(brush, QRectF(dx / scale, dy / scale, width, height), values, palette):
+                    return False
+            while self.bytes + cost > self.limit:
+                _, oldest = self.images.popitem(last=False)
+                self.bytes -= oldest.width() * oldest.height() * 4
+            self.images[key] = image
+            self.bytes += cost
+        else:
+            self.images.move_to_end(key)
+        painter.drawPixmap(QPointF(rect.x() - dx / scale, rect.y() - dy / scale), image)
+        return True
+
+
+def set_wallpaper_animation(window, active):
+    if active:
+        if window not in _wallpaper_caches:
+            _wallpaper_caches[window] = _WallpaperSurfaceCache()
+    else:
+        _wallpaper_caches.pop(window, None)
+
+
 def _paint(painter, rect, values, palette):
+    if _wallpaper_caches and isinstance(device := painter.device(), QWidget):
+        cache = _wallpaper_caches.get(device.window())
+        if cache is not None and any(key.endswith('radius') for key in values):
+            return cache.draw(painter, rect, values, palette)
+    return _draw_surface(painter, rect, values, palette)
+
+
+def _draw_surface(painter, rect, values, palette):
     radius = _number(values.get('border-radius', '0'))
     radii = tuple(_number(values.get('border-'+corner+'-radius', str(radius)))
                   for corner in ('top-left','top-right','bottom-right','bottom-left'))
@@ -307,6 +379,29 @@ class SurfaceFilter(QObject):
         cached[key] = result
         return result
 
+    def _sync_popup_mask(self, widget):
+        # A combo's rounded surface belongs to the view in a stock QComboBox
+        # and to the popup window itself in SelectControl.
+        surface = widget
+        if widget.inherits('QComboBoxPrivateContainer') and widget.objectName() != 'SelectPopup':
+            surface = widget.findChild(QAbstractItemView)
+        if surface is None or surface.property('customControlSurface'):
+            return
+        radius = _number(self.values(surface).get('border-radius', '0'))
+        if radius:
+            if QApplication.platformName() == 'windows' and not widget.isVisible():
+                # The Win32 CS_DROPSHADOW follows the HWND's bounding box.
+                flags = widget.windowFlags()
+                if not flags & Qt.NoDropShadowWindowHint:
+                    widget.setWindowFlags(flags | Qt.NoDropShadowWindowHint)
+                widget.setAttribute(Qt.WA_TranslucentBackground)
+            outline = continuous_path(widget.rect(), radius)
+            widget.setMask(QRegion(outline.toFillPolygon().toPolygon()))
+        elif widget.property('continuousPopupMask'):
+            widget.clearMask()
+        if bool(widget.property('continuousPopupMask')) != bool(radius):
+            widget.setProperty('continuousPopupMask', bool(radius))
+
     def eventFilter(self, widget, event):
         if not isinstance(widget, QWidget):
             return False
@@ -360,6 +455,12 @@ class SurfaceFilter(QObject):
                             'selected': view.selectionModel().isSelected(index),
                             'hover': index == hovered}), view.palette())
                 painter.end()
+        if kind in _POPUP_GEOMETRY_EVENTS and widget.windowType() == Qt.Popup:
+            if kind == QEvent.Resize and widget.isVisible() and widget.inherits('QComboBoxPrivateContainer'):
+                # Qt's combo resizeEvent clears its own mask after event filters run.
+                QTimer.singleShot(0, widget, lambda: self._sync_popup_mask(widget))
+            else:
+                self._sync_popup_mask(widget)
         return False
 
 

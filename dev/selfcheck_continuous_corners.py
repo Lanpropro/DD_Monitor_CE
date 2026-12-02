@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainterPath
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QLineEdit, QMenu, QPushButton,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFontComboBox, QFrame, QLineEdit, QMenu, QPushButton,
                               QToolButton, QVBoxLayout, QWidget)
 from ddm import theme
 from ddm import continuous_corners as corners
@@ -90,6 +90,73 @@ class ContinuousCornersTests(unittest.TestCase):
         self.assertEqual(corners._filter.values(button)['border-color'],'#cc3344')
         self.assertEqual(button.size(),before)
         self.assertEqual(button.grab().toImage().pixelColor(button.width()//2,4),QColor('#227744'))
+
+    def test_animated_wallpaper_surfaces_keep_fractional_edges_and_transparency(self):
+        cache = corners._WallpaperSurfaceCache()
+        for scale in (1, 1.25, 1.5, 1.75):
+            images = []
+            for draw in (corners._draw_surface, cache.draw, cache.draw):
+                image = QImage(120, 80, QImage.Format_ARGB32_Premultiplied)
+                image.setDevicePixelRatio(scale)
+                image.fill(QColor('#27252a'))
+                with QPainter(image) as painter:
+                    painter.translate(3.5, 2)
+                    draw(painter, QRectF(5, 4, 52, 30), {
+                        'border-radius': '8px', 'background': 'rgba(23,91,190,0.67)',
+                        'border': '1px solid #13bc93'}, APP.palette())
+                images.append(bytes(image.constBits()))
+            self.assertEqual(images[1], images[2])
+            # Offscreen premultiplication can round twice on antialiased pixels.
+            self.assertLessEqual(max(abs(a-b) for a, b in zip(*images[:2])), 3)
+        self.assertEqual(len(cache.images), 4)
+        with QPainter(image) as painter, patch.object(corners, 'QPixmap') as allocate:
+            self.assertFalse(cache.draw(painter, QRectF(0, 0, 50, 30), {
+                'border-radius': '6px', 'background': 'qlineargradient(x1:0,x2:1)'}, APP.palette()))
+            allocate.assert_not_called()
+
+    def test_animated_wallpaper_cache_tracks_control_state_and_releases_its_budget(self):
+        panel = QPushButton('', self.host)
+        panel.setCheckable(True)
+        panel.setStyleSheet('QPushButton {background: #345678; border-radius: 6px;} '
+                            'QPushButton:checked {background: #227744;}')
+        self.box.addWidget(panel)
+        self.show()
+        corners.set_wallpaper_animation(self.host, True)
+        try:
+            cache = corners._wallpaper_caches[self.host]
+            cache.limit = round(22000 * panel.devicePixelRatioF() ** 2)
+            panel.setFixedSize(100, 24)
+            for width in range(92, 101):
+                panel.setFixedWidth(width)
+                panel.grab()
+                self.assertLessEqual(cache.bytes, cache.limit)
+            self.assertGreater(cache.bytes, 0)
+            for checked, ink in ((True, '#227744'), (False, '#345678')):
+                panel.setChecked(checked)
+                self.assertEqual(panel.grab().toImage().pixelColor(10, 10), QColor(ink))
+        finally:
+            corners.set_wallpaper_animation(self.host, False)
+        self.assertNotIn(self.host, corners._wallpaper_caches)
+
+    def test_video_layer_uses_surface_cache_only_during_visible_animation(self):
+        from types import SimpleNamespace
+        from PySide6.QtCore import QUrl
+        from ddm.skin_background import BackgroundLayer
+        layer = BackgroundLayer(self.host, self.host)
+        layer.player = SimpleNamespace(source=lambda: QUrl('file:///test.mp4'),
+                                       play=lambda: None, pause=lambda: None)
+        self.show()
+        try:
+            for mask, video, active in ((35, True, True), (100, True, False),
+                                        (20, False, False), (20, True, True)):
+                layer.mask, layer.video_enabled = mask, video
+                layer._visibility()
+                self.assertEqual(self.host in corners._wallpaper_caches, active)
+            self.host.hide()
+            self.assertNotIn(self.host, corners._wallpaper_caches)
+        finally:
+            layer.player = None
+            layer._visibility()
 
     def test_ancestor_state_is_read_only_for_state_selectors(self):
         parent = QFrame(self.host)
@@ -231,6 +298,72 @@ class ContinuousCornersTests(unittest.TestCase):
         action.trigger()
         self.assertEqual(calls,['open'])
         self.assertIn('border-radius',corners._filter.values(menu,'item',{'selected':True}))
+
+    def test_rounded_popup_windows_clip_corners_on_show_resize_and_reopen(self):
+        from ddm.ui import AnimatedMenu, FontSelectControl, SelectControl
+
+        select = SelectControl(self.host)
+        select.addItems(['first', 'second'])
+        menu = QMenu(self.host)
+        child = menu.addMenu('More')
+        animated = AnimatedMenu(self.host)
+        for item in (child, animated):
+            item.addAction('Open')
+        panel = QFrame(self.host, Qt.Popup)
+        panel.setObjectName('FunctionCenter')
+        combos = (select, FontSelectControl(self.host), QFontComboBox(self.host))
+        for combo in combos:
+            self.box.addWidget(combo)
+        self.show()
+
+        def assert_clipped(popup):
+            rect = popup.rect()
+            mask = popup.mask()
+            self.assertEqual(mask.boundingRect(), rect)
+            self.assertTrue(mask.contains(rect.center()))
+            image = popup.grab().toImage()
+            for point in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
+                self.assertFalse(mask.contains(point))
+            for point in (image.rect().topLeft(), image.rect().topRight(),
+                          image.rect().bottomLeft(), image.rect().bottomRight()):
+                self.assertEqual(image.pixelColor(point).alpha(), 0)
+            if APP.platformName() == 'windows':
+                self.assertTrue(popup.windowFlags() & Qt.NoDropShadowWindowHint)
+
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            for control in (*combos, menu, animated, child, panel):
+                with self.subTest(mode=mode, control=type(control).__name__):
+                    combo = control in combos
+                    popup = control.view().window() if combo else control
+                    popup.setAttribute(Qt.WA_DontShowOnScreen)
+                    if combo:
+                        control.showPopup()
+                    elif isinstance(popup, QMenu):
+                        popup.popup(QPoint(0, 0))
+                    else:
+                        popup.show()
+                    APP.processEvents()
+                    try:
+                        assert_clipped(popup)
+                        popup.resize(popup.width() + 27, popup.height() + 13)
+                        APP.processEvents()
+                        assert_clipped(popup)
+                    finally:
+                        if combo:
+                            control.hidePopup()
+                        else:
+                            popup.close()
+
+    def test_square_popup_releases_the_previous_rounded_mask(self):
+        menu = QMenu(self.host)
+        menu.addAction('Open')
+        menu.setAttribute(Qt.WA_DontShowOnScreen)
+        menu.popup(QPoint(0, 0))
+        self.assertFalse(menu.mask().isEmpty())
+        menu.setStyleSheet('QMenu { border-radius: 0px; }')
+        self.assertTrue(menu.mask().isEmpty())
+        menu.close()
 
     def test_switch_drawing_is_not_overlaid_by_the_checkbox_indicator(self):
         from ddm.settings_notifications import NotificationSwitch

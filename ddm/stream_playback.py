@@ -1,7 +1,7 @@
 """Stream requests and playback coordination; state and Qt children belong to the window."""
 import sys
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 
 from . import bili
 from . import plugins as plugin_api
@@ -17,6 +17,7 @@ class StreamPlayback:
 
     @staticmethod
     def _refreshing(tile, active):
+        tile.state_control.set_ad_waiting(False)
         fixed = source_quality_option(tile.quality_options) is not None
         if active and fixed:
             tile.state_control.set_source_resolution('')
@@ -260,6 +261,13 @@ class StreamPlayback:
                 host._on_resolve_failed(tile, reason, requested_quality=quality,
                                         login_required=resolver.login_required)
 
+        def ad_wait_changed(active):
+            if not keeping_picture and current() and int(tile.quality) == quality:
+                tile.state_control.set_ad_waiting(active)
+
+        ad_wait_signal = getattr(resolver, "ad_wait_changed", None)
+        if ad_wait_signal is not None:
+            ad_wait_signal.connect(ad_wait_changed, Qt.QueuedConnection)
         resolver.resolved.connect(resolved)
         resolver.failed.connect(failed)
         resolver.finished.connect(lambda t=tile, r=resolver: host._on_resolver_finished(t, r))

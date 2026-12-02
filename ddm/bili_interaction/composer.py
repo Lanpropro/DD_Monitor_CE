@@ -247,12 +247,13 @@ class DanmakuComposer(QWidget):
         def send(local):
             if check_emoticon:
                 try:
-                    packages = bili.get_emoticons(room_id, cookies=local)
+                    packages = bili.get_emoticons(
+                        room_id, cookies=local, include_charge=message.startswith(bili.CHARGE_EMOTICON_PREFIX))
                 except (ValueError, requests.RequestException) as error:
                     raise ValueError("无法检测表情权限，未发送：" + request_message(error)) from error
                 if not worker.still_current():
                     return
-                # Only the current account's live response can authorize a repeat.
+                # 用当前账号和房间的新目录确认复读或充电表情的权限。
                 emote = next((emote for package in packages
                               for emote in (package.get("emoticons") or [])
                               if emote.get("emoticon_unique") == message), None)
@@ -331,7 +332,8 @@ class DanmakuComposer(QWidget):
             self.edit.window().activateWindow()
             self.edit.setFocus(Qt.OtherFocusReason)
         elif pkg_type in (1, 2, 5) and emote.get("emoticon_unique"):
-            self._send(str(emote["emoticon_unique"]), 1)
+            identifier = str(emote["emoticon_unique"])
+            self._send(identifier, 1, check_emoticon=identifier.startswith(bili.CHARGE_EMOTICON_PREFIX))
 
     def _toggle_emoticons(self):
         if self.popup and self.popup.isVisible():

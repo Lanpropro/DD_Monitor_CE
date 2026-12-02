@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QTextBrowser, QVBoxLayout, QWidget
-from . import config, online, update_install, version
+from . import config, online, update_delta, update_install, version
 from .update_version import release_label, running_revision
 from .online_tasks import OnlinePage
 from .settings_layout import SettingsSection
@@ -221,14 +221,14 @@ class AppUpdatePage(OnlinePage):
         if not self.offer:
             return
         offer = dict(self.offer)
-        self._transfer_progress(dict(received=0, total=offer.get('size', 0), speed=0,
+        self._transfer_progress(dict(received=0, total=0 if offer.get('delta') else offer.get('size', 0), speed=0,
                                      percent=0, phase='downloading'))
         self.status.setText('正在下载新版软件…')
         def prepare(cancelled, progress):
             with tempfile.TemporaryDirectory(prefix='ddm-app-download-') as temporary, online.session() as client:
-                archive = online.download(offer, Path(temporary) / 'app.zip', client, cancelled, progress)
-                return update_install.prepare(archive, config.REPO, sys.executable, cancelled, offer['version'],
-                                              data_root=config.data_root(), expected_revision=offer.get('revision', 0))
+                return update_delta.download_and_prepare(offer, Path(temporary) / 'app.zip', client, cancelled,
+                                                         progress, root=config.REPO, executable=sys.executable,
+                                                         data_root=config.data_root())
         self.start(prepare, self._prepared)
 
     def _transfer_progress(self, state):

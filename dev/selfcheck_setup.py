@@ -343,14 +343,32 @@ foreach ($name in @('desktop','programs')) {
         self.assertIn('DDMonitorUninstall.exe', paths)
         self.assertNotIn('program-files.txt', payload_files(self.payload))
         source = script.read_text(encoding='utf-8-sig')
-        check = source.split('function ProgramFilesError:', 1)[1].split('function NextButtonClick', 1)[0]
-        self.assertIn('OpenProgramFile(Name, $40010000, 7, 0, 3, $80, 0)', check)
-        self.assertIn('CloseProgramFile(Handle)', check)
+        access = source.split('function OpenProgramFileError', 1)[1].split('function ProgramFilesError:', 1)[0]
+        check = source.split('function ProgramFilesError:', 1)[1].split('procedure RecheckProgramFileLocks', 1)[0]
+        self.assertIn('OpenProgramFile(Name, $40010000, 7, 0, 3, $80, 0)', access)
+        self.assertIn('CloseProgramFile(Handle)', access)
         self.assertIn('(Attr and 1) <> 0', check)
-        self.assertNotIn('DeleteFile', check)
+        self.assertNotIn('DeleteFile', access + check)
         self.assertNotIn('TerminateProcess', source)
         prepare = source.split('function PrepareToInstall', 1)[1]
         self.assertIn("if Result = '' then Result := ProgramFilesError", prepare)
+
+    def test_setup_offers_graceful_close_and_checks_locks_before_copying(self):
+        source = write_script(self.payload, self.root / 'build', self.root / 'out').read_text(encoding='utf-8-sig')
+        self.assertIn('\nCloseApplications=yes\n', source)
+        self.assertIn('\nCloseApplicationsFilter=*\n', source)
+        self.assertIn('\nRestartApplications=no\n', source)
+        entries = source.split('[Files]\n', 1)[1].split('[Icons]', 1)[0].splitlines()
+        first_copy = next(line for line in entries if 'DestDir:' in line)
+        self.assertIn('BeforeInstall: RecheckProgramFileLocks', first_copy)
+        check = source.split('function ProgramFilesError:', 1)[1].split('procedure RecheckProgramFileLocks', 1)[0]
+        self.assertIn('SetArrayLength(LockedProgramFiles, 0)', check)
+        self.assertIn('if (ErrorCode = 32) or (ErrorCode = 33)', check)
+        self.assertIn('LockedProgramFiles[LockIndex] := Name', check)
+        self.assertIn('else if ErrorCode <> 0', check)
+        recheck = source.split('procedure RecheckProgramFileLocks', 1)[1].split('function NextButtonClick', 1)[0]
+        self.assertIn('OpenProgramFileError(Name)', recheck)
+        self.assertIn('Abort;', recheck)
 
     def test_unchanged_program_files_skip_both_access_checks_and_copying(self):
         import hashlib

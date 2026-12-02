@@ -176,6 +176,8 @@ def snap_grid_size(layout_id):
 
 def is_portrait_layout(layout_id: str) -> bool:
     """这个布局是不是那种「主画面固定 16:9 + 小画面自动排」的竖屏预设。"""
+    if layout_id and layout_id.startswith('free:'):
+        return layout_id.endswith(':portrait')
     layout = BY_ID.get(layout_id)
     return bool(layout and layout.get("portrait") == "stack")
 

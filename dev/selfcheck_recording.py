@@ -143,6 +143,54 @@ def check_chzzk_recording_input():
             manager.shutdown()
 
 
+def check_live_flv_timestamps(ffmpeg):
+    with tempfile.TemporaryDirectory(prefix='ddm-live-flv-') as temp:
+        root = Path(temp)
+
+        def run(*args):
+            return subprocess.check_output([ffmpeg, '-v', 'error', '-nostdin', *args], cwd=root, timeout=25)
+
+        run('-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=30', '-t', '2', '-c:v', 'libx264',
+            '-threads', '1', '-g', '30', 'part.ts')
+        (root / 'gap.ffconcat').write_text("file 'part.ts'\nduration 35800.786000\nfile 'part.ts'\n",
+                                         encoding='ascii')
+        run('-f', 'concat', '-safe', '0', '-i', 'gap.ffconcat', '-c', 'copy', 'source.flv')
+        data = (root / 'source.flv').read_bytes()
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Type', 'video/x-flv')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f'http://127.0.0.1:{server.server_port}/stream.FLV?token=fixture'
+            fixed = input_args(url, {})
+            position = fixed.index('live_flv')
+            old = fixed[:position - 1] + fixed[position + 1:]
+            durations = []
+            for mode, args in (('old', old), ('fixed', fixed)):
+                run(*args, '-c', 'copy', '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0', f'{mode}.m3u8')
+                durations.append(sum(float(line[8:].rstrip(',')) for line in
+                    (root / f'{mode}.m3u8').read_text(encoding='ascii').splitlines() if line.startswith('#EXTINF:')))
+            assert durations[0] > 35000 and 3.8 < durations[1] < 4.2, durations
+            frames = run('-i', 'fixed.m3u8', '-map', '0:v:0', '-f', 'framemd5', '-').splitlines()
+            assert sum(not line.startswith(b'#') for line in frames) == 120
+            assert 'live_flv' not in input_args('https://host.test/live.m3u8?q=.flv', {})
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+
 def check_background_recording(app, root, source):
     folder = root / 'background'
     settings = dict(DEFAULT_SETTINGS, recording_dir=str(folder), recording_min_free_mb=256,
@@ -475,6 +523,8 @@ def main():
     dialog.close()
 
     ffmpeg = ffmpeg_path(DEFAULT_SETTINGS)
+    if ffmpeg:
+        check_live_flv_timestamps(ffmpeg)
     assert ffmpeg, "本机需有 FFmpeg 才能完成录制自检"
     with tempfile.TemporaryDirectory(prefix="ddm-record-check-") as temp:
         root = Path(temp)

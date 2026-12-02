@@ -8,7 +8,7 @@ import time
 import zipfile
 from types import SimpleNamespace
 import requests
-from . import image_cache
+from . import image_cache, plugin_delta
 from .cache_cleanup import store_catalog
 from .update_version import PLUGIN_VERSION_PATTERN, plugin_version_key, version_key
 from .plugin_manifest import PLUGIN_ID, UNLISTED_STORE_PLUGINS, read_manifest
@@ -105,15 +105,33 @@ def _verified_offer(client, current_version, plugin_id, candidate, previous):
              'prerelease': prerelease}
     try:
         info = api.asset_info(asset, api.PLUGIN_REPOSITORY)
+        companions = plugin_delta.companion_assets(info, release)
         if (previous.get('version') == plugin_version and
                 all(previous.get(key) == info[key] for key in ('url', 'sha256', 'size')) and
+                previous.get('companions', {}) == companions and
                 all(key in previous for key in _PACKAGE_METADATA) and
                 (previous.get('available') or previous.get('reason', '').startswith('请先更新本体至 '))):
             offer.update({key: previous[key] for key in _PACKAGE_METADATA})
+            if companions:
+                offer['companions'] = companions
+                if previous.get('delta'):
+                    offer['delta'] = previous['delta']
         else:
             with tempfile.TemporaryDirectory(prefix='ddm-catalog-') as temporary:
-                path = api.download(info, Path(temporary) / 'plugin.zip', client)
-                offer.update(_package_metadata(path, plugin_id, plugin_version))
+                details = None
+                if 'metadata' in companions:
+                    try:
+                        path = api.download(companions['metadata'], Path(temporary) / 'plugin.json', client)
+                        data = json.loads(Path(path).read_bytes())
+                        details = plugin_delta.catalog_details(data, plugin_id, plugin_version, info, companions)
+                    except plugin_delta.COMPANION_ERRORS:
+                        pass
+                if details is None:
+                    path = api.download(info, Path(temporary) / 'plugin.zip', client)
+                    details = _package_metadata(path, plugin_id, plugin_version)
+                else:
+                    offer['companions'] = companions
+                offer.update(details)
         # Asset names are filenames, not the plugin's display name.
         offer.update({key: info[key] for key in ('url', 'sha256', 'size')})
         if version_key(current_version) < version_key(offer['min_app_version']):

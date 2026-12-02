@@ -36,6 +36,7 @@ class ResultNotice(UpdateNotice):
         self.avatar_strip.hide()
         self._on_click = None
         self._file_path = ''
+        self._screenshot = False
         self._file_message = ''
         self._live_room_action = False
 
@@ -51,6 +52,8 @@ class ResultNotice(UpdateNotice):
 
     def contextMenuEvent(self, event):
         from .online_ui import QMenu
+        if self._screenshot:
+            return
         if not self._file_path:
             return super().contextMenuEvent(event)
         menu = QMenu(self)
@@ -108,14 +111,15 @@ class ResultNotice(UpdateNotice):
         self.avatar_strip.setFixedWidth(count * 28 + max(0, count - 1) * self.avatar_layout.spacing())
         self.avatar_strip.setVisible(bool(self._avatars))
         from .room_artwork import RoomArtwork, add_platform_logos, style_room_notice
-        self.artwork = RoomArtwork(rooms)
+        self.artwork = RoomArtwork(() if self._screenshot else rooms)
         while self.platform_layout.count():
             widget = self.platform_layout.takeAt(0).widget()
             if widget is not None:
                 widget.hide()
                 if widget is not self.category:
                     widget.deleteLater()
-        add_platform_logos(self.platform_layout, rooms, self.text_column)
+        if not self._screenshot:
+            add_platform_logos(self.platform_layout, rooms, self.text_column)
         self.platform_layout.addWidget(self.category)
         self.category.show()
         self.platform_layout.addStretch()
@@ -146,22 +150,28 @@ class ResultNotice(UpdateNotice):
 
     def show_message(self, message, rooms=(), *, kind='info', on_click=None, persistent=False,
                      file_path=None, pending=False):
-        from .notification_center import live_notice_action
+        from .notification_center import live_notice_action, screenshot_streamer
+        self._screenshot = kind == 'screenshot'
         self._file_path = str(file_path or '')
-        self._file_message = message + Path(self._file_path).name if self._file_path else message
+        show_filename = bool(self._file_path) and not self._screenshot
+        self._file_message = message + Path(self._file_path).name if show_filename else message
         self._on_click = None if pending else self._open_file_location if self._file_path else on_click
         self._live_room_action = kind == 'live' and not self._file_path and self._on_click is not None
         self.setCursor(Qt.PointingHandCursor if self._on_click else Qt.ArrowCursor)
-        self.setToolTip(self._file_path if pending else
+        self.setToolTip('' if self._screenshot else self._file_path if pending else
                         self._file_path + '\n点击打开文件位置；右键复制完整路径' if self._file_path
                         else ('点击跳转' if on_click else ''))
         self._close_timer.stop()
         self._motion.stop()
         self._leaving = False
-        self.title.setWordWrap(not bool(self._file_path))
+        self.title.setWordWrap(not show_filename)
         self.title.setText(self._file_message)
-        self.category.setText(('正在导出' if pending else '导出失败' if kind == 'warning' else '已完成') if self._file_path else
-                              {'live': '开播提醒', 'warning': '需要留意', 'announcement': '官方公告'}.get(kind, '操作提示'))
+        if self._screenshot:
+            self.category.setText(screenshot_streamer(rooms))
+        elif self._file_path:
+            self.category.setText('正在导出' if pending else '导出失败' if kind == 'warning' else '已完成')
+        else:
+            self.category.setText({'live': '开播提醒', 'warning': '需要留意', 'announcement': '官方公告'}.get(kind, '操作提示'))
         self.action.setVisible(pending or self._on_click is not None)
         self.action.setEnabled(not pending)
         self.action.setText('正在导出…' if pending else '打开文件位置' if self._file_path else
@@ -195,7 +205,7 @@ class ResultNotice(UpdateNotice):
 
     def _resize_to_content(self):
         super()._resize_to_content()
-        if self._file_path:
+        if self._file_path and not self._screenshot:
             self.title.setText(self.title.fontMetrics().elidedText(
                 self._file_message, Qt.ElideMiddle, self.title.width()))
             super()._resize_to_content()

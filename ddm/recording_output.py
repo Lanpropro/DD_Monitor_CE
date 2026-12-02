@@ -39,6 +39,9 @@ def output_path(folder: Path, name: str, extension: str) -> Path:
 def input_args(url: str, headers: dict) -> list[str]:
     args = ["-hide_banner", "-loglevel", "warning"]
     if url.lower().startswith(("http://", "https://")):
+        if urlsplit(url).path.lower().endswith(".flv"):
+            # Live FLV enables FFmpeg's timestamp-discontinuity correction.
+            args += ["-f", "live_flv"]
         # 断流时先让 ffmpeg 自己接回去：URL 还有效的话能自愈，比整段重启便宜
         # —— 重启会新开一个分段文件，也会在「最近 N 分钟」里多一个接缝。
         # URL 过期（B 站流的 expires 到了）时重连也救不回来，那时仍走外层重取流。

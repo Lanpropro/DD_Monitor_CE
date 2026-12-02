@@ -390,6 +390,46 @@ assert not any(name in sys.modules for name in (
         self.assertLess(seen[0][1], 255)
         self.assertEqual(tile.quality, expected)
 
+    def test_playback_settings_menu_updates_native_material_in_place(self):
+        from ddm.playback_material import refresh_plugin_popups
+
+        self.addCleanup(theme.apply, theme.mode())
+        theme.apply('dark')
+        self.owner.settings = {'settings_glass_enabled': True, 'settings_glass_opacity': 35}
+        menu = ui.PlaybackSettingsMenu(self.owner, settings_owner=self.owner)
+        menu.setAttribute(Qt.WA_DontShowOnScreen)
+        menu.setStyleSheet('QLabel {color: red;}')
+        menu.addAction('Settings')
+
+        def alpha():
+            image = menu.grab().toImage()
+            return image.pixelColor(image.width() // 2, round(4 * image.devicePixelRatio())).alpha()
+
+        with patch('ddm.playback_material.apply_blur', side_effect=lambda widget, enabled: enabled) as blur:
+            menu.popup(QPoint(80, 80))
+            self.assertTrue(menu.property('settings_glass_enabled'))
+            self.assertEqual(menu.property('settings_glass_opacity'), 35)
+            self.assertAlmostEqual(alpha(), 89, delta=1)
+            hwnd = menu.winId()
+            self.owner.settings['settings_glass_opacity'] = 0
+            refresh_plugin_popups(self.owner)
+            self.assertTrue(menu.isVisible())
+            self.assertEqual(menu.winId(), hwnd)
+            self.assertEqual(alpha(), 1)
+            self.owner.settings['settings_glass_enabled'] = False
+            refresh_plugin_popups(self.owner)
+            blur.assert_called_with(menu, False)
+            self.assertEqual(alpha(), 255)
+            self.assertIn('QLabel {color: red;}', menu.styleSheet())
+            menu.hide()
+
+        self.owner.settings['settings_glass_enabled'] = True
+        with patch('ddm.playback_material.apply_blur', return_value=False):
+            menu.popup(QPoint(80, 80))
+            self.assertFalse(menu.property('settings_glass_enabled'))
+            self.assertEqual(alpha(), 255)
+            menu.hide()
+
     def test_playback_volume_thumbs_enlarge_without_changing_hit_geometry(self):
         from PySide6.QtGui import QColor
         from PySide6.QtWidgets import QStyle, QStyleOptionSlider
