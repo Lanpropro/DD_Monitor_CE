@@ -28,8 +28,9 @@ class ToggleSwitch(QCheckBox):
     def setChecked(self, checked):
         super().setChecked(checked)
         if self.signalsBlocked():
-            # Loading a saved value suppresses business signals, not its paint state.
-            self._retarget(self.isChecked())
+            # A state sync may run inside the click that started the transition.
+            self._transition.stop()
+            self._set_position(float(self.isChecked()))
 
     def _set_position(self, value):
         self._position = float(value)
