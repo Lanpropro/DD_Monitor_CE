@@ -44,6 +44,33 @@ class DrawingTests(unittest.TestCase):
         self.assertEqual(w.panes, panes)
         self.assertEqual(c.indices, {0, 1})
 
+    def test_backspace_deletes_selection_but_keeps_text_editing(self):
+        w, c = self.w, self.c
+        pane = Pane('画面', 1, (0, 0, 200, 200))
+        w.commit_edit([pane], 0)
+        for field in (w.name, w.style_name):
+            field.setText('AB')
+            field.setCursorPosition(2)
+            QTest.keyClick(field, Qt.Key_Backspace)
+            self.assertEqual(field.text(), 'A')
+            self.assertEqual(w.panes, [pane])
+        QTest.keyClick(c, Qt.Key_Backspace)
+        self.assertEqual(w.panes, [])
+        w.undo()
+        self.assertEqual(w.panes, [pane])
+
+    def test_rebinding_cancel_inside_standalone_editor_does_not_reject_dialog(self):
+        w, c = self.w, self.c
+        w.set_shortcuts({'drawing_cancel': 'Ctrl+E'})
+        w.arm('画面')
+        c.setFocus()
+        self.assertTrue(c.hasFocus())
+        QTest.keyClick(c, Qt.Key_Escape)
+        self.assertIsNotNone(c.tool)
+        self.assertTrue(w.isVisible())
+        QTest.keyClick(c, Qt.Key_E, Qt.ControlModifier)
+        self.assertIsNone(c.tool)
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -1294,6 +1321,39 @@ class PlaybackWallTests(unittest.TestCase):
         QTest.keyClick(c, Qt.Key_Escape)
         self.assertIsNone(c.tool)
         self.assertFalse(e.add_chat.isChecked())
+        e.cancel()
+
+    def test_drawing_shortcuts_refresh_and_stay_on_the_canvas(self):
+        w = self.host(1, '2x2')
+        e = self.start_drawing(w)
+        c = e.canvas
+        w.shortcuts = {**w.shortcuts, 'drawing_delete': '', 'drawing_delete_alt': 'Ctrl+K',
+                       'drawing_group': 'Ctrl+J', 'drawing_ungroup': 'Ctrl+U',
+                       'drawing_cancel': 'Ctrl+E'}
+        w._refresh_shortcuts()
+        window_keys = {shortcut.key().toString() for shortcut in w._window_shortcuts}
+        self.assertTrue(window_keys.isdisjoint({'Ctrl+K', 'Ctrl+J', 'Ctrl+U', 'Ctrl+E'}))
+        self.assertIn('Ctrl+K', e.delete.toolTip())
+        self.assertIn('Ctrl+J', e.group_button.toolTip())
+        e.add_chat.click()
+        QTest.keyClick(c, Qt.Key_Escape)
+        self.assertIsNotNone(c.tool)
+        QTest.keyClick(c, Qt.Key_E, Qt.ControlModifier)
+        self.assertIsNone(c.tool)
+        panes = [Pane('画面', 1, (0, 0, 200, 200)), Pane('画面', 2, (250, 0, 450, 200))]
+        e.commit_edit(panes, 0, indices={0, 1})
+        QTest.keyClick(c, Qt.Key_Backspace)
+        self.assertEqual(e.panes, panes)
+        QTest.keyClick(c, Qt.Key_J, Qt.ControlModifier)
+        self.assertEqual([p.group for p in e.panes], [1, 1])
+        QTest.keyClick(c, Qt.Key_U, Qt.ControlModifier)
+        self.assertEqual(e.panes, panes)
+        w.shortcuts = {**w.shortcuts, 'screenshot': 'Ctrl+K'}
+        w._refresh_shortcuts()
+        with patch.object(w, '_handle_shortcut', wraps=w._handle_shortcut) as window_handler:
+            QTest.keyClick(c, Qt.Key_K, Qt.ControlModifier)
+        self.assertEqual(e.panes, [])
+        self.assertNotIn(('Ctrl+K',), [call.args for call in window_handler.call_args_list])
         e.cancel()
 
     def test_follow_drag_starts_temporary_playback_and_saves_only_geometry(self):

@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLayout, QLineEdit, QMessageBox, QSizeGrip, QToolTip, QVBoxLayout, QWidget)
 
@@ -239,7 +239,6 @@ class FreeLayoutEditor(QDialog):
             side.addLayout(actions)
         self.duplicate = self.icon_button(actions, '复制格子', 'copy', self.duplicate_selected)
         self.delete = self.icon_button(actions, '移除', 'clear', self.delete_selected)
-        self.delete.setToolTip('移除选中的格子（Delete）')
         self.undo_button = self.icon_button(actions, '撤销', 'undo', self.undo)
         self.preview = self.icon_button(actions, '锁定预览', 'eye', self.lock)
         self.preview.setCheckable(True)
@@ -248,8 +247,9 @@ class FreeLayoutEditor(QDialog):
         side.addLayout(grouping)
         self.group_button = self.button(grouping, '组合', lambda: self.group_selection(True))
         self.ungroup = self.button(grouping, '解组', lambda: self.group_selection(False))
-        self.group_button.setToolTip('Ctrl+G')
-        self.ungroup.setToolTip('Ctrl+Shift+G')
+        self.set_shortcuts(getattr(host, 'shortcuts', {}))
+        if shortcut_control := getattr(host, 'shortcut_control', None):
+            shortcut_control.bindingsChanged.connect(self.set_shortcuts)
         side = self.tool_block()
         self._style_block = QBoxLayout(QBoxLayout.TopToBottom)
         self._style_block.setSpacing(7)
@@ -323,6 +323,16 @@ class FreeLayoutEditor(QDialog):
             self.drawer.attach()
             self.expand_legacy_page()
             self.cards.sync_sources()
+
+    def set_shortcuts(self, shortcuts):
+        self.canvas.drawing_shortcuts = shortcuts
+        for button, label, actions in (
+            (self.delete, '移除选中的格子', ('drawing_delete', 'drawing_delete_alt')),
+            (self.group_button, '组合格子', ('drawing_group',)),
+            (self.ungroup, '解组', ('drawing_ungroup',)),
+        ):
+            keys = ' / '.join(filter(None, map(self.canvas.drawing_shortcut, actions)))
+            button.setToolTip(f'{label}（{keys}）' if keys else label)
 
     def hideEvent(self, event):
         if self.on_wall:
@@ -834,6 +844,13 @@ class FreeLayoutEditor(QDialog):
             self.escape_tool()
         else:
             self.cancel()
+
+    def keyPressEvent(self, event):
+        if self.canvas.hasFocus() and event.matches(QKeySequence.StandardKey.Cancel):
+            # An unbound Esc on the canvas must not fall back to QDialog.reject().
+            event.ignore()
+            return
+        super().keyPressEvent(event)
 
     def escape_tool(self):
         if self.canvas.tool or self.canvas.drag or self.canvas.style_panes or self.canvas.marquee or self.picking:

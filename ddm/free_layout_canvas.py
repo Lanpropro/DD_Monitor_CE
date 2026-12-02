@@ -2,13 +2,14 @@
 from dataclasses import replace
 
 from PySide6.QtCore import QElapsedTimer, QEvent, QLineF, QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import motion, theme
 from .free_layout import SIZE, Pane, bounds, insert_style, members, moved, problem, translated
 from .free_layout_rooms import ROOM_MIME, paint_room_identity
 from .free_layout_wall import FreePage
+from .shortcut_actions import DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS
 from .sidebar_drag import ROOM_MIME as FOLLOW_ROOM_MIME
 
 
@@ -192,6 +193,7 @@ class LayoutCanvas(QWidget):
         self.wall_margins = None
         self.fitted = False
         self.locked = False
+        self.drawing_shortcuts = {}
         self.tool = self.drag = self.candidate = None
         self.creation_ratio = None
         self.outside = self.last_drag_pos = None
@@ -567,29 +569,34 @@ class LayoutCanvas(QWidget):
             self.reason = problem(self.candidate)
             self.update()
 
+    def drawing_shortcut(self, action):
+        return self.drawing_shortcuts.get(action, DEFAULT_SHORTCUTS[action])
+
+    def _drawing_action(self, event):
+        pressed = QKeySequence(event.keyCombination()).toString()
+        return next((action for action in DRAWING_SHORTCUTS
+                     if pressed and pressed == self.drawing_shortcut(action)), None)
+
     def event(self, event):
-        if (event.type() == QEvent.ShortcutOverride and event.key() == Qt.Key_Delete
-                and event.modifiers() == Qt.NoModifier):
+        # Canvas bindings take precedence over window shortcuts with the same key.
+        if event.type() == QEvent.ShortcutOverride and self._drawing_action(event):
             event.accept()
             return True
-        # The host also registers Esc as a window shortcut for leaving fullscreen.
-        if event.type() == QEvent.ShortcutOverride and not self.locked:
-            if (event.key() == Qt.Key_Escape or
-                    event.key() == Qt.Key_G and event.modifiers() in
-                    (Qt.ControlModifier, Qt.ControlModifier | Qt.ShiftModifier)):
-                event.accept()
-                return True
         return super().event(event)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Delete and event.modifiers() == Qt.NoModifier:
+        action = self._drawing_action(event)
+        if action in ('drawing_delete', 'drawing_delete_alt'):
             if self.indices and not self.locked and not self.drag and not event.isAutoRepeat():
                 self.deleteRequested.emit()
             event.accept()
-        elif event.key() == Qt.Key_Escape:
+        elif action == 'drawing_cancel':
             self.escapeRequested.emit()
-        elif event.key() == Qt.Key_G and event.modifiers() & Qt.ControlModifier and not self.locked:
-            self.groupRequested.emit(not bool(event.modifiers() & Qt.ShiftModifier))
+            event.accept()
+        elif action in ('drawing_group', 'drawing_ungroup'):
+            if not self.locked:
+                self.groupRequested.emit(action == 'drawing_group')
+            event.accept()
         elif event.key() in (Qt.Key_Shift, Qt.Key_Alt) and self.last_drag_pos is not None:
             flag = Qt.AltModifier if event.key() == Qt.Key_Alt else Qt.ShiftModifier
             self.preview_drag(self.last_drag_pos, event.modifiers() | flag)
