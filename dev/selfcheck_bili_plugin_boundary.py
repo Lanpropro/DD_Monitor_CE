@@ -521,8 +521,10 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             self.assertFalse(buttons['锁定'].isEnabled())
             buttons['锁定'].click()
             send.assert_not_called()
+            self.assertTrue(popup.isVisible())
 
             buttons['碰杯'].click()
+            self.assertFalse(popup.isVisible())
             self.assertEqual(get.call_count, 2)
             self.assertEqual(send.call_args.args, ('101', unlocked['emoticon_unique']))
             self.assertEqual(send.call_args.kwargs['dm_type'], 1)
