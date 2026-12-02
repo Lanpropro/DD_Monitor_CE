@@ -118,6 +118,75 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertFalse(is_live_danmaku_source(dict(room_id='')))
         self.assertFalse(is_live_danmaku_source(None))
 
+    def test_mixed_chat_selection_routes_wall_rooms_and_moves_with_panel(self):
+        window = self.wall_window()
+        wall = window.wall
+        panes = wall.pane_danmaku
+        first, second = wall.tiles[:2]
+        window.configure_wall_panes({3: first})
+        panel = panes.panels[3]
+        picker = panel.source_picker
+        face = QPixmap(24, 24)
+        face.fill(QColor('orange'))
+        with patch.object(picker, 'sidebar_faces', return_value={'1001': face, '1002': face}):
+            picker.anchor.click()
+            self.assertTrue(picker.expanded)
+            picker.mix_button.click()
+            dialog = picker.mix_dialog
+            self.assertEqual([dialog.rooms.item(i).data(Qt.UserRole) for i in range(dialog.rooms.count())],
+                             ['1001', '1002', '1003'])
+            self.assertEqual(dialog.primary.currentData(), '1001')
+            dialog.rooms.item(1).setCheckState(Qt.Checked)
+            dialog.reject()
+            self.assertEqual(picker.mix.active, ())
+            picker.open_mix()
+            dialog = picker.mix_dialog
+            dialog.rooms.item(1).setCheckState(Qt.Checked)
+            dialog.accept()
+            self.assertEqual(picker.mix.active, ('1002',))
+            self.assertEqual(panel._linked_room_id, '1001')
+            clients = window._danmaku_clients
+            for room_id, label in (('1001', 'first'), ('1002', 'second'), ('1003', 'excluded')):
+                clients[room_id].message.emit(dict(uname=label, text='hello'))
+            self.app.processEvents()
+            self.assertEqual([entry['room_id'] for entry in panel._blocks], ['1001', '1002'])
+            left, right = [picker.mix.format_name(room_id, '#00a1d6', 17) for room_id in ('1001', '1002')]
+            self.assertIn('chat-source:', right[0])
+            self.assertNotEqual(left[1], right[1])
+            picker.open_mix()
+            dialog = picker.mix_dialog
+            dialog.show_avatar.setChecked(False)
+            dialog.accept()
+            self.assertEqual(picker.mix.format_name('1002', '#00a1d6', 17), ('', right[1]))
+            picker.open_mix()
+            dialog = picker.mix_dialog
+            dialog.color_names.setChecked(False)
+            dialog.accept()
+            self.assertEqual(picker.mix.format_name('1002', '#00a1d6', 17), ('', '#00a1d6'))
+            self.assertIs(panes.target(panel), first)
+            with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
+                panel.float_button.click()
+            self.assertIn(panel, panes.floating)
+            self.assertEqual(picker.mix.active, ('1002',))
+            self.assertIs(clients['1002'], window._danmaku_clients['1002'])
+            panes.return_floating(panel)
+            self.assertEqual(picker.mix.active, ('1002',))
+            picker.open_mix()
+            dialog = picker.mix_dialog
+            dialog.primary.setCurrentIndex(dialog.primary.findData('1002'))
+            dialog.accept()
+            self.assertEqual(panel._linked_room_id, '1002')
+            self.assertEqual(picker.mix.active, ('1001',))
+            picker.open_mix()
+            dialog = picker.mix_dialog
+            dialog.primary.setCurrentIndex(dialog.primary.findData('1001'))
+            dialog.accept()
+            second.set_room({**second.room, 'supports_live_danmaku': False})
+            window.sync_danmaku()
+            self.assertEqual(picker.mix.active, ())
+            self.assertNotIn('1002', clients)
+            self.assertIs(panes.target(panel), first)
+
     def test_live_source_opt_out_filters_picker_and_subscription(self):
         window = self.wall_window()
         wall = window.wall

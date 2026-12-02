@@ -7,6 +7,7 @@ from . import motion, theme
 from .avatar_widgets import Avatar
 from .corner_geometry import continuous_path
 from .danmaku_sources import is_live_danmaku_source
+from .pane_chat_mix import PaneChatMix, PaneChatMixDialog
 
 
 class SourceAvatar(QPushButton):
@@ -81,6 +82,8 @@ class SourcePicker(QWidget):
     def __init__(self, panel, controller):
         super().__init__(panel.header)
         self.panel, self.controller = panel, controller
+        self.mix = PaneChatMix(panel)
+        self.mix_dialog = None
         self.setFixedSize(self.SIZE, self.SIZE)
         self.anchor = SourceAvatar(self)
         self.anchor.installEventFilter(self)
@@ -91,6 +94,10 @@ class SourcePicker(QWidget):
         self.tray.setStyleSheet('#PaneSourceTray {background: transparent; border: none;}')
         self.tray.setAttribute(Qt.WA_StyledBackground)
         self.tray.hide()
+        self.mix_button = QPushButton('混合来源', self.tray)
+        self.mix_button.setObjectName('SecondaryButton')
+        self.mix_button.setFixedSize(68, self.SIZE)
+        self.mix_button.clicked.connect(self.open_mix)
         self.scroll = QScrollArea(self.tray)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -117,12 +124,60 @@ class SourcePicker(QWidget):
         layout = panel.header.layout()
         layout.insertWidget(layout.indexOf(panel.count), self)
 
+    def wall_sources(self):
+        controller = self.controller
+        return [(cell, tile) for cell, tile in controller.cell_tiles().items()
+                if cell not in controller.bindings() and is_live_danmaku_source(tile.room)]
+
+    def available_rooms(self):
+        return {str(tile.room['room_id']): tile for _, tile in self.wall_sources()}
+
+    def sidebar_faces(self):
+        sidebar = getattr(self.controller.wall.window(), 'sidebar', None)
+        return {str(item.room.get('room_id')): item.thumb.face_pixmap()
+                for item in sidebar.items()} if sidebar is not None else {}
+
+    def open_mix(self):
+        if self.mix_dialog is not None:
+            return
+        choices = self.available_rooms()
+        primary = self.controller.target(self.panel)
+        primary_id = str(primary.room['room_id']) if primary is not None else ''
+        if primary is not None:
+            choices = {primary_id: primary, **choices}
+        names = {room_id: str(tile.room.get('uname') or room_id) for room_id, tile in choices.items()}
+        faces = self.sidebar_faces()
+        self.set_expanded(False, animate=False)
+        dialog = PaneChatMixDialog(self.panel, names, primary_id, self.mix, faces)
+        self.mix_dialog = dialog
+        dialog.accepted.connect(lambda: self.apply_mix(dialog))
+        dialog.finished.connect(lambda: setattr(self, 'mix_dialog', None))
+        dialog.open()
+
+    def apply_mix(self, dialog):
+        choices = self.available_rooms()
+        current = self.controller.target(self.panel)
+        if current is not None:
+            choices[str(current.room['room_id'])] = current
+        selected = tuple(room_id for room_id in dialog.selected_rooms() if room_id in choices)
+        if not selected:
+            return
+        primary_id = dialog.primary.currentData()
+        if primary_id not in selected:
+            primary_id = selected[0]
+        self.mix.selected = tuple(room_id for room_id in selected if room_id != primary_id)
+        self.mix.show_avatar = dialog.show_avatar.isChecked()
+        self.mix.color_names = dialog.color_names.isChecked()
+        if choices[primary_id] is not current:
+            self.controller.choose_source(self.panel, choices[primary_id])
+        self.controller.wall.window().sync_danmaku()
+        if self.panel._blocks:
+            self.panel._render_all()
+
     def refresh(self):
         controller = self.controller
-        tiles = [(cell, tile) for cell, tile in controller.cell_tiles().items()
-                 if cell not in controller.bindings() and is_live_danmaku_source(tile.room)]
-        faces = {str(item.room.get('room_id')): item.thumb.face_pixmap() for item in
-                 controller.wall.window().sidebar.items()} if hasattr(controller.wall.window(), 'sidebar') else {}
+        tiles = self.wall_sources()
+        faces = self.sidebar_faces()
         selected = controller.target(self.panel)
         self.order = [tile for _cell, tile in tiles]
         for tile in list(self.buttons):
@@ -148,8 +203,19 @@ class SourcePicker(QWidget):
             self.anchor.sync('选择弹幕来源', 0, '', None)
             self.anchor.setToolTip('选择弹幕来源 · 按住拖动可清空其他弹幕栏的所属')
         self.anchor.setChecked(selected is not None)
+        sources = {str(tile.room['room_id']): tile for _, tile in tiles}
+        mixed = {room_id: sources[room_id] for room_id in self.mix.active if room_id in sources}
+        if mixed and selected is not None:
+            mixed = {str(selected.room['room_id']): selected, **mixed}
+        self.mix.refresh({room_id: (str(tile.room.get('uname') or room_id), index)
+                          for index, (room_id, tile) in enumerate(mixed.items())}, faces)
+        if mixed:
+            label = f'混合 {len(mixed)} 路弹幕'
+            self.anchor.setAccessibleName(label)
+            self.anchor.setToolTip(label + ' · ' + self.anchor.toolTip())
+        self.mix_button.setEnabled(bool(tiles))
         floating = controller.floating.get(self.panel)
-        show_float_button = selected is not None if floating is None else floating.window.tabs.count() <= 1
+        show_float_button = bool(selected or mixed) if floating is None else floating.window.tabs.count() <= 1
         self.panel.float_button.setVisible(show_float_button)
         self.empty.setVisible(not tiles)
         self._place()
@@ -168,7 +234,7 @@ class SourcePicker(QWidget):
         layout = header.layout()
         left = layout.contentsMargins().left()
         if self.covered is not None:
-            avatars = max(self.SIZE, len(self.buttons) * self.STEP - 4)
+            avatars = max(self.SIZE, len(self.buttons) * self.STEP - 4) + self.mix_button.width() + 4
             button = self.panel.float_button
             float_width = 0 if button.isHidden() else button.width() + layout.spacing()
             sc_button = self.panel.super_chat_drawer.trigger
@@ -184,10 +250,12 @@ class SourcePicker(QWidget):
             left = max((widget.geometry().right() + 1 + layout.spacing()
                         for widget in (*self.covered, button, sc_button) if not widget.isHidden()), default=left)
         width = max(self.SIZE, self.panel.count.x() - layout.spacing() - left)
+        offset = min(width, self.mix_button.width() + 4)
         self.tray.setGeometry(left, 0, width, header.height())
-        self.scroll.setGeometry(0, (header.height() - self.SIZE) // 2, width, self.SIZE)
-        self.content.resize(max(width, len(self.buttons) * self.STEP - 4), self.SIZE)
-        self.empty.setGeometry(self.tray.rect())
+        self.mix_button.move(0, (header.height() - self.SIZE) // 2)
+        self.scroll.setGeometry(offset, (header.height() - self.SIZE) // 2, width - offset, self.SIZE)
+        self.content.resize(max(width - offset, len(self.buttons) * self.STEP - 4), self.SIZE)
+        self.empty.setGeometry(offset, 0, width - offset, header.height())
         self._render()
 
     def _render(self):
@@ -275,6 +343,8 @@ class SourcePicker(QWidget):
             self._place()
         elif watched is self.panel and kind == QEvent.Hide:
             self.set_expanded(False, animate=False)
+            if self.mix_dialog is not None:
+                self.mix_dialog.reject()
         elif self.expanded and kind == QEvent.ShortcutOverride and event.key() == Qt.Key_Escape:
             event.accept()
             return True

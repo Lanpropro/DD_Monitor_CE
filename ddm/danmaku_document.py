@@ -154,13 +154,16 @@ class DanmakuDocument:
         host = self.host
         size = host._font_size()
         color = "#202630" if theme.is_light() else "#e6e9ee"
-        name = (f'<span style="color:{entry["color"]}">{_escape(entry["uname"])}</span>')
+        picker = getattr(host, 'source_picker', None)
+        prefix, name_color = ('', entry['color']) if picker is None else picker.mix.format_name(
+            entry['room_id'], entry['color'], size)
+        name = f'<span style="color:{name_color}">{_escape(entry["uname"])}</span>'
         mark = (f'<span style="color:{theme.PINK};font-weight:700">▍</span> '
                 if entry.get("self_sent") else "")
         body = host._body_html(entry)
         line_height = self.EMOTICON_LINE_HEIGHT if '<img ' in body else 150
         return (f'<div style="font-size:{size}px;line-height:{line_height}%;margin:0 0 4px 0">'
-                f'{mark}{host._medal_html(entry["medal"])}{name}'
+                f'{mark}{prefix}{host._medal_html(entry["medal"])}{name}'
                 f'<span style="color:{color}">：{body}</span></div>')
 
     def body_html(self, entry: dict) -> str:

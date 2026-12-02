@@ -493,7 +493,7 @@ class DanmakuPanel(QFrame):
         """连接状态（连接中… / 已连接 / 连接失败…）。"""
         self._status = text
         self._refresh_count()
-        if text == "已连接" and not self._has_content:
+        if text.startswith("已连接") and not self._has_content:
             color = "#5e6a7d" if theme.is_light() else "#8a8f98"
             self.body.setHtml(f'<div style="color:{color};line-height:160%">等待弹幕…</div>')
 
