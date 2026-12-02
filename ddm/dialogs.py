@@ -86,7 +86,11 @@ class SettingsDialog(SettingsWindow):
         right = QVBoxLayout(self.content)
         right.setContentsMargins(20, 18, 20, 16)
         right.setSpacing(14)
-        self.stack = SettingsStack()
+        if hosted and QApplication.platformName() == 'windows':
+            from .settings_native_position import WindowsHostedSettingsStack
+            self.stack = WindowsHostedSettingsStack()
+        else:
+            self.stack = SettingsStack()
         self.stack.setObjectName("SettingsStack")
         if hosted:
             from .settings_host_general import HostedGeneralPage

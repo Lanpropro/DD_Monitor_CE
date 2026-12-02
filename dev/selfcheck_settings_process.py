@@ -26,14 +26,21 @@ def embedded_page_indices(action):
         'embed-footer': ('plugins', 'general', 'plugins'),
         'embed-shutdown': ('appearance',),
         'embed-scroll': ('appearance', 'shortcuts', 'updates', 'appearance', 'updates'),
-        'embed-coordinates': ('appearance', 'general', 'updates', 'general', 'plugins', 'appearance', 'updates'),
+        'embed-coordinates': ('appearance', 'general', 'recording', 'updates', 'general', 'plugins',
+                              'appearance', 'updates'),
         'embed-update-retry': ('general', 'updates'),
         'embed-appearance': ('appearance', 'general', 'appearance', 'plugins', 'appearance'),
     }
-    keys = ('plugins',) if action.startswith('embed-restart-') else sequences.get(action, (
+    sequence = 'embed-coordinates' if action == 'embed-coordinates-secondary' else action
+    keys = ('plugins',) if action.startswith('embed-restart-') else sequences.get(sequence, (
         'appearance', 'general', 'tray', 'plugins', 'danmaku', 'recording', 'updates', 'shortcuts',
         'appearance', 'general'))
     return tuple(PAGE_INDEX[key] for key in keys)
+
+
+def scaled_secondary_screen(app):
+    return next((screen for screen in app.screens() if screen != app.primaryScreen()
+                 and not screen.geometry().topLeft().isNull() and screen.devicePixelRatio() != 1), None)
 
 
 def child(action):
@@ -41,6 +48,7 @@ def child(action):
     assert expected_qt is None or qVersion() == expected_qt, 'Worker must use the host Qt runtime'
     from ddm import dialogs
     original = dialogs.SettingsDialog
+    coordinates_check = action.startswith('embed-coordinates')
 
     class AutomatedDialog(original):
         def nativeEvent(self, event_type, message):
@@ -205,7 +213,7 @@ def child(action):
             if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
                 control = self.shortcut_page.wheel_speed
                 control.setCurrentIndex(control.findData(3))
-            if action == 'embed-coordinates':
+            if coordinates_check:
                 self.move(self.x() + 9, self.y() + 7)
                 self.resize(self.width() + 8, self.height() + 4)
             def observed():
@@ -218,7 +226,7 @@ def child(action):
                 if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
                     assert self.property('settings_wheel_speed') == 3, 'Wheel speed did not reach the worker shell'
                 extra = {}
-                if action in ('embed-footer', 'embed-appearance', 'embed-coordinates'):
+                if coordinates_check or action in ('embed-footer', 'embed-appearance'):
                     import ctypes
                     from ctypes import wintypes
                     from PySide6.QtCore import QPoint
@@ -250,13 +258,16 @@ def child(action):
             from PySide6.QtCore import Qt
             dialog.setAttribute(Qt.WA_ShowWithoutActivating)
             dialog.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
-            dialog.setGeometry(-10000, -10000, 720 if action == 'embed-footer' else 980,
-                               650 if action == 'embed-footer' else 720)
             if action == 'embed-coordinates':
                 # Expose the layered child at the captured user's positive screen origin.
                 # Off-screen windows never flush their backing store and missed this bug.
                 dialog.setGeometry(670, 291, 1200, 800)
+            elif action != 'embed-coordinates-secondary':
+                dialog.setGeometry(-10000, -10000, 720 if action == 'embed-footer' else 980,
+                                   650 if action == 'embed-footer' else 720)
             dialog.show()
+            if action == 'embed-coordinates-secondary':
+                assert dialog.screen() == scaled_secondary_screen(QApplication.instance())
         settings_process._activate_dialog = background_activate
     if action == 'reuse-navigation':
         def report_navigation(dialog):
@@ -801,11 +812,18 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 extension = ContributedChecks(window)
                 app.installEventFilter(extension)
                 stack.callback(app.removeEventFilter, extension)
-        if action in ('embed-appearance', 'embed-coordinates'):
+        coordinates_check = action.startswith('embed-coordinates')
+        if coordinates_check or action == 'embed-appearance':
             from PySide6.QtCore import Qt
             window.setAttribute(Qt.WA_ShowWithoutActivating)
             window.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
-            window.setGeometry(-14000, -12000, 1100, 800)
+            if action == 'embed-coordinates-secondary':
+                screen = scaled_secondary_screen(app)
+                window.setScreen(screen)
+                area = screen.availableGeometry()
+                window.setGeometry(area.adjusted(40, 40, -40, -40))
+            else:
+                window.setGeometry(-14000, -12000, 1100, 800)
             window.show()
         client = window._get_settings_process()
         initial_volume = window.settings['default_volume']
@@ -878,8 +896,8 @@ def check_host_application(app, action='save', *, installed_controls=False):
                         verify_wheel_distance(session.stack.property('settings_wheel_speed'))
                         bar.setValue(0)  # Preserve the existing top-of-page rendering assertions.
                         app.processEvents()
-                    if action in ('embed-footer', 'embed-appearance', 'embed-coordinates'):
-                        if action == 'embed-coordinates':
+                    if coordinates_check or action in ('embed-footer', 'embed-appearance'):
+                        if coordinates_check:
                             from PySide6.QtCore import QEvent
                             assert session.stack.windowHandle().isExposed()
                             handle_window = session.stack.windowHandle()
@@ -993,7 +1011,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 shells = [message for message in messages if message['kind'] == 'shell']
                 assert [message['index'] for message in shells] == list(embedded_page_indices(action))
                 assert len({message['hwnd'] for message in shells}) == 1, 'Shell was recreated'
-                if action == 'embed-coordinates':
+                if coordinates_check:
                     assert len({tuple(message['size']) for message in shells}) == len(shells)
                 else:
                     assert len({tuple(message['size']) for message in shells}) == 1, 'Shell geometry changed'
@@ -1006,7 +1024,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                     assert window.settings['windowed_transparent_controls']
                     assert window.settings['windowed_auto_hide_controls']
                 assert window.settings['skin_mask'] == 29 and window.shortcuts['fullscreen'] == 'Ctrl+F10'
-                if action in ('embed-footer', 'embed-coordinates'):
+                if coordinates_check or action == 'embed-footer':
                     process_pid = client.process.processId()
                     messages.clear()
                     client.open(window.settings, window.shortcuts)
@@ -1320,6 +1338,11 @@ def main():
         assert app.platformName() == 'windows'
         check_host_application(app, 'embed-coordinates')
         print('PASS: exposed host repaints and all host page switches preserve native coordinates')
+        if scaled_secondary_screen(app) is None:
+            print('SKIP: no scaled secondary screen with a nonzero origin')
+        else:
+            check_host_application(app, 'embed-coordinates-secondary')
+            print('PASS: all embedded pages stay inside the settings window on a scaled secondary screen after reopen')
         return 0
     if sys.argv[1:] == ['--update-retry-native']:
         assert app.platformName() == 'windows'
