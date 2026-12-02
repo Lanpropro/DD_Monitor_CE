@@ -6,13 +6,15 @@ from uuid import uuid4
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
-                               QLayout, QLineEdit, QMessageBox, QSizeGrip, QToolTip, QVBoxLayout, QWidget)
+                               QLayout, QLineEdit, QSizeGrip, QToolTip, QVBoxLayout, QWidget)
 
 from .free_layout import (DIRECTIONS, SIZE, Pane, blank, decode, demo, duplicate, encode, encode_style,
                           fit_style, problem, read_design, read_style, remove)
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
 from .free_layout_tools import DrawingDrawer, DrawingRatios
+from .motion import AnimatedDialog
+from .settings_window import SettingsTitleBar
 from .sidebar_navigation import NavigationButton
 from .free_layout_wall import PAGE_KEY, FreePage, default_directory, write_design
 from .ui import ActionButton, HintLabel, SegmentedControl, SelectControl, ToggleSwitch
@@ -103,7 +105,10 @@ class FreeLayoutEditor(QDialog):
             editor.sync()
         editor.original_placements = {d: m.copy() for d, m in editor.placements.items()}
         workspace.show_page('自由布局', editor)
-        editor.canvas.setFocus()
+        if key:
+            editor.canvas.setFocus()
+        else:
+            editor.arm('画面')
         return editor
 
     def __init__(self, host=None, directory=None, *, on_wall=False):
@@ -208,6 +213,14 @@ class FreeLayoutEditor(QDialog):
         self.ratio = DrawingRatios()
         self.ratio.ratioChanged.connect(lambda value: setattr(self.canvas, 'creation_ratio', value))
         side.addWidget(self.ratio)
+        side = self.tool_block()
+        self.aspect_lock = self.switch(side, '锁定格子比例')
+        description = '自由绘制时按 1:1 新建，缩放单格时保持原比例'
+        self.aspect_lock.setToolTip(description)
+        self.aspect_lock.setAccessibleDescription(description)
+        self.canvas.aspect_locked = host is not None and host.settings.get('free_layout_aspect_locked') is True
+        self.aspect_lock.setChecked(self.canvas.aspect_locked)
+        self.aspect_lock.toggled.connect(self.set_aspect_lock)
         side = self.tool_block()
         self.grid_switch = self.switch(side, '网格参考线')
         if host is not None:
@@ -442,9 +455,45 @@ class FreeLayoutEditor(QDialog):
         self.choice = self.library.currentIndex()
 
     def may_discard(self):
-        return ((self.saved == encode(self.name.text(), self.pages) and self.placements == self.original_placements) or
-                QMessageBox.question(self, '未保存的布局', '放弃当前草稿中的修改？',
-                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes)
+        if self.saved == encode(self.name.text(), self.pages) and self.placements == self.original_placements:
+            return True
+        prompt = AnimatedDialog(self)
+        prompt.setWindowTitle('未保存的布局')
+        prompt.setWindowFlag(Qt.FramelessWindowHint)
+        prompt.setAttribute(Qt.WA_TranslucentBackground)
+        prompt.setObjectName('DiscardLayoutPrompt')
+        prompt.setStyleSheet('#DiscardLayoutPrompt { background: palette(window); '
+                             'border: 1px solid palette(mid); border-radius: 22px; }')
+        prompt.setMinimumWidth(328)
+        outer = QVBoxLayout(prompt)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        titlebar = SettingsTitleBar(prompt)
+        titlebar.row.setContentsMargins(18, 6, 10, 6)
+        titlebar.breadcrumb.setText(prompt.windowTitle())
+        outer.addWidget(titlebar)
+        body = QVBoxLayout()
+        body.setContentsMargins(18, 6, 18, 16)
+        body.setSpacing(16)
+        body.addWidget(QLabel('当前草稿的修改尚未保存。', wordWrap=True))
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        buttons.addStretch()
+        discard = ActionButton('放弃修改')
+        discard.setAutoDefault(False)
+        discard.clicked.connect(prompt.accept)
+        buttons.addWidget(discard)
+        keep_editing = ActionButton('继续编辑')
+        keep_editing.setObjectName('PrimaryButton')
+        keep_editing.setDefault(True)
+        keep_editing.clicked.connect(prompt.reject)
+        buttons.addWidget(keep_editing)
+        body.addLayout(buttons)
+        outer.addLayout(body)
+        keep_editing.setFocus()
+        discarded = prompt.exec() == QDialog.Accepted
+        prompt.deleteLater()
+        return discarded
 
     def load_choice(self, i):
         if not self.may_discard():
@@ -648,6 +697,12 @@ class FreeLayoutEditor(QDialog):
             self.host.settings['free_layout_show_grid'] = visible
             self.host._save_timer.start()
 
+    def set_aspect_lock(self, locked):
+        self.canvas.aspect_locked = locked
+        if self.host is not None:
+            self.host.settings['free_layout_aspect_locked'] = locked
+            self.host._save_timer.start()
+
     def mousePressEvent(self, event):
         # Accept a gesture starting on empty dialog margins as well as on the canvas.
         pos = self.canvas.mapFrom(self, event.position())
@@ -774,7 +829,8 @@ class FreeLayoutEditor(QDialog):
         if self.cards is not None:
             self.cards.setVisible(not on and self.show_wall.isChecked())
             self.show_wall.setEnabled(not on and bool(self.cards.panes))
-        for control in (self.add_video, self.add_chat, self.copy_wall, self.ratio, self.grid_switch, self.snap, self.name):
+        for control in (self.add_video, self.add_chat, self.copy_wall, self.ratio,
+                        self.aspect_lock, self.grid_switch, self.snap, self.name):
             control.setEnabled(not on)
         self.sync()
 

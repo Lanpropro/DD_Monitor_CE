@@ -7,16 +7,19 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QContextMenuEvent, QDragEnterEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QImage, QKeyEvent, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from ddm import layouts, theme
 from ddm.free_layout import Pane, decode, demo, encode, insert_style, moved, problem, remove
 from ddm.free_layout_editor import FreeLayoutEditor, capture_wall
 from ddm.free_layout_wall import FreeLayouts, FreePage
+from ddm.motion import AnimatedDialog
+from ddm.settings_window import SettingsTitleBar
 from ddm.sidebar_drag import ROOM_MIME
+from ddm.ui import ActionButton
 
 APP = QApplication.instance() or QApplication([])
 theme.apply('dark')
@@ -89,6 +92,61 @@ class DrawingTests(unittest.TestCase):
         rect = self.c.tile_rect(pane.box)
         tolerance = (self.c.frame().width() + ratio*self.c.frame().height()) / 1000
         self.assertAlmostEqual(rect.width(), rect.height()*ratio, delta=tolerance)
+
+    def test_aspect_lock_draws_and_resizes_without_shift(self):
+        w, c = self.w, self.c
+        w.snap.setChecked(False)
+        self.assertFalse(w.aspect_lock.isChecked())
+        w.add_video.click()
+        QTest.mousePress(c, Qt.LeftButton, pos=self.point(.10, .12))
+        QTest.mouseRelease(c, Qt.LeftButton, pos=self.point(.32, .24))
+        original = c.tile_rect(w.panes[0].box)
+        ratio = original.width() / original.height()
+        self.assertNotAlmostEqual(ratio, 1, delta=.15)
+
+        w.aspect_lock.click()
+        corner = original.bottomRight().toPoint() - QPoint(2, 2)
+        QTest.mousePress(c, Qt.LeftButton, pos=corner)
+        QTest.mouseRelease(c, Qt.LeftButton, pos=corner + QPoint(40, 10))
+        self.assertGreater(c.tile_rect(w.panes[0].box).width(), original.width())
+        self.assert_aspect(w.panes[0], ratio)
+
+        w.add_video.click()
+        QTest.mousePress(c, Qt.LeftButton, pos=self.point(.55, .38))
+        QTest.mouseRelease(c, Qt.LeftButton, pos=self.point(.82, .47))
+        self.assert_aspect(w.panes[1], 1)
+        w.ratio.buttons['9:16'].click()
+        QTest.mousePress(c, Qt.LeftButton, pos=self.point(.10, .52))
+        QTest.mouseRelease(c, Qt.LeftButton, pos=self.point(.24, .82))
+        self.assert_aspect(w.panes[2], 9/16)
+
+    def test_discard_prompt_describes_both_actions_and_defaults_to_editing(self):
+        w = self.w
+        w.name.setText('有改动')
+        observations = []
+
+        def respond(key):
+            dialog = APP.activeModalWidget()
+            buttons = dialog.findChildren(ActionButton)
+            observations.append((
+                dialog.windowTitle(),
+                [(button.text(), button.objectName(), button.isDefault()) for button in buttons],
+            ))
+            if key == Qt.Key_Return or key == Qt.Key_Escape:
+                QTest.keyClick(dialog, key)
+            elif key == 'close' and (titlebar := dialog.findChild(SettingsTitleBar)):
+                QTest.mouseClick(titlebar.close_button, Qt.LeftButton)
+            elif button := dialog.findChild(ActionButton, 'IconButton'):
+                QTest.mouseClick(button, Qt.LeftButton)
+            else:
+                dialog.reject()
+
+        for key, discarded in ((Qt.Key_Return, False), (Qt.Key_Escape, False), ('close', False), (None, True)):
+            QTimer.singleShot(0, lambda key=key: respond(key))
+            self.assertEqual(w.may_discard(), discarded)
+        self.assertEqual(observations, [
+            ('未保存的布局', [('放弃修改', 'IconButton', False), ('继续编辑', 'PrimaryButton', True)])
+        ] * 4)
 
     def test_video_brush_selects_moves_and_resizes_existing_pane(self):
         w, c = self.w, self.c
@@ -538,10 +596,10 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(reopened.pages, expected)
             self.assertEqual(reopened.panes[-1].source, 1)
             reopened.delete_selected()
-            with patch.object(QMessageBox, 'question', return_value=QMessageBox.No):
+            with patch.object(AnimatedDialog, 'exec', return_value=QDialog.Rejected):
                 reopened.load_choice(1)
                 self.assertEqual(reopened.name.text(), '上下屏草稿')
-            with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            with patch.object(AnimatedDialog, 'exec', return_value=QDialog.Accepted):
                 reopened.cancel()
             self.assertEqual(decode(w.path.read_text(encoding='utf-8'))[1], expected)
             reopened.close()
@@ -679,6 +737,22 @@ class PlaybackWallTests(unittest.TestCase):
         mime.setData(ROOM_MIME, rid.encode())
         self.deliver(c, mime, x, y)
 
+    def test_new_wall_draft_starts_with_video_brush(self):
+        w = self.host(0, '2x2')
+        for direction in ('landscape', 'portrait'):
+            with self.subTest(direction=direction):
+                w._build_arrangement(direction)
+                editor = self.start_drawing(w)
+                canvas = editor.canvas
+                self.assertTrue(editor.add_video.isChecked())
+                self.assertFalse(editor.add_chat.isChecked())
+                QTest.mouseClick(canvas, Qt.LeftButton, pos=canvas.frame().center().toPoint())
+                self.assertEqual([pane.kind for pane in editor.panes], ['画面'])
+                QTest.keyClick(canvas, Qt.Key_Escape)
+                self.assertFalse(editor.add_video.isChecked())
+                editor.undo()
+                editor.cancel()
+
     def deliver(self, c, mime, x, y):
         point = c.tile_rect((x, y, x, y)).topLeft().toPoint()
         for kind in (QDragEnterEvent, QDragMoveEvent, QDropEvent):
@@ -695,7 +769,6 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(set(editor.cards.rooms.values()), set(editor.cards.tiles))
         editor.ratio.buttons['16:9'].click()
         self.drop(editor, '103', 200, 200)
-        QTest.mouseClick(editor.add_video, Qt.LeftButton)
         QTest.mouseClick(editor.canvas, Qt.LeftButton, pos=editor.canvas.tile_rect((610, 120, 610, 120)).topLeft().toPoint())
         self.drop(editor, '101', 690, 180)
         self.assertEqual(len(editor.panes), 2)
@@ -746,9 +819,9 @@ class PlaybackWallTests(unittest.TestCase):
         editor = w.plugins._workspace_pages.active[1]
         self.assertEqual(editor.path, path)
         self.drop(editor, '102', 200, 350)
-        with patch.object(QMessageBox, 'question', return_value=QMessageBox.No):
+        with patch.object(AnimatedDialog, 'exec', return_value=QDialog.Rejected):
             self.assertFalse(w.plugins._workspace_pages.close_active())
-        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+        with patch.object(AnimatedDialog, 'exec', return_value=QDialog.Accepted):
             editor.cancel()
         self.assertIsNone(w.plugins._workspace_pages.active)
         self.assertFalse(w.wall.isHidden())
@@ -934,6 +1007,9 @@ class PlaybackWallTests(unittest.TestCase):
                 QApplication.sendEvent(viewport, event)
                 self.assertEqual(bar.value(), expected)
             self.assertEqual(editor.canvas.geometry(), canvas)
+            scroll.ensureWidgetVisible(editor.aspect_lock, 0, 0)
+            self.assertTrue(viewport.rect().contains(QRect(editor.aspect_lock.mapTo(viewport, QPoint()),
+                                                         editor.aspect_lock.size())))
             editor.commit_edit([Pane('弹幕', 1, (100, 100, 500, 500))], 0)
             APP.processEvents()
             for control in (editor.source, editor.pick, editor.overlay):
@@ -1005,7 +1081,7 @@ class PlaybackWallTests(unittest.TestCase):
         editor.show_wall.click()
         self.assertFalse(preview.isVisible())
         self.assertEqual(editor.canvas.frame().toRect(), area)
-        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+        with patch.object(AnimatedDialog, 'exec', return_value=QDialog.Accepted):
             editor.cancel()
         self.assertEqual([int(t.video.winId()) for t in w.wall.tiles], handles)
 
@@ -1023,6 +1099,7 @@ class PlaybackWallTests(unittest.TestCase):
         before = w.wall.tiles[0].geometry()
         e = FreeLayoutEditor.open_on_wall(w, key)
         APP.processEvents()
+        self.assertFalse(e.add_video.isChecked())
         self.assertFalse(e.canvas.fitted)
         self.assertEqual(e.canvas.frame().toRect(), w.wall._corner_area())
         self.assertEqual(e.canvas.tile_rect(e.panes[0].box).toRect(), before)
@@ -1074,7 +1151,7 @@ class PlaybackWallTests(unittest.TestCase):
         with patch('ddm.super_chat_avatar.paint_sc_avatar', record_avatar):
             e.canvas.grab(e.canvas.tile_rect(e.panes[0].box).toAlignedRect())
         self.assertIn((face.cacheKey(), 'CS-advent'), painted)
-        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+        with patch.object(AnimatedDialog, 'exec', return_value=QDialog.Accepted):
             e.cancel()
 
     def test_slow_room_does_not_block_other_frame_and_placed_picture_uses_display_size(self):
@@ -1100,7 +1177,7 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(pix.size(), expected)
         self.assertGreater(pix.height(), 144)
         self.assertEqual(pix.toImage().pixelColor(10, 10).alpha(), 255)
-        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+        with patch.object(AnimatedDialog, 'exec', return_value=QDialog.Accepted):
             e.cancel()
         self.assertFalse(p.pending)
 
@@ -1158,7 +1235,7 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertFalse(editor.cards.isVisible())
         editor.preview.click()
         self.assertEqual(pixel(), before)
-        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+        with patch.object(AnimatedDialog, 'exec', return_value=QDialog.Accepted):
             editor.cancel()
 
     def test_repeated_shrink_removes_overflow_and_finishes_deletion(self):
@@ -1328,6 +1405,7 @@ class PlaybackWallTests(unittest.TestCase):
         e = self.start_drawing(w)
         c = e.canvas
         panes = [Pane('画面', 1, (0, 0, 200, 200)), Pane('画面', 2, (250, 0, 450, 200))]
+        QTest.keyClick(c, Qt.Key_Escape)
         e.commit_edit(panes, 0)
         QTest.mouseClick(c, Qt.LeftButton, Qt.ControlModifier,
                          c.tile_rect(panes[1].box).center().toPoint())
@@ -1428,11 +1506,11 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(tile.room['uname'], '新关注')
         w.start_tile.assert_called_once_with(tile)
 
-    def test_wall_drawer_remembers_grid_visibility_outside_the_preset(self):
+    def test_wall_drawer_remembers_drawing_options_outside_the_preset(self):
         w = self.host(0, '2x2')
         editor = self.start_drawing(w)
         from ddm.ui import ToggleSwitch
-        for control in (editor.grid_switch, editor.show_wall, editor.snap):
+        for control in (editor.aspect_lock, editor.grid_switch, editor.show_wall, editor.snap):
             self.assertIsInstance(control, ToggleSwitch)
             self.assertTrue(editor.drawer.isAncestorOf(control))
         for command in (editor.duplicate, editor.delete, editor.undo_button, editor.preview):
@@ -1456,16 +1534,20 @@ class PlaybackWallTests(unittest.TestCase):
             QTest.mouseClick(button, Qt.LeftButton)
             self.assertEqual([b for b in buttons if b.isChecked()], [button])
         saved = editor.saved
+        QTest.mouseClick(editor.aspect_lock, Qt.LeftButton)
         QTest.mouseClick(editor.grid_switch, Qt.LeftButton)
         QTest.mouseClick(editor.views.buttons['竖屏'], Qt.LeftButton)
         self.assertEqual(editor.direction, '竖屏')
         self.assertFalse(editor.canvas.show_grid)
         self.assertEqual(encode(editor.name.text(), editor.pages), saved)
         self.assertFalse(w.current_state()['settings']['free_layout_show_grid'])
+        self.assertTrue(w.current_state()['settings']['free_layout_aspect_locked'])
         editor.cancel()
         editor = self.start_drawing(w)
         self.assertFalse(editor.grid_switch.isChecked())
         self.assertFalse(editor.canvas.show_grid)
+        self.assertTrue(editor.aspect_lock.isChecked())
+        self.assertTrue(editor.canvas.aspect_locked)
         self.assertTrue(editor.canvas.snap)
         editor.cancel()
 
@@ -1506,7 +1588,7 @@ class PlaybackWallTests(unittest.TestCase):
         event = QDragEnterEvent(QPoint(2, 2), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
         QApplication.sendEvent(editor.canvas, event)
         self.assertFalse(event.isAccepted())
-        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+        with patch.object(AnimatedDialog, 'exec', return_value=QDialog.Accepted):
             editor.cancel()
 
     def test_refused_recording_change_keeps_wall_and_draft(self):

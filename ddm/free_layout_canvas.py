@@ -196,6 +196,7 @@ class LayoutCanvas(QWidget):
         self.drawing_shortcuts = {}
         self.tool = self.drag = self.candidate = None
         self.creation_ratio = None
+        self.aspect_locked = False
         self.outside = self.last_drag_pos = None
         self.from_margin = False
         self.snap = True
@@ -469,7 +470,7 @@ class LayoutCanvas(QWidget):
             self.guides.show_matches([None, None])
 
     def proposal(self, pos, modifiers):
-        shift = bool(modifiers & Qt.ShiftModifier)
+        keep_aspect = self.aspect_locked or bool(modifiers & Qt.ShiftModifier)
         (ox, oy), edge = self.drag
         x, y = self.units(pos)
         peers = [p for i, p in enumerate(self.panes) if self.tool or i not in self.indices]
@@ -506,7 +507,7 @@ class LayoutCanvas(QWidget):
             ratio = self.creation_ratio
             if ratio is not None:
                 ratio /= board_ratio
-            elif shift:
+            elif keep_aspect:
                 ratio = 1 / board_ratio
             if not self.from_margin and abs(x - ax) < fx and abs(y - ay) < fy:
                 if ratio:
@@ -549,7 +550,7 @@ class LayoutCanvas(QWidget):
             if len(self.indices) > 1:
                 result = translated(self.panes, self.indices, dx, dy)
             else:
-                result = moved(self.panes, self.index, edge, dx, dy, proportional=shift)
+                result = moved(self.panes, self.index, edge, dx, dy, proportional=keep_aspect)
             box = bounds([result[i] for i in self.indices])
 
         # Clamping and proportional sizing can supersede a pointer snap.
