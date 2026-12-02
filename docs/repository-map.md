@@ -548,6 +548,7 @@
 ### 版本说明
 
 - `docs/releases/RELEASE-v1.1.md`
+- `docs/releases/RELEASE-v1.1.1.md`
 - `docs/releases/RELEASE-v1.0.1.md`
 - `docs/releases/RELEASE-v1.0.md`
 
