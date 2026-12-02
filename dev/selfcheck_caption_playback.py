@@ -90,6 +90,19 @@ class CaptionPlaybackTests(unittest.TestCase):
         self.assertEqual(self.player._media, 'https://fixture.invalid/new-room')
         self.assertFalse(self.context._caption_playbacks)
 
+    def test_decoder_fallback_keeps_the_loaded_relay_and_its_audio_clock(self):
+        lease = self.begin()
+        self.player._log('error', 'ffmpeg/video', 'decoder failed on caption stream')
+        self.core.command.reset_mock()
+        with patch.object(self.player, '_prop', return_value=None):
+            self.assertTrue(self.player._recover_decoder())
+        self.assertTrue(lease.active)
+        self.assertEqual(self.core.hwdec, 'no')
+        self.assertEqual(self.player._media, self.url)
+        self.core.command.assert_not_called()
+        self.core.unobserve_property.assert_not_called()
+        self.assertFalse(self.player._recover_decoder())
+
     def test_one_time_reader_survives_switch_and_uses_wall_resolver_on_close(self):
         retained = Mock(url='http://127.0.0.1:32000/media/fixture')
         self.source.url = self.tile.stream_url = retained.url

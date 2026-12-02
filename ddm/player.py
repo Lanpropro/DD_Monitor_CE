@@ -619,8 +619,14 @@ class TilePlayer(QObject):
         mode = "none"
         self.decode_mode = mode
         self._decode_tried.add(mode)
-        url, profile, headers, options = self._play_request
-        self._play_media(url, profile, headers, options)
+        if self.caption_playback is not None:
+            # The caption relay has one consumer. Reconfigure the current
+            # decoder in place so audio, its media clock and the lease survive.
+            self._set("hwdec", HWDEC[mode])
+            self._decoder_error = False
+        else:
+            url, profile, headers, options = self._play_request
+            self._play_media(url, profile, headers, options)
         self.decoderFallback.emit(mode)
         return True
 
