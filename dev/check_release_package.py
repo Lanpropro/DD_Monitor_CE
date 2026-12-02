@@ -30,6 +30,8 @@ for folder, zip_path in ((source, results / f"{name}.zip"),
     with zipfile.ZipFile(zip_path) as archive:
         assert archive.testzip() is None, f"ZIP 校验失败：{zip_path}"
         assert len(archive.namelist()) > 20, f"ZIP 内容不完整：{zip_path}"
+        assert not any(item.removeprefix(folder.name + '/').startswith('mobile/')
+                       for item in archive.namelist()), f"桌面发布包包含移动端工程：{zip_path}"
         if folder == exe:
             names = archive.namelist()
             assert any(item.endswith(f"{DISPLAY_NAME}.exe") for item in names), "ZIP 中缺少新文件名的 exe"
