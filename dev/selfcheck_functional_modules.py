@@ -126,6 +126,7 @@ class FunctionalModulesTests(unittest.TestCase):
             if module == 'app_accounts':
                 expected.update(_bili_profile_generation=None)
             if module == 'app_shortcuts':
+                expected['bindingsChanged'] = controller.bindingsChanged
                 expected.update(_fullscreen_toggle_finished=None, _queued_fullscreen_toggle=False,
                                 _close_key=None, _shortcut_fullscreen_tile=None, _close_layout_changed=None)
             if module == 'app_notices':
