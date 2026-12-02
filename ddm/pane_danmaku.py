@@ -189,6 +189,19 @@ class PaneDanmaku:
     def panel_cell(self, panel):
         return next((cell for cell, item in self.panels.items() if item is panel), None)
 
+    def send_target(self, panel):
+        primary = self.target(panel)
+        picker = getattr(panel, 'source_picker', None)
+        if picker is None:
+            return primary
+        active = picker.mix.active
+        room_id = picker.mix.send_room_id
+        if primary is None and active and room_id not in active:
+            room_id = active[0]
+        if room_id in active:
+            return picker.available_rooms().get(room_id) or primary
+        return primary
+
     def all_panels(self):
         return [self.wall.danmaku, *self.extra,
                 *(panel for panel, floating in self.floating.items() if floating.cell is None)]

@@ -62,19 +62,26 @@ class DanmakuLifecycle:
                   and is_live_danmaku_source(tile.room) and (tile.room.get('live') or tile._player_active)}
         wanted.update(str(room['room_id']) for room in targets.values() if room.get('room_id'))
         mixed = {}
+        send_target_removed = False
         for panel in panes.all_panels():
             picker = panel.source_picker
             room = targets.get(panel)
             if room is None:
                 picker.mix.active = ()
                 continue
+            room_id = str(room.get('room_id') or '')
             if picker.mix.selected:
-                extra = picker.mix.extras(picker.available_rooms(), str(room.get('room_id') or ''))
+                extra = picker.mix.extras(picker.available_rooms(), room_id)
                 if extra:
                     mixed[panel] = extra
                     wanted.update(extra)
             else:
                 picker.mix.active = ()
+            if picker.mix.send_room_id and picker.mix.send_room_id not in (room_id, *picker.mix.active):
+                picker.mix.send_room_id = ''
+                send_target_removed = True
+        if send_target_removed:
+            wall._sync_danmaku_controls()
         wanted.update(self.recording_rooms)
         replay = getattr(host, 'wall_replay', None)
         if replay is not None:
@@ -90,8 +97,9 @@ class DanmakuLifecycle:
             panel.super_chat_drawer.set_room(room_id)
             source_name = room.get('uname') if panel in pip_targets else None
             extra = mixed.get(panel, ())
-            preserve_history = (previous != room_id and room_id and previous and extra
-                                and set(panel.source_picker.mix.rooms) == {room_id, *extra})
+            picker = getattr(panel, 'source_picker', None)
+            preserve_history = (previous != room_id and room_id and picker is not None
+                                and {room_id, *extra} <= picker.mix.rooms.keys())
             title = (f'弹幕 · {len(extra) + bool(room_id)} 路' if extra else
                      f'弹幕 · {source_name}' if source_name else '弹幕')
             panel.title.setText(title)

@@ -260,9 +260,9 @@ class SourcePicker(QWidget):
             is_main = tile is selected
             included = is_main or selecting_mix and room_id in self.mix.active
             button.setChecked(included)
-            button.set_source_mark(('●' if is_main else '✓') if selecting_mix and included else '')
+            button.set_source_mark('✓' if selecting_mix and included else '')
             if selecting_mix:
-                action = ('主房间' if is_main else '已加入 · 点击移除' if included else '点击加入混合')
+                action = '正在接收 · 点击停止接收' if included else '点击接收此房间弹幕'
                 button.setToolTip(f'{name} · {action}')
                 button.setAccessibleName(f'{name} · {action}')
         if selected is not None:
@@ -288,12 +288,12 @@ class SourcePicker(QWidget):
             label = f'混合 {len(mixed)} 路弹幕'
             self.anchor.setAccessibleName(label)
             self.anchor.setToolTip(label + ' · ' + '、'.join(name for name, _ in self.mix.rooms.values())
-                                   + '\n点击展开 · 按住拖动主房间')
-        self.anchor.set_source_mark('●' if mixed and selected is not None else '')
+                                   + '\n点击展开接收来源 · 按住拖动关联房间')
         self._sync_summary(mixed, selected, faces)
         targets = mixed if len(mixed) > 1 else {}
+        sender = controller.send_target(self.panel)
         old_width = self.send_targets.width() if not self.send_targets.isHidden() else 0
-        self.send_targets.sync(targets, str(selected.room['room_id']) if selected is not None else '', faces)
+        self.send_targets.sync(targets, str(sender.room['room_id']) if sender is not None else '', faces)
         new_width = self.send_targets.width() if not self.send_targets.isHidden() else 0
         if new_width != old_width and self.panel._tile_controls is not None:
             self.panel._tile_controls.layout_panel()
@@ -468,14 +468,13 @@ class SourcePicker(QWidget):
         choices = self.available_rooms()
         extras = [source for source in self.mix.active if source in choices]
         primary = current
-        if primary is None:
-            primary = tile
-            extras = [source for source in extras if source != room_id]
-        elif room_id == primary_id and extras:
-            primary = choices[extras.pop(0)]
+        if room_id == primary_id:
+            primary = choices[extras.pop(0)] if extras else -1
         elif room_id in extras:
             extras.remove(room_id)
-        elif room_id != primary_id:
+        elif primary is None:
+            primary = tile
+        else:
             extras.append(room_id)
         self.mix.selected = tuple(extras)
         if primary is not current:
@@ -483,19 +482,11 @@ class SourcePicker(QWidget):
         self.controller.wall.window().sync_danmaku()
 
     def choose_send_target(self, room_id):
-        current = self.controller.target(self.panel)
-        primary_id = str(current.room['room_id']) if current is not None else ''
-        if room_id == primary_id:
-            self.send_targets.buttons[room_id].setChecked(True)
+        if room_id not in self.send_targets.buttons:
             return
-        tile = self.available_rooms().get(room_id)
-        if tile is None or room_id not in self.mix.active:
-            self.refresh()
-            return
-        extras = (source for source in self.mix.active if source != room_id)
-        self.mix.selected = tuple(source for source in (primary_id, *extras) if source)
-        self.controller.choose_source(self.panel, tile)
-        self.controller.wall.window().sync_danmaku()
+        self.mix.send_room_id = room_id
+        self.controller.wall._sync_danmaku_controls()
+        self.refresh()
 
     def eventFilter(self, watched, event):
         kind = event.type()

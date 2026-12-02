@@ -12,6 +12,7 @@ class PaneChatMix:
         self.panel = panel
         self.selected = ()
         self.active = ()
+        self.send_room_id = ''
         self.show_avatar = True
         self.color_names = True
         self.rooms = {}
