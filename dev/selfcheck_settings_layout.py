@@ -711,7 +711,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.super_chat_placement.toolTip(),
                          '拖动卡片调整位置，拖动右下角调整大小。双击恢复当前布局的默认位置和大小。')
         self.assertEqual([key for key, _card, _wide in page.sections.entries],
-                         ['font_filter', 'danmaku_float', 'danmaku_curve', 'danmaku_drag',
+                         ['font_filter', 'danmaku_mix', 'danmaku_float', 'danmaku_curve', 'danmaku_drag',
                           'blocking', 'sc_placement', 'sc_drawer', 'sc_duration'])
         card = page.sections.section('sc_placement')
         for control in (page.super_chat_enabled, page.super_chat_opacity,
@@ -795,6 +795,26 @@ class SettingsLayoutTests(unittest.TestCase):
         finally:
             theme.configure_appearance({'appearance_font_size': 13})
             theme.apply('dark')
+
+    def test_mixed_danmaku_appearance_saves_independently_and_resets(self):
+        from ddm.settings_danmaku import DanmakuSettingsPage
+
+        page = self.page(2)
+        keys = ('danmaku_mix_show_avatar', 'danmaku_mix_color_names')
+        self.assertEqual([page.values()[key] for key in keys], [True, True])
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        for key in keys:
+            page.mix_switches[key].click()
+            self.dialog.auto_save.flush()
+            self.assertEqual(requested[-1]['settings'], {key: False})
+            self.dialog.auto_save.acknowledge()
+        reopened = DanmakuSettingsPage(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertEqual([reopened.values()[key] for key in keys], [False, False])
+        reopened.reset()
+        self.assertEqual([reopened.values()[key] for key in keys], [True, True])
 
     def test_danmaku_drag_choices_autosave_independently_and_reset_to_source(self):
         page = self.page(2)

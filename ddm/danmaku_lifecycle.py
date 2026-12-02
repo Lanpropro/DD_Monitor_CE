@@ -90,6 +90,8 @@ class DanmakuLifecycle:
             panel.super_chat_drawer.set_room(room_id)
             source_name = room.get('uname') if panel in pip_targets else None
             extra = mixed.get(panel, ())
+            preserve_history = (previous != room_id and room_id and previous and extra
+                                and set(panel.source_picker.mix.rooms) == {room_id, *extra})
             title = (f'弹幕 · {len(extra) + bool(room_id)} 路' if extra else
                      f'弹幕 · {source_name}' if source_name else '弹幕')
             panel.title.setText(title)
@@ -106,10 +108,16 @@ class DanmakuLifecycle:
                 panel.set_status('未关联')
                 continue
             if previous != room_id:
-                panel.set_placeholder(f"正在连接 {escape(str(room.get('uname') or room_id))} 的弹幕…")
+                if preserve_history:
+                    panel.set_super_chats([])
+                else:
+                    panel.set_placeholder(f"正在连接 {escape(str(room.get('uname') or room_id))} 的弹幕…")
             if panel is wall.danmaku:
                 if host._danmaku is None:
-                    host.start_danmaku(room_id, room.get('uname', ''))
+                    if preserve_history:
+                        host._ensure_danmaku_client(room_id, for_panel=True)
+                    else:
+                        host.start_danmaku(room_id, room.get('uname', ''))
                 client = host._danmaku
             else:
                 client = host._ensure_danmaku_client(room_id)
@@ -322,6 +330,8 @@ class DanmakuLifecycle:
         scales = config_module.danmaku_emoticon_scales(host.settings)
         show_font_slider = host.settings.get('danmaku_font_slider_visible') is True
         for panel in self.panels():
+            if picker := getattr(panel, 'source_picker', None):
+                picker.mix.apply_settings(host.settings)
             panel.apply_style(str(host.settings.get("danmaku_font") or ""),
                               int(host.settings.get("danmaku_font_size") or 13), emoticon_scales=scales)
             panel.set_font_slider_visible(show_font_slider)

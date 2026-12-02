@@ -26,8 +26,6 @@ PATHS = {
     'settings': '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
     'import': '<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>',
     'import_follows': '<circle cx="8" cy="7" r="3"/><path d="M2 20v-2a6 6 0 0 1 12 0v2m8-8h-7m3-3-3 3 3 3"/>',
-    'person': '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
-    'palette': '<path d="M21 12a9 9 0 1 0-9 9h1a2 2 0 0 0 2-2c0-1-.6-1.6-.6-2.5a2 2 0 0 1 2-2H18a3 3 0 0 0 3-2.5Z"/><circle cx="7" cy="12" r=".7"/><circle cx="9" cy="8" r=".7"/><circle cx="14" cy="7.5" r=".7"/><circle cx="17.5" cy="10" r=".7"/>',
     'tv': '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="m8 3 4 4 4-4"/>',
     'open_folder': '<path d="M3 19V6a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19l3-8h16l-3 8Z"/>',
     'plus': '<path d="M12 5v14M5 12h14"/>',

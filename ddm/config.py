@@ -167,6 +167,8 @@ DEFAULT_SETTINGS = {
     "danmaku_emoticon_scale": 100,
     "danmaku_official_emoticon_scale": 100,
     "danmaku_emoticon_scales_linked": True,
+    "danmaku_mix_show_avatar": True,
+    "danmaku_mix_color_names": True,
     "danmaku_float_reuse_cell": False,
     "danmaku_float_keep_video_slots": False,
     "danmaku_float_glass_enabled": False,

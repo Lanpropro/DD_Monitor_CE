@@ -159,6 +159,20 @@ class DanmakuSettingsPage(QWidget):
         self.emoticon_preview.heightChanged.connect(refresh_preview_layout, Qt.QueuedConnection)
         self.emoticon_scales_linked.toggled.connect(update_link)
         update_link(self.emoticon_scales_linked.isChecked())
+        mixed = SettingsSection('混合弹幕')
+        self.mix_switches = {}
+        for row, (key, text) in enumerate((
+                ('danmaku_mix_show_avatar', '显示消息来源的主播头像'),
+                ('danmaku_mix_color_names', '按来源为发言者昵称着色'))):
+            label = QLabel(text)
+            label.setWordWrap(True)
+            switch = ToggleSwitch(text)
+            switch.setChecked(settings.get(key, config.DEFAULT_SETTINGS[key]) is True)
+            label.setBuddy(switch)
+            mixed.grid.addWidget(label, row, 0)
+            mixed.grid.addWidget(switch, row, 1, Qt.AlignRight)
+            self.mix_switches[key] = switch
+        self.sections.add_section('danmaku_mix', mixed)
         floating = SettingsSection('弹幕浮窗')
         self.float_cell_mode = SegmentedControl((('reserve', '保留收回按钮'), ('reuse', '用于直播画面')),
             'reuse' if settings.get('danmaku_float_reuse_cell', False) else 'reserve')
@@ -548,6 +562,8 @@ class DanmakuSettingsPage(QWidget):
         self.font_box.setCurrentIndex(0)
         self.size_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_font_size"]))
         self.font_slider_visible.setChecked(config_module.DEFAULT_SETTINGS["danmaku_font_slider_visible"])
+        for key, switch in self.mix_switches.items():
+            switch.setChecked(config_module.DEFAULT_SETTINGS[key])
         self.emoticon_scales_linked.setChecked(config_module.DEFAULT_SETTINGS["danmaku_emoticon_scales_linked"])
         for key, spin in self.emoticon_scale_spins.items():
             spin.setValue(config_module.DEFAULT_SETTINGS[key])
@@ -590,6 +606,7 @@ class DanmakuSettingsPage(QWidget):
             "danmaku_font": self._selected_font_family(),
             "danmaku_font_size": int(self.size_spin.value()),
             "danmaku_font_slider_visible": self.font_slider_visible.isChecked(),
+            **{key: switch.isChecked() for key, switch in self.mix_switches.items()},
             **{key: spin.value() for key, spin in self.emoticon_scale_spins.items()},
             "danmaku_emoticon_scales_linked": self.emoticon_scales_linked.isChecked(),
             "danmaku_float_reuse_cell": self.float_cell_mode.value() == 'reuse',

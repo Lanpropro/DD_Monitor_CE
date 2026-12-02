@@ -324,6 +324,7 @@ class DanmakuPanel(QFrame):
         self.composer_bar.setFixedHeight(TILE_BAR_HEIGHT)
         composer_layout = QHBoxLayout(self.composer_bar)
         composer_layout.setContentsMargins(8, 4, 8, 4)
+        self._composer_controls_visible = False
         self.composer_bar.hide()
         layout.addWidget(self.composer_bar)
         self.super_chat_drawer = SuperChatDrawer(self, header)
@@ -345,6 +346,15 @@ class DanmakuPanel(QFrame):
             self._tile_controls.layout_panel()
         self.super_chat_drawer.geometry_changed()
         self._sync_super_chat_limit()
+
+    def set_composer_controls_visible(self, visible):
+        self._composer_controls_visible = visible
+        self.refresh_composer_bar()
+
+    def refresh_composer_bar(self):
+        picker = getattr(self, 'source_picker', None)
+        self.composer_bar.setVisible(self._composer_controls_visible
+                                     or picker is not None and not picker.send_targets.isHidden())
 
     def event(self, event):
         result = super().event(event)

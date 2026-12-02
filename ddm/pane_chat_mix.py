@@ -18,6 +18,10 @@ class PaneChatMix:
         self.faces = {}
         self.cached_faces = {}
 
+    def apply_settings(self, settings):
+        self.show_avatar = settings.get('danmaku_mix_show_avatar', True) is True
+        self.color_names = settings.get('danmaku_mix_color_names', True) is True
+
     def extras(self, choices, primary_id):
         self.selected = tuple(room_id for room_id in self.selected if room_id in choices)
         self.active = tuple(room_id for room_id in self.selected if room_id != primary_id)
@@ -35,7 +39,7 @@ class PaneChatMix:
         # Keep cached portraits for the active sources only.
         self.cached_faces = {room_id: face for room_id, face in self.cached_faces.items()
                              if room_id in rooms}
-        faces = {room_id: self.face(room_id, sidebar_faces) for room_id in rooms} if self.show_avatar else {}
+        faces = {room_id: self.face(room_id, sidebar_faces) for room_id in rooms}
         if rooms != self.rooms or faces != self.faces:
             self.rooms, self.faces = rooms, faces
             for key in tuple(self.panel._images):
