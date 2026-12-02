@@ -466,7 +466,7 @@ class FunctionalModulesTests(unittest.TestCase):
                 self.assertIs(control.host, sidebar)
                 self.assertIs(control.parent(), sidebar)
             else:
-                self.assertEqual(vars(control), {'host': sidebar})
+                self.assertEqual(vars(control), {'host': sidebar, '_portrait_extents': {}})
         original = sidebar.account_row
         sidebar.set_side('top')
         self.assertIs(sidebar.account_row, original)
