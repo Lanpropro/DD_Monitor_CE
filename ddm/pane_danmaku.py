@@ -334,7 +334,7 @@ class PaneDanmaku:
         panel.float_button.setFixedSize(24, 24)
         panel.float_button.clicked.connect(lambda: self.toggle_floating(panel))
         layout = panel.header.layout()
-        layout.insertWidget(layout.indexOf(panel.source_picker), panel.float_button)
+        layout.insertWidget(layout.indexOf(panel.source_picker.mix_button), panel.float_button)
         panel.float_button.hide()
         panel.header.setContextMenuPolicy(Qt.CustomContextMenu)
         panel.header.customContextMenuRequested.connect(

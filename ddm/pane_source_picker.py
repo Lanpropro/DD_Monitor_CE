@@ -108,8 +108,9 @@ class SourcePicker(QWidget):
         self.tray.setStyleSheet('#PaneSourceTray {background: transparent; border: none;}')
         self.tray.setAttribute(Qt.WA_StyledBackground)
         self.tray.hide()
-        self.mix_button = self._mix_tool('多选弹幕来源', 'multiselect', self.tray)
+        self.mix_button = self._mix_tool('多选弹幕来源', 'multiselect', panel.header)
         self.mix_button.toggled.connect(self._show_mix_tools)
+        self.mix_button.clicked.connect(self.set_expanded)
         self.mix_tools = QFrame(self.panel, objectName='DanmakuHeader')
         self.mix_tools.setFixedHeight(28)
         tools = QHBoxLayout(self.mix_tools)
@@ -153,6 +154,7 @@ class SourcePicker(QWidget):
         panel.installEventFilter(self)
         layout = panel.header.layout()
         layout.insertWidget(layout.indexOf(panel.count), self)
+        layout.insertWidget(layout.indexOf(self), self.mix_button)
 
     def _mix_tool(self, label, icon, parent):
         button = NavigationButton(label, icon, parent)
@@ -296,28 +298,28 @@ class SourcePicker(QWidget):
         layout = header.layout()
         left = layout.contentsMargins().left()
         if self.covered is not None:
-            avatars = max(self.SIZE, len(self.buttons) * self.STEP - 4) + self.mix_button.width() + 4
+            avatars = max(self.SIZE, len(self.buttons) * self.STEP - 4)
             button = self.panel.float_button
             float_width = 0 if button.isHidden() else button.width() + layout.spacing()
+            mix_width = self.mix_button.width() + layout.spacing()
             sc_button = self.panel.super_chat_drawer.trigger
             sc_width = 0 if sc_button.isHidden() else sc_button.width() + layout.spacing()
             controls = sum(max(widget.minimumWidth(), min(widget.maximumWidth(), widget.sizeHint().width()))
                            for widget in self.covered)
-            required = (left + controls + float_width + layout.spacing() * (len(self.covered) + 1)
+            required = (left + controls + float_width + mix_width + layout.spacing() * (len(self.covered) + 1)
                         + avatars + self.panel.count.width() + sc_width + layout.contentsMargins().right())
             compact = header.width() < required
             for widget in self.covered:
                 widget.setVisible(not compact)
             layout.activate()
             left = max((widget.geometry().right() + 1 + layout.spacing()
-                        for widget in (*self.covered, button, sc_button) if not widget.isHidden()), default=left)
+                        for widget in (*self.covered, button, self.mix_button, sc_button)
+                        if not widget.isHidden()), default=left)
         width = max(self.SIZE, self.panel.count.x() - layout.spacing() - left)
-        offset = min(width, self.mix_button.width() + 4)
         self.tray.setGeometry(left, 0, width, header.height())
-        self.mix_button.move(0, (header.height() - self.SIZE) // 2)
-        self.scroll.setGeometry(offset, (header.height() - self.SIZE) // 2, width - offset, self.SIZE)
-        self.content.resize(max(width - offset, len(self.buttons) * self.STEP - 4), self.SIZE)
-        self.empty.setGeometry(offset, 0, width - offset, header.height())
+        self.scroll.setGeometry(0, (header.height() - self.SIZE) // 2, width, self.SIZE)
+        self.content.resize(max(width, len(self.buttons) * self.STEP - 4), self.SIZE)
+        self.empty.setGeometry(self.tray.rect())
         self._render()
 
     def _render(self):
@@ -340,7 +342,7 @@ class SourcePicker(QWidget):
             self.tray.hide()
             self._place_summary(self.panel.header.width())
             if self.covered is not None:
-                self._move_float_button(expanded=False)
+                self._move_header_actions(expanded=False)
                 for widget in self.covered:
                     widget.show()
                 self.covered = None
@@ -357,13 +359,13 @@ class SourcePicker(QWidget):
         if expanded:
             if self.covered is None:
                 layout = self.panel.header.layout()
-                reserved = (self, self.panel.count, self.panel.super_chat_drawer.trigger,
+                reserved = (self, self.mix_button, self.panel.count, self.panel.super_chat_drawer.trigger,
                             self.panel.float_button)
                 self.covered = [layout.itemAt(index).widget() for index in range(layout.count())
                     if layout.itemAt(index).widget() is not None and
                     layout.itemAt(index).widget() not in reserved and
                     not layout.itemAt(index).widget().isHidden()]
-                self._move_float_button(expanded=True)
+                self._move_header_actions(expanded=True)
             self.refresh()
             self.anchor.hide()
             self.tray.show()
@@ -384,12 +386,15 @@ class SourcePicker(QWidget):
             self._frame(target)
             self._settled()
 
-    def _move_float_button(self, *, expanded):
+    def _move_header_actions(self, *, expanded):
         layout = self.panel.header.layout()
-        button = self.panel.float_button
-        layout.removeWidget(button)
-        # The stretch holds the avatar on the right and gives the expanded tray room.
-        layout.insertWidget(layout.indexOf(self) - int(expanded), button)
+        actions = (self.panel.float_button, self.mix_button)
+        for button in actions:
+            layout.removeWidget(button)
+        # Move the pair together across the stretch to make room for the expanded tray.
+        index = layout.indexOf(self) - int(expanded)
+        for offset, button in enumerate(actions):
+            layout.insertWidget(index + offset, button)
 
     def choose(self, tile):
         if tile not in self.buttons:
@@ -451,7 +456,7 @@ class SourcePicker(QWidget):
             self.set_expanded(False, animate=False)
             self.anchor.setFocus(Qt.OtherFocusReason)
             return True
-        elif self.expanded and kind == QEvent.MouseButtonPress:
+        elif self.expanded and kind == QEvent.MouseButtonPress and watched is not self.mix_button:
             point = event.globalPosition().toPoint()
             inside_tools = self.mix_tools.isVisible() and self.mix_tools.rect().contains(
                 self.mix_tools.mapFromGlobal(point))
