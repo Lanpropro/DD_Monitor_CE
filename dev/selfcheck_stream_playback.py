@@ -24,6 +24,8 @@ class Resolver(QObject):
     resolved = Signal(str, str, int, str, list)
     failed = Signal(str, str)
     ad_wait_changed = Signal(bool)
+    ad_remaining_changed = Signal(object)
+    ad_media_changed = Signal(object)
     finished = Signal()
 
     def __init__(self, room_id, quality, parent, **options):
@@ -462,12 +464,22 @@ class StreamPlaybackTests(unittest.TestCase):
         self.host.start_tile(self.tile)
         second = self.host._resolvers[self.tile]
         first.ad_wait_changed.emit(True)
+        first.ad_remaining_changed.emit(999)
+        first.ad_media_changed.emit({'url': 'stale', 'position': 9})
         second.ad_wait_changed.emit(True)
+        media = {'url': 'https://media.invalid/ad.mp4', 'position': 3}
+        second.ad_media_changed.emit(media)
+        second.ad_remaining_changed.emit(18)
+        second.ad_remaining_changed.emit(0)
+        second.ad_remaining_changed.emit(None)
         second.ad_wait_changed.emit(False)
         self.tile.state_control.set_ad_waiting.reset_mock()
         self.app.processEvents()
         self.assertEqual([call.args for call in self.tile.state_control.set_ad_waiting.call_args_list],
                          [(True,), (False,)])
+        self.assertEqual([call.args for call in self.tile.state_control.set_ad_remaining.call_args_list],
+                         [(18,), (0,), (None,)])
+        self.tile.state_control.set_ad_media.assert_called_once_with(media)
 
         second.ad_wait_changed.emit(True)
         self.app.processEvents()
@@ -491,6 +503,27 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertEqual(resolver._platform_play_url(), ("fixture:stream", 0, "guest", {}))
         self.assertFalse(platform.cancelled)
         self.assertEqual(states, [True, False])
+
+    def test_optional_ad_seconds_reach_the_worker_without_ending_ad_at_zero(self):
+        from ddm.plugins import Platform
+
+        class CountdownPlatform(Platform):
+            def play_url(self, room_id, quality, *, on_ad_wait, on_ad_remaining, on_ad_media):
+                on_ad_wait(True)
+                on_ad_media({'url': 'https://media.invalid/ad.mp4', 'position': 3.0})
+                for value in (18, 0, None):
+                    on_ad_remaining(value)
+                on_ad_wait(False)
+                return 'fixture:stream', quality, 'guest'
+
+        resolver = StreamResolver('guest:1', platform=CountdownPlatform())
+        events = []
+        resolver.ad_wait_changed.connect(lambda active: events.append(('waiting', active)))
+        resolver.ad_remaining_changed.connect(lambda seconds: events.append(('seconds', seconds)))
+        resolver.ad_media_changed.connect(lambda media: events.append(('media', media['position'])))
+        resolver._platform_play_url()
+        self.assertEqual(events, [('waiting', True), ('media', 3.0), ('seconds', 18), ('seconds', 0),
+                                  ('seconds', None), ('waiting', False)])
 
     def test_resolving_feedback_stays_until_current_request_finishes(self):
         self.host._play_on = Mock()

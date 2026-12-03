@@ -13,6 +13,7 @@ from .widget_support import QUALITY_CHOICES, QUALITY_NAMES, WATCHING_TEXT, _repo
 class TileState:
     def __init__(self, host):
         self.host = host
+        self.ad_preview = None
         self.source_resolution = ''
         self.pending_grid_aspect = None
 
@@ -65,7 +66,7 @@ class TileState:
         _repolish(host)
         host.set_controls_visible(False)
         host.set_paused(False)
-        host.spinner.set_ad_waiting(False)
+        self.set_ad_waiting(False)
         host.set_video_active(False)
         host.set_buffering(False)
         self.restore_video_danmaku(danmaku_enabled)
@@ -279,6 +280,9 @@ class TileState:
 
     def set_ad_waiting(self, active: bool) -> None:
         host = self.host
+        if not active and self.ad_preview is not None:
+            self.ad_preview.close()
+            self.ad_preview = None
         if not host.spinner.set_ad_waiting(active):
             return
         if not self._showing_replay():
@@ -287,6 +291,21 @@ class TileState:
             else:
                 host.spinner.stop()
         host._layout_areas()
+
+    def set_ad_remaining(self, seconds: int | None) -> None:
+        if self.host.spinner.set_ad_remaining(seconds):
+            self.host._layout_areas()
+
+    def set_ad_media(self, source) -> None:
+        if not self.host.spinner.ad_waiting:
+            return
+        from .ad_preview import AdPreview
+        url = AdPreview.media_url(source)
+        if self.ad_preview is None:
+            if not url:
+                return
+            self.ad_preview = AdPreview(self.host)
+        self.ad_preview.set_source(url, source["position"] if url else 0)
 
     def sync_status_label(self) -> None:
         """底栏保留空白布局区域；状态仍用于封面、加载图形及内部判断。"""

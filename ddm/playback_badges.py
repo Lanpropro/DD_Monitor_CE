@@ -210,6 +210,7 @@ class LoadingIndicator(BadgeSurface):
         self._mask_path = QPainterPath()
         self._presentation_scale = 1.0
         self.ad_waiting = False
+        self.ad_remaining = None
         self._ad_icon = None
         self._content = QWidget(self)
         self._content.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -233,7 +234,14 @@ class LoadingIndicator(BadgeSurface):
 
     def natural_size(self) -> QSize:
         if self.ad_waiting:
-            return QSize(128, 46)
+            width = 128
+            if self.ad_remaining is not None:
+                metrics = QFontMetrics(self._ad_detail_font())
+                # Keep the pill in place as the countdown passes 100 or 10.
+                text_width = max(metrics.horizontalAdvance("其实是广告 · 剩 888 秒"),
+                                 metrics.horizontalAdvance(self._ad_detail_text()))
+                width = max(width, 52 + text_width + 16)
+            return QSize(width, 46)
         self._content.ensurePolished()
         return self._content.sizeHint()
 
@@ -241,6 +249,7 @@ class LoadingIndicator(BadgeSurface):
         if self.ad_waiting == active:
             return False
         self.ad_waiting = active
+        self.ad_remaining = None
         if active:
             if self._ad_icon is None:
                 self._ad_icon = QPixmap(os.path.join(ASSETS_DIR, "ad_wait_tv.png"))
@@ -249,6 +258,32 @@ class LoadingIndicator(BadgeSurface):
         self._sync_size()
         self.update()
         return True
+
+    def set_ad_remaining(self, seconds: int | None) -> bool:
+        """Redraw the official countdown; return whether the owner must recenter the badge."""
+        if not self.ad_waiting:
+            return False
+        seconds = seconds if type(seconds) is int and seconds >= 0 else None
+        if self.ad_remaining == seconds:
+            return False
+        before = self.natural_size()
+        self.ad_remaining = seconds
+        resized = before != self.natural_size()
+        if resized:
+            self._sync_size()
+        self.update()
+        return resized
+
+    def _ad_detail_font(self):
+        font = QFont(self._text.font())
+        font.setPixelSize(10)
+        font.setWeight(QFont.Medium)
+        return font
+
+    def _ad_detail_text(self):
+        if self.ad_remaining is None:
+            return "其实是广告"
+        return f"其实是广告 · 剩 {self.ad_remaining} 秒"
 
     def set_text(self, text: str) -> None:
         if text == self._text.text():
@@ -342,11 +377,10 @@ class LoadingIndicator(BadgeSurface):
         painter.setFont(font)
         painter.setPen(theme.overlay_color('#EDF0F4', '#292F3B'))
         painter.drawText(QRectF(52, 9, 60, 15), Qt.AlignLeft | Qt.AlignVCenter, "少女祈祷中")
-        font.setPixelSize(10)
-        font.setWeight(QFont.Medium)
-        painter.setFont(font)
+        painter.setFont(self._ad_detail_font())
         painter.setPen(theme.overlay_color('#A5ACB8', '#566173'))
-        painter.drawText(QRectF(52, 25, 60, 13), Qt.AlignLeft | Qt.AlignVCenter, "其实是广告")
+        detail_width = self.natural_size().width() - 52 - 16
+        painter.drawText(QRectF(52, 25, detail_width, 13), Qt.AlignLeft | Qt.AlignVCenter, self._ad_detail_text())
 
     def paintEvent(self, event):
         if sys.platform == 'win32' and QApplication.platformName() == 'windows':

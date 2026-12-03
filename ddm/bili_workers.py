@@ -14,6 +14,8 @@ class StreamResolver(QThread):
     resolved = Signal(str, str, int, str, list)   # room_id, url, 实际画质, 通道, 可选档位
     failed = Signal(str, str)       # room_id, 原因
     ad_wait_changed = Signal(bool)
+    ad_remaining_changed = Signal(object)  # int | None, independent of the ad state
+    ad_media_changed = Signal(object)
 
     def __init__(self, room_id: str, quality: int = 250, parent=None,
                  *, source_offset: int = 0, platform=None, preview: bool = False,
@@ -80,7 +82,9 @@ class StreamResolver(QThread):
                     parameters = inspect.signature(hook).parameters
                     arguments = {name: callback for name, callback in
                                  (('cancelled', self.is_cancelled),
-                                  ('on_ad_wait', self.ad_wait_changed.emit))
+                                  ('on_ad_wait', self.ad_wait_changed.emit),
+                                  ('on_ad_remaining', self.ad_remaining_changed.emit),
+                                  ('on_ad_media', self.ad_media_changed.emit))
                                  if name in parameters}
                     result = hook(self.room_id, self.quality, codec=codec, **arguments)
                     if not isinstance(result, (tuple, list)) or len(result) != 5:

@@ -131,6 +131,47 @@ class PlaybackBadgeTests(unittest.TestCase):
         self.assertFalse(badge.ad_waiting)
         self.assertTrue(badge.isHidden())
 
+    def test_ad_countdown_fits_both_lines_and_clears_after_wait_or_room_change(self):
+        from PySide6.QtGui import QFontMetrics
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': 'tencent_video:1', 'platform': 'tencent_video', 'live': True}, self.owner)
+        tile.resize(390, 226)
+        badge = tile.spinner
+        state = tile.state_control
+        state.set_ad_waiting(True)
+        unknown = badge.natural_size()
+        state.set_ad_remaining(100)
+        counted = badge.natural_size()
+        self.assertGreater(counted.width(), unknown.width())
+        self.assertEqual(counted.height(), unknown.height())
+        for seconds in (100, 18, 9, 0):
+            state.set_ad_remaining(seconds)
+            self.assertTrue(badge.ad_waiting)
+            self.assertEqual(badge.ad_remaining, seconds)
+            self.assertEqual(badge._ad_detail_text(), f'其实是广告 · 剩 {seconds} 秒')
+            self.assertEqual(badge.natural_size(), counted)
+            metrics = QFontMetrics(badge._ad_detail_font())
+            self.assertLessEqual(metrics.horizontalAdvance(badge._ad_detail_text()), counted.width() - 68)
+            self.assertLessEqual(abs(badge.geometry().center().x() - tile.video.geometry().center().x()), 2)
+        for scale in (.6, 1, 1.5):
+            badge.set_presentation_scale(scale)
+            self.assertEqual(badge.width(), round(counted.width() * scale))
+            self.assertEqual(badge.height(), round(counted.height() * scale))
+        state.set_ad_remaining(None)
+        self.assertEqual(badge._ad_detail_text(), '其实是广告')
+        self.assertEqual(badge.natural_size(), unknown)
+        state.set_ad_remaining(7)
+        state.set_ad_waiting(False)
+        state.set_ad_remaining(6)
+        self.assertIsNone(badge.ad_remaining)
+        state.set_ad_waiting(True)
+        self.assertEqual(badge.natural_size(), unknown)
+        state.set_ad_remaining(25)
+        tile.set_room(None)
+        self.assertFalse(badge.ad_waiting)
+        self.assertIsNone(badge.ad_remaining)
+
     def test_pause_indicator_is_static_accessible_and_mouse_transparent(self):
         from PySide6.QtWidgets import QLabel
         badge = PauseIndicator(self.owner)
@@ -152,6 +193,58 @@ class PlaybackBadgeTests(unittest.TestCase):
                 self.assertGreater(image.pixelColor(round(18 * dpi), round(24 * dpi)).alpha(), 0)
         badge.stop()
         self.assertTrue(badge.isHidden())
+
+    def test_current_ad_plays_only_after_click_and_follows_the_tile(self):
+        from unittest.mock import patch
+        from PySide6.QtMultimedia import QMediaPlayer
+        from PySide6.QtTest import QTest
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': 'tencent_video:1', 'platform': 'tencent_video', 'live': True}, self.owner)
+        tile.resize(390, 226)
+        state = tile.state_control
+        source = {'url': 'https://media.invalid/ad1.mp4', 'position': 2.5}
+        state.set_ad_media(source)
+        self.assertIsNone(state.ad_preview)
+        state.set_ad_waiting(True)
+        state.set_ad_media({'url': 'file:///private', 'position': 1})
+        self.assertIsNone(state.ad_preview)
+        with patch.object(QMediaPlayer, 'setSource') as loaded, patch.object(QMediaPlayer, 'play'), \
+                patch.object(QMediaPlayer, 'isSeekable', return_value=True), \
+                patch.object(QMediaPlayer, 'setPosition') as seek:
+            state.set_ad_media(source)
+            preview = state.ad_preview
+            self.assertIsNone(preview.player)
+            self.assertFalse(preview.button.isHidden())
+            loaded.assert_not_called()
+            self.assertGreater(preview.button.y(), tile.spinner.geometry().bottom())
+            self.assertTrue(tile.video.geometry().contains(preview.button.geometry()))
+            QTest.mouseClick(preview.button, Qt.LeftButton)
+            player = preview.player
+            self.assertIsNotNone(player)
+            self.assertTrue(preview.audio.isMuted())
+            player.mediaStatusChanged.emit(QMediaPlayer.LoadedMedia)
+            seek.assert_called_once_with(2500)
+            state.set_ad_media(dict(source, position=3.5))
+            self.assertIs(preview.player, player)
+            self.assertEqual(loaded.call_count, 1)
+            state.set_volume(25)
+            self.assertAlmostEqual(preview.audio.volume(), .25)
+            self.assertFalse(preview.audio.isMuted())
+            state.set_muted(True)
+            self.assertTrue(preview.audio.isMuted())
+            state.set_ad_media(dict(source, url='https://media.invalid/ad2.mp4', position=0))
+            self.assertIsNot(preview.player, player)
+            self.assertEqual(loaded.call_count, 2)
+            state.set_ad_media(None)
+            self.assertIsNone(preview.player)
+            self.assertTrue(preview.button.isHidden())
+            state.set_ad_media(source)
+            self.assertEqual(loaded.call_count, 3)
+            tile.set_room(None)
+            self.assertIsNone(state.ad_preview)
+            self.assertIsNone(preview.player)
+            self.assertTrue(preview.button.isHidden())
 
     def test_loading_uniform_scale_keeps_animation_and_restores_normal_size(self):
         for icon in (True, False):

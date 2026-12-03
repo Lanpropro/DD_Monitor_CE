@@ -267,13 +267,18 @@ class StreamPlayback:
                 host._on_resolve_failed(tile, reason, requested_quality=quality,
                                         login_required=resolver.login_required, user_message=user_message)
 
-        def ad_wait_changed(active):
-            if not keeping_picture and current() and int(tile.quality) == quality:
-                tile.state_control.set_ad_waiting(active)
+        def connect_ad_state(signal_name, setter):
+            def update(value):
+                if not keeping_picture and current() and int(tile.quality) == quality:
+                    setter(value)
 
-        ad_wait_signal = getattr(resolver, "ad_wait_changed", None)
-        if ad_wait_signal is not None:
-            ad_wait_signal.connect(ad_wait_changed, Qt.QueuedConnection)
+            signal = getattr(resolver, signal_name, None)
+            if signal is not None:
+                signal.connect(update, Qt.QueuedConnection)
+
+        connect_ad_state("ad_wait_changed", tile.state_control.set_ad_waiting)
+        connect_ad_state("ad_remaining_changed", tile.state_control.set_ad_remaining)
+        connect_ad_state("ad_media_changed", tile.state_control.set_ad_media)
         resolver.resolved.connect(resolved)
         resolver.failed.connect(failed)
         resolver.finished.connect(lambda t=tile, r=resolver: host._on_resolver_finished(t, r))

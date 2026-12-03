@@ -135,7 +135,8 @@ class Platform:
         raise NotImplementedError
 
     def play_url_for_codec(self, room_id: str, quality: int = 250,
-                           *, codec: str = "avc", cancelled=None, on_ad_wait=None) -> tuple:
+                           *, codec: str = "avc", cancelled=None, on_ad_wait=None,
+                           on_ad_remaining=None, on_ad_media=None) -> tuple:
         """Strict selection: (url, quality, channel, headers, actual_codec).
 
         Implementations must identify the requested codec from source metadata;
@@ -147,7 +148,8 @@ class Platform:
         import inspect
         parameters = inspect.signature(self.play_url).parameters
         options = {name: callback for name, callback in
-                   (('cancelled', cancelled), ('on_ad_wait', on_ad_wait))
+                   (('cancelled', cancelled), ('on_ad_wait', on_ad_wait),
+                    ('on_ad_remaining', on_ad_remaining), ('on_ad_media', on_ad_media))
                    if callback is not None and name in parameters}
         result = self.play_url(room_id, quality, **options)
         return (*result[:3], dict(result[3]) if len(result) > 3 else {}, "")

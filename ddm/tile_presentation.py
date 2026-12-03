@@ -148,6 +148,9 @@ class TilePresentation:
         visible_only = visible_only or host.property('pictureInPicture')
         if host._replay_view is not None:
             host._replay_view.sync_surface()
+        ad_preview = host.state_control.ad_preview
+        if ad_preview is not None:
+            ad_preview.arrange()
         host.video_danmaku.raise_()
         for corner in host.video_corners:
             if not visible_only or corner.isVisible():
@@ -158,6 +161,8 @@ class TilePresentation:
                 widget.raise_()
         if host.volume_feedback.isVisible():
             host.volume_feedback.raise_()
+        if ad_preview is not None and not ad_preview.button.isHidden():
+            ad_preview.button.raise_()
         host._update_quick_danmaku_mask()
         wall = host.parentWidget()
         quick_layer = getattr(wall, "_quick_danmaku_layer", None)
@@ -173,6 +178,8 @@ class TilePresentation:
         host = self.host
         widgets = (host.controls, host.stream_badge, host.title_badge, host.time_badge,
                    host.spinner, host.pause_overlay, host.volume_feedback)
+        if host.state_control.ad_preview is not None:
+            widgets += (host.state_control.ad_preview.button,)
         if host.bottom.controls_exposed():
             widgets += (host.bottom,)
         host.video_danmaku.update_quick_mask(widgets)
