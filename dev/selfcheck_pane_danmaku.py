@@ -621,6 +621,9 @@ class PaneDanmakuTests(unittest.TestCase):
                 patch.object(second.windowHandle(), 'startSystemMove', return_value=True):
             start = first.mapToGlobal(QPoint(50, 10))
             self.assertTrue(first.start_move(start))
+            if QApplication.platformName() == 'windows':
+                self.assertEqual([w._glass_suspended for w in (first, second, third, detached)],
+                                 [True, True, True, False])
             point = start + QPoint(40, -134)
             self.app.sendEvent(first, QMouseEvent(QEvent.MouseMove, QPointF(), QPointF(point),
                                                  Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
@@ -640,6 +643,7 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertEqual(first.pos(), starts[0] + QPoint(0, 45))
             QTest.keyClick(second, Qt.Key_Escape)
             self.assertEqual([item.pos() for item in (first, second, third)], starts)
+            self.assertFalse(any(w._glass_suspended for w in (first, second, third)))
 
             QTest.mousePress(second.move_handle, Qt.LeftButton)
             self.assertFalse(second._drag_snapping)
@@ -833,6 +837,41 @@ class PaneDanmakuTests(unittest.TestCase):
         with patch('ddm.app_shortcuts.widget_at', return_value=first.body):
             self.assertTrue(host._handle_shortcut('Ctrl+K'))
         self.assertFalse(panes.floating)
+
+    def test_float_uses_solid_fill_during_native_move_resize_and_restores_current_material(self):
+        if QApplication.platformName() != 'windows':
+            self.skipTest('requires native Windows move/resize messages')
+        import ctypes
+        host = self.wall_window()
+        panes = host.wall.pane_danmaku
+        with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
+            panes.open_for_tile(host.wall.tiles[0])
+        floating, = panes.floating_windows()
+        handle = ctypes.c_void_p(int(floating.winId()))
+        def message(kind):
+            ctypes.windll.user32.SendMessageW(handle, kind, 0, 0)
+        def alpha():
+            image = floating.grab().toImage()
+            return image.pixelColor(QPoint(4, 42) * image.devicePixelRatio()).alpha()
+        with patch('ddm.danmaku_float_window.apply_blur', side_effect=lambda _, on: on) as blur:
+            floating.set_material({'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 60})
+            if not floating._native_glass:
+                self.skipTest('requires native glass support')
+            self.assertEqual(alpha(), 153)
+            blur.reset_mock()
+            message(0x0231)
+            floating.resize(floating.width(), floating.height() + 30)
+            message(0x0231)
+            self.assertEqual(alpha(), 255)
+            blur.assert_called_once_with(floating, False)
+            message(0x0232)
+            self.assertEqual(alpha(), 153)
+            self.assertTrue(floating._native_glass)
+            message(0x0231)
+            floating.set_material({'danmaku_float_glass_enabled': False})
+            message(0x0232)
+            self.assertFalse(floating._native_glass)
+            self.assertEqual(alpha(), 255)
 
     def test_float_glass_settings_update_the_background_without_tinting_foreground(self):
         host = self.wall_window()
