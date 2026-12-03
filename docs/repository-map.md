@@ -47,6 +47,14 @@
 
 ### 应用图标图稿
 
+- `design/character-concepts/粉发助手-DD星夜贴纸-B站小电视-v1.png`
+- `design/character-concepts/蓝灰发助手-DD休闲装Q版小人-v2.png`
+- `design/character-concepts/蓝灰发助手-DD全身Q版小人-v1.png`
+- `design/character-concepts/蓝灰发助手-DD星夜图标-B站小电视-v1.png`
+- `design/character-concepts/蓝灰发助手-DD比耶场景替换-v1.png`
+- `design/character-concepts/蓝灰发助手-DD休闲装比耶场景-v2.png`
+- `design/character-concepts/蓝灰发助手-DD简洁手绘图标-v2.png`
+- `design/icon-concepts/倒三角-Monitoring拼接图标-v1.png`
 - `design/icon-concepts/app-icon-badge.png`
 - `design/icon-concepts/app-icon-character.png`
 
@@ -86,6 +94,11 @@
 
 ### 专项检查脚本
 
+- `dev/selfcheck_bili_builtin_recent.py`
+- `dev/selfcheck_match_dev_launch.py`
+- `dev/selfcheck_quick_child_occlusion.py`
+- `dev/selfcheck_tile_screenshot.py`
+- `dev/selfcheck_wall_replay.py`
 - `dev/selfcheck_image_cache.py`
 - `dev/selfcheck_picture_in_picture.py`
 - `dev/selfcheck_pip_picker.py`
@@ -493,6 +506,9 @@
 
 ### 构建、维护与复现工具
 
+- `dev/build_exe_icons.py`
+- `dev/match_gui_dispatch.py`
+- `dev/match_quick_trial.py`
 - `dev/benchmark_match_sync_ocr.ps1`
 - `dev/build_release.ps1`
 - `dev/build_windows_version.py`
@@ -528,6 +544,7 @@
 
 ### 版本说明
 
+- `docs/releases/RELEASE-v1.1.md`
 - `docs/releases/README.md`
 - `docs/releases/RELEASE-v0.1.md`
 - `docs/releases/RELEASE-v0.2.md`
@@ -558,6 +575,8 @@
 
 ### 项目文档与截图
 
+- `design/danmaku/sc-drawer-prototype.html`
+- `design/danmaku/sc-history-drawer.png`
 - `docs/NOTICE.md`
 - `docs/README.md`
 - `docs/features/README.md`
@@ -620,88 +639,6 @@
 - `docs/features/resize-performance.md`
 - `docs/features/room-presets-design.md`
 - `docs/features/skins.md`
-
-### Flutter 移动端
-
-- `mobile/.gitignore`
-- `mobile/.metadata`
-- `mobile/README.md`
-- `mobile/analysis_options.yaml`
-- `mobile/android/.gitignore`
-- `mobile/android/app/build.gradle.kts`
-- `mobile/android/app/src/debug/AndroidManifest.xml`
-- `mobile/android/app/src/main/AndroidManifest.xml`
-- `mobile/android/app/src/main/kotlin/io/github/lanpropro/ddmonitor/MainActivity.kt`
-- `mobile/android/app/src/main/res/drawable-v21/launch_background.xml`
-- `mobile/android/app/src/main/res/drawable/launch_background.xml`
-- `mobile/android/app/src/main/res/mipmap-hdpi/ic_launcher.png`
-- `mobile/android/app/src/main/res/mipmap-mdpi/ic_launcher.png`
-- `mobile/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png`
-- `mobile/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png`
-- `mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png`
-- `mobile/android/app/src/main/res/values-night/styles.xml`
-- `mobile/android/app/src/main/res/values/styles.xml`
-- `mobile/android/app/src/profile/AndroidManifest.xml`
-- `mobile/android/build.gradle.kts`
-- `mobile/android/gradle.properties`
-- `mobile/android/gradle/wrapper/gradle-wrapper.properties`
-- `mobile/android/settings.gradle.kts`
-- `mobile/integration_test/watch_test.dart`
-- `mobile/ios/.gitignore`
-- `mobile/ios/Flutter/AppFrameworkInfo.plist`
-- `mobile/ios/Flutter/Debug.xcconfig`
-- `mobile/ios/Flutter/Release.xcconfig`
-- `mobile/ios/Runner.xcodeproj/project.pbxproj`
-- `mobile/ios/Runner.xcodeproj/project.xcworkspace/contents.xcworkspacedata`
-- `mobile/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist`
-- `mobile/ios/Runner.xcodeproj/project.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings`
-- `mobile/ios/Runner.xcodeproj/xcshareddata/xcschemes/Runner.xcscheme`
-- `mobile/ios/Runner.xcworkspace/contents.xcworkspacedata`
-- `mobile/ios/Runner.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist`
-- `mobile/ios/Runner.xcworkspace/xcshareddata/WorkspaceSettings.xcsettings`
-- `mobile/ios/Runner/AppDelegate.swift`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@1x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@3x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@1x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@2x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@3x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@1x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@2x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@3x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@2x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@1x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@2x.png`
-- `mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-83.5x83.5@2x.png`
-- `mobile/ios/Runner/Assets.xcassets/LaunchImage.imageset/Contents.json`
-- `mobile/ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage.png`
-- `mobile/ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage@2x.png`
-- `mobile/ios/Runner/Assets.xcassets/LaunchImage.imageset/LaunchImage@3x.png`
-- `mobile/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md`
-- `mobile/ios/Runner/Base.lproj/LaunchScreen.storyboard`
-- `mobile/ios/Runner/Base.lproj/Main.storyboard`
-- `mobile/ios/Runner/Info.plist`
-- `mobile/ios/Runner/Runner-Bridging-Header.h`
-- `mobile/ios/Runner/SceneDelegate.swift`
-- `mobile/ios/RunnerTests/RunnerTests.swift`
-- `mobile/lib/app.dart`
-- `mobile/lib/design.dart`
-- `mobile/lib/follow_view.dart`
-- `mobile/lib/main.dart`
-- `mobile/lib/monitor_model.dart`
-- `mobile/lib/platforms/bilibili.dart`
-- `mobile/lib/wall_view.dart`
-- `mobile/lib/wall_layout.dart`
-- `mobile/lib/watch_session.dart`
-- `mobile/pubspec.lock`
-- `mobile/pubspec.yaml`
-- `mobile/test/app_test.dart`
-- `mobile/test/bilibili_test.dart`
-- `mobile/test/model_test.dart`
-- `mobile/test/watch_session_test.dart`
 
 - `dev/native_diagnostics_fixture.cpp`
 - `dev/build_native_diagnostics.cmd`
