@@ -657,6 +657,28 @@ class DrawingTests(unittest.TestCase):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_single_video_retains_its_anchor_and_relative_size_on_collapse(self):
+        for width, height, source, start, expected in (
+                (600, 1000, .75, (0, 0, 350, 220), (0, 0, 350, 176)),
+                (600, 1000, .75, (650, 780, 1000, 1000), (650, 824, 1000, 1000)),
+                (1000, 600, 800 / 600, (325, 390, 675, 610), (360, 390, 640, 610))):
+            pane = Pane('画面', 7, start)
+            page = FreePage.ordered('单格', [pane], aspect=source)
+            result = page.for_collapsed(width, height, height > width, source)
+            self.assertEqual(result.panes, (replace(pane, box=expected),))
+            self.assertEqual(page.panes, (pane,))
+
+        centered = Pane('画面', 1, (250, 250, 750, 750))
+        legacy = FreePage.ordered('旧画布', [centered], fitted=True, aspect=1.)
+        auto = legacy.for_collapsed(800, 1200, True, .8)
+        left, top, right, bottom = auto.panes[0].box
+        self.assertEqual((left, right), (250, 750))
+        self.assertAlmostEqual(bottom - top, 1000 / 3, delta=1)
+        self.assertAlmostEqual((top + bottom) / 2, 500, delta=.5)
+        custom = replace(centered, box=(0, 50, 900, 850))
+        saved = replace(legacy, collapsed=CollapsedLayout.from_panes(.7, [custom]))
+        self.assertEqual(saved.for_collapsed(800, 1200, True, .8).panes, (custom,))
+
     def test_auto_collapse_preserves_video_aspects_and_attached_overlay(self):
         original = [Pane('画面', 1, (0, 0, 560, 650)), Pane('画面', 2, (560, 0, 1000, 650)),
                     Pane('弹幕', 1, (0, 650, 1000, 1000), 1),
@@ -998,6 +1020,36 @@ class PlaybackWallTests(unittest.TestCase):
         reopened.layout_variant.setValue('expanded')
         self.assertEqual(reopened.panes, original)
         reopened.cancel()
+
+    def test_portrait_single_pane_preview_matches_first_sidebar_collapse(self):
+        w = self.host(1, '2x2')
+        w.resize(910, 1455)
+        w._build_arrangement('portrait')
+        e = self.start_drawing(w)
+        pane = Pane('画面', 1, (0, 0, 350, 220))
+        e.commit_edit([pane], 0)
+        e.layout_variant.setValue('collapsed')
+        preview = e.panes[0]
+        frame = e.canvas.frame()
+        self.assertEqual(preview.box[:3], (0, 0, 350))
+        e.save_button.click()
+        key = 'free:' + e.path.stem + ':portrait'
+        w.sidebar._picker.close()
+        self.assertTrue(w.layout_presets.apply(key))
+        APP.processEvents()
+        before = w.wall.tiles[0].geometry()
+        w.sidebar.set_collapsed(True, animate=False)
+        APP.processEvents()
+        area = w.wall._corner_area()
+        self.assertAlmostEqual(frame.width()/frame.height(), area.width()/area.height(), delta=.005)
+        self.assertEqual(w.wall.layout_control.free_presentation(area).panes, (preview,))
+        after = w.wall.tiles[0].geometry()
+        self.assertEqual(before.topLeft(), after.topLeft())
+        self.assertEqual(before.width(), after.width())
+        self.assertAlmostEqual(before.height(), after.height(), delta=2)
+        w.sidebar.set_collapsed(False, animate=False)
+        APP.processEvents()
+        self.assertEqual(w.wall.tiles[0].geometry(), before)
 
     def test_portrait_collapsed_draft_uses_the_same_geometry_as_the_wall(self):
         w = self.host(2, '2x2')
@@ -1358,6 +1410,12 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertEqual([editor.add_video.text(), editor.add_chat.text(), editor.undo_button.text()],
                              ['', '', ''])
             panel = scroll.widget()
+            mode, lock, grid = (QRect(widget.mapTo(panel, QPoint()), widget.size())
+                                for widget in (editor.layout_variant, editor.aspect_lock, editor.grid_switch))
+            self.assertLess(mode.bottom(), lock.top())
+            self.assertLess(lock.bottom(), grid.top())
+            self.assertEqual(mode.right(), lock.right())
+            self.assertEqual(lock.right(), grid.right())
             drawing_bottom = editor.add_video.mapTo(panel, editor.add_video.rect().bottomLeft()).y()
             self.assertGreater(editor.ratio.mapTo(panel, QPoint()).y(), drawing_bottom)
             self.assertEqual(editor.ratio.x(), editor.name.x())

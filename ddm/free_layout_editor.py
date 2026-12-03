@@ -232,14 +232,13 @@ class FreeLayoutEditor(QDialog):
         self.ratio = DrawingRatios()
         self.ratio.ratioChanged.connect(lambda value: setattr(self.canvas, 'creation_ratio', value))
         side.addWidget(self.ratio)
+        side = self.tool_block()
         if on_wall:
-            variant_row = self.tool_block()
             self.layout_variant = SegmentedControl([('expanded', '展开排布'), ('collapsed', '收起排布')], 'expanded')
             self.layout_variant.setAccessibleName('关注栏排布')
             self.layout_variant.setToolTip('选择关注栏展开或收起时使用的排布')
-            variant_row.addWidget(self.layout_variant)
+            side.addWidget(self.layout_variant)
             self.layout_variant.valueChanged.connect(self.set_layout_variant)
-        side = self.tool_block()
         self.aspect_lock = self.switch(side, '锁定格子比例')
         description = '缩放已有单格时保持原比例，新建格子时沿用当前手绘比例'
         self.aspect_lock.setToolTip(description)
@@ -247,7 +246,6 @@ class FreeLayoutEditor(QDialog):
         self.canvas.aspect_locked = host is not None and host.settings.get('free_layout_aspect_locked') is True
         self.aspect_lock.setChecked(self.canvas.aspect_locked)
         self.aspect_lock.toggled.connect(self.set_aspect_lock)
-        side = self.tool_block()
         self.grid_switch = self.switch(side, '网格参考线')
         if host is not None:
             self.canvas.show_grid = host.settings.get('free_layout_show_grid', True)
@@ -442,7 +440,7 @@ class FreeLayoutEditor(QDialog):
         for index in range(panel.count()):
             item = panel.itemAt(index).widget()
             if item is not None:
-                panel.setAlignment(item, Qt.AlignTop if portrait else Qt.AlignmentFlag(0))
+                panel.setAlignment(item, Qt.AlignVCenter if portrait else Qt.AlignmentFlag(0))
 
     def show_save_error(self, message):
         self.hint.setText(message)

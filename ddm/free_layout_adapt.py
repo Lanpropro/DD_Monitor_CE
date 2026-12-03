@@ -1,7 +1,29 @@
 """Arrange the existing free-layout cells in a larger wall viewport."""
 from dataclasses import replace
 
-from .free_layout import SIZE, problem
+from .free_layout import MIN_EDGE, SIZE, problem
+
+
+def adapt_single_video(pane, expanded_aspect, target_aspect, board_aspect):
+    """Keep the drawn footprint, including margins around a legacy fitted board."""
+    sx = min(1., board_aspect / expanded_aspect)
+    sy = min(1., expanded_aspect / board_aspect)
+    left, top, right, bottom = pane.box
+    old_width, old_height = (right-left)*sx, (bottom-top)*sy
+    width = old_width * min(1., expanded_aspect / target_aspect)
+    height = old_height * min(1., target_aspect / expanded_aspect)
+    scale = max(1., MIN_EDGE / min(width, height))
+
+    def interval(start, old_extent, extent):
+        # Preserve edge and center anchors as the spare space changes.
+        anchor = start / (SIZE - old_extent) if old_extent < SIZE else .5
+        extent = min(SIZE, round(extent * scale))
+        offset = round(anchor * (SIZE - extent))
+        return offset, offset + extent
+
+    left, right = interval((1-sx)*SIZE/2 + left*sx, old_width, width)
+    top, bottom = interval((1-sy)*SIZE/2 + top*sy, old_height, height)
+    return replace(pane, box=(left, top, right, bottom))
 
 
 def _fit(boxes, area):
