@@ -216,6 +216,10 @@ class PlaybackBadgeTests(unittest.TestCase):
             preview = state.ad_preview
             self.assertIsNone(preview.player)
             self.assertFalse(preview.button.isHidden())
+            self.assertEqual(preview.button.text(), '正常播放')
+            self.assertLessEqual(preview.button.height(), 26)
+            self.assertLessEqual(preview.button.width(), 70)
+            self.assertGreaterEqual(preview.button.width(), preview.button.fontMetrics().horizontalAdvance('正常播放') + 16)
             loaded.assert_not_called()
             self.assertGreater(preview.button.y(), tile.spinner.geometry().bottom())
             self.assertTrue(tile.video.geometry().contains(preview.button.geometry()))

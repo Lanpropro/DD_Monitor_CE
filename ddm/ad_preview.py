@@ -13,8 +13,9 @@ class AdPreview(QObject):
         self.position = 0
         self.requested = False
         self.player = self.video = self.audio = None
-        self.button = QPushButton("播放广告", tile)
+        self.button = QPushButton("正常播放", tile)
         self.button.setObjectName("IconButton")
+        self.button.setStyleSheet("#IconButton {padding: 0 8px; min-height: 22px; border-radius: 12px; font-size: 11px;}")
         self.button.setCursor(Qt.PointingHandCursor)
         self.button.setAttribute(Qt.WA_NativeWindow)
         self.button.clicked.connect(self.play)
