@@ -34,6 +34,7 @@ class StreamResolver(QThread):
         self.headers: dict = {}          # 本次取流的请求头，交给播放器/插件
         self.login_required = False
         self.live_ended = False
+        self.failure_user_message = ""
         self.failure_quality_options = []
         self.streamer_height = None
         self.streamer_allow_lower = True
@@ -199,6 +200,10 @@ class StreamResolver(QThread):
             from .plugins import LoginRequiredError, StreamCodecUnavailable
             self.login_required = isinstance(error, LoginRequiredError)
             self.live_ended = self.platform is not None and getattr(error, 'live_ended', False) is True
+            if self.platform is not None:
+                message = getattr(error, 'user_message', '')
+                if isinstance(message, str):
+                    self.failure_user_message = message.strip()[:600]
             self.codec_unavailable = isinstance(error, StreamCodecUnavailable)
             if self.platform is not None and not self.preview and not self._cancelled and not self.live_ended:
                 try:

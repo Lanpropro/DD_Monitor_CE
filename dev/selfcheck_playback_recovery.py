@@ -55,6 +55,20 @@ class RecoveryTests(unittest.TestCase):
         self.assertNotIn(self.tile, self.recovery.failure_details)
 
 
+    def test_public_platform_message_survives_retry_and_is_replaced_by_next_failure(self):
+        message = '腾讯视频访客播放器暂未提供直播流，请稍后重试。'
+        self.recovery.record_failure(self.tile, reason='private diagnostic', user_message=message)
+        self.recovery.schedule_retry(self.tile)
+        self.tile.set_status.assert_called_with('断流，5 秒后重连（第 1 次）', detail=message)
+        self.recovery.retry_timers[self.tile].timeout.emit()
+        self.assertEqual(self.recovery.feedback_detail(self.tile), message)
+        self.recovery.record_failure(self.tile, reason='ConnectionError: private URL/token')
+        self.recovery.schedule_retry(self.tile)
+        detail = self.recovery.feedback_detail(self.tile)
+        self.assertIn('网络', detail)
+        self.assertNotIn('token', detail)
+        self.assertNotIn(message, detail)
+
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])

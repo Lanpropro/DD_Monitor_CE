@@ -130,6 +130,7 @@ class Platform:
         """取流，返回 ``(url, 实际画质, 通道名)`` 或 ``(url, 实际画质, 通道名, headers)``。
 
         平台确认直播结束时可抛出带 ``live_ended=True`` 的异常，使主页按下播处理。
+        可在异常的 ``user_message`` 中提供适合公开展示的说明，主页重试时会保留该提示。
         """
         raise NotImplementedError
 

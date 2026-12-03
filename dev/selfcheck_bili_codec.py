@@ -808,6 +808,16 @@ def check_platform_codec_resolver() -> None:
     assert platform.play_url_for_codec.call_count == 1
     platform.room_quality_options.assert_not_called()
 
+    timeout = RuntimeError("internal diagnostic")
+    timeout.user_message = "  腾讯视频访客播放器暂未提供直播流，请稍后重试。  "
+    platform = SimpleNamespace(
+        play_url_for_codec=Mock(side_effect=[timeout, StreamCodecUnavailable("missing")]),
+        room_quality_options=Mock(return_value=[]))
+    resolver = bili.StreamResolver("tencent_video:fixture", platform=platform, codec="hevc")
+    resolver.run()
+    assert resolver.failure_user_message == timeout.user_message.strip()
+    assert platform.play_url_for_codec.call_count == 2 and not resolver.live_ended
+
     for errors, login, unavailable in (([RuntimeError("network"), StreamCodecUnavailable("missing")], False, False),
                                        ([StreamCodecUnavailable("missing")] * 2, False, True),
                                        ([LoginRequiredError("login expired")], True, False)):
@@ -822,6 +832,7 @@ def check_platform_codec_resolver() -> None:
         assert resolver.login_required == login and resolver.codec_unavailable == unavailable
         assert platform.play_url_for_codec.call_count == len(errors)
         assert not resolver.live_ended
+        assert resolver.failure_user_message == ""
 
     for options in ([{"qn": 1002000}], "bad options"):
         platform = SimpleNamespace(play_url_for_codec=Mock(return_value=success),

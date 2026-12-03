@@ -17,20 +17,21 @@ class PlaybackRecovery(QObject):
         self.retry_timers: dict[object, QTimer] = {}
         self.freeze_refreshed: set[object] = set()
         self.freeze_retry_timers: dict[object, QTimer] = {}
-        self.failure_details: dict[object, str] = {}
+        self.failure_details: dict[object, tuple[str, bool]] = {}
 
-    def record_failure(self, tile, *, reason=None, decoder_error=False):
+    def record_failure(self, tile, *, reason=None, decoder_error=False, user_message=''):
         player = self.host.players.get(tile) if reason is None else None
-        detail = failure_detail(reason=reason or '',
+        detail = user_message or failure_detail(reason=reason or '',
             source_failure=getattr(player, 'source_failure', ''),
             transport_error=getattr(player, '_source_read_error', False) is True,
             decoder_error=decoder_error or getattr(player, '_decoder_error', False) is True)
-        self.failure_details[tile] = detail
+        self.failure_details[tile] = (detail, bool(user_message))
         return detail
 
     def feedback_detail(self, tile):
-        if self.retry_count.get(tile, 0) >= 2 or tile in self.freeze_refreshed:
-            return self.failure_details.get(tile, failure_detail())
+        detail, explicit = self.failure_details.get(tile, ('', False))
+        if explicit or self.retry_count.get(tile, 0) >= 2 or tile in self.freeze_refreshed:
+            return detail or failure_detail()
         return ''
 
     def cancel_retry(self, tile, *, reset_attempts=False):

@@ -251,10 +251,12 @@ class StreamPlayback:
                 host._on_status_updated({room_id: ended.as_dict()})
                 return
             tile.set_quality_options(getattr(resolver, "failure_quality_options", []))
+            user_message = getattr(resolver, 'failure_user_message', '')
             if wall_quality is not None:
                 if not fallback(reason):
                     self.resolve_failed(tile, reason, requested_quality=quality,
-                                        login_required=resolver.login_required, retry=False)
+                                        login_required=resolver.login_required, retry=False,
+                                        user_message=user_message)
                 return
             if strict_codec:
                 host._keep_tile_codec(tile, codec, retained_codec,
@@ -263,7 +265,7 @@ class StreamPlayback:
             else:
                 tile.codec_probe_note = f"取流失败：{reason}"
                 host._on_resolve_failed(tile, reason, requested_quality=quality,
-                                        login_required=resolver.login_required)
+                                        login_required=resolver.login_required, user_message=user_message)
 
         def ad_wait_changed(active):
             if not keeping_picture and current() and int(tile.quality) == quality:
@@ -442,7 +444,7 @@ class StreamPlayback:
         )
 
     def resolve_failed(self, tile, reason: str, requested_quality: int = 0,
-                           *, login_required=False, retry=True) -> None:
+                           *, login_required=False, retry=True, user_message='') -> None:
         host = self.host
         if host._closing:
             return                    # 关窗后迟到的取流失败：别再拉轮询线程
@@ -476,8 +478,8 @@ class StreamPlayback:
                 host._show_notice(reason, kind="warning")
             return
         tile.set_buffering(False)
-        tile.set_status("连接失败")
-        host.playback_recovery.record_failure(tile, reason=reason)
+        tile.set_status("连接失败", detail=user_message)
+        host.playback_recovery.record_failure(tile, reason=reason, user_message=user_message)
         print(f"[取流失败] {tile.room.get('uname')}: {reason}")
         host.plugins.emit(plugin_api.EVENT_STREAM_FAILED, tile=tile, reason=reason,
                           room=dict(tile.room or {}))

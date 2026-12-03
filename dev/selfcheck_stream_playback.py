@@ -300,6 +300,24 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertEqual((info['live'], info['live_known']), (False, True))
         self.host._schedule_retry.assert_not_called()
 
+    def test_only_current_plugin_failure_shows_public_message_and_keeps_retry(self):
+        key = 'tencent_video:fixture'
+        self.tile.room.update(room_id=key, live=True)
+        self.host.plugins.platform_for.return_value = SimpleNamespace(kind='tencent_video')
+        self.host.start_tile(self.tile)
+        old = self.host._resolvers[self.tile]
+        self.host.start_tile(self.tile)
+        current = self.host._resolvers[self.tile]
+        old.failure_user_message = '已作废的提示'
+        old.failed.emit(key, 'stale diagnostic')
+        self.host.playback_recovery.record_failure.assert_not_called()
+        current.failure_user_message = '正在等待腾讯视频访客播放器，请稍后重试。'
+        current.failed.emit(key, 'private diagnostic')
+        self.tile.set_status.assert_called_with('连接失败', detail=current.failure_user_message)
+        self.host.playback_recovery.record_failure.assert_called_once_with(
+            self.tile, reason='private diagnostic', user_message=current.failure_user_message)
+        self.host._schedule_retry.assert_called_once_with(self.tile)
+
     def test_replacement_and_finished_preserve_request_identity_and_parent(self):
         self.host.start_tile(self.tile)
         first = self.host._resolvers[self.tile]
@@ -391,8 +409,8 @@ class StreamPlaybackTests(unittest.TestCase):
                     resolver.login_required = login_required and quality == 80
                     resolver.failed.emit('1001', 'fixture unavailable')
                 self.assertFalse(self.host._resolvers)
-                detail = {'detail': 'fixture unavailable'} if login_required else {}
-                self.tile.set_status.assert_called_with('连接失败', **detail)
+                self.tile.set_status.assert_called_with(
+                    '连接失败', detail='fixture unavailable' if login_required else '')
         self.host._schedule_retry.assert_not_called()
 
     def test_wall_resolution_respects_a_recording_lock_set_during_the_request(self):

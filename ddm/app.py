@@ -1098,8 +1098,9 @@ class MainWindow(QMainWindow):
         return self.codec_control.open_tile_stream_info(tile)
 
     def _on_resolve_failed(self, tile, reason: str, requested_quality: int = 0,
-                           *, login_required=False) -> None:
-        return self.stream_playback.resolve_failed(tile, reason, requested_quality, login_required=login_required)
+                           *, login_required=False, user_message='') -> None:
+        return self.stream_playback.resolve_failed(tile, reason, requested_quality,
+                                                   login_required=login_required, user_message=user_message)
 
     def _on_player_state(self, tile, state: str) -> None:
         return self.stream_playback.on_player_state(tile, state)
