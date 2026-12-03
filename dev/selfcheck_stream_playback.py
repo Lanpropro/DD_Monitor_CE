@@ -282,6 +282,24 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertIn(self.tile, self.host._match_sync_saved)
         self.host._offline_tile.assert_called_once_with(self.tile)
 
+    def test_confirmed_end_marks_current_room_offline_without_retry(self):
+        key = 'tencent_video:fixture'
+        self.tile.room.update(room_id=key, live=True)
+        self.host.plugins.platform_for.return_value = SimpleNamespace(kind='tencent_video')
+        self.host._on_status_updated = Mock()
+        self.host.start_tile(self.tile)
+        retired = self.host._resolvers[self.tile]
+        self.host.start_tile(self.tile)
+        current = self.host._resolvers[self.tile]
+        retired.live_ended = current.live_ended = True
+        retired.failed.emit(key, "赛事已结束")
+        self.host._on_status_updated.assert_not_called()
+        current.failed.emit(key, "赛事已结束")
+        self.host._on_status_updated.assert_called_once()
+        info = self.host._on_status_updated.call_args.args[0][key]
+        self.assertEqual((info['live'], info['live_known']), (False, True))
+        self.host._schedule_retry.assert_not_called()
+
     def test_replacement_and_finished_preserve_request_identity_and_parent(self):
         self.host.start_tile(self.tile)
         first = self.host._resolvers[self.tile]

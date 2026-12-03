@@ -246,6 +246,10 @@ class StreamPlayback:
                 return
             host._resolvers.pop(tile, None)
             self._refreshing(tile, False)
+            if getattr(resolver, 'live_ended', False) is True:
+                ended = plugin_api.RoomInfo(room_id, platform=platform.kind, extra={'live_known': True})
+                host._on_status_updated({room_id: ended.as_dict()})
+                return
             tile.set_quality_options(getattr(resolver, "failure_quality_options", []))
             if wall_quality is not None:
                 if not fallback(reason):

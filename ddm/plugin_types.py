@@ -127,7 +127,10 @@ class Platform:
         return {}
 
     def play_url(self, room_id: str, quality: int = 250) -> tuple:
-        """取流，返回 ``(url, 实际画质, 通道名)`` 或 ``(url, 实际画质, 通道名, headers)``。"""
+        """取流，返回 ``(url, 实际画质, 通道名)`` 或 ``(url, 实际画质, 通道名, headers)``。
+
+        平台确认直播结束时可抛出带 ``live_ended=True`` 的异常，使主页按下播处理。
+        """
         raise NotImplementedError
 
     def play_url_for_codec(self, room_id: str, quality: int = 250,

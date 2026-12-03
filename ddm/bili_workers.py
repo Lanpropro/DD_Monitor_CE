@@ -33,6 +33,7 @@ class StreamResolver(QThread):
         self.original_quality_note = ""
         self.headers: dict = {}          # 本次取流的请求头，交给播放器/插件
         self.login_required = False
+        self.live_ended = False
         self.failure_quality_options = []
         self.streamer_height = None
         self.streamer_allow_lower = True
@@ -100,6 +101,8 @@ class StreamResolver(QThread):
             except (api.Cancelled, LoginRequiredError):
                 raise
             except Exception as error:
+                if getattr(error, 'live_ended', False) is True:
+                    raise
                 if not isinstance(error, StreamCodecUnavailable):
                     retrieval_error = error
                 if codec == candidates[-1]:
@@ -195,8 +198,9 @@ class StreamResolver(QThread):
         except Exception as error:  # noqa: BLE001
             from .plugins import LoginRequiredError, StreamCodecUnavailable
             self.login_required = isinstance(error, LoginRequiredError)
+            self.live_ended = self.platform is not None and getattr(error, 'live_ended', False) is True
             self.codec_unavailable = isinstance(error, StreamCodecUnavailable)
-            if self.platform is not None and not self.preview and not self._cancelled:
+            if self.platform is not None and not self.preview and not self._cancelled and not self.live_ended:
                 try:
                     options = self.platform.room_quality_options(self.room_id)
                     self.failure_quality_options = [dict(item) for item in options]

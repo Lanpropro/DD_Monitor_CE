@@ -797,6 +797,17 @@ def check_platform_codec_resolver() -> None:
         assert resolver.source_codec == "avc" and note in resolver.codec_probe_note
         assert resolver.headers == success[3]
 
+    ended = RuntimeError("赛事已结束")
+    ended.live_ended = True
+    platform = SimpleNamespace(play_url_for_codec=Mock(side_effect=ended), room_quality_options=Mock())
+    resolver = bili.StreamResolver("tencent_video:fixture", platform=platform, codec="av1")
+    failures = []
+    resolver.failed.connect(lambda *args: failures.append(args))
+    resolver.run()
+    assert failures == [("tencent_video:fixture", str(ended))] and resolver.live_ended
+    assert platform.play_url_for_codec.call_count == 1
+    platform.room_quality_options.assert_not_called()
+
     for errors, login, unavailable in (([RuntimeError("network"), StreamCodecUnavailable("missing")], False, False),
                                        ([StreamCodecUnavailable("missing")] * 2, False, True),
                                        ([LoginRequiredError("login expired")], True, False)):
@@ -810,6 +821,7 @@ def check_platform_codec_resolver() -> None:
         assert not results and len(failures) == 1
         assert resolver.login_required == login and resolver.codec_unavailable == unavailable
         assert platform.play_url_for_codec.call_count == len(errors)
+        assert not resolver.live_ended
 
     for options in ([{"qn": 1002000}], "bad options"):
         platform = SimpleNamespace(play_url_for_codec=Mock(return_value=success),
