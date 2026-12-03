@@ -344,6 +344,8 @@ class SidebarToggleButton(QPushButton):
         pen.setJoinStyle(Qt.RoundJoin)
         painter.setPen(pen)
         painter.translate(QRectF(self.rect()).center())
+        if hasattr(self, '_dock_feedback'):
+            self._dock_feedback.transform(painter)
         if self.portrait:
             painter.rotate(90)
         painter.drawRoundedRect(QRectF(-6.75, -6.75, 13.5, 13.5), 2.25, 2.25)
@@ -522,6 +524,8 @@ class RefreshButton(TileButton):
         painter.setRenderHint(QPainter.Antialiasing, True)
         center = QPointF(self.width() / 2, self.height() / 2)
         painter.translate(center)
+        if hasattr(self, '_dock_feedback'):
+            self._dock_feedback.transform(painter)
         painter.rotate(self._angle)
         painter.translate(-center)
         navigation = self.objectName() == 'NavigationButton'

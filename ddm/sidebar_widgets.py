@@ -263,6 +263,10 @@ class Sidebar(QFrame):
         self.refresh_button.setFocusPolicy(Qt.TabFocus)
         attach(self.refresh_button)
         self.appearance_button = AppearanceButton(self)
+        for button, motion_kind in ((self.notification_button, 'notification'),
+                                    (self.appearance_button, 'appearance')):
+            button.setProperty('dockMotion', motion_kind)
+            attach(button)
         self.appearance_button.clicked.connect(lambda: self.appearanceChanged.emit(
             "dark" if theme.is_light() else "light"))
         self.refresh_button.clicked.connect(self.refreshRequested.emit)
