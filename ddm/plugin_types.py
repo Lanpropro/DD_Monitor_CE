@@ -92,6 +92,7 @@ class Platform:
     room_list = None  # 可选：room_list(room_id, cancelled) -> RoomList，在后台解析。
     room_card_branding = None  # 可选：返回关注卡片的 avatar_path、badge_path 或 badge_from_avatar，以及 label。
     capture_first_playback_cover = False  # 可选：复用首次上墙的有效画面作为关注卡片封面。
+    quality_options_are_exact = False  # 只显示平台实际提供的档位，包括取流失败时。
     playback_mode = "stream"
     follow_login_url = ""
     follow_cookie_domain = ""

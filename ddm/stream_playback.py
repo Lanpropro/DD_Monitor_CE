@@ -114,6 +114,7 @@ class StreamPlayback:
             return
         tile.codec_reconnect_pending = False
         platform = host.plugins.platform_for(room_id)
+        exact_quality_options = getattr(platform, 'quality_options_are_exact', False) is True
         if (wall_quality is None and platform is not None and platform.kind in OVERSEAS_PLATFORMS
                 and tile.quality == 250 and tile not in host._capture_quality
                 and not room.get('_streamer_playback')):
@@ -236,6 +237,9 @@ class StreamPlayback:
                 room.pop('_streamer_pending_height', None)
                 if getattr(resolver, 'applied_streamer_quality', False):
                     quality_for_playback = tile.quality = room['quality'] = int(qn)
+            if (quality_for_playback == AUTO_QUALITY and exact_quality_options
+                    and qn > 0 and not any(int(item['qn']) == AUTO_QUALITY for item in options)):
+                quality_for_playback = tile.quality = room['quality'] = qn
             host._play_on(tile, url, qn, profile, options, headers=resolver.headers,
                           room_id=room_id, requested_quality=quality_for_playback,
                           source_codec=(getattr(resolver, "source_codec", "")
@@ -250,7 +254,8 @@ class StreamPlayback:
                 ended = plugin_api.RoomInfo(room_id, platform=platform.kind, extra={'live_known': True})
                 host._on_status_updated({room_id: ended.as_dict()})
                 return
-            tile.set_quality_options(getattr(resolver, "failure_quality_options", []))
+            menu = getattr(resolver, "failure_quality_options", [])
+            tile.set_quality_options(menu, allow_empty=exact_quality_options)
             user_message = getattr(resolver, 'failure_user_message', '')
             if wall_quality is not None:
                 if not fallback(reason):

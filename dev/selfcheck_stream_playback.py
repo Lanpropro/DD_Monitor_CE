@@ -284,6 +284,18 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertIn(self.tile, self.host._match_sync_saved)
         self.host._offline_tile.assert_called_once_with(self.tile)
 
+    def test_explicit_menu_restores_a_legacy_auto_selection_to_the_actual_tier(self):
+        room_id = 'tencent_video:fixture'
+        self.tile.room.update(room_id=room_id, quality=AUTO_QUALITY)
+        self.tile.quality = AUTO_QUALITY
+        self.host.plugins.platform_for.return_value = SimpleNamespace(kind='tencent_video', quality_options_are_exact=True)
+        self.host._play_on = Mock()
+        self.host.start_tile(self.tile)
+        resolver = self.host._resolvers[self.tile]
+        resolver.resolved.emit(room_id, 'fixture:program', 720, 'tencent_video', [{'qn': 720, 'desc': '720P'}])
+        self.assertEqual((self.tile.quality, self.tile.room['quality']), (720, 720))
+        self.assertEqual(self.host._play_on.call_args.kwargs['requested_quality'], 720)
+
     def test_confirmed_end_marks_current_room_offline_without_retry(self):
         key = 'tencent_video:fixture'
         self.tile.room.update(room_id=key, live=True)

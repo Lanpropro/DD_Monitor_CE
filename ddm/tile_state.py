@@ -433,9 +433,9 @@ class TileState:
         labels = distinguish_quality_labels([self._quality_display(item) for item in options], options)
         return [(label, int(item['qn'])) for label, item in zip(labels, options)]
 
-    def set_quality_options(self, options: list) -> None:
+    def set_quality_options(self, options: list, *, allow_empty: bool = False) -> None:
         host = self.host
-        if not options:
+        if not options and not allow_empty:
             return
         host.quality_options = [dict(item) for item in options]
         self.sync_quality_button()

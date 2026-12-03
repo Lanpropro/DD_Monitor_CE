@@ -590,8 +590,8 @@ class Tile(QFrame):
         """优先用接口给的档位：直播间只提供哪些，菜单里就只留哪些。"""
         return self.state_control.quality_choices()
 
-    def set_quality_options(self, options: list) -> None:
-        return self.state_control.set_quality_options(options)
+    def set_quality_options(self, options: list, *, allow_empty: bool = False) -> None:
+        return self.state_control.set_quality_options(options, allow_empty=allow_empty)
 
     def set_actual_quality(self, quality: int) -> None:
         """接口实际给的画质（未登录时通常只有 720P）。"""

@@ -39,6 +39,23 @@ for menu in ([{"qn": 1014100, "desc": "2K HDR"}], RuntimeError("menu unavailable
     assert changed == [10000]
     assert "获取画质" not in tile.quality_button.text()
     tile.close()
+observed = [{"qn": 720, "desc": "720P"}, {"qn": 540, "desc": "540P"}]
+platform = Mock(quality_options_are_exact=True)
+platform.play_url.side_effect = RuntimeError("Requested quality is unavailable")
+tile = Tile({"room_id": "tencent_video:1", "live": True})
+for menu in (observed, [], RuntimeError("Quality list unavailable")):
+    if isinstance(menu, Exception):
+        platform.room_quality_options.side_effect = menu
+    else:
+        platform.room_quality_options.return_value = menu
+    resolver = StreamResolver("tencent_video:1", 1080, platform=platform)
+    resolver.run()
+    expected = menu if isinstance(menu, list) else []
+    assert resolver.failure_quality_options == expected
+    tile.set_quality_options(resolver.failure_quality_options, allow_empty=True)
+    assert [qn for _, qn in tile._quality_choices()] == [item["qn"] for item in expected]
+tile.close()
+
 platform = Mock()
 resolver = StreamResolver("huya:fixture", platform=platform)
 resolver.cancel()

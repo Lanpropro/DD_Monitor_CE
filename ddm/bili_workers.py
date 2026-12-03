@@ -210,14 +210,15 @@ class StreamResolver(QThread):
                     self.failure_user_message = message.strip()[:600]
             self.codec_unavailable = isinstance(error, StreamCodecUnavailable)
             if self.platform is not None and not self.preview and not self._cancelled and not self.live_ended:
+                exact = getattr(self.platform, 'quality_options_are_exact', False) is True
                 try:
                     options = self.platform.room_quality_options(self.room_id)
                     self.failure_quality_options = [dict(item) for item in options]
-                    if (source_quality_option(self.failure_quality_options) is None
+                    if (not exact and source_quality_option(self.failure_quality_options) is None
                             and not any(int(item["qn"]) == 10000 for item in self.failure_quality_options)):
                         self.failure_quality_options.insert(0, {"qn": 10000, "desc": "最高可用"})
                 except Exception:  # A menu lookup must not replace the original playback error.
-                    self.failure_quality_options = [{"qn": 10000, "desc": "最高可用"}]
+                    self.failure_quality_options = [] if exact else [{"qn": 10000, "desc": "最高可用"}]
             if not self._cancelled:
                 self.failed.emit(self.room_id, str(error))
             return
