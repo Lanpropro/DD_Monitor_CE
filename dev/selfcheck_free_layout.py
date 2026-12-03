@@ -180,6 +180,16 @@ class DrawingTests(unittest.TestCase):
         self.assertEqual(len(w.panes), 1)
         self.assertGreater(c.tile_rect(w.panes[0].box).width(), box.width()+25)
 
+    def test_drawing_switches_show_the_canvas_state_on_mouse_release(self):
+        with patch('ddm.motion.enabled', return_value=True):
+            for switch, option in ((self.w.aspect_lock, 'aspect_locked'),
+                                   (self.w.grid_switch, 'show_grid')):
+                initial = switch.isChecked()
+                for expected in (not initial, initial):
+                    QTest.mouseClick(switch, Qt.LeftButton)
+                    self.assertEqual(getattr(self.c, option), expected)
+                    self.assertEqual(switch._position, float(expected), option)
+
     def test_grid_switch_repaints_only_the_guides(self):
         switch = self.w.grid_switch
         self.assertTrue(switch.isChecked())
