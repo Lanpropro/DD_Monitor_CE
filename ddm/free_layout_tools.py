@@ -4,7 +4,7 @@ import re
 from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QButtonGroup, QFrame, QGridLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QScrollArea, QSizePolicy, QSpinBox, QToolButton,
+                               QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea, QSizePolicy, QSpinBox, QToolButton,
                                QVBoxLayout, QWidget)
 
 from . import motion, theme
@@ -323,10 +323,11 @@ class DrawingDrawer(QFrame):
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setWidget(panel)
-        self.scroll_policy = self.scroll.sizePolicy()
-        body.addWidget(self.scroll)
+        self.scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        body.addWidget(self.scroll, 1)
         self.actions = QFrame()
         action_box = QVBoxLayout(self.actions)
+        action_box.setVerticalSizeConstraint(QLayout.SetMinimumSize)
         action_box.setContentsMargins(0, 0, 0, 0)
         action_box.setSpacing(3)
         self.commands_row = QWidget()
@@ -421,9 +422,6 @@ class DrawingDrawer(QFrame):
             self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             self.toggle.setFixedWidth(18)
             self.toggle.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
-            self.scroll.setMinimumHeight(0)
-            self.scroll.setMaximumHeight(16_777_215)
-            self.scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
             self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
             self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         else:
@@ -431,7 +429,6 @@ class DrawingDrawer(QFrame):
             self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             self.toggle.setFixedHeight(18)
             self.toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            self.scroll.setSizePolicy(self.scroll_policy)
             self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.editor.set_portrait_tools(portrait)
@@ -455,8 +452,7 @@ class DrawingDrawer(QFrame):
             return max(0, min(340, max(238, round(width * 0.53)), width - 96))
         height = self.sidebar.window().height()
         limit = min(480, height * 2 // 5)
-        self.scroll.setFixedHeight(max(80, limit))
-        return self.scroll.height() + self.actions.sizeHint().height() + self.body.layout().spacing()
+        return max(80, limit) + self.actions.sizeHint().height() + self.body.layout().spacing()
 
     def sync(self, animate=False):
         sb = self.sidebar

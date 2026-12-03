@@ -1,7 +1,7 @@
 """Geometry and disk format for the independent free-layout editor."""
 from dataclasses import asdict, dataclass, replace
 import json
-from math import isfinite
+from math import ceil, isfinite
 
 SIZE = 1000
 MIN_EDGE = 24
@@ -169,8 +169,8 @@ def fit_style(panes, original_aspect, target_aspect):
             for p in panes]
 
 
-def _scaled_box(box, edges, dx, dy):
-    """Keep the opposite corner (or midpoint for a side handle) stationary."""
+def _scaled_box(box, edges, dx, dy, obstacles):
+    """Scale one pane within the board and its stationary neighbors."""
     x, y, r, b = box
     w, h = r - x, b - y
     hx = -1 if 'l' in edges else 1 if 'r' in edges else 0
@@ -179,20 +179,65 @@ def _scaled_box(box, edges, dx, dy):
     # when the horizontal and vertical components point in opposite directions.
     vx, vy = hx * w, hy * h
     factor = 1 + (vx * dx + vy * dy) / (vx * vx + vy * vy)
-    ax = r if hx < 0 else x if hx > 0 else (x + r) / 2
-    ay = b if hy < 0 else y if hy > 0 else (y + b) / 2
-    anchors = (ax, ay, ax, ay)
-    for value, anchor in zip(box, anchors):
-        if value > anchor:
-            factor = min(factor, (SIZE - anchor) / (value - anchor))
-        elif value < anchor:
-            factor = min(factor, anchor / (anchor - value))
-    factor = max(factor, MIN_EDGE / w, MIN_EDGE / h)
-    return tuple(round(a + (v - a) * factor) for v, a in zip(box, anchors))
+    # Use the dragged axis first. Only a side handle can use spare room on
+    # the perpendicular axis; a corner always keeps its opposite corner fixed.
+    axis = 0 if hx else 1
+    cross = 1 - axis
+    directions = (hx, hy)
+    start, end = box[axis::2]
+    cross_start, cross_end = box[cross::2]
+    span = max(w, h)
+
+    def fit(length):
+        extent = round((end - start) * length / span)
+        cross_extent = round((cross_end - cross_start) * length / span)
+        near = start if directions[axis] > 0 else end - extent
+        far = near + extent
+        if near < 0 or far > SIZE:
+            return None
+        low, high = 0, SIZE
+        if length > span:
+            for other in obstacles:
+                if far <= other[axis] or near >= other[axis + 2]:
+                    continue
+                if other[cross + 2] <= cross_start:
+                    low = max(low, other[cross + 2])
+                elif other[cross] >= cross_end:
+                    high = min(high, other[cross])
+                else:
+                    return None
+        if directions[cross] > 0:
+            origin = cross_start
+        elif directions[cross] < 0:
+            origin = cross_end - cross_extent
+        else:
+            centered = round((cross_start + cross_end - cross_extent) / 2)
+            origin = max(low, min(centered, high - cross_extent))
+        if origin < low or origin + cross_extent > high:
+            return None
+        if axis == 0:
+            return near, origin, far, origin + cross_extent
+        return origin, near, origin + cross_extent, far
+
+    requested = min(SIZE, max(ceil(MIN_EDGE * span / min(w, h)), round(span * factor)))
+    if target := fit(requested):
+        return target
+    # Larger boxes need at least as much clearance. Find the last fitting
+    # size in integer canvas units so a fast drag also stops at first contact.
+    low, high = span + 1, requested - 1
+    best = box
+    while low <= high:
+        middle = (low + high) // 2
+        if target := fit(middle):
+            best = target
+            low = middle + 1
+        else:
+            high = middle - 1
+    return best
 
 
 def moved(panes, index, edges, dx, dy, proportional=False):
-    """Resize an entire connected seam, including T junctions."""
+    """Move one pane, resize it proportionally, or drag a connected seam."""
     original = panes[index]
     boxes = [list(p.box) for p in panes]
     x, y, r, b = original.box
@@ -200,12 +245,13 @@ def moved(panes, index, edges, dx, dy, proportional=False):
         dx = max(-x, min(dx, SIZE - r))
         dy = max(-y, min(dy, SIZE - b))
         boxes[index] = [x + dx, y + dy, r + dx, b + dy]
+    elif proportional:
+        obstacles = [p.box for i, p in enumerate(panes) if i != index and
+                     (p.kind == original.kind or not (p.overlay or original.overlay))]
+        boxes[index] = _scaled_box(original.box, edges, dx, dy, obstacles)
     else:
-        if proportional:
-            target = _scaled_box(original.box, edges, dx, dy)
-        else:
-            target = [v + (dy if i % 2 else dx) if e in edges else v
-                      for i, (v, e) in enumerate(zip(original.box, 'ltrb'))]
+        target = [v + (dy if i % 2 else dx) if e in edges else v
+                  for i, (v, e) in enumerate(zip(original.box, 'ltrb'))]
         for axis, value in enumerate(target):
             if value == original.box[axis]:
                 continue
