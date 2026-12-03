@@ -72,6 +72,7 @@ class DanmakuFloatWindow(QWidget):
         self._move_watch.timeout.connect(self._check_move_release)
         self._move_frame = QTimer(self, interval=16, singleShot=True, timerType=Qt.PreciseTimer)
         self._move_frame.timeout.connect(self._flush_move)
+        self._glass_suspended = False
         self._native_glass = False
         self._glass_clip = None
         self._glass_opacity = 100
@@ -196,6 +197,10 @@ class DanmakuFloatWindow(QWidget):
         panel.update()
 
     def _sync_glass(self):
+        if self._glass_suspended:
+            if self._native_glass:
+                self._native_glass = apply_blur(self, False)
+            return
         enabled = self.property('danmakuFloatGlass')
         self._native_glass = apply_blur(self, enabled) if enabled or self._native_glass else False
         self._sync_glass_clip()
@@ -214,6 +219,15 @@ class DanmakuFloatWindow(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self._sync_glass()
+
+    def _suspend_drag_glass(self, suspended):
+        if self._glass_suspended == suspended or QApplication.platformName() != 'windows':
+            return
+        self._glass_suspended = suspended
+        if self.property('danmakuFloatGlass'):
+            if self.isVisible():
+                self._sync_glass()
+            self.update()
 
     def attach_panel(self, panel, index=-1):
         scroll = panel.scroll_control.scroll_state()
@@ -353,6 +367,8 @@ class DanmakuFloatWindow(QWidget):
         if self._move_followers:
             self._group_press = point
             self.grabMouse(Qt.SizeAllCursor)
+            for window in (self, *self._move_followers):
+                window._suspend_drag_glass(True)
             return True
         if not handle.startSystemMove():
             self._move_origin = None
@@ -408,15 +424,24 @@ class DanmakuFloatWindow(QWidget):
                     self.move(snapped)
                     self._move_attached(self.frameGeometry().topLeft() - origin)
         self._drag_snapping = False
+        if self._move_followers:
+            for window in (self, *self._move_followers):
+                if isValid(window):
+                    window._suspend_drag_glass(False)
         self._move_followers.clear()
         if self._snap_edges:
             self._snap_edges = Qt.Edge(0)
             self.update()
 
     def nativeEvent(self, event_type, message):
-        if event_type == b'windows_generic_MSG' and self._move_origin is not None:
-            if wintypes.MSG.from_address(int(message)).message == 0x0232:  # WM_EXITSIZEMOVE
-                QTimer.singleShot(0, self, self._finish_move)
+        if event_type == b'windows_generic_MSG':
+            kind = wintypes.MSG.from_address(int(message)).message
+            if kind == 0x0231:  # WM_ENTERSIZEMOVE, including bottom-edge resize
+                self._suspend_drag_glass(True)
+            elif kind == 0x0232:  # WM_EXITSIZEMOVE (release or Escape)
+                self._suspend_drag_glass(False)
+                if self._move_origin is not None:
+                    QTimer.singleShot(0, self, self._finish_move)
         return super().nativeEvent(event_type, message)
 
     def moveEvent(self, event):
@@ -503,16 +528,21 @@ class DanmakuFloatWindow(QWidget):
             self._sync_glass_clip()
         super().resizeEvent(event)
 
+    def hideEvent(self, event):
+        self._suspend_drag_glass(False)
+        super().hideEvent(event)
+
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         color = theme.qcolor(theme.CONTENT)
-        if self.property('danmakuFloatGlass'):
+        glass = self.property('danmakuFloatGlass') and not self._glass_suspended
+        if glass:
             color.setAlpha(max(1, round(255 * self._glass_opacity / 100)))
         outline = continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self.CORNER_RADIUS)
         painter.fillPath(outline, color)
         panel = self.stack.currentWidget()
-        if self.property('danmakuFloatGlass') and panel is not None:
+        if glass and panel is not None:
             text_top = panel.header.mapTo(self, QPoint(0, panel.header.height())).y()
             # Fade under the header and share the outer contour so the scrim cannot draw an inner box.
             scrim = QLinearGradient(0, text_top, 0, text_top + self.CORNER_RADIUS)
