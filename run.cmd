@@ -642,6 +642,14 @@ exit /b %errorlevel%
 
 :settingsSearchCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_settings_navigation -- SettingsNavigationTests.test_search_lists_settings_and_keeps_categories_and_pages_lazy SettingsNavigationTests.test_search_scrolls_to_the_item_on_the_current_page
+if errorlevel 1 exit /b %errorlevel%
+set "QT_QPA_PLATFORM=windows"
+set "DDM_CHECK_MODE=offline"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_settings_process.py" --search-native
+if errorlevel 1 exit /b %errorlevel%
+set "QT_QPA_PLATFORM="
+set "DDM_CHECK_MODE="
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_pinyin_search
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_ui_components
