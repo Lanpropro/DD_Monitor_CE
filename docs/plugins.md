@@ -38,6 +38,10 @@
 
 ## 独立浏览器账号与关注（配套开发接口）
 
+平台可声明 `playback_account` 管理监控室专属的官网播放会话。用户从侧栏账号菜单、已安装插件的账号设置或平台提供的直播格入口打开同一个账号页。打开账号页只查询状态。点击「官网扫码登录」或「更换账号」后才调用 `begin_login()`，用户在官网窗口完成登录。账号页提供取消等待和退出登录。
+
+`status()` 快速返回 `guest`（访客）、`saved`（已保留，待官网确认）、`verified`（已登录）或 `expired`（已失效）。`begin_login()`、`logout()` 在后台运行，`cancel_login()` 可在界面线程快速调用。宿主只比较 `identity_generation` 的会话代次。完成登录、换号或退出后，代次变化会通知正在播放的画面，并派发 `account.playback_session_changed` 事件，载荷为 `platform`。平台插件可调用 `context.open_platform_account(kind)` 请求打开该账号页。
+
 平台可选提供`browser_login_url`、`browser_cookie_domains`、`browser_account_info(session, cancelled)`与`browser_follow_rooms(session, cancelled)`。
 以下浏览器登录选择仅适用于已提供上述能力的平台；未提供`browser_login_url`的插件继续使用原有OAuth或网页登录入口。宿主提供可选接口不代表当前安装的海外插件已经接入。
 宿主账号窗口在首次登录且本机已配置该平台的OAuth客户端时优先使用官方授权；未配置时提供无需开发者客户端的网页登录。已有OAuth或网页登录会话沿用原流程，网页登录页也保留OAuth高级入口。客户端配置损坏时仍可选择网页登录；离线检查不读取本机客户端配置。旧宿主忽略这些可选字段，继续使用原有OAuth能力。

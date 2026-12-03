@@ -34,7 +34,7 @@ class SettingsDialog(SettingsWindow):
     appearanceChanged = Signal(str)
     pageCreated = Signal(int, object)
     streamerQualityRequested = Signal(str, str)
-    recordingSettingsOpenRequested = Signal(object)
+    externalSettingsOpenRequested = Signal(object)
     """设置总窗口：左边选类别，右边改内容，不再弹二级菜单。"""
 
     PAGES = settings_pages.SETTINGS_PAGES
@@ -61,7 +61,7 @@ class SettingsDialog(SettingsWindow):
             self._recording_access.changed.connect(self._sync_recording_management)
         self._recording_settings_entry = None
         if not hosted:
-            self.recordingSettingsOpenRequested.connect(self._close_for_recording_settings)
+            self.externalSettingsOpenRequested.connect(self._close_for_recording_settings)
             self.finished.connect(self._open_recording_settings_after_close)
         self._preview_only = preview
         self._update_page_factory = update_page_factory
@@ -182,7 +182,7 @@ class SettingsDialog(SettingsWindow):
             name, open_settings = self._recording_access.settings_entry()
             page.set_managed(True, name, shortcut=open_settings is not None)
             if open_settings is not None:
-                page.management_open_requested.connect(lambda: self.recordingSettingsOpenRequested.emit(open_settings))
+                page.management_open_requested.connect(lambda: self.externalSettingsOpenRequested.emit(open_settings))
             return page
         page.presentation_refresh_requested.connect(self._refresh_recording_settings_page, Qt.QueuedConnection)
         if self._plugin_manager is not None:
@@ -286,6 +286,7 @@ class SettingsDialog(SettingsWindow):
                 self._plugin_update_dot = UpdateDot()
                 page.tabs.tabBar().setTabButton(1, QTabBar.RightSide, self._plugin_update_dot)
                 page.changed.connect(self._update_save_button)
+                page.accountSettingsRequested.connect(self.externalSettingsOpenRequested)
                 page.store_page.busyChanged.connect(self._update_save_button)
                 page.store_page.offersChanged.connect(self._mark_plugin_updates)
                 self._mark_plugin_updates(page.store_page.offers)

@@ -9,6 +9,10 @@
 
 ## 当前回归与历史诊断
 
+| 脚本 | 执行分类 |
+| --- | --- |
+| [selfcheck_playback_account_ui](../selfcheck_playback_account_ui.py) | `offline`；隔离平台状态、账号切换、等待取消、侧栏退出以及已安装插件入口 |
+
 本轮设置与竖屏专项均使用临时数据，不连接直播或读取账号：
 
 | 脚本 | 执行分类 |

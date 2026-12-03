@@ -91,6 +91,9 @@ class AccountPlatformDialog(QDialog):
             label = button.text()
             logged = bool(bili.SESSION_DATA) if kind == "bilibili" else (
                 kind in self.owner._accounts and not self.owner._accounts[kind].get("_login_expired"))
+            backend = getattr(self.providers.get(kind), 'playback_account', None)
+            if backend is not None:
+                logged = backend.status() == 'verified'
             button.setProperty("loggedIn", logged)
             button.setToolTip(f"{label} · 已登录" if logged else label)
             button.setAccessibleName(button.toolTip())
@@ -223,6 +226,21 @@ class AccountPlatformDialog(QDialog):
         self._clear_page()
         self.kind = kind
         self._select_platform_control(kind)
+        provider = self.providers.get(kind)
+        if not self.import_follows and getattr(provider, 'playback_account', None) is not None:
+            from .playback_account_ui import PlaybackAccountPage
+            page = self._platform_pages.get(kind)
+            if page is None:
+                page = self._platform_pages[kind] = PlaybackAccountPage(provider, self)
+                page.busyChanged.connect(self._busy)
+                page.stateChanged.connect(self._update_platform_labels)
+                page.stateChanged.connect(self.owner._render_account)
+                page.identityChanged.connect(lambda: self._playback_identity_changed(kind))
+                page.finished.connect(lambda result: self._page_finished(result, page))
+                self.owner._render_account(load_avatar=False)
+            page.refresh_status()
+            self._set_page(page)
+            return
         notice = getattr(self.providers.get(kind), "account_login_notice", "")
         if notice:
             page = QWidget()
@@ -318,6 +336,11 @@ class AccountPlatformDialog(QDialog):
                 QTimer.singleShot(0, self, lambda: self._load_platform_login(page))
             if reread:
                 page._read()
+
+    def _playback_identity_changed(self, kind):
+        if not self.owner._closing:
+            self.owner.stream_playback.platform_account_changed(kind)
+            self.owner.plugins.emit('account.playback_session_changed', platform=kind)
 
     def _load_platform_login(self, page):
         if self.page is not page or self._closing_result is not None or not self.isVisible():

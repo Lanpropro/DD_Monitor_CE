@@ -81,6 +81,7 @@ class PluginSettingsPage(QWidget):
     """按现有插件接口展示元数据和下次启动的启用选择。"""
 
     changed = Signal()
+    accountSettingsRequested = Signal(object)
 
     def __init__(self, manager=None, parent=None, *, include_preview=False):
         super().__init__(parent)
@@ -397,6 +398,18 @@ class PluginSettingsPage(QWidget):
         actions = QHBoxLayout()
         actions.setSpacing(8)
         actions.addWidget(progress, 1)
+        for plugin in getattr(self.manager, 'plugins', ()):
+            context = plugin.context
+            if (context is None or context.name != entry['id'] or entry.get('pending_removal')
+                    or not callable(getattr(self.manager.window, 'open_login', None))):
+                continue
+            for kind, owner in self.manager._platform_owner.items():
+                platform = context.platform(kind)
+                if owner == context.name and getattr(platform, 'playback_account', None) is not None:
+                    button = ActionButton((platform.label or kind) + '账号设置')
+                    button.clicked.connect(lambda checked=False, ctx=context, k=kind:
+                                           self.accountSettingsRequested.emit(lambda: ctx.open_platform_account(k)))
+                    actions.addWidget(button)
         actions.addWidget(details)
         actions.addWidget(remove)
         body.addLayout(actions)

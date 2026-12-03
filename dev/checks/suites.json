@@ -83,6 +83,7 @@
       "selfcheck_update_preview",
       "selfcheck_plugin_cache",
       "selfcheck_browser_accounts",
+      "selfcheck_playback_account_ui",
       "selfcheck_platform_reauthentication",
       "selfcheck_stream_info",
       "selfcheck_startup_windows",

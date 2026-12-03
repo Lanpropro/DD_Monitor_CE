@@ -99,6 +99,7 @@ class Platform:
     account_login_url = ""  # 可选：独立官方登录页面，未提供时使用关注页面。
     account_cookie_domain = ""  # 仅登录的平台可独立声明 Cookie 域，不代表支持关注导入。
     account_info = None  # 可选：account_info(session, cancelled) 返回 uid/uname/face。
+    playback_account = None  # 可选：自管官网播放会话，仅向账号界面公开状态和操作。
     account_login_notice = ""  # 可选：尚未接入登录的平台展示说明，不创建登录浏览器。
     oauth_provider = ""  # 可选：twitch/youtube 使用本体的系统浏览器 OAuth 授权窗口。
     follow_browser_url = ""  # 可选：需要官网浏览器签名的 GET 接口（字符串或元组），包括账号确认。
@@ -461,6 +462,12 @@ class PluginContext:
         """Open the host login flow on the GUI thread after the current callback."""
         bridge = self._manager._notices
         return bridge.request_login(self, platform, reauthenticate=reauthenticate) if bridge else False
+
+    def open_platform_account(self, platform) -> bool:
+        """Open the host settings for this platform's dedicated playback session."""
+        if getattr(self.platform(platform), 'playback_account', None) is None:
+            return False
+        return self.request_login(platform)
 
     # ---- 取用 ----
     @property

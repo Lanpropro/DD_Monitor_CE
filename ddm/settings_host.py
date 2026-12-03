@@ -40,7 +40,7 @@ class SettingsHost(QObject):
         escape.setContext(Qt.WidgetWithChildrenShortcut)
         escape.activated.connect(lambda: client._send({'kind': 'host-cancel'}))
         self.dialog.pageCreated.connect(self._page_created)
-        self.dialog.recordingSettingsOpenRequested.connect(self._close_for_recording_settings)
+        self.dialog.externalSettingsOpenRequested.connect(self._close_for_recording_settings)
         self.dialog.auto_save.statusChanged.connect(self._auto_status)
         self.dialog.auto_save.start()
         self.last_state = None

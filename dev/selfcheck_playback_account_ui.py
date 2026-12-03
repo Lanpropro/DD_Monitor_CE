@@ -1,0 +1,168 @@
+"""在隔离界面验证官网播放账号的入口、异步取消和身份切换。"""
+import os
+from pathlib import Path
+import sys
+from threading import Event, get_ident
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ['DDM_NO_SAVE'] = '1'
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton
+from ddm import app as app_module, bili, theme
+from ddm.account_dialog import AccountPlatformDialog
+from ddm.plugin_types import Platform, PluginContext
+from ddm.settings_plugins import PluginSettingsPage
+from dev.selfcheck_account_dialog import dispose
+from dev.selfcheck_platform_follows import wait_for
+
+
+class FixtureAccount:
+    def __init__(self):
+        self.state = 'guest'
+        self.identity_generation = 0
+        self.started = Event()
+        self.proceed = Event()
+        self.cancelled = Event()
+        self.ui_thread = get_ident()
+        self.fail = False
+
+    def status(self):
+        return self.state
+
+    def begin_login(self):
+        assert get_ident() != self.ui_thread
+        self.started.set()
+        assert self.proceed.wait(3)
+        if self.fail:
+            raise RuntimeError('private-url-placeholder')
+        if not self.cancelled.is_set():
+            self.state = 'verified'
+            self.identity_generation += 1
+
+    def cancel_login(self):
+        self.cancelled.set()
+        self.proceed.set()
+
+    def logout(self):
+        assert get_ident() != self.ui_thread
+        self.state = 'guest'
+        self.identity_generation += 1
+
+
+def check(app, owner):
+    p = Platform()
+    p.kind, p.label, p.playback_account = 'playback_fixture', '播放测试', FixtureAccount()
+    b = p.playback_account
+    context = PluginContext(owner.plugins, 'fixture')
+    context.register_platform(p)
+    assert p.label in owner._account_platforms() and p.label not in owner._follow_platforms()
+    with patch.dict(os.environ, {'DDM_NO_SAVE': '0'}), patch('ddm.account_store.AccountStore') as store:
+        owner._restore_platform_accounts()
+        assert p.kind not in [call.args[0] for call in store.call_args_list]
+    providers = owner._account_dialog_platforms()
+    other = Platform()
+    other.kind, other.label, other.account_login_notice = 'other', '其他', '平台说明'
+    providers[other.label] = other
+    dialog = AccountPlatformDialog(owner, providers, platform_kind=p.kind)
+    dialog.show()
+    app.processEvents()
+    page = dialog.page
+    assert page.login.isVisible() and page.refresh.isVisible() and page.logout.isHidden()
+    assert page.status.text() == '访客' and not b.started.is_set()
+    assert '关闭专用窗口' in page.hint.text()
+    for width in (390, 524):
+        dialog.resize(width, dialog.height())
+        app.processEvents()
+        for button in (page.login, page.refresh):
+            assert page.rect().contains(button.geometry()), (page.size(), button.geometry())
+    for state, text in [('saved', '待官网确认'), ('expired', '已失效')]:
+        b.state = state
+        page.refresh.click()
+        assert text in page.status.text() and page.logout.isVisible()
+        assert not dialog.platform_buttons[p.kind].property('loggedIn')
+        assert p.label in owner._login_choices() and p.kind not in owner._accounts
+    with patch.object(owner.stream_playback, 'platform_account_changed', create=True) as reloaded, \
+            patch.object(owner.plugins, 'emit') as emitted:
+        page.login.click()
+        wait_for(app, b.started.is_set)
+        assert page.cancel.isVisible()
+        assert '关闭专用窗口' in page.hint.text()
+        b.proceed.set()
+        wait_for(app, lambda: page._worker is None)
+        assert page.status.text() == '已登录' and page.login.text() == '更换账号'
+        assert dialog.platform_buttons[p.kind].property('loggedIn')
+        assert p.kind not in owner._accounts and p.label not in owner._login_choices()
+        info = dict(owner.sidebar.logged_accounts)[p.kind]
+        assert 'uid' not in info and '已登录' in info['uname']
+        reloaded.assert_called_once_with(p.kind)
+        emitted.assert_any_call('account.playback_session_changed', platform=p.kind)
+        # 同一已登录标签下实际换号，仍须重开播放。
+        page.login.click()
+        wait_for(app, lambda: page._worker is None)
+        assert reloaded.call_count == 2
+        b.fail = True
+        page.login.click()
+        wait_for(app, lambda: page._worker is None)
+        assert page.hint.text() == '账号操作未完成，请重试。' and reloaded.call_count == 2
+        b.fail = False
+        b.proceed.clear()
+        b.started.clear()
+        page.login.click()
+        wait_for(app, b.started.is_set)
+        dialog.select_platform('other')
+        wait_for(app, lambda: dialog.kind == 'other')
+        assert b.cancelled.is_set() and reloaded.call_count == 2
+        dialog.select_platform(p.kind)
+        b.started.clear()
+        b.proceed.clear()
+        page.login.click()
+        dialog.reject()
+        wait_for(app, lambda: page._worker is None and not dialog.isVisible())
+        assert reloaded.call_count == 2 and b.state == 'verified'
+        dispose(app, dialog)
+
+        def exec_logout(dlg):
+            wait_for(app, lambda: b.state == 'guest' and dlg.page._worker is None)
+            return QDialog.Rejected
+        with patch.object(AccountPlatformDialog, 'exec', exec_logout), \
+                patch('ddm.platform_login.clear_platform_login') as clear:
+            owner.logout(p.kind)
+            clear.assert_not_called()
+        assert reloaded.call_count == 3 and p.kind not in dict(owner.sidebar.logged_accounts)
+
+    item = dict(id='fixture', description='', name='插件', version='1', status='已加载',
+                reason='', enabled=True, icon_png='')
+    with patch.object(owner.plugins, 'catalog', return_value=[item]), \
+            patch.object(owner.plugins, 'plugins', [SimpleNamespace(context=context)]):
+        page = PluginSettingsPage(owner.plugins)
+        button, = [b for b in page.findChildren(QPushButton) if b.text() == '播放测试账号设置']
+        pending = []
+        page.accountSettingsRequested.connect(pending.append)
+        with patch.object(owner, 'open_login') as opened:
+            button.click()
+            opened.assert_not_called()
+            pending[0]()
+            wait_for(app, lambda: opened.called)
+            opened.assert_called_once_with(p.kind, reauthenticate=False)
+            assert context.open_platform_account('missing') is False
+        page.deleteLater()
+
+
+if __name__ == '__main__':
+    QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+    app = QApplication([])
+    app.setQuitOnLastWindowClosed(False)
+    app.setStyleSheet(theme.qss())
+    bili.set_sessdata('')
+    with patch.object(app_module.QTimer, 'singleShot'):
+        owner = app_module.MainWindow([], [], state={'plugins_enabled': []})
+    try:
+        check(app, owner)
+    finally:
+        owner.close()
+        app.processEvents()
+    print('PASS: playback account states, login, switch, cancel, logout and installed-plugin account entry')
