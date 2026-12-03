@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
-from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLayout, QLineEdit, QScrollArea, QSizeGrip, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, Pane, blank, collapsed_slots, decode, demo, duplicate, encode,
@@ -502,10 +502,18 @@ class FreeLayoutEditor(QDialog):
         self.sync_variant_viewport()
 
     def sync_variant_viewport(self):
-        if self.isVisible() and (self.edit_collapsed or self.host.sidebar.collapsed):
-            self.sync(self.canvas.index, self.canvas.indices)
-        elif self.canvas.frame_aspect is not None:
-            self.sync(self.canvas.index, self.canvas.indices)
+        canvas = self.canvas
+        adapting = self.isVisible() and (self.edit_collapsed or self.host.sidebar.collapsed)
+        if not adapting and canvas.frame_aspect is None:
+            return
+        # A viewport change only remaps geometry. A full sync would disarm the brush.
+        self.configure_variant_canvas()
+        canvas.panes = self.panes
+        if canvas.drag and canvas.last_drag_pos is not None:
+            canvas.preview_drag(canvas.last_drag_pos, QApplication.keyboardModifiers())
+        elif len(canvas.indices) == 1:
+            self.geometry_fields.set_box(canvas.panes[canvas.index].box)
+        canvas.update()
 
     def configure_variant_canvas(self):
         self.canvas.frame_aspect = None
