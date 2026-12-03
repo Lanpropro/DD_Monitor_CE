@@ -454,7 +454,7 @@ class FreeLayoutEditor(QDialog):
     def switch(layout, text):
         row = QHBoxLayout()
         label = QLabel(text)
-        switch = ToggleSwitch(text)
+        switch = ToggleSwitch(text, animate=False)
         label.setBuddy(switch)
         row.addWidget(label, 1)
         row.addWidget(switch)
