@@ -70,10 +70,23 @@ def main():
             assert second.volume == first.volume == 42, 'windowed arrows must not adjust volume'
             window._on_fullscreen(second)
             app.processEvents()
+            with patch('ddm.tile_controls.motion.enabled', return_value=False):
+                second.set_fullscreen_controls_hidden(True)
+            wheel_over(second.video)
+            assert second.volume == 45 and second.volume_feedback.isVisible()
+            assert second._bar_target == 1.0, 'wheel over video must not reveal the fullscreen bar'
+            with patch('ddm.tile_controls.motion.enabled', return_value=False):
+                second.set_fullscreen_controls_hidden(False)
+            assert second.volume_feedback.isHidden() and not second.volume_feedback.timer.isActive()
+            second.set_volume(42)
             wheel_over(second.video)
             assert second.volume == 45 and first.volume == 42
             assert second.volume_feedback.isVisible() and second.volume_feedback.text == '45%'
             assert first.volume_feedback.isHidden()
+            with patch('ddm.tile_controls.motion.enabled', return_value=False):
+                second.set_fullscreen_controls_hidden(True, hide_bar=False)
+                second.set_fullscreen_controls_hidden(False)
+            assert second.volume_feedback.isVisible(), 'cursor-only hiding must not count as a bar reveal'
             slider = second.volume_slider
             slider.setFocus(Qt.TabFocusReason)
             QTest.keyClick(slider, Qt.Key_Up)
@@ -91,6 +104,7 @@ def main():
             with patch.object(window, '_tile_under_cursor', return_value=first):
                 QTest.keyClick(second.pause_button, Qt.Key_Up)
                 assert second.volume == 52, 'Up must target the fullscreen tile, independent of cursor'
+                assert second.volume_feedback.isVisible()
                 assert second.volume_feedback.text == '52%'
                 assert (second.video.geometry().center() -
                         second.volume_feedback.geometry().center()).manhattanLength() <= 2
