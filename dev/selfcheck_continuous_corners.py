@@ -91,6 +91,24 @@ class ContinuousCornersTests(unittest.TestCase):
         self.assertEqual(button.size(),before)
         self.assertEqual(button.grab().toImage().pixelColor(button.width()//2,4),QColor('#227744'))
 
+    def test_square_send_bar_meets_next_surface_without_a_wallpaper_line(self):
+        cache = corners._WallpaperSurfaceCache()
+        for scale in (1, 1.25, 1.5, 1.75, 2):
+            for draw in (corners._draw_surface, cache.draw):
+                with self.subTest(scale=scale, draw=draw.__name__):
+                    image = QImage(120, 100, QImage.Format_ARGB32_Premultiplied)
+                    image.setDevicePixelRatio(scale)
+                    image.fill(QColor('#ff00ff'))
+                    with QPainter(image) as painter:
+                        draw(painter, QRectF(0, 0, 60, 31), {
+                            'border-bottom-left-radius': '0', 'border-bottom-right-radius': '0',
+                            'background': 'rgba(10,11,13,0.52)', 'border-top': '1px solid #999999',
+                        }, APP.palette())
+                        painter.fillRect(QRectF(0, 31, 60, 10), QColor('#109010'))
+                    edge = int(31 * scale + .5)
+                    self.assertEqual(image.pixelColor(20, edge - 1), image.pixelColor(20, edge - 2))
+                    self.assertEqual(image.pixelColor(20, edge), QColor('#109010'))
+
     def test_animated_wallpaper_surfaces_keep_fractional_edges_and_transparency(self):
         cache = corners._WallpaperSurfaceCache()
         for scale in (1, 1.25, 1.5, 1.75):
