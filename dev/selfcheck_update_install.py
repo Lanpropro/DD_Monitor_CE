@@ -79,7 +79,8 @@ def check_delta():
         build = {'ddm-build.json': json.dumps(dict(spec, source_commit='1' * 40)).encode()}
         stable = os.urandom(96 * 1024)
         # Both archives have the same default EXE; a real installation may use the alternate icon EXE.
-        common = {update_delta.MAIN_EXE: b'canonical executable', '_internal/runtime.dll': stable}
+        common = {update_delta.MAIN_EXE: b'canonical executable', '_internal/runtime.dll': stable,
+                  '运行说明.txt': b'portable instructions'}
         target_build = json.dumps(dict(spec, revision=1, source_commit='2' * 40)).encode()
         before = dict(common, **build, **{'assets/old.txt': b'obsolete'})
         after = {'assets/new.txt': b'added', **common, 'ddm-build.json': target_build}
@@ -102,6 +103,8 @@ def check_delta():
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(data)
         exe.write_bytes(b'alternate icon executable')
+        # Setup omits the portable instructions even when both portable ZIPs include them.
+        (install / '运行说明.txt').unlink()
         (install / updater.MANIFEST).write_text(json.dumps(list(before)), encoding='utf-8')
         user_data = install / 'plugins_user' / 'personal.txt'
         user_data.parent.mkdir()
@@ -148,9 +151,10 @@ def check_delta():
         except InterruptedError:
             assert downloads[-1] == delta.name
 
+        downloads.clear()
         plan_path = prepare()
         try:
-            assert downloads[-1] == delta.name
+            assert downloads == [delta.name], downloads
             plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
             assert set(plan['files']) == after.keys()
             for name, contents in after.items():

@@ -10,6 +10,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ddm import update_delta, update_install
+from dev.build_setup import PORTABLE_ONLY
 
 
 def file_hash(archive, entry):
@@ -46,7 +47,7 @@ def build_delta(previous_zip, target_zip, metadata_path):
                 sha = file_hash(target, item)
                 manifest['files'][path] = [item.file_size, sha]
                 old = previous_files.get(path)
-                if (path not in (update_delta.BUILD, update_delta.MAIN_EXE)
+                if (path not in (update_delta.BUILD, update_delta.MAIN_EXE) and path not in PORTABLE_ONLY
                         and old is not None and (old.file_size, old.CRC) == (item.file_size, item.CRC)
                         and file_hash(previous, old) == sha):
                     continue
@@ -82,6 +83,8 @@ def verify_delta(metadata, target_zip, artifact_dir):
             raise ValueError('增量文件清单与完整程序包不一致')
         if not {update_delta.BUILD, update_delta.MAIN_EXE} <= files.keys() <= expected.keys():
             raise ValueError('增量包包含无效的程序文件')
+        if not (PORTABLE_ONLY & expected.keys()) <= files.keys():
+            raise ValueError('增量包缺少安装版无法复用的便携文件')
         for name, item in expected.items():
             size, sha = manifest['files'][name]
             if (size != item.file_size or sha != file_hash(target, item)
