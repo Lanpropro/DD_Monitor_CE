@@ -27,12 +27,11 @@ from .playback_badges import LoadingIndicator, PauseIndicator, StreamBadge, Time
 from .playback_volume_feedback import VolumeFeedback
 from .playback_controls import (
     DanmakuSettingsButton, DanmakuToggleButton, PauseButton, RecordingButton, RefreshButton, ReplayButton, TileButton,
-    VolumeButton, VolumePopup
+    VolumeButton, VolumePopup, VolumeSlider
 )
 from .sidebar_drag import ROOM_MIME
 from .sidebar_navigation import NavigationButton
 from .ui.labels import ElidedLabel
-from .ui.slider import SettingsSlider
 from .video_danmaku import VideoDanmaku
 from .video_caption import VideoCaption
 from .video_danmaku_settings import VideoDanmakuSettings
@@ -251,12 +250,12 @@ class Tile(QFrame):
         self.volume_button.clicked.connect(self._volume_clicked)
         self.volume_button.volumeChanged.connect(self.adjust_volume)
         bottom_layout.addWidget(self.volume_button)
-        self.volume_slider = SettingsSlider(fixed_width=False)
+        self.volume_slider = VolumeSlider(fixed_width=False)
         self.volume_slider.setFixedWidth(86)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(self.volume)
         self.volume_slider.setToolTip("这个格子的音量（更换主播后保持不变）")
-        self.volume_slider.valueChanged.connect(self.adjust_volume)
+        self.volume_slider.valueChanged.connect(self.set_volume_from_slider)
         bottom_layout.addWidget(self.volume_slider)
         self.volume_menu = VolumePopup(self, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
         self.volume_menu.setObjectName("TileVolumePopup")
@@ -267,13 +266,13 @@ class Tile(QFrame):
         volume_layout = QVBoxLayout(self.volume_menu)
         volume_layout.setContentsMargins(4, 6, 4, 4)
         volume_layout.setSpacing(2)
-        self.vertical_volume = SettingsSlider(self.volume_menu, orientation=Qt.Vertical)
+        self.vertical_volume = VolumeSlider(self.volume_menu, orientation=Qt.Vertical)
         self.vertical_volume.setFocusPolicy(Qt.NoFocus)
         self.vertical_volume.setRange(0, 100)
         self.vertical_volume.setFixedSize(20, 88)
         self.vertical_volume.setValue(self.volume)
         self.vertical_volume.setAccessibleName("当前格子的音量")
-        self.vertical_volume.valueChanged.connect(self.adjust_volume)
+        self.vertical_volume.valueChanged.connect(self.set_volume_from_slider)
         volume_layout.addWidget(self.vertical_volume)
         self.vertical_volume_label = QLabel(str(self.volume), self.volume_menu)
         self.vertical_volume_label.setAlignment(Qt.AlignCenter)
@@ -908,6 +907,10 @@ class Tile(QFrame):
 
     def set_volume(self, value: int) -> None:
         return self.state_control.set_volume(value)
+
+    def set_volume_from_slider(self, value: int) -> None:
+        self.volume_feedback.hide()
+        self.set_volume(value)
 
     def adjust_volume(self, value: int) -> None:
         self.set_volume(value)
