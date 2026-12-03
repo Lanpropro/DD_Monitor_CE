@@ -72,12 +72,17 @@ def main():
             app.processEvents()
             wheel_over(second.video)
             assert second.volume == 45 and first.volume == 42
+            assert second.volume_feedback.isVisible() and second.volume_feedback.text == '45%'
+            assert first.volume_feedback.isHidden()
             wheel_over(second.video, delta=-120)
             second.set_muted(True)
             second.pause_button.setFocus()
             with patch.object(window, '_tile_under_cursor', return_value=first):
                 QTest.keyClick(second.pause_button, Qt.Key_Up)
                 assert second.volume == 52, 'Up must target the fullscreen tile, independent of cursor'
+                assert second.volume_feedback.text == '52%'
+                assert (second.video.geometry().center() -
+                        second.volume_feedback.geometry().center()).manhattanLength() <= 2
                 assert first.volume == 42
                 player.set_volume.assert_called_with(52)
                 QTest.keyClick(second.pause_button, Qt.Key_Down)
