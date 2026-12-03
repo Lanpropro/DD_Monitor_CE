@@ -526,11 +526,11 @@ class WorkspaceControlTests(unittest.TestCase):
         host.auto_recording.room_details['off-wall'] = {'anchor_uid': '117', 'platform': 'douyin'}
         capture = CaptureControl(host)
         active = SimpleNamespace(room_id='1', name='示例主播1', recording=True, stopping=False,
-                                 started_at=11, recording_started_at=1, retry_at=0, refreshing=False, room={})
+                                 started_at=11, recording_started_at=1, retry_at=0, refreshing=False, room={}, tile=None)
         reconnecting = SimpleNamespace(room_id='manual', name='手动录制主播', recording=True,
-                                       stopping=False, started_at=1, retry_at=1, refreshing=False, room={})
+                                       stopping=False, started_at=1, retry_at=1, refreshing=False, room={}, tile=None)
         duplicate = SimpleNamespace(room_id='1', name='同一主播旧会话', recording=True,
-                                    stopping=True, started_at=1, retry_at=0, refreshing=False, room={})
+                                    stopping=True, started_at=1, retry_at=0, refreshing=False, room={}, tile=None)
         cache = SimpleNamespace(room_id='3', recording=False)
         host.recorder.sessions = dict(active=active, reconnecting=reconnecting, duplicate=duplicate, cache=cache)
         pending = QWidget(self.host)
@@ -667,7 +667,8 @@ class WorkspaceControlTests(unittest.TestCase):
         self.sidebar.set_side('top')
         settle()
         self.assertFalse(menu.isVisible())
-        self.assertFalse(button.isVisible())
+        self.assertTrue(button.isVisible())
+        self.assertFalse(button.isChecked())
 
     def test_dock_selection_tracks_follow_interaction_without_closing_plugin(self):
         nav = self.sidebar.navigation
