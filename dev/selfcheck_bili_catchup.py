@@ -218,6 +218,51 @@ class BilibiliCatchupTests(unittest.TestCase):
         self.assertEqual(self.core.speed, 1.0)
         self.assertFalse(self.catchup_timer_active())
 
+    def test_workspace_slowdown_and_player_lifecycle(self):
+        self.player._live_rewind = True
+        self.play("m3u")
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.assertEqual(self.core.speed, .98)
+        self.assertTrue(self.player.set_sync_slowdown(False))
+        self.assertEqual(self.core.speed, 1.0)
+
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.player._set_state("buffering")
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertFalse(self.player.set_sync_slowdown(True))
+        self.player._set_state("playing")
+        with patch.object(self.player, "_set", side_effect=RuntimeError("switching media")):
+            self.assertFalse(self.player.set_sync_slowdown(True))
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.player.set_paused(True)
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertFalse(self.player.set_sync_slowdown(True))
+        self.player.set_paused(False)
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.play("m3u", "https://cdn.example.test/other.ts")
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.player.stop()
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertFalse(self.player.set_sync_slowdown(True))
+        self.play("m3u")
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.player.release()
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertFalse(self.player.set_sync_slowdown(True))
+
+    def test_workspace_slowdown_preserves_wall_and_bilibili_catchup(self):
+        self.play("m3u")
+        self.assertFalse(self.player.set_sync_slowdown(True))
+        self.assertEqual(self.core.speed, 1.0)
+        self.player._live_rewind = True
+        self.play()
+        self.tick(4.0)
+        for enabled in (True, False):
+            self.assertFalse(self.player.set_sync_slowdown(enabled))
+            self.assertEqual(self.core.speed, 1.3)
+
 
 class BilibiliCatchupMenuTests(unittest.TestCase):
     @classmethod

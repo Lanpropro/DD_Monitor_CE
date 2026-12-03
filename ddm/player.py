@@ -368,6 +368,7 @@ class TilePlayer(QObject):
             self.player.command("stop")
             self.player.terminate()
             self.player = None
+            self._catchup_speed = 1.0
         self._bound = False
         self._bound_hwnd = 0
 
@@ -454,6 +455,16 @@ class TilePlayer(QObject):
             self._catchup_watch.start()
         else:
             self._check_live_catchup()
+
+    def set_sync_slowdown(self, enabled: bool) -> bool:
+        """Apply 0.98x or normal speed on a live-rewind player independent of Bilibili catch-up."""
+        if (not self._live_rewind or self._live_catchup or self._released
+                or self.player is None or self._media is None):
+            return False
+        can_slow = not self.paused and self.state == "playing"
+        speed = .98 if enabled and can_slow else 1.0
+        self._set_catchup_speed(speed)
+        return (not enabled or can_slow) and self._catchup_speed == speed
 
     def _set_catchup_speed(self, speed: float) -> None:
         if speed == self._catchup_speed:
@@ -654,6 +665,8 @@ class TilePlayer(QObject):
             self._set_state("frozen")
 
     def _set_state(self, state: str) -> None:
+        if state != "playing" and self._catchup_speed < 1.0:
+            self._set_catchup_speed(1.0)
         if state != self.state:
             self.state_generation += 1
             self.state = state
