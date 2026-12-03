@@ -312,6 +312,7 @@ class TilePresentation:
             # windows out of the synchronous resize path while retaining video,
             # comments, SC, loading and pause presentation.
             host.bottom.hide()
+            host.volume_feedback.set_over_video(True)
             host.video.setGeometry(host.rect())
             if host.volume_feedback.isVisible():
                 host.volume_feedback.center_in(host.video.geometry())
@@ -333,6 +334,7 @@ class TilePresentation:
         if not fullscreen and windowed_overlay != host.bottom.windowed_overlay:
             host.bottom.hide()
         host.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
+        host.volume_feedback.set_over_video(host.bottom.property('overVideo'))
         if not fullscreen:
             host._bar_clock.stop()
             host._bar_animation.stop()
