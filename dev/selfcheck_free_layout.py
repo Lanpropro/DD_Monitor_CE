@@ -1737,6 +1737,59 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertTrue(drawer.toggle.isVisible())
             editor.cancel()
 
+    def test_drawer_scroll_stays_clear_of_commands_throughout_slide(self):
+        w = self.host(1, '2x2')
+        with patch('ddm.motion.enabled', return_value=True):
+            editor = self.start_drawing(w)
+            drawer = editor.drawer
+            drawer.slide.setCurrentTime(drawer.slide.duration())
+            self.drop(editor, '101', 200, 200)
+            drawer.scroll.ensureWidgetVisible(editor.style_hint)
+            for _ in range(2):
+                drawer.toggle.click()
+                for percentage in (10, 45, 70, 100):
+                    drawer.slide.setCurrentTime(drawer.slide.duration() * percentage // 100)
+                    APP.processEvents()
+                    viewport = drawer.scroll.viewport()
+                    contents = QRect(viewport.mapTo(drawer.body, QPoint()), viewport.size())
+                    footer_y = editor.save_button.mapTo(drawer.body, QPoint()).y()
+                    for button in (editor.duplicate, editor.delete, editor.undo_button, editor.preview):
+                        bounds = QRect(button.mapTo(drawer.body, QPoint()), button.size())
+                        self.assertFalse(contents.intersected(drawer.body.rect()).intersects(bounds),
+                                         (percentage, contents, bounds))
+                        self.assertLess(bounds.bottom(), footer_y)
+
+    def test_canvas_resize_keeps_drawing_after_room_drop_and_seamless_changes(self):
+        w = self.host(1, '2x2')
+        w.wall.set_seamless(True)
+        editor = self.start_drawing(w)
+        canvas = editor.canvas
+        self.drop(editor, '101', 180, 180)
+        editor.layout_variant.setValue('collapsed')
+        editor.commit_edit([Pane('画面', 1, (0, 0, 270, 300))], 0)
+        editor.drawer.scroll.ensureWidgetVisible(editor.add_video)
+        APP.processEvents()
+        for enabled in (True, False, True):
+            button = w.childAt(editor.add_video.mapTo(w, editor.add_video.rect().center()))
+            self.assertIs(button, editor.add_video)
+            QTest.mouseClick(button, Qt.LeftButton)
+            self.assertEqual(button.isChecked(), enabled)
+            self.assertEqual(canvas.tool is not None, enabled)
+        for index, enabled in enumerate((True, False, True)):
+            w.wall.set_seamless(enabled)
+            left = 380 + index * 180
+            start = canvas.tile_rect((left, 150, left, 150)).topLeft().toPoint()
+            self.assertIs(w.childAt(canvas.mapTo(w, start)), canvas)
+            QTest.mousePress(canvas, Qt.LeftButton, pos=start)
+            QTest.mouseMove(canvas, start + QPoint(20, 15))
+            w.resize(w.width()+24, w.height()+12)
+            APP.processEvents()
+            self.assertTrue(editor.add_video.isChecked())
+            end = canvas.tile_rect((left+120, 450, left+120, 450)).topLeft().toPoint()
+            QTest.mouseRelease(canvas, Qt.LeftButton, pos=end)
+            self.assertEqual(len(editor.panes), index+2)
+        self.assertEqual(editor.placements[editor.direction], {1: '101'})
+
     def test_canvas_claims_drawing_shortcuts_inside_the_host(self):
         w = self.host(1, '2x2')
         e = self.start_drawing(w)
