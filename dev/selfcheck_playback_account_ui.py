@@ -29,6 +29,7 @@ class FixtureAccount:
         self.cancelled = Event()
         self.ui_thread = get_ident()
         self.fail = False
+        self.fail_cleanup = False
 
     def status(self):
         return self.state
@@ -42,6 +43,8 @@ class FixtureAccount:
         if not self.cancelled.is_set():
             self.state = 'verified'
             self.identity_generation += 1
+            if self.fail_cleanup:
+                raise OSError('fixture cleanup')
 
     def cancel_login(self):
         self.cancelled.set()
@@ -51,6 +54,8 @@ class FixtureAccount:
         assert get_ident() != self.ui_thread
         self.state = 'guest'
         self.identity_generation += 1
+        if self.fail_cleanup:
+            raise OSError('fixture cleanup')
 
 
 def check(app, owner):
@@ -101,9 +106,12 @@ def check(app, owner):
         reloaded.assert_called_once_with(p.kind)
         emitted.assert_any_call('account.playback_session_changed', platform=p.kind)
         # 同一已登录标签下实际换号，仍须重开播放。
+        b.fail_cleanup = True
         page.login.click()
         wait_for(app, lambda: page._worker is None)
         assert reloaded.call_count == 2
+        assert '旧会话清理未完成' in page.hint.text()
+        b.fail_cleanup = False
         b.fail = True
         page.login.click()
         wait_for(app, lambda: page._worker is None)
@@ -127,7 +135,9 @@ def check(app, owner):
 
         def exec_logout(dlg):
             wait_for(app, lambda: b.state == 'guest' and dlg.page._worker is None)
+            assert '旧会话清理未完成' in dlg.page.hint.text()
             return QDialog.Rejected
+        b.fail_cleanup = True
         with patch.object(AccountPlatformDialog, 'exec', exec_logout), \
                 patch('ddm.platform_login.clear_platform_login') as clear:
             owner.logout(p.kind)

@@ -123,12 +123,13 @@ class PlaybackAccountPage(QDialog):
         logged_in = self._interactive_read
         self._interactive_read = False
         self.refresh_status()
-        if worker.failed:
-            self.hint.setText('账号操作未完成，请重试。')
-        elif (self.backend.identity_generation != self._generation
-              and self._state == ('verified' if logged_in else 'guest')):
+        changed = (self.backend.identity_generation != self._generation
+                   and self._state == ('verified' if logged_in else 'guest'))
+        if changed:
             self.identityChanged.emit()
-        elif logged_in:
+        if worker.failed:
+            self.hint.setText('播放会话已切换，旧会话清理未完成。' if changed else '账号操作未完成，请重试。')
+        elif logged_in and not changed:
             self.hint.setText('已取消登录。' if cancelled else '官网未确认新的登录，请重试。')
         self.busyChanged.emit(False)
         if self._closing:
