@@ -122,6 +122,31 @@ class DrawingTests(unittest.TestCase):
         QTest.mouseRelease(c, Qt.LeftButton, pos=self.point(.24, .82))
         self.assert_aspect(w.panes[2], 9/16)
 
+    def test_locked_right_handle_grows_up_around_a_touching_pane(self):
+        w, c = self.w, self.c
+        panes = [Pane('画面', 1, (100, 200, 500, 400)), Pane('画面', 2, (100, 400, 330, 530))]
+        w.commit_edit(panes, 0)
+        w.aspect_lock.click()
+        start = self.point(.50, .30) - QPoint(1, 0)
+        end = self.point(.70, .30) - QPoint(1, 0)
+        QTest.mousePress(c, Qt.LeftButton, pos=start)
+        QTest.mouseMove(c, end)
+        preview = c.candidate
+        QTest.mouseRelease(c, Qt.LeftButton, pos=end)
+        self.assertEqual(w.panes, preview)
+        self.assertEqual(w.panes[1], panes[1])
+        x, y, r, b = w.panes[0].box
+        self.assertEqual((x, b), (100, 400))
+        self.assertLess(y, 200)
+        self.assertGreater(r, 500)
+        self.assertAlmostEqual(r-x, 2*(b-y), delta=1)
+        w.undo()
+        self.assertEqual(w.panes, panes)
+        QTest.mousePress(c, Qt.LeftButton, pos=start)
+        QTest.mouseRelease(c, Qt.LeftButton, pos=self.point(.32, .30))
+        self.assertLess(w.panes[0].box[2], panes[0].box[2])
+        self.assertEqual(w.panes[1], panes[1])
+
     def test_discard_prompt_describes_both_actions_and_defaults_to_editing(self):
         w = self.w
         w.name.setText('有改动')
@@ -707,6 +732,24 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual([p.group for p in result], [4, 5, 5, 5])
         self.assertEqual([p.source for p in result[-2:]], [8, 0])
         self.assertFalse(problem(result))
+
+    def test_proportional_resize_limits_and_overlay_exceptions(self):
+        pane = Pane('画面', 1, (200, 200, 400, 400))
+        for neighbor, edge, dx, dy, expected in (
+                ((200, 400, 350, 500), 'r', 900, 0, (200, 0, 600, 400)),
+                ((200, 100, 350, 200), 'l', -100, 0, (100, 200, 400, 500)),
+                ((100, 200, 200, 350), 'b', 0, 100, (200, 200, 500, 500)),
+                ((400, 200, 500, 350), 't', 0, -100, (100, 100, 400, 400)),
+                ((500, 300, 800, 680), 'rb', 400, 400, (200, 200, 500, 500)),
+                ((400, 200, 500, 350), 'r', 300, 0, pane.box)):
+            with self.subTest(edge=edge, neighbor=neighbor):
+                other = Pane('画面', 2, neighbor)
+                result = moved([pane, other], 0, edge, dx, dy, proportional=True)
+                self.assertEqual(result, [replace(pane, box=expected), other])
+                self.assertFalse(problem(result))
+        chat = Pane('弹幕', 1, (400, 200, 500, 350), source=1, overlay=True)
+        self.assertEqual(moved([pane, chat], 0, 'r', 100, 0, proportional=True),
+                         [replace(pane, box=(200, 150, 500, 450)), chat])
 
     def test_geometry_and_identity(self):
         panes = demo()['横屏']
