@@ -213,6 +213,39 @@ assert not any(name in sys.modules for name in (
             self.assertTrue(tile.volume_feedback.isHidden())
             self.assertFalse(tile.volume_feedback.timer.isActive())
 
+    def test_revealing_the_auto_hidden_windowed_bar_clears_feedback(self):
+        from ddm.tile_widgets import Tile
+
+        self.owner.settings = {'windowed_transparent_controls': True, 'windowed_auto_hide_controls': True}
+        tile = Tile({'room_id': 'fixture'}, self.owner)
+        self.owner.layout().addWidget(tile)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-12000, -12000)
+        self.owner.resize(720, 380)
+        self.owner.show()
+        QApplication.processEvents()
+        tile.set_controls_visible(False)
+        self.assertFalse(tile.bottom.controls_exposed())
+
+        tile.adjust_volume(40)
+        self.assertTrue(tile.volume_feedback.isVisible())
+        self.assertFalse(tile.bottom.controls_exposed())
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.bottom.controls_exposed())
+        self.assertTrue(tile.volume_feedback.isHidden())
+        self.assertFalse(tile.volume_feedback.timer.isActive())
+
+        tile.adjust_volume(50)
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.volume_feedback.isVisible())
+        self.assertEqual(tile.volume_feedback.text, '50%')
+
+        self.owner.settings['windowed_auto_hide_controls'] = False
+        tile.set_controls_visible(False)
+        self.assertTrue(tile.bottom.controls_exposed())
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.volume_feedback.isVisible())
+
     def test_volume_feedback_follows_the_playback_bar_material(self):
         from ddm.tile_widgets import Tile
 
