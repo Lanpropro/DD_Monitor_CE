@@ -7,7 +7,7 @@ from PySide6.QtCore import QIODevice, QRect, QRectF, QSaveFile
 
 from .data_paths import user_home
 from .free_layout import CollapsedLayout, DIRECTIONS, SIZE, decode_panes, encode, layout_aspect, moved, problem, read_drawing
-from .free_layout_adapt import adapt_collapsed
+from .free_layout_adapt import adapt_collapsed, adapt_single_video
 
 PAGE_KEY = re.compile(r'free:([0-9a-f]{32}):(landscape|portrait)')
 
@@ -54,8 +54,13 @@ class FreePage:
         if self.collapsed is not None and (panes := self.collapsed.apply(self.panes)) is not None:
             return replace(self, panes=tuple(panes), fitted=True, aspect=self.collapsed.aspect, collapsed=None)
         source = self.aspect or (self.default_aspect(portrait) if self.fitted else expanded_aspect)
-        return replace(self, panes=adapt_collapsed(self.panes, source, width, height, portrait),
-                       fitted=False, aspect=None, collapsed=None)
+        if len(self.panes) == 1 and self.panes[0].kind == '画面' and width > 0 and height > 0:
+            pane = adapt_single_video(self.panes[0], expanded_aspect, width / height,
+                                      source if self.fitted else expanded_aspect)
+            panes = (pane,)
+        else:
+            panes = adapt_collapsed(self.panes, source, width, height, portrait)
+        return replace(self, panes=panes, fitted=False, aspect=None, collapsed=None)
 
     @cached_property
     def video_count(self):
