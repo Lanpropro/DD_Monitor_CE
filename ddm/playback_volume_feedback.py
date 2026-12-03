@@ -2,7 +2,7 @@
 from ctypes.wintypes import MSG
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QTimer, Qt, Signal
-from PySide6.QtGui import QFont, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 
 from . import theme
 from .badge_surface import BadgeSurface
@@ -11,8 +11,8 @@ from .corner_geometry import continuous_path
 
 class VolumeFeedback(BadgeSurface):
     visibilityChanged = Signal()
-    WIDTH = 112
-    HEIGHT = 48
+    WIDTH = 104
+    HEIGHT = 46
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -22,6 +22,8 @@ class VolumeFeedback(BadgeSurface):
         self._mask_path = QPainterPath()
         self.text = ''
         self.silent = False
+        self.level = 0
+        self.over_video = False
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(1200)
@@ -38,14 +40,21 @@ class VolumeFeedback(BadgeSurface):
         geometry = QRect(area.x() + (area.width() - width) // 2,
                          area.y() + (area.height() - height) // 2, width, height)
         if geometry != self.geometry() or self._mask_path.isEmpty():
-            self._mask_path = continuous_path(QRectF(.5, .5, width - 1, height - 1), 11 * scale)
+            self._mask_path = continuous_path(QRectF(.5, .5, width - 1, height - 1),
+                                              theme.VIDEO_CONTROL_RADIUS * scale)
             self.setGeometry(geometry)
+
+    def set_over_video(self, enabled):
+        if enabled != self.over_video:
+            self.over_video = enabled
+            self.update()
 
     def display(self, area, volume, muted):
         if self.isHidden():
             self.center_in(area)
         self.text = '静音' if muted and volume else f'{volume}%'
         self.silent = muted or not volume
+        self.level = 0 if muted else volume
         self.setAccessibleName('音量 ' + self.text)
         self.show()
         self.timer.start()
@@ -70,31 +79,48 @@ class VolumeFeedback(BadgeSurface):
         return super().nativeEvent(event_type, message)
 
     def _layered_render_key(self):
-        return self.text, self.silent, theme.is_light()
+        return self.text, self.level, self.silent, self.over_video, theme.is_light(), theme.ACCENT
 
-    def paint_badge(self, painter):
+    def _render_badge(self, painter):
         painter.setRenderHint(QPainter.Antialiasing)
-        background = theme.overlay_color('#1b1e24', '#f7f9fc')
-        background.setAlpha(232)
+        if self.over_video:
+            background = QColor(*theme.VIDEO_CONTROL_BACKING)
+            border = QColor(255, 255, 255, 52)
+            ink = QColor(255, 255, 255)
+        else:
+            background = theme.qcolor(theme.ELEVATED)
+            border = theme.qcolor(theme.BORDER_STRONG)
+            ink = theme.qcolor(theme.TEXT1)
         painter.fillPath(self.badge_path, background)
+        painter.setPen(QPen(border, 1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(self.badge_path)
         painter.save()
         painter.scale(self.width() / self.WIDTH, self.height() / self.HEIGHT)
-        ink = theme.overlay_color('#eef1f5', '#202630')
-        speaker = QPainterPath(QPointF(17, 20))
-        for x, y in ((22, 20), (29, 14), (29, 34), (22, 28), (17, 28)):
+        painter.setPen(QPen(ink, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        speaker = QPainterPath(QPointF(20, 17))
+        for x, y in ((24, 17), (29, 13), (29, 27), (24, 23), (20, 23)):
             speaker.lineTo(x, y)
         speaker.closeSubpath()
-        painter.fillPath(speaker, ink)
-        painter.setPen(QPen(ink, 2, Qt.SolidLine, Qt.RoundCap))
+        painter.drawPath(speaker)
         if self.silent:
-            painter.drawLine(34, 21, 40, 27)
-            painter.drawLine(34, 27, 40, 21)
+            painter.drawLine(33, 18, 38, 23)
+            painter.drawLine(33, 23, 38, 18)
         else:
-            painter.drawArc(QRectF(23, 17, 16, 14), -53 * 16, 106 * 16)
-            painter.drawArc(QRectF(18, 11, 28, 26), -53 * 16, 106 * 16)
+            painter.drawArc(QRectF(24, 15, 12, 10), -52 * 16, 104 * 16)
+            painter.drawArc(QRectF(19, 11, 22, 18), -52 * 16, 104 * 16)
         font = QFont(theme.FONT_DEFAULT)
-        font.setPixelSize(22)
-        font.setWeight(QFont.DemiBold)
+        font.setPixelSize(18)
+        font.setWeight(QFont.Medium)
         painter.setFont(font)
-        painter.drawText(QRectF(47, 0, 58, self.HEIGHT), Qt.AlignCenter, self.text)
+        painter.drawText(QRectF(47, 4, 48, 31), Qt.AlignVCenter | Qt.AlignLeft, self.text)
+
+        track = ink.toRgb()
+        track.setAlpha(60)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(track)
+        painter.drawRoundedRect(QRectF(20, 35, 64, 2), 1, 1)
+        if self.level:
+            painter.setBrush(ink if self.over_video else theme.qcolor(theme.ACCENT))
+            painter.drawRoundedRect(QRectF(20, 35, 64 * self.level / 100, 2), 1, 1)
         painter.restore()

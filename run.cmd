@@ -295,7 +295,7 @@ set "QT_QPA_PLATFORM=offscreen"
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_fullscreen_volume.py"
 if errorlevel 1 exit /b %errorlevel%
 set "QT_QPA_PLATFORM=windows"
-"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_playback_controls.py" PlaybackControlTests.test_user_volume_feedback_centers_updates_and_expires
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_playback_controls.py" PlaybackControlTests.test_user_volume_feedback_centers_updates_and_expires PlaybackControlTests.test_volume_feedback_follows_the_playback_bar_material
 exit /b %errorlevel%
 
 :sidebarDragCheck
