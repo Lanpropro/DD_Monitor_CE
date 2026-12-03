@@ -138,7 +138,7 @@ class Platform:
 
     def play_url_for_codec(self, room_id: str, quality: int = 250,
                            *, codec: str = "avc", cancelled=None, on_ad_wait=None,
-                           on_ad_remaining=None, on_ad_media=None) -> tuple:
+                           on_ad_remaining=None, on_ad_media=None, playback_session=None) -> tuple:
         """Strict selection: (url, quality, channel, headers, actual_codec).
 
         Implementations must identify the requested codec from source metadata;
@@ -151,7 +151,8 @@ class Platform:
         parameters = inspect.signature(self.play_url).parameters
         options = {name: callback for name, callback in
                    (('cancelled', cancelled), ('on_ad_wait', on_ad_wait),
-                    ('on_ad_remaining', on_ad_remaining), ('on_ad_media', on_ad_media))
+                    ('on_ad_remaining', on_ad_remaining), ('on_ad_media', on_ad_media),
+                    ('playback_session', playback_session))
                    if callback is not None and name in parameters}
         result = self.play_url(room_id, quality, **options)
         return (*result[:3], dict(result[3]) if len(result) > 3 else {}, "")
@@ -205,6 +206,18 @@ class PluginContext:
         """The same bundled executable used by recording; no user configuration access."""
         from .recording_output import ffmpeg_path
         return ffmpeg_path()
+
+    def account_browser_directory(self):
+        """Private browser profiles owned by this plugin, or None for a disposable run."""
+        import os
+        from pathlib import Path
+        from . import config
+        from .plugin_manifest import PLUGIN_ID
+        if not PLUGIN_ID.fullmatch(self.name):
+            raise ValueError("Invalid plugin ID")
+        if os.environ.get('DDM_NO_SAVE') == '1':
+            return None
+        return Path(config.data_root()) / 'utils' / 'accounts' / 'browser-profiles' / self.name
 
     def retain_media_source(self, factory, prepared) -> str:
         """Transfer a ready private reader to playback; factory creates recording readers."""

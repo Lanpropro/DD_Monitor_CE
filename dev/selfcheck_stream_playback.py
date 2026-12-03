@@ -296,6 +296,75 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertEqual((self.tile.quality, self.tile.room['quality']), (720, 720))
         self.assertEqual(self.host._play_on.call_args.kwargs['requested_quality'], 720)
 
+    def test_platform_session_survives_quality_change_but_not_stop_or_room_change(self):
+        class Provider:
+            kind = 'tencent_video'
+            def release_playback_session(self, owner):
+                released.append(owner)
+        released = []
+        self.host.plugins.platform_for.return_value = Provider()
+        self.tile.room['room_id'] = 'tencent_video:1'
+        self.host.start_tile(self.tile)
+        original = self.host._resolvers[self.tile].playback_session
+        self.tile.quality = 720
+        self.host.start_tile(self.tile)
+        self.assertEqual(self.host._resolvers[self.tile].playback_session, original)
+        self.tile.room['room_id'] = 'tencent_video:2'
+        self.host.start_tile(self.tile)
+        other = self.host._resolvers[self.tile].playback_session
+        self.assertNotEqual(other, original)
+        self.host._replay_suppressed = {}
+        self.host.stream_playback.stop_tile(self.tile)
+        self.assertEqual(released, [original, other])
+
+    def test_resolver_forwards_owner_through_platform_codec_adapter(self):
+        from ddm.plugin_types import Platform
+
+        class PlatformWithOwner(Platform):
+            def play_url(self, room_id, quality, *, playback_session):
+                self.received = playback_session
+                return 'fixture:stream', quality, 'fixture'
+
+        provider = PlatformWithOwner()
+        resolver = StreamResolver('fixture:room', 720, self.host, platform=provider)
+        resolver.playback_session = 'tile-owner'
+        self.assertEqual(resolver._platform_play_url()[0], 'fixture:stream')
+        self.assertEqual(provider.received, 'tile-owner')
+
+    def test_browser_profile_location_follows_plugin_and_disposable_mode(self):
+        import os
+        from ddm.plugin_types import PluginContext
+
+        context = SimpleNamespace(name='fixture')
+        with patch.dict(os.environ, DDM_NO_SAVE='1'):
+            self.assertIsNone(PluginContext.account_browser_directory(context))
+        with patch.dict(os.environ, DDM_NO_SAVE='0'), patch('ddm.config.data_root', return_value='sandbox'):
+            self.assertEqual(PluginContext.account_browser_directory(context),
+                             Path('sandbox/utils/accounts/browser-profiles/fixture'))
+            context.name = '../another_plugin'
+            with self.assertRaises(ValueError):
+                PluginContext.account_browser_directory(context)
+
+    def test_account_change_reopens_active_tile_and_leaves_paused_tile_paused(self):
+        self.tile.room['room_id'] = 'tencent_video:fixture'
+        self.host.plugins.platform_for.return_value = SimpleNamespace(kind='tencent_video')
+        self.host._retry_timers = {}
+        self.tile.set_video_active = Mock()
+        stream = self.host.stream_playback
+        self.host.start_tile(self.tile)
+        self.host.start_tile = Mock()
+        stream.platform_account_changed('unrelated')
+        self.host.start_tile.assert_not_called()
+        stream.platform_account_changed('tencent_video')
+        self.host.start_tile.assert_called_once_with(self.tile)
+        self.assertEqual(self.tile.stream_url, '')
+        self.assertEqual(self.tile.quality, 250)
+        self.host.start_tile.reset_mock()
+        self.tile.set_paused(True)
+        stream.platform_account_changed('tencent_video')
+        self.host.start_tile.assert_not_called()
+        self.assertTrue(self.tile.codec_reconnect_pending)
+
     def test_confirmed_end_marks_current_room_offline_without_retry(self):
         key = 'tencent_video:fixture'
         self.tile.room.update(room_id=key, live=True)

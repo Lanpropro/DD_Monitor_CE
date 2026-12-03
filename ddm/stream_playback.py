@@ -1,5 +1,6 @@
 """Stream requests and playback coordination; state and Qt children belong to the window."""
 import sys
+from uuid import uuid4
 
 from PySide6.QtCore import Qt, QTimer
 
@@ -14,6 +15,38 @@ from .wall_quality import WallQualityRequest, allows_wall_quality
 class StreamPlayback:
     def __init__(self, host):
         self.host = host
+
+    @staticmethod
+    def _release_platform_session(tile):
+        session = getattr(tile, '_platform_playback_session', None)
+        if session is not None:
+            tile._platform_playback_session = None
+            platform, _, owner = session
+            platform.release_playback_session(owner)
+
+    def platform_account_changed(self, kind):
+        """Reconnect this platform's active tiles using its new account and menu."""
+        host = self.host
+        if host._closing:
+            return
+        pip = getattr(host, 'picture_in_picture', None)
+        tiles = dict.fromkeys((*host.wall.tiles, *getattr(pip, 'parallel_tiles', ())))
+        for tile in tiles:
+            if str((tile.room or {}).get('room_id', '')).partition(':')[0] != kind:
+                continue
+            active = tile in host.players or tile in host._resolvers or tile in host._retry_timers
+            if active:
+                host._stop_tile(tile)
+            tile.stream_url = ''
+            tile.stream_headers = {}
+            tile.set_quality_options([], allow_empty=True)
+            tile.quality = tile.room['quality'] = 250
+            tile.set_actual_quality(0)
+            tile.set_video_active(False)
+            if tile.paused:
+                tile.codec_reconnect_pending = True
+            elif active and tile.room.get('live'):
+                host.start_tile(tile)
 
     @staticmethod
     def _refreshing(tile, active):
@@ -166,6 +199,14 @@ class StreamPlayback:
                                   host, source_offset=source_offset,
                                   platform=platform,
                                   codec=codec, strict_codec=strict_codec)
+        session = getattr(tile, '_platform_playback_session', None)
+        if session is not None and (session[0] is not platform or session[1] != room_id):
+            self._release_platform_session(tile)
+            session = None
+        if callable(getattr(type(platform), 'release_playback_session', None)):
+            if session is None:
+                session = tile._platform_playback_session = (platform, room_id, uuid4().hex)
+            resolver.playback_session = session[2]
         if stream_quality is None and tile not in host._capture_quality:
             resolver.streamer_height = room.get('_streamer_pending_height')
 
@@ -588,6 +629,7 @@ class StreamPlayback:
             # 只作废、不强杀：terminate() 会带走线程本地存储和锁，主线程可能
             # 整个卡死（窗口不动也不退出，用户看到的就是「直接崩了」）
             resolver.cancel()
+        self._release_platform_session(tile)
         if tile.property('pictureInPictureIndependent') is not True:
             host.plugins.emit(plugin_api.EVENT_TILE_STOPPED, tile=tile,
                               room=dict(tile.room or {}))

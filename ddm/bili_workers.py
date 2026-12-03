@@ -27,6 +27,7 @@ class StreamResolver(QThread):
         self.source_offset = source_offset
         self.platform = platform
         self.preview = preview
+        self.playback_session = None
         self.codec = codec if codec in api.CODEC_PARAM else "avc"
         self.strict_codec = strict_codec
         self.codec_unavailable = False
@@ -84,8 +85,9 @@ class StreamResolver(QThread):
                                  (('cancelled', self.is_cancelled),
                                   ('on_ad_wait', self.ad_wait_changed.emit),
                                   ('on_ad_remaining', self.ad_remaining_changed.emit),
-                                  ('on_ad_media', self.ad_media_changed.emit))
-                                 if name in parameters}
+                                  ('on_ad_media', self.ad_media_changed.emit),
+                                  ('playback_session', self.playback_session))
+                                 if callback is not None and name in parameters}
                     result = hook(self.room_id, self.quality, codec=codec, **arguments)
                     if not isinstance(result, (tuple, list)) or len(result) != 5:
                         raise ValueError("平台编码接口必须返回五项取流结果")
