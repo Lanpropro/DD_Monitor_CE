@@ -226,8 +226,11 @@ def check_audio_controls(pip):
             panel.grab().save(str(output / 'audio-expanded.png'))
             floating.tools.grab().save(str(output / 'audio-toolbar.png'))
         row = panel.rows[tiles[0]]
+        tiles[0].adjust_volume(45)
+        assert tiles[0].volume_feedback.isVisible()
         row.slider.setValue(65)
         assert tiles[0].volume == 65 and not tiles[0].muted
+        assert tiles[0].volume_feedback.isHidden()
         row.mute.click()
         assert tiles[0].muted
         tiles[0].set_volume(40)
@@ -247,6 +250,7 @@ def check_audio_controls(pip):
                 panel.refresh()
                 wheel(pip_control, delta, modifiers)
                 assert tiles[0].volume == expected, (type(pip_control), delta, modifiers, expected, tiles[0].volume)
+                assert tiles[0].volume_feedback.isVisible() == (pip_control is row.mute)
         assert (other.volume, other.muted) == other_audio
         bounds, order = floating.geometry(), list(pip.selection)
         floating.tools.reorder.setChecked(True)

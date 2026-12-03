@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut, QWindow
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QTextEdit, QWidget
 from . import window_fullscreen
-from .playback_controls import VolumeButton
+from .playback_controls import VolumeButton, VolumeSlider
 from .sidebar_hit_test import widget_at
 from .shortcut_actions import (
     DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
@@ -140,7 +140,7 @@ class AppShortcuts(QObject):
                     and floating.parentWidget() is self.host):
                 # Leave keys such as arrows to the floating widgets before Qt matches them.
                 floating.enable_playback_shortcuts(self._floating_shortcuts_target_tile())
-        if event_type != QEvent.Wheel:
+        if event_type != QEvent.Wheel or isinstance(watched, VolumeSlider):
             return False
         host = self.host
         window = watched.window() if hasattr(watched, 'window') else None

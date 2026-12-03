@@ -74,6 +74,17 @@ def main():
             assert second.volume == 45 and first.volume == 42
             assert second.volume_feedback.isVisible() and second.volume_feedback.text == '45%'
             assert first.volume_feedback.isHidden()
+            slider = second.volume_slider
+            slider.setFocus(Qt.TabFocusReason)
+            QTest.keyClick(slider, Qt.Key_Up)
+            assert second.volume == 45 + slider.singleStep()
+            assert second.volume_feedback.isHidden()
+            with patch.object(window, '_tile_under_cursor', return_value=second):
+                second.adjust_volume(45)
+                wheel_over(slider, modifiers=Qt.ShiftModifier)
+                assert second.volume > 45
+                assert second.volume_feedback.isHidden()
+            second.set_volume(45)
             wheel_over(second.video, delta=-120)
             second.set_muted(True)
             second.pause_button.setFocus()

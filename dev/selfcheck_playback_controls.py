@@ -148,7 +148,7 @@ assert not any(name in sys.modules for name in (
         self.assertTrue(feedback.isHidden())
         self.assertFalse(feedback.timer.isActive())
 
-        tile.volume_slider.setValue(20)
+        tile.adjust_volume(20)
         self.assertTrue(feedback.isVisible())
         self.assertEqual(feedback.text, '20%')
         self.assertTrue(feedback.testAttribute(Qt.WA_TransparentForMouseEvents))
@@ -165,7 +165,7 @@ assert not any(name in sys.modules for name in (
             send.restype = ctypes.c_ssize_t
             self.assertEqual(send(int(feedback.winId()), 0x0084, 0, 0), -1)
 
-        tile.vertical_volume.setValue(0)
+        tile.adjust_volume(0)
         self.assertEqual(feedback.text, '0%')
         self.assertTrue(feedback.silent)
         self.owner.resize(540, 360)
@@ -187,6 +187,31 @@ assert not any(name in sys.modules for name in (
         tile.hide()
         self.assertTrue(feedback.isHidden())
         self.assertFalse(feedback.timer.isActive())
+
+    def test_direct_volume_sliders_clear_feedback(self):
+        from ddm.playback_controls import VolumeSlider
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': 'fixture', 'volume': 30}, self.owner)
+        self.owner.layout().addWidget(tile)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-12000, -12000)
+        self.owner.resize(720, 380)
+        self.owner.show()
+        QApplication.processEvents()
+        menu = tile.build_menu()
+        self.addCleanup(menu.deleteLater)
+        context_slider = menu.findChild(VolumeSlider)
+        self.assertIsNotNone(context_slider)
+        for slider, value in ((tile.volume_slider, 65), (tile.vertical_volume, 70), (context_slider, 75)):
+            tile.adjust_volume(40)
+            self.assertTrue(tile.volume_feedback.isVisible())
+            slider.setValue(value)
+            self.assertEqual(tile.volume, value)
+            self.assertEqual(tile.volume_slider.value(), value)
+            self.assertEqual(tile.vertical_volume.value(), value)
+            self.assertTrue(tile.volume_feedback.isHidden())
+            self.assertFalse(tile.volume_feedback.timer.isActive())
 
     def test_volume_feedback_follows_the_playback_bar_material(self):
         from ddm.tile_widgets import Tile
