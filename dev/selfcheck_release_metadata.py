@@ -16,7 +16,7 @@ from ddm import online, version
 def main():
     assert version.VERSION == '1.1.1'
     assert version.VERSION_TAG == 'v1.1.1'
-    assert version.UPDATE_REVISION == 0
+    assert version.UPDATE_REVISION == 1
     root = Path(__file__).resolve().parents[1]
     context_tree = ast.parse((root / 'ddm/plugin_types.py').read_text(encoding='utf-8'))
     context = next(node for node in context_tree.body if isinstance(node, ast.ClassDef) and node.name == 'PluginContext')
@@ -113,8 +113,6 @@ def main():
     for dependency in ('tarfile', 'bz2'):
         assert f'--hidden-import {dependency}' in source, 'Frozen builds must support plugin model archive preparation'
     assert 'archive --format=zip --output=$snapshot HEAD' in source
-    for pattern in ('plugins_user/*', 'utils/*', 'videos/*', 'dev/*promo*'):
-        assert pattern in source
     assert 'Get-ChildItem (Join-Path $repo "plugins_user")' not in source
     assert 'Get-ChildItem (Join-Path $repo "utils")' not in source
     assert 'diff --quiet HEAD -- ddm blivedm assets main.py requirements.txt' in source
@@ -128,14 +126,19 @@ def main():
         archive = root / 'snapshot.zip'
         files = {'main.py': b'entry', 'ddm/new_feature.py': b'feature', 'AGENTS.md': b'local instructions',
                  'utils/config.json': b'private', 'plugins_user/local/data.bin': b'private',
-                 'videos/private.mp4': b'private'}
+                 'videos/private.mp4': b'private', 'mobile/lib/main.dart': b'flutter',
+                 'design/mock.png': b'design', '.github/workflows/test.yml': b'ci',
+                 'dev/selfcheck_app.py': b'test', 'tools/host_mcp/server.py': b'tool',
+                 'docs/releases/RELEASE-v1.1.1.md': b'notes', 'dev/startup_diagnostics.py': b'collector'}
         with zipfile.ZipFile(archive, 'w') as package:
             for name, data in files.items():
                 package.writestr(name, data)
-        with patch.object(sys, 'argv', ['export', str(archive), str(root / 'out')]):
+        with patch.object(sys, 'argv', ['export', str(archive), str(root / 'out'), 'v1.1.1', 'v1.1.1']):
             exec(compile(export, 'release-source-export', 'exec'), {})
         assert (root / 'out/ddm/new_feature.py').read_bytes() == b'feature'
         assert (root / 'out/main.py').read_bytes() == b'entry'
+        assert {p.relative_to(root / 'out').as_posix() for p in (root / 'out').rglob('*') if p.is_file()} == {
+            'main.py', 'ddm/new_feature.py', 'docs/releases/RELEASE-v1.1.1.md', 'dev/startup_diagnostics.py'}
         assert not (root / 'out/utils').exists()
         assert not (root / 'out/AGENTS.md').exists()
         assert not (root / 'out/plugins_user').exists()

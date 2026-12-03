@@ -113,15 +113,17 @@ $snapshot = Join-Path $OutDir "source-snapshot.zip"
 & git -C $repo archive --format=zip --output=$snapshot HEAD
 if ($LASTEXITCODE -ne 0) { throw "无法导出当前开发提交" }
 $extractSource = @'
-import fnmatch, sys, zipfile
-excluded = ('AGENTS.md', 'mobile/*', 'plugins/*', 'plugins_user/*', 'utils/*', 'videos/*', 'dev/*promo*',
-            'dev/*highlight*', 'dev/*videotogether*', 'docs/*VIDEO*', 'docs/*PROMO*', 'HANDOFF-*')
+import sys, zipfile
+files = {'main.py', 'requirements.txt', 'run.cmd', 'run-console.cmd', 'favicon.ico', 'LICENSE',
+         'docs/NOTICE.md', 'docs/plugins.md', f'docs/releases/RELEASE-{sys.argv[3]}.md',
+         f'docs/releases/RELEASE-{sys.argv[4]}.md', 'dev/startup_diagnostics.py',
+         'dev/match_gui_dispatch.py', 'dev/match_quick_trial.py', 'dev/watch_development_hang.py'}
 with zipfile.ZipFile(sys.argv[1]) as archive:
     for item in archive.infolist():
-        if not any(fnmatch.fnmatchcase(item.filename, pattern) for pattern in excluded):
+        if item.filename in files or item.filename.startswith(('ddm/', 'blivedm/', 'assets/', 'dev/diagnose_')):
             archive.extract(item, sys.argv[2])
 '@
-& $py -c $extractSource $snapshot $app
+& $py -c $extractSource $snapshot $app $version $ReleaseTag
 if ($LASTEXITCODE -ne 0) { throw "开发源码导出失败" }
 Remove-Item -LiteralPath $snapshot -Force
 Copy-Item -LiteralPath $FFmpegExe -Destination (Join-Path $app "ffmpeg.exe") -Force
@@ -164,13 +166,13 @@ DD 监控室 $version（源码便携包）
 main.py                     入口
 ddm\                        程序本体
 blivedm\                    弹幕库（B 站直播弹幕，随包提供）
-dev\                        自检脚本与预览工具（改代码时用，运行程序不需要）
+dev\                        源码运行时可调用的诊断采集器。开发测试和预览工具请使用桌面源码仓库。
 libmpv-2.dll                libmpv 播放内核（必需，别删）
 ffmpeg.exe                  录制与即时回放所用的 FFmpeg（自动发现，无需设置路径）
 ffmpeg-license\             FFmpeg 的许可与来源说明
 plugins_user\               插件目录（新插件含 plugin.json 和 plugin.py）
 utils\                      配置目录（首次运行会生成 config.json）
-docs\                       文档与截图
+docs\                       插件说明、许可声明和本版更新说明
 LICENSE / docs\NOTICE.md    许可与第三方声明
 docs\releases\RELEASE-$ReleaseTag.md 这一版改了什么
 
@@ -181,12 +183,12 @@ docs\releases\RELEASE-$ReleaseTag.md 这一版改了什么
 "@
 Set-Content -Path (Join-Path $app "运行说明.txt") -Value $readme -Encoding UTF8
 
-# 从本次 HEAD 的源码快照构建独立诊断工具，源码包和 EXE 包使用同一份产物。
-& (Join-Path $app "dev\build_diagnostics.ps1") -OutDir $app -NoZip
+# 构建输入已通过上方的 HEAD 检查，两个包共用编译后的诊断工具。
+& (Join-Path $repo "dev\build_diagnostics.ps1") -OutDir $app -NoZip
 if ($LASTEXITCODE -ne 0) { throw "独立诊断工具构建失败" }
 
 $nativeBuild = Join-Path $repo "work\native-diagnostics-release"
-& (Join-Path $app "dev\build_native_diagnostics.cmd") $nativeBuild
+& (Join-Path $repo "dev\build_native_diagnostics.cmd") $nativeBuild
 if ($LASTEXITCODE -ne 0) { throw "原生诊断组件构建失败" }
 New-Item -ItemType Directory -Force (Join-Path $app "native-diagnostics") | Out-Null
 foreach ($nativeFile in @("DDMonitorNativeCapture.dll", "DDMonitorCrashWatcher.exe")) {
