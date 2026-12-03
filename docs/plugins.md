@@ -42,6 +42,10 @@
 
 `status()` 快速返回 `guest`（访客）、`saved`（已保留，待官网确认）、`verified`（已登录）或 `expired`（已失效）。`begin_login()`、`logout()` 在后台运行，`cancel_login()` 可在界面线程快速调用。宿主只比较 `identity_generation` 的会话代次。完成登录、换号或退出后，代次变化会通知正在播放的画面，并派发 `account.playback_session_changed` 事件，载荷为 `platform`。平台插件可调用 `context.open_platform_account(kind)` 请求打开该账号页。
 
+`context.account_browser_directory()` 提供当前插件在监控室数据目录内的浏览器资料位置。开启 `DDM_NO_SAVE=1` 时返回 `None`，插件自行建立并回收临时资料。旧宿主缺少这个接口时，腾讯插件按访客播放。
+
+需要在切档时沿用官网页面的平台可以实现 `release_playback_session(owner)`，并让 `play_url` 或 `play_url_for_codec` 接收可选的 `playback_session` 关键字参数。主页为每个格子的当前房间分配标识，切档时沿用，停止或换房时释放。并行格使用独立标识。
+
 平台可选提供`browser_login_url`、`browser_cookie_domains`、`browser_account_info(session, cancelled)`与`browser_follow_rooms(session, cancelled)`。
 以下浏览器登录选择仅适用于已提供上述能力的平台；未提供`browser_login_url`的插件继续使用原有OAuth或网页登录入口。宿主提供可选接口不代表当前安装的海外插件已经接入。
 宿主账号窗口在首次登录且本机已配置该平台的OAuth客户端时优先使用官方授权；未配置时提供无需开发者客户端的网页登录。已有OAuth或网页登录会话沿用原流程，网页登录页也保留OAuth高级入口。客户端配置损坏时仍可选择网页登录；离线检查不读取本机客户端配置。旧宿主忽略这些可选字段，继续使用原有OAuth能力。
