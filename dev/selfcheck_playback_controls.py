@@ -133,6 +133,61 @@ assert not any(name in sys.modules for name in (
             self.assertEqual(tile.volume_label.text(), str(volume))
         self.assertFalse(signals)
 
+    def test_user_volume_feedback_centers_updates_and_expires(self):
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': 'fixture', 'volume': 30}, self.owner)
+        self.owner.layout().addWidget(tile)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-12000, -12000)
+        self.owner.resize(720, 380)
+        self.owner.show()
+        QApplication.processEvents()
+        feedback = tile.volume_feedback
+        tile.set_volume(40)
+        self.assertTrue(feedback.isHidden())
+        self.assertFalse(feedback.timer.isActive())
+
+        tile.volume_slider.setValue(20)
+        self.assertTrue(feedback.isVisible())
+        self.assertEqual(feedback.text, '20%')
+        self.assertTrue(feedback.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertEqual(feedback.focusPolicy(), Qt.NoFocus)
+        self.assertTrue(feedback.timer.isActive())
+        self.assertEqual(feedback.timer.interval(), 1200)
+        if QApplication.platformName() == 'windows':
+            import ctypes
+            from ctypes import wintypes
+            QTest.qWait(65)
+            self.assertTrue(feedback._alpha_uploaded)
+            send = ctypes.windll.user32.SendMessageW
+            send.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+            send.restype = ctypes.c_ssize_t
+            self.assertEqual(send(int(feedback.winId()), 0x0084, 0, 0), -1)
+
+        tile.vertical_volume.setValue(0)
+        self.assertEqual(feedback.text, '0%')
+        self.assertTrue(feedback.silent)
+        self.owner.resize(540, 360)
+        QApplication.processEvents()
+        difference = feedback.geometry().center() - tile.video.geometry().center()
+        self.assertLessEqual(difference.manhattanLength(), 2)
+        self.assertTrue(tile.video.geometry().contains(feedback.geometry()))
+
+        feedback.timer.setInterval(30)
+        tile.adjust_volume(100)
+        self.assertEqual(feedback.text, '100%')
+        QTest.qWait(75)
+        self.assertTrue(feedback.isHidden())
+        tile.adjust_volume(35)
+        tile.set_room({'room_id': 'replacement'})
+        self.assertTrue(feedback.isHidden())
+        self.assertFalse(feedback.timer.isActive())
+        tile.adjust_volume(50)
+        tile.hide()
+        self.assertTrue(feedback.isHidden())
+        self.assertFalse(feedback.timer.isActive())
+
     def test_host_swap_keeps_actual_volume_icons_in_sync_with_players(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

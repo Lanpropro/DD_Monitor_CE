@@ -44,7 +44,7 @@ class TileContextMenu:
         slider.setValue(host.volume)
         slider.setFixedWidth(170)
         slider.valueChanged.connect(lambda value: (
-            volume_label.setText(f"音量 {value}"), host.set_volume(value)))
+            volume_label.setText(f"音量 {value}"), host.adjust_volume(value)))
         holder_layout.addWidget(slider)
         wrapper = QWidgetAction(menu)
         wrapper.setDefaultWidget(holder)

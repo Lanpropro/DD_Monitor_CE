@@ -1,5 +1,5 @@
 """Compact audio controls for the selected PiP panes."""
-from PySide6.QtCore import QPoint, QTimer, Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from . import theme
@@ -95,11 +95,12 @@ class PictureInPictureAudio(VolumePopup):
         self.refresh()
 
     def _tile_volume(self, tile, value):
-        tile.set_volume(value)
+        tile.adjust_volume(value)
         self.refresh()
 
     def _tile_mute(self, tile, muted):
         tile.set_muted(muted)
+        tile.show_audio_feedback()
         self.refresh()
 
     def refresh(self):
@@ -148,28 +149,3 @@ class PictureInPictureAudio(VolumePopup):
             event.accept()
         else:
             super().keyPressEvent(event)
-
-
-class AudioFeedback(QLabel):
-    def __init__(self, owner):
-        flags = Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint | Qt.WindowDoesNotAcceptFocus
-        super().__init__(owner, flags)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAlignment(Qt.AlignCenter)
-        self.setStyleSheet('background: rgba(0,0,0,190); color: #fff; border-radius: 8px; padding: 8px;')
-        self.timer = QTimer(self)
-        self.timer.setSingleShot(True)
-        self.timer.timeout.connect(self.hide)
-
-    def display(self, tile):
-        owner = self.parentWidget()
-        text = '已静音' if tile.muted else str(tile.volume) + '%'
-        name = str(tile.room.get('uname') or tile.room.get('room_id'))
-        self.setText(name[:16] + '  ' + text)
-        self.adjustSize()
-        self.move(owner.mapToGlobal(QPoint((owner.width() - self.width()) // 2, max(0, owner.height() - self.height() - 12))))
-        self.show()
-        self.raise_()
-        self.timer.start(1200)
