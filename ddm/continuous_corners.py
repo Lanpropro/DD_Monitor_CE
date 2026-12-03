@@ -316,7 +316,14 @@ def _draw_surface(painter, rect, values, palette):
     if len(set(radii)) == 1 and radius >= min(rect.width(),rect.height())/2-1:
         path = QPainterPath()
         path.addRoundedRect(surface, max(0,radius-inset), max(0,radius-inset))
-    painter.drawPath(path)
+    # A square, borderless fill must cover whole pixels up to the shared
+    # widget edge. Antialiasing it blends in the wallpaper at fractional DPI.
+    if not width and not any(radii) and not painter.deviceTransform().isRotating():
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        painter.fillRect(surface, painter.brush())
+        painter.setRenderHint(QPainter.Antialiasing)
+    else:
+        painter.drawPath(path)
     image = re.search(r'url\(["\']?([^\)"\']+)["\']?\)', values.get('border-image',''))
     if image:
         painter.save()

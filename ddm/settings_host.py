@@ -88,11 +88,18 @@ class SettingsHost(QObject):
                 self.stack.setParent(None, Qt.FramelessWindowHint)
                 self.stack.setAttribute(Qt.WA_ShowWithoutActivating)
                 self.stack.style().polish(self.stack)
+                windows = QApplication.platformName() == 'windows'
+                if windows:
+                    # Select Qt's composited backing store before creating the HWND.
+                    # Its raster flush also moves a layered child on scaled monitors.
+                    from PySide6.QtWidgets import QRhiWidget
+                    compositor = QRhiWidget(self.stack)
+                    compositor.setFixedSize(0, 0)
+                    compositor.hide()
                 self.stack.winId()
                 # Establish Qt's parent before the worker embeds the HWND, so
                 # layered repaints use child coordinates from the first frame.
                 self.embedded_parent = QWindow.fromWinId(message['parent_hwnd'])
-                windows = QApplication.platformName() == 'windows'
                 if windows:
                     self._set_embedded_screen(message['screen_origin'])
                 self.stack.windowHandle().setParent(self.embedded_parent)

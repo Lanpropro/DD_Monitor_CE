@@ -621,6 +621,9 @@ class PaneDanmakuTests(unittest.TestCase):
                 patch.object(second.windowHandle(), 'startSystemMove', return_value=True):
             start = first.mapToGlobal(QPoint(50, 10))
             self.assertTrue(first.start_move(start))
+            if QApplication.platformName() == 'windows':
+                self.assertEqual([w._glass_suspended for w in (first, second, third, detached)],
+                                 [True, True, True, False])
             point = start + QPoint(40, -134)
             self.app.sendEvent(first, QMouseEvent(QEvent.MouseMove, QPointF(), QPointF(point),
                                                  Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
@@ -640,6 +643,7 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertEqual(first.pos(), starts[0] + QPoint(0, 45))
             QTest.keyClick(second, Qt.Key_Escape)
             self.assertEqual([item.pos() for item in (first, second, third)], starts)
+            self.assertFalse(any(w._glass_suspended for w in (first, second, third)))
 
             QTest.mousePress(second.move_handle, Qt.LeftButton)
             self.assertFalse(second._drag_snapping)
@@ -833,6 +837,41 @@ class PaneDanmakuTests(unittest.TestCase):
         with patch('ddm.app_shortcuts.widget_at', return_value=first.body):
             self.assertTrue(host._handle_shortcut('Ctrl+K'))
         self.assertFalse(panes.floating)
+
+    def test_float_uses_solid_fill_during_native_move_resize_and_restores_current_material(self):
+        if QApplication.platformName() != 'windows':
+            self.skipTest('requires native Windows move/resize messages')
+        import ctypes
+        host = self.wall_window()
+        panes = host.wall.pane_danmaku
+        with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
+            panes.open_for_tile(host.wall.tiles[0])
+        floating, = panes.floating_windows()
+        handle = ctypes.c_void_p(int(floating.winId()))
+        def message(kind):
+            ctypes.windll.user32.SendMessageW(handle, kind, 0, 0)
+        def alpha():
+            image = floating.grab().toImage()
+            return image.pixelColor(QPoint(4, 42) * image.devicePixelRatio()).alpha()
+        with patch('ddm.danmaku_float_window.apply_blur', side_effect=lambda _, on: on) as blur:
+            floating.set_material({'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 60})
+            if not floating._native_glass:
+                self.skipTest('requires native glass support')
+            self.assertEqual(alpha(), 153)
+            blur.reset_mock()
+            message(0x0231)
+            floating.resize(floating.width(), floating.height() + 30)
+            message(0x0231)
+            self.assertEqual(alpha(), 255)
+            blur.assert_called_once_with(floating, False)
+            message(0x0232)
+            self.assertEqual(alpha(), 153)
+            self.assertTrue(floating._native_glass)
+            message(0x0231)
+            floating.set_material({'danmaku_float_glass_enabled': False})
+            message(0x0232)
+            self.assertFalse(floating._native_glass)
+            self.assertEqual(alpha(), 255)
 
     def test_float_glass_settings_update_the_background_without_tinting_foreground(self):
         host = self.wall_window()
@@ -1545,6 +1584,39 @@ class PaneDanmakuTests(unittest.TestCase):
                     for x in (12, 13, 370, 371):
                         self.assertEqual(image.pixelColor(round(x * scale), round(291 * scale)).name(), '#ff00ff')
                     self.assertNotEqual(image.pixelColor(round(180 * scale), round(291 * scale)).name(), '#ff00ff')
+
+    def test_docked_danmaku_send_bar_squares_and_restores_corners_with_seamless_layout(self):
+        from ddm import continuous_corners
+
+        host = QWidget()
+        self.addCleanup(host.deleteLater)
+        self.addCleanup(host.close)
+        host.setObjectName('SeamlessDanmakuFixture')
+        host.setStyleSheet('#SeamlessDanmakuFixture {background: #ff00ff;}')
+        host.setGeometry(-10000, -10000, 480, 350)
+        wall = WallGrid([], '2x2', host)
+        wall.resize(host.size())
+        panel = wall.danmaku
+        host.show()
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            self.app.setStyleSheet(theme.qss())
+            for seamless in (False, True, False):
+                with self.subTest(theme=mode, seamless=seamless):
+                    wall.set_seamless(seamless)
+                    panel.setGeometry(0, 0, 400, 275)
+                    panel.show()
+                    panel.composer_bar.show()
+                    self.app.processEvents()
+                    values = continuous_corners._filter.values(panel.composer_bar)
+                    for side in ('left', 'right'):
+                        self.assertEqual(values[f'border-bottom-{side}-radius'], '0' if seamless else '10px')
+                    image = host.grab().toImage()
+                    scale = image.devicePixelRatio()
+                    bottom = panel.geometry().bottom()
+                    reference = image.pixelColor(round(8 * scale), round(bottom * scale))
+                    corner = image.pixelColor(0, round(bottom * scale))
+                    self.assertEqual(corner == reference, seamless, (corner.name(), reference.name()))
 
     def test_avatar_motion_is_right_anchored_interruptible_and_stops_when_hidden(self):
         from ddm import motion

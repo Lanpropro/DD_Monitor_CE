@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
-from PySide6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLayout, QLineEdit, QScrollArea, QSizeGrip, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, Pane, blank, collapsed_slots, decode, demo, duplicate, encode,
@@ -232,14 +232,13 @@ class FreeLayoutEditor(QDialog):
         self.ratio = DrawingRatios()
         self.ratio.ratioChanged.connect(lambda value: setattr(self.canvas, 'creation_ratio', value))
         side.addWidget(self.ratio)
+        side = self.tool_block()
         if on_wall:
-            variant_row = self.tool_block()
             self.layout_variant = SegmentedControl([('expanded', '展开排布'), ('collapsed', '收起排布')], 'expanded')
             self.layout_variant.setAccessibleName('关注栏排布')
             self.layout_variant.setToolTip('选择关注栏展开或收起时使用的排布')
-            variant_row.addWidget(self.layout_variant)
+            side.addWidget(self.layout_variant)
             self.layout_variant.valueChanged.connect(self.set_layout_variant)
-        side = self.tool_block()
         self.aspect_lock = self.switch(side, '锁定格子比例')
         description = '缩放已有单格时保持原比例，新建格子时沿用当前手绘比例'
         self.aspect_lock.setToolTip(description)
@@ -247,7 +246,6 @@ class FreeLayoutEditor(QDialog):
         self.canvas.aspect_locked = host is not None and host.settings.get('free_layout_aspect_locked') is True
         self.aspect_lock.setChecked(self.canvas.aspect_locked)
         self.aspect_lock.toggled.connect(self.set_aspect_lock)
-        side = self.tool_block()
         self.grid_switch = self.switch(side, '网格参考线')
         if host is not None:
             self.canvas.show_grid = host.settings.get('free_layout_show_grid', True)
@@ -442,7 +440,7 @@ class FreeLayoutEditor(QDialog):
         for index in range(panel.count()):
             item = panel.itemAt(index).widget()
             if item is not None:
-                panel.setAlignment(item, Qt.AlignTop if portrait else Qt.AlignmentFlag(0))
+                panel.setAlignment(item, Qt.AlignVCenter if portrait else Qt.AlignmentFlag(0))
 
     def show_save_error(self, message):
         self.hint.setText(message)
@@ -454,7 +452,7 @@ class FreeLayoutEditor(QDialog):
     def switch(layout, text):
         row = QHBoxLayout()
         label = QLabel(text)
-        switch = ToggleSwitch(text)
+        switch = ToggleSwitch(text, animate=False)
         label.setBuddy(switch)
         row.addWidget(label, 1)
         row.addWidget(switch)
@@ -502,10 +500,18 @@ class FreeLayoutEditor(QDialog):
         self.sync_variant_viewport()
 
     def sync_variant_viewport(self):
-        if self.isVisible() and (self.edit_collapsed or self.host.sidebar.collapsed):
-            self.sync(self.canvas.index, self.canvas.indices)
-        elif self.canvas.frame_aspect is not None:
-            self.sync(self.canvas.index, self.canvas.indices)
+        canvas = self.canvas
+        adapting = self.isVisible() and (self.edit_collapsed or self.host.sidebar.collapsed)
+        if not adapting and canvas.frame_aspect is None:
+            return
+        # A viewport change only remaps geometry. A full sync would disarm the brush.
+        self.configure_variant_canvas()
+        canvas.panes = self.panes
+        if canvas.drag and canvas.last_drag_pos is not None:
+            canvas.preview_drag(canvas.last_drag_pos, QApplication.keyboardModifiers())
+        elif len(canvas.indices) == 1:
+            self.geometry_fields.set_box(canvas.panes[canvas.index].box)
+        canvas.update()
 
     def configure_variant_canvas(self):
         self.canvas.frame_aspect = None
