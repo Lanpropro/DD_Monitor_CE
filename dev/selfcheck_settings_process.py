@@ -59,7 +59,7 @@ def child(action):
 
     class AutomatedDialog(original):
         def nativeEvent(self, event_type, message):
-            if cross_screen or action in ('embed-scroll', 'embed-update-retry'):
+            if coordinates_check or action in ('embed-scroll', 'embed-update-retry'):
                 import ctypes
                 from ctypes import wintypes
                 if wintypes.MSG.from_address(int(message)).message == 0x8051:
@@ -267,7 +267,7 @@ def child(action):
                     'glass': self._native_glass,
                     'embedded': self.host_container is not None,
                     'size': [self.width(), self.height()], **extra}), flush=True)
-                if not cross_screen and action not in ('embed-scroll', 'embed-shutdown', 'embed-update-retry'):
+                if not coordinates_check and action not in ('embed-scroll', 'embed-shutdown', 'embed-update-retry'):
                     QTimer.singleShot(50, self.step)
             QTimer.singleShot(200, self, observed)
 
@@ -935,6 +935,23 @@ def check_host_application(app, action='save', *, installed_controls=False):
                             assert session.stack.devicePixelRatioF() == message['scale'], message
                             assert not handle_window.isTopLevel()
                             assert handle_window.geometry() == session.stack.geometry(), 'Qt must retain child coordinates before a layered flush'
+                            if message['index'] == PAGE_INDEX['appearance']:
+                                # Sample each scroll flush without allowing the old post-paint
+                                # correction to hide a transient jump to another screen.
+                                from ctypes import wintypes
+                                page = session.dialog.appearance_page
+                                bar = page.scroll.verticalScrollBar()
+                                start = bar.value()
+                                assert bar.maximum() > 0
+                                with patch.object(session.stack, '_restore_position'):
+                                    for value in (bar.maximum() // 2, bar.maximum(), start):
+                                        bar.setValue(value)
+                                        QCoreApplication.sendPostedEvents(None, QEvent.UpdateRequest)
+                                        bounds = wintypes.RECT()
+                                        assert user32.GetWindowRect(handle, ctypes.byref(bounds))
+                                        x, y = message['content_rect'][:2]
+                                        assert abs(bounds.left - x) <= 2 and abs(bounds.top - y) <= 2, (
+                                            'Scrolling displaced the settings surface', bounds.left, bounds.top, x, y)
                             session.stack.repaint()
                             QCoreApplication.sendPostedEvents(None, QEvent.UpdateRequest)
                         from ctypes import wintypes
@@ -962,7 +979,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                         page.action.click()
                 if action == 'embed-scroll' and message['index'] == PAGE_INDEX['shortcuts']:
                     wait(app, lambda: session.stack.property('settings_wheel_speed') == 3, timeout=3)
-                if cross_screen or action == 'embed-scroll':
+                if coordinates_check or action == 'embed-scroll':
                     # Acknowledge this step only after both process endpoints pass.
                     user32.PostMessageW(ctypes.c_void_p(message['hwnd']), 0x8051, 0, 0)
                 if action == 'embed-update-retry':
