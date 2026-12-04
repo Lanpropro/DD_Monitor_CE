@@ -590,6 +590,7 @@ class LiveBufferingTests(unittest.TestCase):
                 player = self.player(profile, silent=silent)
                 with patch.object(player, 'bind'), patch.object(player, '_start_pending_media'):
                     player._play_media('http://fixture.invalid/live.m3u8', profile, {}, ())
+                self.assertEqual(player._hls_proxy is not None, profile == 'm3u_cctv_clear' and not silent)
                 player.freeze_watch = True
                 with patch.object(player, '_picture_signature', return_value=(11., 11.)):
                     for _ in range(limit):
@@ -597,6 +598,20 @@ class LiveBufferingTests(unittest.TestCase):
                     self.assertTrue(player._check_picture(True))
                 with patch.object(player, '_picture_signature', return_value=(12., 12.)):
                     self.assertFalse(player._check_picture(True))
+
+    def test_clear_stream_starts_after_an_unavailable_variant_but_retries_a_new_failure(self):
+        player = self.player('m3u_cctv_clear')
+        player._startup_buffering = True
+        player._log('error', 'ffmpeg/demuxer', 'HTTP error 404 Not Found')
+        self.assertEqual(player.source_failure, 'HTTP_404')
+        self.check(player, {'time-pos': 40., 'vo-configured': True})
+        self.assertEqual(player.source_failure, '')
+        for _ in range(7):
+            self.check(player, {'time-pos': 40., 'paused-for-cache': True})
+        self.assertEqual(player.state, 'buffering')
+        player._log('error', 'ffmpeg/demuxer', 'HTTP error 403 Forbidden')
+        self.check(player, {'time-pos': 40., 'paused-for-cache': True})
+        self.assertEqual(player.state, 'error')
 
     def test_refill_progress_is_owned_by_each_player(self):
         filling, stopped = self.player(), self.player()

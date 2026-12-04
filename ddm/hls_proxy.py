@@ -11,6 +11,8 @@ import uuid
 
 import requests
 
+from .clear_hls_playlist import ClearHlsPlaylists, read_playlist
+
 
 # One-use transfer from source probing to playback; abandoned results expire.
 _FLV_HANDOFFS = {}
@@ -42,7 +44,8 @@ def take_flv_response(token):
 
 class HlsProxy:
     def __init__(self, source, headers, proxy=None, *, diagnostic=None, forward_range=True,
-                 initial_response=None, stream_observer=None, session_factory=None):
+                 initial_response=None, stream_observer=None, session_factory=None,
+                 clear_playlist_history=False):
         self._initial_response = initial_response
         self._stopped = threading.Event()
         self._lock = threading.Lock()
@@ -52,6 +55,7 @@ class HlsProxy:
         self._idle_sessions = []
         self.refresh_required = threading.Event()
         self.live_ended = threading.Event()
+        history = ClearHlsPlaylists(self._stopped, headers) if clear_playlist_history else None
         prefix = "/" + uuid.uuid4().hex + "/"
         relay = self
         proxies = {"http": proxy, "https": proxy} if proxy else None
@@ -174,7 +178,9 @@ class HlsProxy:
                             report(url, status, started, attempt + 1, error=type(error).__name__)
                             playlist = (urlsplit(url).path.endswith(".m3u8") or response is not None and
                                         "mpegurl" in response.headers.get("Content-Type", "").lower())
-                            if status in (401, 403) or playlist and status in (404, 410):
+                            if history is not None and status in (401, 403, 404, 410):
+                                history.discard(url)  # A missing alternate rendition must not stop the selected one.
+                            elif status in (401, 403) or playlist and status in (404, 410):
                                 relay.refresh_required.set()  # 签名失效需重新解析，重试旧地址无效。
                             if 400 <= status < 500 and status not in (408, 429):
                                 self.send_error(status)
@@ -193,22 +199,19 @@ class HlsProxy:
                     playlist = "mpegurl" in content_type.lower() or urlsplit(response.url).path.endswith(".m3u8")
                     body = b""
                     if playlist:
-                        chunks, size = [], 0
-                        for chunk in response.iter_content(65536):
-                            size += len(chunk)
-                            if size > 1024 * 1024:
-                                raise ValueError("HLS playlist too large")
-                            chunks.append(chunk)
-                        text = b"".join(chunks).decode("utf-8-sig")
-                        if not text.startswith("#EXTM3U"):
-                            raise ValueError("Invalid HLS playlist")
+                        text = read_playlist(response)
+                        rewrite = local_url
+                        if history is not None and not any(line.startswith(("#EXT-X-STREAM-INF:", "#EXT-X-MEDIA:",
+                                "#EXT-X-I-FRAME-STREAM-INF:")) for line in text.splitlines()):
+                            text = history.observe(url, response.url, text, started)
+                            rewrite = lambda absolute: absolute  # libmpv still downloads the original media.
                         lines = []
                         for line in text.splitlines():
                             if line and not line.startswith("#"):
-                                line = local_url(urljoin(response.url, line))
+                                line = rewrite(urljoin(response.url, line))
                             else:
                                 line = re.sub(r'URI="([^"]+)"', lambda match:
-                                    'URI="' + local_url(urljoin(response.url, match[1])) + '"', line)
+                                    'URI="' + rewrite(urljoin(response.url, match[1])) + '"', line)
                             lines.append(line)
                         body = ("\n".join(lines) + "\n").encode()
                     self.send_response(response.status_code)

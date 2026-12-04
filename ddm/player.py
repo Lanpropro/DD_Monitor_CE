@@ -277,6 +277,10 @@ class TilePlayer(QObject):
         retained = take(url)
         if retained is not None:
             self._hls_proxy = retained
+        elif clear_hls and urlsplit(url).scheme in ("http", "https"):
+            from .hls_proxy import HlsProxy
+            self._hls_proxy = HlsProxy(url, request_headers, clear_playlist_history=True)
+            playback_url = self._hls_proxy.url
         elif overseas or profile == "huya" or qie_hls:
             from .global_danmaku import request_proxy
             from .hls_proxy import HlsProxy, FLV_HANDOFF_HEADER, take_flv_response
@@ -554,7 +558,7 @@ class TilePlayer(QObject):
         info['encoder'] = next((value for key, value in metadata.items() if key.lower() == 'encoder'), None)
         cache = self._prop('demuxer-cache-state', {}) or {}
         info['buffer_bytes'] = cache.get('fw-bytes')
-        if self._hls_proxy is not None:
+        if self._hls_proxy is not None and self.stream_profile != "m3u_cctv_clear":
             speed, samples = self._hls_proxy.network_speed()
             info['download_bps'] = speed if samples else None
             info['download_estimated'] = True
@@ -692,6 +696,10 @@ class TilePlayer(QObject):
             self._set_state("error")
             return
         if advanced and not ended and self._prop("vo-configured", False):
+            if self.stream_profile == "m3u_cctv_clear" and self._startup_buffering and self.source_failure.startswith("HTTP_"):
+                # FFmpeg may probe an unavailable alternative before successfully opening the selected rendition.
+                self.source_failure = ""
+                self._source_read_error = False
             self._startup_buffering = False
             self._stall_ticks = 0
             if self.state != "frozen":
