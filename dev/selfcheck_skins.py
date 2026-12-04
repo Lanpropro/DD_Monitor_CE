@@ -31,6 +31,31 @@ from ddm.skin_settings import PartSettings, SkinSettings, SkinAssetDropArea
 from dev.selfcheck_tile_fullscreen import SilentPoller
 
 
+def check_builtin_only_parts():
+    from ddm.skin_parts import configure, resolve_values
+
+    personal = {'buttons.settings': {'builtin': True}, 'layout_menu': {}}
+    package = {'buttons.settings': {'light': {'background': '#abcdef'}}}
+    with patch.object(theme, 'apply') as refresh:
+        try:
+            configure({}, personal)
+            configure(package, personal)
+            refresh.assert_not_called()
+            assert resolve_values('buttons.settings', True, personal) == {}
+
+            configure(package, {})
+            refresh.assert_called_once_with(theme.mode())
+            assert resolve_values('buttons.settings', True, {}) == {'background': '#abcdef'}
+            refresh.reset_mock()
+            configure(package, personal)
+            refresh.assert_called_once_with(theme.mode())
+            refresh.reset_mock()
+            configure({}, {})
+            refresh.assert_not_called()
+        finally:
+            configure({}, {})
+
+
 def check_frame_conversion(app):
     import threading
     from types import SimpleNamespace
@@ -870,6 +895,7 @@ def main():
     check_frame_conversion(app)
     check_fullscreen_background(app)
     if '--playback-only' not in sys.argv:
+        check_builtin_only_parts()
         check_parts(app)
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     if '--make-demo' in sys.argv:
