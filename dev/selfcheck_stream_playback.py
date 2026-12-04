@@ -365,6 +365,43 @@ class StreamPlaybackTests(unittest.TestCase):
         self.host.start_tile.assert_not_called()
         self.assertTrue(self.tile.codec_reconnect_pending)
 
+    def test_account_rotation_restarts_an_interrupted_first_request_only_for_its_tile(self):
+        class Provider:
+            kind = 'tencent_video'
+
+            def release_playback_session(self, owner):
+                pass
+
+        provider = Provider()
+        stream = self.host.stream_playback
+        self.host.plugins.platform_for.return_value = provider
+        self.host._retry_timers = {}
+        self.host._replay_suppressed = {}
+        self.host._stop_tile.side_effect = stream.stop_tile
+        self.tile.room['room_id'] = 'tencent_video:one'
+        self.tile.set_video_active = Mock()
+        self.host.start_tile(self.tile)
+        resolver = self.host._resolvers[self.tile]
+        first_owner = resolver.playback_session
+        resolver.finished.emit()  # The account closed the browser before its change reached Qt.
+        self.assertNotIn(self.tile, self.host._resolvers)
+
+        self.tile.room['room_id'] = 'tencent_video:another'
+        stream.platform_account_changed(provider.kind)
+        self.assertNotIn(self.tile, self.host._resolvers)
+        self.tile.room['room_id'] = 'tencent_video:one'
+        self.tile.isHidden.return_value = True
+        stream.platform_account_changed(provider.kind)
+        self.assertNotIn(self.tile, self.host._resolvers)
+        self.tile.isHidden.return_value = False
+        stream.platform_account_changed(provider.kind)
+        self.assertIn(self.tile, self.host._resolvers)
+        self.assertNotEqual(self.host._resolvers[self.tile].playback_session, first_owner)
+
+        stream.stop_tile(self.tile)
+        stream.platform_account_changed(provider.kind)
+        self.assertNotIn(self.tile, self.host._resolvers)
+
     def test_confirmed_end_marks_current_room_offline_without_retry(self):
         key = 'tencent_video:fixture'
         self.tile.room.update(room_id=key, live=True)

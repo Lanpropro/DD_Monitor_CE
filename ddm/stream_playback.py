@@ -32,9 +32,13 @@ class StreamPlayback:
         pip = getattr(host, 'picture_in_picture', None)
         tiles = dict.fromkeys((*host.wall.tiles, *getattr(pip, 'parallel_tiles', ())))
         for tile in tiles:
-            if str((tile.room or {}).get('room_id', '')).partition(':')[0] != kind:
+            room_id = str((tile.room or {}).get('room_id', ''))
+            if room_id.partition(':')[0] != kind:
                 continue
-            active = tile in host.players or tile in host._resolvers or tile in host._retry_timers
+            # Closing the old account may finish the resolver before Qt delivers the account change.
+            session = getattr(tile, '_platform_playback_session', None)
+            active = (tile in host.players or tile in host._resolvers or tile in host._retry_timers
+                      or session is not None and session[1] == room_id and not tile.isHidden())
             if active:
                 host._stop_tile(tile)
             tile.stream_url = ''
