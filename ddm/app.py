@@ -1735,8 +1735,6 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         return 1
     from .update_install import clean_previous
     clean_previous(config_module.REPO, config_module.data_root())
-    from .legacy_cleanup import start_legacy_cleanup
-    start_legacy_cleanup(config_module.REPO)
     t_load = time.perf_counter()
     settings = dict(config_module.DEFAULT_SETTINGS)
     settings.update(state.get("settings") or {})
@@ -1776,6 +1774,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     ticker.timeout.connect(watchdog.tick)
     ticker.start()
     window.show_initial_maximized()
+    from .legacy_cleanup import start_legacy_cleanup
+    start_legacy_cleanup(config_module.REPO)
     if not os.environ.get("DDM_NO_SAVE"):
         QTimer.singleShot(0, window, window.notice_control.check_official_announcement)
     if instance is not None:
