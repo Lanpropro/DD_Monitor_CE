@@ -386,9 +386,9 @@ class LayoutPicker(QFrame):
         FreeLayoutEditor.open_on_wall(host, key)
 
     def _open_free_live_tools(self):
-        from .free_layout_live import FreeLayoutLiveTools
+        from .free_layout_editor import FreeLayoutEditor
         self.close()
-        FreeLayoutLiveTools.open_on_wall(self.layout_presets.host)
+        FreeLayoutEditor.open_on_wall(self.layout_presets.host, live=True)
 
     def group(self) -> str:
         return self._group

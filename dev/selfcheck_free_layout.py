@@ -16,7 +16,6 @@ from ddm import layouts, theme
 from ddm.free_layout import CollapsedLayout, Pane, decode, demo, encode, insert_style, moved, problem, read_drawing, remove
 from ddm.free_layout_adapt import adapt_collapsed
 from ddm.free_layout_editor import FreeLayoutEditor, capture_wall
-from ddm.free_layout_live import FreeLayoutLiveTools
 from ddm.free_layout_wall import FreeLayouts, FreePage
 from ddm.motion import AnimatedDialog
 from ddm.settings_window import SettingsTitleBar
@@ -2387,7 +2386,14 @@ class PlaybackWallTests(unittest.TestCase):
         window.sidebar.open_layout_picker()
         QTest.mouseClick(window.sidebar._picker.live_edit, Qt.LeftButton)
         APP.processEvents()
-        tools = window._content.findChild(FreeLayoutLiveTools)
+        tools = window.plugins._workspace_pages.active[1]
+        self.assertIsInstance(tools, FreeLayoutEditor)
+        self.assertIsNotNone(tools.live)
+        self.assertTrue(tools.drawer.isVisible())
+        panel = tools.drawer.scroll.widget()
+        self.assertTrue(panel.isAncestorOf(tools.add_video))
+        self.assertTrue(panel.isAncestorOf(tools.ratio))
+        self.assertTrue(panel.isAncestorOf(tools.grid_options))
         self.assertTrue(tools.isVisible())
         self.assertTrue(window.wall.isVisible())
         return tools
@@ -2403,13 +2409,13 @@ class PlaybackWallTests(unittest.TestCase):
         template = path.read_bytes()
         tools = self.open_live_tools(w)
         self.assertTrue(tile.isVisible())
-        self.assertTrue(tools.move_handle.isVisible())
-        QTest.mouseClick(tools.toggle, Qt.LeftButton)
-        self.assertFalse(tools.move_handle.isVisible())
+        self.assertTrue(tools.live.handle.isVisible())
+        QTest.mouseClick(tools.drawer.toggle, Qt.LeftButton)
+        self.assertFalse(tools.live.handle.isVisible())
         self.assertTrue(tile.isVisible())
-        QTest.mouseClick(tools.toggle, Qt.LeftButton)
+        QTest.mouseClick(tools.drawer.toggle, Qt.LeftButton)
         APP.processEvents()
-        grip = tools.move_handle
+        grip = tools.live.handle
         start = grip.rect().center()
         end = start + QPoint(38, 17)
         QTest.mousePress(grip, Qt.LeftButton, pos=start)
@@ -2423,7 +2429,7 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(shifted.box[2] - shifted.box[0], pane.box[2] - pane.box[0])
         self.assertIs(w.players[tile], player)
 
-        QTest.mouseClick(tools.lock, Qt.LeftButton)
+        QTest.mouseClick(tools.live.lock, Qt.LeftButton)
         self.assertTrue(w.wall.free_page.panes[0].locked)
         self.assertFalse(grip.isVisible())
         border = w.wall._pane_borders[tile]
@@ -2432,7 +2438,7 @@ class PlaybackWallTests(unittest.TestCase):
         QTest.mouseRelease(border, Qt.LeftButton, pos=corner + QPoint(32, 26))
         self.assertEqual(w.wall.free_page.panes[0].box, shifted.box)
 
-        QTest.mouseClick(tools.lock, Qt.LeftButton)
+        QTest.mouseClick(tools.live.lock, Qt.LeftButton)
         QTest.mousePress(border, Qt.LeftButton, pos=corner)
         QTest.mouseRelease(border, Qt.LeftButton, pos=corner + QPoint(32, 26))
         resized, = w.wall.free_page.panes
@@ -2440,13 +2446,13 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertGreater(resized.box[3], shifted.box[3])
         self.assertIs(w.players[tile], player)
         self.assertEqual(path.read_bytes(), template)
-        QTest.mouseClick(tools.save, Qt.LeftButton)
+        QTest.mouseClick(tools.save_button, Qt.LeftButton)
         _, on_disk, _, _, _ = read_drawing(path.read_text(encoding='utf-8'))
         self.assertEqual(on_disk, {'横屏': [resized], '竖屏': [portrait]})
         w.wall.set_fullscreen_tile(tile)
-        self.assertTrue(tools.isHidden())
+        self.assertTrue(tools.drawer.isHidden())
         w.wall.set_fullscreen_tile(None)
-        self.assertTrue(tools.isVisible())
+        self.assertTrue(tools.drawer.isVisible())
         w.window_layout.on_layout_changed('2x2')
         self.assertTrue(tools.isHidden())
 
@@ -2488,7 +2494,7 @@ class PlaybackWallTests(unittest.TestCase):
         old_chat = w.wall.pane_danmaku.panels[1]
         player = w.players[old_tile] = Mock()
         tools = self.open_live_tools(w)
-        QTest.mouseClick(tools.draw_video, Qt.LeftButton)
+        QTest.mouseClick(tools.add_video, Qt.LeftButton)
         canvas = tools.canvas
         self.assertTrue(canvas.isVisible())
         self.assertFalse(canvas.mask().contains(old_tile.geometry().center()))
@@ -2498,11 +2504,13 @@ class PlaybackWallTests(unittest.TestCase):
         QTest.mouseMove(canvas, end)
         self.assertEqual(w.wall.free_page.video_count, 1)
         QTest.mouseRelease(canvas, Qt.LeftButton, pos=end)
-        self.assertFalse(canvas.isVisible())
         original_tile, added = w.wall.tiles
         self.assertIs(original_tile, old_tile)
         self.assertIs(w.players[original_tile], player)
         self.assertTrue(added.isVisible())
+        self.assertFalse(canvas.isVisible() and canvas.mask().contains(added.geometry().center()))
+        hit = w._content.childAt(added.mapTo(w._content, added.rect().center()))
+        self.assertTrue(hit is added or added.isAncestorOf(hit))
         self.assertFalse(added.room.get('room_id'))
         self.assertIs(w.wall.pane_danmaku.panels[2], old_chat)
         self.assertIs(w.wall.pane_danmaku.target(old_chat), original_tile)
@@ -2547,10 +2555,11 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(tuple(p.box for p in wall.free_page.panes), (first.box, second.box, chat.box))
 
         tools = self.open_live_tools(w)
-        tools.panes.setCurrentIndex(2)
-        self.assertTrue(tools.exchange.isVisible())
-        QTest.mouseClick(tools.exchange, Qt.LeftButton)
-        swap = tools.exchange.findChild(QMenu)
+        border = wall._pane_borders[panel]
+        QTest.mouseClick(border, Qt.LeftButton, pos=QPoint(border.width() - 2, border.height() // 2))
+        self.assertTrue(tools.live.exchange.isVisible())
+        QTest.mouseClick(tools.live.exchange, Qt.LeftButton)
+        swap = tools.live.exchange.findChild(QMenu)
         self.assertEqual(swap.title(), '与画面格换位')
         swap.actions()[0].trigger()
         swap.close()

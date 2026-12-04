@@ -232,6 +232,9 @@ class WallLayout:
             wall.paneConfigurationChanged.emit()
         else:
             self.relayout_free()
+            if page.sources != previous.sources:
+                wall._sync_danmaku_controls()
+                wall.paneConfigurationChanged.emit()
         wall.layoutRatiosChanged.emit()
 
     def relayout_free(self, apply_visibility=False):

@@ -1,39 +1,34 @@
-"""Geometry tools for the real free-layout wall."""
+"""Connect the shared free-layout drawer to the playing wall."""
 from dataclasses import replace
 
-from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen, QRegion
-from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication
 
 from . import theme
-from .free_layout import Pane, grid_marks, grid_spec
+from .free_layout import grid_marks
 from .free_layout_canvas import LayoutCanvas
-from .ui import ActionButton, HintLabel
+from .ui import ActionButton
 
 
 class LiveDrawingCanvas(LayoutCanvas):
-    """Reuse the drawing gesture in gaps, leaving every real tile as a drop target."""
+    """Draw in the wall's gaps while native video widgets keep their input."""
 
     def __init__(self, wall):
         super().__init__(wall)
         self.setParent(wall)
+        self.setObjectName('LiveDrawingCanvas')
         self.setMinimumSize(0, 0)
         self.setAttribute(Qt.WA_NativeWindow)
-        self.wall_margins = wall.grid.contentsMargins()
         self.hide()
 
-    def arm(self, kind):
-        self.reset_gesture()
-        page = self.wall.free_page
-        self.direction = self.wall_direction = '竖屏' if self.wall.layout_id.endswith(':portrait') else '横屏'
-        self.panes = list(page.panes)
-        self.fitted = page.fitted
-        self.frame_aspect = page.aspect if page.fitted else None
-        number = max((pane.number for pane in self.panes if pane.kind == kind), default=0) + 1
-        self.tool = Pane(kind, number, (0, 0, 250, 250))
+    def reset_gesture(self):
+        self.hide()
+        super().reset_gesture()
+
+    def show_in_gaps(self):
         if not self.position_over_gaps():
             self.reset_gesture()
-            self.message.emit('请先移动或缩小格子，留出绘制空间')
             return False
         self.setCursor(Qt.CrossCursor)
         self.show()
@@ -63,12 +58,13 @@ class LiveDrawingCanvas(LayoutCanvas):
                 brush.setAlpha(38)
                 painter.setPen(QPen(accent, 2))
                 painter.setBrush(brush)
-                painter.drawRoundedRect(self.tile_rect(self.candidate[-1].box).adjusted(1, 1, -1, -1), 5, 5)
+                for pane in self.candidate[len(self.panes):]:
+                    painter.drawRoundedRect(self.tile_rect(pane.box).adjusted(1, 1, -1, -1), 5, 5)
             self.guides.paint(painter)
 
 
 class MoveHandle(ActionButton):
-    """A separate grip keeps the normal video surface and its controls interactive."""
+    """A grip keeps the rest of the pane available to playback controls."""
 
     def __init__(self, wall):
         super().__init__('移动', wall)
@@ -108,172 +104,132 @@ class MoveHandle(ActionButton):
             super().keyPressEvent(event)
 
 
-class FreeLayoutLiveTools(QFrame):
-    @classmethod
-    def open_on_wall(cls, host):
-        wall = host.wall
-        if (wall.free_page is None or host._closing or wall.fullscreen_tile is not None
-                or wall.picture_in_picture_tiles is not None):
-            return None
-        workspace = host.plugins._workspace_pages
-        if workspace is not None and not workspace.close_active():
-            return None
-        tools = host._content.findChild(cls)
-        if tools is None:
-            tools = cls(host)
-            layout = host._content.layout()
-            layout.insertWidget(layout.indexOf(wall), tools)
-        tools.show()
-        tools.set_expanded(True)
-        return tools
+class LiveWallEditing(QObject):
+    """Translate the shared editor's commands to the wall's owned layout."""
 
-    def __init__(self, host):
-        super().__init__(host._content)
-        self.host = host
-        self.wall = host.wall
-        self.setObjectName('FreeLayoutLiveTools')
-        self.canvas = LiveDrawingCanvas(self.wall)
-        self.move_handle = MoveHandle(self.wall)
-        self.canvas.committed.connect(self.add_pane)
-        self.canvas.escapeRequested.connect(self.cancel_drawing)
-        self.canvas.drawing_shortcuts = host.shortcuts
-        host.shortcut_control.bindingsChanged.connect(self.set_shortcuts)
-        self.move_target = None
-        self.resume_after_presentation = False
+    def __init__(self, editor):
+        super().__init__(editor)
+        self.editor = editor
+        self.wall = wall = editor.host.wall
+        self.canvas = editor.canvas
+        self.handle = MoveHandle(wall)
+        self.target = None
+        row = editor.drawer.commands
+        self.lock = editor.button(row, '锁定格子', self.toggle_lock)
+        self.exchange = editor.button(row, '与画面格换位', self.open_exchange_menu)
+        editor.pick.setText('点选画面格边框')
+        editor.drawer.toggle.toggled.connect(self.drawer_toggled)
+        editor.destroyed.connect(self.canvas.deleteLater)
+        editor.destroyed.connect(self.handle.deleteLater)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(8, 4, 8, 4)
-        outer.setSpacing(3)
-        primary = QHBoxLayout()
-        primary.setSpacing(6)
-        outer.addLayout(primary)
-        self.toggle = ActionButton('收起绘制工具')
-        self.toggle.setCheckable(True)
-        self.toggle.toggled.connect(self.set_expanded)
-        primary.addWidget(self.toggle)
-        primary.addStretch()
-        self.save = ActionButton('保存预设')
-        self.save.clicked.connect(self.save_preset)
-        primary.addWidget(self.save)
+        wall.layoutChanged.connect(editor.close)
+        wall.layoutRatiosChanged.connect(self.refresh)
+        wall.presentationChanged.connect(self.presentation_changed)
+        wall._border_interaction.freePaneSelected.connect(self.select_border)
+        wall.installEventFilter(self)
 
-        self.detail = QWidget(self)
-        body = QVBoxLayout(self.detail)
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(3)
-        actions = QHBoxLayout()
-        body.addLayout(actions)
-        self.draw_video = ActionButton('绘制画面格')
-        self.draw_chat = ActionButton('绘制弹幕格')
-        for button, kind in ((self.draw_video, '画面'), (self.draw_chat, '弹幕')):
-            button.setCheckable(True)
-            button.clicked.connect(lambda checked, kind=kind: self.arm(kind) if checked else self.cancel_drawing())
-            actions.addWidget(button)
-        actions.addStretch()
-        self.exchange = ActionButton('与画面格换位')
-        self.exchange.clicked.connect(self.open_exchange_menu)
-        actions.addWidget(self.exchange)
-        outer.addWidget(self.detail)
-        selection = QHBoxLayout()
-        body.addLayout(selection)
-        self.panes = QComboBox()
-        self.panes.setAccessibleName('选中格子')
-        self.panes.currentIndexChanged.connect(self.sync_selection)
-        selection.addWidget(self.panes, 1)
-        self.lock = ActionButton('锁定格子')
-        self.lock.clicked.connect(self.toggle_lock)
-        selection.addWidget(self.lock)
-        self.hint = HintLabel()
-        body.addWidget(self.hint)
-        self.canvas.message.connect(self.hint.setText)
+    @property
+    def presentation(self):
+        return self.wall.layout_control.free_presentation(self.wall._corner_area())
 
-        self.wall.layoutChanged.connect(self.close_tools)
-        self.wall.layoutRatiosChanged.connect(self.refresh_panes)
-        self.wall.presentationChanged.connect(self.sync_presentation)
-        self.wall._border_interaction.freePaneSelected.connect(self.select_cell)
-        self.wall.installEventFilter(self)
+    def being_shown(self):
+        return (self.editor.isVisible() and self.editor.drawer.isVisible()
+                and self.editor.drawer.toggle.isChecked() and self.wall.isVisible()
+                and not self.editor.host.sidebar.collapsed and self.wall.fullscreen_tile is None
+                and self.wall.picture_in_picture_tiles is None)
 
-    def set_shortcuts(self, shortcuts):
-        self.canvas.drawing_shortcuts = shortcuts
+    def configure_canvas(self):
+        editor, canvas, wall = self.editor, self.canvas, self.wall
+        page = self.presentation
+        direction = '竖屏' if wall.layout_id.endswith(':portrait') else '横屏'
+        canvas.direction = canvas.wall_direction = direction
+        canvas.wall_margins = wall.grid.contentsMargins()
+        canvas.setGeometry(wall.rect())
+        canvas.set_grid_spec(editor.grid_specs[direction])
+        canvas.fitted, canvas.frame_aspect = page.fitted, page.aspect if page.fitted else None
+        editor.edit_collapsed = page is not wall.free_page
+        editor.add_video.setEnabled(page.video_count < 16)
 
-    def set_expanded(self, expanded):
-        with QSignalBlocker(self.toggle):
-            self.toggle.setChecked(expanded)
-        self.toggle.setText('收起绘制工具' if expanded else '展开绘制工具')
-        self.detail.setVisible(expanded)
-        self.save.setVisible(expanded)
-        if expanded:
-            self.refresh_panes()
-            self.hint.setText('选中格子后可拖动手柄或边角')
+    def shown(self):
+        self.editor.name.setText(self.wall.free_page.name)
+        self.refresh()
+
+    def hidden(self):
+        self.wall._cancel_border_drag()
+        self.canvas.reset_gesture()
+        self.set_handle_target(None)
+
+    def presentation_changed(self):
+        if not self.editor.isVisible():
+            return
+        available = self.wall.fullscreen_tile is None and self.wall.picture_in_picture_tiles is None
+        self.editor.drawer.setVisible(available)
+        if available:
+            self.refresh()
         else:
-            self.cancel_drawing()
+            self.hidden()
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.refresh_panes()
+    def drawer_toggled(self, expanded):
+        if not self.editor.isVisible():
+            return
+        if expanded:
+            self.refresh()
+        else:
+            self.hidden()
+            self.editor.add_video.setChecked(False)
+            self.editor.add_chat.setChecked(False)
 
-    def hideEvent(self, event):
-        self.cancel_drawing()
-        super().hideEvent(event)
+    def refresh(self):
+        if not self.editor.isVisible() or self.wall.free_page is None:
+            return
+        panes, canvas = self.presentation.panes, self.canvas
+        selected = {(canvas.panes[i].kind, canvas.panes[i].number) for i in canvas.indices}
+        primary = canvas.panes[canvas.index] if canvas.index >= 0 else None
+        keys = [(p.kind, p.number) for p in panes]
+        pick = keys.index((primary.kind, primary.number)) if primary and (primary.kind, primary.number) in keys else -1
+        indices = {i for i, key in enumerate(keys) if key in selected}
+        self.editor.sync(pick, indices)
 
-    def close_tools(self):
-        self.resume_after_presentation = False
-        self.hide()
+    def select_border(self, index):
+        if not self.being_shown():
+            return
+        if self.editor.picking:
+            self.canvas.selected.emit(index)
+            return
+        selection = {index}
+        if QApplication.keyboardModifiers() & Qt.ControlModifier:
+            selection ^= self.canvas.indices
+        self.editor.sync(index, selection)
 
-    def sync_presentation(self):
-        if self.wall.fullscreen_tile is not None or self.wall.picture_in_picture_tiles is not None:
-            if self.isVisible():
-                self.resume_after_presentation = True
-                self.hide()
-        elif self.resume_after_presentation:
-            self.resume_after_presentation = False
-            self.show()
-
-    def refresh_panes(self):
-        if self.canvas.isVisible():
-            self.cancel_drawing()
-        page = self.wall.free_page
-        selected = self.panes.currentData()
-        blocked = self.panes.blockSignals(True)
-        self.panes.clear()
-        if page is not None:
-            for pane in page.panes:
-                self.panes.addItem(pane.label + (' · 已锁定' if pane.locked else ''), (pane.kind, pane.number))
-            index = self.panes.findData(selected)
-            self.panes.setCurrentIndex(max(0, index))
-        self.panes.blockSignals(blocked)
-        self.sync_selection()
-
-    def select_cell(self, index):
-        if self.isVisible() and self.toggle.isChecked():
-            self.panes.setCurrentIndex(index)
-
-    def sync_selection(self):
-        wall = self.wall
-        index = self.panes.currentIndex()
-        page = wall.free_page
-        pane = page.panes[index] if page is not None and 0 <= index < len(page.panes) else None
+    def selection_changed(self, index, pane):
         self.lock.setEnabled(pane is not None)
         self.lock.setText('解锁格子' if pane and pane.locked else '锁定格子')
-        self.exchange.setVisible(pane is not None and pane.kind == '弹幕')
-        self.exchange.setEnabled(pane is not None and not pane.locked)
-        self.draw_video.setEnabled(page is not None and page.video_count < 16)
-        visible = (self.isVisible() and self.toggle.isChecked() and wall.isVisible() and pane is not None
-                   and not pane.locked and not self.canvas.isVisible()
-                   and wall.fullscreen_tile is None and wall.picture_in_picture_tiles is None)
-        target = wall._preset_widgets().get(index) if visible else None
-        if target is not self.move_target:
-            if self.move_target is not None:
-                self.move_target.removeEventFilter(self)
-            self.move_target = target
-            self.move_handle.setParent(target or wall)
+        chat = pane is not None and pane.kind == '弹幕'
+        self.exchange.setVisible(chat)
+        self.exchange.setEnabled(chat and not pane.locked)
+        self.editor.geometry_fields.setEnabled(pane is not None and not pane.locked)
+        self.handle.cell = index
+        self.update_handle()
+
+    def update_handle(self):
+        index, wall = self.handle.cell, self.wall
+        panes = self.presentation.panes if wall.free_page is not None else ()
+        visible = (0 <= index < len(panes) and not panes[index].locked and self.being_shown()
+                   and not self.canvas.isVisible())
+        self.set_handle_target(wall._preset_widgets().get(index) if visible else None)
+
+    def set_handle_target(self, target):
+        if target is not self.target:
+            if self.target is not None:
+                self.target.removeEventFilter(self)
+            self.target = target
+            self.handle.setParent(target or self.wall)
             if target is not None:
                 target.installEventFilter(self)
-        self.move_handle.cell = index
         self.position_handle()
 
     def position_handle(self):
-        target = self.move_target
-        handle = self.move_handle
+        target, handle = self.target, self.handle
         visible = bool(target and target.isVisible() and target.width() >= 10 and target.height() >= 10)
         handle.setVisible(visible)
         if visible:
@@ -286,81 +242,73 @@ class FreeLayoutLiveTools(QFrame):
             handle.raise_()
 
     def eventFilter(self, watched, event):
-        if watched is self.move_target and event.type() in (QEvent.Resize, QEvent.Show, QEvent.Hide):
+        if watched is self.target and event.type() in (QEvent.Resize, QEvent.Show, QEvent.Hide):
             self.position_handle()
         if watched is self.wall and event.type() in (QEvent.Resize, QEvent.Show, QEvent.Hide):
-            # The wall applies its pane rectangles after the resize notification.
-            QTimer.singleShot(0, self, self.sync_wall_visibility)
+            QTimer.singleShot(0, self, self.wall_resized)
         return super().eventFilter(watched, event)
 
-    def sync_wall_visibility(self):
-        if not self.wall.isVisible() or self.wall.fullscreen_tile is not None:
-            self.cancel_drawing()
+    def wall_resized(self):
+        if not self.editor.isVisible() or self.wall.free_page is None:
+            return
+        if not self.wall.isVisible():
+            self.canvas.reset_gesture()
         elif self.canvas.isVisible() and not self.canvas.position_over_gaps():
-            self.cancel_drawing()
-        self.sync_selection()
+            self.editor.escape_tool()
+        elif not self.canvas.isVisible():
+            self.configure_canvas()
+        self.update_handle()
 
-    def arm(self, kind):
-        if self.wall.free_page is None or self.wall.fullscreen_tile is not None:
-            self.cancel_drawing()
-            return
-        if self.host.sidebar.collapsed:
-            self.host.sidebar.set_collapsed(False, animate=False)
-        settings = self.host.settings
-        self.canvas.show_grid = settings.get('free_layout_show_grid', True)
-        self.canvas.set_grid_snap(settings.get('free_layout_snap_grid') is True)
-        direction = '竖屏' if self.wall.layout_id.endswith(':portrait') else '横屏'
-        grid_specs = settings.get('free_layout_grid_specs')
-        self.canvas.set_grid_spec(grid_spec(grid_specs.get(direction) if isinstance(grid_specs, dict) else None))
-        if self.canvas.arm(kind):
-            self.draw_video.setChecked(kind == '画面')
-            self.draw_chat.setChecked(kind == '弹幕')
-            self.hint.setText('在空白处拖出格子，按 Esc 退出绘制')
-            self.sync_selection()
-        else:
-            self.cancel_drawing()
+    def arm_canvas(self):
+        opened = self.canvas.show_in_gaps()
+        if not opened:
+            self.editor.add_video.setChecked(False)
+            self.editor.add_chat.setChecked(False)
+            self.editor.hint.setText('请先移动或缩小格子，留出绘制空间')
+        self.update_handle()
+        return opened
 
-    def cancel_drawing(self):
-        self.canvas.hide()
-        self.canvas.reset_gesture()
-        self.draw_video.setChecked(False)
-        self.draw_chat.setChecked(False)
-        self.sync_selection()
-
-    def add_pane(self, proposal, index):
-        wall = self.wall
+    def commit_edit(self, panes, index, indices):
+        editor, wall = self.editor, self.wall
         page = wall.free_page
-        pane = proposal[index]
-        try:
-            candidate = page.with_added_pane(pane)
-        except ValueError as error:
-            self.hint.setText(str(error))
+        if editor.edit_collapsed:
             return
-        self.cancel_drawing()
+        proposed = {(p.kind, p.number): p for p in panes}
+        for p in page.panes:
+            if p.locked and proposed[p.kind, p.number].box != p.box:
+                editor.sync(index)
+                editor.hint.setText('请先解锁要调整的格子')
+                return
+        try:
+            candidate = page.with_panes(panes)
+        except ValueError as error:
+            editor.hint.setText(str(error))
+            return
+        brush = self.canvas.tool
+        selected = {index} if indices is None else indices
+        selected_panes = {panes[i] for i in selected if 0 <= i < len(panes)}
+        new_indices = {i for i, p in enumerate(candidate.panes) if p in selected_panes}
+        primary = candidate.panes.index(panes[index]) if index >= 0 else -1
         wall.layout_control.commit_free_page(candidate)
-        self.panes.setCurrentIndex(self.panes.findData((pane.kind, pane.number)))
-        message = '格子已加入当前墙。点击「保存预设」更新模板。'
-        if page.collapsed is not None and candidate.collapsed is None:
-            message = '格子已加入当前墙。关注栏收起时自动排布。'
-        self.hint.setText(message)
+        editor.sync(primary, new_indices)
+        if brush:
+            editor.set_brush(brush)
+        if len(candidate.panes) > len(page.panes):
+            message = '格子已加入当前墙。点击「保存预设」更新模板。'
+            if page.collapsed is not None and candidate.collapsed is None:
+                message = '格子已加入当前墙。关注栏收起时自动排布。'
+            editor.hint.setText(message)
 
     def toggle_lock(self):
-        index = self.panes.currentIndex()
-        if index < 0:
-            return
-        self.cancel_drawing()
-        self.wall._cancel_border_drag()
-        page = self.wall.free_page
-        panes = list(page.panes)
-        panes[index] = replace(panes[index], locked=not panes[index].locked)
-        self.wall.layout_control.commit_free_page(replace(page, panes=tuple(panes)))
+        index = self.canvas.index
+        if index >= 0:
+            pane = self.presentation.panes[index]
+            self.editor.change_pane(index, locked=not pane.locked)
 
     def open_exchange_menu(self):
-        if self.wall.free_page is None:
-            return
-        menu = self.wall.pane_danmaku.free_exchange_menu(self.panes.currentIndex(), self.exchange)
+        menu = self.wall.pane_danmaku.free_exchange_menu(self.canvas.index, self.exchange)
         if menu.isEmpty():
-            self.hint.setText('没有可换位的画面格，请先检查格子是否锁定')
+            self.editor.hint.setText('没有可换位的画面格，请先检查格子是否锁定')
             menu.deleteLater()
             return
         menu.aboutToHide.connect(menu.deleteLater)
@@ -370,6 +318,6 @@ class FreeLayoutLiveTools(QFrame):
         try:
             self.wall.free_layouts.save_applied(self.wall.layout_id)
         except (OSError, ValueError) as error:
-            self.hint.setText(f'保存预设失败 · {error}')
+            self.editor.hint.setText(f'保存预设失败 · {error}')
         else:
-            self.hint.setText('已保存当前排布到预设')
+            self.editor.hint.setText('已保存当前排布到预设')

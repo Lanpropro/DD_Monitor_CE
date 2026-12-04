@@ -127,13 +127,14 @@ class FreePage:
         panes[chat], panes[video] = replace(first, box=second.box), replace(second, box=first.box)
         return None if problem(panes) else replace(self, panes=tuple(panes))
 
-    def with_added_pane(self, pane):
-        panes = (*self.panes, pane)
+    def with_panes(self, panes):
         if reason := problem(panes):
             raise ValueError(reason)
         collapsed = self.collapsed
         if collapsed is not None:
-            boxes = (*collapsed.boxes, (pane.kind, pane.number, pane.box))
+            known = {(kind, number) for kind, number, _ in collapsed.boxes}
+            added = ((p.kind, p.number, p.box) for p in panes if (p.kind, p.number) not in known)
+            boxes = (*collapsed.boxes, *added)
             collapsed = replace(collapsed, boxes=tuple(sorted(boxes)))
             if collapsed.apply(panes) is None:
                 collapsed = None
