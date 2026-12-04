@@ -79,4 +79,6 @@
 
 本项目基于执明神君的 [DD监控室](https://gitee.com/zhimingshenjun/DD_Monitor_latest) 二次开发。感谢 blivedm 提供弹幕协议实现，也感谢 BewlyCat 提供界面设计参考，以及所有参与贡献与测试的朋友。[blivedm](https://github.com/xfgryujk/blivedm) · [BewlyCat](https://github.com/keleus/BewlyCat) · [贡献者名单](https://github.com/Lanpropro/DD_Monitor_CE/graphs/contributors)
 
+[![DD监控室CE 贡献者](https://contrib.rocks/image?repo=Lanpropro/DD_Monitor_CE)](https://github.com/Lanpropro/DD_Monitor_CE/graphs/contributors)
+
 DD监控室CE 是个人维护的第三方工具，与哔哩哔哩官方无关。项目采用 GNU LGPL v2.1 许可。[许可证](LICENSE) · [第三方声明](docs/NOTICE.md)
