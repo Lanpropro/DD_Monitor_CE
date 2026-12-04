@@ -34,6 +34,8 @@ class WallGrid(QWidget):
     tilePairSwapRequested = Signal(object, object)  # 自定义布局中实际拖起的格子、目标格子
     cornerRatiosChanged = Signal()         # 松开或重置后通知外层保存，不在拖动帧中写配置
     layoutRatiosChanged = Signal()
+    layoutChanged = Signal(str)
+    presentationChanged = Signal()
     paneEditRequested = Signal(int)
     paneApplyRequested = Signal(object)
     danmakuPanelCreated = Signal(object)
@@ -221,6 +223,7 @@ class WallGrid(QWidget):
         self.update()  # Exposed gaps may now use a different wall backdrop.
         if relayout:
             self.relayout(force=True)
+        self.layoutChanged.emit(layout_id)
 
     def set_fullscreen_tile(self, tile: Tile | None, *, stagger: bool = False,
                             first: Tile | None = None) -> None:

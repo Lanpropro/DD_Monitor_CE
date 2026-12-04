@@ -670,10 +670,24 @@ class PaneDanmaku:
                 elif tile is second:
                     bindings[cell] = first
 
+    def shift_free_video_slots(self, count):
+        self.panels = {cell + count: panel for cell, panel in self.panels.items()}
+        for entry in self.floating.values():
+            if entry.cell is not None:
+                entry.cell += count
+                entry.reserved = tuple(cell + count for cell in entry.reserved)
+
     def move(self, cell, tile):
-        if self.wall.free_page:
-            return
+        wall = self.wall
         destination = self.cell_for_tile(tile)
+        if wall.free_page:
+            if destination is None or self.panels.get(cell) in self.floating:
+                return
+            displayed = wall.layout_control.free_presentation(wall._corner_area())
+            if candidate := displayed.exchanged(cell, destination):
+                wall._cancel_border_drag()
+                wall.layout_control.commit_free_geometry(candidate, collapsed=displayed is not wall.free_page)
+            return
         bindings = dict(self.bindings())
         if cell not in bindings or destination is None or destination in bindings:
             return
@@ -793,12 +807,29 @@ class PaneDanmaku:
 
     def create_menu(self, cell):
         menu = QMenu(self.wall)
-        if self.wall.free_page or cell not in range(len(self.wall._cells())):
+        if (page := self.wall.free_page) is not None:
+            if cell in page.sources and not page.panes[cell].locked:
+                exchange = self.free_exchange_menu(cell, menu)
+                if not exchange.isEmpty():
+                    menu.addMenu(exchange)
+            return menu
+        if cell not in range(len(self.wall._cells())):
             return menu
         if cell in self.bindings():
             label = '移除弹幕格' if self.wall.snap_grid.size else '恢复直播画面'
             menu.addAction(label, lambda: self.request(cell, video=True))
         return menu
+
+    def free_exchange_menu(self, cell, parent):
+        page = self.wall.layout_control.free_presentation(self.wall._corner_area())
+        exchange = QMenu('与画面格换位', parent)
+        for i, tile in self.cell_tiles().items():
+            if page.exchanged(cell, i) is not None:
+                pane = page.panes[i]
+                name = tile.room.get('uname') or tile.room.get('label') or ''
+                label = f'{pane.label} · {name}' if name else pane.label
+                exchange.addAction(label, lambda tile=tile: self.move(cell, tile))
+        return exchange
 
     def request(self, cell, source=None, *, video=False):
         if not video and source not in (None, -1) and not is_live_danmaku_source(source.room):

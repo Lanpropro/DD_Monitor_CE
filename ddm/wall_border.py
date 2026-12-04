@@ -1,15 +1,13 @@
 """Pane-border widgets and one wall's hover/drag session; layout models stay with the wall."""
-from dataclasses import replace
 import sys
 
-from PySide6.QtCore import QObject, QRect, QRectF, QTimer, Qt
+from PySide6.QtCore import QObject, QRect, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPainterPathStroker, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
 from . import resize_layout
 from .badge_surface import BadgeSurface
 from .corner_geometry import continuous_path
-from .free_layout import CollapsedLayout
 
 
 class WallPaneBorder(BadgeSurface):
@@ -225,6 +223,8 @@ class WallResizePreview(QWidget):
 class WallBorderInteraction(QObject):
     """Own one hover/drag session, coalescing timer and preview for a wall."""
 
+    freePaneSelected = Signal(int)
+
     def __init__(self, wall):
         super().__init__(wall)
         self.wall = wall
@@ -256,18 +256,12 @@ class WallBorderInteraction(QObject):
     def begin(self, border, edges, position):
         if not edges or self.wall.fullscreen_tile is not None:
             return
-        self.cancel()
-        if page := self.wall.free_page:
-            area = self.wall._corner_area()
-            displayed = self.wall.layout_control.free_presentation(area)
+        if self.wall.free_page:
             widgets = self.wall._preset_widgets()
             cell = next(i for i, w in widgets.items() if w is border.parentWidget())
-            self.drag = dict(border=border, edges=edges, origin=position, cell=cell, page=displayed,
-                             collapsed=displayed is not page, area=area, dividers=self.wall._divider_rects,
-                             candidate=None, proportional=False)
-            border.setFocus(Qt.MouseFocusReason)
-            self.set_hover()
+            self.begin_free(border, cell, edges, position)
             return
+        self.cancel()
         tree, weights, widgets, minimum, defaults = self.wall._border_model()
         cell = next(cell for cell, pane in widgets.items() if pane is border.parentWidget())
         minimums = {index: minimum(index) for index in widgets}
@@ -287,6 +281,23 @@ class WallBorderInteraction(QObject):
         border.setFocus(Qt.MouseFocusReason)
         self.set_hover()
         border.update()
+
+    def begin_free(self, owner, cell, edges, position):
+        wall = self.wall
+        if wall.free_page is None or wall.fullscreen_tile is not None or wall.picture_in_picture_tiles is not None:
+            return
+        area = wall._corner_area()
+        if area.isEmpty():
+            return
+        self.cancel()
+        displayed = wall.layout_control.free_presentation(area)
+        self.freePaneSelected.emit(cell)
+        if displayed.panes[cell].locked:
+            return
+        self.drag = dict(border=owner, edges=edges, origin=position, cell=cell, page=displayed,
+                         collapsed=displayed is not wall.free_page, area=area, dividers=wall._divider_rects,
+                         candidate=None, proportional=False)
+        owner.setFocus(Qt.MouseFocusReason)
 
     def move(self, position):
         if self.drag is None:
@@ -344,14 +355,7 @@ class WallBorderInteraction(QObject):
             self.preview.clear()
             page = state['candidate']
             if page and page != state['page']:
-                if state['collapsed']:
-                    area = state['area']
-                    aspect = page.aspect or area.width() / area.height()
-                    page = replace(self.wall.free_page, collapsed=CollapsedLayout.from_panes(aspect, page.panes))
-                self.wall.free_page = page
-                self.wall.free_layouts.applied[self.wall.layout_id] = page
-                self.wall.layout_control.relayout_free()
-                self.wall.layoutRatiosChanged.emit()
+                self.wall.layout_control.commit_free_geometry(page, collapsed=state['collapsed'])
             return
         before = state["before"]
         self.drag = None

@@ -1,9 +1,11 @@
 """Video wall layout geometry, ratios and resize settlement; WallGrid owns all mutable state."""
+from dataclasses import replace
 from itertools import accumulate, pairwise
 import math
 from PySide6.QtCore import QRect, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QRegion
 from . import layouts, resize_layout, snap_grid, theme
+from .free_layout import CollapsedLayout
 from .tile_widgets import Tile
 
 
@@ -200,6 +202,37 @@ class WallLayout:
         if self.host.free_page and self.host.fullscreen_tile is None:
             self.host._cancel_border_drag()
             self.relayout_free()
+
+    def commit_free_geometry(self, page, *, collapsed):
+        if collapsed:
+            area = self.host._corner_area()
+            aspect = page.aspect or area.width() / area.height()
+            page = replace(self.host.free_page, collapsed=CollapsedLayout.from_panes(aspect, page.panes))
+        self.commit_free_page(page)
+
+    def commit_free_page(self, page):
+        wall = self.host
+        previous = wall.free_page
+        if previous == page:
+            return
+        # Live drawing only appends slots. Hidden occupied players stay parked;
+        # they must not take over a newly drawn empty cell.
+        for index in range(previous.video_count, page.video_count):
+            tile = next((tile for tile in wall.tiles[index:] if not tile.room.get('room_id')), None)
+            if tile is None:
+                tile = wall._make_tile({})
+            wall.tiles.remove(tile)
+            wall.tiles.insert(index, tile)
+        added_videos = page.video_count - previous.video_count
+        if added_videos:
+            wall.pane_danmaku.shift_free_video_slots(added_videos)
+        wall.free_page = wall.free_layouts.applied[wall.layout_id] = page
+        if len(page.panes) != len(previous.panes):
+            wall.relayout(force=True)
+            wall.paneConfigurationChanged.emit()
+        else:
+            self.relayout_free()
+        wall.layoutRatiosChanged.emit()
 
     def relayout_free(self, apply_visibility=False):
         host = self.host

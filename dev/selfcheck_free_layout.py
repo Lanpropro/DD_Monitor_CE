@@ -5,17 +5,18 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QContextMenuEvent, QDragEnterEvent, QDragMoveEvent, QDropEvent, QEnterEvent, QImage, QKeyEvent, QMouseEvent, QWheelEvent
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QWidget
 
 from ddm import layouts, theme
 from ddm.free_layout import CollapsedLayout, Pane, decode, demo, encode, insert_style, moved, problem, read_drawing, remove
 from ddm.free_layout_adapt import adapt_collapsed
 from ddm.free_layout_editor import FreeLayoutEditor, capture_wall
+from ddm.free_layout_live import FreeLayoutLiveTools
 from ddm.free_layout_wall import FreeLayouts, FreePage
 from ddm.motion import AnimatedDialog
 from ddm.settings_window import SettingsTitleBar
@@ -2381,6 +2382,185 @@ class PlaybackWallTests(unittest.TestCase):
         w.sidebar.set_collapsed(True, animate=False)
         APP.processEvents()
         self.assertEqual([tile.geometry() for tile in wall.tiles], adjusted)
+
+    def open_live_tools(self, window):
+        window.sidebar.open_layout_picker()
+        QTest.mouseClick(window.sidebar._picker.live_edit, Qt.LeftButton)
+        APP.processEvents()
+        tools = window._content.findChild(FreeLayoutLiveTools)
+        self.assertTrue(tools.isVisible())
+        self.assertTrue(window.wall.isVisible())
+        return tools
+
+    def test_live_tools_move_resize_lock_and_save_the_actual_wall(self):
+        w = self.host(1, '2x2')
+        pane = Pane('画面', 1, (100, 100, 480, 570))
+        portrait = Pane('画面', 1, (0, 0, 900, 700))
+        key, _, path = self.save_design(w, [pane], [portrait])
+        self.assertTrue(w.layout_presets.apply(key))
+        tile, = w.wall.tiles
+        player = w.players[tile] = Mock()
+        template = path.read_bytes()
+        tools = self.open_live_tools(w)
+        self.assertTrue(tile.isVisible())
+        self.assertTrue(tools.move_handle.isVisible())
+        QTest.mouseClick(tools.toggle, Qt.LeftButton)
+        self.assertFalse(tools.move_handle.isVisible())
+        self.assertTrue(tile.isVisible())
+        QTest.mouseClick(tools.toggle, Qt.LeftButton)
+        APP.processEvents()
+        grip = tools.move_handle
+        start = grip.rect().center()
+        end = start + QPoint(38, 17)
+        QTest.mousePress(grip, Qt.LeftButton, pos=start)
+        QTest.mouseMove(grip, end)
+        w.wall._border_interaction.flush()
+        self.assertTrue(w.wall._border_preview.guides)
+        self.assertEqual(w.wall.free_page.panes, (pane,))
+        QTest.mouseRelease(grip, Qt.LeftButton, pos=end)
+        shifted, = w.wall.free_page.panes
+        self.assertGreater(shifted.box[0], pane.box[0])
+        self.assertEqual(shifted.box[2] - shifted.box[0], pane.box[2] - pane.box[0])
+        self.assertIs(w.players[tile], player)
+
+        QTest.mouseClick(tools.lock, Qt.LeftButton)
+        self.assertTrue(w.wall.free_page.panes[0].locked)
+        self.assertFalse(grip.isVisible())
+        border = w.wall._pane_borders[tile]
+        corner = QPoint(border.width() - 6, border.height() - 6)
+        QTest.mousePress(border, Qt.LeftButton, pos=corner)
+        QTest.mouseRelease(border, Qt.LeftButton, pos=corner + QPoint(32, 26))
+        self.assertEqual(w.wall.free_page.panes[0].box, shifted.box)
+
+        QTest.mouseClick(tools.lock, Qt.LeftButton)
+        QTest.mousePress(border, Qt.LeftButton, pos=corner)
+        QTest.mouseRelease(border, Qt.LeftButton, pos=corner + QPoint(32, 26))
+        resized, = w.wall.free_page.panes
+        self.assertGreater(resized.box[2], shifted.box[2])
+        self.assertGreater(resized.box[3], shifted.box[3])
+        self.assertIs(w.players[tile], player)
+        self.assertEqual(path.read_bytes(), template)
+        QTest.mouseClick(tools.save, Qt.LeftButton)
+        _, on_disk, _, _, _ = read_drawing(path.read_text(encoding='utf-8'))
+        self.assertEqual(on_disk, {'横屏': [resized], '竖屏': [portrait]})
+        w.wall.set_fullscreen_tile(tile)
+        self.assertTrue(tools.isHidden())
+        w.wall.set_fullscreen_tile(None)
+        self.assertTrue(tools.isVisible())
+        w.window_layout.on_layout_changed('2x2')
+        self.assertTrue(tools.isHidden())
+
+    def test_live_drawing_adds_a_real_tile_with_normal_room_and_vod_drop_routes(self):
+        from ddm.plugin_controls import TileControl
+        from ddm.tile_widgets import Tile
+
+        class VodDrop(QObject):
+            def __init__(self, tile):
+                super().__init__(tile)
+                tile.installEventFilter(self)
+
+            def eventFilter(self, watched, event):
+                if event.type() in (QEvent.DragEnter, QEvent.Drop) and event.mimeData().hasFormat(vod_mime):
+                    event.acceptProposedAction()
+                    if event.type() == QEvent.Drop:
+                        on_vod(watched, bytes(event.mimeData().data(vod_mime)))
+                    return True
+                return False
+
+        w = self.host(1, '2x2')
+        vod_mime = 'application/x-bili-watchlater-video'
+        on_vod = Mock()
+
+        def attach_vod(context):
+            tile = context.parent
+            while not isinstance(tile, Tile):
+                tile = tile.parentWidget()
+            control = TileControl(QWidget(), preferred_width=0)
+            control.drop_filter = VodDrop(tile)
+            return control
+
+        w.plugins.register_tile_control('fixture', 'vod', attach_vod)
+        original = Pane('画面', 1, (0, 0, 400, 650))
+        chat = Pane('弹幕', 1, (750, 0, 1000, 400), source=1)
+        key, _, path = self.save_design(w, [original, chat])
+        w.layout_presets.apply(key)
+        old_tile, = w.wall.tiles
+        old_chat = w.wall.pane_danmaku.panels[1]
+        player = w.players[old_tile] = Mock()
+        tools = self.open_live_tools(w)
+        QTest.mouseClick(tools.draw_video, Qt.LeftButton)
+        canvas = tools.canvas
+        self.assertTrue(canvas.isVisible())
+        self.assertFalse(canvas.mask().contains(old_tile.geometry().center()))
+        start = canvas.tile_rect((470, 480, 780, 830)).topLeft().toPoint()
+        end = canvas.tile_rect((470, 480, 780, 830)).bottomRight().toPoint()
+        QTest.mousePress(canvas, Qt.LeftButton, pos=start)
+        QTest.mouseMove(canvas, end)
+        self.assertEqual(w.wall.free_page.video_count, 1)
+        QTest.mouseRelease(canvas, Qt.LeftButton, pos=end)
+        self.assertFalse(canvas.isVisible())
+        original_tile, added = w.wall.tiles
+        self.assertIs(original_tile, old_tile)
+        self.assertIs(w.players[original_tile], player)
+        self.assertTrue(added.isVisible())
+        self.assertFalse(added.room.get('room_id'))
+        self.assertIs(w.wall.pane_danmaku.panels[2], old_chat)
+        self.assertIs(w.wall.pane_danmaku.target(old_chat), original_tile)
+        self.assertEqual(read_drawing(path.read_text(encoding='utf-8'))[1]['横屏'], [original, chat])
+
+        w.sidebar.add_room(dict(room_id='555', uname='新关注', live=True))
+        w.start_tile.reset_mock()
+        point = added.rect().center()
+        for format_name, data in ((ROOM_MIME, b'555'), (vod_mime, b'fixture-vod')):
+            mime = QMimeData()
+            mime.setData(format_name, data)
+            enter = QDragEnterEvent(point, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            drop = QDropEvent(QPointF(point), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            APP.sendEvent(added, enter)
+            APP.sendEvent(added, drop)
+            self.assertTrue(enter.isAccepted())
+            self.assertTrue(drop.isAccepted())
+        self.assertEqual(added.room['room_id'], '555')
+        w.start_tile.assert_called_once_with(added)
+        on_vod.assert_called_once_with(added, b'fixture-vod')
+
+    def test_live_explicit_swap_keeps_video_player_and_chat_source(self):
+        from ddm.widget_support import TILE_MIME
+        w = self.host(2, '2x2')
+        first = Pane('画面', 1, (0, 0, 390, 720))
+        second = Pane('画面', 2, (410, 0, 690, 620))
+        chat = Pane('弹幕', 1, (710, 0, 990, 450), source=1)
+        key, _, path = self.save_design(w, [first, second, chat])
+        w.layout_presets.apply(key)
+        wall = w.wall
+        video, source = wall.tiles
+        panel = wall.pane_danmaku.panels[2]
+        player = w.players[video] = Mock()
+        video.set_paused(True)
+
+        mime = QMimeData()
+        mime.setData(TILE_MIME, b'102')
+        point = panel.rect().center()
+        APP.sendEvent(panel, QDragEnterEvent(point, Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier))
+        APP.sendEvent(panel, QDropEvent(QPointF(point), Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier))
+        self.assertIs(wall.pane_danmaku.target(panel), source)
+        self.assertEqual(tuple(p.box for p in wall.free_page.panes), (first.box, second.box, chat.box))
+
+        tools = self.open_live_tools(w)
+        tools.panes.setCurrentIndex(2)
+        self.assertTrue(tools.exchange.isVisible())
+        QTest.mouseClick(tools.exchange, Qt.LeftButton)
+        swap = tools.exchange.findChild(QMenu)
+        self.assertEqual(swap.title(), '与画面格换位')
+        swap.actions()[0].trigger()
+        swap.close()
+        after = wall.free_page.panes
+        self.assertEqual(tuple(p.box for p in after), (chat.box, second.box, first.box))
+        self.assertIs(wall.pane_danmaku.panels[2], panel)
+        self.assertIs(wall.pane_danmaku.target(panel), source)
+        self.assertIs(w.players[video], player)
+        self.assertTrue(video.paused)
+        self.assertEqual(read_drawing(path.read_text(encoding='utf-8'))[1]['横屏'], [first, second, chat])
 
     def test_chat_only_and_invalid_edit_do_not_allocate_players(self):
         w = self.host(2, '2x2')

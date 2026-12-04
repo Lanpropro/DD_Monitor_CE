@@ -1,5 +1,5 @@
 """Saved free-layout pages, slot numbering and geometry shared by the real wall and snapshots."""
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from functools import cached_property
 import re
 
@@ -43,7 +43,7 @@ class FreePage:
                            CollapsedLayout.read(state.get('collapsed'), panes))
 
     def state(self):
-        state = dict(name=self.name, panes=[asdict(p) for p in self.panes], fitted=self.fitted)
+        state = dict(name=self.name, panes=[p.state() for p in self.panes], fitted=self.fitted)
         if self.aspect is not None:
             state['aspect'] = self.aspect
         if self.collapsed is not None:
@@ -112,9 +112,32 @@ class FreePage:
         board = self.board(area, portrait, self.aspect) if self.fitted else QRectF(area)
         if board.isEmpty():
             return None
-        panes = moved(self.panes, cell, ''.join(edge[0] for edge in edges),
+        gesture = 'move' if edges == 'move' else ''.join(edge[0] for edge in edges)
+        panes = moved(self.panes, cell, gesture,
                       round(delta.x()*SIZE/board.width()), round(delta.y()*SIZE/board.height()), proportional)
         return None if problem(panes) else replace(self, panes=tuple(panes))
+
+    def exchanged(self, chat, video):
+        if chat not in self.sources or not 0 <= video < self.video_count:
+            return None
+        first, second = self.panes[chat], self.panes[video]
+        if first.locked or second.locked:
+            return None
+        panes = list(self.panes)
+        panes[chat], panes[video] = replace(first, box=second.box), replace(second, box=first.box)
+        return None if problem(panes) else replace(self, panes=tuple(panes))
+
+    def with_added_pane(self, pane):
+        panes = (*self.panes, pane)
+        if reason := problem(panes):
+            raise ValueError(reason)
+        collapsed = self.collapsed
+        if collapsed is not None:
+            boxes = (*collapsed.boxes, (pane.kind, pane.number, pane.box))
+            collapsed = replace(collapsed, boxes=tuple(sorted(boxes)))
+            if collapsed.apply(panes) is None:
+                collapsed = None
+        return self.ordered(self.name, panes, self.fitted, self.aspect, collapsed)
 
     def geometry(self, area, portrait):
         board = self.board(area, portrait, self.aspect) if self.fitted else area
@@ -177,6 +200,30 @@ class FreeLayouts:
     def read_pair(self, key):
         match = PAGE_KEY.fullmatch(key)
         return self.read(self.directory / (match[1] + '.json')) if match else {}
+
+    def save_applied(self, key):
+        """Write the current wall into its template, keeping the other orientation."""
+        match = PAGE_KEY.fullmatch(key)
+        page = self.applied.get(key)
+        if not match or page is None:
+            raise ValueError('当前没有可保存的自由布局')
+        path = self.directory / (match[1] + '.json')
+        try:
+            name, pages, fitted, aspects, collapsed = read_drawing(path.read_text(encoding='utf-8-sig'))
+        except (KeyError, TypeError) as error:
+            raise ValueError('无法识别布局') from error
+        direction = '竖屏' if match[2] == 'portrait' else '横屏'
+        pages[direction] = page.panes
+        fitted.discard(direction)
+        aspects.pop(direction, None)
+        collapsed.pop(direction, None)
+        if page.fitted:
+            fitted.add(direction)
+        if page.aspect is not None:
+            aspects[direction] = page.aspect
+        if page.collapsed is not None:
+            collapsed[direction] = page.collapsed
+        write_design(path, encode(name, pages, fitted, aspects=aspects, collapsed=collapsed))
 
     def delete(self, key):
         match = PAGE_KEY.fullmatch(key)
