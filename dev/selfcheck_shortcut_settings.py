@@ -265,6 +265,8 @@ class ShortcutSettingsTests(unittest.TestCase):
         dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['shortcuts'])
         page.search.setText('自由布局')
         self.assertEqual([key for key, _card, _wide in page.sections.entries], ['drawing'])
+        self.assertEqual(page.values()['drawing_copy'], 'Ctrl+C')
+        self.assertEqual(page.values()['drawing_paste'], 'Ctrl+V')
         editor = page._edits['drawing_delete_alt']
         self.assertEqual(page.values()['drawing_delete_alt'], 'Backspace')
         self.assertEqual(editor.maximumSequenceLength(), 1)

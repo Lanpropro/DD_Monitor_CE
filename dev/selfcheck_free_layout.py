@@ -63,6 +63,71 @@ class DrawingTests(unittest.TestCase):
         w.undo()
         self.assertEqual(w.panes, [pane])
 
+    def test_canvas_copy_paste_keeps_text_clipboard_and_undoes_as_one_edit(self):
+        w, c = self.w, self.c
+        panes = [Pane('画面', 1, (100, 80, 300, 270), group=1),
+                 Pane('弹幕', 1, (300, 80, 430, 270), source=1, group=1)]
+        w.commit_edit(panes, 0, {1: 'room'})
+        QTest.keyClick(c, Qt.Key_V, Qt.ControlModifier)
+        self.assertEqual(w.panes, panes)
+        QTest.keyClick(c, Qt.Key_C, Qt.ControlModifier)
+        self.assertEqual(w.panes, panes)
+
+        w.name.setText('标题')
+        w.name.selectAll()
+        QTest.keyClick(w.name, Qt.Key_C, Qt.ControlModifier)
+        w.name.clear()
+        QTest.keyClick(w.name, Qt.Key_V, Qt.ControlModifier)
+        self.assertEqual(w.name.text(), '标题')
+        self.assertEqual(w.panes, panes)
+
+        c.select(set())
+        c.setFocus()
+        QTest.keyClick(c, Qt.Key_V, Qt.ControlModifier)
+        video, chat = w.panes[2:]
+        self.assertEqual(c.indices, {2, 3})
+        self.assertEqual((video.group, chat.group, chat.source), (2, 2, video.number))
+        self.assertEqual(w.placements[w.direction], {1: 'room'})
+        w.undo_button.click()
+        self.assertEqual(w.panes, panes)
+        self.assertFalse(c.indices)
+
+        w.views.setValue('竖屏')
+        QTest.keyClick(c, Qt.Key_V, Qt.ControlModifier)
+        self.assertEqual(w.panes[1].source, w.panes[0].number)
+
+    def test_ratio_applies_to_selected_panes_and_preserves_unselected_geometry(self):
+        w, c = self.w, self.c
+        panes = [Pane('画面', 1, (100, 100, 440, 410)),
+                 Pane('弹幕', 1, (440, 100, 740, 410), source=1),
+                 Pane('画面', 2, (100, 410, 440, 760))]
+        w.commit_edit(panes, -1, {1: 'room'})
+        QTest.mouseClick(c, Qt.LeftButton, pos=self.point(.25, .25))
+        QTest.mouseClick(c, Qt.LeftButton, Qt.ControlModifier, pos=self.point(.60, .25))
+        w.aspect_lock.setChecked(True)
+        w.ratio.buttons['9:16'].click()
+        self.assertEqual(c.indices, {0, 1})
+        self.assertEqual(w.panes[2], panes[2])
+        self.assertEqual(w.placements[w.direction], {1: 'room'})
+        for before, after in zip(panes[:2], w.panes[:2]):
+            self.assert_aspect(after, 9/16)
+            self.assertEqual(before, replace(after, box=before.box))
+            self.assertEqual(before.box[:2], after.box[:2])
+            self.assertLessEqual(after.box[2], before.box[2])
+            self.assertLessEqual(after.box[3], before.box[3])
+        self.assertFalse(problem(w.panes))
+        resized = w.panes
+        w.ratio.buttons['自由'].click()
+        self.assertEqual(w.panes, resized)
+        self.assertIsNone(c.creation_ratio)
+        w.undo_button.click()
+        self.assertEqual(w.panes, panes)
+
+        w.commit_edit([Pane('画面', 1, (0, 0, 24, 24))], 0)
+        w.ratio.buttons['1:1'].click()
+        self.assertEqual(w.panes[0].box, (0, 0, 24, 24))
+        self.assertIn('格子太小', w.hint.text())
+
     def test_rebinding_cancel_inside_standalone_editor_does_not_reject_dialog(self):
         w, c = self.w, self.c
         w.set_shortcuts({'drawing_cancel': 'Ctrl+E'})

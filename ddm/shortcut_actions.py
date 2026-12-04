@@ -27,6 +27,8 @@ SHORTCUT_ACTIONS = [
     ("layout_portrait_short", "减少鼠标所在直播格的高度，保持宽度", "Alt+WheelDown"),
     ("drawing_delete", "移除画板上选中的格子", "Del"),
     ("drawing_delete_alt", "移除选中格子的第二个按键", "Backspace"),
+    ("drawing_copy", "复制画板上选中的格子", "Ctrl+C"),
+    ("drawing_paste", "粘贴已复制的格子到画板", "Ctrl+V"),
     ("drawing_group", "将选中的格子组合在一起", "Ctrl+G"),
     ("drawing_ungroup", "取消选中格子的组合", "Ctrl+Shift+G"),
     ("drawing_cancel", "取消当前绘制操作或清除选区", "Esc"),
