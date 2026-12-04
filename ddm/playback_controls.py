@@ -1,7 +1,7 @@
 """Playback buttons and popup; playback state and native surfaces stay with the host."""
 import math
 
-from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QPointF, QRectF, Qt, Signal, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QPushButton, QStyle, QStyleOption, QStyleOptionButton
@@ -10,6 +10,7 @@ from .corner_geometry import continuous_path
 from . import motion, theme
 from .config import DEFAULT_VOLUME
 from .dock_feedback import icon_color as navigation_icon_color
+from .ui.slider import SettingsSlider
 from .widget_support import REPLAY_ICON_PATH
 
 
@@ -252,6 +253,25 @@ class VolumeButton(TileButton):
             glyph.translate(x - bounds.center().x(), top + 6 - bounds.center().y())
             painter.fillPath(glyph, colour)
 
+
+
+class VolumeSlider(SettingsSlider):
+    """Give direct volume slider input priority over playback shortcuts."""
+
+    def event(self, event):
+        if (event.type() == QEvent.ShortcutOverride
+                and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier)
+                and event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down,
+                                    Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home, Qt.Key_End)):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def wheelEvent(self, event):
+        super().wheelEvent(event)
+        if event.angleDelta().y() or event.pixelDelta().y():
+            # Keep wheel input on the slider even at its minimum or maximum.
+            event.accept()
 
 
 class VolumePopup(QFrame):

@@ -133,6 +133,169 @@ assert not any(name in sys.modules for name in (
             self.assertEqual(tile.volume_label.text(), str(volume))
         self.assertFalse(signals)
 
+    def test_user_volume_feedback_centers_updates_and_expires(self):
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': 'fixture', 'volume': 30}, self.owner)
+        self.owner.layout().addWidget(tile)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-12000, -12000)
+        self.owner.resize(720, 380)
+        self.owner.show()
+        QApplication.processEvents()
+        feedback = tile.volume_feedback
+        tile.set_volume(40)
+        self.assertTrue(feedback.isHidden())
+        self.assertFalse(feedback.timer.isActive())
+
+        tile.adjust_volume(20)
+        self.assertTrue(feedback.isVisible())
+        self.assertEqual(feedback.text, '20%')
+        self.assertTrue(feedback.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertEqual(feedback.focusPolicy(), Qt.NoFocus)
+        self.assertTrue(feedback.timer.isActive())
+        self.assertEqual(feedback.timer.interval(), 1200)
+        if QApplication.platformName() == 'windows':
+            import ctypes
+            from ctypes import wintypes
+            QTest.qWait(65)
+            self.assertTrue(feedback._alpha_uploaded)
+            send = ctypes.windll.user32.SendMessageW
+            send.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+            send.restype = ctypes.c_ssize_t
+            self.assertEqual(send(int(feedback.winId()), 0x0084, 0, 0), -1)
+
+        tile.adjust_volume(0)
+        self.assertEqual(feedback.text, '0%')
+        self.assertTrue(feedback.silent)
+        self.owner.resize(540, 360)
+        QApplication.processEvents()
+        difference = feedback.geometry().center() - tile.video.geometry().center()
+        self.assertLessEqual(difference.manhattanLength(), 2)
+        self.assertTrue(tile.video.geometry().contains(feedback.geometry()))
+
+        feedback.timer.setInterval(30)
+        tile.adjust_volume(100)
+        self.assertEqual(feedback.text, '100%')
+        QTest.qWait(75)
+        self.assertTrue(feedback.isHidden())
+        tile.adjust_volume(35)
+        tile.set_room({'room_id': 'replacement'})
+        self.assertTrue(feedback.isHidden())
+        self.assertFalse(feedback.timer.isActive())
+        tile.adjust_volume(50)
+        tile.hide()
+        self.assertTrue(feedback.isHidden())
+        self.assertFalse(feedback.timer.isActive())
+
+    def test_direct_volume_sliders_clear_feedback(self):
+        from ddm.playback_controls import VolumeSlider
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': 'fixture', 'volume': 30}, self.owner)
+        self.owner.layout().addWidget(tile)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-12000, -12000)
+        self.owner.resize(720, 380)
+        self.owner.show()
+        QApplication.processEvents()
+        menu = tile.build_menu()
+        self.addCleanup(menu.deleteLater)
+        context_slider = menu.findChild(VolumeSlider)
+        self.assertIsNotNone(context_slider)
+        for slider, value in ((tile.volume_slider, 65), (tile.vertical_volume, 70), (context_slider, 75)):
+            tile.adjust_volume(40)
+            self.assertTrue(tile.volume_feedback.isVisible())
+            slider.setValue(value)
+            self.assertEqual(tile.volume, value)
+            self.assertEqual(tile.volume_slider.value(), value)
+            self.assertEqual(tile.vertical_volume.value(), value)
+            self.assertTrue(tile.volume_feedback.isHidden())
+            self.assertFalse(tile.volume_feedback.timer.isActive())
+
+    def test_revealing_the_auto_hidden_windowed_bar_clears_feedback(self):
+        from ddm.tile_widgets import Tile
+
+        self.owner.settings = {'windowed_transparent_controls': True, 'windowed_auto_hide_controls': True}
+        tile = Tile({'room_id': 'fixture'}, self.owner)
+        self.owner.layout().addWidget(tile)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-12000, -12000)
+        self.owner.resize(720, 380)
+        self.owner.show()
+        QApplication.processEvents()
+        tile.set_controls_visible(False)
+        self.assertFalse(tile.bottom.controls_exposed())
+
+        tile.adjust_volume(40)
+        self.assertTrue(tile.volume_feedback.isVisible())
+        self.assertFalse(tile.bottom.controls_exposed())
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.bottom.controls_exposed())
+        self.assertTrue(tile.volume_feedback.isHidden())
+        self.assertFalse(tile.volume_feedback.timer.isActive())
+
+        tile.adjust_volume(50)
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.volume_feedback.isVisible())
+        self.assertEqual(tile.volume_feedback.text, '50%')
+
+        self.owner.settings['windowed_auto_hide_controls'] = False
+        tile.set_controls_visible(False)
+        self.assertTrue(tile.bottom.controls_exposed())
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.volume_feedback.isVisible())
+
+    def test_volume_feedback_follows_the_playback_bar_material(self):
+        from ddm.tile_widgets import Tile
+
+        self.owner.settings = {'windowed_transparent_controls': False}
+        tile = Tile({'room_id': 'fixture', 'volume': 30}, self.owner)
+        self.owner.layout().addWidget(tile)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-12000, -12000)
+        self.owner.resize(640, 380)
+        self.owner.show()
+        QApplication.processEvents()
+        tile.adjust_volume(60)
+        feedback = tile.volume_feedback
+
+        def rendered():
+            image = QImage(feedback.size(), QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            painter = QPainter(image)
+            feedback._render_badge(painter)
+            painter.end()
+            return image
+
+        self.assertFalse(feedback.over_video)
+        self.assertEqual(rendered().pixelColor(8, 23), theme.qcolor(theme.ELEVATED))
+        self.owner.settings['windowed_transparent_controls'] = True
+        tile._layout_areas()
+        self.assertTrue(tile.bottom.windowed_overlay)
+        self.assertTrue(feedback.over_video)
+        self.assertTrue(feedback.isVisible())
+        self.assertEqual(feedback.text, '60%')
+        image = rendered()
+        self.assertEqual(image.pixelColor(8, 23).alpha(), theme.VIDEO_CONTROL_BACKING[3])
+        self.assertGreater(image.pixelColor(30, 36).alpha(), image.pixelColor(72, 36).alpha())
+        if QApplication.platformName() == 'windows':
+            QTest.qWait(65)
+            self.assertTrue(feedback._alpha_uploaded)
+            self.assertEqual(feedback._last_alpha_state[-1], feedback._layered_render_key())
+
+        self.owner.settings['windowed_transparent_controls'] = False
+        tile.setProperty('fullscreen', True)
+        tile._layout_areas()
+        self.assertTrue(feedback.over_video)
+        tile.setProperty('fullscreen', False)
+        tile.setProperty('pictureInPicture', True)
+        tile._layout_areas()
+        self.assertTrue(feedback.over_video)
+        tile.setProperty('pictureInPicture', False)
+        tile._layout_areas()
+        self.assertFalse(feedback.over_video)
+
     def test_host_swap_keeps_actual_volume_icons_in_sync_with_players(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
