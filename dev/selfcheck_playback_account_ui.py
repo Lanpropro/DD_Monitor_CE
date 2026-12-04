@@ -241,6 +241,48 @@ def check_embedded(app, owner):
     app.processEvents()
 
 
+def check_tencent_account_row(app, owner):
+    from threading import Thread
+    from PySide6.QtCore import QObject, Signal
+    from PySide6.QtGui import QIcon
+    from ddm.follow_import_ui import ImportPlatformTabs
+
+    class Account(QObject):
+        displayChanged = Signal()
+        info = {}
+
+        def status(self):
+            return 'verified' if self.info else 'saved'
+
+        def display_account(self):
+            return self.info.copy()
+
+    account = Account()
+    p = Platform()
+    p.kind, p.label, p.playback_account = 'tencent_video', '腾讯视频', account
+    tabs = ImportPlatformTabs([(p.kind, p.label)])
+    expected = QIcon(str(ROOT / 'assets/platforms/tencent_video.ico'))
+    assert len(expected.availableSizes()) >= 4
+    assert tabs.buttons[p.kind].icon().pixmap(18).toImage() == expected.pixmap(18).toImage()
+    with (patch.object(owner, '_account_platforms', return_value={p.label:p}),
+          patch.object(owner.stream_playback, 'platform_account_changed') as restarted):
+        owner._render_account()
+        account.info = {'uid': '12345', 'uname': '测试昵称'}
+        worker = Thread(target=account.displayChanged.emit)
+        worker.start()
+        worker.join()
+        row = owner.sidebar.account_row
+        wait_for(app, lambda: row.uid == '12345')
+        assert row.uname == '测试昵称' and '12345' in row.toolTip() and not row.account_id.isHidden()
+        assert row.platform_badge.pixmap().toImage() == expected.pixmap(12).toImage()
+        assert row.avatar._source is not None
+        account.info = {}
+        account.displayChanged.emit()
+        wait_for(app, lambda: not row.uid)
+        restarted.assert_not_called()
+    tabs.deleteLater()
+
+
 if __name__ == '__main__':
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication([])
@@ -252,6 +294,7 @@ if __name__ == '__main__':
     try:
         check(app, owner)
         check_embedded(app, owner)
+        check_tencent_account_row(app, owner)
     finally:
         owner.close()
         app.processEvents()

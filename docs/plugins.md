@@ -42,6 +42,8 @@
 
 `status()` 快速返回 `guest`（访客）、`saved`（已保留，待官网确认）、`verified`（已登录）或 `expired`（已失效）。`begin_login()`、`logout()` 在后台运行，`cancel_login()` 可在界面线程快速调用。宿主只比较 `identity_generation` 的会话代次。完成登录、换号或退出后，代次变化会通知正在播放的画面，并派发 `account.playback_session_changed` 事件，载荷为 `platform`。平台插件可调用 `context.open_platform_account(kind)` 请求打开该账号页。
 
+已确认登录的平台可通过 `display_account()` 返回当前账号用于显示的 `uname` 和 `uid`。后台重新确认身份或获取到显示信息时，可发出无参数 Qt 信号 `displayChanged` 更新账号栏。这个信号只触发界面刷新。
+
 `context.account_browser_directory()` 提供当前插件在监控室数据目录内的浏览器资料位置。开启 `DDM_NO_SAVE=1` 时返回 `None`，插件自行建立并回收临时资料。旧宿主缺少这个接口时，腾讯插件按访客播放。
 
 Windows 插件可提供 `begin_embedded_login(on_window, confirm_event, on_status)` 和 `owns_login_window(hwnd)` 来复用统一账号页。插件在后台启动专属官网登录窗口并回报其句柄，宿主在界面线程核验归属后挂载。用户点击「确认登录」后由插件确认官网状态；若状态未确认，插件可以用本次资料重新呈现窗口。取消或切换平台时释放本次窗口。

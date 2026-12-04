@@ -2,7 +2,8 @@
 from copy import deepcopy
 import os
 import sys
-from PySide6.QtCore import QTimer
+from weakref import WeakSet
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QDialog, QMessageBox
 from . import bili
 from . import config as config_module
@@ -12,7 +13,12 @@ from . import theme
 def _display_account(provider, accounts):
     backend = getattr(provider, 'playback_account', None)
     if backend is not None:
-        return {'uname': (provider.label or provider.kind) + ' · 已登录'} if backend.status() == 'verified' else None
+        if backend.status() != 'verified':
+            return None
+        read = getattr(backend, 'display_account', None)
+        info = read() if callable(read) else {}
+        name = info.get('uname') or (provider.label or provider.kind) + ' · 已登录'
+        return {'uname': name, 'uid': info['uid']} if info.get('uid') else {'uname': name}
     return accounts.get(provider.kind)
 
 
@@ -20,6 +26,7 @@ class AppAccounts:
     def __init__(self, host):
         self.host = host
         self._bili_profile_generation = None
+        self._display_backends = WeakSet()
 
     def follow_platforms(self) -> dict:
         host = self.host
@@ -120,6 +127,11 @@ class AppAccounts:
         host.sidebar.can_login_other = bool(host._login_choices())
         logged = {"bilibili": host._accounts.get("bilibili", {"uname": "B站账号"})} if bili.SESSION_DATA else {}
         for provider in host._account_platforms().values():
+            backend = getattr(provider, 'playback_account', None)
+            changed = getattr(backend, 'displayChanged', None)
+            if changed is not None and backend not in self._display_backends:
+                changed.connect(host._render_account, Qt.QueuedConnection)
+                self._display_backends.add(backend)
             info = _display_account(provider, host._accounts)
             if info:
                 logged[provider.kind] = info
