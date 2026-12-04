@@ -87,6 +87,13 @@ def list_startup_diagnostics() -> dict:
 
 
 @server.tool()
+def measure_release_startup(build: str) -> dict:
+    """Time launch to the first visible main window of a local packaged build, using a clean private profile."""
+    from release_startup import measure
+    return measure(ROOT, build)
+
+
+@server.tool()
 def prepare_startup_diagnostics(mode: str) -> dict:
     """Arm a single source startup capture for ten minutes. The user exits normally and runs run.cmd.
 

@@ -289,7 +289,6 @@ class Sidebar(QFrame):
         self.drag_session = SidebarDrag(self)
         for room in rooms:
             self._append_item(room)
-        holder.relayout(animate=False)
         scroll.setWidget(holder)
         for bar in (scroll.verticalScrollBar(), scroll.horizontalScrollBar()):
             bar.valueChanged.connect(lambda _value: QTimer.singleShot(0, self._refresh_visible_covers))

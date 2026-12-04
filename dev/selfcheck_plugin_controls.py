@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import shiboken6
 
 os.environ.setdefault('DDM_NO_SAVE', '1')
@@ -94,6 +94,52 @@ class ControlsTests(unittest.TestCase):
         first.set_room({'room_id': '11'})
         self.assertEqual(self.controls[0].rooms, [empty_room, {'room_id': '11'}])
         self.assertFalse(self.controls[0].widget.isHidden())
+
+    def test_startup_attachment_finishes_one_layout_before_returning(self):
+        events = []
+
+        class Editor(api.TileControl):
+            def __init__(self, ctx, key):
+                super().__init__(QLineEdit(ctx.parent), minimum_width=90)
+                self.ctx, self.key = ctx, key
+                events.append(('factory', key, ctx.room['room_id']))
+                ctx.invalidate_layout()
+
+            def set_room(self, room):
+                events.append(('room', self.key, room['room_id']))
+                self.widget.setVisible(True)
+                self.ctx.invalidate_layout()
+
+        self.manager.register_tile_control('demo', 'low', lambda ctx: Editor(ctx, 'low'))
+        self.manager.register_tile_control('demo', 'high', lambda ctx: Editor(ctx, 'high'), priority=100)
+        tile = Tile({'room_id': '12'})
+        self.tiles.append(tile)
+        tile.resize(900, 400)
+        tile._layout_areas()
+        layout_bar = tile._layout_bottom_controls
+
+        def layout():
+            events.append(('layout', tuple(e.key for e in tile._plugin_controls.entries)))
+            layout_bar()
+
+        with patch.object(tile, '_layout_bottom_controls', side_effect=layout) as relayout:
+            self.manager.attach_tile(tile, startup=True)
+            self.assertEqual(events, [
+                ('factory', 'low', '12'), ('room', 'low', '12'),
+                ('factory', 'high', '12'), ('room', 'high', '12'),
+                ('layout', ('high', 'low')),
+            ])
+            entries = tile._plugin_controls.entries
+            self.assertTrue(all(not entry.wrapper.isHidden() for entry in entries))
+            self.assertTrue(all(entry.wrapper.width() >= 90 for entry in entries))
+            relayout.reset_mock()
+            self.manager.attach_tile(tile, startup=True)
+            relayout.assert_not_called()
+            entries[0].context.invalidate_layout()
+            relayout.assert_called_once_with()
+            relayout.reset_mock()
+            self.register(owner='late')
+            relayout.assert_called_once_with()
 
     def test_equal_tiles_share_volume_style_across_pixel_rounding(self):
         wall = WallGrid([], layout_id='1x2')
