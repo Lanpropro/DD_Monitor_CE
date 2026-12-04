@@ -29,6 +29,8 @@ _roots = set()
 _ancestor_properties = set()
 _filter = None
 _POPUP_GEOMETRY_EVENTS = (QEvent.Polish, QEvent.Resize, QEvent.Show, QEvent.StyleChange)
+_SURFACE_EVENTS = frozenset((*_POPUP_GEOMETRY_EVENTS, QEvent.DynamicPropertyChange, QEvent.ParentChange,
+                             QEvent.EnabledChange, QEvent.Paint))
 
 
 def _terminal(selector):
@@ -352,11 +354,13 @@ class SurfaceFilter(QObject):
         super().__init__(app)
         self.cache = WeakKeyDictionary()
         self.changing = False
-        self.global_style = app.styleSheet()
+        self.global_style = None
 
     def values(self, widget, subcontrol='', overrides=None):
         states = _states(widget)
         states.update(overrides or {})
+        if self.global_style is None:
+            self.global_style = QApplication.instance().styleSheet()
         sources = [self.global_style]
         ancestors = []
         current = widget
@@ -413,6 +417,8 @@ class SurfaceFilter(QObject):
         if not isinstance(widget, QWidget):
             return False
         kind = event.type()
+        if kind not in _SURFACE_EVENTS:
+            return False
         if kind in (QEvent.Polish, QEvent.StyleChange) and not self.changing:
             source = widget.styleSheet()
             rendered = stylesheet(source)
@@ -422,7 +428,7 @@ class SurfaceFilter(QObject):
                     widget.setStyleSheet(rendered)
                 finally:
                     self.changing = False
-            self.global_style = QApplication.instance().styleSheet()
+            self.global_style = None
             self.cache.pop(widget, None)
         elif kind in (QEvent.DynamicPropertyChange, QEvent.ParentChange, QEvent.EnabledChange):
             if kind == QEvent.DynamicPropertyChange and bytes(event.propertyName()).decode() in _ancestor_properties:

@@ -38,6 +38,7 @@ import tempfile
 import traceback
 import zipfile
 import weakref
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -278,15 +279,16 @@ class PluginManager:
             for tile in tuple(self._tiles):
                 self.attach_tile(tile)
 
-    def attach_tile(self, tile):
+    def attach_tile(self, tile, *, startup=False):
         self._tiles.add(tile)
         controls = getattr(tile, '_plugin_controls', None)
         if controls is None or controls._disposed:
             controls = tile._plugin_controls = TileControls(tile, on_shutdown=self._tiles.discard)
             tile.destroyed.connect(controls.shutdown)
-        for (owner, key), (factory, priority, order) in self._tile_providers.items():
-            if self._loading_owner != owner:
-                controls.add(owner, key, factory, priority, order)
+        with controls.batch_bottom_layout() if startup else nullcontext():
+            for (owner, key), (factory, priority, order) in self._tile_providers.items():
+                if self._loading_owner != owner:
+                    controls.add(owner, key, factory, priority, order)
 
     def detach_tile(self, tile):
         self._tiles.discard(tile)

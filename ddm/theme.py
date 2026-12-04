@@ -519,6 +519,10 @@ def _light_style(widget):
     }.get(name, '')
 
 
+_THEME_EVENTS = frozenset((QEvent.Polish, QEvent.ParentChange, QEvent.MouseButtonPress,
+                           QEvent.Enter, QEvent.Leave, QEvent.HoverEnter, QEvent.HoverLeave, QEvent.Paint))
+
+
 class ThemeSignals(QObject):
     changed = Signal(str)
 
@@ -549,6 +553,8 @@ class ThemeSignals(QObject):
 
     def eventFilter(self, widget, event):
         kind = event.type()
+        if kind not in _THEME_EVENTS:
+            return False
         if kind in (QEvent.Enter, QEvent.Leave, QEvent.HoverEnter, QEvent.HoverLeave) and isinstance(widget, (QPushButton, QToolButton)):
             hovered = kind in (QEvent.Enter, QEvent.HoverEnter)
             if widget.property('hovered') != hovered:
