@@ -576,17 +576,43 @@ def my_uid(force: bool = False) -> int | None:
     return uid
 
 
+def _follow_json(request, step: str, url: str, **kwargs) -> dict:
+    """Retry a transient response once without restarting the full import."""
+    for attempt in range(2):
+        try:
+            response = request(url, **kwargs)
+        except requests.RequestException as error:
+            raise RuntimeError(f"{step}网络请求失败，请重新读取") from error
+        try:
+            response.raise_for_status()
+            payload = response.json()
+        except requests.HTTPError:
+            reason = f"{step}请求失败（HTTP {response.status_code}）"
+            retry = response.status_code in (502, 503, 504)
+        except ValueError:
+            reason = f"{step}未返回有效数据（HTTP {response.status_code}）"
+            retry = True
+        else:
+            if isinstance(payload, dict):
+                return payload
+            reason = f"{step}返回的数据格式异常（HTTP {response.status_code}）"
+            retry = False
+        if not retry or attempt:
+            raise RuntimeError(reason)
+        time.sleep(0.5)
+
+
 def following(uid: int, page_size: int = 50, max_pages: int | None = None) -> list[dict]:
     """拉取关注列表（分页）。"""
     result: list[dict] = []
     seen = set()
     page = 1
     while max_pages is None or page <= max_pages:
-        response = requests.get(
+        data = _follow_json(
+            requests.get, f"B 站关注列表第 {page} 页",
             "https://api.bilibili.com/x/relation/followings",
             params={"vmid": uid, "pn": page, "ps": page_size, "order": "desc"},
             headers=HEADERS, cookies=_cookies(), timeout=10)
-        data = response.json()
         if data.get("code") != 0:
             raise RuntimeError(data.get("message") or "读取 B 站关注失败")
         items = (data.get("data") or {}).get("list") or []
@@ -610,11 +636,11 @@ def following(uid: int, page_size: int = 50, max_pages: int | None = None) -> li
 def _live_by_uids(uids: list[int]) -> dict:
     if not uids:
         return {}
-    response = requests.post(
+    data = _follow_json(
+        requests.post, "B 站直播间信息",
         "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids",
         data=json.dumps({"uids": uids}),
         headers=HEADERS, cookies=_cookies(), timeout=15)
-    data = response.json()
     if data.get("code") != 0:
         return {}
     return data.get("data") or {}
