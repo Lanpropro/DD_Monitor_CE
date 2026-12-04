@@ -39,7 +39,7 @@ async def check(pid):
         root = Path(temporary)
         checkout = Path(__file__).resolve().parents[2]
         for name in ('tools/host_mcp/server.py', 'tools/host_mcp/release_startup.py', 'ddm/__init__.py',
-                     'ddm/data_paths.py', 'ddm/version.py', 'ddm/diagnostic_startup_request.py'):
+                     'ddm/data_paths.py', 'ddm/update_version.py', 'ddm/version.py', 'ddm/diagnostic_startup_request.py'):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(checkout / name, path)

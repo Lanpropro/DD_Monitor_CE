@@ -11,6 +11,7 @@ import tempfile
 import time
 
 from ddm.data_paths import location_file
+from ddm.update_version import version_key
 from ddm.version import DISPLAY_NAME
 
 
@@ -35,9 +36,11 @@ def release_program(checkout, build):
     if not (exe.is_file() and manifest.is_file() and runtime.is_dir()):
         raise ValueError('Expected a local onedir release in work/release-builds')
     info = json.loads(manifest.read_text(encoding='utf-8-sig'))
-    if (info.get('platform') != 'windows-x64' or not info.get('version')
-            or info.get('diagnostics_protocol') != 1):
+    if (info.get('platform') != 'windows-x64' or not isinstance(info.get('version'), str)
+            or info.get('update_protocol') != 1):
         raise ValueError('Expected a Windows DD Monitor release manifest')
+    if version_key(info['version']) < version_key('0.6'):
+        raise ValueError('Isolated startup measurements require release 0.6 or later')
     return exe, info
 
 

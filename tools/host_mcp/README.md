@@ -49,6 +49,8 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 
 ## 发布版主窗口启动时间
 
+工具支持 0.6 起的发布版。更早的便携 EXE 直接从程序目录读取用户配置，因此工具会在启动进程之前拒绝采样。
+
 调用 `measure_release_startup(build="v1.1.1-hotfix.1")`。工具直接启动包内 EXE，每次使用新的测试数据目录，其中已确认用户须知，房间和用户插件为空。`launch_to_window_ms` 从请求创建进程计至首次观察到同一 PID 的可见主窗口，轮询间隔 20 毫秒。`log_phases` 来自本次应用日志，其中 `launch_to_main_estimate_ms` 按应用记录的累计时间倒推。主窗口出现后工具关闭本次实例。首次提示、进程提前退出和超时分别返回相应状态。比较两个构建时使用相同的重复启动次数，并单列首轮。
 
 ## 需要从启动开始的采集

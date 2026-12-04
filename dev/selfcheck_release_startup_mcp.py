@@ -19,8 +19,9 @@ class ReleaseStartupTests(unittest.TestCase):
         (self.program / '_internal').mkdir(parents=True)
         self.exe = self.program / (probe.DISPLAY_NAME + '.exe')
         self.exe.touch()
-        (self.program / 'ddm-build.json').write_text(json.dumps(
-            {'platform': 'windows-x64', 'diagnostics_protocol': 1, 'version': '1.1.1'}), encoding='utf-8')
+        self.manifest = self.program / 'ddm-build.json'
+        self.manifest.write_text(json.dumps(
+            {'platform': 'windows-x64', 'update_protocol': 1, 'version': '1.1.1'}), encoding='utf-8')
 
     def test_only_named_local_release_can_launch(self):
         self.assertEqual(probe.release_program(self.root, 'v1.1.1')[0], self.exe)
@@ -31,6 +32,17 @@ class ReleaseStartupTests(unittest.TestCase):
         for name in ('../outside', str(self.exe), 'missing', '..', 'v1.1.1/extra'):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 probe.release_program(self.root, name)
+
+    def test_versions_without_data_location_support_never_launch(self):
+        metadata = {'platform': 'windows-x64', 'update_protocol': 1, 'version': '0.5.2'}
+        with patch.object(probe.subprocess, 'Popen') as launch:
+            for extra in ({}, {'diagnostics_protocol': 1}):
+                self.manifest.write_text(json.dumps(metadata | extra), encoding='utf-8')
+                with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, '0.6'):
+                    probe.measure(self.root, 'v1.1.1')
+            launch.assert_not_called()
+        self.manifest.write_text(json.dumps(metadata | {'version': '0.6'}), encoding='utf-8')
+        self.assertEqual(probe.release_program(self.root, 'v1.1.1')[0], self.exe)
 
     def test_private_profile_uses_release_data_mapping(self):
         from ddm.data_paths import resolve
