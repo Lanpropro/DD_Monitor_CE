@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, Q
                                QLayout, QLineEdit, QScrollArea, QSizeGrip, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, Pane, blank, collapsed_slots, decode, demo, duplicate, encode,
-                          encode_style, fit_style, grid_spec, problem, read_drawing, read_style, remove)
+                          encode_style, fit_style, grid_spec, paste_panes, problem, read_drawing, read_style, remove)
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_rooms import WallRoomCards
 from .free_layout_tools import DrawingDrawer, DrawingRatios, GridOptions, PaneGeometryFields
@@ -142,6 +142,8 @@ class FreeLayoutEditor(QDialog):
         self.compact_aspects = {}
         self.saved_compact = {}
         self.edit_collapsed = False
+        self.copied_panes = []
+        self.copied_direction = None
         self.visible_compact_panes = []
         self.path = None
         self.history = []
@@ -230,7 +232,7 @@ class FreeLayoutEditor(QDialog):
         self._ratio_heading = QLabel('手绘比例')
         side.addWidget(self._ratio_heading)
         self.ratio = DrawingRatios()
-        self.ratio.ratioChanged.connect(lambda value: setattr(self.canvas, 'creation_ratio', value))
+        self.ratio.ratioChanged.connect(self.set_drawing_ratio)
         side.addWidget(self.ratio)
         side = self.tool_block()
         if on_wall:
@@ -360,6 +362,8 @@ class FreeLayoutEditor(QDialog):
         self.canvas.geometryPreviewed.connect(self.geometry_fields.set_box)
         self.canvas.groupRequested.connect(self.group_selection)
         self.canvas.deleteRequested.connect(self.delete_selected)
+        self.canvas.copyRequested.connect(self.copy_selection)
+        self.canvas.pasteRequested.connect(self.paste_selection)
         self.canvas.escapeRequested.connect(self.escape_tool)
         self.canvas.message.connect(self.hint.setText)
         self.source.activated.connect(self.bind_combo)
@@ -620,6 +624,7 @@ class FreeLayoutEditor(QDialog):
                 self.library.setCurrentIndex(self.choice)
                 return
         self.pages, self.path, self.choice = pages, path, i
+        self.copied_direction = None
         self.fitted = fitted
         self.aspects = aspects
         self.compact_pages = {d: variant.apply(pages[d]) for d, variant in collapsed.items()}
@@ -837,6 +842,46 @@ class FreeLayoutEditor(QDialog):
         gap = max(1, round(12 * SIZE / self.canvas.frame().height()))
         panes = duplicate(self.panes, selected, gap)
         self.commit_edit(panes, first, indices=set(range(first, len(panes))))
+
+    def copy_selection(self):
+        if self.canvas.indices and not self.picking:
+            self.copied_panes = [self.panes[i] for i in sorted(self.canvas.indices)]
+            self.copied_direction = self.direction
+            self.hint.setText(f'已复制 {len(self.copied_panes)} 个格子')
+
+    def paste_selection(self):
+        if not self.copied_panes or self.picking:
+            return
+        first = len(self.panes)
+        gap = max(1, round(12 * SIZE / self.canvas.frame().height()))
+        panes = paste_panes(self.panes, self.copied_panes, gap,
+                            keep_sources=self.copied_direction == self.direction)
+        if self.canvas.tool or self.canvas.style_panes:
+            self.sync(self.canvas.index, self.canvas.indices)
+        self.commit_edit(panes, first, indices=set(range(first, len(panes))))
+
+    def set_drawing_ratio(self, ratio):
+        canvas = self.canvas
+        canvas.creation_ratio = ratio
+        if (ratio is None or canvas.locked or self.picking or not canvas.indices
+                or canvas.tool or canvas.style_panes):
+            return
+        frame = canvas.frame()
+        if frame.isEmpty():
+            return
+        ratio *= frame.height() / frame.width()
+        panes = list(self.panes)
+        for index in canvas.indices:
+            pane = panes[index]
+            x, y, right, bottom = pane.box
+            width, height = right - x, bottom - y
+            fitted_height = min(height, width / ratio)
+            panes[index] = replace(pane, box=(x, y, x + round(fitted_height * ratio), y + round(fitted_height)))
+        if issue := problem(panes, draft=True):
+            self.hint.setText(f'无法调整比例 · {issue}')
+        else:
+            self.commit_edit(panes, canvas.index, indices=canvas.indices)
+        canvas.setFocus()
 
     def set_grid_visible(self, visible):
         self.canvas.show_grid = visible

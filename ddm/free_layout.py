@@ -121,11 +121,17 @@ def new_numbers(panes, incoming):
 def duplicate(panes, indices, gap):
     """Place a selected copy below the originals. Overlaps can be resolved before saving."""
     selected = [panes[i] for i in sorted(indices)]
+    return paste_panes(panes, selected, gap, keep_sources=True)
+
+
+def paste_panes(panes, selected, gap, *, keep_sources):
     numbers = new_numbers(panes, selected)
+    sources = {p.number for p in panes if p.kind == '画面'} if keep_sources else set()
     last_group = max((p.group for p in panes), default=0)
     groups = {g: last_group + i for i, g in enumerate(sorted({p.group for p in selected if p.group}), 1)}
     copies = [replace(p, number=numbers[p.kind, p.number], group=groups.get(p.group, 0),
-                      source=numbers.get(('画面', p.source), p.source)) for p in selected]
+                      source=numbers.get(('画面', p.source), p.source if p.source in sources else 0))
+              for p in selected]
     _, top, _, bottom = bounds(copies)
     return [*panes, *translated(copies, range(len(copies)), 0, bottom-top+gap)]
 
