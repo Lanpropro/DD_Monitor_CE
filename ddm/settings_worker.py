@@ -154,6 +154,13 @@ def run_worker():
             send({'kind': 'host-screen', 'screen_origin': self.screen().geometry().topLeft().toTuple(),
                   'geometry': [origin.x(), origin.y(), container.width(), container.height()]})
 
+        def _open_search_result(self, index, section, label):
+            if index in host_api.HOST_PAGES:
+                self.nav.setCurrentRow(index)
+                send({'kind': 'host-find-setting', 'index': index, 'section': section, 'label': label})
+            else:
+                super()._open_search_result(index, section, label)
+
         def _on_page_changed(self, index):
             if index not in host_api.HOST_PAGES:
                 super()._on_page_changed(index)

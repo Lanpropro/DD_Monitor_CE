@@ -31,6 +31,7 @@ def embedded_page_indices(action):
         'embed-coordinates-cross-screen': ('appearance', 'appearance', 'updates', 'updates',
                                            'general', 'recording', 'recording', 'appearance'),
         'embed-update-retry': ('general', 'updates'),
+        'embed-search': ('appearance', 'appearance'),
         'embed-appearance': ('appearance', 'general', 'appearance', 'plugins', 'appearance'),
     }
     sequence = 'embed-coordinates' if action == 'embed-coordinates-secondary' else action
@@ -225,7 +226,10 @@ def child(action):
                 else:
                     self.reject()
                 return
-            self.nav.setCurrentRow(index)
+            if action == 'embed-search':
+                self._open_search_result(index, '控制栏', '非全屏时自动收起控制栏')
+            else:
+                self.nav.setCurrentRow(index)
             if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
                 control = self.shortcut_page.wheel_speed
                 control.setCurrentIndex(control.findData(3))
@@ -912,6 +916,13 @@ def check_host_application(app, action='save', *, installed_controls=False):
                             page.windowed_transparent_controls.click()
                             page.windowed_auto_hide_controls.click()
                 assert session.dialog.nav.currentRow() == (message['index'] if message['index'] in settings_process.HOST_PAGES else -1)
+                if action == 'embed-search':
+                    page = session.dialog.appearance_page
+                    target = page.windowed_auto_hide_controls
+                    viewport = page.scroll.viewport()
+                    assert page.scroll.verticalScrollBar().value() > 0
+                    assert viewport.rect().contains(target.mapTo(viewport, target.rect().center()))
+                    page.scroll.verticalScrollBar().setValue(0)
                 if message['index'] in settings_process.HOST_PAGES:
                     if action == 'embed-scroll' or (cross_screen and message['index'] == PAGE_INDEX['updates']):
                         from ctypes import wintypes
@@ -1084,7 +1095,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                     assert window.settings['settings_wheel_speed'] == 3
                 assert getattr(window, '_settings_host', None) is None, 'Host pages leaked after close'
                 assert window.settings['default_volume'] == 17
-                assert window.settings['auto_update'] is (action not in ('embed-footer', 'embed-appearance'))
+                assert window.settings['auto_update'] is (action not in ('embed-footer', 'embed-appearance', 'embed-search'))
                 if action == 'embed-appearance':
                     assert window.settings['windowed_transparent_controls']
                     assert window.settings['windowed_auto_hide_controls']
@@ -1404,6 +1415,11 @@ def main():
         check_theme_sync(app)
         return 0
     check_nonblocking_online_close(app)
+    if sys.argv[1:] == ['--search-native']:
+        assert app.platformName() == 'windows'
+        check_host_application(app, 'embed-search')
+        print('PASS: settings search reveals an embedded option on first load and on the current page')
+        return 0
     if sys.argv[1:] == ['--scroll-native']:
         assert app.platformName() == 'windows'
         check_host_application(app, 'embed-scroll')

@@ -50,22 +50,33 @@ class SettingsNavigationTests(unittest.TestCase):
         self.dialog.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
-    def test_grouped_search_keeps_page_indices_and_laziness(self):
+    def test_search_lists_settings_and_keeps_categories_and_pages_lazy(self):
         nav = self.dialog.nav
         self.assertEqual(nav.count(), 11)
         self.assertEqual(nav.item(PAGE_INDEX['diagnostics']).data(Qt.UserRole), "diagnostics")
         self.assertFalse(self.dialog._loaded_pages)
         self.assertEqual([nav.item(i).data(Qt.UserRole) for i in range(nav.count())],
                          [key for key, _label in self.dialog.PAGES])
-        self.navigation.search.setText('lu zhi')
-        self.assertFalse(nav.isRowHidden(3))
-        self.assertEqual(self.navigation.heading(3), '观看与互动')
-        self.assertTrue(nav.isRowHidden(2))
-        nav.setCurrentRow(3)
+        search = self.navigation.search
+        search.setFocus()
+        search.setText('外观')
+        self.assertEqual(search.results.item(0).text(), '没有匹配的设置项')
+        search.setText('shi pin ma lv')
+        self.assertIn('视频码率', search.results.item(0).text())
+        self.assertIn('录制 › 本体录制与编码', search.results.item(0).text())
+        self.assertFalse(self.dialog._loaded_pages)
+        self.assertTrue(all(not nav.isRowHidden(i) for i in range(nav.count())))
+        QTest.keyClick(search.completer().popup(), Qt.Key_Return)
+        APP.processEvents()
+        self.assertEqual(nav.currentRow(), 3)
         self.assertEqual(self.dialog.stack.currentIndex(), 3)
         self.assertEqual(list(self.dialog._loaded_pages), [3])
-        self.navigation.search.setText('no-such-setting')
-        self.assertTrue(self.navigation.empty_hint.isVisible())
+        self.assertEqual(search.text(), '')
+        search.setFocus()
+        search.setText('no-such-setting')
+        self.assertEqual(search.results.item(0).text(), '没有匹配的设置项')
+        self.assertFalse(search.results.item(0).isEnabled())
+        QTest.keyClick(search.completer().popup(), Qt.Key_Escape)
         QTest.mouseClick(self.navigation.rail_button, Qt.LeftButton)
         self.assertTrue(self.navigation.search.isVisible())
         self.assertTrue(all(not nav.isRowHidden(i) for i in range(nav.count())))
@@ -77,6 +88,23 @@ class SettingsNavigationTests(unittest.TestCase):
         nav.setCurrentRow(2)
         self.assertEqual(self.dialog.stack.currentWidget(), self.dialog.danmaku_page)
         self.assertTrue(self.navigation.collapsed)
+
+    def test_search_scrolls_to_the_item_on_the_current_page(self):
+        search = self.navigation.search
+        scroll = self.dialog.general_scroll
+        self.dialog.resize(760, 530)
+        APP.processEvents()
+        search.setFocus()
+        search.setText('截图保存目录')
+        self.assertEqual(search.results.rowCount(), 1)
+        popup = search.completer().popup()
+        QTest.mouseClick(popup.viewport(), Qt.LeftButton,
+                         pos=popup.visualRect(popup.model().index(0, 0)).center())
+        QTest.qWait(30)
+        directory = self.dialog.general_page.screenshot_directory
+        self.assertGreater(scroll.verticalScrollBar().value(), 0)
+        self.assertTrue(scroll.viewport().rect().contains(directory.mapTo(scroll.viewport(), directory.rect().center())))
+        self.assertFalse(self.dialog._loaded_pages)
 
     def test_streamer_cards_keep_two_native_configs_and_split_display_groups(self):
         rooms = {'1001': {'name': '主播甲', 'followed': True, 'platform': 'B 站',
@@ -98,7 +126,6 @@ class SettingsNavigationTests(unittest.TestCase):
                    'huya:1001': [{'qn': 2000, 'label': '蓝光'}, {'qn': 1, 'label': '原画'}]}
         dialog.streamerQualityRequested.connect(
             lambda key, token: dialog.receive_streamer_quality(key, token, options[key], ''))
-        dialog.navigation.search.setText('zbjk')
         page_index = PAGE_INDEX['streamer_defaults']
         self.assertEqual(page_index, PAGE_INDEX['shortcuts'] + 1)
         self.assertEqual(dialog.nav.item(page_index).text(), '主播监控')
