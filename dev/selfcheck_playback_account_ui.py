@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 from ddm import app as app_module, bili, theme
 from ddm.account_dialog import AccountPlatformDialog
@@ -65,6 +66,21 @@ def check(app, owner):
     context = PluginContext(owner.plugins, 'fixture')
     context.register_platform(p)
     assert p.label in owner._account_platforms() and p.label not in owner._follow_platforms()
+    visited = []
+    def select_in_login_window(dlg):
+        dlg.show()
+        app.processEvents()
+        picker = dlg.account_bar.platform
+        if picker.buttons[p.kind].isVisible():
+            QTest.mouseClick(picker.buttons[p.kind], Qt.LeftButton)
+        else:
+            picker.actions[p.kind].trigger()
+        visited.append((dlg.kind, dlg.page.backend, dlg.page.parentWidget() is dlg.pages))
+        return QDialog.Rejected
+    with patch('ddm.login.LoginWindow.start_login', autospec=True), \
+            patch.object(AccountPlatformDialog, 'exec', select_in_login_window):
+        QTest.mouseClick(owner.sidebar.account_row, Qt.LeftButton)
+    assert visited == [(p.kind, b, True)] and not b.started.is_set()
     with patch.dict(os.environ, {'DDM_NO_SAVE': '0'}), patch('ddm.account_store.AccountStore') as store:
         owner._restore_platform_accounts()
         assert p.kind not in [call.args[0] for call in store.call_args_list]
