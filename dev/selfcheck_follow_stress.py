@@ -7,6 +7,7 @@ import time
 import faulthandler
 from contextlib import ExitStack
 from unittest.mock import Mock, patch
+from requests import Response
 
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -19,6 +20,40 @@ from ddm.app import MainWindow
 from ddm.account_dialog import AccountPlatformDialog
 from ddm.dialogs import FollowImportDialog
 from ddm.widgets import RoomStrip
+
+
+def check_follow_responses():
+    html = Response()
+    html.status_code = 200
+    html._content = b'<html>temporary error</html>'
+    valid = Mock(json=lambda: {'code': 0, 'data': {'list': [{'mid': 10, 'uname': 'Anchor'}]}})
+    with patch.object(bili.requests, 'get', side_effect=[html, valid]) as get:
+        assert bili.following(123) == [{'uid': 10, 'uname': 'Anchor'}]
+        assert get.call_count == 2 and get.call_args_list[0] == get.call_args_list[1]
+
+    empty = Response()
+    empty.status_code = 200
+    empty._content = b''
+    with patch.object(bili.requests, 'post', return_value=empty) as post:
+        try:
+            bili._live_by_uids([10])
+        except RuntimeError as error:
+            assert 'B 站直播间信息' in str(error) and 'HTTP 200' in str(error)
+        else:
+            raise AssertionError('Invalid live lookup must surface a stage-specific failure')
+        assert post.call_count == 2
+
+    blocked = Response()
+    blocked.status_code = 412
+    blocked._content = b'<html>blocked</html>'
+    with patch.object(bili.requests, 'get', return_value=blocked) as get:
+        try:
+            bili.following(123)
+        except RuntimeError as error:
+            assert '第 1 页' in str(error) and 'HTTP 412' in str(error)
+        else:
+            raise AssertionError('HTTP errors must surface their status')
+        get.assert_called_once()
 
 
 def check_edge_cases():
@@ -64,6 +99,7 @@ def main():
     app = QApplication([])
     app.setQuitOnLastWindowClosed(False)
     app.setStyleSheet(theme.qss())
+    check_follow_responses()
     check_edge_cases()
     report = {'fixture_follows': 3000, 'fixture_rooms': 750, 'stages': {}}
     calls = []
