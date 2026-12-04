@@ -456,7 +456,7 @@ class MainWindow(QMainWindow):
         self.plugins.load_bili_interaction()
         self.plugins.load()
         for tile in self.wall.tiles:
-            self.plugins.attach_tile(tile)
+            self.plugins.attach_tile(tile, startup=True)
         self.refresh_skin()
         self._restore_platform_accounts()
         self._sync_platform_rooms()
