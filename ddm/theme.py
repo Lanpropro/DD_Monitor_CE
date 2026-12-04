@@ -519,6 +519,10 @@ def _light_style(widget):
     }.get(name, '')
 
 
+_THEME_EVENTS = frozenset((QEvent.Polish, QEvent.ParentChange, QEvent.MouseButtonPress,
+                           QEvent.Enter, QEvent.Leave, QEvent.HoverEnter, QEvent.HoverLeave, QEvent.Paint))
+
+
 class ThemeSignals(QObject):
     changed = Signal(str)
 
@@ -549,6 +553,8 @@ class ThemeSignals(QObject):
 
     def eventFilter(self, widget, event):
         kind = event.type()
+        if kind not in _THEME_EVENTS:
+            return False
         if (kind in (QEvent.Polish, QEvent.ParentChange) and isinstance(widget, QWidget)
                 and widget.isWindow() and (kind == QEvent.Polish or widget.testAttribute(Qt.WA_WState_Polished))):
             from .window_chrome import install_window_chrome
