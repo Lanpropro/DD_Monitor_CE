@@ -163,10 +163,10 @@ class TilePlayer(QObject):
             return None
 
     def _log(self, level, prefix, message):
-        if (self.stream_profile == "douyu" and level in ("error", "fatal")
+        if (self.stream_profile in ("douyu", "m3u_cctv_clear") and level in ("error", "fatal")
                 and prefix == "curl" and "transfer failed" in message):
             self._source_read_error = True
-        if level in ("error", "fatal") and self.stream_profile in ("huya", "douyu"):
+        if level in ("error", "fatal") and self.stream_profile in ("huya", "douyu", "m3u_cctv_clear"):
             status = re.search(r"HTTP(?:/\d(?:\.\d)?| error)?\s+([45]\d\d)", message, re.I)
             if status and not self.source_failure:
                 self.source_failure = "HTTP_" + status[1]
@@ -243,7 +243,7 @@ class TilePlayer(QObject):
             self._decode_tried = {self.decode_mode}
         first_play = self._play_request is None
         self._play_request = (url, profile, dict(headers or {}), options)
-        if first_play:
+        if first_play or profile == "m3u_cctv_clear":
             self._startup_buffering = True
         self._play_media(url, profile, headers, options)
 
@@ -264,7 +264,8 @@ class TilePlayer(QObject):
         self._decode_stall_ticks = 0
         overseas = profile in OVERSEAS_PLATFORMS
         qie_hls = profile == "qie" and urlsplit(url).path.lower().endswith(".m3u8")
-        hls = is_hls_profile(profile) or profile in ("huya", "douyu", "douyin") or overseas or qie_hls
+        clear_hls = profile == "m3u_cctv_clear" and not self.silent
+        hls = is_hls_profile(profile) or profile in ("huya", "douyu", "douyin") or overseas or qie_hls or clear_hls
         self._picture_limit = 20 if overseas else 8 if hls and profile != "douyu" else self.FROZEN_TICKS
         self._buffer_limit = 20 if overseas else 6
         default_profile = "app" if profile.startswith("app") else "web"
@@ -711,11 +712,16 @@ class TilePlayer(QObject):
         limit = self._buffer_limit
         if self.stream_profile == "douyin" and self._startup_buffering:
             limit = self.DOUYIN_STARTUP_BUFFER_TICKS
-        if (self.stream_profile in BUFFERED_PROFILES and not ended
+        clear_refill = self.stream_profile == "m3u_cctv_clear" and not self._startup_buffering
+        if ((clear_refill or self.stream_profile in BUFFERED_PROFILES) and not ended
                 and self._prop("paused-for-cache", False) and not self.silent
                 and not self._source_read_error and not self.source_failure):
-            cache = self._prop("demuxer-cache-state", {}) or {}
-            limit = self._refill_watch.wait_limit(limit, cache.get("cache-end"))
+            if clear_refill:
+                # A single slow HLS segment can leave cache-end stationary until it arrives.
+                limit = RefillWatch.MAX_REFILL_TICKS
+            else:
+                cache = self._prop("demuxer-cache-state", {}) or {}
+                limit = self._refill_watch.wait_limit(limit, cache.get("cache-end"))
         if self._stall_ticks >= limit:
             self._set_state("error")
         elif self._stall_ticks >= 2:

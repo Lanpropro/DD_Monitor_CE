@@ -16,6 +16,38 @@ from ddm.playback_recovery import PlaybackRecovery
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_clear_feed_cache_pause_after_start_has_bounded_grace(self):
+        from ddm.player import TilePlayer
+        from ddm.live_buffering import RefillWatch
+
+        for case, ticks in (('refill', RefillWatch.MAX_REFILL_TICKS), ('first-open', 6),
+                            ('preview', 6), ('ordinary-m3u', 6), ('http-error', 6),
+                            ('read-error', 6), ('no-cache-pause', 6), ('eof', 3), ('idle', 3)):
+            with self.subTest(case=case):
+                props = {'time-pos': 5., 'vo-configured': True, 'paused-for-cache': case != 'no-cache-pause',
+                         'eof-reached': case == 'eof', 'idle-active': case == 'idle'}
+                player = SimpleNamespace(paused=False, _released=False, _media='input', _hls_proxy=None,
+                    _recover_decoder=lambda: False, _last_time=5., _buffer_limit=6, _stall_ticks=0,
+                    _set_state=Mock(), _prop=props.get, _startup_buffering=case == 'first-open',
+                    stream_profile='m3u' if case == 'ordinary-m3u' else 'm3u_cctv_clear',
+                    silent=case == 'preview', _source_read_error=case == 'read-error',
+                    source_failure='HTTP_403' if case == 'http-error' else '',
+                    report_video_resolution=False, state='buffering')
+                for _ in range(ticks - 1):
+                    TilePlayer._check(player)
+                self.assertNotIn(('error',), [call.args for call in player._set_state.call_args_list])
+                TilePlayer._check(player)
+                player._set_state.assert_called_with('error')
+                if case == 'refill':
+                    props.update({'time-pos': 5.5, 'paused-for-cache': False})
+                    TilePlayer._check(player)
+                    player._set_state.assert_called_with('playing')
+                    self.assertEqual(player._stall_ticks, 0)
+                    player.paused = True
+                    for _ in range(ticks):
+                        TilePlayer._check(player)
+                    self.assertEqual(player._stall_ticks, 0)
+
     def test_failure_descriptions_follow_evidence_and_hide_raw_errors(self):
         from ddm.playback_feedback import failure_detail
         for evidence, expected in (

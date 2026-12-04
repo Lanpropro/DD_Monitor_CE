@@ -583,6 +583,21 @@ class LiveBufferingTests(unittest.TestCase):
         self.assertEqual(player.state, 'error')
 
 
+    def test_clear_hls_picture_watch_tolerates_a_gap_but_detects_a_stopped_clock(self):
+        for profile, silent, limit in (('m3u_cctv_clear', False, 8), ('m3u', False, 2),
+                                       ('m3u_cctv_clear', True, 2)):
+            with self.subTest(profile=profile, silent=silent):
+                player = self.player(profile, silent=silent)
+                with patch.object(player, 'bind'), patch.object(player, '_start_pending_media'):
+                    player._play_media('http://fixture.invalid/live.m3u8', profile, {}, ())
+                player.freeze_watch = True
+                with patch.object(player, '_picture_signature', return_value=(11., 11.)):
+                    for _ in range(limit):
+                        self.assertFalse(player._check_picture(True))
+                    self.assertTrue(player._check_picture(True))
+                with patch.object(player, '_picture_signature', return_value=(12., 12.)):
+                    self.assertFalse(player._check_picture(True))
+
     def test_refill_progress_is_owned_by_each_player(self):
         filling, stopped = self.player(), self.player()
         props = {'time-pos': 39.316, 'paused-for-cache': True}
