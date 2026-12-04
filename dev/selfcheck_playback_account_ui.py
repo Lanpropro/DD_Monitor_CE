@@ -209,8 +209,9 @@ def check_embedded(app, owner):
         native.fromWinId.side_effect = lambda _hwnd: QWindow()
         page.login.click()
         wait_for(app, lambda: page.confirm.isVisible())
-        assert page._hwnd == 11 and page.cancel.isVisible()
+        assert page._hwnd == 11 and page.cancel.isVisible() and page.status.text() == '等待扫码确认'
         page.confirm.click()
+        assert page.status.text() == '正在确认登录'
         wait_for(app, lambda: page._hwnd == 12)
         assert '已保留本次登录' in page.hint.text() and backend.state == 'guest'
         page.confirm.click()

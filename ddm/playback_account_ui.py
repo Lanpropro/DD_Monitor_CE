@@ -159,6 +159,8 @@ class PlaybackAccountPage(QDialog):
         }
         if stage in messages:
             self._stage = stage
+            if stage == 'verifying':
+                self.status.setText('正在确认登录')
             self.hint.setText(messages[stage])
 
     def _show_browser(self, hwnd):
@@ -180,6 +182,7 @@ class PlaybackAccountPage(QDialog):
         self._browser.show()
         self.confirm.show()
         self.confirm.setEnabled(True)
+        self.status.setText('等待扫码确认')
         if self._stage not in ('guest', 'verify_unavailable'):
             self.hint.setText('在下方官网点击「登录」并扫码，手机确认后点「确认登录」。')
 
@@ -200,6 +203,7 @@ class PlaybackAccountPage(QDialog):
         if self._worker is not None and self._browser is not None:
             self._remove_browser()
             self.confirm.hide()
+            self.status.setText('正在确认登录')
             self.hint.setText('正在向官网确认登录状态…')
             self._worker.confirmation.set()
 
