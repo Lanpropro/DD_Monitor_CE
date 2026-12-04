@@ -176,7 +176,12 @@ class PlaybackAccountPage(QDialog):
             self.cancel_read()
             return
         self._hwnd, self._foreign = hwnd, window
-        self._browser = QWidget.createWindowContainer(window, self)
+        insets = getattr(self.backend, 'login_window_insets', None)
+        if callable(insets):
+            from .embedded_login_viewport import EmbeddedLoginViewport
+            self._browser = EmbeddedLoginViewport(window, lambda: insets(hwnd), self)
+        else:
+            self._browser = QWidget.createWindowContainer(window, self)
         self._browser.setFocusPolicy(Qt.StrongFocus)
         self.browser_box.addWidget(self._browser)
         self._browser.show()
@@ -184,7 +189,7 @@ class PlaybackAccountPage(QDialog):
         self.confirm.setEnabled(True)
         self.status.setText('等待扫码确认')
         if self._stage not in ('guest', 'verify_unavailable'):
-            self.hint.setText('在下方官网点击「登录」并扫码，手机确认后点「确认登录」。')
+            self.hint.setText(f'在下方{self.platform_label}官网点击「登录」并扫码，手机确认后点「确认登录」。')
 
     def _remove_browser(self):
         if self._browser is None:

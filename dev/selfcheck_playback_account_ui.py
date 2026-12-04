@@ -186,6 +186,9 @@ def check_embedded(app, owner):
         def owns_login_window(self, hwnd):
             return hwnd in (11, 12)
 
+        def login_window_insets(self, hwnd):
+            return (6, 30, 6, 6) if self.owns_login_window(hwnd) else None
+
         def begin_embedded_login(self, window, confirm, status):
             window(1234)  # A stale callback must never embed a different window.
             window(11)
@@ -210,6 +213,20 @@ def check_embedded(app, owner):
         page.login.click()
         wait_for(app, lambda: page.confirm.isVisible())
         assert page._hwnd == 11 and page.cancel.isVisible() and page.status.text() == '等待扫码确认'
+        viewport = page._browser
+        wait_for(app, lambda: viewport._container.y() < 0)
+        from math import ceil
+        top = ceil(30 / viewport.devicePixelRatioF())
+        side = ceil(6 / viewport.devicePixelRatioF())
+        def check_frame():
+            frame = viewport._container.geometry()
+            assert (frame.x(), frame.y()) == (-side, -top)
+            assert (frame.width(), frame.height()) == (viewport.width() + side * 2,
+                                                       viewport.height() + top + side)
+        check_frame()
+        page.resize(730, 460)
+        app.processEvents()
+        check_frame()
         page.confirm.click()
         assert page.status.text() == '正在确认登录'
         wait_for(app, lambda: page._hwnd == 12)
