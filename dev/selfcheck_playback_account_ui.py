@@ -264,6 +264,10 @@ def check_tencent_account_row(app, owner):
     expected = QIcon(str(ROOT / 'assets/platforms/tencent_video.ico'))
     assert len(expected.availableSizes()) >= 4
     assert tabs.buttons[p.kind].icon().pixmap(18).toImage() == expected.pixmap(18).toImage()
+    for size in expected.availableSizes():
+        mark = expected.pixmap(size).toImage()
+        assert mark.pixelColor(0, 0).alpha() == mark.pixelColor(mark.width()-1, mark.height()-1).alpha() == 0
+        assert mark.pixelColor(mark.width()*2//5, mark.height()//2).getRgb() == (255, 255, 255, 255)
     with (patch.object(owner, '_account_platforms', return_value={p.label:p}),
           patch.object(owner.stream_playback, 'platform_account_changed') as restarted):
         owner._render_account()
