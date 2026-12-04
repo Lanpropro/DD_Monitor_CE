@@ -178,6 +178,51 @@ def check(app, owner):
         page.deleteLater()
 
 
+def check_embedded(app, owner):
+    from PySide6.QtGui import QWindow
+    from ddm import playback_account_ui
+
+    class EmbeddedAccount(FixtureAccount):
+        def owns_login_window(self, hwnd):
+            return hwnd in (11, 12)
+
+        def begin_embedded_login(self, window, confirm, status):
+            window(1234)  # A stale callback must never embed a different window.
+            window(11)
+            assert confirm.wait(4)
+            status('verifying')
+            confirm.clear()
+            status('verify_unavailable')
+            window(12)
+            assert confirm.wait(4)
+            self.state = 'verified'
+            self.identity_generation += 1
+
+    backend = EmbeddedAccount()
+    provider = SimpleNamespace(kind='fixture', label='测试', playback_account=backend)
+    page = playback_account_ui.PlaybackAccountPage(provider, owner)
+    changed = []
+    page.identityChanged.connect(lambda: changed.append(backend.status()))
+    page.show()
+    app.processEvents()
+    with patch.object(playback_account_ui, 'QWindow') as native:
+        native.fromWinId.side_effect = lambda _hwnd: QWindow()
+        page.login.click()
+        wait_for(app, lambda: page.confirm.isVisible())
+        assert page._hwnd == 11 and page.cancel.isVisible()
+        page.confirm.click()
+        wait_for(app, lambda: page._hwnd == 12)
+        assert '已保留本次登录' in page.hint.text() and backend.state == 'guest'
+        page.confirm.click()
+        wait_for(app, lambda: page._worker is None)
+        assert [c.args[0] for c in native.fromWinId.call_args_list] == [11, 12]
+        assert page._browser is None and page.confirm.isHidden()
+        assert changed == ['verified'] and page.status.text() == '已登录'
+    page.close()
+    page.deleteLater()
+    app.processEvents()
+
+
 if __name__ == '__main__':
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication([])
@@ -188,6 +233,7 @@ if __name__ == '__main__':
         owner = app_module.MainWindow([], [], state={'plugins_enabled': []})
     try:
         check(app, owner)
+        check_embedded(app, owner)
     finally:
         owner.close()
         app.processEvents()

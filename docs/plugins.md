@@ -44,6 +44,8 @@
 
 `context.account_browser_directory()` 提供当前插件在监控室数据目录内的浏览器资料位置。开启 `DDM_NO_SAVE=1` 时返回 `None`，插件自行建立并回收临时资料。旧宿主缺少这个接口时，腾讯插件按访客播放。
 
+Windows 插件可提供 `begin_embedded_login(on_window, confirm_event, on_status)` 和 `owns_login_window(hwnd)` 来复用统一账号页。插件在后台启动专属官网登录窗口并回报其句柄，宿主在界面线程核验归属后挂载。用户点击「确认登录」后由插件确认官网状态；若状态未确认，插件可以用本次资料重新呈现窗口。取消或切换平台时释放本次窗口。
+
 需要在切档时沿用官网页面的平台可以实现 `release_playback_session(owner)`，并让 `play_url` 或 `play_url_for_codec` 接收可选的 `playback_session` 关键字参数。主页为每个格子的当前房间分配标识，切档时沿用，停止或换房时释放。并行格使用独立标识。
 
 平台可选提供`browser_login_url`、`browser_cookie_domains`、`browser_account_info(session, cancelled)`与`browser_follow_rooms(session, cancelled)`。

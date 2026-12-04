@@ -1,6 +1,9 @@
-"""平台自管的官网播放账号，仅展示登录状态。"""
-from PySide6.QtCore import QThread, QTimer, Signal
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
+"""在统一账号页显示平台的官网扫码窗口和播放账号状态。"""
+from threading import Event
+
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QWindow
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .ui.basics import ActionButton
 
@@ -14,14 +17,21 @@ _STATES = {
 
 
 class _AccountOperation(QThread):
-    def __init__(self, operation, parent):
+    windowReady = Signal(object)
+    stageChanged = Signal(str)
+
+    def __init__(self, operation, parent, *, embedded=False):
         super().__init__(parent)
         self.operation = operation
         self.failed = False
+        self.confirmation = Event() if embedded else None
 
     def run(self):
         try:
-            self.operation()
+            if self.confirmation is None:
+                self.operation()
+            else:
+                self.operation(self.windowReady.emit, self.confirmation, self.stageChanged.emit)
         except Exception:
             # Provider errors can contain private browser URLs.
             self.failed = True
@@ -41,9 +51,15 @@ class PlaybackAccountPage(QDialog):
         self._interactive_read = False
         self._generation = None
         self._state = None
+        self._embedded_login = getattr(self.backend, 'begin_embedded_login', None)
+        self._browser = None
+        self._foreign = None
+        self._hwnd = None
+        self._stage = ''
+        self._previous_size = None
+        self._login_size = None
         self.resize(500, 216)
         box = QVBoxLayout(self)
-        box.addStretch()
         self.status = QLabel(self)
         self.status.setObjectName('AppTitle')
         box.addWidget(self.status)
@@ -51,6 +67,8 @@ class PlaybackAccountPage(QDialog):
         self.hint.setWordWrap(True)
         self.hint.setObjectName('SettingsHint')
         box.addWidget(self.hint)
+        self.browser_box = QVBoxLayout()
+        box.addLayout(self.browser_box, 1)
         row = QHBoxLayout()
         self.login = ActionButton('官网扫码登录')
         self.login.clicked.connect(self.start_login)
@@ -60,12 +78,13 @@ class PlaybackAccountPage(QDialog):
         self.refresh.clicked.connect(self.refresh_status)
         self.cancel = ActionButton('取消等待')
         self.cancel.clicked.connect(self.cancel_read)
-        for button in (self.login, self.logout, self.refresh, self.cancel):
+        self.confirm = ActionButton('确认登录')
+        self.confirm.clicked.connect(self.confirm_login)
+        for button in (self.login, self.logout, self.refresh, self.confirm, self.cancel):
             button.setAutoDefault(False)
             row.addWidget(button)
         row.addStretch()
         box.addLayout(row)
-        box.addStretch()
         self._cancel_timer = QTimer(self)
         self._cancel_timer.setInterval(150)
         self._cancel_timer.timeout.connect(self.backend.cancel_login)
@@ -74,12 +93,14 @@ class PlaybackAccountPage(QDialog):
     def refresh_status(self):
         state = self.backend.status()
         self.status.setText(_STATES.get(state, '暂时无法确认登录状态'))
-        self.hint.setText(f'在{self.platform_label}官网扫码登录后，关闭专用窗口。监控室会确认登录状态并用于此平台直播。')
+        self.hint.setText('点击「官网扫码登录」，在这里打开官网。' if self._embedded_login else
+                          f'在{self.platform_label}官网扫码登录后，关闭专用窗口。监控室会确认登录状态并用于此平台直播。')
         self.login.setText('更换账号' if state == 'verified' else '官网扫码登录')
         self.login.show()
         self.logout.setVisible(state in ('verified', 'saved', 'expired'))
         self.refresh.show()
         self.cancel.hide()
+        self.confirm.hide()
         if state != self._state:
             self._state = state
             self.stateChanged.emit()
@@ -100,16 +121,92 @@ class PlaybackAccountPage(QDialog):
         self.refresh.hide()
         self.cancel.setVisible(login)
         self.cancel.setEnabled(True)
-        self.hint.setText(f'请在{self.platform_label}官网完成扫码登录，然后关闭专用窗口，监控室会确认登录状态。'
-                          if login else '正在退出登录…')
-        worker = self._worker = _AccountOperation(self.backend.begin_login if login else self.backend.logout, self)
+        self._stage = ''
+        operation = self.backend.logout
+        if login:
+            operation = self._embedded_login or self.backend.begin_login
+            if self._embedded_login:
+                dialog = self.window()
+                self._previous_size = dialog.size()
+                available = dialog.screen().availableGeometry()
+                dialog.resize(min(max(dialog.width(), 840), available.width() - 24),
+                              min(max(dialog.height(), 640), available.height() - 40))
+                self._login_size = dialog.size()
+                center = getattr(dialog, '_center_on_owner', None)
+                if center is not None:
+                    center()
+            self.hint.setText('正在打开官网登录页…' if self._embedded_login else
+                              f'请在{self.platform_label}官网完成扫码登录，然后关闭专用窗口，监控室会确认登录状态。')
+        else:
+            self.hint.setText('正在退出登录…')
+        worker = self._worker = _AccountOperation(operation, self, embedded=bool(login and self._embedded_login))
+        worker.windowReady.connect(self._show_browser)
+        worker.stageChanged.connect(self._login_stage)
         worker.finished.connect(self._finished)
         worker.finished.connect(worker.deleteLater)
         self.busyChanged.emit(True)
         worker.start()
 
+    def _login_stage(self, stage):
+        if self.sender() is not self._worker or self._cancel_timer.isActive():
+            return
+        messages = {
+            'verifying': '正在向官网确认登录状态…',
+            'guest': '官网仍显示访客。请在下方官网确认扫码已经完成，再点「确认登录」。',
+            'verify_unavailable': '暂时无法确认账号。已保留本次登录，可以再次点「确认登录」。',
+            'native_unavailable': '无法在这里打开官网登录页。请确认本机已安装 Chrome 或 Edge。',
+            'timeout': '本次登录等待已超时，请重新打开扫码登录。',
+        }
+        if stage in messages:
+            self._stage = stage
+            self.hint.setText(messages[stage])
+
+    def _show_browser(self, hwnd):
+        if self.sender() is not self._worker or self._cancel_timer.isActive():
+            return
+        if not self.backend.owns_login_window(hwnd):
+            return
+        self._remove_browser()
+        window = QWindow.fromWinId(hwnd)
+        if window is None:
+            self._stage = 'native_unavailable'
+            self.hint.setText('当前窗口无法显示官网登录页。')
+            self.cancel_read()
+            return
+        self._hwnd, self._foreign = hwnd, window
+        self._browser = QWidget.createWindowContainer(window, self)
+        self._browser.setFocusPolicy(Qt.StrongFocus)
+        self.browser_box.addWidget(self._browser)
+        self._browser.show()
+        self.confirm.show()
+        self.confirm.setEnabled(True)
+        if self._stage not in ('guest', 'verify_unavailable'):
+            self.hint.setText('在下方官网点击「登录」并扫码，手机确认后点「确认登录」。')
+
+    def _remove_browser(self):
+        if self._browser is None:
+            return
+        if self.backend.owns_login_window(self._hwnd):
+            self._foreign.hide()
+            self._foreign.setParent(None)
+            self._foreign.hide()
+        self._browser.hide()
+        self.browser_box.removeWidget(self._browser)
+        self._browser.deleteLater()
+        self._foreign.deleteLater()
+        self._browser = self._foreign = self._hwnd = None
+
+    def confirm_login(self):
+        if self._worker is not None and self._browser is not None:
+            self._remove_browser()
+            self.confirm.hide()
+            self.hint.setText('正在向官网确认登录状态…')
+            self._worker.confirmation.set()
+
     def cancel_read(self):
         if self._worker is not None and self._interactive_read:
+            self._remove_browser()
+            self.confirm.hide()
             self.cancel.setEnabled(False)
             self.hint.setText('正在关闭官网窗口…')
             self.backend.cancel_login()
@@ -120,6 +217,11 @@ class PlaybackAccountPage(QDialog):
         worker, self._worker = self._worker, None
         cancelled = self._cancel_timer.isActive()
         self._cancel_timer.stop()
+        self._remove_browser()
+        if self._previous_size is not None:
+            if self.window().size() == self._login_size:
+                self.window().resize(self._previous_size)
+            self._previous_size = self._login_size = None
         logged_in = self._interactive_read
         self._interactive_read = False
         self.refresh_status()
@@ -127,7 +229,10 @@ class PlaybackAccountPage(QDialog):
                    and self._state == ('verified' if logged_in else 'guest'))
         if changed:
             self.identityChanged.emit()
-        if worker.failed:
+        if not changed and self._stage in ('timeout', 'native_unavailable'):
+            self.hint.setText('本次登录等待已超时，请重新打开扫码登录。' if self._stage == 'timeout'
+                              else '无法在这里打开官网登录页。请确认本机已安装 Chrome 或 Edge。')
+        elif worker.failed:
             self.hint.setText('播放会话已切换，旧会话清理未完成。' if changed else '账号操作未完成，请重试。')
         elif logged_in and not changed:
             self.hint.setText('已取消登录。' if cancelled else '官网未确认新的登录，请重试。')
