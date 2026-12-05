@@ -309,6 +309,24 @@ class CardDropTests(unittest.TestCase):
         self.assertIsNone(getattr(incoming, '_card_drop_overlay', None))
         self.assertIsNone(session.ghost)
 
+    def test_wall_pickup_uses_normal_card_size_for_an_oversized_hidden_item(self):
+        self.window.sidebar = self.sidebar
+        point = QPoint(70, 60)
+        _, normal, normal_hotspot = tile_drag_visual(self.tile, point)
+
+        item = self.sidebar.items()[0]
+        self.sidebar.apply_filter('no-matching-room')
+        self.assertTrue(item.isHidden())
+        item.resize(650, item.height())
+        hidden_size = item.size()
+
+        session, snapshot, hotspot = tile_drag_visual(self.tile, point)
+        self.assertIs(session, self.sidebar.drag_session)
+        self.assertEqual(snapshot.deviceIndependentSize(), normal.deviceIndependentSize())
+        self.assertEqual(hotspot, normal_hotspot)
+        self.assertEqual(item.size(), hidden_size)
+        self.assertTrue(item.isHidden())
+
     def test_wall_card_falls_back_to_room_metadata_without_reading_video_pixels(self):
         with patch.object(self.tile.video, 'grab', side_effect=AssertionError('Do not capture native video')):
             session, snapshot, hotspot = tile_drag_visual(self.tile, QPoint(70, 60))
