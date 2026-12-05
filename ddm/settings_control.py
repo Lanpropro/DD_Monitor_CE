@@ -281,6 +281,8 @@ class SettingsControl:
                                        'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action'})
         host.settings.update(updated_settings)
+        if 'bili_live_catchup' in changed_keys:
+            host.stream_playback.apply_live_catchup_default()
         if 'fullscreen_close_action' in changed_keys and host._fullscreen_tile is not None:
             host._fullscreen_tile.controls_control.sync_close_button_tooltip()
         if changed_keys & config_module.FLOAT_GLASS_KEYS:
