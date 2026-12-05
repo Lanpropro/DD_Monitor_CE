@@ -106,6 +106,18 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertTrue(scroll.viewport().rect().contains(directory.mapTo(scroll.viewport(), directory.rect().center())))
         self.assertFalse(self.dialog._loaded_pages)
 
+        search.setFocus()
+        search.setText('zi dong zhui zhen')
+        row = next(search.results.item(i) for i in range(search.results.rowCount())
+                   if search.results.item(i).text().startswith('B 站直播自动追帧'))
+        self.assertIn('常规 › 播放与声音', row.text())
+        search.completer().popup().setCurrentIndex(search.completer().completionModel().index(row.row(), 0))
+        QTest.keyClick(search.completer().popup(), Qt.Key_Return)
+        QTest.qWait(30)
+        catchup = self.dialog.general_page._checks['bili_live_catchup']
+        self.assertTrue(scroll.viewport().rect().contains(catchup.mapTo(scroll.viewport(), catchup.rect().center())))
+        self.assertFalse(catchup.isChecked())
+
     def test_streamer_cards_keep_two_native_configs_and_split_display_groups(self):
         rooms = {'1001': {'name': '主播甲', 'followed': True, 'platform': 'B 站',
                           'folder_id': 'later', 'folder': '音乐', 'folder_order': 1, 'clip_recording_available': True},

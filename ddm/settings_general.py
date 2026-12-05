@@ -169,6 +169,7 @@ class GeneralSettingsPage(QWidget):
         ("sidebar_platform_logos", "显示关注栏平台 Logo"),
         ("wall_seamless", "无边界布局"),
         ("inherit_custom_grid_layout", "切入自定义网格时沿用原布局"),
+        ("bili_live_catchup", "B 站直播自动追帧"),
     ]
 
     def __init__(self, settings: dict, parent=None):
@@ -229,6 +230,8 @@ class GeneralSettingsPage(QWidget):
                 box.setToolTip("交换画面时，弹幕开关和独立样式随主播移动。关闭时，设置留在原格位。")
             if key == "volume_normalization":
                 box.setToolTip("自动调整偏轻或偏响的声音；保存后应用于所有播放格子，仍可独立调节音量。")
+            if key == "bili_live_catchup":
+                box.setToolTip("缓冲积压时短暂加速。画面右键菜单可调整本场直播的选择。")
             if key == "wall_seamless":
                 box.setToolTip("移除画面墙格子之间的间距")
             if key == "inherit_custom_grid_layout":
@@ -277,9 +280,9 @@ class GeneralSettingsPage(QWidget):
         self.normalization_editor = AudioNormalizationEditor(settings.get('volume_normalization_curve'))
         grid.addWidget(self.normalization_editor, row, 0, 1, 2)
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (1, 14, 2, 3, 4, 6, 12, 13), False),
+            ('playback', '播放与声音', (1, 15, 2, 3, 4, 14, 6, 12, 13), False),
             ('following', '关注与预览', (0, 7, 8, 9, 10), False),
-            ('codecs', '编解码', (15,), False),
+            ('codecs', '编解码', (16,), False),
             ('normalization', '音量均衡', (5, row), True),
         ), anchor=self._checks['sidebar_platform_logos'])
         playback = self.sections.section('playback').grid

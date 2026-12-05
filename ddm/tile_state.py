@@ -4,7 +4,7 @@ from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QAction, QPixmap
 from PySide6.QtWidgets import QMenu
 from .auto_quality import AUTO_QUALITY, OVERSEAS_PLATFORMS
-from .config import VIDEO_DANMAKU_SETTING_KEYS, video_danmaku_overrides
+from .config import DEFAULT_SETTINGS, VIDEO_DANMAKU_SETTING_KEYS, video_danmaku_overrides
 from .quality_labels import compact_quality_label, distinguish_quality_labels
 from .streamer_defaults import source_quality_option
 from .widget_support import QUALITY_CHOICES, QUALITY_NAMES, WATCHING_TEXT, _repolish
@@ -16,6 +16,12 @@ class TileState:
         self.ad_preview = None
         self.source_resolution = ''
         self.pending_grid_aspect = None
+        self.live_catchup_override: bool | None = None
+
+    def live_catchup_enabled(self, settings: dict) -> bool:
+        if self.live_catchup_override is not None:
+            return self.live_catchup_override
+        return bool(settings.get("bili_live_catchup", DEFAULT_SETTINGS["bili_live_catchup"]))
 
     def restore_video_danmaku(self, enabled: bool | None = None) -> None:
         host = self.host
@@ -41,6 +47,7 @@ class TileState:
         host = self.host
         self.pending_grid_aspect = None
         host.volume_feedback.hide()
+        self.live_catchup_override = None
         host.room = dict(room or {})
         volume = host.room.pop('_streamer_initial_volume', None)
         if volume is not None:
@@ -252,6 +259,7 @@ class TileState:
     def set_offline(self) -> None:
         """下播：画面清成黑的，格子继续留给这个直播间。"""
         host = self.host
+        self.live_catchup_override = None
         host.room["live"] = False
         host._cover_source = None
         host.set_video_active(False)
