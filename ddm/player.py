@@ -256,7 +256,9 @@ class TilePlayer(QObject):
         session_id = self.play_session = uuid.uuid4().hex[:8]
         self._reported_video_resolution = ''
         self.source_failure = ""
-        self.paused = False
+        start = next((option for option in options if option.startswith("start=")), None)
+        # A positioned load stays paused until replay has synchronized to the first frame.
+        self.paused = start is not None
         self._decoder_error = False
         self._source_read_error = False
         self._refill_watch.reset()
@@ -305,11 +307,11 @@ class TilePlayer(QObject):
         self._set("hwdec", HWDEC[self.decode_mode])
         for name, value in cache_options(profile, silent=self.silent).items():
             self._set(name, value)
-        self._set("pause", False)
+        self._set("pause", self.paused)
         self._set("aid", "no" if self.silent or "audio=no" in options else "auto")
         self._ensure_audio_settings()
         self._media = playback_url
-        self._start_pending_media()
+        self._start_pending_media(start)
         self._last_picture = self._last_time = None
         self._stall_ticks = self._frozen_ticks = 0
         self._set_state("connecting")
@@ -325,9 +327,10 @@ class TilePlayer(QObject):
         if callable(refresh_clip):
             refresh_clip()
 
-    def _start_pending_media(self):
+    def _start_pending_media(self, start=None):
         if self.player is not None and self._media is not None and not self._released:
-            self.player.command("loadfile", self._media, "replace")
+            file_options = () if start is None else (-1, f"{start},hr-seek=yes")
+            self.player.command("loadfile", self._media, "replace", *file_options)
             self._set("pause", self.paused)
 
     def _stop_media(self, next_url=None):
