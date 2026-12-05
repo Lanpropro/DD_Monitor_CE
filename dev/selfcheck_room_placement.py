@@ -22,7 +22,8 @@ class Tile:
         self.danmaku_button = SimpleNamespace(
             isChecked=lambda: bool(self.room.get('video_danmaku_enabled')),
             setChecked=lambda value: self.room.update(video_danmaku_enabled=value))
-        self.state_control = SimpleNamespace(restore_video_danmaku=self.danmaku_button.setChecked)
+        self.state_control = SimpleNamespace(restore_video_danmaku=self.danmaku_button.setChecked,
+                                             live_catchup_override=None)
         self.sync_audio_ui = Mock()
         self.raise_overlays = Mock()
         self._refresh_moved_overlays = Mock()
@@ -31,6 +32,7 @@ class Tile:
 
     def set_room(self, room, *, danmaku_enabled=None):
         self.room = dict(room or {})
+        self.state_control.live_catchup_override = None
         if danmaku_enabled is not None:
             self.room["video_danmaku_enabled"] = danmaku_enabled
         self.volume = self.room.pop('_streamer_initial_volume', self.volume)
@@ -271,6 +273,18 @@ class RoomPlacementTests(unittest.TestCase):
                                      tuple(target.room[key] for key in ('volume', 'muted', 'audio_channel')))
                     for tile in host.wall.tiles:
                         tile.sync_audio_ui.assert_called_once_with()
+
+    def test_fallback_swap_keeps_catchup_choice_with_the_moved_stream(self):
+        first = Tile('1001')
+        second = Tile('1002')
+        first.state_control.live_catchup_override = True
+        second.state_control.live_catchup_override = False
+        host = Host(first, second)
+        host.placement.swap_tiles('1001', second)
+        self.assertEqual(first.room['room_id'], '1002')
+        self.assertIs(first.state_control.live_catchup_override, False)
+        self.assertEqual(second.room['room_id'], '1001')
+        self.assertIs(second.state_control.live_catchup_override, True)
 
     def test_hot_swap_rejects_unready_offline_or_removed_tiles(self):
         for reason in ('unready', 'offline', 'removed'):
