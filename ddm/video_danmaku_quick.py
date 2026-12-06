@@ -7,7 +7,7 @@ from shiboken6 import isValid
 # Animator clocks must follow real time even when the driver disables VSync.
 os.environ.setdefault("QSG_USE_SIMPLE_ANIMATION_DRIVER", "1")
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, QUrl, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRunnable, QTimer, QUrl, Qt
 from PySide6.QtGui import QImage, QRegion, QSurfaceFormat
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickImageProvider, QQuickWindow
@@ -83,6 +83,15 @@ class _CommentImages(QQuickImageProvider):
     def remove_image(self, identifier):
         with self._lock:
             self.images.pop(identifier, None)
+
+
+class _RenderFence(QRunnable):
+    def __init__(self):
+        super().__init__()
+        self.reached = threading.Event()
+
+    def run(self):
+        self.reached.set()
 
 
 _STAGE_QML = b'''import QtQuick
@@ -212,9 +221,44 @@ class _MovingDanmakuWindow(QQuickWindow):
         self._gui_thread = threading.get_ident()
         self._last_frame_release = 0.0
         self._refresh_connection = None
+        self._pace_connection = None
         self.screenChanged.connect(self._follow_screen_refresh)
         self._follow_screen_refresh(self.screen())
-        self.afterFrameEnd.connect(self._pace_render_thread, Qt.DirectConnection)
+
+    def show(self):
+        super().show()
+        if self._pace_connection is None:
+            self._connect_render_pacing()
+
+    def hide(self):
+        self._disconnect_render_pacing()
+        super().hide()
+
+    def grabWindow(self):
+        paced = self._pace_connection is not None
+        self._disconnect_render_pacing()
+        try:
+            return super().grabWindow()
+        finally:
+            if paced:
+                self._connect_render_pacing()
+
+    def _connect_render_pacing(self):
+        self._last_frame_release = 0.0
+        self._pace_connection = self.frameSwapped.connect(self._pace_render_thread, Qt.DirectConnection)
+
+    def _disconnect_render_pacing(self):
+        if self._pace_connection is None:
+            return
+        QObject.disconnect(self._pace_connection)
+        self._pace_connection = None
+        if self.isExposed() and self.isSceneGraphInitialized():
+            # A swap callback may still need the GIL to return. Drain it before
+            # entering a synchronous Qt operation that can hold the GIL.
+            fence = _RenderFence()
+            reached = fence.reached
+            self.scheduleRenderJob(fence, QQuickWindow.NoStage)
+            reached.wait()
 
     def _follow_screen_refresh(self, screen):
         if self._refresh_connection:
