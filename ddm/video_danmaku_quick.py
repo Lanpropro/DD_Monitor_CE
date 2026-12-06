@@ -1,6 +1,7 @@
 """Experimental shared Qt Quick texture layer for native video danmaku."""
 import os
 import threading
+import time
 from shiboken6 import isValid
 
 # Animator clocks must follow real time even when the driver disables VSync.
@@ -208,6 +209,35 @@ class _MovingDanmakuWindow(QQuickWindow):
         self._move_epoch = 0
         self._mask_batch = 0
         self._mask_pending = False
+        self._gui_thread = threading.get_ident()
+        self._last_frame_release = 0.0
+        self._refresh_connection = None
+        self.screenChanged.connect(self._follow_screen_refresh)
+        self._follow_screen_refresh(self.screen())
+        self.afterFrameEnd.connect(self._pace_render_thread, Qt.DirectConnection)
+
+    def _follow_screen_refresh(self, screen):
+        if self._refresh_connection:
+            QObject.disconnect(self._refresh_connection)
+        self._refresh_connection = (
+            screen.refreshRateChanged.connect(self._set_refresh_rate) if screen else None)
+        self._set_refresh_rate(screen.refreshRate() if screen else 60.0)
+
+    def _set_refresh_rate(self, rate):
+        self._frame_period = 1.0 / (rate if rate >= 1.0 else 60.0)
+
+    def _pace_render_thread(self):
+        if threading.get_ident() == self._gui_thread:
+            return  # A non-threaded scene graph must never sleep on the GUI thread.
+        now = time.perf_counter()
+        frame_period = self._frame_period
+        remaining = self._last_frame_release + frame_period - now
+        # Rendering and any DXGI wait have already consumed part of the period.
+        # Leave room for jitter when native VSync is already pacing the window.
+        if remaining > frame_period * .05:
+            time.sleep(remaining)
+            now = time.perf_counter()
+        self._last_frame_release = now
 
     def setMask(self, region):
         self._base_mask = QRegion(region)

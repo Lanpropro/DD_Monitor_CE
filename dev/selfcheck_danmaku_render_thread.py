@@ -16,6 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QScreen
 from PySide6.QtQuick import QQuickItem, QSGNode
 from PySide6.QtWidgets import QApplication, QWidget
 from shiboken6 import isValid
@@ -65,6 +66,8 @@ def main():
     args = parser.parse_args()
     os.environ["DDM_QTQUICK_DANMAKU"] = "1"
     os.environ["DDM_QTQUICK_ANIMATOR"] = "0" if args.backend == "timer" else "1"
+    if args.unthrottled:
+        os.environ["QSG_NO_VSYNC"] = "1"
     app = QApplication([])
     if app.platformName() != "windows":
         print("SKIP: Windows native scene graph required")
@@ -84,7 +87,12 @@ def main():
     parent.show()
     overlay.set_enabled(True)
     overlay.set_active(True)
-    layer = QuickDanmakuLayer(parent)
+    if args.unthrottled:
+        # Keep this regression independent of the desktop's refresh rate.
+        with patch.object(QScreen, "refreshRate", return_value=60.0):
+            layer = QuickDanmakuLayer(parent)
+    else:
+        layer = QuickDanmakuLayer(parent)
     if args.unthrottled:
         surface = layer.window.format()
         surface.setSwapInterval(0)
@@ -101,6 +109,7 @@ def main():
     layer.move(comment.render_id, comment.x, 40, comment.speed)
     probe = MotionProbe(layer.items[comment.render_id]["item"])
     samples = []
+    swaps = []
     ui_thread = threading.get_ident()
 
     def sample():
@@ -108,7 +117,11 @@ def main():
         if x is not None:
             samples.append((time.perf_counter(), x, threading.get_ident()))
 
+    def mark_swap():
+        swaps.append(time.perf_counter())
+
     layer.window.afterRendering.connect(sample, Qt.DirectConnection)
+    layer.window.frameSwapped.connect(mark_swap, Qt.DirectConnection)
     try:
         overlay.set_paused(False)
         settle(app, .08)  # Let initial scene-graph synchronization finish before measuring.
@@ -126,14 +139,25 @@ def main():
         started = time.perf_counter()
         time.sleep(.35)  # Deliberately stop all GUI event processing.
         blocked = time.perf_counter() - started
+        stalled_swaps = [stamp for stamp in swaps if started <= stamp <= started + blocked]
         stalled_samples = list(samples)
         after = stalled_samples[-1][1] if stalled_samples else before
         distance = before - after
         unique = len({round(frame[1], 2) for frame in stalled_samples})
+        swap_rate = p90_gap_ms = None
         if args.backend == "animator":
             assert unique >= 3 and distance > 20, (unique, distance)
             assert all(frame[2] != ui_thread for frame in stalled_samples)
             assert overlay.timer.interval() == 50
+            refresh_rate = 60.0 if args.unthrottled else layer.window.screen().refreshRate()
+            assert len(stalled_swaps) >= 3, stalled_swaps
+            gaps = sorted(b - a for a, b in zip(stalled_swaps, stalled_swaps[1:]))
+            swap_rate = len(gaps) / sum(gaps)
+            p90_gap_ms = gaps[int(.9 * (len(gaps) - 1))] * 1000
+            assert swap_rate <= refresh_rate * 1.12, (swap_rate, refresh_rate)
+            if args.unthrottled:
+                assert swap_rate >= refresh_rate * .8, (swap_rate, refresh_rate)
+                assert p90_gap_ms <= 1800 / refresh_rate, (p90_gap_ms, refresh_rate)
             with patch.object(layer, "move", wraps=layer.move) as move:
                 settle(app, .15)
                 assert move.call_count == 0, "Housekeeping must not drive visual positions"
@@ -174,11 +198,14 @@ def main():
                           "measured_speed_px_s": round(measured_speed, 2),
                           "configured_speed_px_s": 100,
                           "render_frames_during_block": len(stalled_samples),
+                          "qt_swaps_per_second": round(swap_rate, 2) if swap_rate else None,
+                          "qt_swap_gap_p90_ms": round(p90_gap_ms, 2) if p90_gap_ms else None,
                           "unique_scene_positions": unique,
                           "distance_during_block_px": round(distance, 2),
                           "expected_distance_px": round(100 * blocked, 2),
                           "measurement": "off-screen scene graph; not DWM presentation"}))
     finally:
+        layer.window.frameSwapped.disconnect(mark_swap)
         layer.window.afterRendering.disconnect(sample)
         layer.window.hide()
         overlay.clear()
