@@ -3,17 +3,18 @@ import argparse
 import os
 from pathlib import Path
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QEvent, Qt, QUrl
-from PySide6.QtGui import QColor, QTextCharFormat, QTextDocument
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QEvent, QRect, Qt, QUrl
+from PySide6.QtGui import QColor, QFontDatabase, QFontInfo, QTextCharFormat, QTextDocument
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault('DDM_NO_SAVE', '1')
 
 from ddm import theme
+from ddm.danmaku_float_window import DanmakuFloatWindow
 from ddm.danmaku_format import _medal_chip
 from ddm.danmaku_widgets import DanmakuPanel
 
@@ -40,6 +41,69 @@ def bounds(image, color, *, left=0, top=0, bottom=None):
     assert hits, color
     return (min(x for x, _ in hits), min(y for _, y in hits),
             max(x for x, _ in hits), max(y for _, y in hits))
+
+
+def check_alignment(image, badge, dpr, label):
+    _, top, right, bottom = badge
+    midpoint = (top + bottom) / 2
+    padding = round(6 * dpr)
+    offsets = []
+    for ink in (NAME_COLOR, MESSAGE_COLOR):
+        _, ink_top, _, ink_bottom = bounds(image, ink, left=right + 1,
+                                          top=max(0, top - padding), bottom=bottom + padding)
+        offsets.append(midpoint - (ink_top + ink_bottom) / 2)
+    print(f'{label} at {dpr:g}x: badge offsets {offsets!r} device pixels', flush=True)
+    assert max(map(abs, offsets)) <= dpr, (label, offsets, dpr)
+
+
+def check_yahei_alignment(app):
+    if sys.platform != 'win32':
+        return
+    family = 'Microsoft YaHei UI'
+    if family not in QFontDatabase.families():
+        windows_fonts = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts'
+        font_id = QFontDatabase.addApplicationFont(str(windows_fonts / 'msyh.ttc'))
+        assert family in QFontDatabase.applicationFontFamilies(font_id)
+    color = '#3d9fd8'
+    for size in (17, 20):
+        owner = QWidget()
+        owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        owner.resize(540, 210)
+        panel = DanmakuPanel(owner)
+        panel.source_picker = Mock(expanded=False, anchor=Mock(identity=None, face_key=None))
+        panel.source_picker.mix.format_name.side_effect = lambda _, color, size: ('', color)
+        dock = QVBoxLayout(owner)
+        dock.addWidget(panel)
+        floating = DanmakuFloatWindow(owner, None, QRect(20, 20, 340, 220))
+        floating.setAttribute(Qt.WA_ShowWithoutActivating)
+        floating.setAttribute(Qt.WA_DontShowOnScreen)
+        owner.show()
+        panel.apply_style(family, size)
+        panel.add_event({
+            'uname': '九月阴', 'color': NAME_COLOR,
+            'text': '这么急信息没漏就拉了我们再看一遍',
+            'medal': {'name': '笨奶笨', 'level': '24', 'color': color},
+        })
+        document = panel.body.document()
+        assert QFontInfo(document.defaultFont()).family() == family
+        try:
+            app.processEvents()
+            shot = panel.body.viewport().grab()
+            image = shot.toImage()
+            check_alignment(image, bounds(image, color), shot.devicePixelRatioF(), f'docked YaHei UI {size}')
+
+            floating.attach_panel(panel)
+            floating.show()
+            app.processEvents()
+            assert panel.body.document() is document
+            assert document.firstBlock().layout().lineCount() > 1
+            shot = panel.body.viewport().grab()
+            image = shot.toImage()
+            check_alignment(image, bounds(image, color), shot.devicePixelRatioF(), f'floating YaHei UI {size}')
+        finally:
+            floating.release_panel(panel, owner)
+            floating.close()
+            owner.close()
 
 
 def check_bilibili_palette(panel):
@@ -118,8 +182,13 @@ def check_bilibili_palette(panel):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--snapshot', type=Path)
+    parser.add_argument('--offscreen', action='store_true', help='Disallow native windows for background runs')
     args = parser.parse_args()
+    if args.offscreen:
+        os.environ['QT_QPA_PLATFORM'] = 'offscreen'
     app = QApplication([])
+    if args.offscreen:
+        assert app.platformName() == 'offscreen'
     theme.apply('dark')
     panel = DanmakuPanel()
     panel.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -141,14 +210,8 @@ def main():
     heights = [bottom - top + 1 for _, top, _, bottom in rectangles]
     assert widths[0] < widths[3] and widths[1] < widths[4], widths
     assert max(heights) - min(heights) <= 1, heights
-    for (_, _, color), (_, top, right, bottom) in zip(MEDALS, rectangles, strict=True):
-        midpoint = (top + bottom) / 2
-        padding = round(10 * dpr)
-        for ink in (NAME_COLOR, MESSAGE_COLOR):
-            _, ink_top, _, ink_bottom = bounds(image, ink, left=right + 1,
-                                              top=max(0, top - padding), bottom=bottom + padding)
-            difference = abs(midpoint - (ink_top + ink_bottom) / 2)
-            assert difference <= 3 * dpr, (color, ink, difference / dpr)
+    for (name, _, color), rectangle in zip(MEDALS, rectangles, strict=True):
+        check_alignment(image, rectangle, dpr, name)
         fmt = block.begin().fragment().charFormat().toImageFormat()
         assert fmt.verticalAlignment() == QTextCharFormat.AlignMiddle
         badge = document.resource(QTextDocument.ImageResource, QUrl(fmt.name()))
@@ -183,6 +246,7 @@ def main():
         app.processEvents()
         assert panel.grab().save(str(args.snapshot))
     panel.close()
+    check_yahei_alignment(app)
     print(f'PASS: compact, content-sized fan medals with distinct levels and DPI-matched text at {dpr:g}×')
 
 

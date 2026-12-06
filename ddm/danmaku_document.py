@@ -4,13 +4,43 @@ from itertools import islice
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRectF, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import (
-    QColor, QCursor, QDrag, QFont, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPalette,
-    QPen, QPixmap, QTextBlockFormat, QTextCursor, QTextDocument, QTextOption
+    QColor, QCursor, QDrag, QFont, QFontMetrics, QFontMetricsF, QKeySequence, QPainter, QPainterPath,
+    QPalette, QPen, QPixmap, QPyTextObject, QTextBlockFormat, QTextCursor, QTextDocument, QTextFormat,
+    QTextOption
 )
 from . import motion, theme
 from .danmaku_content import content_html, content_runs, scaled_emoticon_height, uses_emoji_scale
 from .danmaku_format import (_brightness, _medal_chip, _escape)
 from .image_workers import panel_emoticon_pool, queue_panel_emoticon
+
+
+class _MedalImageHandler(QPyTextObject):
+    """Keep Qt's inline image layout and align the painted badge to Chinese glyphs."""
+
+    def __init__(self, layout):
+        super().__init__(layout)
+        self._image_handler = layout.handlerForObject(QTextFormat.ImageObject)
+        self._font = None
+        self._ink_center = 0.0
+        layout.registerHandler(QTextFormat.ImageObject, self)
+
+    def intrinsicSize(self, document, position, fmt):
+        return self._image_handler.intrinsicSize(document, position, fmt)
+
+    def drawObject(self, painter, rect, document, position, fmt):
+        if fmt.toImageFormat().name().startswith('medal:'):
+            block = document.findBlock(position)
+            line = block.layout().lineForTextPosition(position - block.position())
+            if line.isValid():
+                font = document.defaultFont()
+                if self._font != font:
+                    self._font = font
+                    self._ink_center = QFontMetricsF(font).tightBoundingRect('弹幕').center().y()
+                # AlignMiddle centers the image in the line box. Express that
+                # center and the glyph center relative to the same baseline.
+                dy = line.ascent() - line.height() / 2 + self._ink_center
+                rect = rect.translated(0.0, dy)
+        self._image_handler.drawObject(painter, rect, document, position, fmt)
 
 
 class DanmakuDocument:
@@ -22,6 +52,7 @@ class DanmakuDocument:
         self._font_selection = ""
         self._emoticon_scales = (100, 100)
         self._medal_style = None
+        self._medal_images = None
         self._loaded_emoticons = set()
         self._emoticon_blocks = {}
         self._emoticon_pool = panel_emoticon_pool()
@@ -214,8 +245,10 @@ class DanmakuDocument:
 
     def register_image(self, key: str, image) -> None:
         """把图片挂到文本文档上，这样富文本里的 <img> 才画得出来。"""
-        host = self.host
-        host.body.document().addResource(QTextDocument.ImageResource, QUrl(key), image)
+        document = self.host.body.document()
+        if self._medal_images is None and key.startswith('medal:'):
+            self._medal_images = _MedalImageHandler(document.documentLayout())
+        document.addResource(QTextDocument.ImageResource, QUrl(key), image)
 
     def render_all(self) -> None:
         """主题、字体或全局样式变化时整体重排。"""
