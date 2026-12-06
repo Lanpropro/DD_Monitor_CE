@@ -355,7 +355,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_auto_quality](../selfcheck_auto_quality.py) | 单项执行前核对 |
 | [selfcheck_auto_quality_live](../selfcheck_auto_quality_live.py) | 单项执行前核对 |
 | [selfcheck_auto_quality_switch_live](../selfcheck_auto_quality_switch_live.py) | 单项执行前核对 |
-| [selfcheck_bili_codec](../selfcheck_bili_codec.py) | `offline` |
+| [selfcheck_bili_codec](../selfcheck_bili_codec.py) | `offline`；含 B 站取流回退、大航海验权、普通失败回退及悬停提示 |
 | [selfcheck_bili_catchup](../selfcheck_bili_catchup.py) | `offline`，验证 B 站自动追帧默认关闭、设置跨重启、右键选择在刷新／换画质／重连后保留、结束后恢复默认值，以及画中画与缓冲速率 |
 | [selfcheck_bili_quality](../selfcheck_bili_quality.py) | 单项执行前核对 |
 | [selfcheck_douyin_stream_fallback](../selfcheck_douyin_stream_fallback.py) | 单项执行前核对 |

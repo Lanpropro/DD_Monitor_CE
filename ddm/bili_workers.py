@@ -210,6 +210,10 @@ class StreamResolver(QThread):
                 message = getattr(error, 'user_message', '')
                 if isinstance(message, str):
                     self.failure_user_message = message.strip()[:600]
+            elif isinstance(error, api.PlaySourcesUnavailable) and not self.strict_codec and not self._cancelled:
+                self.failure_user_message = api.guard_viewing_message(self.room_id, cancelled=self.is_cancelled)
+                if self.failure_user_message and not self._cancelled:
+                    print(f"[取流验权] {self.room_id}: {self.failure_user_message}", file=sys.stderr, flush=True)
             self.codec_unavailable = isinstance(error, StreamCodecUnavailable)
             if self.platform is not None and not self.preview and not self._cancelled and not self.live_ended:
                 exact = getattr(self.platform, 'quality_options_are_exact', False) is True

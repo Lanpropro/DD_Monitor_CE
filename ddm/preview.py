@@ -185,7 +185,9 @@ class HoverPreview(QObject):
             self._on_resolved(gen, room_id, url, quality, profile, options,
                               headers=dict(getattr(r, "headers", {}))))
         resolver.failed.connect(
-            lambda room_id, reason, gen=generation: self._on_failed(gen, room_id, reason))
+            lambda room_id, reason, gen=generation, r=resolver:
+            self._on_failed(gen, room_id, reason,
+                            platform is None and bool(getattr(r, "failure_user_message", ""))))
         resolver.finished.connect(lambda r=resolver: self._on_finished(r))
         resolver.finished.connect(resolver.deleteLater)
         self._resolver = resolver
@@ -370,17 +372,17 @@ class HoverPreview(QObject):
         elif self._popup.isVisible():
             self._place_popup(item)
 
-    def _on_failed(self, generation: int, room_id: str, reason: str) -> None:
+    def _on_failed(self, generation: int, room_id: str, reason: str, guard_only=False) -> None:
         if generation != self._generation:
             return
         if not self._ready_to_show:
-            self._pending_failure = (generation, room_id, reason)
+            self._pending_failure = (generation, room_id, reason, guard_only)
             return
         print(f"[预览取流失败] {room_id}: {reason}", file=sys.stderr, flush=True)
         item = self._item
         if item is not None:
             try:
-                item.thumb.set_hint("取流失败")
+                item.thumb.set_hint("大航海限定" if guard_only else "取流失败")
             except RuntimeError:
                 self._item = None
 

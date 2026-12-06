@@ -492,6 +492,47 @@ class Cancelled(Exception):
     """
 
 
+class PlaySourcesUnavailable(RuntimeError):
+    """All enabled Bilibili playback routes failed."""
+
+
+def guard_viewing_message(room_id: str, *, cancelled=None) -> str:
+    """Confirm guard-only viewing using the official browser's access check."""
+    cookies = _cookies()
+    params = {"room_id": room_id, "platform": "pc"}
+
+    def lookup(path):
+        response = requests.get(f"https://api.live.bilibili.com{path}", params=params,
+                                headers=HEADERS, cookies=cookies, timeout=3)
+        response.raise_for_status()
+        result = response.json()
+        return result if isinstance(result, dict) else {}
+
+    try:
+        checked = lookup("/av/v1/PayLive/liveValidate")
+        code, data = checked.get("code"), checked.get("data")
+        permission = data.get("permission") if isinstance(data, dict) else None
+        if code not in (1005, 5001) or type(permission) is not int or permission != 0:
+            return ""
+        message = checked.get("message") or checked.get("msg")
+        guard_terms = ("大航海", "舰长", "提督", "总督")
+        guard_only = isinstance(message, str) and "观看" in message and any(word in message for word in guard_terms)
+        if not guard_only:
+            if cancelled is not None and cancelled():
+                return ""
+            scope = lookup("/xlive/web-ucenter/v1/payPlay/getInfo")
+            info = scope.get("data")
+            # The official web client maps these sources to captain, admiral and governor.
+            source = info.get("source") if isinstance(info, dict) else None
+            if scope.get("code") != code or type(source) is not int or source not in (2, 3, 4):
+                return ""
+    except (requests.RequestException, ValueError):
+        return ""
+    if code == 1005:
+        return "本场直播为大航海限定，请登录具备观看资格的 B 站账号"
+    return "本场直播为大航海限定，当前账号不具备观看资格"
+
+
 def play_url(room_id: str, quality: int = 250,
              cancelled=None, source_offset: int = 0,
              codec: str = "avc", allow_codec_fallback: bool = True) -> tuple[str, int, str, dict]:
@@ -553,7 +594,7 @@ def play_url(room_id: str, quality: int = 250,
     detail = "；".join(errors) or "取流失败"
     if codec in HLS_ONLY_CODECS:
         detail = f"{codec.upper()} 流取不到（{detail}）"
-    raise RuntimeError(detail)
+    raise PlaySourcesUnavailable(detail)
 
 
 from .bili_workers import (StreamResolver, InfoResolver, FollowLoader, StatusPoller, AccountLoader, StatsPoller)
