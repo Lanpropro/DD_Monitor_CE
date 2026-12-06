@@ -454,6 +454,9 @@ class SettingsDialog(SettingsWindow):
                 values.update(self._loaded_pages[index].values())
         if 5 in self._loaded_pages:
             values.update(self._loaded_pages[5].settings_values())
+        plugin = self._loaded_pages.get(PAGE_INDEX['plugins'])
+        if plugin is not None and not self._preview_only:
+            values.update(plugin.values())
         if PAGE_INDEX['updates'] in self._loaded_pages:
             values.update(self._loaded_pages[PAGE_INDEX['updates']].values())
         values['seen_update_versions'] = dict(self.seen_versions)

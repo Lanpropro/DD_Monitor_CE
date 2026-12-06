@@ -112,6 +112,15 @@ class PluginSettingsPage(QWidget):
         self.drop_feedback.hide()
         actions.addWidget(self.drop_feedback)
         actions.addStretch(1)
+        self.plugin_preview = ToggleSwitch('接收插件 Preview 更新')
+        self.plugin_preview.setChecked(include_preview)
+        self.plugin_preview.setToolTip('开启后，插件商店和启动检查也会查找 Preview。')
+        preview_label = QLabel('接收插件 Preview 更新')
+        preview_label.setBuddy(self.plugin_preview)
+        preview_label.setToolTip(self.plugin_preview.toolTip())
+        preview_label.setWordWrap(True)
+        actions.addWidget(preview_label)
+        actions.addWidget(self.plugin_preview)
         layout.addLayout(actions)
 
         from .online_ui import PluginBrowserToolbar, PluginStorePage
@@ -171,6 +180,9 @@ class PluginSettingsPage(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.store_page.open_catalog()
+
+    def values(self):
+        return {'plugin_preview_updates': self.plugin_preview.isChecked()}
 
     def _store_tab_changed(self, index):
         if index == 1:

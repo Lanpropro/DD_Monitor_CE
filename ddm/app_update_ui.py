@@ -87,17 +87,6 @@ class AppUpdatePage(OnlinePage):
         actions.addStretch(1)
         grid.addLayout(actions, 2, 0, 1, 2)
         grid.addWidget(self.status, 3, 0, 1, 2)
-        self.plugin_preview = ToggleSwitch('接收插件 Preview 更新')
-        self.plugin_preview.setChecked(bool((settings or {}).get('plugin_preview_updates', False)))
-        self.plugin_preview.setToolTip('开启后，插件商店和启动检查也会查找 Preview。')
-        preview_row = QHBoxLayout()
-        preview_label = QLabel('接收插件 Preview 更新')
-        preview_label.setBuddy(self.plugin_preview)
-        preview_label.setToolTip(self.plugin_preview.toolTip())
-        preview_label.setWordWrap(True)
-        preview_row.addWidget(preview_label, 1)
-        preview_row.addWidget(self.plugin_preview)
-        grid.addLayout(preview_row, 4, 0, 1, 2)
         self.notes_section = SettingsSection('当前版本 ' + version.VERSION + ' 更新说明')
         layout.addWidget(self.notes_section)
         self.notes_title = self.notes_section.layout().itemAt(0).widget()
@@ -147,7 +136,7 @@ class AppUpdatePage(OnlinePage):
         self.action.setToolTip(hint)
 
     def values(self):
-        return {'auto_update': self.auto.isChecked(), 'plugin_preview_updates': self.plugin_preview.isChecked()}
+        return {'auto_update': self.auto.isChecked()}
 
     def show_current_notes(self):
         self.notes_title.setText('当前版本 ' + version.VERSION + ' 更新说明')

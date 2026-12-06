@@ -78,14 +78,13 @@ class UpdateSettingsTests(unittest.TestCase):
         for button in (page.check, page.action, page.release_button):
             self.assertIsInstance(button, ActionButton)
         self.assertTrue(page.auto.isChecked())
-        self.assertEqual(page.values(), {'auto_update': True, 'plugin_preview_updates': False})
+        self.assertEqual(page.values(), {'auto_update': True})
         labels = page.version_section.findChildren(QLabel)
         self.assertNotIn('发现新版时提醒，由你决定何时下载和安装。', [label.text() for label in labels])
-        for switch, tip in ((page.auto, '发现新版时只提醒，下载和安装由你决定。'),
-                            (page.plugin_preview, '开启后，插件商店和启动检查也会查找 Preview。')):
-            self.assertEqual(switch.toolTip(), tip)
-            label = next(label for label in labels if label.buddy() is switch)
-            self.assertEqual(label.toolTip(), tip)
+        self.assertNotIn('接收插件 Preview 更新', [label.text() for label in page.findChildren(QLabel)])
+        self.assertEqual(page.auto.toolTip(), '发现新版时只提醒，下载和安装由你决定。')
+        label = next(label for label in labels if label.buddy() is page.auto)
+        self.assertEqual(label.toolTip(), page.auto.toolTip())
         self.assertIsInstance(page.data_page, DataSettingsPage)
         self.assertTrue(page.data_page.isAncestorOf(page.data_page.image_cache))
         self.assertEqual(page.data_page.path.text(), str(self.root / 'data'))
@@ -303,6 +302,58 @@ class UpdateSettingsTests(unittest.TestCase):
             gap = page.check.mapTo(page, QPoint()).x() - page.action.mapTo(
                 page, page.action.rect().topRight()).x()
             self.assertLessEqual(gap, 20)
+
+    def test_plugin_preview_is_on_plugin_page_and_saves_the_existing_setting(self):
+        from ddm.dialogs import SettingsDialog
+        from ddm.plugin_store_ui import PluginStorePage
+
+        label_text = '接收插件 Preview 更新'
+        saved = dict(config.DEFAULT_SETTINGS, plugin_preview_updates=True)
+        with patch.object(PluginStorePage, 'open_catalog'):
+            dialog = SettingsDialog(saved, {})
+            try:
+                dialog.resize(760, 530)
+                dialog.show()
+                dialog.auto_save.start()
+                self.app.processEvents()
+                search = dialog.navigation.search
+                search.setFocus()
+                search.setText(label_text)
+                self.assertEqual(search.results.rowCount(), 1)
+                target = search.results.item(0).data(Qt.UserRole)
+                self.assertEqual(target[0], dialog.PAGE_INDEX['plugins'])
+                search._open(target)
+                self.app.processEvents()
+
+                page = dialog.plugin_page
+                switch = page.plugin_preview
+                label = next(label for label in page.findChildren(QLabel) if label.text() == label_text)
+                self.assertIs(label.buddy(), switch)
+                self.assertEqual(label.toolTip(), switch.toolTip())
+                self.assertIs(dialog.stack.currentWidget(), page)
+                for tab in (0, 1):
+                    page.tabs.setCurrentIndex(tab)
+                    self.app.processEvents()
+                    for control in (label, switch):
+                        self.assertTrue(control.isVisible())
+                        self.assertTrue(page.rect().contains(control.mapTo(page, control.rect().topLeft())))
+                        self.assertTrue(page.rect().contains(control.mapTo(page, control.rect().bottomRight())))
+                self.assertTrue(switch.isChecked())
+                self.assertTrue(page.store_page.include_preview)
+                self.assertFalse(dialog.auto_save.changes(dialog.auto_save.snapshot()))
+
+                requested = []
+                dialog.auto_save.requested.connect(requested.append)
+                QTest.mouseClick(switch, Qt.LeftButton)
+                dialog.auto_save.flush()
+                self.assertEqual(requested, [{'settings': {'plugin_preview_updates': False}}])
+                dialog.auto_save.acknowledge()
+                self.assertFalse(dialog.auto_save.confirmed['settings']['plugin_preview_updates'])
+                self.assertFalse(dialog.settings()['plugin_preview_updates'])
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_toggle_in_real_settings_dialog_saves_only_after_receipt(self):
         from ddm.dialogs import SettingsDialog
