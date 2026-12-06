@@ -24,6 +24,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
 from ddm import bili, config, plugins
 from ddm.app import MainWindow
 from ddm.bili_interaction import bili_api
+from ddm.bili_interaction.workers import request_message
 from ddm.bili_interaction.composer import DanmakuComposer
 from ddm.bili_interaction.emoticon_order import EmoticonOrder
 from ddm.bili_interaction.emoticons import EmoticonPopup
@@ -123,6 +124,41 @@ class SuperChatOrderTests(unittest.TestCase):
         self.assertIn('需要当前直播间', sc._tier_disabled_reason(row, {'medal_info': medal}, 98))
         restricted = dict(row, type_detail={'can_buy': False, 'not_buy_desc': '粉丝牌未点亮'})
         self.assertEqual(sc._tier_disabled_reason(restricted, {'medal_info': medal}, 99), '粉丝牌未点亮')
+
+
+class RoomLookupTests(unittest.TestCase):
+    cookies = {'SESSDATA': 'fixture', 'bili_jct': 'fixture', 'buvid3': 'fixture'}
+
+    def test_room_info_resolves_canonical_and_short_room_ids(self):
+        for supplied, room_id, uid in (('23255738', 23255738, 46768206), ('1', 5440, 9617619)):
+            response = Mock(status_code=200)
+            response.json.return_value = {'code': 0, 'data': {'room_id': room_id, 'uid': uid}}
+            with self.subTest(room=supplied), patch.object(bili_api.requests, 'get', return_value=response) as get:
+                self.assertEqual(bili_api.resolve_room(supplied, cookies=self.cookies), (str(room_id), uid))
+                get.assert_called_once_with(
+                    'https://api.live.bilibili.com/room/v1/Room/get_info',
+                    params={'room_id': supplied}, headers=bili_api.HEADERS, cookies=self.cookies, timeout=10)
+
+    def test_missing_room_stops_send_before_post(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {'code': 1, 'message': '未找到该房间'}
+        with patch.object(bili_api.requests, 'get', return_value=response), \
+                patch.object(bili_api.requests, 'post') as post, \
+                self.assertRaisesRegex(bili_api.BiliAPIError, '未找到该房间'):
+            bili_api.send_danmaku('999999999', 'fixture', cookies=self.cookies)
+        post.assert_not_called()
+
+    def test_http_rejection_keeps_status_and_stops_send_before_post(self):
+        for status in (412, 503):
+            response = requests.Response()
+            response.status_code = status
+            with self.subTest(http=status), patch.object(bili_api.requests, 'get', return_value=response), \
+                    patch.object(bili_api.requests, 'post') as post:
+                with self.assertRaises(requests.HTTPError) as failure:
+                    bili_api.send_danmaku('1', 'fixture', cookies=self.cookies)
+                self.assertIn(f'HTTP {status}', request_message(failure.exception, sending=True))
+                post.assert_not_called()
+        self.assertIn('结果可能未确认', request_message(requests.Timeout(), sending=True))
 
 
 class BiliChargeCatalogTests(unittest.TestCase):

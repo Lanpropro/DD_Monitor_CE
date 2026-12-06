@@ -37,8 +37,8 @@ def resolve_room(room_id, *, cookies):
     room_id = str(room_id or '').strip()
     if not room_id.isascii() or not room_id.isdigit() or not room_id.strip('0'):
         raise ValueError('仅支持有效的 B 站直播间')
-    response = requests.get('https://api.live.bilibili.com/room/v1/Room/room_init',
-        params={'id': room_id}, headers=HEADERS, cookies=dict(cookies), timeout=10)
+    response = requests.get('https://api.live.bilibili.com/room/v1/Room/get_info',
+        params={'room_id': room_id}, headers=HEADERS, cookies=dict(cookies), timeout=10)
     data = api_result(response).get('data') or {}
     real_id, uid = data.get('room_id'), data.get('uid')
     if not str(real_id or '').isdigit() or int(real_id) <= 0 or not str(uid or '').isdigit() or int(uid) <= 0:
