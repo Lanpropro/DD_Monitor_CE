@@ -21,9 +21,10 @@ from .recent_emoticons import RecentEmoticons
 from .popup import AnchoredPopup, RefreshSpinner, picker_style
 from .workers import start_worker as _start
 
-_MAX_EMOTICON_COLUMNS = 4
-_EMOTICON_CELL_SIZE = 84
 _EMOTICON_ICON_SIZE = 64
+# Cell size, icon size, maximum columns, and how the name is displayed.
+_EMOTICON_GRID = (84, _EMOTICON_ICON_SIZE, 4, Qt.ToolButtonTextUnderIcon)
+_BUILTIN_EMOJI_GRID = (44, 32, 6, Qt.ToolButtonIconOnly)
 
 def _style_button(button, *, diameter=None):
     button.setObjectName("TileCtrl")
@@ -262,7 +263,8 @@ class EmoticonPopup(AnchoredPopup):
         self.order = order if order is not None else emoticon_order
         self.recent = recent if recent is not None else RecentEmoticons()
         self._syncing_tabs = False
-        self._columns = _MAX_EMOTICON_COLUMNS
+        self._grid_metrics = _EMOTICON_GRID
+        self._columns = _EMOTICON_GRID[2]
         self.setObjectName("EmoticonPopup")
         self.setStyleSheet(picker_style() + f"""
             #EmoticonButton {{border: 1px solid transparent; border-radius: {theme.RADIUS_SM}px;
@@ -493,24 +495,36 @@ class EmoticonPopup(AnchoredPopup):
         self._clear_body()
         self._category = key
         package = next((p for p in self._packages if self.order.package_key(p) == key), None)
+        self._grid_metrics = (_BUILTIN_EMOJI_GRID if package and package["pkg_type"] == 3 else _EMOTICON_GRID)
         if key == self.RECENT:
             self._emotes = self.recent.available_items(self._packages)
         elif package is not None:
             self._kind = package["pkg_type"]
             self._emotes = self.order.arrange(key,
                 [e for e in package.get("emoticons") or [] if isinstance(e, dict)])
-        self._set_grid_height()
+        self._fit_grid()
         self._set_category_status()
         self.status.show()
         self._resume_loading()
 
-    def _set_grid_height(self):
-        rows = (len(self._emotes) + self._columns - 1) // self._columns
-        height = rows * _EMOTICON_CELL_SIZE + max(0, rows - 1) * self.grid.spacing()
+    def _fit_grid(self):
+        cell_size, _, max_columns, _ = self._grid_metrics
+        margins = self._holder.layout().contentsMargins()
+        scrollbar = self.scroll.verticalScrollBar().sizeHint().width()
+        width = self._holder.width() - margins.left() - margins.right() - scrollbar
+        spacing = self.grid.spacing()
+        columns = max(1, min(max_columns, (width + spacing) // (cell_size + spacing)))
+        reflow = columns != self._columns and self._buttons
+        self._columns = columns
+        rows = (len(self._emotes) + columns - 1) // columns
+        height = rows * cell_size + max(0, rows - 1) * spacing
         self.scroll.widget().setMinimumHeight(height)
+        if reflow:
+            self._arrange_buttons()
 
     def _build_batch(self):
         # 每批两行，长包不会一次占用 GUI 线程；未选中的包不创建按钮。
+        cell_size, icon_size, _, button_style = self._grid_metrics
         end = min(self._next_emote + 2 * self._columns, len(self._emotes))
         for index in range(self._next_emote, end):
             emote = self._emotes[index]
@@ -519,9 +533,9 @@ class EmoticonPopup(AnchoredPopup):
             button.setText(text)
             button.setAccessibleName(text)
             button.setObjectName("EmoticonButton")
-            button.setFixedSize(_EMOTICON_CELL_SIZE, _EMOTICON_CELL_SIZE)
-            button.setIconSize(QSize(_EMOTICON_ICON_SIZE, _EMOTICON_ICON_SIZE))
-            button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            button.setFixedSize(cell_size, cell_size)
+            button.setIconSize(QSize(icon_size, icon_size))
+            button.setToolButtonStyle(button_style)
             button.setCursor(Qt.PointingHandCursor)
             button.installEventFilter(self)
             kind = emote["_pkg_type"] if self._category == self.RECENT else self._kind
@@ -663,14 +677,6 @@ class EmoticonPopup(AnchoredPopup):
             self.tabs.setCurrentIndex(0)
         screen = button.screen().availableGeometry()
         self._holder.setFixedSize(self._holder_size.boundedTo(screen.size() - QSize(16, 16)))
-        margins = self._holder.layout().contentsMargins()
-        scrollbar = self.scroll.verticalScrollBar().sizeHint().width()
-        width = self._holder.width() - margins.left() - margins.right() - scrollbar
-        spacing = self.grid.spacing()
-        columns = max(1, min(_MAX_EMOTICON_COLUMNS, (width + spacing) // (_EMOTICON_CELL_SIZE + spacing)))
-        if columns != self._columns:
-            self._columns = columns
-            self._set_grid_height()
-            self._arrange_buttons()
+        self._fit_grid()
         self.adjustSize()
         super().open_at(button)

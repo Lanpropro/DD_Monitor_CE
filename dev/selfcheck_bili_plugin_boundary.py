@@ -443,14 +443,15 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         image = QImage(160, 80, QImage.Format_ARGB32)
         image.fill(Qt.magenta)
         url = 'https://example.invalid/sticker.png'
-        emotes = [{'emoji': f'[表情{i}]', 'perm': int(i != 1), 'url': url} for i in range(17)]
+        emotes = [{'emoji': f'[表情{i}]', 'emoticon_unique': f'official_{i}', 'perm': int(i != 1), 'url': url}
+                  for i in range(17)]
         selected = []
         popup.selected.connect(lambda kind, emote: selected.append((kind, emote)))
         with patch('ddm.bili_interaction.emoticons._load_image', return_value=image):
             self.window.show()
             APP.processEvents()
             popup.open_at(composer.emote_button)
-            popup.set_packages([{'pkg_type': 3, 'pkg_id': 1, 'emoticons': emotes}])
+            popup.set_packages([{'pkg_type': 1, 'pkg_id': 1, 'emoticons': emotes}])
             popup.tabs.setCurrentIndex(1)
             for _ in range(100):
                 if len(popup._buttons) == len(emotes) and not popup._buttons[-1].icon().isNull():
@@ -461,6 +462,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         first = buttons[0]
         self.assertEqual(first.size().toTuple(), (84, 84))
         self.assertEqual(first.iconSize().toTuple(), (64, 64))
+        self.assertEqual(first.toolButtonStyle(), Qt.ToolButtonTextUnderIcon)
         self.assertEqual(first.icon().actualSize(first.iconSize()).toTuple(), (64, 32))
         self.assertEqual(popup.grid.getItemPosition(popup.grid.indexOf(buttons[4]))[:2], (1, 0))
         self.assertEqual(popup.scroll.horizontalScrollBar().maximum(), 0)
@@ -490,7 +492,53 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         self.assertTrue(popup.scroll.viewport().rect().contains(
             buttons[-1].mapTo(popup.scroll.viewport(), buttons[-1].rect().center())))
         QTest.mouseClick(buttons[-1], Qt.LeftButton, pos=buttons[-1].rect().center() + QPoint(36, 0))
-        self.assertEqual(selected, [(3, emotes[-1])])
+        self.assertEqual(selected, [(1, emotes[-1])])
+
+    def test_builtin_emojis_use_a_compact_icon_grid_and_reflow_on_narrow_screens(self):
+        tile = self.window.wall.tiles[0]
+        composer, = tile.bottom.findChildren(DanmakuComposer)
+        popup = EmoticonPopup(composer, order=EmoticonOrder())
+        self.addCleanup(popup.shutdown)
+        image = QImage(80, 80, QImage.Format_ARGB32)
+        image.fill(Qt.yellow)
+        url = 'https://example.invalid/default-emoji.png'
+        emotes = [{'emoji': f'[表情{i}]', 'perm': int(i != 1), 'url': url} for i in range(60)]
+        selected = []
+        popup.selected.connect(lambda kind, emote: selected.append((kind, emote)))
+        with patch('ddm.bili_interaction.emoticons._load_image', return_value=image):
+            self.window.show()
+            APP.processEvents()
+            popup.open_at(composer.emote_button)
+            popup.set_packages([{'pkg_type': 3, 'pkg_id': 1, 'emoticons': emotes}])
+            popup.tabs.setCurrentIndex(1)
+            for _ in range(100):
+                if len(popup._buttons) == len(emotes) and not popup._buttons[-1].icon().isNull():
+                    break
+                QTest.qWait(10)
+            buttons = popup._buttons
+            self.assertEqual(len(buttons), len(emotes))
+            first = buttons[0]
+            self.assertEqual(first.size().toTuple(), (44, 44))
+            self.assertEqual(first.iconSize().toTuple(), (32, 32))
+            self.assertEqual(first.icon().actualSize(first.iconSize()).toTuple(), (32, 32))
+            self.assertEqual(first.toolButtonStyle(), Qt.ToolButtonIconOnly)
+            self.assertEqual(first.accessibleName(), emotes[0]['emoji'])
+            self.assertEqual(first.toolTip(), emotes[0]['emoji'])
+            self.assertIn('尚未解锁', buttons[1].toolTip())
+            self.assertFalse(buttons[1].isEnabled())
+            self.assertEqual(popup.grid.getItemPosition(popup.grid.indexOf(buttons[6]))[:2], (1, 0))
+            self.assertGreater(popup.scroll.verticalScrollBar().maximum(), 0)
+            QTest.mouseClick(first, Qt.LeftButton)
+            self.assertEqual(selected, [(3, emotes[0])])
+
+            popup._holder_size = QSize(250, popup._holder_size.height())
+            popup.open_at(composer.emote_button)
+            APP.processEvents()
+            self.assertEqual(popup.grid.getItemPosition(popup.grid.indexOf(buttons[4]))[:2], (1, 0))
+            self.assertEqual(popup.scroll.horizontalScrollBar().maximum(), 0)
+            popup.scroll.ensureWidgetVisible(buttons[-1])
+            QTest.mouseClick(buttons[-1], Qt.LeftButton)
+            self.assertEqual(selected[-1], (3, emotes[-1]))
 
     def test_charge_picker_checks_permission_at_send_and_after_room_change(self):
         tile = self.window.wall.tiles[0]
