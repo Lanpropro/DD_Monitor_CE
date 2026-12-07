@@ -101,7 +101,7 @@ class RoomPlacement:
                 (second, first_room, first_enabled if follows_room else second_enabled,
                  first.state_control.live_catchup_override)):
             tile.set_room(room if room.get("room_id") else None, danmaku_enabled=enabled)
-            tile.state_control.live_catchup_override = catchup_override
+            tile.state_control.set_live_catchup_override(catchup_override)
             if follows_room:
                 tile.apply_video_danmaku_settings()
 

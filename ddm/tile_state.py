@@ -17,11 +17,35 @@ class TileState:
         self.source_resolution = ''
         self.pending_grid_aspect = None
         self.live_catchup_override: bool | None = None
+        self._live_catchup_settings = DEFAULT_SETTINGS
 
     def live_catchup_enabled(self, settings: dict) -> bool:
         if self.live_catchup_override is not None:
             return self.live_catchup_override
         return bool(settings.get("bili_live_catchup", DEFAULT_SETTINGS["bili_live_catchup"]))
+
+    def bind_live_catchup_settings(self, settings: dict) -> None:
+        self._live_catchup_settings = settings
+        self.sync_live_catchup_button()
+
+    def set_live_catchup_override(self, enabled: bool | None) -> None:
+        self.live_catchup_override = enabled
+        self.sync_live_catchup_button()
+
+    def sync_live_catchup_button(self) -> None:
+        host = self.host
+        button = host.live_catchup_button
+        available = bool(host.room.get("live")) and str(host.room.get("room_id") or "").isdigit()
+        enabled = self.live_catchup_enabled(self._live_catchup_settings)
+        button.setChecked(enabled)
+        button.setToolTip(("关闭" if enabled else "开启") + "自动追帧（本场直播）")
+        was_available = not button.isHidden()
+        if available != was_available:
+            button.setVisible(available)
+            host._layout_controls()
+            host._update_quick_danmaku_mask()
+        elif available:
+            host.presentation_control.sync_live_catchup_label()
 
     def restore_video_danmaku(self, enabled: bool | None = None) -> None:
         host = self.host
@@ -49,6 +73,7 @@ class TileState:
         host.volume_feedback.hide()
         self.live_catchup_override = None
         host.room = dict(room or {})
+        self.sync_live_catchup_button()
         volume = host.room.pop('_streamer_initial_volume', None)
         if volume is not None:
             host.volume = volume
@@ -259,8 +284,8 @@ class TileState:
     def set_offline(self) -> None:
         """下播：画面清成黑的，格子继续留给这个直播间。"""
         host = self.host
-        self.live_catchup_override = None
         host.room["live"] = False
+        self.set_live_catchup_override(None)
         host._cover_source = None
         host.set_video_active(False)
         host.set_buffering(False)
@@ -352,6 +377,7 @@ class TileState:
             host.stop_elapsed_timer()          # 右下角的时长浮标也立刻收掉
         host._refresh_badge()
         if previous_live != live:
+            self.sync_live_catchup_button()
             host._layout_cover()
 
     def set_uname_title(self, uname: str, title: str) -> None:

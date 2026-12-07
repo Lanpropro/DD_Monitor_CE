@@ -321,6 +321,48 @@ class BilibiliCatchupMenuTests(unittest.TestCase):
         self.assertFalse(player._catchup_watch.isActive())
         self.assertEqual(self.commands, commands_before_toggle)
 
+    def test_hover_button_and_menu_share_the_live_switch(self):
+        player = self.play()
+        button = self.tile.live_catchup_button
+        self.tile.set_controls_visible(True)
+        self.assertTrue(button.isVisibleTo(self.tile))
+        self.assertFalse(button.isChecked())
+        self.assertIn("关", button.text())
+
+        commands_before_toggle = list(self.commands)
+        button.click()
+        self.assertTrue(self.catchup_action().isChecked())
+        self.assertIn("开", button.text())
+        player._check_live_catchup()
+        self.assertEqual(player.player.speed, 1.3)
+
+        self.catchup_action().trigger()
+        self.assertFalse(button.isChecked())
+        self.assertIn("关", button.text())
+        self.assertEqual(player.player.speed, 1.0)
+        self.assertFalse(player._catchup_watch.isActive())
+        self.catchup_action().trigger()
+        button.click()
+        self.assertFalse(self.catchup_action().isChecked())
+        self.assertFalse(player._catchup_watch.isActive())
+        self.assertEqual(self.commands, commands_before_toggle)
+
+    def test_hover_button_leaves_room_for_neighboring_controls_in_a_small_tile(self):
+        self.tile.resize(*self.tile.WALL_MINIMUM)
+        self.tile.set_controls_visible(True)
+        self.tile.quality_button.setText("1080P · 60FPS")
+        self.tile._layout_areas()
+        button = self.tile.live_catchup_button
+        self.assertTrue(button.isVisibleTo(self.tile))
+        self.assertLess(button.geometry().right(), self.tile.quality_button.x())
+        self.assertLess(self.tile.close_button.mapTo(self.tile, self.tile.close_button.rect().topRight()).x(),
+                        self.tile.width())
+        self.assertTrue(self.tile.controls.mask().contains(button.geometry().center()))
+        self.tile.set_offline()
+        self.assertTrue(button.isHidden())
+        self.tile.set_live(True)
+        self.assertFalse(button.isHidden())
+
     def test_session_choice_survives_refresh_quality_change_and_retry(self):
         self.catchup_action().trigger()
 
@@ -339,6 +381,7 @@ class BilibiliCatchupMenuTests(unittest.TestCase):
                 player._check_live_catchup()
                 self.assertEqual(player.player.speed, 1.3)
                 self.assertTrue(self.catchup_action().isChecked())
+                self.assertTrue(self.tile.live_catchup_button.isChecked())
 
     def test_session_choice_ends_at_offline_close_and_room_switch(self):
         for default in (False, True):
@@ -360,6 +403,7 @@ class BilibiliCatchupMenuTests(unittest.TestCase):
                     else:
                         self.tile.set_room(dict(room, room_id="1002"))
                     self.assertEqual(self.catchup_action().isChecked(), default)
+                    self.assertEqual(self.tile.live_catchup_button.isChecked(), default)
                     player = self.play()
                     self.assertEqual(player._live_catchup_enabled, default)
                     self.window._stop_tile(self.tile)
@@ -374,7 +418,8 @@ class BilibiliCatchupMenuTests(unittest.TestCase):
             self.window._remote_settings_saved({"settings": {"bili_live_catchup": True}})
             self.assertTrue(self.catchup_action().isChecked())
             self.assertTrue(player._live_catchup_enabled)
-            self.catchup_action().trigger()
+            self.assertTrue(self.tile.live_catchup_button.isChecked())
+            self.tile.live_catchup_button.click()
             self.assertFalse(player._live_catchup_enabled)
             config.save(self.window.current_state(), raise_errors=True)
             saved = config.load()
@@ -389,13 +434,23 @@ class BilibiliCatchupMenuTests(unittest.TestCase):
         self.addCleanup(reopened.close)
         self.tile = reopened.wall.tiles[0]
         self.assertTrue(self.catchup_action().isChecked())
+        self.assertTrue(self.tile.live_catchup_button.isChecked())
+
+    def test_button_uses_the_updated_default_before_the_stream_resolves(self):
+        self.assertFalse(self.window.players)
+        self.window.settings["bili_live_catchup"] = True
+        self.window.stream_playback.apply_live_catchup_default()
+        self.assertTrue(self.tile.live_catchup_button.isChecked())
+        self.tile.live_catchup_button.click()
+        self.assertFalse(self.play()._live_catchup_enabled)
 
     def test_menu_item_is_exclusive_to_bilibili_rooms(self):
         self.assertIsNotNone(self.catchup_action())
         for room_id in ("douyu:1001", "youtube:channel", ""):
             with self.subTest(room_id=room_id):
-                self.tile.set_room({"room_id": room_id})
+                self.tile.set_room({"room_id": room_id, "live": bool(room_id)})
                 self.assertIsNone(self.catchup_action())
+                self.assertTrue(self.tile.live_catchup_button.isHidden())
 
     def test_independent_picture_in_picture_menu_controls_its_own_stream(self):
         parallel = ParallelPictureInPicture(self.window, self.window)

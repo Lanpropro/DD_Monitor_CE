@@ -24,6 +24,8 @@ class Tile:
             setChecked=lambda value: self.room.update(video_danmaku_enabled=value))
         self.state_control = SimpleNamespace(restore_video_danmaku=self.danmaku_button.setChecked,
                                              live_catchup_override=None)
+        self.state_control.set_live_catchup_override = (
+            lambda enabled: setattr(self.state_control, 'live_catchup_override', enabled))
         self.sync_audio_ui = Mock()
         self.raise_overlays = Mock()
         self._refresh_moved_overlays = Mock()
