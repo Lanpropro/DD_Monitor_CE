@@ -35,7 +35,7 @@ class AppUpdatePage(OnlinePage):
     saveRequested = Signal()
     transferChanged = Signal(object)
 
-    def __init__(self, settings=None, parent=None, *, state_provider=None):
+    def __init__(self, settings=None, parent=None):
         super().__init__(parent)
         self.offer = None
         self._checked = False
@@ -103,9 +103,6 @@ class AppUpdatePage(OnlinePage):
         self.release_button.clicked.connect(lambda: QDesktopServices.openUrl(
             QUrl(f'https://github.com/{online.APP_REPOSITORY}/releases')))
         self.notes_section.grid.addWidget(self.release_button, 1, 0, 1, 2, Qt.AlignLeft)
-        from .data_settings import DataSettingsPage
-        self.data_page = DataSettingsPage(state_provider=state_provider)
-        layout.addWidget(self.data_page)
         layout.addStretch(1)
         if not getattr(sys, 'frozen', False):
             self.status.setText('源码版可检查更新，需从仓库获取新版。')

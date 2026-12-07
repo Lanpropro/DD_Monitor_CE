@@ -12,7 +12,7 @@ PREFIX = 'DDM_SETTINGS:'
 from .settings_pages import PAGE_INDEX
 
 
-HOST_PAGES = {PAGE_INDEX[key]: key for key in ('appearance', 'recording', 'plugins', 'updates')}
+HOST_PAGES = {PAGE_INDEX[key]: key for key in ('appearance', 'recording', 'plugins', 'updates', 'storage')}
 
 
 def _save_trace(stage, started=None):

@@ -52,7 +52,7 @@ class SettingsNavigationTests(unittest.TestCase):
 
     def test_search_lists_settings_and_keeps_categories_and_pages_lazy(self):
         nav = self.dialog.nav
-        self.assertEqual(nav.count(), 11)
+        self.assertEqual(nav.count(), 12)
         self.assertEqual(nav.item(PAGE_INDEX['diagnostics']).data(Qt.UserRole), "diagnostics")
         self.assertFalse(self.dialog._loaded_pages)
         self.assertEqual([nav.item(i).data(Qt.UserRole) for i in range(nav.count())],
@@ -95,17 +95,28 @@ class SettingsNavigationTests(unittest.TestCase):
         self.dialog.resize(760, 530)
         APP.processEvents()
         search.setFocus()
+        for query in ('导入备份', '导出设置与关注'):
+            search.setText(query)
+            self.assertEqual(search.results.rowCount(), 1)
+            self.assertIn('数据与存储 › 设置与关注备份', search.results.item(0).text())
+        self.assertFalse(self.dialog._loaded_pages)
         search.setText('截图保存目录')
         self.assertEqual(search.results.rowCount(), 1)
+        self.assertIn('数据与存储 › 直播快照', search.results.item(0).text())
         popup = search.completer().popup()
-        QTest.mouseClick(popup.viewport(), Qt.LeftButton,
-                         pos=popup.visualRect(popup.model().index(0, 0)).center())
-        QTest.qWait(30)
-        directory = self.dialog.general_page.screenshot_directory
-        self.assertGreater(scroll.verticalScrollBar().value(), 0)
-        self.assertTrue(scroll.viewport().rect().contains(directory.mapTo(scroll.viewport(), directory.rect().center())))
-        self.assertFalse(self.dialog._loaded_pages)
+        with patch('ddm.cache_settings.CacheUsagePanel.refresh'):
+            QTest.mouseClick(popup.viewport(), Qt.LeftButton,
+                             pos=popup.visualRect(popup.model().index(0, 0)).center())
+            QTest.qWait(80)
+        self.assertEqual(self.dialog.nav.currentRow(), PAGE_INDEX['storage'])
+        page = self.dialog.data_page
+        directory = page.screenshot_directory
+        viewport = page.scroll.viewport()
+        self.assertTrue(viewport.rect().contains(directory.mapTo(viewport, directory.rect().center())))
+        self.assertFalse(page.scroll.horizontalScrollBar().isVisible())
+        self.assertEqual(list(self.dialog._loaded_pages), [PAGE_INDEX['storage']])
 
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['general'])
         search.setFocus()
         search.setText('zi dong zhui zhen')
         row = next(search.results.item(i) for i in range(search.results.rowCount())

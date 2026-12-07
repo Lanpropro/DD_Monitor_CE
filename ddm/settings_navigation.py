@@ -28,6 +28,7 @@ ICONS = {
     'tray': '<path d="M3 13v7h18v-7M12 3v11M8 10l4 4 4-4"/>',
     'plugins': '<path d="M4 4h6V2a2 2 0 0 1 4 0v2h6v6h2a2 2 0 0 1 0 4h-2v6h-6v-2a2 2 0 0 0-4 0v2H4v-6H2a2 2 0 0 1 0-4h2Z"/>',
     'diagnostics': '<path d="M9 3h6v4h5v14H4V7h5ZM9 7h6M8 12h8M8 16h5"/>',
+    'storage': '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
     'updates': '<path d="M5 8a8 8 0 0 1 14-2l2 2M21 3v5h-5M19 16a8 8 0 0 1-14 2l-2-2M3 21v-5h5"/>',
 }
 

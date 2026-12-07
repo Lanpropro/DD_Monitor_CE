@@ -32,6 +32,7 @@ def embedded_page_indices(action):
                                            'general', 'recording', 'recording', 'appearance'),
         'embed-update-retry': ('general', 'updates'),
         'embed-search': ('appearance', 'appearance'),
+        'embed-storage': ('storage', 'updates', 'storage'),
         'embed-appearance': ('appearance', 'general', 'appearance', 'plugins', 'appearance'),
     }
     sequence = 'embed-coordinates' if action == 'embed-coordinates-secondary' else action
@@ -223,6 +224,8 @@ def child(action):
                 return
             if action == 'embed-search':
                 self._open_search_result(index, '控制栏', '非全屏时自动收起控制栏')
+            elif action == 'embed-storage' and index == PAGE_INDEX['storage']:
+                self._open_search_result(index, '直播快照', '截图保存目录')
             else:
                 self.nav.setCurrentRow(index)
             if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
@@ -766,9 +769,10 @@ def check_host_save_validation():
     client._send.assert_called_once_with({'kind': 'host-saved'})
     client._send.reset_mock()
     dialog.result.return_value = SettingsDialog.Rejected
+    dialog.nav.currentRow.return_value = PAGE_INDEX['storage']
     SettingsHost.save(session, changes)
     assert not applied
-    client._send.assert_called_once_with({'kind': 'host-save-blocked', 'index': 1})
+    client._send.assert_called_once_with({'kind': 'host-save-blocked', 'index': PAGE_INDEX['storage']})
     client._send.reset_mock()
     dialog.confirm_button.isEnabled.return_value = False
     SettingsHost.save(session, changes)
@@ -857,6 +861,10 @@ def check_host_application(app, action='save', *, installed_controls=False):
             window.show()
         client = window._get_settings_process()
         initial_volume = window.settings['default_volume']
+        if action == 'embed-storage':
+            original_directory = str(Path(temporary) / 'existing-snapshots')
+            new_directory = str(Path(temporary) / 'new-snapshots')
+            window.settings['screenshot_dir'] = original_directory
         messages = []
         client.received.connect(messages.append)
         command = (sys.executable, [str(Path(__file__).resolve()), '--worker-check', action])
@@ -911,6 +919,18 @@ def check_host_application(app, action='save', *, installed_controls=False):
                     assert page.scroll.verticalScrollBar().value() > 0
                     assert viewport.rect().contains(target.mapTo(viewport, target.rect().center()))
                     page.scroll.verticalScrollBar().setValue(0)
+                if action == 'embed-storage' and message['index'] == PAGE_INDEX['storage']:
+                    page = session.dialog.data_page
+                    assert page.backup.state_provider == window.current_state
+                    field = page.screenshot_directory
+                    viewport = page.scroll.viewport()
+                    assert viewport.rect().contains(field.mapTo(viewport, field.rect().center()))
+                    assert not page.scroll.horizontalScrollBar().isVisible()
+                    if field.text() == original_directory:
+                        with patch('ddm.data_settings.QFileDialog.getExistingDirectory', return_value=new_directory):
+                            page.browse_screenshot_button.click()
+                    else:
+                        assert field.text() == new_directory
                 if message['index'] in settings_process.HOST_PAGES:
                     if action == 'embed-scroll' or (cross_screen and message['index'] == PAGE_INDEX['updates']):
                         from ctypes import wintypes
@@ -1084,6 +1104,8 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 assert getattr(window, '_settings_host', None) is None, 'Host pages leaked after close'
                 assert window.settings['default_volume'] == 17
                 assert window.settings['auto_update'] is (action not in ('embed-footer', 'embed-appearance', 'embed-search'))
+                if action == 'embed-storage':
+                    assert window.settings['screenshot_dir'] == new_directory
                 if action == 'embed-appearance':
                     assert window.settings['windowed_transparent_controls']
                     assert window.settings['windowed_auto_hide_controls']
@@ -1397,7 +1419,8 @@ def main():
     if sys.argv[1:] == ['--search-native']:
         assert app.platformName() == 'windows'
         check_host_application(app, 'embed-search')
-        print('PASS: settings search reveals an embedded option on first load and on the current page')
+        check_host_application(app, 'embed-storage')
+        print('PASS: native settings search and screenshot directory autosave on the storage page')
         return 0
     if sys.argv[1:] == ['--scroll-native']:
         assert app.platformName() == 'windows'

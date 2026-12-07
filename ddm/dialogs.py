@@ -101,6 +101,7 @@ class SettingsDialog(SettingsWindow):
         # Build the expensive controls only when their page is first requested.
         # Keep the public page properties so callers and settings validation
         # still use the same controls and value normalization.
+        from .data_settings import DataSettingsPage
         from .settings_diagnostics import DiagnosticsPage
         from .settings_streamer_defaults import StreamerDefaultsPage
         self._page_factories = {
@@ -115,6 +116,8 @@ class SettingsDialog(SettingsWindow):
             PAGE_INDEX['plugins']: lambda: PluginSettingsPage(
                 plugin_manager, include_preview=bool(settings.get('plugin_preview_updates', False))),
             PAGE_INDEX['updates']: lambda: update_page_factory(settings) if update_page_factory else AppUpdatePage(settings),
+            PAGE_INDEX['storage']: lambda: DataSettingsPage(
+                settings, state_provider=getattr(parent, 'current_state', None)),
         }
         self._loaded_pages = {}
         if preview:
@@ -294,8 +297,9 @@ class SettingsDialog(SettingsWindow):
                 page.saveRequested.connect(self._save)
                 page.busyChanged.connect(self._update_save_button)
                 page.releaseChecked.connect(self._mark_app_update)
-                page.data_page.changed.connect(self._update_save_button)
                 self._update_save_button()
+            elif index == PAGE_INDEX['storage'] and not self._preview_only:
+                page.changed.connect(self._update_save_button)
             if index == PAGE_INDEX['streamer_defaults']:
                 page.qualityRequested.connect(self.streamerQualityRequested)
             if index in (PAGE_INDEX['streamer_defaults'], PAGE_INDEX['notifications']):
@@ -322,6 +326,7 @@ class SettingsDialog(SettingsWindow):
     shortcut_page = property(lambda self: self._page(5))
     plugin_page = property(lambda self: self._page(PAGE_INDEX['plugins']))
     update_page = property(lambda self: self._page(PAGE_INDEX['updates']))
+    data_page = property(lambda self: self._page(PAGE_INDEX['storage']))
 
     def _remember_versions(self, versions):
         if any(self.seen_versions.get(key) != value for key, value in versions.items()):
@@ -349,10 +354,10 @@ class SettingsDialog(SettingsWindow):
             self.confirm_button.hide()
             return
         plugin, update = self._loaded_pages.get(PAGE_INDEX['plugins']), self._loaded_pages.get(PAGE_INDEX['updates'])
-        data = getattr(update, 'data_page', None)
+        data = self._loaded_pages.get(PAGE_INDEX['storage'])
         restart = (plugin is not None and plugin.needs_restart()) or getattr(data, 'target', None) is not None
         self.confirm_button.setText("迁移并重启" if getattr(data, 'target', None) is not None else "重启以应用")
-        self.confirm_button.setVisible(restart and self.nav.currentRow() in (PAGE_INDEX['plugins'], PAGE_INDEX['updates']))
+        self.confirm_button.setVisible(restart and self.nav.currentRow() in (PAGE_INDEX['plugins'], PAGE_INDEX['storage']))
         self.confirm_button.setEnabled(not (plugin is not None and plugin.store_page.jobs)
                                       and not (update is not None and update.jobs))
 
@@ -366,10 +371,10 @@ class SettingsDialog(SettingsWindow):
                 appearance.scroll.ensureWidgetVisible(appearance.parts_editor.status)
                 return
         plugin = self._loaded_pages.get(PAGE_INDEX['plugins'])
-        data = getattr(self._loaded_pages.get(PAGE_INDEX['updates']), 'data_page', None)
+        data = self._loaded_pages.get(PAGE_INDEX['storage'])
         if data is not None and not data.prepare():
-            self.nav.setCurrentRow(PAGE_INDEX['updates'])
-            self.update_page.scroll.ensureWidgetVisible(data.status)
+            self.nav.setCurrentRow(PAGE_INDEX['storage'])
+            data.scroll.ensureWidgetVisible(data.status)
             return
         self.restart_requested = (plugin is not None and plugin.needs_restart()) or getattr(data, 'target', None) is not None
         self.accept()
@@ -395,17 +400,16 @@ class SettingsDialog(SettingsWindow):
         self.stack.finish_transition()
         if PAGE_INDEX['plugins'] in self._loaded_pages:
             self._loaded_pages[PAGE_INDEX['plugins']].store_page.stop()
+        if result != QDialog.Accepted and PAGE_INDEX['storage'] in self._loaded_pages:
+            self.data_page.cancel_target()
         if PAGE_INDEX['updates'] in self._loaded_pages:
             page = self._loaded_pages[PAGE_INDEX['updates']]
-            if result != QDialog.Accepted:
-                page.data_page.cancel_target()
             if self._update_page_factory is None:
                 page.stop()
             elif page.parentWidget() is self.stack:
                 page.saveRequested.disconnect()
                 page.busyChanged.disconnect(self._update_save_button)
                 page.releaseChecked.disconnect(self._mark_app_update)
-                page.data_page.changed.disconnect(self._update_save_button)
                 self.stack.removeWidget(page)
                 page.hide()
                 page.setParent(self.parentWidget())
@@ -448,7 +452,7 @@ class SettingsDialog(SettingsWindow):
     def settings(self) -> dict:
         values = dict(self._initial_settings)
         values.update(self.general_page.values())
-        for key in ('appearance', 'danmaku', 'recording', 'notifications', 'tray', 'diagnostics', 'streamer_defaults'):
+        for key in ('appearance', 'danmaku', 'recording', 'notifications', 'tray', 'diagnostics', 'streamer_defaults', 'storage'):
             index = PAGE_INDEX[key]
             if index in self._loaded_pages:
                 values.update(self._loaded_pages[index].values())

@@ -168,7 +168,7 @@ class SettingsHost(QObject):
 
     def values(self):
         values = {'seen_update_versions': dict(self.dialog.seen_versions)}
-        for key in ('appearance', 'recording', 'updates'):
+        for key in ('appearance', 'recording', 'updates', 'storage'):
             page = self.dialog._loaded_pages.get(PAGE_INDEX[key])
             if page is not None:
                 values.update(page.values())
@@ -203,7 +203,7 @@ class SettingsHost(QObject):
         self.dialog._save()
         _save_trace('host.validation.finished', started)
         if self.dialog.result() != SettingsDialog.Accepted:
-            self.client._send({'kind': 'host-save-blocked', 'index': 1})
+            self.client._send({'kind': 'host-save-blocked', 'index': self.dialog.nav.currentRow()})
             return
         collected = _save_trace('host.collection.begin')
         values = {**changes.get('settings', {}), **self.values()}

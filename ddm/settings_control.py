@@ -128,7 +128,7 @@ class SettingsControl:
         host = self.host
         if getattr(host, '_app_update_page', None) is None:
             from .online_ui import AppUpdatePage
-            host._app_update_page = AppUpdatePage(settings, host, state_provider=host.current_state)
+            host._app_update_page = AppUpdatePage(settings, host)
             host._app_update_page.releaseChecked.connect(host._set_app_update)
             host._app_update_page.transferChanged.connect(host.app_updates.app_transfer_changed)
         page = host._app_update_page

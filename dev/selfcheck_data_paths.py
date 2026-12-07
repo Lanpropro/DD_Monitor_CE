@@ -192,19 +192,25 @@ class DataPathTests(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         with patch.object(config, 'REPO', str(self.program)), patch.object(config, 'DATA_ROOT', None), patch.object(data_paths, 'user_home', return_value=self.home):
             dialog = SettingsDialog({}, {})
-            dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['updates'])
-            page = dialog.update_page.data_page
-            self.assertNotIn('storage', SettingsDialog.PAGE_INDEX)
+            dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['storage'])
+            page = dialog.data_page
+            self.assertIs(dialog.stack.currentWidget(), page)
+            self.assertTrue(page.scroll.isAncestorOf(page.image_cache))
+            self.assertTrue(page.scroll.isAncestorOf(page.backup))
             self.assertEqual(page.path.text(), str(self.program))
             self.assertEqual(page.status.text(), '请选择空文件夹。')
             self.assertTrue(page.set_target(self.target))
             self.assertEqual(dialog.confirm_button.text(), '迁移并重启')
+            self.assertFalse(dialog.confirm_button.isHidden())
+            dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['updates'])
+            self.assertTrue(dialog.confirm_button.isHidden())
+            dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['storage'])
             self.assertEqual(page.status.text(), f'重启后迁移至：{self.target}\n原文件保留，录制文件不会移动。')
             self.assertFalse(data_paths.location_file(self.program, self.home).exists())
             dialog.reject()
             self.assertFalse(data_paths.location_file(self.program, self.home).exists())
             dialog = SettingsDialog({}, {})
-            page = dialog.update_page.data_page
+            page = dialog.data_page
             self.assertTrue(page.set_target(self.target))
             dialog._save()
             self.assertTrue(dialog.restart_requested)
@@ -213,7 +219,7 @@ class DataPathTests(unittest.TestCase):
             dialog.deleteLater()
             app.processEvents()
 
-    def test_update_page_cancel_discards_migration_when_reused(self):
+    def test_cancelling_storage_does_not_carry_migration_into_next_settings_dialog(self):
         from PySide6.QtWidgets import QApplication
         from ddm.dialogs import SettingsDialog
         from ddm.online_ui import AppUpdatePage
@@ -222,12 +228,15 @@ class DataPathTests(unittest.TestCase):
             cached = AppUpdatePage({})
             factory = lambda _settings: cached
             first = SettingsDialog({}, {}, update_page_factory=factory)
-            self.assertTrue(first.update_page.data_page.set_target(self.target))
+            self.assertIs(first.update_page, cached)
+            self.assertTrue(first.data_page.set_target(self.target))
             first.reject()
-            self.assertIsNone(cached.data_page.target)
-            self.assertEqual(cached.data_page.status.text(), '请选择空文件夹。')
+            self.assertIsNone(first.data_page.target)
             second = SettingsDialog({}, {}, update_page_factory=factory)
-            second.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['updates'])
+            self.assertIs(second.update_page, cached)
+            second.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['storage'])
+            self.assertIsNone(second.data_page.target)
+            self.assertEqual(second.data_page.status.text(), '请选择空文件夹。')
             self.assertEqual(second.confirm_button.text(), '重启以应用')
             second._save()
             self.assertFalse(second.restart_requested)

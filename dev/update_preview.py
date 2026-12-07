@@ -139,7 +139,6 @@ class UpdatePreview(QWidget):
 
     def _get_update_page(self, settings):
         page = self.settings_control.get_update_page(settings)
-        page.data_page.hide()
         if not (page.jobs or page.plan_path):
             page._release_ready(self._available_update)
         return page

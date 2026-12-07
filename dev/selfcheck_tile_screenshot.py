@@ -18,7 +18,7 @@ from ddm.app_notices import AppNotices
 from ddm.notification_center import NotificationButton, NoticeRow
 from ddm.pip_window import PictureInPictureWindow
 from ddm.player import TilePlayer
-from ddm.settings_general import GeneralSettingsPage
+from ddm.data_settings import DataSettingsPage
 from ddm.settings_shortcuts import ShortcutSettingsPage
 from ddm.shortcut_actions import configured_shortcuts
 from ddm.tile_widgets import Tile
@@ -142,22 +142,42 @@ class TileScreenshotTests(unittest.TestCase):
         self.addCleanup(dialog.auto_save.stop)
         requested = QSignalSpy(dialog.auto_save.requested)
         dialog.auto_save.start()
-        page = dialog.general_page
-        self.assertIsInstance(page, GeneralSettingsPage)
+        page = dialog.data_page
+        self.assertIsInstance(page, DataSettingsPage)
+        self.assertNotIn('screenshot_dir', dialog.general_page.values())
         self.assertEqual(page.values()['screenshot_dir'], 'D:/Existing')
         changed = QSignalSpy(page.changed)
-        with patch('ddm.settings_general.QFileDialog.getExistingDirectory', return_value='D:/New') as chooser:
-            page._browse_screenshot_directory()
-            chooser.assert_called_once_with(page, '选择截图保存目录', 'D:/Existing')
+        with patch('ddm.data_settings.QFileDialog.getExistingDirectory', return_value='D:/New') as chooser:
+            page.browse_screenshot_button.click()
+            chooser.assert_called_once_with(page, '选择截图保存目录', str(Path('D:/Existing')))
         self.assertEqual(page.values()['screenshot_dir'], 'D:/New')
         self.assertEqual(changed.count(), 1)
         self.assertTrue(dialog.auto_save.timer.isActive())
         dialog.auto_save.flush()
         self.assertEqual(requested.at(0)[0]['settings'], {'screenshot_dir': 'D:/New'})
-        page.reset()
+        dialog.auto_save.acknowledge()
+        page.restore_screenshot_button.click()
         self.assertEqual(page.values()['screenshot_dir'], '')
         self.assertTrue(page.screenshot_directory.placeholderText())
         self.assertEqual(changed.count(), 2)
+        dialog.auto_save.flush()
+        self.assertEqual(requested.at(1)[0]['settings'], {'screenshot_dir': ''})
+
+    def test_open_snapshot_directory_uses_capture_path_for_default_and_custom(self):
+        from ddm.tile_screenshot import screenshot_directory
+        with TemporaryDirectory() as temporary:
+            for configured in ('', str(Path(temporary) / '快照')):
+                with self.subTest(configured=configured), \
+                        patch('ddm.tile_screenshot.QStandardPaths.writableLocation', return_value=temporary), \
+                        patch('ddm.data_settings.QDesktopServices.openUrl') as open_url:
+                    page = DataSettingsPage({'screenshot_dir': configured})
+                    try:
+                        page.open_screenshot_button.click()
+                        expected = screenshot_directory(configured)
+                        self.assertTrue(expected.is_dir())
+                        self.assertEqual(Path(open_url.call_args.args[0].toLocalFile()), expected)
+                    finally:
+                        page.deleteLater()
 
     def test_rapid_results_share_a_notice_and_keep_the_latest_file_action(self):
         host = QWidget()

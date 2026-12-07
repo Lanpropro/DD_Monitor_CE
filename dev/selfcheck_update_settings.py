@@ -46,7 +46,8 @@ class UpdateSettingsTests(unittest.TestCase):
 
     def tearDown(self):
         for page in self.pages:
-            page.stop()
+            if isinstance(page, AppUpdatePage):
+                page.stop()
             page.close()
             page.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
@@ -98,12 +99,12 @@ class UpdateSettingsTests(unittest.TestCase):
         path = Path(config.CONFIG_PATH)
         path.write_text(json.dumps(target), encoding='utf-8')
         destination = self.root / 'backup.json'
-        page = AppUpdatePage(state_provider=lambda: source)
+        page = DataSettingsPage(state_provider=lambda: source)
         self.pages.append(page)
         page.resize(760, 650)
         page.show()
         self.app.processEvents()
-        backup = page.data_page.backup
+        backup = page.backup
         page.scroll.ensureWidgetVisible(backup.export_button)
         self.assertTrue(backup.isVisible())
         with patch('ddm.settings_backup_ui.QFileDialog.getSaveFileName',
@@ -172,17 +173,17 @@ class UpdateSettingsTests(unittest.TestCase):
             state_backup.export_backup(path, {}, path)
         bad = self.root / 'invalid.json'
         bad.write_text('{"format": "other", "version": 1}', encoding='utf-8')
-        page = AppUpdatePage()
+        page = DataSettingsPage()
         self.pages.append(page)
         with (patch('ddm.settings_backup_ui.QFileDialog.getOpenFileName', return_value=(str(bad), '')),
               patch('ddm.settings_backup_ui.QMessageBox.question') as confirm):
-            page.data_page.backup.import_button.click()
+            page.backup.import_button.click()
         confirm.assert_not_called()
-        self.assertIn('导入失败', page.data_page.backup.status.text())
+        self.assertIn('导入失败', page.backup.status.text())
         self.assertFalse(state_backup.pending_path(path).exists())
         self.assertEqual(path.read_text(encoding='utf-8'), '{"version": 1}')
 
-    def test_shared_controls_fixed_header_bounded_notes_and_original_data_page(self):
+    def test_shared_controls_fixed_header_bounded_notes_and_no_storage_controls(self):
         page = self.page()
         self.assertIsInstance(page.auto, ToggleSwitch)
         for button in (page.check, page.action, page.release_button):
@@ -195,9 +196,8 @@ class UpdateSettingsTests(unittest.TestCase):
         self.assertEqual(page.auto.toolTip(), '发现新版时只提醒，下载和安装由你决定。')
         label = next(label for label in labels if label.buddy() is page.auto)
         self.assertEqual(label.toolTip(), page.auto.toolTip())
-        self.assertIsInstance(page.data_page, DataSettingsPage)
-        self.assertTrue(page.data_page.isAncestorOf(page.data_page.image_cache))
-        self.assertEqual(page.data_page.path.text(), str(self.root / 'data'))
+        self.assertIsNone(page.findChild(DataSettingsPage))
+        self.assertNotIn('导出设置与关注…', [button.text() for button in page.findChildren(ActionButton)])
         self.assertIn('离线说明夹具', page.notes.toPlainText())
         self.assertIs(page.notes_title, page.notes_section.layout().itemAt(0).widget())
         self.assertTrue(page.notes.openExternalLinks())
@@ -212,7 +212,6 @@ class UpdateSettingsTests(unittest.TestCase):
         page.scroll.verticalScrollBar().setValue(page.scroll.verticalScrollBar().maximum())
         self.app.processEvents()
         self.assertEqual(header.mapTo(page, QPoint()), top)
-        self.assertGreater(page.data_page.y(), page.notes_section.y())
         with patch('ddm.app_update_ui.QDesktopServices.openUrl') as open_url:
             page.release_button.click()
             self.assertTrue(open_url.call_args.args[0].toString().endswith('/releases'))
@@ -346,7 +345,7 @@ class UpdateSettingsTests(unittest.TestCase):
         from PySide6.QtCore import QPointF
         from PySide6.QtGui import QWheelEvent
         from ddm.settings_focus import SettingsInputFocus
-        page = self.page()
+        page = self.page(width=600, height=400)
         page.notes.setPlainText('\n'.join(f'发行说明 {index}' for index in range(100)))
         QTest.qWait(30)
         focus = SettingsInputFocus(page)
