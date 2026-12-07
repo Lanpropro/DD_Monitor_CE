@@ -950,7 +950,11 @@ class MainNoticesTests(unittest.TestCase):
         notice.timer.timeout.emit()
         self.assertFalse(notice.isVisible())
         self.assertNotIn('dismissed_update_versions', window.settings)
-        window._show_update_notice()
+        window._startup_update_ready((None, app_offer))
+        self.assertFalse(notice.isVisible())
+        entry = window.sidebar.notification_button.center.entries[-1]
+        self.assertIs(window.app_updates.show_update_notice(reopen=entry.key), notice)
+        self.assertTrue(notice.isVisible())
 
         with tempfile.TemporaryDirectory() as directory, patch.object(
             config, 'CONFIG_PATH', str(Path(directory) / 'config.json')
@@ -959,6 +963,7 @@ class MainNoticesTests(unittest.TestCase):
                 os.environ.pop('DDM_NO_SAVE', None)
                 notice.findChild(QPushButton, 'NoticeClose').click()
             saved = config.load()
+        self.assertEqual(saved['settings']['notified_app_updates'], [update_identity(app_offer)])
         self.assertEqual(saved['settings']['dismissed_update_versions'],
                          {'app': update_identity(app_offer), 'fixture': '2.0'})
         self.assertTrue(all(not entry.unread for entry in window.sidebar.notification_button.center.entries))
