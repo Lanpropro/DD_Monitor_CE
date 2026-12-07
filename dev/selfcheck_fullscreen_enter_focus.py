@@ -126,8 +126,11 @@ class FullscreenEnterTests(unittest.TestCase):
         self.focus_with_key()
         cursor = self.window._fullscreen_cursor
         cursor.timer.stop()
-        cursor._last_move -= cursor.IDLE_SECONDS + 1
-        cursor.update_cursor()
+        with patch.object(self.tile, 'raise_overlays', wraps=self.tile.raise_overlays) as raise_overlays:
+            for _ in range(4):
+                cursor._last_move -= cursor.IDLE_SECONDS + 1
+                cursor.update_cursor()
+            raise_overlays.assert_not_called()
         self.assertTrue(self.edit.hasFocus())
         self.assertFalse(cursor.hidden)
         self.assertTrue(self.tile.bottom.isVisible(), 'Input mode hid while editing')
