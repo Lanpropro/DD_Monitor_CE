@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtGui import QFontDatabase, QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 from ddm import config, theme, version
 from ddm.app_update_ui import AppUpdatePage
 from ddm.cache_settings import ImageCachePanel
@@ -71,6 +71,116 @@ class UpdateSettingsTests(unittest.TestCase):
     def offer():
         return dict(version='9.9.9', revision=2, size=12 * 1024 * 1024,
                     notes='# 更新内容\n\n下载和进度显示离线夹具。')
+
+    def test_export_and_import_restore_settings_and_merge_followed_cards(self):
+        from ddm import state_backup
+
+        source = {
+            'settings': {'default_volume': 57, 'appearance_accent': '#3582c4', 'recording_dir': 'private-path',
+                         'streamer_defaults': {'1002': {'volume': 31, 'token': 'private-token'}}},
+            'ui': {'shortcuts': {'audio_cycle': 'K'}, 'layout': '1x2'},
+            'rooms': ['1001', '1002', '1003'], 'pinned': ['1001', '1003'],
+            'import_order': ['1003', '1002', '1001'], 'custom_order': ['1002', '1003', '1001'],
+            'follow_folders': [dict(id='backup-folder', name='备份分组', rooms=['1001', '1002'])],
+            'sessdata': 'source-secret', 'plugins': {'test': {'cookie': 'plugin-secret'}},
+            'suspended_platform_rooms': {'fixture': {
+                'rooms': [{'room_id': 'fixture:room', 'index': 1}],
+                'platform_rooms': {'fixture:room': {'uname': '备份主播', 'platform': 'fixture',
+                                                     'playback_mode': 'stream', 'token': 'platform-secret'}}}},
+        }
+        target = {
+            'version': 1, 'sessdata': 'local-secret', 'plugins': {'local': {'active': True}},
+            'settings': {'default_volume': 40, 'recording_dir': 'local-path'},
+            'ui': {'shortcuts': {'mute': 'N'}, 'layout': '2x2'},
+            'rooms': ['1001', '1004'], 'pinned': ['1004'], 'custom_order': ['1004', '1001'],
+            'follow_folders': [dict(id='local-folder', name='本机分组', rooms=['1001', '1004'])],
+        }
+        path = Path(config.CONFIG_PATH)
+        path.write_text(json.dumps(target), encoding='utf-8')
+        destination = self.root / 'backup.json'
+        page = AppUpdatePage(state_provider=lambda: source)
+        self.pages.append(page)
+        page.resize(760, 650)
+        page.show()
+        self.app.processEvents()
+        backup = page.data_page.backup
+        page.scroll.ensureWidgetVisible(backup.export_button)
+        self.assertTrue(backup.isVisible())
+        with patch('ddm.settings_backup_ui.QFileDialog.getSaveFileName',
+                   return_value=(str(destination.with_suffix('')), '')):
+            backup.export_button.click()
+        exported = destination.read_text(encoding='utf-8')
+        for private in ('source-secret', 'plugin-secret', 'private-path', 'private-token', 'platform-secret'):
+            self.assertNotIn(private, exported)
+        self.assertIn('已导出设置和 4 张关注卡片', backup.status.text())
+
+        pending = state_backup.pending_path(path)
+        with patch('ddm.settings_backup_ui.QFileDialog.getOpenFileName', return_value=(str(destination), '')):
+            with patch('ddm.settings_backup_ui.QMessageBox.question', return_value=QMessageBox.No):
+                backup.import_button.click()
+            self.assertFalse(pending.exists())
+            with patch('ddm.settings_backup_ui.QMessageBox.question', return_value=QMessageBox.Yes):
+                backup.import_button.click()
+        self.assertTrue(pending.is_file())
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), target)
+
+        restored = state_backup.restore_pending(path, target)
+        self.assertFalse(pending.exists())
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), restored)
+        self.assertEqual(json.loads(path.with_suffix('.json.bak').read_text(encoding='utf-8')), target)
+        self.assertEqual(restored['settings']['default_volume'], 57)
+        self.assertEqual(restored['settings']['appearance_accent'], '#3582c4')
+        self.assertEqual(restored['settings']['recording_dir'], 'local-path')
+        self.assertEqual(restored['ui'], {'shortcuts': {'mute': 'N', 'audio_cycle': 'K'}, 'layout': '2x2'})
+        self.assertEqual(restored['sessdata'], 'local-secret')
+        self.assertEqual(restored['plugins'], target['plugins'])
+        self.assertEqual(restored['rooms'], ['1001', '1004', '1002', '1003', 'fixture:room'])
+        self.assertEqual(restored['pinned'], ['1004', '1003'])
+        self.assertEqual(restored['import_order'], ['1001', '1004', '1003', '1002', 'fixture:room'])
+        self.assertEqual(restored['custom_order'], ['1004', '1001', '1002', '1003', 'fixture:room'])
+        folders = {folder['id']: folder for folder in restored['follow_folders']}
+        self.assertEqual(folders['local-folder']['rooms'], ['1001', '1004'])
+        self.assertEqual(folders['backup-folder']['rooms'], ['1002'])
+        self.assertEqual(restored['platform_rooms']['fixture:room']['uname'], '备份主播')
+        self.assertEqual(state_backup.merge_backup(restored, state_backup.read_backup(destination)), restored)
+
+    def test_failed_restore_can_retry_without_losing_local_configuration(self):
+        from ddm import state_backup
+
+        path = Path(config.CONFIG_PATH)
+        original = {'version': 1, 'settings': {'default_volume': 40}, 'rooms': ['1001']}
+        path.write_text(json.dumps(original), encoding='utf-8')
+        source = {'settings': {'default_volume': 51}, 'rooms': ['1002']}
+        state_backup.stage_restore(path, state_backup.make_backup(source))
+        with patch('ddm.state_backup.os.replace', side_effect=PermissionError('fixture')):
+            with self.assertRaises(PermissionError):
+                state_backup.restore_pending(path, original)
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), original)
+        self.assertTrue(state_backup.pending_path(path).is_file())
+        self.assertEqual(list(path.parent.glob('.ddm-backup-*')), [])
+        restored = state_backup.restore_pending(path, original)
+        self.assertEqual(restored['rooms'], ['1001', '1002'])
+        self.assertEqual(restored['settings']['default_volume'], 51)
+        self.assertFalse(state_backup.pending_path(path).is_file())
+
+    def test_invalid_backup_and_protected_export_leave_configuration_unchanged(self):
+        from ddm import state_backup
+
+        path = Path(config.CONFIG_PATH)
+        path.write_text('{"version": 1}', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '正在使用的配置'):
+            state_backup.export_backup(path, {}, path)
+        bad = self.root / 'invalid.json'
+        bad.write_text('{"format": "other", "version": 1}', encoding='utf-8')
+        page = AppUpdatePage()
+        self.pages.append(page)
+        with (patch('ddm.settings_backup_ui.QFileDialog.getOpenFileName', return_value=(str(bad), '')),
+              patch('ddm.settings_backup_ui.QMessageBox.question') as confirm):
+            page.data_page.backup.import_button.click()
+        confirm.assert_not_called()
+        self.assertIn('导入失败', page.data_page.backup.status.text())
+        self.assertFalse(state_backup.pending_path(path).exists())
+        self.assertEqual(path.read_text(encoding='utf-8'), '{"version": 1}')
 
     def test_shared_controls_fixed_header_bounded_notes_and_original_data_page(self):
         page = self.page()

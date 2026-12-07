@@ -35,7 +35,7 @@ class AppUpdatePage(OnlinePage):
     saveRequested = Signal()
     transferChanged = Signal(object)
 
-    def __init__(self, settings=None, parent=None):
+    def __init__(self, settings=None, parent=None, *, state_provider=None):
         super().__init__(parent)
         self.offer = None
         self._checked = False
@@ -104,7 +104,7 @@ class AppUpdatePage(OnlinePage):
             QUrl(f'https://github.com/{online.APP_REPOSITORY}/releases')))
         self.notes_section.grid.addWidget(self.release_button, 1, 0, 1, 2, Qt.AlignLeft)
         from .data_settings import DataSettingsPage
-        self.data_page = DataSettingsPage()
+        self.data_page = DataSettingsPage(state_provider=state_provider)
         layout.addWidget(self.data_page)
         layout.addStretch(1)
         if not getattr(sys, 'frozen', False):

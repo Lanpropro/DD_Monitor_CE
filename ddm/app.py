@@ -1711,6 +1711,13 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     app.setApplicationName(version_module.DISPLAY_NAME)
     app.setStyleSheet(theme.qss())
     state = config_module.load()
+    backup_error = ''
+    if not os.environ.get('DDM_NO_SAVE'):
+        from .state_backup import restore_pending
+        try:
+            state = restore_pending(config_module.CONFIG_PATH, state)
+        except (OSError, ValueError) as error:
+            backup_error = str(error)
     saved_settings = state.get("settings") or {}
     app_icon.apply_icon(saved_settings.get("app_icon_style"))
     theme.apply(saved_settings.get("appearance_mode", "dark"))
@@ -1771,6 +1778,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         instance.set_restore(lambda: restore_main_window(window))
     if config_module.DATA_MIGRATION_ERROR:
         QMessageBox.warning(window, '数据迁移未完成', config_module.DATA_MIGRATION_ERROR)
+    if backup_error:
+        QMessageBox.warning(window, '无法恢复备份', backup_error)
     t_show = time.perf_counter()
     print(f"[启动] 配置加载 {(t_load - t0) * 1000:.0f} ms | "
           f"房间占位 {(t_rooms - t_load) * 1000:.0f} ms | "

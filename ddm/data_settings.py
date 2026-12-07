@@ -14,7 +14,7 @@ from .ui import ActionButton, HintLabel, TitleLabel
 class DataSettingsPage(QWidget):
     changed = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, state_provider=None):
         super().__init__(parent)
         self.setObjectName('SettingsPage')
         self.target = None
@@ -42,6 +42,9 @@ class DataSettingsPage(QWidget):
         self._idle_status = config.DATA_MIGRATION_ERROR or '请选择空文件夹。'
         self.status = HintLabel(self._idle_status)
         layout.addWidget(self.status)
+        from .settings_backup_ui import SettingsBackupPanel
+        self.backup = SettingsBackupPanel(state_provider or config.load, self)
+        layout.addWidget(self.backup)
         self.image_cache = ImageCachePanel(self)
         layout.addWidget(self.image_cache)
         self.extra_cache = ExtraCachePanel(self)

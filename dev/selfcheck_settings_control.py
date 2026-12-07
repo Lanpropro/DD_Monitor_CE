@@ -77,8 +77,9 @@ class UpdatePage(QObject):
     releaseChecked = Signal(object)
     transferChanged = Signal(object)
 
-    def __init__(self, settings, parent):
+    def __init__(self, settings, parent, *, state_provider):
         super().__init__(parent)
+        self.state_provider = state_provider
         self.auto = Mock()
 
 
@@ -362,6 +363,7 @@ class SettingsControlTests(unittest.TestCase):
         with patch('ddm.online_ui.AppUpdatePage', UpdatePage):
             page = host._get_update_page({'auto_update': True})
             self.assertIs(page.parent(), host)
+            self.assertEqual(page.state_provider, host.current_state)
             page.auto.setChecked.assert_called_with(True)
             self.assertIs(host._get_update_page({'auto_update': False}), page)
             page.auto.setChecked.assert_called_with(False)
