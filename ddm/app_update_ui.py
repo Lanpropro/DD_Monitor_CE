@@ -9,7 +9,7 @@ from PySide6.QtGui import QDesktopServices, QTextOption
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QTextBrowser, QVBoxLayout, QWidget
 from . import config, online, update_delta, update_install, version
-from .release_history import history_markdown
+from .release_history import history_html
 from .update_version import release_label, running_revision
 from .online_tasks import OnlinePage
 from .settings_layout import SettingsSection
@@ -18,7 +18,7 @@ from .update_progress_ui import UpdateProgress
 
 
 class UpdateNotesBrowser(QTextBrowser):
-    """Expand to the wrapped Markdown height inside the settings scroll area."""
+    """Expand to the wrapped document height inside the settings scroll area."""
 
     def __init__(self):
         super().__init__()
@@ -118,11 +118,11 @@ class AppUpdatePage(OnlinePage):
             QUrl(f'https://github.com/{online.APP_REPOSITORY}/releases')))
         self.notes_section.grid.addWidget(self.release_button, 0, 0, 1, 2, Qt.AlignLeft)
         self.notes_section.grid.addWidget(self.notes, 1, 0, 1, 2)
-        history = history_markdown(version.VERSION)
+        history = history_html(version.VERSION)
         if history:
             self.history_section = SettingsSection('历史更新')
             self.history = UpdateNotesBrowser()
-            self.history.setMarkdown(history)
+            self.history.setHtml(history)
             self.history_section.grid.addWidget(self.history, 0, 0, 1, 2)
             layout.addWidget(self.history_section)
         layout.addStretch(1)

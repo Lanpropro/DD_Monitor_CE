@@ -342,21 +342,38 @@ class UpdateSettingsTests(unittest.TestCase):
                 page.close()
 
     def test_history_lists_older_releases_newest_first_and_preserves_current_notes(self):
-        from ddm.release_history import history_markdown
+        from PySide6.QtGui import QTextTable
+        from ddm.release_history import history_html
         page = self.page()
         self.assertIn('离线说明夹具', page.notes.toPlainText())
-        QTest.qWait(30)  # Qt lays out the long Markdown document after the first resize.
+        QTest.qWait(30)  # Qt lays out the long history document after the first resize.
         history = page.history.toPlainText()
         self.assertLess(history.index('v1.0.1'), history.index('v1.0\n'))
         self.assertLess(history.index('v0.7.2 · Hotfix 2'), history.index('v0.7.2\n'))
-        self.assertIn('新增单格直播回放', history)
+        self.assertIn('直播格支持独立选择时长并回看直播', history)
+        self.assertIn('修复 CHZZK 分段 MP4 录制', history)
+        self.assertIn('修复 Qt 退出前未及时结束诊断采集', history)
+        self.assertIn('比赛二路配套插件支持自动或手动同步', history)
         self.assertNotIn('v' + version.VERSION, history.splitlines())
-        self.assertNotIn('### v1.1', history_markdown('1.1'))
-        self.assertTrue(page.history.document().find('新增单格直播回放').currentList())
+        self.assertNotIn('>v1.1<', history_html('1.1'))
+
+        document = page.history.document()
+        self.assertTrue(document.find('直播格支持独立选择时长并回看直播').currentList())
+        table = document.find('v1.0.1').currentTable()
+        self.assertIsInstance(table, QTextTable)
+        self.assertEqual(table.rows(), 1)
+        self.assertEqual(table.columns(), 2)
+        self.assertEqual(table.cellAt(0, 0).firstCursorPosition().block().text(), 'v1.0.1')
+        date_cell = table.cellAt(0, 1).firstCursorPosition()
+        self.assertEqual(date_cell.block().text().split(), ['发布于', '2026/11/29'])
+        self.assertTrue(date_cell.blockFormat().alignment() & Qt.AlignRight)
+        self.assertIn('发布于 2026/9/19', history)
         self.assertEqual(page.history.verticalScrollBar().maximum(), 0)
 
-        self.assertIn('### v1.1.1', history_markdown('2.0'))
-        self.assertEqual(history_markdown('0.1'), '')
+        future_history = history_html('2.0')
+        self.assertIn('>v1.1.1<', future_history)
+        self.assertIn('发布于 2026/12/3', future_history)
+        self.assertEqual(history_html('0.1'), '')
         page._release_ready(self.offer())
         self.assertIn('下载和进度显示离线夹具', page.notes.toPlainText())
         self.assertEqual(page.history.toPlainText(), history)
