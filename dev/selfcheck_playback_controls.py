@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, QPointF, QTimer, Qt
-from PySide6.QtGui import QImage, QPainter, QWheelEvent
+from PySide6.QtGui import QContextMenuEvent, QImage, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
 from shiboken6 import isValid
 from ddm import motion, theme, ui
 
@@ -115,6 +115,54 @@ assert not any(name in sys.modules for name in (
         self.assertEqual(button.level, 100)
         self.assertIn('声道：右', button.toolTip())
         self.assertIn('取消静音', button.toolTip())
+
+    def test_volume_icon_context_menu_selects_the_current_tiles_audio_channel(self):
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': '1001', 'volume': 40, 'muted': False}, self.owner)
+        self.owner.layout().addWidget(tile)
+        button = tile.volume_button
+        tile.set_audio_channel(button.CHANNEL_LEFT)
+        changes = []
+        tile.audioChannelChanged.connect(lambda room, value: changes.append((room['room_id'], value)))
+        full_menu = tile.build_menu()
+        channel_menu = next(action.menu() for action in full_menu.actions() if action.data() == 'audio_channel')
+        labels = [action.text() for action in channel_menu.actions()]
+        full_menu.deleteLater()
+
+        self.owner.show()
+        position = button.rect().center()
+        global_position = button.mapToGlobal(position)
+        opened = []
+
+        def select_right():
+            menu = QApplication.activePopupWidget()
+            if not isinstance(menu, QMenu):
+                return
+            actions = menu.actions()
+            try:
+                opened.append((menu.parentWidget(), [action.text() for action in actions],
+                               [action.text() for action in actions if action.isChecked()]))
+                right = next((action for action in actions if action.text() == '只播右声道'), None)
+                if right is not None:
+                    right.trigger()
+            finally:
+                menu.close()
+
+        QTimer.singleShot(0, self.owner, select_right)
+        event = QContextMenuEvent(QContextMenuEvent.Mouse, position, global_position)
+        QCoreApplication.sendEvent(button, event)
+
+        self.assertEqual(opened, [(button, labels, ['只播左声道'])])
+        self.assertTrue(event.isAccepted())
+        self.assertEqual(changes, [('1001', button.CHANNEL_RIGHT)])
+        self.assertEqual((tile.volume, tile.muted, button.audio_channel), (40, False, button.CHANNEL_RIGHT))
+        wheel = QWheelEvent(QPointF(position), QPointF(global_position), QPoint(), QPoint(0, 120),
+                            Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        QCoreApplication.sendEvent(button, wheel)
+        self.assertEqual((tile.volume, tile.audio_channel), (45, button.CHANNEL_RIGHT))
+        QTest.mouseClick(button, Qt.LeftButton)
+        self.assertTrue(tile.muted)
 
     def test_tile_audio_sync_updates_all_controls_without_audio_signals(self):
         from ddm.tile_widgets import Tile

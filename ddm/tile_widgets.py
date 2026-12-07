@@ -781,6 +781,11 @@ class Tile(QFrame):
                 event.accept()
                 return True
         if watched in (self.volume_button, self.volume_menu):
+            if (event.type() == QEvent.ContextMenu and watched is self.volume_button
+                    and self.room.get("room_id")):
+                event.accept()
+                self.menu_control.open_audio_channels(event.globalPos())
+                return True
             if event.type() == QEvent.Enter:
                 self._volume_hide_timer.stop()
                 if watched is self.volume_button:
