@@ -6,7 +6,7 @@ from PySide6.QtCore import (
     QEasingCurve, QEvent, QMimeData, QPoint, QRect, QRectF, QTimer, QVariantAnimation, Qt, Signal
 )
 from PySide6.QtGui import (
-    QAction, QCursor, QDrag, QFont, QFontMetrics, QPainterPath, QPainterPathStroker, QPixmap,
+    QAction, QContextMenuEvent, QCursor, QDrag, QFont, QFontMetrics, QPainterPath, QPainterPathStroker, QPixmap,
     QRegion
 )
 from PySide6.QtWidgets import (
@@ -782,9 +782,9 @@ class Tile(QFrame):
                 return True
         if watched in (self.volume_button, self.volume_menu):
             if (event.type() == QEvent.ContextMenu and watched is self.volume_button
-                    and self.room.get("room_id")):
+                    and event.reason() == QContextMenuEvent.Mouse and self.room.get("room_id")):
                 event.accept()
-                self.menu_control.open_audio_channels(event.globalPos())
+                self.cycle_audio()
                 return True
             if event.type() == QEvent.Enter:
                 self._volume_hide_timer.stop()
@@ -936,6 +936,19 @@ class Tile(QFrame):
         跑过去，跟实际听到的声音对不上」。
         """
         return self.state_control.sync_audio_ui()
+
+    def cycle_audio(self) -> None:
+        """轮换本格的默认声道、左声道、右声道和静音。"""
+        if not self.room.get("room_id"):
+            return
+        if self.muted:
+            self.set_audio_channel(0)
+        elif self.audio_channel == VolumeButton.CHANNEL_RIGHT:
+            self.set_muted(True)
+        elif self.audio_channel == VolumeButton.CHANNEL_LEFT:
+            self.set_audio_channel(VolumeButton.CHANNEL_RIGHT)
+        else:
+            self.set_audio_channel(VolumeButton.CHANNEL_LEFT)
 
     def set_audio_channel(self, value: int) -> None:
         if self.audio_channel != int(value):

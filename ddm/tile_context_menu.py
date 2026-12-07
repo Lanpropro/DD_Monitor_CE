@@ -24,27 +24,6 @@ class TileContextMenu:
         if self.screenshot is not None:
             self.screenshot.capture()
 
-    def open_audio_channels(self, position) -> None:
-        host = self.host
-        host._volume_hide_timer.stop()
-        host.volume_menu.hide()
-        menu = QMenu(host.volume_button)
-        self._add_audio_channels(menu)
-        try:
-            menu.exec(position)
-        finally:
-            menu.deleteLater()
-
-    def _add_audio_channels(self, menu) -> None:
-        host = self.host
-        # 只有「只左 / 只右」能把两路画面分到两只耳朵，其余是原程序的音效档。
-        for name, value in (("默认（跟随片源）", 0), ("只播左声道", 3),
-                            ("只播右声道", 4), ("反向立体声", 2), ("杜比矩阵下混（多声道源）", 5)):
-            action = menu.addAction(name)
-            action.setCheckable(True)
-            action.setChecked(value == host.audio_channel)
-            action.triggered.connect(lambda _checked=False, v=value: host.set_audio_channel(v))
-
     def build_menu(self, *, menu_type) -> QMenu:
         QMenu = menu_type
         """右键菜单：音量滑条 + 画质 + 声道 + 常规操作。"""
@@ -102,9 +81,16 @@ class TileContextMenu:
         info.setEnabled(bool(host.room.get('room_id')))
         info.setData('stream_info')
 
+        # 声道：0 默认、3 只左、4 只右、2 反向立体声、5 杜比。
+        # 只有「只左 / 只右」能把两路画面分到两只耳朵，其余是原程序的音效档。
         audio_menu = menu.addMenu("声道")
         audio_menu.menuAction().setData('audio_channel')
-        self._add_audio_channels(audio_menu)
+        for name, value in (("默认（跟随片源）", 0), ("只播左声道", 3),
+                            ("只播右声道", 4), ("反向立体声", 2), ("杜比矩阵下混（多声道源）", 5)):
+            action = audio_menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(value == host.audio_channel)
+            action.triggered.connect(lambda _checked=False, v=value: host.set_audio_channel(v))
         menu.addSeparator()
         menu.addAction("取消静音" if host.muted else "静音", host._toggle_mute).setData('mute')
         if not independent:

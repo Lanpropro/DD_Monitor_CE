@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut, QWindow
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QTextEdit, QWidget
 from . import window_fullscreen
-from .playback_controls import VolumeButton, VolumeSlider
+from .playback_controls import VolumeSlider
 from .sidebar_hit_test import widget_at
 from .shortcut_actions import (
     DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
@@ -405,18 +405,9 @@ class AppShortcuts(QObject):
 
     def cycle_audio_under_cursor(self) -> None:
         """E：鼠标所在格子依次启用双声道、左声道、右声道、静音。"""
-        host = self.host
-        target = host._tile_under_cursor()
-        if target is None or not target.room.get("room_id"):
-            return
-        if target.muted:
-            target.set_audio_channel(0)
-        elif target.audio_channel == VolumeButton.CHANNEL_RIGHT:
-            target.set_muted(True)
-        else:
-            target.set_audio_channel(VolumeButton.CHANNEL_RIGHT
-                                     if target.audio_channel == VolumeButton.CHANNEL_LEFT
-                                     else VolumeButton.CHANNEL_LEFT)
+        target = self.host._tile_under_cursor()
+        if target is not None:
+            target.cycle_audio()
 
     def toggle_solo_audio(self) -> None:
         """Alt+M：只让鼠标悬停的那一路有声，其他格子一律静音。

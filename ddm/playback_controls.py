@@ -135,8 +135,8 @@ class TileButton(QPushButton):
 class VolumeButton(TileButton):
     """音量按钮：细线喇叭 + 声道标记，静音时喇叭右边打一个 ×。
 
-    点击切换静音，滚轮调音量；声道（原始 / 仅左 / 仅右）由右键菜单切换，
-    这里只用 L / R 标出当前在听哪一路。
+    点击切换静音，滚轮调音量，L / R 标出当前声道。
+    播放格会接收右键操作，轮换声道与静音。
     """
 
     volumeChanged = Signal(int)
@@ -173,7 +173,7 @@ class VolumeButton(TileButton):
         action = "点击取消静音" if self.muted else "点击静音"
         if self.compact_popup:
             action += "，悬停展开音量"
-        self.setToolTip(f"{state}{channel}　（{action}，滚轮调音量，右键调声道）")
+        self.setToolTip(f"{state}{channel}　（{action}，滚轮调音量，右键轮换声道与静音）")
 
     def wheelEvent(self, event) -> None:
         step = 5 if event.angleDelta().y() > 0 else -5
