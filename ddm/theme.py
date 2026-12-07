@@ -1100,9 +1100,8 @@ QPushButton#CalendarImageRemove:hover, QPushButton#CalendarImageRemove:focus {{
 }}
 #UpdateNotes, #UpdateNotes:focus {{
     background: transparent;
-    border: 1px solid {BORDER};
-    border-radius: {RADIUS_MD}px;
-    padding: 6px 8px;
+    border: none;
+    padding: 0;
     color: {TEXT1};
 }}
 #UpdateNotice {{

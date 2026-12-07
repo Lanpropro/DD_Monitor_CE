@@ -183,7 +183,7 @@ class UpdateSettingsTests(unittest.TestCase):
         self.assertFalse(state_backup.pending_path(path).exists())
         self.assertEqual(path.read_text(encoding='utf-8'), '{"version": 1}')
 
-    def test_shared_controls_fixed_header_bounded_notes_and_no_storage_controls(self):
+    def test_shared_controls_fixed_header_inline_notes_and_no_storage_controls(self):
         page = self.page()
         self.assertIsInstance(page.auto, ToggleSwitch)
         for button in (page.check, page.action, page.release_button):
@@ -201,8 +201,8 @@ class UpdateSettingsTests(unittest.TestCase):
         self.assertIn('离线说明夹具', page.notes.toPlainText())
         self.assertIs(page.notes_title, page.notes_section.layout().itemAt(0).widget())
         self.assertTrue(page.notes.openExternalLinks())
-        self.assertEqual(page.notes.height(), 240)
-        self.assertLess(page.notes.height(), page.height() // 2)
+        self.assertGreaterEqual(page.notes.height(), page.notes.document().size().height())
+        self.assertEqual(page.notes.verticalScrollBar().maximum(), 0)
         heading = page.layout().itemAt(0).layout()
         self.assertEqual(heading.count(), 1)
         header = heading.itemAt(0).widget()
@@ -341,56 +341,82 @@ class UpdateSettingsTests(unittest.TestCase):
                     self.assertTrue(image.save(str(directory / f'{mode}-{size}-{width}.png')))
                 page.close()
 
-    def test_notes_wheel_scrolls_only_the_document_including_its_boundaries(self):
+    def test_history_lists_older_releases_newest_first_and_preserves_current_notes(self):
+        from ddm.release_history import history_markdown
+        page = self.page()
+        self.assertIn('离线说明夹具', page.notes.toPlainText())
+        QTest.qWait(30)  # Qt lays out the long Markdown document after the first resize.
+        history = page.history.toPlainText()
+        self.assertLess(history.index('v1.0.1'), history.index('v1.0\n'))
+        self.assertLess(history.index('v0.7.2 · Hotfix 2'), history.index('v0.7.2\n'))
+        self.assertIn('新增单格直播回放', history)
+        self.assertNotIn('v' + version.VERSION, history.splitlines())
+        self.assertNotIn('### v1.1', history_markdown('1.1'))
+        self.assertTrue(page.history.document().find('新增单格直播回放').currentList())
+        self.assertEqual(page.history.verticalScrollBar().maximum(), 0)
+
+        self.assertIn('### v1.1.1', history_markdown('2.0'))
+        self.assertEqual(history_markdown('0.1'), '')
+        page._release_ready(self.offer())
+        self.assertIn('下载和进度显示离线夹具', page.notes.toPlainText())
+        self.assertEqual(page.history.toPlainText(), history)
+        page._release_ready(None)
+        self.assertIn('离线说明夹具', page.notes.toPlainText())
+
+    def test_notes_wrap_and_use_only_the_outer_settings_scroll(self):
         from PySide6.QtCore import QPointF
         from PySide6.QtGui import QWheelEvent
         from ddm.settings_focus import SettingsInputFocus
-        page = self.page(width=600, height=400)
-        page.notes.setPlainText('\n'.join(f'发行说明 {index}' for index in range(100)))
-        QTest.qWait(30)
+        page = self.page(width=950, height=430)
+        text = '这段更新说明在较窄的设置窗口中应自动换行，并显示完整正文。'
+        page.notes.setMarkdown('# 发行说明\n\n' + ('- ' + text + ' https://example.invalid/' + 'a' * 120 + '\n') * 24)
+        QTest.qWait(60)
+        wide_height = page.notes.height()
+        self.assertGreater(wide_height, page.scroll.viewport().height())
+        page.resize(520, 430)
+        QTest.qWait(60)
+        self.assertGreater(page.notes.height(), wide_height)
+        self.assertGreaterEqual(page.notes.height(), page.notes.document().size().height())
+        self.assertEqual(page.notes.verticalScrollBar().maximum(), 0)
+        self.assertEqual(page.notes.horizontalScrollBar().maximum(), 0)
+
         focus = SettingsInputFocus(page)
         try:
-            inner, outer = page.notes.verticalScrollBar(), page.scroll.verticalScrollBar()
-            self.assertGreater(inner.maximum(), 0)
-            self.assertGreater(outer.maximum(), 0)
-            point = page.notes.viewport().rect().center()
-            def wheel(delta):
-                event = QWheelEvent(QPointF(point), QPointF(page.notes.viewport().mapToGlobal(point)),
-                                    QPoint(), QPoint(0, delta), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
-                self.app.sendEvent(page.notes.viewport(), event)
-            wheel(-120)
-            self.assertGreater(inner.value(), 0)
-            self.assertEqual(outer.value(), 0)
-            inner.setValue(inner.maximum())
-            wheel(-120)
-            self.assertEqual(outer.value(), 0, 'Notes must consume wheels at the document boundary')
-            inner.setValue(0)
-            wheel(120)
-            self.assertEqual(outer.value(), 0)
+            outer = page.scroll.verticalScrollBar()
+            for document in (page.notes, page.history):
+                view = document.viewport()
+                point = QPoint(24, 18)
+                page.scroll.ensureVisible(*view.mapTo(page.scroll.widget(), point).toTuple())
+                self.app.processEvents()
+                start = outer.value()
+                event = QWheelEvent(QPointF(point), QPointF(view.mapToGlobal(point)),
+                                    QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+                self.app.sendEvent(view, event)
+                self.assertGreater(outer.value(), start)
+                self.assertEqual(document.verticalScrollBar().value(), 0)
         finally:
             self.app.removeEventFilter(focus)
             focus.deleteLater()
 
-    def test_notes_embedded_wheel_delivery_targets_the_document(self):
-        from importlib.util import find_spec
-        if find_spec('ddm.settings_wheel') is None:
-            self.skipTest('Native wheel bridge exists in the integrated root checkout')
+    def test_notes_embedded_wheel_delivery_scrolls_the_settings_page(self):
         from ddm.settings_focus import SettingsInputFocus
         from ddm.settings_wheel import deliver
         page = self.page()
         page.notes.setPlainText('\n'.join(f'发行说明 {index}' for index in range(100)))
-        QTest.qWait(30)
+        QTest.qWait(60)
         focus = SettingsInputFocus(page)
         try:
-            point = page.notes.viewport().mapTo(page, page.notes.viewport().rect().center())
+            point = page.notes.viewport().mapTo(page, QPoint(24, 18))
+            self.assertIs(page.childAt(point), page.notes.viewport())
             values = dict(x=point.x(), y=point.y(), delta=-120, buttons=0, modifiers=0)
             inner, outer = page.notes.verticalScrollBar(), page.scroll.verticalScrollBar()
+            start = outer.value()
             deliver(page, values)
-            self.assertGreater(inner.value(), 0)
-            self.assertEqual(outer.value(), 0)
-            inner.setValue(inner.maximum())
+            self.assertEqual(inner.maximum(), 0)
+            self.assertGreater(outer.value(), start)
+            values['delta'] = 120
             deliver(page, values)
-            self.assertEqual(outer.value(), 0)
+            self.assertEqual(outer.value(), start)
         finally:
             self.app.removeEventFilter(focus)
             focus.deleteLater()

@@ -1,13 +1,15 @@
 """Application update settings page and staged download actions."""
 import json
+from math import ceil
 from pathlib import Path
 import sys
 import tempfile
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QTextOption
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QTextBrowser, QVBoxLayout, QWidget
 from . import config, online, update_delta, update_install, version
+from .release_history import history_markdown
 from .update_version import release_label, running_revision
 from .online_tasks import OnlinePage
 from .settings_layout import SettingsSection
@@ -16,9 +18,27 @@ from .update_progress_ui import UpdateProgress
 
 
 class UpdateNotesBrowser(QTextBrowser):
+    """Expand to the wrapped Markdown height inside the settings scroll area."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('UpdateNotes')
+        self.setFrameShape(QFrame.NoFrame)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.setOpenExternalLinks(True)
+        self.document().setDocumentMargin(0)
+        self.document().documentLayout().documentSizeChanged.connect(self._fit_document)
+
+    def _fit_document(self, size):
+        height = ceil(size.height())
+        if height != self.height():
+            self.setFixedHeight(height)
+
     def wheelEvent(self, event):
-        super().wheelEvent(event)
-        event.accept()
+        event.ignore()
 
 
 class UpdateActionProgress(UpdateProgress):
@@ -92,17 +112,19 @@ class AppUpdatePage(OnlinePage):
         self.notes_title = self.notes_section.layout().itemAt(0).widget()
         self.notes_title.setWordWrap(True)
         self.notes = UpdateNotesBrowser()
-        self.notes.setProperty('settingsWheelLocal', True)
-        self.notes.setFixedHeight(240)
-        self.notes.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.notes.setObjectName('UpdateNotes')
-        self.notes.setOpenExternalLinks(True)
         self.show_current_notes()
-        self.notes_section.grid.addWidget(self.notes, 0, 0, 1, 2)
         self.release_button = ActionButton('打开发布页面')
         self.release_button.clicked.connect(lambda: QDesktopServices.openUrl(
             QUrl(f'https://github.com/{online.APP_REPOSITORY}/releases')))
-        self.notes_section.grid.addWidget(self.release_button, 1, 0, 1, 2, Qt.AlignLeft)
+        self.notes_section.grid.addWidget(self.release_button, 0, 0, 1, 2, Qt.AlignLeft)
+        self.notes_section.grid.addWidget(self.notes, 1, 0, 1, 2)
+        history = history_markdown(version.VERSION)
+        if history:
+            self.history_section = SettingsSection('历史更新')
+            self.history = UpdateNotesBrowser()
+            self.history.setMarkdown(history)
+            self.history_section.grid.addWidget(self.history, 0, 0, 1, 2)
+            layout.addWidget(self.history_section)
         layout.addStretch(1)
         if not getattr(sys, 'frozen', False):
             self.status.setText('源码版可检查更新，需从仓库获取新版。')
