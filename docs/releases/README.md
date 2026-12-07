@@ -8,7 +8,7 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [RELEASE-v0.8](RELEASE-v0.8.md) | 当前已发布版本，含 Hotfix 1 和 Hotfix 2 |
+| [RELEASE-v0.8](RELEASE-v0.8.md) | 已发布版本，含 Hotfix 1 和 Hotfix 2 |
 | [RELEASE-v0.8-hotfix.1](RELEASE-v0.8-hotfix.1.md) | 早期独立稿，修订 1 正文已并入 0.8 |
 | [UNRELEASED](UNRELEASED.md) | 下一版本累积记录；按条目追加，发布前汇总 |
 
@@ -31,6 +31,7 @@
 
 | 版本 | 说明 |
 | --- | --- |
+| [v1.1](RELEASE-v1.1.md) | 自由绘制布局、直播截图、弹幕预览和增量更新 |
 | [v0.8-hotfix.1](RELEASE-v0.8-hotfix.1.md) | 修订 1 的独立方案草稿归档 |
 | [v0.8](RELEASE-v0.8.md) | 批量添加、画中画、画面墙全局控制、主播独立设置及通知改进 |
 | [v0.7.3](RELEASE-v0.7.3.md) | 设置、弹幕管理、画面墙交互、更新器与诊断整理 |
