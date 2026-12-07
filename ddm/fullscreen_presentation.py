@@ -1,9 +1,10 @@
 """Present the existing video in an owned window or in the main capture window."""
 import os
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QRegion
 from PySide6.QtWidgets import QApplication
+from shiboken6 import isValid
 
 from . import window_fullscreen
 from .widget_support import _repolish
@@ -19,6 +20,10 @@ class FullscreenPresentation(QObject):
         self._windowed_geometry = None
         self._maximized_frame = None
         self._content_geometry = None
+        self._restore_update = None
+        self._restore_update_held = False
+        self._restore_update_timer = QTimer(self, singleShot=True, interval=16, timerType=Qt.PreciseTimer)
+        self._restore_update_timer.timeout.connect(self._finish_restore_update)
         window.installEventFilter(self)
 
     def save_window_geometry(self):
@@ -56,7 +61,36 @@ class FullscreenPresentation(QObject):
         for border in self._borders:
             border.show()
 
+    def _coalesce_restore_update(self, bar):
+        handle = self.window.windowHandle()
+        if handle is None:
+            return
+        # A separate bar window has its own backing store.
+        bar = None if bar.isWindow() else bar
+        self._restore_update = handle, bar
+        handle.installEventFilter(self)
+        if bar is not None:
+            bar.installEventFilter(self)
+        self._restore_update_timer.start()
+
+    def _finish_restore_update(self):
+        if self._restore_update is None:
+            return
+        handle, bar = self._restore_update
+        self._restore_update = None
+        self._restore_update_timer.stop()
+        if isValid(handle):
+            handle.removeEventFilter(self)
+        if bar is not None and isValid(bar):
+            bar.removeEventFilter(self)
+        if self._restore_update_held:
+            # A resize normally flushes the shared backing store before this
+            # request runs. Replay it in case Qt did not need to resize.
+            QApplication.postEvent(self.window, QEvent(QEvent.UpdateRequest))
+        self._restore_update_held = False
+
     def enter(self, tile, geometry=None):
+        self._finish_restore_update()
         wall = self.window.wall
         in_main_window = (geometry is None and QApplication.platformName() == 'windows'
                           and os.environ.get('DDM_FULLSCREEN_WINDOW_CAPTURE') != '0')
@@ -208,6 +242,7 @@ class FullscreenPresentation(QObject):
             return
         native_bar = tile.bottom.qt_composited
         in_main_window = self._windowed_state is not None
+        restoring_maximized = self._maximized_frame is not None
         wall = self.window.wall
         layer = wall._quick_danmaku_layer
         self._set_comments_changing(True)
@@ -302,8 +337,19 @@ class FullscreenPresentation(QObject):
         if dialog is not None and dialog.isVisible():
             dialog.raise_()
         self._set_comments_changing(False)
+        if restoring_maximized:
+            self._coalesce_restore_update(tile.bottom)
 
     def eventFilter(self, watched, event):
+        if self._restore_update is not None:
+            handle, bar = self._restore_update
+            if (watched is self.window or watched is bar) and event.type() == QEvent.UpdateRequest:
+                # Either request can flush the whole window before the
+                # queued native resize flushes it again at the restored size.
+                self._restore_update_held = True
+                return True
+            if watched is handle and event.type() == QEvent.Resize:
+                self._finish_restore_update()
         tile = self.tile
         if tile is not None:
             if watched is tile and event.type() == QEvent.Close:

@@ -10,13 +10,14 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QRegion, QResizeEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault('DDM_NO_SAVE', '1')
 
 from ddm import theme, window_fullscreen
 from ddm.app import MainWindow
+from ddm.fullscreen_presentation import FullscreenPresentation
 from ddm.result_notice import show_result
 
 
@@ -65,6 +66,49 @@ class HandoffEvents(QObject):
             widget.removeEventFilter(self)
         for bar in self.bar_paints:
             bar.removeEventFilter(self)
+
+
+def check_restore_update_order():
+    class UpdateReceiver(QWidget):
+        updates = 0
+
+        def event(self, event):
+            if event.type() == QEvent.UpdateRequest:
+                self.updates += 1
+            return super().event(event)
+
+    def request(receiver):
+        QCoreApplication.sendEvent(receiver, QEvent(QEvent.UpdateRequest))
+
+    owner = UpdateReceiver()
+    owner.setAttribute(Qt.WA_DontShowOnScreen)
+    owner.winId()
+    bar = UpdateReceiver(owner)
+    floating = UpdateReceiver(owner, Qt.Tool)
+    presentation = FullscreenPresentation(owner)
+    try:
+        for resize in (True, False):
+            owner.updates = bar.updates = 0
+            presentation._coalesce_restore_update(bar)
+            request(bar)
+            request(owner)
+            assert (owner.updates, bar.updates) == (0, 0), 'Both requests share the main backing store'
+            if resize:
+                handle = owner.windowHandle()
+                QCoreApplication.sendEvent(handle, QResizeEvent(handle.size(), handle.size()))
+                QCoreApplication.sendPostedEvents(owner, QEvent.UpdateRequest)
+            else:
+                QTest.qWait(40)
+            assert (owner.updates, bar.updates) == (1, 0), 'One update is retained after resize or timeout'
+            request(bar)
+            assert bar.updates == 1, 'Later updates must pass through normally'
+
+        presentation._coalesce_restore_update(floating)
+        request(floating)
+        assert floating.updates == 1, 'The detached bar owns its own repaint'
+    finally:
+        presentation._finish_restore_update()
+        owner.close()
 
 
 def check_window_capture(window):
@@ -411,6 +455,7 @@ def main():
     if app.platformName() != 'windows':
         print('SKIP: native promotion/teardown is checked with the Windows Qt backend; qoffscreen has no HWNDs')
         return
+    check_restore_update_order()
     app.setStyleSheet(theme.qss())
     rooms = [dict(room_id=str(9800+i), uname=f'Fixture {i}', live=False) for i in range(9)]
     with ExitStack() as stack:
