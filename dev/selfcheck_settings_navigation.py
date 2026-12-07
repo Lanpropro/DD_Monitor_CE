@@ -109,7 +109,7 @@ class SettingsNavigationTests(unittest.TestCase):
         search.setFocus()
         search.setText('zi dong zhui zhen')
         row = next(search.results.item(i) for i in range(search.results.rowCount())
-                   if search.results.item(i).text().startswith('B 站直播自动追帧'))
+                   if search.results.item(i).text().startswith('B 站直播默认开启自动追帧'))
         self.assertIn('常规 › 播放与声音', row.text())
         search.completer().popup().setCurrentIndex(search.completer().completionModel().index(row.row(), 0))
         QTest.keyClick(search.completer().popup(), Qt.Key_Return)

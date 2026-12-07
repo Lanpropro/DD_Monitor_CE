@@ -169,7 +169,7 @@ class GeneralSettingsPage(QWidget):
         ("sidebar_platform_logos", "显示关注栏平台 Logo"),
         ("wall_seamless", "无边界布局"),
         ("inherit_custom_grid_layout", "切入自定义网格时沿用原布局"),
-        ("bili_live_catchup", "B 站直播自动追帧"),
+        ("bili_live_catchup", "B 站直播默认开启自动追帧"),
     ]
 
     def __init__(self, settings: dict, parent=None):
@@ -231,7 +231,9 @@ class GeneralSettingsPage(QWidget):
             if key == "volume_normalization":
                 box.setToolTip("自动调整偏轻或偏响的声音；保存后应用于所有播放格子，仍可独立调节音量。")
             if key == "bili_live_catchup":
-                box.setToolTip("缓冲积压时短暂加速。画面右键菜单可调整本场直播的选择。")
+                tip = "缓冲积压时短暂加速。默认选择会跨重启保存，画面右键菜单可单独调整本场直播。"
+                box.setToolTip(tip)
+                title.setToolTip(tip)
             if key == "wall_seamless":
                 box.setToolTip("移除画面墙格子之间的间距")
             if key == "inherit_custom_grid_layout":

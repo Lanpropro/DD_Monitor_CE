@@ -8,9 +8,6 @@ from .corner_geometry import continuous_path
 from .widget_support import TILE_BAR_HEIGHT, _repolish, rounded_pixmap
 
 
-LIVE_CATCHUP_BUTTON_WIDTH = 54
-
-
 class TilePresentation:
     def __init__(self, host):
         self.host = host
@@ -512,42 +509,25 @@ class TilePresentation:
         advance = QFontMetrics(font).horizontalAdvance(host.quality_button.text())
         return max(theme.TILE_CONTROL_HEIGHT, advance + 16)
 
-    def sync_live_catchup_label(self) -> None:
-        button = self.host.live_catchup_button
-        prefix = "追帧 " if button.width() == LIVE_CATCHUP_BUTTON_WIDTH else "追"
-        button.setText(prefix + ("开" if button.isChecked() else "关"))
-
     def layout_controls(self) -> None:
         """控制条浮在画面右上角，只显示按钮本身。
 
-        直接摆放按钮，让原生窗口遮罩和按钮始终使用同一组坐标。
+        按文本量宽后直接摆放三个按钮，让原生窗口遮罩和按钮始终使用同一组坐标。
         原生视频窗口上的 Qt 布局可能在显示或缩放后延迟更新子按钮的位置。
         """
         host = self.host
-        height = theme.TILE_CONTROL_HEIGHT
-        quality_width = host._quality_button_width()
-        host.close_button.setFixedSize(height, height)
-        video_right = host.video.width() + 1
-        buttons = host.controls_control.top_buttons()
-        spacing, inset = 6, 10
-        catchup = host.live_catchup_button
-        if not catchup.isHidden():
-            fixed = host.reload_button.width() + host.close_button.width()
-            catchup_width = LIVE_CATCHUP_BUTTON_WIDTH
-            if fixed + catchup_width + quality_width + 3 * spacing + 2 * inset > video_right:
-                spacing, inset, catchup_width = 4, 2, 34
-                available = video_right - fixed - catchup_width - 3 * spacing - 2 * inset
-                quality_width = max(height, min(quality_width, available))
-            catchup.setFixedSize(catchup_width, height)
-            self.sync_live_catchup_label()
-        host.quality_button.setFixedSize(quality_width, height)
+        # 高度统一由代码给：样式表不再写 min-height，交给布局量出来会矮一截
+        host.quality_button.setFixedHeight(theme.TILE_CONTROL_HEIGHT)
+        host.quality_button.setFixedWidth(host._quality_button_width())
+        host.close_button.setFixedSize(theme.TILE_CONTROL_HEIGHT, theme.TILE_CONTROL_HEIGHT)
         x = 0
-        for button in buttons:
+        for button in (host.quality_button, host.reload_button, host.close_button):
             button.move(x, 0)
-            x += button.width() + spacing
-        width = x - spacing
-        host.controls.resize(width, height)
-        host.controls.move(max(inset, video_right - width - inset), 8)
+            x += button.width() + 6
+        width = x - 6
+        host.controls.resize(width, theme.TILE_CONTROL_HEIGHT)
+        video_right = host.video.width() + 1
+        host.controls.move(max(10, video_right - width - 10), 8)
         host._update_controls_mask()
 
     def refresh_overlay_masks(self) -> None:
@@ -564,17 +544,17 @@ class TilePresentation:
 
     def top_control_paths(self):
         host = self.host
-        for button in host.controls_control.top_buttons():
+        for button in (host.quality_button, host.reload_button, host.close_button):
             rect = QRectF(button.geometry())
             radius = min(rect.height() / 2, theme.TILE_CONTROL_HEIGHT / 2)
             yield continuous_path(rect, radius)
 
     def update_controls_mask(self) -> None:
-        """裁掉原生控制窗口的矩形底，只留下圆角按钮的轮廓。"""
+        """裁掉原生控制窗口的矩形底，只留下三个圆角按钮的轮廓。"""
         host = self.host
         scale = host.controls.devicePixelRatioF()
-        buttons = host.controls_control.top_buttons()
-        key = (tuple(button.geometry().getRect() for button in buttons), scale,
+        key = (tuple(button.geometry().getRect() for button in
+                     (host.quality_button, host.reload_button, host.close_button)), scale,
                int(host.controls.internalWinId()))
         if key == host._controls_mask_key and not host.controls.mask().isEmpty():
             return
@@ -592,7 +572,7 @@ class TilePresentation:
             # Let Qt paint the complete antialiased edge; clip the native backing
             # at physical-pixel resolution instead of scaling a logical region.
             paint_region = QRegion()
-            for button in buttons:
+            for button in (host.quality_button, host.reload_button, host.close_button):
                 paint_region = paint_region.united(QRegion(button.geometry()))
             host.controls.setMask(paint_region)
             if host._apply_native_controls_mask(scale):
@@ -616,7 +596,7 @@ class TilePresentation:
         if not region:
             return False
         try:
-            for button in host.controls_control.top_buttons():
+            for button in (host.quality_button, host.reload_button, host.close_button):
                 rect = button.geometry()
                 diameter = round(rect.height() * scale)
                 part = gdi32.CreateRoundRectRgn(

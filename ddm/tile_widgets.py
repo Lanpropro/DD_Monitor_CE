@@ -306,10 +306,6 @@ class Tile(QFrame):
         self.controls = QWidget(self)
         self.controls.setObjectName("TileControls")
         self.controls.setAttribute(Qt.WA_StyledBackground, False)
-        self.live_catchup_button = self._make_control("追帧 关", "开启自动追帧（本场直播）")
-        self.live_catchup_button.setAccessibleName("自动追帧（本场直播）")
-        self.live_catchup_button.setCheckable(True)
-        self.live_catchup_button.clicked.connect(self.liveCatchupToggled)
         self.quality_button = self._make_control(self._quality_text(), "选择这一路的画质")
         self.quality_button.clicked.connect(self._open_quality_menu)
         self.reload_button = RefreshButton(object_name="TileCtrl")
@@ -319,9 +315,9 @@ class Tile(QFrame):
         # 固定成方钮：宽度不再依赖样式表，免得被 min-width 撑成画质按钮那么宽
         self.close_button.setFixedSize(theme.TILE_CONTROL_HEIGHT, theme.TILE_CONTROL_HEIGHT)
         self.close_button.clicked.connect(self.controls_control.close_from_button)
-        for button in (self.live_catchup_button, self.quality_button, self.reload_button, self.close_button):
+        for button in (self.quality_button, self.reload_button, self.close_button):
             button.setParent(self.controls)
-        for button in (self.live_catchup_button, self.quality_button, self.reload_button, self.close_button,
+        for button in (self.quality_button, self.reload_button, self.close_button,
                        self.pause_button, self.volume_button, self.fullscreen_button,
                        self.replay_button, self.danmaku_button, self.danmaku_settings_button, self.recording_button):
             button.setFocusPolicy(Qt.TabFocus)
@@ -364,7 +360,6 @@ class Tile(QFrame):
         self.volume_button.installEventFilter(self)
         self.volume_menu.installEventFilter(self)
         self.set_recording_state("")
-        self.state_control.sync_live_catchup_button()
         if not room.get("room_id"):
             self.set_room(None, danmaku_enabled=self.danmaku_button.isChecked())
 

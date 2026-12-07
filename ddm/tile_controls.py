@@ -202,15 +202,10 @@ class TileControls:
             host.title_badge.setVisible(False)   # 收起时标题一起收
             host._round_video()                  # 收起来就把视频遮罩补回圆角
 
-    def top_buttons(self):
-        host = self.host
-        buttons = (host.quality_button, host.reload_button, host.close_button)
-        return buttons if host.live_catchup_button.isHidden() else (host.live_catchup_button, *buttons)
-
     def set_control_hover(self, hovered: QPushButton | None) -> None:
         """同步一份不依赖原生窗口 enter/leave 的悬停状态。"""
         host = self.host
-        for button in self.top_buttons():
+        for button in (host.quality_button, host.reload_button, host.close_button):
             active = button is hovered
             if button.property("hovered") is active:
                 continue
@@ -222,7 +217,7 @@ class TileControls:
         host = self.host
         global_pos = global_pos or QCursor.pos()
         hovered = None
-        for button in self.top_buttons():
+        for button in (host.quality_button, host.reload_button, host.close_button):
             local = button.mapFromGlobal(global_pos)
             if button.rect().contains(local):
                 hovered = button

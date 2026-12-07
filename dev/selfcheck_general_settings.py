@@ -387,7 +387,15 @@ def main():
     assert config.DEFAULT_SETTINGS['volume_normalization'] is False
     assert GeneralSettingsPage({}).values()['bili_live_catchup'] is False
     catchup_page = GeneralSettingsPage({'bili_live_catchup': True})
+    catchup = catchup_page._checks['bili_live_catchup']
+    label = next(label for label in catchup_page.findChildren(QLabel) if label.buddy() is catchup)
+    assert label.text() == 'B 站直播默认开启自动追帧'
+    assert '跨重启保存' in label.toolTip()
+    assert label.toolTip() == catchup.toolTip()
     assert catchup_page.values()['bili_live_catchup'] is True
+    catchup.click()
+    assert catchup_page.values()['bili_live_catchup'] is False
+    catchup.click()
     catchup_page.reset()
     assert catchup_page.values()['bili_live_catchup'] is False
     assert GeneralSettingsPage({}).values()['volume_normalization'] is False

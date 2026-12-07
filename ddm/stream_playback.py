@@ -346,25 +346,18 @@ class StreamPlayback:
             self._refreshing(tile, False)
         host._resolvers_running.discard(resolver)
 
-    def bind_live_catchup(self, tile) -> None:
-        tile.state_control.bind_live_catchup_settings(self.host.settings)
-        tile.liveCatchupToggled.connect(lambda enabled: self.set_live_catchup(tile, enabled))
-
     def set_live_catchup(self, tile, enabled: bool) -> None:
         if not tile.room.get("live"):
             return
-        tile.state_control.set_live_catchup_override(enabled)
+        tile.state_control.live_catchup_override = enabled
         player = self.host.players.get(tile)
         if player is not None:
             player.set_live_catchup_enabled(enabled)
 
     def apply_live_catchup_default(self) -> None:
-        host = self.host
-        for tile in dict.fromkeys((*host.wall.tiles, *host.players)):
+        for tile, player in self.host.players.items():
             if tile.state_control.live_catchup_override is None:
-                tile.state_control.sync_live_catchup_button()
-                if player := host.players.get(tile):
-                    player.set_live_catchup_enabled(tile.state_control.live_catchup_enabled(host.settings))
+                player.set_live_catchup_enabled(tile.state_control.live_catchup_enabled(self.host.settings))
 
     def play_on(self, tile, url: str, quality: int = 0, profile: str = "web",
                  options: list | None = None, headers: dict | None = None,
