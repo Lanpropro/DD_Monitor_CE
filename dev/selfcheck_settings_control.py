@@ -104,7 +104,8 @@ class Host(QObject):
         self.poll_interval_ms = lambda: 60000
         self.current_state = lambda: deepcopy(self.state)
         self.settings_control = SettingsControl(self)
-        self.app_updates = SimpleNamespace(app_transfer_changed=Mock(), plugin_downloads=Mock())
+        self.app_updates = SimpleNamespace(app_transfer_changed=Mock(), plugin_downloads=Mock(),
+                                           sync_app_check_setting=Mock())
 
 
 for name in ('_open_sidebar_settings', '_sc_preview_context', '_get_settings_process',
@@ -453,9 +454,19 @@ class SettingsControlTests(unittest.TestCase):
         self.assertEqual(host.state['ui']['shortcuts'], {'focus': 'G'})
         host.refresh_skin.assert_not_called()
         host._sync_platform_rooms.assert_not_called()
-        host._startup_update_timer.stop.assert_called_once_with()
+        host.app_updates.sync_app_check_setting.assert_not_called()
         host._update_notice.dismiss.assert_called_once_with()
         self.assertEqual(vars(host.settings_control), {'host': host})
+
+    def test_saving_auto_update_changes_the_running_schedule(self):
+        host = self.host
+        from ddm.settings_autosave_apply import apply_changes
+        updates = []
+        host.app_updates.sync_app_check_setting.side_effect = lambda: updates.append(host.settings['auto_update'])
+        apply_changes(host, {'settings': {'auto_update': True}})
+        apply_changes(host, {'settings': {'auto_update': False}})
+        self.assertEqual(updates, [True, False])
+        self.assertFalse(host.state['settings']['auto_update'])
 
     def test_apply_plugin_change_and_restart_or_update_plan_keep_original_precedence(self):
         host = self.host

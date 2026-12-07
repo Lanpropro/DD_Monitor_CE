@@ -322,8 +322,9 @@ class SettingsControl:
                 notice.update()
         for codec_dialog in host._codec_dialogs.values():
             codec_dialog.controls.set_defaults(config_module.codec_settings(host.settings))
+        if 'auto_update' in changed_keys:
+            host.app_updates.sync_app_check_setting()
         if not host.settings.get("auto_update", False):
-            host._startup_update_timer.stop()
             update_page = getattr(host, '_app_update_page', None)
             downloads = getattr(host, '_plugin_downloads', None)
             if (host._update_notice is not None and not

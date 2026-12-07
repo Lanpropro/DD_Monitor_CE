@@ -780,11 +780,12 @@ def check_host_save_validation():
 
 
 def check_host_application(app, action='save', *, installed_controls=False):
-    from ddm import app as host, plugins, online_ui, theme
+    from ddm import app as host, online, online_ui, plugins, theme
     with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
         stack.enter_context(patch.object(config, 'REPO', temporary))
         stack.enter_context(patch.object(config, 'CONFIG_PATH', str(Path(temporary) / 'config.json')))
         stack.enter_context(patch.object(plugins, 'DEFAULT_PLUGINS_DIR', str(Path(temporary) / 'plugins')))
+        stack.enter_context(patch.object(online, 'app_release', return_value=None))
         if action != 'embed-update-retry':
             stack.enter_context(patch.object(online_ui.OnlinePage, 'start'))
         for name in ('start_all', 'refresh_account', 'refresh_status', 'refresh_stats',

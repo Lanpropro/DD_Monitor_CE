@@ -538,6 +538,11 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_app_updates
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_hotfix_updates
+if errorlevel 1 exit /b %errorlevel%
+set "DDM_NO_SAVE=1"
+set "DDM_CHECK_MODE=offline"
+set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_app_updates.py" AppUpdatesTests.test_native_resume_message_checks_a_hidden_window_only_when_due
 exit /b %errorlevel%
 
 :widgetBoundariesCheck

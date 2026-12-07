@@ -5,16 +5,17 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, Signal
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMainWindow
 from shiboken6 import isValid
 from ddm import online_ui
 from ddm.app import MainWindow
-from ddm.app_updates import AppUpdates
+from ddm.app_updates import APP_CHECK_INTERVAL, AppUpdates
 from ddm.update_version import update_identity
 
 
@@ -26,12 +27,16 @@ class Host(QObject):
         self.plugins = Mock()
         self.plugins.catalog.return_value = []
         self._available_update = self._startup_update_task = self._startup_plugin_task = None
-        self._startup_update_checked = self._startup_plugin_checked = False
+        self._startup_plugin_checked = False
+        self._startup_update_timer = QTimer(self)
+        self._app_update_timer = QTimer(self)
+        self._app_update_timer.setSingleShot(True)
         self._plugin_update_offers, self._plugin_catalog_offers = [], []
         self._update_notice = None
         self.sidebar = Mock()
         self.open_settings, self.current_state = Mock(), Mock(return_value={'fixture': True})
         self.app_updates = AppUpdates(self)
+        self._app_update_timer.timeout.connect(self.app_updates.check_app_update_if_due)
 
 
 # Exercise the actual old entry points, including QObject.sender() inside the delegate.
@@ -62,10 +67,13 @@ class Notice(QObject):
     def __init__(self, parent):
         super().__init__(parent)
         self.show_offer, self.track_history = Mock(), Mock()
+        self.isVisible = Mock(return_value=True)
         self._update_rows = {}
+        self._offered_versions = {}
 
     def set_updates(self, entries):
         self._update_rows = {entry['key']: entry for entry in entries}
+        self._offered_versions = {entry['key']: entry['version'] for entry in entries}
 
 
 class AppUpdatesTests(unittest.TestCase):
@@ -78,6 +86,8 @@ class AppUpdatesTests(unittest.TestCase):
         self.stack = ExitStack()
         self.stack.enter_context(patch.object(online_ui, 'OnlineTask', Task))
         self.dot = self.stack.enter_context(patch.object(online_ui, 'set_update_dot'))
+        self.save = self.stack.enter_context(patch('ddm.app_updates.config_module.save'))
+        self.clock = self.stack.enter_context(patch('ddm.app_updates.time', return_value=100.0))
 
     def tearDown(self):
         owned = self.host.children()
@@ -92,7 +102,7 @@ class AppUpdatesTests(unittest.TestCase):
             "assert not {'PySide6','ddm.app','ddm.online','ddm.online_ui','mpv','requests'}.intersection(sys.modules)"],
             cwd=ROOT, check=True, timeout=15)
 
-    def test_app_check_is_once_and_keeps_host_parent_callbacks_and_revision(self):
+    def test_startup_check_preserves_task_callbacks_and_revision(self):
         host = self.host
         host._check_startup_update()
         task = host._startup_update_task
@@ -114,6 +124,130 @@ class AppUpdatesTests(unittest.TestCase):
             host.settings['auto_update'] = False
             task.succeeded.emit((task, {'version': '10.0'}))
             self.assertEqual(host._available_update, {'version': '9.0'})
+
+    def test_checks_run_every_twelve_hours_and_only_once_after_missed_intervals(self):
+        host = self.host
+        host._check_startup_update()
+        self.assertEqual(APP_CHECK_INTERVAL, 43_200)
+        self.assertEqual(host._app_update_timer.interval(), 43_200_000)
+        first = host._startup_update_task
+        first.finished.emit()
+        for elapsed in (1, 43_199):
+            self.clock.return_value = 100 + elapsed
+            host.app_updates.check_app_update_if_due()
+            self.assertIsNone(host._startup_update_task)
+        self.clock.return_value = 100 + 43_200
+        host.app_updates.check_app_update_if_due()
+        second = host._startup_update_task
+        self.assertIsNotNone(second)
+        self.assertIsNot(first, second)
+        second.finished.emit()
+
+        self.clock.return_value += 3 * 43_200 + 1
+        for _ in range(2):
+            host.app_updates.check_app_update_if_due()
+            third = host._startup_update_task
+            self.assertIsNotNone(third)
+            third.start.assert_called_once_with()
+        third.finished.emit()
+        host.app_updates.check_app_update_if_due()
+        self.assertIsNone(host._startup_update_task)
+        self.assertEqual(host._app_update_timer.interval(), 43_200_000)
+
+    def test_toggling_auto_check_cancels_deadline_and_arms_once(self):
+        host = self.host
+        host._check_startup_update()
+        first = host._startup_update_task
+        host.settings['auto_update'] = False
+        host.app_updates.sync_app_check_setting()
+        self.assertFalse(host._app_update_timer.isActive())
+        first.finished.emit()
+        self.clock.return_value += 2 * APP_CHECK_INTERVAL
+        host.app_updates.check_app_update_if_due()
+        self.assertIsNone(host._startup_update_task)
+        host.settings['auto_update'] = True
+        host.app_updates.sync_app_check_setting()
+        self.assertTrue(host._app_update_timer.isActive())
+        self.app.processEvents()
+        second = host._startup_update_task
+        self.assertIsNotNone(second)
+        self.assertIsNot(first, second)
+        second.finished.emit()
+        host._closing = True
+        self.clock.return_value += APP_CHECK_INTERVAL
+        host.app_updates.check_app_update_if_due()
+        self.assertIsNone(host._startup_update_task)
+
+    def test_native_resume_message_checks_a_hidden_window_only_when_due(self):
+        if sys.platform != 'win32' or self.app.platformName() != 'windows':
+            self.skipTest('requires a Windows HWND')
+        import ctypes
+        from ctypes import wintypes
+
+        class HiddenWindow(MainWindow):
+            def __init__(self, app_updates):
+                QMainWindow.__init__(self)
+                self._native_size_state = 0
+                self._interactive_resize = False
+                self._app_update_timer = QTimer(self)
+                self.app_updates = app_updates
+
+        host = self.host
+        host._check_startup_update()
+        host._startup_update_task.finished.emit()
+        window = HiddenWindow(host.app_updates)
+        self.addCleanup(window.deleteLater)
+        hwnd = int(window.winId())
+        self.assertFalse(window.isVisible())
+        send = ctypes.windll.user32.SendMessageW
+        send.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        send.restype = ctypes.c_ssize_t
+        self.clock.return_value += APP_CHECK_INTERVAL - 1
+        send(hwnd, 0x0218, 0x0012, 0)
+        self.app.processEvents()
+        self.assertIsNone(host._startup_update_task)
+        self.clock.return_value += 1
+        send(hwnd, 0x0218, 0x0012, 0)
+        send(hwnd, 0x0218, 0x0012, 0)
+        self.app.processEvents()
+        self.assertIsNotNone(host._startup_update_task)
+        host._startup_update_task.start.assert_called_once_with()
+        self.assertFalse(window.isVisible())
+
+    def test_background_result_preserves_in_progress_and_prepared_manual_updates(self):
+        host = self.host
+        host._available_update = {'version': '9.0'}
+        offer = {'version': '10.0'}
+        with patch.object(host, '_show_update_notice') as notice:
+            for jobs, plan_path in (([Mock()], ''), ([], 'prepared-plan')):
+                host._app_update_page = SimpleNamespace(jobs=jobs, plan_path=plan_path)
+                host._startup_update_ready((None, offer))
+                self.assertEqual(host._available_update, {'version': '9.0'})
+            notice.assert_not_called()
+
+    def test_reminders_are_saved_once_per_version_without_starting_downloads(self):
+        host = self.host
+        offer = {'version': '9.0'}
+        hotfix = dict(offer, revision=1)
+        with patch.object(online_ui, 'UpdateNotice', Notice), patch.object(host.app_updates, 'start_notice_update') as download:
+            host._startup_update_ready((None, offer))
+            notice = host._update_notice
+            notice.show_offer.assert_called_once()
+            self.assertEqual(host.settings['notified_app_updates'], ['9.0'])
+            self.save.assert_called_once_with({'fixture': True})
+            notice.isVisible.return_value = False
+            host._startup_update_ready((None, offer))
+            notice.show_offer.assert_called_once()
+            self.assertIsNone(host._show_update_notice())
+            self.assertIs(host._available_update, offer)
+            self.dot.assert_called_with(host.sidebar.settings_button, True)
+            with patch.object(host, '_update_notice', None):
+                host._startup_update_ready((None, offer))
+                self.assertIsNone(host._update_notice)
+            host._startup_update_ready((None, hotfix))
+            self.assertEqual(notice.show_offer.call_count, 2)
+            self.assertEqual(host.settings['notified_app_updates'], ['9.0', '9.0+hotfix.1'])
+            download.assert_not_called()
 
     def test_plugin_check_still_runs_without_auto_app_update_and_uses_cache_path(self):
         host = self.host
@@ -177,12 +311,12 @@ class AppUpdatesTests(unittest.TestCase):
         host._check_startup_update()
         self.assertIsNone(host._startup_update_task)
         self.assertIsNone(host._startup_plugin_task)
-        self.assertFalse(host._startup_update_checked)
+        self.assertFalse(host._app_update_timer.isActive())
         self.assertFalse(host._startup_plugin_checked)
         host._closing = False
         host.settings['auto_update'] = False
         host._check_startup_update()
-        self.assertFalse(host._startup_update_checked)
+        self.assertFalse(host._app_update_timer.isActive())
         self.assertTrue(host._startup_plugin_checked)
 
     def test_catalog_and_installed_offers_keep_separate_meanings(self):
@@ -216,7 +350,6 @@ class AppUpdatesTests(unittest.TestCase):
         versions['fixture'] = '3'
         self.assertEqual(host.settings['seen_update_versions']['fixture'], '2')
         self.assertEqual(host._unread_plugin_updates(), [])
-        self.assertEqual(vars(host.app_updates), {'host': host})
 
     def test_notice_reuse_and_actions_resolve_current_unread_target(self):
         host = self.host

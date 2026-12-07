@@ -1,14 +1,20 @@
-"""Startup update checks and notifications; the window owns tasks, offers and UI."""
+"""Automatic update checks and notifications; the window owns tasks, offers and UI."""
+from math import ceil
 import sys
+from time import time
 
 from . import config as config_module
 from . import version as version_module
 from .update_version import release_label, running_revision, update_identity
 
 
+APP_CHECK_INTERVAL = 12 * 60 * 60
+
+
 class AppUpdates:
     def __init__(self, host):
         self.host = host
+        self._next_app_check_at = None
 
     def plugin_downloads(self):
         host = self.host
@@ -97,13 +103,34 @@ class AppUpdates:
         host.close()
 
     def check_startup_update(self) -> None:
+        self.host._check_startup_plugins()
+        self.check_app_update_if_due()
+
+    def sync_app_check_setting(self):
         host = self.host
-        host._check_startup_plugins()
-        if host._closing or host._startup_update_checked or not host.settings.get("auto_update", False):
+        self._next_app_check_at = None
+        if host.settings.get('auto_update', False):
+            if not host._startup_update_timer.isActive():
+                host._app_update_timer.start(0)
+        else:
+            host._app_update_timer.stop()
+
+    def check_app_update_if_due(self):
+        host = self.host
+        if host._closing or not host.settings.get('auto_update', False):
+            return
+        # Use a wall-clock deadline so time asleep counts toward the next check.
+        now = time()
+        remaining = 0 if self._next_app_check_at is None else self._next_app_check_at - now
+        if remaining > 0:
+            host._app_update_timer.start(min(ceil(remaining * 1000), APP_CHECK_INTERVAL * 1000))
+            return
+        self._next_app_check_at = now + APP_CHECK_INTERVAL
+        host._app_update_timer.start(APP_CHECK_INTERVAL * 1000)
+        if host._startup_update_task is not None:
             return
         from . import online
         from .online_ui import OnlineTask
-        host._startup_update_checked = True
         def check(cancelled, progress):
             with online.session() as client:
                 return online.app_release(client, version_module.VERSION,
@@ -120,8 +147,12 @@ class AppUpdates:
         offer = payload[1]
         if host._closing or not host.settings.get("auto_update", False) or not offer:
             return
+        page = getattr(host, '_app_update_page', None)
+        if page is not None and (page.jobs or page.plan_path):
+            return
         host._set_app_update(offer)
-        host._show_update_notice()
+        if update_identity(offer) not in (host.settings.get('notified_app_updates') or ()):
+            host._show_update_notice()
 
     def set_app_update(self, offer):
         host = self.host
@@ -226,7 +257,15 @@ class AppUpdates:
             for key, version in (('app', app_version), *plugins):
                 if dismissed.get(key) == version:
                     dismissed.pop(key)
-        if app_offer and dismissed.get('app') == update_identity(app_offer):
+        app_version = update_identity(app_offer) if app_offer else ''
+        notified = host.settings.get('notified_app_updates') or ()
+        notice = host._update_notice
+        continuing_app = bool((page is not None and page.download_state) or
+                              (notice is not None and notice.isVisible() and
+                               notice._offered_versions.get('app') == app_version))
+        reopened_app = reopen is not None and reopen[1] == app_version
+        if app_offer and (dismissed.get('app') == app_version or
+                          (app_version in notified and not (continuing_app or reopened_app))):
             app_offer = None
         plugin_offers = [offer for key, offer in plugin_offers.items() if dismissed.get(key) != offer['version']]
         if not app_offer and not plugin_offers:
@@ -266,6 +305,9 @@ class AppUpdates:
             secondary_callback=lambda page='updates' if app_offer else 'plugins': host.open_settings(page),
             secondary_action='查看设置详情', key=history_key)
         host._update_notice.track_history((center, entry))
+        if app_offer and app_version not in notified:
+            host.settings['notified_app_updates'] = [*notified, app_version]
+            config_module.save(host.current_state())
         return host._update_notice
 
     def startup_update_failed(self, payload) -> None:

@@ -178,7 +178,6 @@ class MainWindow(QMainWindow):
         self._update_plan = ""
         self._available_update = None
         self._startup_update_task = None
-        self._startup_update_checked = False
         self._startup_plugin_task = None
         self._startup_plugin_checked = False
         self._plugin_update_offers = []
@@ -494,6 +493,9 @@ class MainWindow(QMainWindow):
         self._startup_update_timer.setSingleShot(True)
         self._startup_update_timer.setInterval(2500)
         self._startup_update_timer.timeout.connect(self._check_startup_update)
+        self._app_update_timer = QTimer(self)
+        self._app_update_timer.setSingleShot(True)
+        self._app_update_timer.timeout.connect(self.app_updates.check_app_update_if_due)
         from . import online
         from pathlib import Path
         cached = online.load_plugin_cache(Path(config_module.data_root()) / 'cache' / 'plugin-catalog.json')
@@ -647,6 +649,9 @@ class MainWindow(QMainWindow):
                 self._begin_interactive_resize()
             elif msg.message == 0x0232:  # WM_EXITSIZEMOVE
                 self._finish_interactive_resize()
+            elif (msg.message == 0x0218 and msg.wParam == 0x0012
+                  and hasattr(self, '_app_update_timer')):  # WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC
+                QTimer.singleShot(0, self, self.app_updates.check_app_update_if_due)
             elif msg.message == 0x02e0:  # WM_DPICHANGED precedes Qt child resizing
                 if (self._interactive_resize and hasattr(self, "wall") and not self._closing
                         and not self._startup_layout_pending and self._fullscreen_tile is None):
@@ -880,6 +885,7 @@ class MainWindow(QMainWindow):
             self._plugin_downloads.stop()
         self._watch_history_timer.stop()
         self._startup_update_timer.stop()
+        self._app_update_timer.stop()
         self.notice_control.cancel_official_announcement()
         if self._startup_update_task is not None:
             self._startup_update_task.requestInterruption()
