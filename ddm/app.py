@@ -179,7 +179,6 @@ class MainWindow(QMainWindow):
         self._available_update = None
         self._startup_update_task = None
         self._startup_plugin_task = None
-        self._startup_plugin_checked = False
         self._plugin_update_offers = []
         self._plugin_catalog_offers = []
         self._update_notice = None
@@ -496,14 +495,16 @@ class MainWindow(QMainWindow):
         self._app_update_timer = QTimer(self)
         self._app_update_timer.setSingleShot(True)
         self._app_update_timer.timeout.connect(self.app_updates.check_app_update_if_due)
+        self._plugin_update_timer = QTimer(self)
+        self._plugin_update_timer.setSingleShot(True)
+        self._plugin_update_timer.timeout.connect(self._check_startup_plugins)
         from . import online
         from pathlib import Path
         cached = online.load_plugin_cache(Path(config_module.data_root()) / 'cache' / 'plugin-catalog.json')
         self._set_plugin_updates(cached.get('offers', []))
         if os.environ.get("DDM_SETTINGS_PROCESS") == "1":
             QTimer.singleShot(1000, self._get_settings_process().warm)
-        if self.settings.get("auto_update", False) or self.plugins.catalog():
-            self._startup_update_timer.start()
+        self._startup_update_timer.start()
 
     def _check_startup_update(self) -> None:
         return self.app_updates.check_startup_update()
@@ -530,7 +531,7 @@ class MainWindow(QMainWindow):
         return self.app_updates.remember_updates(versions)
 
     def _check_startup_plugins(self):
-        return self.app_updates.check_startup_plugins()
+        return self.app_updates.check_plugin_updates_if_due()
 
     def _startup_plugins_ready(self, payload):
         return self.app_updates.startup_plugins_ready(payload)
@@ -650,8 +651,8 @@ class MainWindow(QMainWindow):
             elif msg.message == 0x0232:  # WM_EXITSIZEMOVE
                 self._finish_interactive_resize()
             elif (msg.message == 0x0218 and msg.wParam == 0x0012
-                  and hasattr(self, '_app_update_timer')):  # WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC
-                QTimer.singleShot(0, self, self.app_updates.check_app_update_if_due)
+                  and hasattr(self, '_plugin_update_timer')):  # WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC
+                QTimer.singleShot(0, self, self._check_startup_update)
             elif msg.message == 0x02e0:  # WM_DPICHANGED precedes Qt child resizing
                 if (self._interactive_resize and hasattr(self, "wall") and not self._closing
                         and not self._startup_layout_pending and self._fullscreen_tile is None):
@@ -886,6 +887,7 @@ class MainWindow(QMainWindow):
         self._watch_history_timer.stop()
         self._startup_update_timer.stop()
         self._app_update_timer.stop()
+        self._plugin_update_timer.stop()
         self.notice_control.cancel_official_announcement()
         if self._startup_update_task is not None:
             self._startup_update_task.requestInterruption()

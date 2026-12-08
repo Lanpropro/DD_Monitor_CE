@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 from shiboken6 import isValid
 from ddm import online_ui
 from ddm.app import MainWindow
-from ddm.app_updates import APP_CHECK_INTERVAL, AppUpdates
+from ddm.app_updates import UPDATE_CHECK_INTERVAL, AppUpdates
 from ddm.update_version import update_identity
 
 
@@ -27,16 +27,18 @@ class Host(QObject):
         self.plugins = Mock()
         self.plugins.catalog.return_value = []
         self._available_update = self._startup_update_task = self._startup_plugin_task = None
-        self._startup_plugin_checked = False
         self._startup_update_timer = QTimer(self)
         self._app_update_timer = QTimer(self)
         self._app_update_timer.setSingleShot(True)
+        self._plugin_update_timer = QTimer(self)
+        self._plugin_update_timer.setSingleShot(True)
         self._plugin_update_offers, self._plugin_catalog_offers = [], []
         self._update_notice = None
         self.sidebar = Mock()
         self.open_settings, self.current_state = Mock(), Mock(return_value={'fixture': True})
         self.app_updates = AppUpdates(self)
         self._app_update_timer.timeout.connect(self.app_updates.check_app_update_if_due)
+        self._plugin_update_timer.timeout.connect(self._check_startup_plugins)
 
 
 # Exercise the actual old entry points, including QObject.sender() inside the delegate.
@@ -128,7 +130,7 @@ class AppUpdatesTests(unittest.TestCase):
     def test_checks_run_every_twelve_hours_and_only_once_after_missed_intervals(self):
         host = self.host
         host._check_startup_update()
-        self.assertEqual(APP_CHECK_INTERVAL, 43_200)
+        self.assertEqual(UPDATE_CHECK_INTERVAL, 43_200)
         self.assertEqual(host._app_update_timer.interval(), 43_200_000)
         first = host._startup_update_task
         first.finished.emit()
@@ -162,7 +164,7 @@ class AppUpdatesTests(unittest.TestCase):
         host.app_updates.sync_app_check_setting()
         self.assertFalse(host._app_update_timer.isActive())
         first.finished.emit()
-        self.clock.return_value += 2 * APP_CHECK_INTERVAL
+        self.clock.return_value += 2 * UPDATE_CHECK_INTERVAL
         host.app_updates.check_app_update_if_due()
         self.assertIsNone(host._startup_update_task)
         host.settings['auto_update'] = True
@@ -174,7 +176,7 @@ class AppUpdatesTests(unittest.TestCase):
         self.assertIsNot(first, second)
         second.finished.emit()
         host._closing = True
-        self.clock.return_value += APP_CHECK_INTERVAL
+        self.clock.return_value += UPDATE_CHECK_INTERVAL
         host.app_updates.check_app_update_if_due()
         self.assertIsNone(host._startup_update_task)
 
@@ -189,12 +191,14 @@ class AppUpdatesTests(unittest.TestCase):
                 QMainWindow.__init__(self)
                 self._native_size_state = 0
                 self._interactive_resize = False
-                self._app_update_timer = QTimer(self)
+                self._plugin_update_timer = QTimer(self)
                 self.app_updates = app_updates
 
         host = self.host
+        host.plugins.catalog.return_value = [{'id': 'fixture', 'version': '1.0'}]
         host._check_startup_update()
         host._startup_update_task.finished.emit()
+        host._startup_plugin_task.finished.emit()
         window = HiddenWindow(host.app_updates)
         self.addCleanup(window.deleteLater)
         hwnd = int(window.winId())
@@ -202,16 +206,19 @@ class AppUpdatesTests(unittest.TestCase):
         send = ctypes.windll.user32.SendMessageW
         send.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
         send.restype = ctypes.c_ssize_t
-        self.clock.return_value += APP_CHECK_INTERVAL - 1
+        self.clock.return_value += UPDATE_CHECK_INTERVAL - 1
         send(hwnd, 0x0218, 0x0012, 0)
         self.app.processEvents()
         self.assertIsNone(host._startup_update_task)
+        self.assertIsNone(host._startup_plugin_task)
         self.clock.return_value += 1
         send(hwnd, 0x0218, 0x0012, 0)
         send(hwnd, 0x0218, 0x0012, 0)
         self.app.processEvents()
         self.assertIsNotNone(host._startup_update_task)
         host._startup_update_task.start.assert_called_once_with()
+        self.assertIsNotNone(host._startup_plugin_task)
+        host._startup_plugin_task.start.assert_called_once_with()
         self.assertFalse(window.isVisible())
 
     def test_background_result_preserves_in_progress_and_prepared_manual_updates(self):
@@ -264,7 +271,7 @@ class AppUpdatesTests(unittest.TestCase):
             self.assertEqual(catalog.call_args.args[0], session.return_value.__enter__.return_value)
             self.assertEqual(catalog.call_args.args[-1], Path('fixture-root/cache/plugin-catalog.json'))
         with patch.object(host, '_set_plugin_updates') as updates, \
-                patch.object(host, '_unread_plugin_updates', return_value=[{'id': 'fixture'}]), \
+                patch.object(host, '_unread_plugin_updates', return_value=[{'id': 'fixture', 'version': '2.0'}]), \
                 patch.object(host, '_show_update_notice') as notice:
             task.succeeded.emit((task, [{'id': 'fixture'}]))
             updates.assert_called_once_with([{'id': 'fixture'}])
@@ -272,6 +279,74 @@ class AppUpdatesTests(unittest.TestCase):
             host._closing = True
             task.succeeded.emit((task, []))
             self.assertEqual(updates.call_count, 1)
+
+    def test_installed_plugins_keep_checking_with_application_auto_update_off(self):
+        host = self.host
+        host.settings['auto_update'] = False
+        host._check_startup_update()
+        self.assertIsNone(host._startup_plugin_task)
+        self.assertEqual(host._plugin_update_timer.interval(), 43_200_000)
+
+        host.plugins.catalog.return_value = [{'id': 'fixture', 'version': '1.0'}]
+        self.clock.return_value += UPDATE_CHECK_INTERVAL - 1
+        host._check_startup_plugins()
+        self.assertIsNone(host._startup_plugin_task)
+        self.clock.return_value += 1
+        host._plugin_update_timer.timeout.emit()
+        first = host._startup_plugin_task
+        self.assertIsNotNone(first)
+        self.assertIsNone(host._startup_update_task)
+        first.finished.emit()
+
+        self.clock.return_value += UPDATE_CHECK_INTERVAL * 3
+        host._check_startup_update()
+        second = host._startup_plugin_task
+        self.assertIsNotNone(second)
+        self.assertIsNot(first, second)
+        host._plugin_update_timer.timeout.emit()
+        second.start.assert_called_once_with()
+        second.finished.emit()
+        host._closing = True
+        self.clock.return_value += UPDATE_CHECK_INTERVAL
+        host._check_startup_update()
+        self.assertIsNone(host._startup_plugin_task)
+
+    def test_plugin_reminders_are_persisted_by_id_and_version(self):
+        host = self.host
+        offer = {'id': 'fixture', 'name': '测试插件', 'version': '2.0', 'available': True}
+        other = dict(offer, id='other')
+        host.plugins.catalog.return_value = [{'id': key, 'version': '1.0'} for key in ('fixture', 'other')]
+        center = host.sidebar.notification_button.center
+
+        with patch.object(online_ui, 'UpdateNotice', Notice), \
+                patch('ddm.plugin_updates.pending_versions', return_value={}), \
+                patch.object(host.app_updates, 'plugin_downloads') as download:
+            host._startup_plugins_ready((None, [offer]))
+            notice = host._update_notice
+            notice.show_offer.assert_called_once()
+            self.assertEqual(host.settings['notified_plugin_updates'], {'fixture': ['2.0']})
+            self.save.assert_called_once_with({'fixture': True})
+            host._startup_plugins_ready((None, [offer]))
+            notice.show_offer.assert_called_once()
+
+            host._startup_plugins_ready((None, [offer, other]))
+            self.assertEqual(set(notice._update_rows), {'fixture', 'other'})
+            self.assertEqual(center.add.call_args.kwargs['key'], ('update', '', (('other', '2.0'),)))
+            notice.isVisible.return_value = False
+            with patch.object(host, '_update_notice', None):
+                host._startup_plugins_ready((None, [offer, other]))
+                self.assertIsNone(host._update_notice)
+            self.dot.assert_called_with(host.sidebar.settings_button, True)
+            notice.isVisible.return_value = True
+            self.assertIs(host.app_updates.show_update_notice(reopen=('update', '', (('fixture', '2.0'),))), notice)
+            self.assertEqual(list(notice._update_rows), ['fixture'])
+
+            newer = dict(offer, version='2.1')
+            notice.isVisible.return_value = False
+            host._startup_plugins_ready((None, [newer, other]))
+            self.assertEqual(list(notice._update_rows), ['fixture'])
+            self.assertEqual(host.settings['notified_plugin_updates'], {'fixture': ['2.0', '2.1'], 'other': ['2.0']})
+            download.assert_not_called()
 
     def test_finished_sender_deletes_old_task_without_clearing_replacement(self):
         host = self.host
@@ -312,12 +387,12 @@ class AppUpdatesTests(unittest.TestCase):
         self.assertIsNone(host._startup_update_task)
         self.assertIsNone(host._startup_plugin_task)
         self.assertFalse(host._app_update_timer.isActive())
-        self.assertFalse(host._startup_plugin_checked)
+        self.assertFalse(host._plugin_update_timer.isActive())
         host._closing = False
         host.settings['auto_update'] = False
         host._check_startup_update()
         self.assertFalse(host._app_update_timer.isActive())
-        self.assertTrue(host._startup_plugin_checked)
+        self.assertTrue(host._plugin_update_timer.isActive())
 
     def test_catalog_and_installed_offers_keep_separate_meanings(self):
         host = self.host

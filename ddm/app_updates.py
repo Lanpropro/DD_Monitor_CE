@@ -8,13 +8,25 @@ from . import version as version_module
 from .update_version import release_label, running_revision, update_identity
 
 
-APP_CHECK_INTERVAL = 12 * 60 * 60
+UPDATE_CHECK_INTERVAL = 12 * 60 * 60
+
+
+def _schedule_check(timer, deadline):
+    # A wall-clock deadline counts time asleep toward the next check.
+    now = time()
+    remaining = 0 if deadline is None else deadline - now
+    if remaining > 0:
+        timer.start(min(ceil(remaining * 1000), UPDATE_CHECK_INTERVAL * 1000))
+        return None
+    timer.start(UPDATE_CHECK_INTERVAL * 1000)
+    return now + UPDATE_CHECK_INTERVAL
 
 
 class AppUpdates:
     def __init__(self, host):
         self.host = host
         self._next_app_check_at = None
+        self._next_plugin_check_at = None
 
     def plugin_downloads(self):
         host = self.host
@@ -119,14 +131,10 @@ class AppUpdates:
         host = self.host
         if host._closing or not host.settings.get('auto_update', False):
             return
-        # Use a wall-clock deadline so time asleep counts toward the next check.
-        now = time()
-        remaining = 0 if self._next_app_check_at is None else self._next_app_check_at - now
-        if remaining > 0:
-            host._app_update_timer.start(min(ceil(remaining * 1000), APP_CHECK_INTERVAL * 1000))
+        deadline = _schedule_check(host._app_update_timer, self._next_app_check_at)
+        if deadline is None:
             return
-        self._next_app_check_at = now + APP_CHECK_INTERVAL
-        host._app_update_timer.start(APP_CHECK_INTERVAL * 1000)
+        self._next_app_check_at = deadline
         if host._startup_update_task is not None:
             return
         from . import online
@@ -203,12 +211,15 @@ class AppUpdates:
             host.settings['dismissed_update_versions'] = dismissed
             config_module.save(host.current_state())
 
-    def check_startup_plugins(self):
+    def check_plugin_updates_if_due(self):
         host = self.host
-        if host._closing or host._startup_plugin_checked:
+        if host._closing:
             return
-        host._startup_plugin_checked = True
-        if not host.plugins.catalog():
+        deadline = _schedule_check(host._plugin_update_timer, self._next_plugin_check_at)
+        if deadline is None:
+            return
+        self._next_plugin_check_at = deadline
+        if host._startup_plugin_task is not None or not host.plugins.catalog():
             return
         from . import online
         from .online_ui import OnlineTask
@@ -232,7 +243,9 @@ class AppUpdates:
         if host._closing:
             return
         host._set_plugin_updates(payload[1])
-        if host._unread_plugin_updates():
+        notified = host.settings.get('notified_plugin_updates') or {}
+        if any(offer['version'] not in notified.get(offer['id'], ())
+               for offer in host._unread_plugin_updates()):
             host._show_update_notice()
 
     def startup_plugins_finished(self):
@@ -265,10 +278,25 @@ class AppUpdates:
                                notice._offered_versions.get('app') == app_version))
         reopened_app = reopen is not None and reopen[1] == app_version
         if app_offer and (dismissed.get('app') == app_version or
+                          (reopen is not None and not reopened_app) or
                           (app_version in notified and not (continuing_app or reopened_app))):
             app_offer = None
-        plugin_offers = [offer for key, offer in plugin_offers.items() if dismissed.get(key) != offer['version']]
-        if not app_offer and not plugin_offers:
+        notified_plugins = host.settings.get('notified_plugin_updates') or {}
+        visible_versions = notice._offered_versions if notice is not None and notice.isVisible() else {}
+        reopened_plugins = dict(reopen[2]) if reopen is not None else {}
+        transfers = downloads.offers if downloads is not None else {}
+        plugin_rows = []
+        new_plugins = []
+        for key, offer in plugin_offers.items():
+            version = offer['version']
+            if dismissed.get(key) == version or (reopen is not None and reopened_plugins.get(key) != version):
+                continue
+            if version not in notified_plugins.get(key, ()):
+                new_plugins.append(offer)
+            elif not (key in transfers or visible_versions.get(key) == version or reopened_plugins.get(key) == version):
+                continue
+            plugin_rows.append(offer)
+        if not app_offer and not plugin_rows:
             return
         if host._update_notice is None:
             host._update_notice = UpdateNotice(host)
@@ -278,35 +306,47 @@ class AppUpdates:
             host._update_notice.updateRequested.connect(self.start_notice_update)
         host._update_notice.show_offer(app_offer or {'version': ''},
             persistent=host.settings.get('notice_persist_updates', True))
-        parts = []
-        if app_offer:
-            parts.append('软件有新版 v' + release_label(app_offer))
-        if plugin_offers:
-            parts.append(f'{len(plugin_offers)} 个插件可更新')
         entries = ([dict(key='app', title='软件 v' + release_label(app_offer),
                          version=update_identity(app_offer),
                          enabled=bool(getattr(sys, 'frozen', False)),
                          hint='' if getattr(sys, 'frozen', False) else '源码版请通过仓库更新')]
                    if app_offer else [])
         entries.extend(dict(key=offer['id'], title=offer['name'] + ' v' + offer['version'], version=offer['version'])
-                       for offer in plugin_offers)
+                       for offer in plugin_rows)
         host._update_notice.set_updates(entries)
         if page is not None and page.download_state:
             host._update_notice.set_transfer('app', page.download_state)
         if downloads is not None:
             for key, state in downloads.states.items():
                 host._update_notice.set_transfer(key, state)
+        new_app = app_offer and app_version not in notified
+        history_app, history_plugins = app_offer, plugin_rows
+        if reopen is None and (new_app or new_plugins):
+            history_app = app_offer if new_app else None
+            history_plugins = new_plugins
+        parts = []
+        if history_app:
+            parts.append('软件有新版 v' + release_label(history_app))
+        if history_plugins:
+            parts.append(f'{len(history_plugins)} 个插件可更新')
         center = host.sidebar.notification_button.center
-        history_key = ('update', update_identity(app_offer) if app_offer else '',
-                       tuple(sorted((offer['id'], offer['version']) for offer in plugin_offers)))
+        history_key = ('update', update_identity(history_app) if history_app else '',
+                       tuple(sorted((offer['id'], offer['version']) for offer in history_plugins)))
         entry = center.add(' · '.join(parts), kind='update',
             callback=lambda: self.download_notice_updates(history_key),
             action='下载更新',
-            secondary_callback=lambda page='updates' if app_offer else 'plugins': host.open_settings(page),
+            secondary_callback=lambda page='updates' if history_app else 'plugins': host.open_settings(page),
             secondary_action='查看设置详情', key=history_key)
         host._update_notice.track_history((center, entry))
-        if app_offer and app_version not in notified:
+        if new_app:
             host.settings['notified_app_updates'] = [*notified, app_version]
+        if new_plugins:
+            host.settings['notified_plugin_updates'] = {
+                **notified_plugins,
+                **{offer['id']: [*notified_plugins.get(offer['id'], ()), offer['version']]
+                   for offer in new_plugins},
+            }
+        if new_app or new_plugins:
             config_module.save(host.current_state())
         return host._update_notice
 

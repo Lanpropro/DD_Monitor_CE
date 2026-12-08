@@ -114,7 +114,7 @@ class PluginSettingsPage(QWidget):
         actions.addStretch(1)
         self.plugin_preview = ToggleSwitch('接收插件 Preview 更新')
         self.plugin_preview.setChecked(include_preview)
-        self.plugin_preview.setToolTip('开启后，插件商店和启动检查也会查找 Preview。')
+        self.plugin_preview.setToolTip('开启后，插件商店和后台更新检查也会查找 Preview。')
         preview_label = QLabel('接收插件 Preview 更新')
         preview_label.setBuddy(self.plugin_preview)
         preview_label.setToolTip(self.plugin_preview.toolTip())

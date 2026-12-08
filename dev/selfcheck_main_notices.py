@@ -964,6 +964,7 @@ class MainNoticesTests(unittest.TestCase):
                 notice.findChild(QPushButton, 'NoticeClose').click()
             saved = config.load()
         self.assertEqual(saved['settings']['notified_app_updates'], [update_identity(app_offer)])
+        self.assertEqual(saved['settings']['notified_plugin_updates'], {'fixture': ['2.0']})
         self.assertEqual(saved['settings']['dismissed_update_versions'],
                          {'app': update_identity(app_offer), 'fixture': '2.0'})
         self.assertTrue(all(not entry.unread for entry in window.sidebar.notification_button.center.entries))

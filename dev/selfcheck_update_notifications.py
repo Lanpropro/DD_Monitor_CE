@@ -45,7 +45,7 @@ def main():
         (Path(temporary) / 'RELEASE-v0.3.md').write_text('# 当前版本说明', encoding='utf-8')
         disabled = app_module.MainWindow([], [], state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
         with patch.object(online, 'app_release') as check:
-            assert disabled._startup_update_timer.isActive() == bool(disabled.plugins.catalog())
+            assert disabled._startup_update_timer.isActive()
             disabled._check_startup_update()
             check.assert_not_called()
         disabled.close()
@@ -130,9 +130,9 @@ def main():
         # 本体自动检查关闭时，已安装插件仍可在启动检查后提示。
         plugins_window = app_module.MainWindow([], [], state={'plugins_enabled': [], 'settings': {'auto_update': False, 'close_behavior': 'exit'}})
         plugins_window.show()
-        plugin_offer = {'id': 'domestic_live', 'name': '国内平台', 'description': '测试',
+        plugin_offer = {'id': 'fixture_update', 'name': '国内平台', 'description': '测试',
                         'version': '2.0', 'available': True}
-        installed = [{'id': 'domestic_live', 'version': '1.0', 'name': '国内平台',
+        installed = [{'id': 'fixture_update', 'version': '1.0', 'name': '国内平台',
                       'description': '测试', 'enabled': False, 'status': '未启用', 'reason': ''}]
         with patch.object(plugins_window.plugins, 'catalog', return_value=installed), \
                 patch.object(online, 'cached_plugin_catalog', return_value=[plugin_offer]), \
@@ -153,7 +153,8 @@ def main():
             assert plugins_window.sidebar.settings_button._update_dot.isHidden()
             assert plugins_window._unread_plugin_updates(), 'entering general settings only acknowledges the entry dot'
             plugin_notice = plugins_window._update_notice
-            assert plugin_notice.isVisible() and '插件可更新' in plugin_notice.title.text()
+            assert plugin_notice.isVisible()
+            assert plugin_notice._offered_versions == {'fixture_update': '2.0'}
             plugin_notice._motion.stop()
             plugin_notice._progress = 1.0
             plugin_notice.reposition()
@@ -168,7 +169,7 @@ def main():
                 plugin_notice.settings_action.click()
             assert plugin_opened == [(SettingsDialog.PAGE_INDEX['plugins'], 1)] and not plugin_notice.isVisible()
             assert plugins_window.sidebar.settings_button._update_dot.isHidden()
-            assert plugins_window.settings['seen_update_versions']['domestic_live'] == '2.0'
+            assert plugins_window.settings['seen_update_versions']['fixture_update'] == '2.0'
             plugins_window._startup_plugins_ready((None, [plugin_offer]))
             assert not plugin_notice.isVisible(), 'viewed plugin version must not notify again'
             plugin_offer = dict(plugin_offer, version='2.1')
@@ -185,7 +186,7 @@ def main():
             assert dialog.nav.item(SettingsDialog.PAGE_INDEX['updates']).data(Qt.UserRole + 1)
             dialog.update_page._release_ready(None)
             assert not dialog.nav.item(SettingsDialog.PAGE_INDEX['updates']).data(Qt.UserRole + 1)
-            with patch.object(plugin_updates, 'pending_versions', return_value={'domestic_live': '2.1'}):
+            with patch.object(plugin_updates, 'pending_versions', return_value={'fixture_update': '2.1'}):
                 dialog.plugin_page.store_page._catalog_ready([plugin_offer])
                 plugins_window._set_plugin_updates([plugin_offer])
                 assert not dialog.nav.item(SettingsDialog.PAGE_INDEX['plugins']).data(Qt.UserRole + 1)
@@ -193,16 +194,16 @@ def main():
                 assert plugins_window.sidebar.settings_button._update_dot.isHidden()
             # 未安装或版本相同的插件不应产生红点。
             plugins_window._set_plugin_updates([dict(plugin_offer, version='1.0'),
-                                               dict(plugin_offer, id='global_live')])
+                                               dict(plugin_offer, id='fixture_uninstalled')])
             assert not plugins_window._plugin_update_offers
-            dialog.seen_versions.pop('domestic_live', None)
+            dialog.seen_versions.pop('fixture_update', None)
             dialog.plugin_page.store_page._catalog_ready([plugin_offer])
             assert dialog.nav.item(SettingsDialog.PAGE_INDEX['plugins']).data(Qt.UserRole + 1)
             dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['plugins'])
             assert not dialog.nav.item(SettingsDialog.PAGE_INDEX['plugins']).data(Qt.UserRole + 1)
             assert dialog._plugin_update_dot.isHidden()
-            assert dialog.plugin_page.store_page.buttons['domestic_live']._update_dot.isHidden()
-            assert dialog.plugin_page.store_page.buttons['domestic_live'].property('storeEnabled')
+            assert dialog.plugin_page.store_page.buttons['fixture_update']._update_dot.isHidden()
+            assert dialog.plugin_page.store_page.buttons['fixture_update'].property('storeEnabled')
             dialog.reject()
         plugins_window.close()
         closing = app_module.MainWindow([], [], state={'plugins_enabled': [], 'settings': {'auto_update': True, 'close_behavior': 'exit'}})
