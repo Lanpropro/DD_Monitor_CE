@@ -86,12 +86,10 @@ class _CommentImages(QQuickImageProvider):
 
 
 class _RenderFence(QRunnable):
-    def __init__(self):
-        super().__init__()
-        self.reached = threading.Event()
+    """A no-op whose destruction marks the render queue as drained."""
 
     def run(self):
-        self.reached.set()
+        pass
 
 
 _STAGE_QML = b'''import QtQuick
@@ -253,12 +251,13 @@ class _MovingDanmakuWindow(QQuickWindow):
         QObject.disconnect(self._pace_connection)
         self._pace_connection = None
         if self.isExposed() and self.isSceneGraphInitialized():
-            # A swap callback may still need the GIL to return. Drain it before
-            # entering a synchronous Qt operation that can hold the GIL.
+            # Qt deletes the job on the render thread after run() returns.
+            # Shiboken needs the GIL for that deletion, so wait until it finishes
+            # before hiding or grabbing the window from Python.
             fence = _RenderFence()
-            reached = fence.reached
             self.scheduleRenderJob(fence, QQuickWindow.NoStage)
-            reached.wait()
+            while isValid(fence):
+                time.sleep(.001)
 
     def _follow_screen_refresh(self, screen):
         if self._refresh_connection:

@@ -406,6 +406,65 @@ def check_quick_empty_hide(app):
         app.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
+def check_quick_pacing_close(app):
+    if app.platformName() != 'windows':
+        return
+
+    from shiboken6 import isValid
+    from ddm.video_danmaku_quick import _MovingDanmakuWindow, _RenderFence
+
+    window = _MovingDanmakuWindow()
+    window.setFlags(Qt.Tool | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint)
+    work_area = app.primaryScreen().availableGeometry()
+    window.setGeometry(work_area.right() - 64, work_area.bottom() - 64, 64, 64)
+    try:
+        window.show()
+        window.update()
+        deadline = time.perf_counter() + 3
+        while not (window.isExposed() and window.isSceneGraphInitialized()):
+            assert time.perf_counter() < deadline, 'Qt Quick window did not start rendering'
+            app.processEvents()
+            time.sleep(.005)
+        assert window._pace_connection is not None
+
+        original_run = _RenderFence.run
+        schedule = window.scheduleRenderJob
+        jobs = []
+
+        def delay_return(job):
+            original_run(job)
+            time.sleep(.08)
+
+        def remember(job, stage):
+            jobs.append(job)
+            schedule(job, stage)
+
+        with patch.object(_RenderFence, 'run', delay_return), \
+                patch.object(window, 'scheduleRenderJob', side_effect=remember):
+            window._disconnect_render_pacing()
+            assert len(jobs) == 1
+            try:
+                assert not isValid(jobs[0]), 'The render job must be destroyed before a synchronous Quick operation'
+            finally:
+                # On failure let the original job finish before closing the fixture.
+                cleanup_until = time.perf_counter() + 2
+                while isValid(jobs[0]) and time.perf_counter() < cleanup_until:
+                    time.sleep(.005)
+
+        window.show()
+        window.hide()
+        assert not window.isVisible()
+        window.show()
+        assert window.isVisible() and window._pace_connection is not None
+        assert not window.grabWindow().isNull()
+        assert window._pace_connection is not None
+    finally:
+        window.close()
+        window.deleteLater()
+        app.sendPostedEvents(None, QEvent.DeferredDelete)
+    print('PASS: Qt Quick drains render job destruction before hide and grab, then shows again')
+
+
 def wait_comment_raster(app, overlay):
     deadline = time.perf_counter() + 5
     while (overlay._comment_resize_timer.isActive() or overlay._comment_raster_job is not None):
@@ -1155,12 +1214,16 @@ def check_shared_canvas_interval():
 
 def main():
     main_window_only = '--main-window-only' in sys.argv
-    if not main_window_only:
+    quick_pacing_close_only = '--quick-pacing-close-only' in sys.argv
+    if not (main_window_only or quick_pacing_close_only):
         # Keep main-window/QThread fixtures separate from prior raster/Quick fixtures.
         subprocess.run([sys.executable, str(Path(__file__).parent / 'checks/bootstrap.py'),
                         str(Path(__file__).resolve()), '--main-window-only'], check=True, timeout=90)
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.qss())
+    if quick_pacing_close_only:
+        check_quick_pacing_close(app)
+        return
     if main_window_only:
         check_routing(app)
         check_settings(app)
@@ -1169,6 +1232,7 @@ def main():
         return
     check_quick_surface_recovery(app)
     check_quick_empty_hide(app)
+    check_quick_pacing_close(app)
     check_fonts(app)
     check_initial_background_raster(app)
     check_resize_rebuild_coalescing(app)
