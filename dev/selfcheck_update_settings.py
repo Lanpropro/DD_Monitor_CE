@@ -347,7 +347,6 @@ class UpdateSettingsTests(unittest.TestCase):
         from ddm.release_history import history_html
         page = self.page()
         self.assertIn('离线说明夹具', page.notes.toPlainText())
-        QTest.qWait(30)  # Qt lays out the long history document after the first resize.
         history = page.history.toPlainText()
         self.assertLess(history.index('v1.0.1'), history.index('v1.0\n'))
         self.assertLess(history.index('v0.7.2 · Hotfix 2'), history.index('v0.7.2\n'))
@@ -369,7 +368,14 @@ class UpdateSettingsTests(unittest.TestCase):
         self.assertEqual(date_cell.block().text().split(), ['发布于', '2026/11/29'])
         self.assertTrue(date_cell.blockFormat().alignment() & Qt.AlignRight)
         self.assertIn('发布于 2026/9/19', history)
-        self.assertEqual(page.history.verticalScrollBar().maximum(), 0)
+        # Qt lays out the long document in increments after the first resize.
+        scrollbar = page.history.verticalScrollBar()
+        for _ in range(50):
+            if scrollbar.maximum() == 0 and page.history.height() >= document.size().height():
+                break
+            QTest.qWait(20)
+        self.assertEqual(scrollbar.maximum(), 0)
+        self.assertGreaterEqual(page.history.height(), document.size().height())
 
         future_history = history_html('2.0')
         self.assertIn('>v1.1.1<', future_history)
