@@ -428,8 +428,10 @@ class AppUpdatesTests(unittest.TestCase):
 
     def test_notice_reuse_and_actions_resolve_current_unread_target(self):
         host = self.host
-        host._available_update = {'version': '9.0', 'revision': 2}
-        host._plugin_update_offers = [{'id': 'fixture', 'name': 'Fixture', 'version': '2'}]
+        host._available_update = {'version': '9.0', 'revision': 2, 'notes': '软件发布说明',
+                                  'release_tag': 'v9.0', 'published_at': '2026-12-02T19:35:35Z'}
+        host._plugin_update_offers = [{'id': 'fixture', 'name': 'Fixture', 'version': '2',
+                                     'notes': '插件发布说明', 'published_at': '2026-11-29T10:00:00Z'}]
         with patch.object(online_ui, 'UpdateNotice', Notice):
             host._show_update_notice()
             notice = host._update_notice
@@ -439,6 +441,11 @@ class AppUpdatesTests(unittest.TestCase):
         self.assertEqual(notice.show_offer.call_count, 2)
         self.assertEqual([entry['title'] for entry in notice._update_rows.values()],
                          ['软件 v9.0 热修复', 'Fixture v2'])
+        self.assertEqual(notice._update_rows['app']['notes'], '软件发布说明')
+        self.assertEqual(notice._update_rows['app']['published_at'], '2026-12-02T19:35:35Z')
+        self.assertEqual(notice._update_rows['app']['release_tag'], 'v9.0')
+        self.assertEqual(notice._update_rows['fixture']['notes'], '插件发布说明')
+        self.assertEqual(notice._update_rows['fixture']['published_at'], '2026-11-29T10:00:00Z')
         center = host.sidebar.notification_button.center
         self.assertIn('1 个插件可更新', center.add.call_args.args[0])
         key = center.add.call_args.kwargs['key']

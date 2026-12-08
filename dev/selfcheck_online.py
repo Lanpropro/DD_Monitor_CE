@@ -73,10 +73,11 @@ def main():
     rejected(lambda: online.version_key('0.4-rc1'))
     releases = [
         {'tag_name': 'v0.4', 'draft': True}, {'tag_name': 'v0.5', 'prerelease': True},
-        {'tag_name': 'v0.2'}, {'tag_name': 'v0.3.1', 'body': 'fix', 'assets': [
+        {'tag_name': 'v0.2'}, {'tag_name': 'v0.3.1', 'body': 'fix', 'published_at': '2026-10-07T10:00:00Z', 'assets': [
             asset('DD监控室CE-v0.3.1-exe.zip', repository=online.APP_REPOSITORY)]}]
     release = online.app_release(Client([Response(payload=releases)]), '0.3')
     assert release['version'] == '0.3.1' and release['notes'] == 'fix'
+    assert release['published_at'] == '2026-10-07T10:00:00Z'
     assert online.app_release(Client([Response(payload=releases)]), '0.3.1') is None
     rejected(lambda: online.asset_info(asset('p.zip') | {'browser_download_url': 'https://example.com/p.zip'}, online.PLUGIN_REPOSITORY))
     rejected(lambda: online.asset_info(asset('p.zip') | {'digest': None}, online.PLUGIN_REPOSITORY))
@@ -87,11 +88,12 @@ def main():
     with patch.object(online, 'latest_manifest', return_value=manifest):
         edited = {'tag_name': 'v0.3.2', 'body': '# Edited after publication\n'}
         current = online.app_release(Client([
-            Response(payload={'tag_name': 'v0.3.2', 'assets': [
+            Response(payload={'tag_name': 'v0.3.2', 'published_at': '2026-10-09T03:00:00Z', 'assets': [
                 asset('DD监控室CE-v0.3.2-exe.zip', repository=online.APP_REPOSITORY, tag='v0.3.2')]}),
             Response(payload=edited)]), '0.3')
         assert current['version'] == '0.3.2' and current['notes'] == edited['body']
         assert current['sha256'] == manifest['sha256'] and current['url'] == manifest['url']
+        assert current['published_at'] == '2026-10-09T03:00:00Z'
         with patch.object(online, 'release_notes', side_effect=online.requests.HTTPError('rate limited')):
             assert online.app_release(Client([
                 Response(payload={'tag_name': 'v0.3.2', 'assets': [

@@ -307,11 +307,13 @@ class AppUpdates:
         host._update_notice.show_offer(app_offer or {'version': ''},
             persistent=host.settings.get('notice_persist_updates', True))
         entries = ([dict(key='app', title='软件 v' + release_label(app_offer),
-                         version=update_identity(app_offer),
+                         version=update_identity(app_offer), release_tag=app_offer.get('release_tag'),
+                         published_at=app_offer.get('published_at'), notes=app_offer.get('notes'),
                          enabled=bool(getattr(sys, 'frozen', False)),
                          hint='' if getattr(sys, 'frozen', False) else '源码版请通过仓库更新')]
                    if app_offer else [])
-        entries.extend(dict(key=offer['id'], title=offer['name'] + ' v' + offer['version'], version=offer['version'])
+        entries.extend(dict(key=offer['id'], title=offer['name'] + ' v' + offer['version'], version=offer['version'],
+                            published_at=offer.get('published_at'), notes=offer.get('notes'))
                        for offer in plugin_rows)
         host._update_notice.set_updates(entries)
         if page is not None and page.download_state:

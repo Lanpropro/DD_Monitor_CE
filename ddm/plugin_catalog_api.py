@@ -101,7 +101,8 @@ def _verified_offer(client, current_version, plugin_id, candidate, previous):
     offer = {'id': plugin_id, 'name': plugin_id, 'description': '',
              'version': plugin_version, 'min_app_version': '0.3',
              'notes': release.get('body') or '', 'author': '', 'icon_png': '',
-             'release_url': release.get('html_url', ''), 'available': True, 'cached': False,
+             'release_url': release.get('html_url', ''), 'published_at': release.get('published_at', ''),
+             'available': True, 'cached': False,
              'prerelease': prerelease}
     try:
         info = api.asset_info(asset, api.PLUGIN_REPOSITORY)
