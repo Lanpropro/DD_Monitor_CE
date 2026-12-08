@@ -403,6 +403,7 @@
 ## 插件控件与更新说明交互（待人工验收）
 
 - 左上角的更新通知增加「查看详情」，可在原通知下方展开软件和插件的版本摘要及发布日期。
+- 日常验收提交 `9c17c342`。根 `run.cmd --check-update-progress`、`run.cmd --check-update-settings`、`run.cmd --check-app-updates`，以及插件缓存、发布数据和两项 Windows 通知关闭专项通过。150% 缩放下核对了深浅主题；Windows Quick 通知遮罩专项在改动前也超时。
 
 - 已安装插件保留启动检查，并在运行期间每 12 小时检查一次，支持托盘和 Windows 唤醒补查。每个插件版本只提醒一次，继续手动下载和重启。
 - 日常验收提交 `84e0a2c5`。根 `run.cmd --check-app-updates`、`run.cmd --check-update-settings`、`run.cmd --check-tray-menu` 和启动通知专项通过。使用受控时钟和隐藏测试窗口的 Windows 消息覆盖到期补查。
