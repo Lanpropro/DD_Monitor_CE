@@ -59,6 +59,37 @@ class SidebarPresentationTests(unittest.TestCase):
             self.assertFalse(first.property('selected'))
             self.assertTrue(second.property('selected'))
 
+    def test_left_follow_toolbar_aligns_each_pair_of_buttons(self):
+        sidebar = self.sidebar
+        nav = sidebar.navigation
+        sidebar.resize(sidebar.width(), 720)
+        sidebar.setStyleSheet(theme.qss())
+        sidebar.show()
+
+        def x_centers(buttons):
+            return [button.mapTo(sidebar, button.rect().center()).x() for button in buttons]
+
+        upper = (nav.add_button, nav.manage_button, sidebar.toggle_button)
+        lower = (nav.folder_toggle_button, sidebar.batch_button, sidebar.refresh_button)
+        for transition in ('initial', 'collapsed', 'portrait'):
+            with self.subTest(transition=transition):
+                if transition == 'collapsed':
+                    sidebar.set_collapsed(True, animate=False)
+                    self.app.processEvents()
+                    self.assertEqual(sidebar.toggle_button.size(), nav.collapsed_add_button.size())
+                    sidebar.set_collapsed(False, animate=False)
+                elif transition == 'portrait':
+                    sidebar.set_side('top')
+                    self.app.processEvents()
+                    self.assertEqual(sidebar.toggle_button.size(), QSize(22, 22))
+                    sidebar.set_side('left')
+                self.app.processEvents()
+                self.assertTrue(all(button.isVisible() for button in (*upper, *lower)))
+                self.assertEqual(x_centers(upper), x_centers(lower))
+                for row in (upper, lower):
+                    self.assertEqual(len({button.mapTo(sidebar, button.rect().center()).y()
+                                          for button in row}), 1)
+
     def test_tool_reordering_invalidates_removed_layout_items(self):
         navigation = self.sidebar.navigation
         items = [navigation.bottom.itemAt(index) for index in range(navigation.bottom.count())]
