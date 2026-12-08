@@ -211,9 +211,13 @@ class BackgroundLayer(QWidget):
             self._visibility()
         return False
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), theme.qcolor(theme.BG))
+    def paint_background(self, painter, exposed):
+        exposed = exposed.intersected(self.rect())
+        if exposed.isEmpty():
+            return
+        painter.save()
+        painter.setClipRect(exposed, Qt.IntersectClip)
+        painter.fillRect(exposed, theme.qcolor(theme.BG))
         if self.mask < 100 and self.image is not None and not self.image.isNull():
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
             scale = max(self.width() / self.image.width(), self.height() / self.image.height())
@@ -221,7 +225,12 @@ class BackgroundLayer(QWidget):
             painter.drawImage(QRectF((self.width()-width)/2, (self.height()-height)/2, width, height), self.image)
             veil = theme.qcolor(theme.BG)
             veil.setAlpha(round(255 * self.mask / 100))
-            painter.fillRect(self.rect(), veil)
+            painter.fillRect(exposed, veil)
+        painter.restore()
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            self.paint_background(painter, event.rect())
         if self._awaiting_paint:
             self._awaiting_paint = False
             self._convert_latest()

@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ['DDM_NO_SAVE'] = '1'
 platform._wmi_query = lambda *a: (_ for _ in ()).throw(OSError('Isolated skin test'))
-from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, QPointF, Qt, QUrl
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFontDatabase, QImage, QRegion
+from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, QPointF, QRect, Qt, QUrl
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QFontDatabase, QImage, QLinearGradient, QPaintEvent, QPainter, QRegion
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea, QWidget
@@ -29,6 +29,71 @@ from ddm.recording import ffmpeg_path
 from ddm.skins import import_asset, validate_asset
 from ddm.skin_settings import PartSettings, SkinSettings, SkinAssetDropArea
 from dev.selfcheck_tile_fullscreen import SilentPoller
+
+
+def check_tile_backdrop_repaint():
+    from types import SimpleNamespace
+    from ddm import continuous_corners
+    from ddm.skin_background import BackgroundLayer
+    from ddm.wall_widgets import WallGrid
+
+    app = QApplication([])
+    theme.apply('dark')
+    app.setStyleSheet(theme.qss())
+    theme.set_skin_active(True)
+    root = QWidget(None, Qt.Window | Qt.WindowDoesNotAcceptFocus)
+    root.setAttribute(Qt.WA_ShowWithoutActivating)
+    root.move(-17000, -17000)
+    root.resize(1000, 700)
+    layer = BackgroundLayer(root, root)
+    root.skin_controller = SimpleNamespace(layer=layer)
+    layer.image = QImage(300, 150, QImage.Format_RGB32)
+    gradient = QLinearGradient(0, 0, 300, 150)
+    gradient.setColorAt(0, QColor('#d0965c'))
+    gradient.setColorAt(1, QColor('#619bd2'))
+    with QPainter(layer.image) as brush:
+        brush.fillRect(layer.image.rect(), gradient)
+    layer.show()
+    rooms = [{'room_id': '1001'}, {}, {}, {}, {'room_id': '1002', 'live': False}, {}]
+    wall = WallGrid(rooms, 'corner', root)
+    wall.setGeometry(QRect(20, 15, 960, 675))
+    root.show()
+    QTest.qWait(40)
+    try:
+        baseline = root.grab().toImage()
+        wallpaper = layer.grab().toImage()
+        scale = baseline.devicePixelRatio()
+        for tile in wall.tiles[3:5]:
+            pos = tile.mapTo(root, QPoint())
+            left, top = round(pos.x() * scale), round(pos.y() * scale)
+            frame = baseline.copy(left, top, round(tile.width() * scale), round(tile.height() * scale))
+            frame.setDevicePixelRatio(scale)
+            clip = QRegion(QRect(20, 20, 120, 70))
+            x, y = round(65 * scale), round(45 * scale)
+            expected = frame.pixelColor(x, y)
+            underlying = wallpaper.pixelColor(left + x, top + y)
+            tint = theme.qcolor(theme.BG).getRgb()[:3]
+            for result, base, color in zip(expected.getRgb()[:3], underlying.getRgb()[:3], tint):
+                assert abs(result - round(base * .16 + color * .84)) <= 2
+            untouched = frame.pixelColor(round(165 * scale), y)
+
+            class TilePainter(QPainter):
+                def __init__(self, widget):
+                    assert widget is tile
+                    super().__init__(frame)
+                    self.setClipRegion(clip)
+
+            with patch.object(continuous_corners, 'QPainter', TilePainter):
+                for _ in range(3):
+                    continuous_corners._filter.eventFilter(tile, QPaintEvent(clip))
+                    actual = frame.pixelColor(x, y)
+                    assert max(abs(a - b) for a, b in zip(actual.getRgb(), expected.getRgb())) <= 1, (
+                        tile.property('empty'), expected.getRgb(), actual.getRgb())
+                    assert frame.pixelColor(round(165 * scale), y) == untouched
+    finally:
+        root.close()
+        theme.set_skin_active(False)
+    print('PASS: clipped repaints preserve the wallpaper and tint for empty and offline 1+5 tiles')
 
 
 def check_builtin_only_parts():
@@ -1201,7 +1266,10 @@ if __name__ == '__main__':
     from dev.selfcheck_mpv import mta_lifetime
     with mta_lifetime():
         try:
-            main()
+            if '--tile-repaint' in sys.argv:
+                check_tile_backdrop_repaint()
+            else:
+                main()
         finally:
             app = QApplication.instance()
             if app is not None:

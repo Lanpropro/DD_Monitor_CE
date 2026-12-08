@@ -4,7 +4,7 @@ import math
 import os
 import sys
 
-from PySide6.QtCore import QRect, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QGridLayout, QStyle, QStyleOption, QWidget
 
@@ -646,8 +646,24 @@ class WallGrid(QWidget):
                 option.rect = area
             self.style().drawPrimitive(QStyle.PE_Widget, option, painter, self)
 
+    def _has_custom_backdrop(self):
+        return self.picture_in_picture_tiles is None and (self.free_page is not None or self.snap_grid.size)
+
+    def paint_tile_backdrop(self, tile, painter, exposed):
+        controller = getattr(self.window(), 'skin_controller', None)
+        if controller is None or not controller.layer.isVisible():
+            return
+        layer = controller.layer
+        offset = layer.mapFromGlobal(tile.mapToGlobal(QPoint()))
+        painter.save()
+        painter.translate(-offset)
+        layer.paint_background(painter, exposed.translated(offset))
+        painter.restore()
+        if self._has_custom_backdrop():
+            self.paint_backdrop(painter, exposed, custom_layout=True)
+
     def paintEvent(self, event) -> None:
-        custom_layout = self.picture_in_picture_tiles is None and (self.free_page is not None or self.snap_grid.size)
+        custom_layout = self._has_custom_backdrop()
         if theme._skin_active and not custom_layout:
             return
         with QPainter(self) as painter:
