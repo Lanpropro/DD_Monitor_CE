@@ -5,6 +5,7 @@ import threading
 import time
 
 from PySide6.QtCore import QThread, QTimer, QUrl, Signal
+from PySide6.QtWidgets import QApplication
 
 from .platform_login import PlatformFollowDialog
 
@@ -70,6 +71,9 @@ class ProfileRoomDialog(PlatformFollowDialog):
         self._script_generation = 0
         self._deadline = time.monotonic() + (300 if self._verification_room else 30)
         self.browser.loadFinished.connect(self._page_loaded)
+        if QApplication.platformName() == 'windows':
+            # Give WebEngine its own native top-level before it attaches the Quick widget.
+            self.winId()
         self.poll.start()
         self.browser.load(QUrl(self._profile_url))
 
