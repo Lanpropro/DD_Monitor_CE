@@ -401,6 +401,7 @@
 ## 插件控件与更新说明交互（待人工验收）
 
 - 已安装插件保留启动检查，并在运行期间每 12 小时检查一次，支持托盘和 Windows 唤醒补查。每个插件版本只提醒一次，继续手动下载和重启。
+- 日常验收提交 `84e0a2c5`。根 `run.cmd --check-app-updates`、`run.cmd --check-update-settings`、`run.cmd --check-tray-menu` 和启动通知专项通过。使用受控时钟和隐藏测试窗口的 Windows 消息覆盖到期补查。
 
 - 软件更新的「自动检查更新」沿用原开关，启动后检查一次，运行中每 12 小时检查。托盘期间继续调度，Windows 唤醒时补做已到期的一次。同版本或热修复只提醒一次，下载及重启须确认。
 - 日常验收提交 `6fc2e91c`。根 `run.cmd --check-app-updates`、`run.cmd --check-update-settings` 和 `run.cmd --check-tray-menu` 通过。用受控时钟及发往隐藏测试窗口的 Windows 唤醒消息覆盖到期补查、去重与手动更新。
