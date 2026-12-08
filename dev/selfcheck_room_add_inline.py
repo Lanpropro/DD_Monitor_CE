@@ -175,6 +175,32 @@ class InlineRoomAddTests(unittest.TestCase):
         self.assertFalse(panel.isVisible())
         self.assertIs(self.app.focusWidget(), sidebar.search)
 
+    def test_profile_normalization_keeps_panel_open_on_transient_owner_hide(self):
+        panel = self.open()
+        dismissed = QSignalSpy(panel.dismissed)
+        url = 'https://www.douyin.com/user/MS4wLjABAAAAfixture_profile'
+        observations = []
+
+        def normalize(text):
+            observations.append(text)
+            QApplication.sendEvent(self.host, QEvent(QEvent.Hide))
+            observations.append(dismissed.count())
+            self.pump()
+            observations.append(panel.isVisible())
+            raise ValueError('主页读取已取消')
+
+        self.host._normalize_room_input = normalize
+        panel.entry.setPlainText(url)
+        panel.submit_button.click()
+        self.assertEqual(observations, [url, 0, True])
+        self.assertEqual(panel.entry.toPlainText(), url)
+        self.assertIn('主页读取已取消', panel.error.text())
+
+        self.host.hide()
+        self.pump()
+        self.assertEqual(dismissed.count(), 1)
+        self.assertTrue(panel.isHidden())
+
     def test_sidebar_plus_turns_clockwise_while_opening_once(self):
         sidebar = self.host.sidebar
         button = sidebar.navigation.add_button
@@ -284,6 +310,8 @@ class InlineRoomAddTests(unittest.TestCase):
                     self.assertEqual(turn.state(), QAbstractAnimation.Running)
                     self.assertTrue(panel.isVisible())
                     cancel()
+                    if method == 'hide':
+                        self.pump()
                     self.assertFalse(panel.isVisible())
                     if turn.state() == QAbstractAnimation.Running:
                         turn.setCurrentTime(turn.duration())
@@ -388,6 +416,7 @@ class InlineRoomAddTests(unittest.TestCase):
         self.pump()
         self.assertTrue(self.host.rect().contains(self.panel_geometry(panel)))
         self.host.hide()
+        self.pump()
         self.assertFalse(panel.isVisible())
 
     def test_live_filter_restores_saved_value_and_keeps_last_choice(self):
