@@ -107,7 +107,7 @@ class NavItem(QFrame):
         self.name_label = ElidedLabel(room.get("uname") or room.get("room_id", ""))
         self.name_label.setObjectName("NavName")
         self.name_label.setProperty("cardMode", True)
-        self.sub = ElidedLabel(room.get("title") or self._live_text())
+        self.sub = ElidedLabel(self._subtitle())
         self.sub.setObjectName("NavSub")
         self.sub.setProperty("cardMode", True)
         _ignore_mouse(self.name_label)
@@ -115,7 +115,8 @@ class NavItem(QFrame):
         _ignore_mouse(self.sub)
         _allow_shrink(self.sub)
         self.badge = QLabel(self._live_text())
-        if room.get("platform") in ("huya", "douyu", "douyin", "twitch", "youtube") and not room.get("live_known", True):
+        if (not self._awaiting_room() and room.get("platform") in ("huya", "douyu", "douyin", "twitch", "youtube")
+                and not room.get("live_known", True)):
             self.badge.setText("待刷新")
         self.badge.setObjectName("BadgeLive" if room.get("live") else "BadgeOff")
         _ignore_mouse(self.badge)
@@ -135,7 +136,7 @@ class NavItem(QFrame):
             "background: transparent; border: none;")
         _ignore_mouse(self.platform_badge)
         self.thumb.set_overlay_widgets(self.name_label, self.sub, self.badge, self.platform_badge)
-        self.setToolTip("")
+        self.setToolTip("等待开播确认房间" if self._awaiting_room() else "")
 
     def set_room_card_branding(self, branding):
         self._badge_from_avatar = bool(branding.get('badge_from_avatar'))
@@ -285,7 +286,17 @@ class NavItem(QFrame):
         self.setProperty("sortSelected", selected)
         _repolish(self)
 
+    def _awaiting_room(self) -> bool:
+        return bool(self.room.get("follow_account_ref") and not self.room.get("resolved_room_id"))
+
+    def _subtitle(self) -> str:
+        if self._awaiting_room():
+            return "等待开播确认房间"
+        return self.room.get("title") or self._live_text()
+
     def _live_text(self) -> str:
+        if self._awaiting_room():
+            return "待确认"
         if self.room.get("live_from_playback") and not self.room.get("live_known", False):
             return "待检测"
         return "直播中" if self.room.get("live") else "未开播"
@@ -296,9 +307,11 @@ class NavItem(QFrame):
         name = "BadgeLive" if live else "BadgeOff"
         changed = self.badge.text() != text or self.badge.objectName() != name
         self.badge.setText(text)
-        if not self.room.get("title"):
-            changed = changed or self.sub._full_text != text
-            self.sub.setText(text)
+        subtitle = self._subtitle()
+        if self.sub._full_text != subtitle:
+            self.sub.setText(subtitle)
+            changed = True
+        self.setToolTip("等待开播确认房间" if self._awaiting_room() else "")
         if self.badge.objectName() != name:
             self.badge.setObjectName(name)
             theme.refresh_theme_properties(self.badge)
@@ -310,7 +323,7 @@ class NavItem(QFrame):
     def set_title(self, title: str) -> None:
         """更新卡片上的直播间名，并同步悬停时的完整提示。"""
         self.room["title"] = title or ""
-        text = title or self._live_text()
+        text = self._subtitle()
         if self.sub._full_text != text:
             self.sub.setText(text)
             self.thumb._layout_overlay()

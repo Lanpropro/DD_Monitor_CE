@@ -187,6 +187,7 @@ class RoomStatus:
                     host.start_tile(tile)         # 已在取流的格子继续等待，不重复请求
         just_went_live: list = []
         filter_changed = False
+        association_changed = False
         for item in host.sidebar._items:            # noqa: SLF001
             room_id = str(item.room.get("room_id"))
             info = status.get(room_id)
@@ -194,6 +195,10 @@ class RoomStatus:
                 continue
             was_live = item_was_live[item]
             item.room["live_known"] = info.get("live_known", True)
+            resolved = info.get("resolved_room_id")
+            if item.room.get("follow_account_ref") and resolved and resolved != item.room.get("resolved_room_id"):
+                item.room["resolved_room_id"] = resolved
+                association_changed = True
             if info["title"]:
                 if info["title"] != item.room.get("title") and host.sidebar.filter_text:
                     filter_changed = True
@@ -252,6 +257,8 @@ class RoomStatus:
             host.sync_danmaku()
         if filter_changed:
             host.sidebar.refresh_filter()
+        if association_changed:
+            host._save_timer.start()
         if just_went_live:                  # 排完再播动效：水滴落在卡片的新位置上
             host.sidebar.play_live_alerts(just_went_live)
             rooms = [dict(item.room) for item in just_went_live]
