@@ -59,6 +59,9 @@ class SettingsNavigationTests(unittest.TestCase):
                          [key for key, _label in self.dialog.PAGES])
         search = self.navigation.search
         search.setFocus()
+        search.setText('防')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['general'], '播放与声音', '防熄屏'))
         search.setText('外观')
         self.assertEqual(search.results.item(0).text(), '没有匹配的设置项')
         search.setText('shi pin ma lv')
@@ -128,6 +131,12 @@ class SettingsNavigationTests(unittest.TestCase):
         catchup = self.dialog.general_page._checks['bili_live_catchup']
         self.assertTrue(scroll.viewport().rect().contains(catchup.mapTo(scroll.viewport(), catchup.rect().center())))
         self.assertFalse(catchup.isChecked())
+
+        self.dialog._open_search_result(PAGE_INDEX['general'], '播放与声音', '防熄屏')
+        QTest.qWait(80)
+        toggle = self.dialog.general_page._checks['keep_screen_awake']
+        viewport = scroll.viewport()
+        self.assertTrue(viewport.rect().contains(toggle.mapTo(viewport, toggle.rect().center())))
 
     def test_streamer_cards_keep_two_native_configs_and_split_display_groups(self):
         rooms = {'1001': {'name': '主播甲', 'followed': True, 'platform': 'B 站',

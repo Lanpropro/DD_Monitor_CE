@@ -129,6 +129,64 @@ def check_folder_collapse_mode(app):
     print('PASS: folder collapse choice, following section, reset, autosave delta, temporary persistence, startup and remote apply')
 
 
+def check_keep_screen_awake(app):
+    key = 'keep_screen_awake'
+    assert config.DEFAULT_SETTINGS[key] is False
+    dialog = SettingsDialog({}, {}, preview=True)
+    try:
+        requests = []
+        dialog.auto_save.requested.connect(requests.append)
+        dialog.auto_save.start()
+        page = dialog.general_page
+        toggle = page._checks[key]
+        assert toggle.isEnabled() == (sys.platform == 'win32')
+        assert not toggle.isChecked()
+        toggle.setChecked(True)
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == {key: True}
+        assert dialog.settings()[key] is True
+        page.reset()
+        assert page.values()[key] is False
+    finally:
+        dialog.auto_save.stop()
+        dialog.close()
+        dialog.deleteLater()
+
+    with tempfile.TemporaryDirectory(prefix='ddm-screen-awake-') as directory, \
+            patch.object(config, 'CONFIG_PATH', str(Path(directory) / 'config.json')), \
+            patch.dict(os.environ, {'DDM_NO_SAVE': ''}), \
+            patch('ddm.app.QTimer.singleShot', lambda *args: None), \
+            patch.object(app_module, 'StatusPoller', SilentPoller), \
+            patch.object(app_module, 'StatsPoller', SilentPoller), \
+            patch.object(app_module, 'ScreenAwake') as screen_awake:
+        state = {'plugins_enabled': [], 'settings': {'auto_update': False, 'close_behavior': 'exit'}}
+        window = app_module.MainWindow([], [], layout_id='1x1', state=state)
+        awake = screen_awake.return_value
+        try:
+            awake.set_enabled.assert_called_once_with(False)
+            window._remote_settings_saved({'settings': {key: True}})
+            awake.set_enabled.assert_called_with(True)
+            assert config.load()['settings'][key] is True
+            window._remote_settings_saved({'settings': {key: False}})
+            awake.set_enabled.assert_called_with(False)
+            assert config.load()['settings'][key] is False
+            window._remote_settings_saved({'settings': {key: True}})
+        finally:
+            close_window(window)
+            app.processEvents()
+        awake.set_enabled.assert_called_with(False)
+
+        awake.reset_mock()
+        reopened = app_module.MainWindow([], [], layout_id='1x1', state=config.load())
+        try:
+            awake.set_enabled.assert_called_once_with(True)
+        finally:
+            close_window(reopened)
+            app.processEvents()
+        awake.set_enabled.assert_called_with(False)
+    print('PASS: screen awake default, reset, autosave, remote apply, startup and exit')
+
+
 def check_volume_page_lifetime():
     """The volume signal must not retain its parent page until cyclic GC."""
     gc_was_enabled = gc.isenabled()
@@ -381,6 +439,9 @@ def main():
     app = QApplication([])
     if '--folder-mode-only' in sys.argv:
         check_folder_collapse_mode(app)
+        return
+    check_keep_screen_awake(app)
+    if '--screen-awake-only' in sys.argv:
         return
     assert config.DEFAULT_VOLUME == config.DEFAULT_SETTINGS['default_volume'] == 40
     assert GeneralSettingsPage({}).values()['default_volume'] == 40

@@ -278,8 +278,11 @@ class SettingsControl:
             MATERIAL_DEFAULTS.keys() | APPEARANCE_DEFAULTS.keys() | config_module.FLOAT_GLASS_KEYS
             | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu',
                                        'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
-                                       'inherit_custom_grid_layout', 'fullscreen_close_action'})
+                                       'inherit_custom_grid_layout', 'fullscreen_close_action',
+                                       'keep_screen_awake'})
         host.settings.update(updated_settings)
+        if 'keep_screen_awake' in changed_keys:
+            host.screen_awake.set_enabled(host.settings['keep_screen_awake'])
         if 'bili_live_catchup' in changed_keys:
             host.stream_playback.apply_live_catchup_default()
         if 'fullscreen_close_action' in changed_keys and host._fullscreen_tile is not None:

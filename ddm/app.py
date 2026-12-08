@@ -55,6 +55,7 @@ from .recording import RecordingManager
 from .room_placement import RoomPlacement
 from .room_preset_control import RoomPresetController
 from .app_updates import AppUpdates
+from .screen_awake import ScreenAwake
 from .settings_control import SettingsControl
 from .window_layout import WindowLayout
 from .window_dpi import DpiEventBatch
@@ -219,6 +220,8 @@ class MainWindow(QMainWindow):
         self.settings = dict(config_module.DEFAULT_SETTINGS)
         saved_settings = self.state.get("settings") or {}
         self.settings.update(saved_settings)
+        self.screen_awake = ScreenAwake()
+        self.screen_awake.set_enabled(self.settings["keep_screen_awake"])
         if folders := self.state.get("follow_folders"):
             suspended = (self.state.get("suspended_platform_rooms") or {}).values()
             self.state["follow_folders"] = migrate_folder_recording_plans(
@@ -874,6 +877,7 @@ class MainWindow(QMainWindow):
         self._fullscreen_cursor.stop()
         # 先关闭独立设置界面；迟到回调不得访问正在释放的播放器。
         self._closing = True
+        self.screen_awake.set_enabled(False)
         self.dpi_control.cancel()
         if getattr(self, "_settings_process", None) is not None:
             self._settings_process.stop()

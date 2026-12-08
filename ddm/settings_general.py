@@ -1,4 +1,6 @@
 """Settings general; owned page implementations with legacy exports in dialogs."""
+import sys
+
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -163,6 +165,7 @@ class GeneralSettingsPage(QWidget):
         ("fullscreen_solo_audio", "全屏独享"),
         ("volume_normalization", "音量均衡（减小直播间音量差异）"),
         ("fullscreen_auto_hide_controls", "全屏时自动收起控制栏"),
+        ("keep_screen_awake", "防熄屏"),
         ("sidebar_auto_compact", "自动切换紧凑列表"),
         ("sidebar_compact_background", "紧凑关注卡片显示背景图（Banner／封面）"),
         ("preview_on_hover", "关注栏直播预览"),
@@ -234,6 +237,11 @@ class GeneralSettingsPage(QWidget):
                 tip = "缓冲积压时短暂加速。默认选择会跨重启保存，画面右键菜单可单独调整本场直播。"
                 box.setToolTip(tip)
                 title.setToolTip(tip)
+            if key == "keep_screen_awake":
+                tip = "Windows 下，软件运行期间保持屏幕亮起并阻止空闲睡眠。"
+                box.setToolTip(tip)
+                title.setToolTip(tip)
+                box.setEnabled(sys.platform == "win32")
             if key == "wall_seamless":
                 box.setToolTip("移除画面墙格子之间的间距")
             if key == "inherit_custom_grid_layout":
@@ -282,9 +290,9 @@ class GeneralSettingsPage(QWidget):
         self.normalization_editor = AudioNormalizationEditor(settings.get('volume_normalization_curve'))
         grid.addWidget(self.normalization_editor, row, 0, 1, 2)
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (1, 15, 2, 3, 4, 14, 6, 12, 13), False),
-            ('following', '关注与预览', (0, 7, 8, 9, 10), False),
-            ('codecs', '编解码', (16,), False),
+            ('playback', '播放与声音', (1, 16, 2, 3, 4, 15, 6, 7, 13, 14), False),
+            ('following', '关注与预览', (0, 8, 9, 10, 11), False),
+            ('codecs', '编解码', (17,), False),
             ('normalization', '音量均衡', (5, row), True),
         ), anchor=self._checks['sidebar_platform_logos'])
         playback = self.sections.section('playback').grid

@@ -91,6 +91,7 @@ DEFAULT_SETTINGS = {
     "fullscreen_close_action": "close_room",
     "windowed_transparent_controls": False,
     "windowed_auto_hide_controls": False,
+    "keep_screen_awake": False,
     "wall_seamless": False,
     "inherit_custom_grid_layout": False,
     "default_volume": DEFAULT_VOLUME,
