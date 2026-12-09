@@ -7,8 +7,10 @@ import asyncio
 import http.cookies
 import json
 import logging
+import random
 import sys
 import threading
+import time
 
 from PySide6.QtCore import QThread, Signal
 
@@ -136,6 +138,16 @@ class _Client(_ClientBase):
         self._authenticated = False
         self._auth_failed = False
         self._stopping = False
+        self._authenticated_at = None
+        self._consecutive_retries = 0
+        self.set_reconnect_policy(self._reconnect_delay)
+
+    def _reconnect_delay(self, _attempt, _total):
+        self._consecutive_retries += 1
+        if self._consecutive_retries == 1:
+            return 1.0
+        delay = 2 ** min(self._consecutive_retries - 1, 5)
+        return delay + random.uniform(0, delay / 2)
 
     async def init_room(self) -> bool:
         """UID、设备 Cookie、token 和 WebSocket 来自同一个会话快照。"""
@@ -194,11 +206,15 @@ class _Client(_ClientBase):
             raise
         if header.operation == blivedm_ws_base.Operation.AUTH_REPLY:
             self._authenticated = True
+            self._authenticated_at = time.monotonic()
             if self._on_status is not None:
                 self._on_status("已连接")
 
     async def _on_ws_close(self):
         was_authenticated = self._authenticated
+        if self._authenticated_at is not None and time.monotonic() - self._authenticated_at >= 15:
+            self._consecutive_retries = 0
+        self._authenticated_at = None
         await super()._on_ws_close()
         self._authenticated = False
         if self._stopping or self._on_status is None or self._auth_failed:

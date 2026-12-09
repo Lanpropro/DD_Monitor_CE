@@ -7,7 +7,7 @@ from PySide6.QtCore import QCoreApplication
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from ddm import bili  # noqa: E402
+from ddm import bili, bili_room_cache  # noqa: E402
 
 
 class Response:
@@ -71,7 +71,38 @@ def main() -> None:
             patch.object(bili, "_fill_faces"):
         poller.run()
     assert events == [("ready", None)], "查询失败也必须结束刷新阶段"
+    check_metadata_reuse()
     print("按房间号刷新、下播/失败提示及头像补充前结束状态刷新：通过")
+
+
+def check_metadata_reuse():
+    room_id, uid = "9102", 654321
+    base = Response({"code": 0, "data": {"by_room_ids": {
+        room_id: {"live_status": 1, "uid": uid, "online": 240},
+    }}})
+    rank = Response({"code": 0, "data": {"onlineNum": 18, "onlineNumText": "18"}})
+    faces = Response({"code": 0, "data": {
+        str(uid): {"room_id": room_id, "face": "https://test/cached.jpg"},
+    }})
+    with patch.object(bili_room_cache, "faces", bili_room_cache.RoomMetadataCache(30)), \
+            patch.object(bili_room_cache, "room_base", bili_room_cache.RoomMetadataCache(10)), \
+            patch.object(bili_room_cache.time, "monotonic", return_value=1) as clock, \
+            patch.object(bili.requests, "get", side_effect=[base, rank, base, rank, base]) as get, \
+            patch.object(bili.requests, "post", return_value=faces) as post:
+        assert bili.rooms_status([room_id])[room_id]["face"].endswith("cached.jpg")
+        assert bili.room_stats(room_id) == {"online": 18, "online_text": "18", "popularity": 240}
+        assert [call.args[0].rsplit("/", 1)[-1] for call in get.call_args_list] == [
+            "getRoomBaseInfo", "getOnlineGoldRank",
+        ]
+        clock.return_value = 12
+        assert bili.room_stats(room_id)["online"] == 18
+        assert get.call_count == 4
+        clock.return_value = 20
+        assert bili._faces_by_room([uid])[room_id].endswith("cached.jpg")
+        post.assert_called_once()
+        clock.return_value = 35
+        assert bili.rooms_status([room_id])[room_id]["face"].endswith("cached.jpg")
+        assert post.call_count == 2
 
 
 if __name__ == "__main__":

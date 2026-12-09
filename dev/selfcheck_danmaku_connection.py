@@ -4,6 +4,7 @@ import http.cookies
 import json
 from pathlib import Path
 import sys
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -109,6 +110,20 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
             client._websocket = socket
             await client._send_auth()
             self.assertEqual(socket.packets[-1][1]["key"], "signed-2")
+
+    async def test_short_failures_back_off_and_stable_connection_restores_fast_retry(self):
+        client = _Client(123, session=self.session)
+        delay = client._get_reconnect_interval
+        self.assertEqual(delay(1, 1), 1.0)
+        # The protocol library can reset its own counter after a single auth reply.
+        client._authenticated_at = time.monotonic()
+        await client._on_ws_close()
+        self.assertGreaterEqual(delay(1, 2), 2.0)
+        self.assertGreaterEqual(delay(1, 3), 4.0)
+        self.assertTrue(all(delay(1, n) <= 48 for n in range(4, 20)))
+        client._authenticated_at = time.monotonic() - 20
+        await client._on_ws_close()
+        self.assertEqual(delay(1, 20), 1.0)
 
     async def test_invalid_uid_response_is_retryable(self):
         client = _Client(123, session=self.session)

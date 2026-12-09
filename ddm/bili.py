@@ -16,6 +16,8 @@ import urllib.parse
 import requests
 from PySide6.QtCore import QThread, Signal
 
+from . import bili_room_cache
+
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 HEADERS = {"User-Agent": UA, "Referer": "https://live.bilibili.com/"}
@@ -177,6 +179,7 @@ def room_info(room_id: str) -> dict | None:
     except (TypeError, ValueError):
         uid = 0
     if uid:
+        bili_room_cache.room_base.put(str(room_id), (uid, online or 0))
         _fill_faces({str(room_id): result}, {str(room_id): uid})
     return result
 
@@ -627,25 +630,33 @@ def _faces_by_room(uids: list[int]) -> dict[str, str]:
     ``get_status_info_by_uids`` 那边的事。以前 `rooms_status()` 直接读
     ``info.get("face")``，拿到的永远是空串，关注栏头像于是一直不显示。
     """
-    wanted = [int(uid) for uid in dict.fromkeys(uids) if uid]
-    if not wanted:
-        return {}
+    missing = []
     result: dict[str, str] = {}
-    for start in range(0, len(wanted), 100):
-        data = _live_by_uids(wanted[start:start + 100])
-        for info in data.values():
+    for uid in dict.fromkeys(int(uid) for uid in uids if uid):
+        cached = bili_room_cache.faces.get(uid)
+        if cached is None:
+            missing.append(uid)
+        else:
+            room_id, face = cached
+            result[room_id] = face
+    for start in range(0, len(missing), 100):
+        batch = missing[start:start + 100]
+        data = _live_by_uids(batch)
+        for uid in batch:
+            info = data.get(str(uid))
             if not isinstance(info, dict):
                 continue
             room_id = str(info.get("room_id") or "")
             face = str(info.get("face") or "")
             if room_id and face:
+                bili_room_cache.faces.put(uid, (room_id, face))
                 result[room_id] = face
     return result
 
 
 def _fill_faces(result: dict[str, dict], uids: dict[str, int]) -> None:
-    """就地给 ``result`` 补上 face（``uid -> room_id`` 对应关系由 ``uids`` 给）。"""
-    missing = [uid for uid in uids.values() if uid]
+    """就地给缺少头像的房间补上 face。"""
+    missing = [uid for room_id, uid in uids.items() if uid and not result[room_id].get("face")]
     if not missing:
         return
     try:
@@ -677,6 +688,8 @@ def follow_rooms() -> list[dict]:
             if not room_id:
                 continue
             live = info.get("live_status") == 1
+            if face := info.get("face"):
+                bili_room_cache.faces.put(account_uid, (str(room_id), face))
             rooms.append({
                 "room_id": str(room_id),
                 "uid": account_uid,
@@ -733,9 +746,12 @@ def _rooms_status_base(room_ids: list[str], *, resolve_missing=True, timeout=15)
                 "live_start_ts": _parse_live_time(info.get("live_time")),
             }
             try:
-                uids[room_id] = int(info.get("uid") or 0)
+                uid = int(info.get("uid") or 0)
             except (TypeError, ValueError):
-                pass
+                continue
+            if uid:
+                uids[room_id] = uid
+                bili_room_cache.room_base.put(room_id, (uid, online))
     return result, uids
 
 
@@ -749,15 +765,20 @@ def rooms_status(room_ids: list[str]) -> dict[str, dict]:
 def room_stats(room_id: str) -> dict | None:
     """房间的实时数据：在线人数（高能榜的 onlineNum，和网页一致）与人气值。"""
     try:
-        base = requests.get(
-            "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo",
-            params={"req_biz": "web_room_componet", "room_ids": room_id},
-            headers=HEADERS, cookies=_cookies(), timeout=10).json()
-        entry = ((base.get("data") or {}).get("by_room_ids") or {}).get(str(room_id)) or {}
-        anchor_uid = entry.get("uid")
-        popularity = int(entry.get("online") or 0)
-        if not anchor_uid:
-            return None
+        cached = bili_room_cache.room_base.get(str(room_id))
+        if cached is None:
+            base = requests.get(
+                "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo",
+                params={"req_biz": "web_room_componet", "room_ids": room_id},
+                headers=HEADERS, cookies=_cookies(), timeout=10).json()
+            entry = ((base.get("data") or {}).get("by_room_ids") or {}).get(str(room_id)) or {}
+            anchor_uid = entry.get("uid")
+            popularity = int(entry.get("online") or 0)
+            if not anchor_uid:
+                return None
+            bili_room_cache.room_base.put(str(room_id), (anchor_uid, popularity))
+        else:
+            anchor_uid, popularity = cached
         rank = requests.get(
             "https://api.live.bilibili.com/xlive/general-interface/v1/rank/getOnlineGoldRank",
             params={"ruid": anchor_uid, "roomId": room_id, "page": 1, "pageSize": 50},
