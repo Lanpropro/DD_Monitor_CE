@@ -1184,4 +1184,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with patch.object(MainWindow, "_check_startup_update"), \
+            patch.object(MainWindow, "_check_startup_plugins"):
+        main()
