@@ -127,20 +127,25 @@ class PlaybackRecovery(QObject):
         self.freeze_refreshed.discard(tile)
 
     def schedule_retry(self, tile) -> None:
-        """断流自动重连：5 秒起，逐次翻倍，最多 60 秒。"""
-        if not tile.room.get("room_id"):
+        """B 站先等 1 秒，再从 5 秒起逐次翻倍，最多 60 秒。"""
+        room_id = str(tile.room.get("room_id") or "")
+        if not room_id:
             return
         # A pending source request or retry already owns this recovery attempt.
         if tile in self.host._resolvers or tile in self.retry_timers:
             return
         attempt = self.retry_count.get(tile, 0) + 1
         self.retry_count[tile] = attempt
-        delay = min(RETRY_BASE_SECONDS * (2 ** (attempt - 1)), RETRY_MAX_SECONDS)
-        player = self.host.players.get(tile)
-        if (str(tile.room.get("room_id", "")).startswith(("huya:", "douyu:")) and
-                getattr(player, "source_failure", "") == "LIVE_EOF"):
-            delay = min(attempt, 5)
-        if str(tile.room.get("room_id", "")).startswith(("huya:", "douyu:")):
+        is_bilibili = room_id.isdigit()
+        if is_bilibili and attempt == 1:
+            delay = 1
+        else:
+            backoff_step = attempt - (2 if is_bilibili else 1)
+            delay = min(RETRY_BASE_SECONDS * (2 ** backoff_step), RETRY_MAX_SECONDS)
+        if room_id.startswith(("huya:", "douyu:")):
+            player = self.host.players.get(tile)
+            if getattr(player, "source_failure", "") == "LIVE_EOF":
+                delay = min(attempt, 5)
             print(f"[平台诊断] 阶段=recovery_schedule 房间={tile.room['room_id']} 次数={attempt} 等待秒数={delay}",
                   file=sys.stderr, flush=True)
         tile.set_status(f"断流，{delay} 秒后重连（第 {attempt} 次）",
