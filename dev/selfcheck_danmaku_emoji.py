@@ -11,7 +11,7 @@ os.environ.setdefault("DDM_NO_SAVE", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PySide6.QtCore import QPoint, Qt, QUrl
-from PySide6.QtGui import QColor, QPixmap, QTextDocument
+from PySide6.QtGui import QColor, QFontDatabase, QFontInfo, QPixmap, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout
 
@@ -19,6 +19,7 @@ from blivedm.models.web import DanmakuMessage
 from ddm import theme
 from ddm.danmaku import _Handler
 from ddm.danmaku_content import content_runs, content_html
+from ddm.danmaku_emoticon_preview import DanmakuEmoticonPreview
 from ddm.video_danmaku import VideoDanmaku
 from ddm.widgets import DanmakuPanel
 from dev.selfcheck_video_danmaku import wait_comment_raster
@@ -31,6 +32,62 @@ def event_for(message):
     events = []
     _Handler(events.append)._on_danmaku(None, message)
     return events[0]
+
+
+def check_preview_alignment(app):
+    fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+    for name in ("seguiemj.ttf", "msyh.ttc", "MiSans-Regular.otf"):
+        if (fonts / name).is_file():
+            QFontDatabase.addApplicationFont(str(fonts / name))
+    families = [family for family in ("Microsoft YaHei UI", "MiSans")
+                if family in QFontDatabase.families()]
+    if not families or "Segoe UI Emoji" not in QFontDatabase.families():
+        print("SKIP: Windows chat fonts unavailable for the pixel alignment check")
+        return
+    preview = DanmakuEmoticonPreview()
+    preview.resize(500, 340)
+    preview.show()
+    try:
+        for family in families:
+            for size, scales in ((17, (150, 200)), (20, (200, 150))):
+                preview.apply_style(family, size, emoticon_scales=scales)
+                app.processEvents()
+                image = preview.body.viewport().grab().toImage()
+                dpr = image.devicePixelRatio()
+                document = preview.body.document()
+                assert QFontInfo(document.defaultFont()).family() == family
+                scroll_y = preview.body.verticalScrollBar().value()
+                for index in range(3):
+                    block = document.findBlockByNumber(index)
+                    layout = block.layout()
+                    line = layout.lineAt(0)
+                    token = [item.fragment() for item in block][-1]
+                    token_x = line.cursorToX(token.position() - block.position())[0]
+                    split = round((layout.position().x() + token_x) * dpr)
+                    bounds = document.documentLayout().blockBoundingRect(block)
+                    top = max(0, round((bounds.top() - scroll_y - 7) * dpr))
+                    bottom = min(image.height(), round((bounds.bottom() - scroll_y + 5) * dpr))
+
+                    def ink_center(left, right):
+                        rows = []
+                        for y in range(top, bottom):
+                            background = image.pixelColor(image.width() - 3, y).getRgb()[:3]
+                            for x in range(left, right):
+                                color = image.pixelColor(x, y).getRgb()[:3]
+                                if max(abs(a - b) for a, b in zip(color, background)) >= 65:
+                                    rows.append(y)
+                                    break
+                        assert rows, (family, size, index, left, right, top, bottom)
+                        return (rows[0] + rows[-1]) / (2 * dpr)
+
+                    text_center = ink_center(split - round(3.5 * size * dpr), split)
+                    emoji_center = ink_center(split, split + round(2.3 * size * dpr))
+                    assert abs(text_center - emoji_center) <= 1.5, (
+                        family, size, scales, index, text_center, emoji_center)
+                assert "晚上好！ 😀" in document.toPlainText()
+    finally:
+        preview.close()
+    print("PASS: Unicode emoji and both kinds of image emotes align with chat text:", ", ".join(families))
 
 
 def main():
@@ -48,6 +105,7 @@ def main():
             assert time.monotonic() < deadline
             QTest.qWait(10)
     app.setStyleSheet(theme.qss())
+    check_preview_alignment(app)
     extra = {"emots": {"[emoji]": {"url": URL}, "[bad]": None}}
     text = "前面[emoji]中间[emoji]后面 👨‍👩‍👧‍👦👍🏽 & <tag>"
     for encoded in (extra, json.dumps(extra)):

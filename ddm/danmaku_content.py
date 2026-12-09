@@ -4,6 +4,9 @@ import re
 from PySide6.QtCore import QTextBoundaryFinder
 
 
+EMOJI_FONT = 'Segoe UI Emoji'
+
+
 # Unicode 17.0 Emoji_Presentation ranges, merged from ucd/emoji/emoji-data.txt.
 _EMOJI_PRESENTATION = (
     r"\u231a-\u231b\u23e9-\u23ec\u23f0\u23f3\u25fd-\u25fe\u2614-\u2615\u2648-\u2653\u267f\u2693\u26a1"
@@ -46,7 +49,7 @@ def _text_html(text: str, emoji_pixels: int | None) -> str:
     # skin tones, flags and keycaps retain their original shaping.
     utf16 = text.encode('utf-16-le', errors='surrogatepass')
     finder = QTextBoundaryFinder(QTextBoundaryFinder.Grapheme, text)
-    opening = f'<span style="font-family:\'Segoe UI Emoji\';font-size:{emoji_pixels}px">'
+    opening = f'<span style="font-family:\'{EMOJI_FONT}\';font-size:{emoji_pixels}px">'
     parts = []
     start = run_start = 0
     emoji_run = False

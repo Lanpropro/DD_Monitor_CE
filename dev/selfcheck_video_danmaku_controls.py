@@ -289,6 +289,18 @@ def check_overlay_mask(app):
                     assert alpha(image, center) == 0
                     assert alpha(image, corner) == 255, ("弹幕应能经过顶部浮标与按钮的透明圆角",
                                                          type(widget).__name__, light)
+                title = tile.title_badge
+                old_right = overlay.mapFromGlobal(title.mapToGlobal(QPoint(title.width() - 10,
+                                                                           title.height() // 2)))
+                tile.set_uname_title("A", "")
+                short = layer.set_group_mask.call_args.args[1]
+                assert alpha(short, old_right) == 255, "标题缩短后弹幕不能沿用旧遮罩"
+                tile.set_uname_title("Mask regression", "Changing the title while comments scroll")
+                long = layer.set_group_mask.call_args.args[1]
+                corner = overlay.mapFromGlobal(title.mapToGlobal(QPoint(title.width() - 2, 1)))
+                center = overlay.mapFromGlobal(title.mapToGlobal(title.rect().center()))
+                assert alpha(long, corner) == 255
+                assert alpha(long, center) == 0
         # Hiding controls does not change the cached video geometry.
         tile.set_controls_visible(False)
         hidden = layer.set_group_mask.call_args.args[1]
