@@ -17,6 +17,7 @@ import requests
 from PySide6.QtCore import QThread, Signal
 
 from . import bili_room_cache
+from .bili_request_policy import RequestPaused, policy, request_json
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
@@ -120,10 +121,8 @@ def ensure_buvid3() -> str:
         cached = _cookies().get("buvid3")
         if cached:
             return cached
-        response = requests.get("https://api.bilibili.com/x/frontend/finger/spi",
-                                headers=HEADERS, timeout=10)
-        response.raise_for_status()
-        payload = response.json()
+        payload = request_json("account", requests.get, "https://api.bilibili.com/x/frontend/finger/spi",
+                               headers=HEADERS, timeout=10)
         data = payload.get("data") if isinstance(payload, dict) else None
         value = data.get("b_3") if isinstance(data, dict) else None
         if not isinstance(payload, dict) or payload.get("code") != 0 or not isinstance(value, str) or not value.strip():
@@ -150,11 +149,13 @@ def room_info(room_id: str) -> dict | None:
     """房间基础信息（直播状态、标题、主播、封面）。"""
     room_id = _resolve_room_id(room_id)
     try:
-        response = requests.get(
+        payload = request_json("rooms", requests.get,
             "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo",
             params={"req_biz": "web_room_componet", "room_ids": room_id},
             headers=HEADERS, cookies=_cookies(), timeout=10)
-        info = response.json()["data"]["by_room_ids"][str(room_id)]
+        info = payload["data"]["by_room_ids"][str(room_id)]
+    except RequestPaused:
+        raise
     except Exception:  # noqa: BLE001
         return None
     live = info.get("live_status") == 1
@@ -205,9 +206,9 @@ def _parse_live_time(text) -> int:
 def my_account() -> dict | None:
     """当前登录账号的信息（昵称、头像）。"""
     try:
-        response = requests.get("https://api.bilibili.com/x/web-interface/nav",
+        payload = request_json("account", requests.get, "https://api.bilibili.com/x/web-interface/nav",
                                 headers=HEADERS, cookies=_cookies(), timeout=10)
-        data = response.json().get("data") or {}
+        data = payload.get("data") or {}
     except Exception:  # noqa: BLE001
         return None
     if not data.get("isLogin"):
@@ -225,16 +226,18 @@ def _resolve_room_id(room_id: str, *, timeout=10) -> str:
         real_id = _room_init(room_id, timeout=timeout).get("room_id")
         if real_id:
             return str(real_id)
+    except RequestPaused:
+        raise
     except Exception:  # noqa: BLE001
         pass
     return room_id
 
 
 def _room_init(room_id: str, *, timeout=10) -> dict:
-    response = requests.get(
+    payload = request_json("rooms", requests.get,
         "https://api.live.bilibili.com/room/v1/Room/room_init",
         params={"id": room_id}, headers=HEADERS, cookies=_cookies(), timeout=timeout)
-    return response.json().get("data") or {}
+    return payload.get("data") or {}
 
 
 def room_is_portrait(room_id: str) -> bool | None:
@@ -252,13 +255,15 @@ def _wbi_key() -> str:
     if _WBI_CACHE["key"] and now < _WBI_CACHE["expires"]:
         return str(_WBI_CACHE["key"])
     try:
-        payload = requests.get("https://api.bilibili.com/x/web-interface/nav",
-                               headers=HEADERS, cookies=_cookies(), timeout=10).json()
+        payload = request_json("account", requests.get, "https://api.bilibili.com/x/web-interface/nav",
+                               headers=HEADERS, cookies=_cookies(), timeout=10)
         wbi_img = (payload.get("data") or {}).get("wbi_img") or {}
         img_key = str(wbi_img.get("img_url") or "").rsplit("/", 1)[-1].split(".", 1)[0]
         sub_key = str(wbi_img.get("sub_url") or "").rsplit("/", 1)[-1].split(".", 1)[0]
         source = img_key + sub_key
         key = "".join(source[index] for index in _WBI_KEY_INDEX if index < len(source))
+    except RequestPaused:
+        raise
     except Exception:  # noqa: BLE001
         return ""
     if key:
@@ -294,9 +299,9 @@ def profile_banner(uid: int) -> str:
         key = _wbi_key()
         if not key:
             return ''
-        payload = requests.get('https://api.bilibili.com/x/space/wbi/acc/info',
+        payload = request_json("profile", requests.get, 'https://api.bilibili.com/x/space/wbi/acc/info',
                                params=_wbi_signed_params({'mid': uid}, key),
-                               headers=HEADERS, cookies=_cookies(), timeout=10).json()
+                               headers=HEADERS, cookies=_cookies(), timeout=10)
         if payload.get('code') != 0:
             return ''
         data = payload.get('data') or {}
@@ -323,10 +328,20 @@ def profile_banner(uid: int) -> str:
 def danmaku_conf(room_id: str, *, cookies: dict | None = None, user_agent: str = UA) -> tuple[int, str, list]:
     """弹幕连接要用的东西：(真实房间号, token, 服务器列表)。
 
-    优先使用带 WBI 签名的 getDanmuInfo；失败时再降级到老 getConf。
+    同一房间、会话和请求头只并行查询一次，接口拒绝时保留冷却。
     """
-    real_id = _resolve_room_id(room_id)
     cookies = dict(_cookies() if cookies is None else cookies)
+    key = (str(room_id).strip(), user_agent, tuple(sorted(cookies.items())))
+
+    def lookup():
+        with policy.prepare("danmaku"):
+            return _lookup_danmaku_conf(room_id, cookies, user_agent)
+
+    return policy.share(key, lookup)
+
+
+def _lookup_danmaku_conf(room_id, cookies, user_agent):
+    real_id = _resolve_room_id(room_id)
     if not cookies.get("buvid3"):
         cookies["buvid3"] = ensure_buvid3()
     headers = {**HEADERS, "User-Agent": user_agent}
@@ -334,22 +349,25 @@ def danmaku_conf(room_id: str, *, cookies: dict | None = None, user_agent: str =
     key = _wbi_key()
     if key:
         try:
-            response = requests.get(
+            payload = request_json("danmaku", requests.get,
                 "https://api.live.bilibili.com/xlive/web-room/v1/index/getDanmuInfo",
                 params=_wbi_signed_params({"id": real_id, "type": 0}, key),
                 headers=headers, cookies=cookies, timeout=10)
-            payload = response.json()
             if payload.get("code") == 0:
                 data = payload.get("data") or {}
+        except RequestPaused:
+            raise
         except Exception:  # noqa: BLE001
             data = {}
     if not data.get("host_list"):
         try:
-            response = requests.get(
+            payload = request_json("danmaku", requests.get,
                 "https://api.live.bilibili.com/room/v1/Danmu/getConf",
                 params={"room_id": real_id, "platform": "pc", "player": "web"},
                 headers=headers, cookies=cookies, timeout=10)
-            data = response.json().get("data") or {}
+            data = payload.get("data") or {}
+        except RequestPaused:
+            raise
         except Exception:  # noqa: BLE001
             return int(real_id) if str(real_id).isdigit() else 0, "", []
     hosts = []
@@ -367,12 +385,16 @@ def danmaku_conf(room_id: str, *, cookies: dict | None = None, user_agent: str =
 def _fetchable(url: str, headers: dict) -> bool:
     """用播放器实际会发送的请求头确认 CDN 地址能拉流。"""
     try:
-        response = requests.get(url, headers=headers, stream=True, timeout=8)
-        try:
-            chunk = next(response.iter_content(16), b"")
-            return response.status_code == 200 and bool(chunk)
-        finally:
-            response.close()
+        with policy.slot("live-cdn"):
+            response = requests.get(url, headers=headers, stream=True, timeout=8)
+            try:
+                policy.inspect("live-cdn", response.status_code, getattr(response, "headers", None))
+                chunk = next(response.iter_content(16), b"")
+                return response.status_code == 200 and bool(chunk)
+            finally:
+                response.close()
+    except RequestPaused:
+        raise
     except Exception:  # noqa: BLE001
         return False
 
@@ -417,11 +439,10 @@ def _web_play_urls(room_id: str, quality: int, codec: str = "avc") -> Iterator[t
     ``codec`` 只为和 app-room 那边的签名对齐：这个老接口**只有 H.264**，
     HEVC / AV1 不会走到这里（见 :func:`play_url`）。
     """
-    response = requests.get(
+    data = request_json("streams", requests.get,
         "https://api.live.bilibili.com/room/v1/Room/playUrl",
         params={"cid": room_id, "platform": "web", "qn": quality},
         headers=HEADERS, cookies=_cookies(), timeout=10)
-    data = response.json()
     if data.get("code") != 0:
         raise RuntimeError(f"接口返回 code={data.get('code')} {data.get('message')}")
     payload = data["data"]
@@ -444,10 +465,9 @@ def _app_play_info(room_id: str, quality: int, codec: str = "avc") -> dict:
         "statistics": '{"appId":1,"platform":3,"version":"6.25.0","abtest":""}',
         "ts": int(time.time()),
     }
-    response = requests.get(
+    data = request_json("streams", requests.get,
         "https://api.live.bilibili.com/xlive/app-room/v2/index/getRoomPlayInfo",
         params=params, headers=HEADERS, cookies=_cookies(), timeout=10)
-    data = response.json()
     if data.get("code", 0) != 0:
         raise RuntimeError(f"接口返回 code={data.get('code')} {data.get('message')}")
     return ((data.get("data") or {}).get("playurl_info") or {}).get("playurl") or {}
@@ -526,6 +546,7 @@ def play_url(room_id: str, quality: int = 250,
     for source, headers in sources:
         if _cancelled():
             raise Cancelled()
+        policy.check("live-cdn")
         try:
             for urls, current, profile in source(room_id, quality, codec):
                 offset = source_offset % len(urls) if urls else 0
@@ -538,7 +559,7 @@ def play_url(room_id: str, quality: int = 250,
                         print(f"[取流] {room_id} 通道={profile} 请求画质={quality} 实际给到={current}",
                               file=sys.stderr, flush=True)
                         return url, current, profile, dict(headers)
-        except Cancelled:
+        except (Cancelled, RequestPaused):
             raise
         except CodecUnavailable:
             if _cancelled():
@@ -567,9 +588,10 @@ def my_uid(force: bool = False) -> int | None:
     if _UID_CACHE["uid"] and not force:
         return _UID_CACHE["uid"]
     try:
-        response = requests.get("https://api.bilibili.com/x/web-interface/nav",
-                                headers=HEADERS, cookies=_cookies(), timeout=10)
-        data = response.json()
+        data = request_json("account", requests.get, "https://api.bilibili.com/x/web-interface/nav",
+                            headers=HEADERS, cookies=_cookies(), timeout=10)
+    except RequestPaused:
+        raise
     except Exception:  # noqa: BLE001
         return None
     if data.get("code") != 0 or not (data.get("data") or {}).get("isLogin"):
@@ -585,11 +607,10 @@ def following(uid: int, page_size: int = 50, max_pages: int | None = None) -> li
     seen = set()
     page = 1
     while max_pages is None or page <= max_pages:
-        response = requests.get(
+        data = request_json("following", requests.get,
             "https://api.bilibili.com/x/relation/followings",
             params={"vmid": uid, "pn": page, "ps": page_size, "order": "desc"},
             headers=HEADERS, cookies=_cookies(), timeout=10)
-        data = response.json()
         if data.get("code") != 0:
             raise RuntimeError(data.get("message") or "读取 B 站关注失败")
         items = (data.get("data") or {}).get("list") or []
@@ -613,11 +634,10 @@ def following(uid: int, page_size: int = 50, max_pages: int | None = None) -> li
 def _live_by_uids(uids: list[int]) -> dict:
     if not uids:
         return {}
-    response = requests.post(
+    data = request_json("live-by-uid", requests.post,
         "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids",
         data=json.dumps({"uids": uids}),
         headers=HEADERS, cookies=_cookies(), timeout=15)
-    data = response.json()
     if data.get("code") != 0:
         return {}
     return data.get("data") or {}
@@ -656,7 +676,7 @@ def _faces_by_room(uids: list[int]) -> dict[str, str]:
 
 def _fill_faces(result: dict[str, dict], uids: dict[str, int]) -> None:
     """就地给缺少头像的房间补上 face。"""
-    missing = [uid for room_id, uid in uids.items() if uid and not result[room_id].get("face")]
+    missing = [uid for room_id, uid in uids.items() if uid and not result.get(room_id, {}).get("face")]
     if not missing:
         return
     try:
@@ -713,12 +733,11 @@ def _rooms_status_base(room_ids: list[str], *, resolve_missing=True, timeout=15)
     uids: dict[str, int] = {}
     for start in range(0, len(ids), 100):
         batch = ids[start:start + 100]
-        response = requests.get(
+        payload = request_json("rooms", requests.get,
             "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo",
             params=[("req_biz", "web_room_componet")]
                    + [("room_ids", room_id) for room_id in batch],
             headers=HEADERS, cookies=_cookies(), timeout=timeout)
-        payload = response.json()
         if payload.get("code") != 0:
             raise RuntimeError(f"直播状态接口返回 code={payload.get('code')}")
         by_id = (payload.get("data") or {}).get("by_room_ids") or {}
@@ -767,10 +786,10 @@ def room_stats(room_id: str) -> dict | None:
     try:
         cached = bili_room_cache.room_base.get(str(room_id))
         if cached is None:
-            base = requests.get(
+            base = request_json("rooms", requests.get,
                 "https://api.live.bilibili.com/xlive/web-room/v1/index/getRoomBaseInfo",
                 params={"req_biz": "web_room_componet", "room_ids": room_id},
-                headers=HEADERS, cookies=_cookies(), timeout=10).json()
+                headers=HEADERS, cookies=_cookies(), timeout=10)
             entry = ((base.get("data") or {}).get("by_room_ids") or {}).get(str(room_id)) or {}
             anchor_uid = entry.get("uid")
             popularity = int(entry.get("online") or 0)
@@ -779,10 +798,11 @@ def room_stats(room_id: str) -> dict | None:
             bili_room_cache.room_base.put(str(room_id), (anchor_uid, popularity))
         else:
             anchor_uid, popularity = cached
-        rank = requests.get(
+            popularity = int(popularity)
+        rank = request_json("room-stats", requests.get,
             "https://api.live.bilibili.com/xlive/general-interface/v1/rank/getOnlineGoldRank",
             params={"ruid": anchor_uid, "roomId": room_id, "page": 1, "pageSize": 50},
-            headers=HEADERS, cookies=_cookies(), timeout=10).json()
+            headers=HEADERS, cookies=_cookies(), timeout=10)
         rank_data = rank.get("data") or {}
     except Exception:  # noqa: BLE001
         return None
@@ -830,16 +850,20 @@ def room_quality_options(room_id: str, codec: str = "avc", *, profile: str = "")
             if result:
                 return result
             break
+    except RequestPaused:
+        raise
     except Exception:  # noqa: BLE001
         pass
     if hls or codec in HLS_ONLY_CODECS:
         return []
     try:
-        response = requests.get(
+        payload = request_json("streams", requests.get,
             "https://api.live.bilibili.com/room/v1/Room/playUrl",
             params={"cid": room_id, "platform": "web", "qn": 10000},
             headers=HEADERS, cookies=_cookies(), timeout=10)
-        data = response.json().get("data") or {}
+        data = payload.get("data") or {}
+    except RequestPaused:
+        raise
     except Exception:  # noqa: BLE001
         return []
     result = []

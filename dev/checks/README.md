@@ -121,6 +121,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_bili_builtin_recent](../selfcheck_bili_builtin_recent.py) | `offline`、`smoke`；内置表情窗连续点选、模拟发送、最近记录与房间权限 |
 | [selfcheck_bili_plugin_boundary](../selfcheck_bili_plugin_boundary.py) | `offline`、`smoke` |
 | [selfcheck_bili_cookies](../selfcheck_bili_cookies.py) | `offline` |
+| [selfcheck_bili_request_policy](../selfcheck_bili_request_policy.py) | `offline`，覆盖限流冷却、并发恢复、验证确认与已取到的播放源 |
 | [selfcheck_cover_cache](../selfcheck_cover_cache.py) | 单项执行前核对 |
 | [selfcheck_drag_scroll](../selfcheck_drag_scroll.py) | 单项执行前核对 |
 | [selfcheck_drag_wheel](../selfcheck_drag_wheel.py) | `native`；合成视频与 60 次应用内拖放，报告 UI 心跳与抓起耗时；`--physical` 需交互桌面 |

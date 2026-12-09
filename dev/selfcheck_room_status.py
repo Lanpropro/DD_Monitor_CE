@@ -7,7 +7,7 @@ from PySide6.QtCore import QCoreApplication
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from ddm import bili, bili_room_cache  # noqa: E402
+from ddm import bili, bili_request_policy, bili_room_cache  # noqa: E402
 
 
 class Response:
@@ -47,10 +47,11 @@ def main() -> None:
         faces.assert_called_once_with([123])
     assert bili.rooms_status([]) == {}
 
-    with patch.object(bili.requests, "get", return_value=Response({"code": -412})):
+    with patch.object(bili_request_policy, "policy", bili_request_policy.RequestPolicy()), \
+            patch.object(bili.requests, "get", return_value=Response({"code": -412})):
         try:
             bili.rooms_status(["3990387"])
-        except RuntimeError as error:
+        except bili_request_policy.RequestPaused as error:
             assert "-412" in str(error)
         else:
             raise AssertionError("接口失败时不能静默保留旧的直播状态")

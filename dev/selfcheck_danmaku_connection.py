@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import aiohttp
 from aiohttp import web
 from ddm import bili
+from ddm.bili_request_policy import RequestPolicy
 from ddm.danmaku import DanmakuClient, _Client
 from blivedm.clients import ws_base
 
@@ -124,6 +125,22 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         client._authenticated_at = time.monotonic() - 20
         await client._on_ws_close()
         self.assertEqual(delay(1, 20), 1.0)
+
+    async def test_websocket_http_denial_pauses_other_rooms(self):
+        host = {"host": "example.invalid", "wss_port": 443}
+        statuses = []
+        first = _Client(123, session=self.session, hosts=[host], on_status=statuses.append)
+        second = _Client(124, session=self.session, hosts=[host], on_status=statuses.append)
+        handshake_error = aiohttp.WSServerHandshakeError(
+            None, (), status=429, headers={"Retry-After": "12"})
+        with patch("ddm.danmaku.policy", RequestPolicy()), \
+                patch.object(self.session, "ws_connect", side_effect=handshake_error) as connect:
+            for client in (first, second):
+                with self.assertRaisesRegex(aiohttp.ClientConnectionError, "HTTP 429"):
+                    async with client._open_websocket(0):
+                        self.fail("Handshake should have stopped")
+            connect.assert_called_once()
+        self.assertEqual(len(statuses), 2)
 
     async def test_invalid_uid_response_is_retryable(self):
         client = _Client(123, session=self.session)
