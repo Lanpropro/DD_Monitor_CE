@@ -438,6 +438,9 @@ class RecordingManager(QObject):
                 if not session.stopping:
                     self._check_space(session)
                     if not session.stopping and session.recording:
+                        # Background recordings using the built-in backend save on stop.
+                        if isinstance(tile, BackgroundRecordingSource) and type(session) is RecordingSession:
+                            continue
                         minutes = max(1, int(
                             session.settings.get("recording_segment_minutes", 60)))
                         if (not session.rotating and session.output_started_at and

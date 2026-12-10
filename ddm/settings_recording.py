@@ -118,7 +118,7 @@ class RecordingSettingsPage(QWidget):
         self.segment_minutes = QSpinBox()
         self.segment_minutes.setRange(1, 1440)
         self.segment_minutes.setAccessibleName('自动分段时长')
-        self.segment_minutes.setToolTip('每隔设定时长保存一段，继续录制。')
+        self.segment_minutes.setToolTip('每隔设定时长保存一段，继续录制。主播监控使用普通录制时，在停录后统一保存。')
         self.segment_stepper = StepperControl(self.segment_minutes)
         for row, (title, control, unit) in enumerate((
                 ('输出格式', self.format, ''), ('编码方式', self.codec, ''),
