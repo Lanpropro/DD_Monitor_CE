@@ -1,4 +1,5 @@
 """Placement and gestures for the wall's two free-placement layouts."""
+from collections import defaultdict
 from dataclasses import dataclass
 from time import monotonic
 
@@ -34,6 +35,7 @@ class WallSnapGrid:
         self._orientations = {}
         self._pending_drops = {}
         self._auto_portraits = {}
+        self._resize_steps = defaultdict(snap_grid.ResizeSteps)
         if isinstance(auto_portraits, dict):
             for base, owners in auto_portraits.items():
                 size = layouts.snap_grid_size(base)
@@ -47,8 +49,9 @@ class WallSnapGrid:
         return {base: {str(index): room for index, room in owners.items()}
                 for base, owners in self._auto_portraits.items() if owners}
 
-    def clear_auto_portraits(self, base):
+    def clear_resize_state(self, base):
         self._auto_portraits.pop(base, None)
+        self._resize_steps.pop(base, None)
 
     def set_cells(self, cells):
         base = self.wall.layout_id
@@ -57,6 +60,8 @@ class WallSnapGrid:
         self._auto_portraits[base] = {index: room for index, room in owners.items()
                                       if previous[index] == cells[index]}
         self.wall._layout_ratios[base] = {'grid': list(cells)}
+        if steps := self._resize_steps.get(base):
+            steps.retain(cells)
 
     def restore_vacated_portrait_cells(self):
         """An automatically tall slot belongs to the room that earned that shape."""
@@ -144,7 +149,7 @@ class WallSnapGrid:
         return tile.state_control.pending_grid_aspect is not None
 
     def cancel_aspect_requests(self, base):
-        self.clear_auto_portraits(base)
+        self.clear_resize_state(base)
         if base == self.wall.layout_id:
             self.cancel_pending_drops()
         for tile in self.wall.tiles:
@@ -247,7 +252,8 @@ class WallSnapGrid:
                 target = snap_grid.resize_height(self.size, cell, step)
                 result = snap_grid.place(self.size, cells, index, target, occupied)
             else:
-                result = snap_grid.resize(self.size, cells, index, step, occupied)
+                steps = self._resize_steps[self.wall.layout_id]
+                result = steps.apply(self.size, cells, index, step, occupied, owner=tile.room['room_id'])
             if result != cells:
                 self._commit(result)
         return True

@@ -402,10 +402,15 @@ def check_snap_grid_and_other_presets(app):
             assert wall.acceptDrops() and wall.visible_tiles() == tiles
             defaults = layouts.even_cells(count, count)
             for source, blocker in ((count, 2 * count), (1, 2)):
-                grown = snap_grid.resize(count, defaults, source, 1, {source, blocker})
+                occupied = {source, blocker}
+                steps = snap_grid.ResizeSteps()
+                grown = steps.apply(count, defaults, source, 1, occupied)
                 assert grown[source] == (0, 0, 2, 2)
                 assert grown[blocker] == defaults[blocker]
                 assert snap_grid.validate(count, grown) == grown
+                shrunk = steps.apply(count, grown, source, -1, occupied)
+                assert shrunk[source] == defaults[source]
+                assert shrunk[blocker] == defaults[blocker]
             units = snap_grid.geometry(count, defaults, wall._corner_area(), wall.grid.spacing())
             first, second = tiles
             first_cell = first.video.rect().center()
@@ -418,9 +423,14 @@ def check_snap_grid_and_other_presets(app):
                 assert wheel(second.video, second.video.rect().center(), 120)
                 assert wall.layout_control.cell_of(second) == (count - 2, count - 2, 2, 2), (
                     'An edge tile can grow up and left without leaving its current footprint')
+                if count == 4:
+                    assert wheel(second.video, second.video.rect().center(), 120)
+                    assert wall.layout_control.cell_of(second) == (1, 1, 3, 3)
+                    assert wheel(second.video, second.video.rect().center(), -120)
+                    assert wall.layout_control.cell_of(second) == (2, 2, 2, 2)
                 assert wheel(second.video, second.video.rect().center(), -120)
-                assert wall.layout_control.cell_of(second) == (count - 2, count - 2, 1, 1)
-                assert drop_room(TILE_MIME, '702', units[count * count - 1].center()) == (True, True)
+                assert wall.layout_control.cell_of(second) == (count - 1, count - 1, 1, 1), (
+                    'Shrinking must return the edge tile to its original position')
                 assert wheel(first.video, first_cell, 120)
                 assert wall.snap_grid.cells()[0] == (0, 0, 2, 2)
                 wheel(first.video, first.video.rect().center(), -120, Qt.NoModifier)
@@ -434,6 +444,10 @@ def check_snap_grid_and_other_presets(app):
             view = editor.preview
             before = view.draft
             assert wheel(view, units[count * count - 1].center(), 120)
+            assert view.draft[1] == (count - 2, count - 2, 2, 2)
+            assert wheel(view, units[count * count - 1].center(), -120)
+            assert view.draft[1] == (count - 1, count - 1, 1, 1)
+            view.undo()
             assert view.draft[1] == (count - 2, count - 2, 2, 2)
             view.undo()
             assert view.draft == before

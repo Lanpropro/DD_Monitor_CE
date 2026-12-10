@@ -130,6 +130,36 @@ def place(size, cells, index, target, occupied):
     return result
 
 
+class ResizeSteps:
+    """Remember the footprints a tile grew from during proportional wheel resizing."""
+    def __init__(self):
+        self._steps = {}
+
+    def apply(self, size, cells, index, step, occupied, *, owner=None):
+        current = cells[index]
+        last_owner, last_cell, previous = self._steps.get(index, (None, None, ()))
+        if last_owner != owner or last_cell != current:
+            previous = ()
+
+        if step == -1 and previous:
+            result = place(size, cells, index, previous[-1], occupied)
+            if result != cells:
+                previous = previous[:-1]
+        else:
+            result = resize(size, cells, index, step, occupied)
+            if result != cells:
+                previous = (*previous, current) if step == 1 else ()
+
+        if previous:
+            self._steps[index] = owner, result[index], previous
+        else:
+            self._steps.pop(index, None)
+        return result
+
+    def retain(self, cells):
+        self._steps = {index: entry for index, entry in self._steps.items() if cells[index] == entry[1]}
+
+
 def geometry(size, cells, area, gap):
     width = max(1, area.width() - gap * (size - 1))
     height = max(1, area.height() - gap * (size - 1))

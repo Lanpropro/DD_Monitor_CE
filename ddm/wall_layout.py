@@ -292,7 +292,7 @@ class WallLayout:
         if identifier == 'corner':
             self.host.restore_corner_ratios(ratios)
         else:
-            self.host.snap_grid.clear_auto_portraits(identifier)
+            self.host.snap_grid.clear_resize_state(identifier)
             self.host._layout_ratios[identifier] = {key: list(values) for key, values in ratios.items()}
 
     def reset_layout_ratios(self) -> None:
@@ -304,7 +304,7 @@ class WallLayout:
             return
         changed = bool(host._layout_ratios.get(host.layout_id))
         host._layout_ratios[host.layout_id] = {}
-        host.snap_grid.clear_auto_portraits(host.layout_id)
+        host.snap_grid.clear_resize_state(host.layout_id)
         if host.fullscreen_tile is None:
             if layouts.snap_grid_size(host.layout_id):
                 host._relayout_preset(apply_visibility=True)
