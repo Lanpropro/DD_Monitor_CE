@@ -698,15 +698,18 @@ class PaneDanmaku:
         self.apply(bindings, exchange=(cell, destination))
         self.wall.paneConfigurationChanged.emit()
 
+    def tile_drop_swaps(self, panel):
+        key = 'danmaku_drag_linked_swap' if self.target(panel) is not None else 'danmaku_drag_unlinked_swap'
+        settings = getattr(self.wall.window(), 'settings', {})
+        return not self.wall.free_page and panel not in self.floating and settings.get(key, False)
+
     def tile_dropped(self, panel, room_id, point):
         bindings = self.bindings()
         tile = next((tile for cell, tile in self.cell_tiles().items()
                      if cell not in bindings and str(tile.room.get('room_id') or '') == room_id), None)
         if tile is None:
             return
-        key = 'danmaku_drag_linked_swap' if self.target(panel) is not None else 'danmaku_drag_unlinked_swap'
-        settings = getattr(self.wall.window(), 'settings', {})
-        if not self.wall.free_page and panel not in self.floating and settings.get(key, False):
+        if self.tile_drop_swaps(panel):
             if (cell := self.cell_at(panel, point)) is not None:
                 self.move(cell, tile)
         else:

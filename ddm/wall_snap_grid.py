@@ -2,9 +2,11 @@
 from dataclasses import dataclass
 from time import monotonic
 
+from PySide6.QtCore import QPoint, QRect
 from PySide6.QtWidgets import QMenu, QWidget
 
 from . import layouts, snap_grid
+from .danmaku_sources import is_live_danmaku_source
 from .sidebar_drag import GRID_GRAB_MIME, ROOM_MIME, TILE_MIME
 from .widget_support import DANMAKU_CELL_MIME, DANMAKU_MIME
 
@@ -314,7 +316,27 @@ class WallSnapGrid:
         mime.setData(GRID_GRAB_MIME, bytes((index, dy, dx)))
         return True
 
-    def show_drag_guide(self, mime, point):
+    def show_wall_tile_drag(self, source, receiver, mime, position):
+        wall = self.wall
+        if receiver is wall and self.interactive():
+            self.show_drag_guide(mime, wall.mapFromGlobal(position), source=source.geometry())
+            return
+        target, action = None, ''
+        if receiver is not source and receiver in wall.tiles:
+            target = receiver.geometry()
+            action = '交换' if receiver.room.get('room_id') else '移到这里'
+        elif receiver is not None and wall.isAncestorOf(receiver):
+            panes = wall.pane_danmaku
+            if receiver in panes.rendered():
+                if panes.tile_drop_swaps(receiver):
+                    target = panes.rectangles.get(panes.cell_at(receiver, position))
+                    action = '交换位置'
+                elif is_live_danmaku_source(source.room) and panes.panel_cell(receiver) is not None:
+                    target = QRect(receiver.mapTo(wall, QPoint()), receiver.size())
+                    action = '关联弹幕'
+        self.present_drag_guide((), target, source=source.geometry(), action=action)
+
+    def show_drag_guide(self, mime, point, *, source=None):
         if not self.interactive():
             self.hide_drag_guide()
             return
@@ -323,17 +345,18 @@ class WallSnapGrid:
         units = self.drag_units()
         plan = self._placement(mime, point)
         if isinstance(plan, _TileSwap):
-            self.present_drag_guide(units, plan.destination.geometry(), swap_source=plan.source.geometry())
+            self.present_drag_guide(units, plan.destination.geometry(), source=plan.source.geometry(), action='交换')
             return
         target = (snap_grid.geometry(self.size, [plan.target], area, gap)[0]
-                  if plan and plan.new_room not in self._orientation_checks else None)
-        self.present_drag_guide(units, target)
+                  if plan and plan.new_room not in self._orientation_checks and (source is None or plan.changed)
+                  else None)
+        self.present_drag_guide(units, target, source=source, action='移到这里' if source is not None else '')
 
-    def present_drag_guide(self, units, target, *, swap_source=None):
+    def present_drag_guide(self, units, target, *, source=None, action=''):
         if self.guide is None:
             from .snap_grid_guide import SnapGridGuide
             self.guide = SnapGridGuide(self.wall)
-        self.guide.present(units, target, swap_source=swap_source)
+        self.guide.present(units, target, source=source, action=action)
 
     def hide_drag_guide(self):
         if self.guide is not None:

@@ -2,7 +2,7 @@
 import logging
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent
+from PySide6.QtGui import QCursor, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QLabel, QWidget
 from shiboken6 import isValid
 
@@ -43,6 +43,10 @@ class SidebarDrag(QObject):
     def active(self):
         return self.source is not None
 
+    @property
+    def wall_tile_drag(self):
+        return self.snap_grid is not None and self.mime is not None and self.mime.hasFormat(TILE_MIME)
+
     def start(self, source, mime, pixmap, hotspot, global_pos, *, plugin_owner=None, on_finished=None):
         if self.active:
             return False
@@ -58,12 +62,15 @@ class SidebarDrag(QObject):
         wall = getattr(self.owner, 'wall', None)
         grid = getattr(wall, 'snap_grid', None)
         pane = mime.hasFormat(DANMAKU_CELL_MIME)
-        if grid is not None and grid.interactive() and (pane or mime.hasFormat(ROOM_MIME) or mime.hasFormat(TILE_MIME)):
-            self.snap_grid = grid
-            grid.prepare_room_drag(mime)
+        if grid is not None:
+            if mime.hasFormat(TILE_MIME) and source.parentWidget() is wall:
+                self.snap_grid = grid
+            if grid.interactive() and (pane or mime.hasFormat(ROOM_MIME) or self.snap_grid is grid):
+                self.snap_grid = grid
+                grid.prepare_room_drag(mime)
         self.actions = (Qt.MoveAction if pane or mime.hasFormat(FOLDER_MIME) or mime.hasFormat(TILE_MIME)
                         else Qt.CopyAction | Qt.MoveAction)
-        if not pixmap.isNull():
+        if not pixmap.isNull() and not mime.hasFormat(TILE_MIME):
             self.ghost = QLabel(self.owner, Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowTransparentForInput)
             self.ghost.setAttribute(Qt.WA_ShowWithoutActivating)
             self.ghost.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -86,7 +93,10 @@ class SidebarDrag(QObject):
                 handle = self.ghost.windowHandle()
                 self._set_frame_interval(handle.screen())
                 handle.screenChanged.connect(self._set_frame_interval)
-            self.owner.grabMouse()
+            if self.wall_tile_drag:
+                self.owner.grabMouse(QCursor(Qt.ClosedHandCursor))
+            else:
+                self.owner.grabMouse()
             self.owner.grabKeyboard()
             self.timer.start()
             if self.ghost is not None:
@@ -194,13 +204,12 @@ class SidebarDrag(QObject):
                                   if pane is widget or pane.isAncestorOf(widget)), None)
                 if panel is not None:
                     # Let the chat pane apply its link-or-swap setting.
-                    grid.hide_drag_guide()
                     widget = panel
-                else:
+                elif grid_drag:
+                    widget = wall
+                if not self.wall_tile_drag:
                     grid.show_drag_guide(self.mime, wall.mapFromGlobal(self.position))
-                    if grid_drag:
-                        widget = wall
-            else:
+            elif not self.wall_tile_drag:
                 grid.hide_drag_guide()
         candidate = None
         while widget is not None:
@@ -220,6 +229,8 @@ class SidebarDrag(QObject):
             self.target = candidate
         if self.target is not None:
             QApplication.sendEvent(self.target, self._event(QDragMoveEvent, self.target))
+        if self.wall_tile_drag:
+            grid.show_wall_tile_drag(self.source, self.target, self.mime, self.position)
         viewport = self.sidebar.scroll.viewport()
         if not viewport.rect().contains(viewport.mapFromGlobal(self.position)):
             self.sidebar.list_box.set_scroll_dir(0)

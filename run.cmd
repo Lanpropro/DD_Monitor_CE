@@ -302,6 +302,8 @@ exit /b %errorlevel%
 
 :sidebarDragCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_card_drop -- CardDropTests.test_wall_pickup_runs_without_a_card_and_keeps_the_source_surface CardDropTests.test_wall_feedback_follows_the_drop_target_and_clears_on_cancel CardDropTests.test_wall_drop_swaps_without_sinking CardDropTests.test_sidebar_release_dispatches_playback_before_animating_without_mouse_capture
+if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_drag_lifecycle
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_sidebar_hit_test

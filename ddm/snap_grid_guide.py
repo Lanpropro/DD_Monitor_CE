@@ -4,7 +4,6 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from . import theme
-from .sidebar_navigation import NavigationButton
 
 
 class SnapGridGuide(QWidget):
@@ -15,28 +14,17 @@ class SnapGridGuide(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.wall = wall
         self.units = ()
+        self.source = None
         self.target = None
-        self.swap_source = None
-        self.swap_markers = tuple(NavigationButton('交换画面', 'replace', self) for _ in range(2))
-        for marker in self.swap_markers:
-            marker.setFixedSize(24, 24)
-            marker.setCheckable(True)
-            marker.setChecked(True)
-            marker.setFocusPolicy(Qt.NoFocus)
-            marker.setAttribute(Qt.WA_TransparentForMouseEvents)
-            marker.setToolTip('')
-            marker.hide()
+        self.action = ''
 
-    def present(self, units, target, *, swap_source=None):
+    def present(self, units, target, *, source=None, action=''):
         bounds = QRect(self.wall.mapToGlobal(QPoint()), self.wall.size())
         if self.geometry() != bounds:
             self.setGeometry(bounds)
-        if (units, target, swap_source) != (self.units, self.target, self.swap_source):
-            self.units, self.target, self.swap_source = units, target, swap_source
-            for marker, rect in zip(self.swap_markers, (swap_source, target if swap_source is not None else None)):
-                if rect is not None:
-                    marker.move(rect.center() - marker.rect().center())
-                marker.setVisible(rect is not None)
+        action = action if target is not None else ''
+        if (units, source, target, action) != (self.units, self.source, self.target, self.action):
+            self.units, self.source, self.target, self.action = units, source, target, action
             self.update()
         if not self.isVisible():
             self.show()
@@ -44,17 +32,51 @@ class SnapGridGuide(QWidget):
     def paintEvent(self, event):
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.Antialiasing)
-            for color, width in ((QColor(0, 0, 0, 150), 3), (QColor(238, 245, 255, 220), 1)):
+            shadow = QColor(0, 0, 0, 150)
+            accent = theme.qcolor(theme.ACCENT)
+            for color, width in ((shadow, 3), (QColor(238, 245, 255, 220), 1)):
                 pen = QPen(color, width)
                 pen.setDashPattern([6 / width, 4 / width])
                 painter.setPen(pen)
                 for rect in self.units:
                     painter.drawRect(QRectF(rect).adjusted(2, 2, -2, -2))
-            accent = theme.qcolor(theme.ACCENT)
-            painter.setPen(QPen(accent, 2))
-            fill = QColor(accent)
-            fill.setAlpha(56)
-            painter.setBrush(fill)
-            for rect in (self.target, self.swap_source):
-                if rect is not None:
-                    painter.drawRoundedRect(QRectF(rect).adjusted(1, 1, -1, -1), 8, 8)
+
+            if self.source is not None:
+                source = QRectF(self.source).adjusted(3, 3, -3, -3)
+                for color, width in ((shadow, 4), (accent, 2)):
+                    pen = QPen(color, width)
+                    pen.setDashPattern([8 / width, 5 / width])
+                    painter.setPen(pen)
+                    painter.drawRoundedRect(source, 7, 7)
+
+            if self.target is not None:
+                target = QRectF(self.target).adjusted(1, 1, -1, -1)
+                fill = QColor(accent)
+                fill.setAlpha(20 if self.source is not None else 56)
+                if self.source is not None:
+                    painter.setPen(QPen(shadow, 4))
+                    painter.setBrush(Qt.NoBrush)
+                    painter.drawRoundedRect(target, 8, 8)
+                painter.setPen(QPen(accent, 2))
+                painter.setBrush(fill)
+                painter.drawRoundedRect(target, 8, 8)
+                if self.action:
+                    self._paint_action(painter, target)
+
+    def _paint_action(self, painter, target):
+        metrics = painter.fontMetrics()
+        margin, padding = 7, 8
+        height = metrics.height() + padding
+        available = int(target.width()) - 2 * (margin + padding)
+        if available < metrics.horizontalAdvance('…') or target.height() < height + 2 * margin:
+            return
+        text = metrics.elidedText(self.action, Qt.ElideRight, available)
+        width = metrics.horizontalAdvance(text) + 2 * padding
+        badge = QRectF(target.right() - margin - width, target.top() + margin, width, height)
+        background = theme.qcolor(theme.ELEVATED)
+        background.setAlpha(245)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(background)
+        painter.drawRoundedRect(badge, height / 2, height / 2)
+        painter.setPen(theme.qcolor(theme.TEXT1))
+        painter.drawText(badge, Qt.AlignCenter, text)

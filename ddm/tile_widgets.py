@@ -435,6 +435,8 @@ class Tile(QFrame):
         return parent is not None and bool(parent.property('seamless'))
 
     def _set_drop_active(self, enabled):
+        if self.property('dropActive') == enabled:
+            return
         self.setProperty('dropActive', enabled)
         _repolish(self)
         if self.wall_seamless:
@@ -444,6 +446,10 @@ class Tile(QFrame):
         if (event.mimeData().hasFormat(ROOM_MIME) or event.mimeData().hasFormat(TILE_MIME)
                 or event.mimeData().hasFormat(DANMAKU_MIME)):
             event.acceptProposedAction()
+            if event.mimeData().hasFormat(TILE_MIME):
+                session = getattr(getattr(self.window(), 'sidebar', None), 'drag_session', None)
+                if session is not None and session.wall_tile_drag and event.mimeData() is session.mime:
+                    return  # The wall guide paints above the video without changing its geometry.
             self._set_drop_active(True)
 
     def dragLeaveEvent(self, event) -> None:
@@ -497,18 +503,16 @@ class Tile(QFrame):
         mime.setText(room_id)
         grid = getattr(self.parentWidget(), 'snap_grid', None)
         session = getattr(getattr(self.window(), 'sidebar', None), 'drag_session', None)
-        if session is not None and grid is not None and grid.mark_drag(mime, self, start):
-            session.start(self, mime, QPixmap(), QPoint(), event.globalPosition().toPoint())
-            return
-        from .tile_drag import tile_drag_visual
-        session, snapshot, hotspot = tile_drag_visual(self, event.position().toPoint())
         if session is not None:
-            session.start(self, mime, snapshot, hotspot, event.globalPosition().toPoint())
+            if grid is not None:
+                grid.mark_drag(mime, self, start)
+            session.start(self, mime, QPixmap(), QPoint(), event.globalPosition().toPoint())
             return
         drag = QDrag(self)
         drag.setMimeData(mime)
-        drag.setPixmap(snapshot)
-        drag.setHotSpot(hotspot)
+        transparent = QPixmap(1, 1)
+        transparent.fill(Qt.transparent)
+        drag.setPixmap(transparent)
         drag.exec(Qt.MoveAction)
 
     def raise_overlays(self) -> None:

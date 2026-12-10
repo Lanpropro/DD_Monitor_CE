@@ -23,7 +23,7 @@ from ddm import card_drop, motion
 from ddm.pane_source_picker import SourceAvatar
 from ddm.playback_badges import LoadingIndicator
 from ddm.sidebar_drag import ROOM_MIME, TILE_MIME
-from ddm.tile_drag import tile_drag_visual
+from ddm.wall_snap_grid import WallSnapGrid
 from ddm.video_surface import VideoSurface
 from ddm.widgets import Sidebar, Tile
 
@@ -260,7 +260,7 @@ class CardDropTests(unittest.TestCase):
         overlay.advance()
         self.assertTrue(overlay.finished)
 
-    def test_wall_pickup_uses_a_visible_card_and_keeps_the_source_surface(self):
+    def test_wall_pickup_runs_without_a_card_and_keeps_the_source_surface(self):
         import ctypes
         self.window.sidebar = self.sidebar
         self.tile._press_pos = QPoint(1, 1)
@@ -271,11 +271,12 @@ class CardDropTests(unittest.TestCase):
         session = self.sidebar.drag_session
         with patch.object(ctypes, 'windll', SimpleNamespace(user32=SimpleNamespace(
                 GetAsyncKeyState=Mock(return_value=0x8000))), create=True):
-            self.tile.mouseMoveEvent(event)
+            with patch.object(self.sidebar.items()[0], '_drag_pixmap', side_effect=AssertionError('card drawn')), \
+                    patch.object(self.tile.video, 'grab', side_effect=AssertionError('video captured')):
+                self.tile.mouseMoveEvent(event)
         self.assertTrue(session.active)
         self.assertIs(session.source, self.tile)
-        self.assertTrue(session.ghost.isVisible())
-        self.assertFalse(session.ghost.pixmap().isNull())
+        self.assertIsNone(session.ghost)
         self.assertEqual(session.actions, Qt.MoveAction)
         self.assertEqual(bytes(session.mime.data(TILE_MIME)), b'1001')
         self.assertEqual(int(self.tile.video.winId()), handle)
@@ -300,8 +301,8 @@ class CardDropTests(unittest.TestCase):
         self.tile.tileDropped.connect(swap)
         mime = QMimeData()
         mime.setData(TILE_MIME, b'1001')
-        session, snapshot, hotspot = tile_drag_visual(incoming, QPoint(70, 60))
-        session.start(incoming, mime, snapshot, hotspot, self.position)
+        session = self.sidebar.drag_session
+        session.start(incoming, mime, QPixmap(), QPoint(), self.position)
         with patch('ddm.sidebar_drag.widget_at', return_value=self.tile):
             self.assertTrue(session.finish())
         self.assertEqual(incoming.geometry(), before)
@@ -309,30 +310,74 @@ class CardDropTests(unittest.TestCase):
         self.assertIsNone(getattr(incoming, '_card_drop_overlay', None))
         self.assertIsNone(session.ghost)
 
-    def test_wall_pickup_uses_normal_card_size_for_an_oversized_hidden_item(self):
+    def test_wall_feedback_follows_the_drop_target_and_clears_on_cancel(self):
         self.window.sidebar = self.sidebar
-        point = QPoint(70, 60)
-        _, normal, normal_hotspot = tile_drag_visual(self.tile, point)
+        wall = QWidget(self.window)
+        wall.setGeometry(280, 10, 600, 520)
+        wall.layout_id = '2x2'
+        wall.snap_grid = WallSnapGrid(wall)
+        self.window.wall = wall
+        self.tile.setParent(wall)
+        self.tile.setGeometry(8, 8, 265, 220)
+        target, chat = DropTile(wall), DropTile(wall)
+        target.setGeometry(295, 8, 270, 220)
+        target.room = {'room_id': '1002'}
+        chat.setGeometry(295, 260, 270, 220)
+        wall.tiles = [self.tile, target]
+        wall.pane_danmaku = SimpleNamespace(rendered=lambda: [chat], panel_cell=lambda _: 2,
+            tile_drop_swaps=Mock(return_value=False), cell_at=lambda *_: 2, rectangles={2: chat.geometry()})
+        wall.show()
+        for tile in (self.tile, target, chat):
+            tile.video.setGeometry(tile.rect())
+            tile.show()
+        APP.processEvents()
+        mime = QMimeData()
+        mime.setData(TILE_MIME, b'1001')
+        session = self.sidebar.drag_session
+        with patch('ddm.sidebar_drag.widget_at', return_value=self.tile.video) as hit:
+            self.assertTrue(session.start(self.tile, mime, self.snapshot, QPoint(), self.position))
+            self.assertIsNone(session.ghost)
+            guide = wall.snap_grid.guide
+            self.assertTrue(guide.isVisible())
+            self.assertEqual(guide.source, self.tile.geometry())
+            self.assertIsNone(guide.target)
 
-        item = self.sidebar.items()[0]
-        self.sidebar.apply_filter('no-matching-room')
-        self.assertTrue(item.isHidden())
-        item.resize(650, item.height())
-        hidden_size = item.size()
+            hit.return_value = target.video
+            session._update_target()
+            self.assertEqual((guide.target, guide.action), (target.geometry(), '交换'))
+            self.assertFalse(target.property('dropActive'))
+            self.assertTrue(guide.testAttribute(Qt.WA_TransparentForMouseEvents))
+            pixels = guide.grab().toImage()
+            scale = guide.devicePixelRatioF()
+            source_top = guide.source.top() + 3
+            alphas = {pixels.pixelColor(round(x * scale), round(source_top * scale)).alpha()
+                      for x in range(guide.source.left() + 25, guide.source.right() - 25)}
+            self.assertIn(0, alphas)
+            self.assertGreater(max(alphas), 0)
+            target_y = guide.target.top() + 2
+            self.assertGreater(pixels.pixelColor(round(guide.target.center().x() * scale),
+                                                round(target_y * scale)).alpha(), 0)
 
-        session, snapshot, hotspot = tile_drag_visual(self.tile, point)
-        self.assertIs(session, self.sidebar.drag_session)
-        self.assertEqual(snapshot.deviceIndependentSize(), normal.deviceIndependentSize())
-        self.assertEqual(hotspot, normal_hotspot)
-        self.assertEqual(item.size(), hidden_size)
-        self.assertTrue(item.isHidden())
+            target.room.clear()
+            session._update_target()
+            self.assertEqual(guide.action, '移到这里')
 
-    def test_wall_card_falls_back_to_room_metadata_without_reading_video_pixels(self):
-        with patch.object(self.tile.video, 'grab', side_effect=AssertionError('Do not capture native video')):
-            session, snapshot, hotspot = tile_drag_visual(self.tile, QPoint(70, 60))
-        self.assertIsNone(session)
-        self.assertFalse(snapshot.isNull())
-        self.assertTrue(snapshot.rect().contains(hotspot))
+            hit.return_value = chat.video
+            session._update_target()
+            self.assertEqual((guide.target, guide.action), (chat.geometry(), '关联弹幕'))
+            wall.pane_danmaku.tile_drop_swaps.return_value = True
+            session._update_target()
+            self.assertEqual((guide.target, guide.action), (chat.geometry(), '交换位置'))
+
+            for outside in (self.tile.video, self.sidebar):
+                hit.return_value = outside
+                session._update_target()
+                self.assertEqual(guide.source, self.tile.geometry())
+                self.assertIsNone(guide.target)
+                self.assertEqual(guide.action, '')
+            session.cancel()
+        self.assertFalse(guide.isVisible())
+        self.assertIsNone(session.ghost)
 
     def test_new_drop_resize_hide_and_target_destruction_clean_up(self):
         first = self.overlay()
@@ -418,9 +463,10 @@ class CardDropTests(unittest.TestCase):
                 self.window.sidebar = self.sidebar
                 mime = QMimeData()
                 mime.setData(TILE_MIME, b'1001')
-                session, snapshot, hotspot = tile_drag_visual(self.tile, QPoint(70, 60))
-                session.start(self.tile, mime, snapshot, hotspot, self.position)
-                self.assertTrue(session.ghost.isVisible())
+                session = self.sidebar.drag_session
+                session.start(self.tile, mime, QPixmap(), QPoint(), self.position)
+                self.assertTrue(session.active)
+                self.assertIsNone(session.ghost)
                 before = player._prop('time-pos')
                 pump(APP, .12)
                 self.assertGreater(player._prop('time-pos'), before)
