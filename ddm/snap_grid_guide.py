@@ -78,7 +78,7 @@ class SnapGridGuide(QWidget):
         with QPainter(self) as painter:
             painter.setRenderHint(QPainter.Antialiasing)
             shadow = QColor(0, 0, 0, 150)
-            accent = theme.qcolor(theme.ACCENT)
+            accent = theme.qcolor(theme.LIGHT_INDICATOR_PINK if theme.is_light() else theme.ACCENT)
             for color, width in ((shadow, 3), (QColor(238, 245, 255, 220), 1)):
                 pen = QPen(color, width)
                 pen.setDashPattern([6 / width, 4 / width])
@@ -106,9 +106,9 @@ class SnapGridGuide(QWidget):
                 painter.setBrush(fill)
                 painter.drawRoundedRect(target, 8, 8)
                 if self.action:
-                    self._paint_action(painter, target)
+                    self._paint_action(painter, target, accent)
 
-    def _paint_action(self, painter, target):
+    def _paint_action(self, painter, target, accent):
         height, inset = self._CAPSULE_HEIGHT, self._CAPSULE_INSET
         width = min(44., target.width() - 8)
         if width < height or target.height() < height + inset + 2:
@@ -119,7 +119,7 @@ class SnapGridGuide(QWidget):
         painter.setClipRect(target.adjusted(1, 1, -1, -1))
         background = theme.qcolor(theme.ELEVATED)
         background.setAlpha(245)
-        painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1))
+        painter.setPen(QPen(accent, 1))
         painter.setBrush(background)
         painter.drawRoundedRect(badge, height / 2, height / 2)
         color = theme.qcolor(theme.TEXT1)

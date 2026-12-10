@@ -190,6 +190,7 @@ TILE_BG = "#101114"
 ACCENT = "#00a1d6"
 ACCENT_SOFT = "rgba(0, 161, 214, 0.16)"
 PINK = "#fb7299"
+LIGHT_INDICATOR_PINK = "#b83d65"
 SUCCESS = "#29a383"
 WARNING = "#f59e0b"
 ERROR = "#e5484d"
@@ -1221,9 +1222,10 @@ QPushButton#CalendarImageRemove:hover, QPushButton#CalendarImageRemove:focus {{
 #NavigationButton[dockRail="true"]:checked,
 #NavigationButton[dockRail="true"][dockActive="true"] {{background: {TEXT1}; color: {BG};}}
 #NavigationButton[dockRail="true"][appearanceLight="true"]:checked,
-#NavigationButton[dockRail="true"][appearanceLight="true"][dockActive="true"] {{background: {ACCENT}; color: #ffffff;}}
+#NavigationButton[dockRail="true"][appearanceLight="true"][dockActive="true"] {{background: {LIGHT_INDICATOR_PINK}; color: #ffffff;}}
 #NavigationButton[dockRail="true"][dockActive="false"]:checked {{background: transparent; color: {TEXT2};}}
 #NavigationButton[dockRail="true"][dockActive="false"]:checked:hover {{background: {CONTENT_HOVER}; color: {ACCENT};}}
+#NavigationButton[dockRail="true"][appearanceLight="true"][keyboardFocus="true"]:focus {{border: 1px solid {LIGHT_INDICATOR_PINK};}}
 #SidebarFilter {{
     background: transparent;
     color: {TEXT2};

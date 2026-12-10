@@ -20,7 +20,7 @@ from PySide6.QtGui import QColor, QKeySequence, QMouseEvent, QPixmap, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFrame, QWidget
 from shiboken6 import delete, isValid
-from ddm import card_drop, motion
+from ddm import card_drop, motion, theme
 from ddm.pane_source_picker import SourceAvatar
 from ddm.playback_badges import LoadingIndicator
 from ddm.sidebar_drag import ROOM_MIME, TILE_MIME
@@ -383,6 +383,18 @@ class CardDropTests(unittest.TestCase):
             right_x = round((guide.target.right() - 13) * scale)
             middle_y = round(guide.target.center().y() * scale)
             self.assertLess(settled.pixelColor(right_x, middle_y).alpha(), 100)
+
+            for light, expected in ((False, '#007ba8'), (True, theme.LIGHT_INDICATOR_PINK)):
+                with patch.object(theme, 'is_light', return_value=light), patch.object(theme, 'ACCENT', '#007ba8'):
+                    themed = guide.grab().toImage()
+                outline_x = round((guide.target.center().x() + 30) * scale)
+                outline_y = round((guide.target.top() + 1) * scale)
+                outline = themed.pixelColor(outline_x, outline_y)
+                self.assertEqual(outline.name(), expected)
+                fill = themed.pixelColor(badge_x, round((guide.target.top() + 40) * scale))
+                capsule_edge = themed.pixelColor(badge_x, round((guide.target.top() + 8) * scale))
+                self.assertEqual(fill.red() > fill.blue(), light)
+                self.assertEqual(capsule_edge.red() > capsule_edge.blue(), light)
 
             session._update_target()
             self.assertFalse(guide._action_timer.isActive())

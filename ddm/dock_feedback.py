@@ -36,11 +36,13 @@ def hovered(widget):
 
 
 def icon_color(button):
-    if button.property('dockRail') and active(button):
+    in_rail = button.property('dockRail')
+    if in_rail and active(button):
         color = theme.qcolor('#ffffff' if theme.is_light() else theme.BG)
     else:
-        accent = hovered(button) or (button.property('accentWhenChecked') and active(button))
-        color = theme.qcolor(theme.ACCENT if accent else theme.TEXT2)
+        highlighted = hovered(button) or (button.property('accentWhenChecked') and active(button))
+        accent = theme.LIGHT_INDICATOR_PINK if in_rail and theme.is_light() else theme.ACCENT
+        color = theme.qcolor(accent if highlighted else theme.TEXT2)
     if not button.isEnabled():
         color.setAlpha(90)
     return color

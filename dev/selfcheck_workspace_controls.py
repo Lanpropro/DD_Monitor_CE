@@ -992,7 +992,7 @@ class WorkspaceControlTests(unittest.TestCase):
         self.addCleanup(theme.apply, theme.mode())
         plugin, _action = self.add('first', '第一个')
         for mode, background, foreground in (('dark', 'TEXT1', 'BG'),
-                                              ('light', 'ACCENT', '#ffffff')):
+                                              ('light', 'LIGHT_INDICATOR_PINK', '#ffffff')):
             theme.apply(mode)
             self.host.setStyleSheet(theme.qss())
             settle()
@@ -1004,6 +1004,13 @@ class WorkspaceControlTests(unittest.TestCase):
                 scale = image.devicePixelRatio()
                 self.assertEqual(image.pixelColor(round(button.width()/2*scale), round(3*scale)).name(),
                                  theme.qcolor(getattr(theme, background)).name())
+            tool = self.sidebar.layout_button
+            tool.setProperty('dockHovered', False)
+            self.assertEqual(icon_color(tool), theme.qcolor(theme.TEXT2))
+            tool.setProperty('dockHovered', True)
+            self.assertEqual(icon_color(tool), theme.qcolor(
+                theme.LIGHT_INDICATOR_PINK if mode == 'light' else theme.ACCENT))
+            tool.setProperty('dockHovered', False)
 
     def test_dock_hover_recovers_without_qt_enter_and_clears_on_miss(self):
         first, action = self.add('first', '插件入口')
