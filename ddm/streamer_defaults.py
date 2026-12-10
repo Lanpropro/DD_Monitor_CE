@@ -8,7 +8,7 @@ from .recording_schedule import normalize_schedule, normalize_title_keywords
 QUALITY_LEVELS = ((0, '最高可用'), (2160, '4K · 2160P'), (1440, '2K · 1440P'),
                   (1080, '1080P'), (720, '720P'), (540, '540P'), (480, '480P'), (360, '360P'))
 QUALITY_LABELS = dict(QUALITY_LEVELS)
-ENTRY_QUALITY_CHOICES = (('platform', '跟随平台'),
+ENTRY_QUALITY_CHOICES = (('platform', '使用平台默认画质'),
                          *(choice for choice in QUALITY_LEVELS if choice[0] != 540))
 BILI_SIZES = {20000: 2160, 15000: 1440, 400: 1080, 250: 720, 150: 480, 80: 360}
 NAMED_TIERS = (('4k', 2160), ('2k', 1440), ('蓝光', 1080), ('超清', 720),

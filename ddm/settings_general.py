@@ -318,7 +318,8 @@ class GeneralSettingsPage(QWidget):
             if key != 'entry_quality':
                 self.split_entry_quality.toggled.connect(combo.setEnabled)
                 combo.setEnabled(self.split_entry_quality.isChecked())
-        quality_hint = QLabel('仅在新拖入或替换直播时生效。主播单独设置的画质优先。')
+        quality_hint = QLabel('仅在新拖入或替换直播时生效。主播单独设置的画质优先。\n'
+                              '使用平台默认画质时，支持自动画质的平台会按网络情况调档。')
         quality_hint.setObjectName('SettingsHint')
         quality_hint.setWordWrap(True)
         grid.addWidget(quality_hint, hint_row, 0, 1, 2)

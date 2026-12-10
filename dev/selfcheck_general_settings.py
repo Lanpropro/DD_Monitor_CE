@@ -143,11 +143,15 @@ def check_entry_quality(app):
         page = dialog.general_page
         combos = page.entry_quality_controls
         card = page.sections.section('entry_quality')
+        hint = next(label for label in card.findChildren(QLabel) if label.objectName() == 'SettingsHint')
+        assert '支持自动画质的平台会按网络情况调档' in hint.text()
         assert {key: combo.currentData() for key, combo in combos.items()} == defaults
+        assert combos['entry_quality'].currentText() == '使用平台默认画质'
         assert combos['entry_quality'].isEnabled() and not combos['main_entry_quality'].isEnabled()
         page.split_entry_quality.click()
         for key, combo in combos.items():
             assert combo.isEnabled() and card.isAncestorOf(combo)
+            assert combo.itemText(combo.findData('platform')) == '使用平台默认画质'
             combo.setCurrentIndex(combo.findData(changed[key]))
         dialog.auto_save.flush()
         assert requests[-1]['settings'] == changed
@@ -155,6 +159,8 @@ def check_entry_quality(app):
         for width, height in ((1000, 720), (1440, 900)):
             dialog.resize(width, height)
             app.processEvents()
+            assert card.rect().contains(hint.geometry())
+            assert hint.height() >= hint.heightForWidth(hint.width())
             for combo in combos.values():
                 label = next(label for label in card.findChildren(QLabel) if label.buddy() is combo)
                 assert label.geometry().right() < combo.geometry().left()
