@@ -34,18 +34,28 @@ def check_bilibili_logo():
     page.reset()
     assert page.values()['sidebar_bilibili_logo'] is True
 
-    rooms = [{'room_id': '1001', 'uname': 'B站'},
+    rooms = [{'room_id': '1001', 'uname': 'B站', 'live': True},
              {'room_id': 'douyu:2002', 'uname': '斗鱼'}]
     with patch.object(app_module.QTimer, 'singleShot'):
         window = app_module.MainWindow(rooms[:1], [], state={
-            'plugins_enabled': [], 'settings': {'close_behavior': 'exit', 'sidebar_bilibili_logo': False}})
+            'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
     try:
+        bili, = window.sidebar.items()
+        assert not bili.platform_badge.isHidden(), 'Bilibili-only follows show the logo by default'
+        assert not bili.platform_badge.pixmap().isNull()
+        apply_changes(window, {'settings': {'sidebar_bilibili_logo': False}})
+        assert bili.platform_badge.isHidden()
+        apply_changes(window, {'settings': {'sidebar_bilibili_logo': True}})
+        assert not bili.platform_badge.isHidden()
+        apply_changes(window, {'settings': {'sidebar_platform_logos': False}})
+        assert bili.platform_badge.isHidden()
+        apply_changes(window, {'settings': {'sidebar_platform_logos': True}})
+        assert not bili.platform_badge.isHidden()
+
         assert window.sidebar.add_room(rooms[1])
         bili, douyu = window.sidebar.items()
-        assert bili.platform_badge.property('showPlatform') is False
-        assert douyu.platform_badge.property('showPlatform') is True
-        apply_changes(window, {'settings': {'sidebar_bilibili_logo': True}})
         assert bili.platform_badge.property('showPlatform') is True
+        assert douyu.platform_badge.property('showPlatform') is True
         apply_changes(window, {'settings': {'sidebar_bilibili_logo': False}})
         assert bili.platform_badge.property('showPlatform') is False
         assert douyu.platform_badge.property('showPlatform') is True
