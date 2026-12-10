@@ -400,8 +400,13 @@ def check_snap_grid_and_other_presets(app):
                 tiles[1] = window._tile_of('702')
                 handles[1] = int(tiles[1].video.winId())
             assert wall.acceptDrops() and wall.visible_tiles() == tiles
-            units = snap_grid.geometry(count, layouts.even_cells(count, count),
-                                       wall._corner_area(), wall.grid.spacing())
+            defaults = layouts.even_cells(count, count)
+            for source, blocker in ((count, 2 * count), (1, 2)):
+                grown = snap_grid.resize(count, defaults, source, 1, {source, blocker})
+                assert grown[source] == (0, 0, 2, 2)
+                assert grown[blocker] == defaults[blocker]
+                assert snap_grid.validate(count, grown) == grown
+            units = snap_grid.geometry(count, defaults, wall._corner_area(), wall.grid.spacing())
             first, second = tiles
             first_cell = first.video.rect().center()
             assert wheel(first.video, first_cell, 120)
@@ -410,6 +415,12 @@ def check_snap_grid_and_other_presets(app):
             with patch.object(window, '_stop_tile') as stop, patch.object(window, 'start_tile') as start:
                 assert drop_room(TILE_MIME, '702', units[count * count - 1].center()) == (True, True)
                 assert second.geometry() == units[count * count - 1]
+                assert wheel(second.video, second.video.rect().center(), 120)
+                assert wall.layout_control.cell_of(second) == (count - 2, count - 2, 2, 2), (
+                    'An edge tile can grow up and left without leaving its current footprint')
+                assert wheel(second.video, second.video.rect().center(), -120)
+                assert wall.layout_control.cell_of(second) == (count - 2, count - 2, 1, 1)
+                assert drop_room(TILE_MIME, '702', units[count * count - 1].center()) == (True, True)
                 assert wheel(first.video, first_cell, 120)
                 assert wall.snap_grid.cells()[0] == (0, 0, 2, 2)
                 wheel(first.video, first.video.rect().center(), -120, Qt.NoModifier)
@@ -422,6 +433,10 @@ def check_snap_grid_and_other_presets(app):
             editor = open_from('自定义布局', base)
             view = editor.preview
             before = view.draft
+            assert wheel(view, units[count * count - 1].center(), 120)
+            assert view.draft[1] == (count - 2, count - 2, 2, 2)
+            view.undo()
+            assert view.draft == before
             with patch.dict(window.shortcuts, {'layout_grow': 'Ctrl+Alt+WheelDown'}):
                 wheel(view, units[0].center(), 120)
                 assert view.draft == before

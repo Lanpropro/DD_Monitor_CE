@@ -1,4 +1,5 @@
 """Fixed grid coordinates for editable nine- and sixteen-cell layouts."""
+from itertools import product
 from math import gcd
 
 from PySide6.QtCore import QRect
@@ -88,14 +89,24 @@ def resize_height(size, cell, step):
     return min(row, size - rows), col, rows, width
 
 
-def resize(size, cell, step):
-    row, col, height, width = cell
+def resize(size, cells, index, step, occupied):
+    row, col, height, width = cells[index]
     units = gcd(height, width)
     span = units + step
     rows, columns = height // units * span, width // units * span
-    if span > 0 and row + rows <= size and col + columns <= size:
-        return row, col, rows, columns
-    return cell
+    if span <= 0 or max(rows, columns) > size:
+        return cells
+    if step <= 0:
+        return place(size, cells, index, (row, col, rows, columns), occupied)
+
+    # Keep the current footprint inside the larger rectangle and move its top-left as little as possible.
+    up = range(max(0, row + rows - size), min(row, rows - height) + 1)
+    left = range(max(0, col + columns - size), min(col, columns - width) + 1)
+    for dy, dx in sorted(product(up, left), key=lambda shift: (sum(shift), shift[1])):
+        result = place(size, cells, index, (row - dy, col - dx, rows, columns), occupied)
+        if result != cells:
+            return result
+    return cells
 
 
 def place(size, cells, index, target, occupied):

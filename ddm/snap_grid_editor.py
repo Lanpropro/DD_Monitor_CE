@@ -87,11 +87,11 @@ class SnapGridPreview(LayoutDraftPreview):
         height_step = wheel_action_step(shortcuts, LAYOUT_HEIGHT_SHORTCUTS, modifiers, delta)
         if height_step:
             target = snap_grid.resize_height(self.count, cell, height_step)
+            self.draft = snap_grid.place(self.count, previous, index, target, self.occupied)
         elif step := wheel_action_step(shortcuts, LAYOUT_RESIZE_SHORTCUTS, modifiers, delta):
-            target = snap_grid.resize(self.count, cell, step)
+            self.draft = snap_grid.resize(self.count, previous, index, step, self.occupied)
         else:
             return super().wheelEvent(event)
-        self.draft = snap_grid.place(self.count, previous, index, target, self.occupied)
         self._remember(previous)
         self.update()
         event.accept()

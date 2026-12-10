@@ -242,9 +242,12 @@ class WallSnapGrid:
         cell = cells[index]
         if cell is not None:
             tile.state_control.pending_grid_aspect = None
-            resize = snap_grid.resize_height if height_only else snap_grid.resize
-            resized = resize(self.size, cell, step)
-            result = snap_grid.place(self.size, cells, index, resized, self.occupied())
+            occupied = self.occupied()
+            if height_only:
+                target = snap_grid.resize_height(self.size, cell, step)
+                result = snap_grid.place(self.size, cells, index, target, occupied)
+            else:
+                result = snap_grid.resize(self.size, cells, index, step, occupied)
             if result != cells:
                 self._commit(result)
         return True
