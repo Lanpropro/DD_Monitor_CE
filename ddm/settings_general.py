@@ -10,6 +10,7 @@ from .config import DEFAULT_SETTINGS, DEFAULT_VOLUME, DECODE_HINTS, DECODE_MODES
 from .motion import AnimatedDialog
 from .ui import ActionButton, SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
 from .settings_layout import SettingsColumns, SettingsSection, section_grid
+from .settings_pages import MENU_MANAGEMENT_PAGE_TITLE
 from .bili import BILI_CODECS
 from .streamer_defaults import entry_quality_choices, entry_quality_value
 
@@ -430,7 +431,7 @@ class TraySettingsPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(14)
-        outer.addLayout(_page_head("托盘行为", ""))
+        outer.addLayout(_page_head(MENU_MANAGEMENT_PAGE_TITLE, ""))
         self.scroll = QScrollArea(self)
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import config, theme, version
+from .settings_pages import MENU_MANAGEMENT_PAGE_TITLE
 
 
 class CloseWindowDialog(QDialog):
@@ -20,7 +21,8 @@ class CloseWindowDialog(QDialog):
         layout.setSpacing(18)
         label = QLabel("关闭窗口后，你希望程序如何运行？")
         layout.addWidget(label)
-        detail = QLabel("隐藏后的播放行为可在设置 → 托盘行为中调整，录制会继续运行。双击托盘图标可恢复窗口。")
+        detail = QLabel(f"隐藏后的播放行为可在设置 → {MENU_MANAGEMENT_PAGE_TITLE}中调整，"
+                        "录制会继续运行。双击托盘图标可恢复窗口。")
         detail.setWordWrap(True)
         detail.setObjectName("NavSub")
         layout.addWidget(detail)

@@ -72,11 +72,11 @@ class NotificationTests(unittest.TestCase):
         keys = [dialog.nav.item(i).data(Qt.UserRole) for i in range(dialog.nav.count())]
         self.assertEqual(keys, ['general', 'appearance', 'danmaku', 'recording',
                                 'notifications', 'shortcuts', 'streamer_defaults', 'tray',
-                                'plugins', 'updates', 'diagnostics'])
+                                'plugins', 'updates', 'storage', 'diagnostics'])
         self.assertFalse(dialog._loaded_pages)
         dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['tray'])
         self.assertEqual(dialog.stack.currentIndex(), SettingsDialog.PAGE_INDEX['tray'])
-        self.assertIn('托盘行为', [label.text() for label in
+        self.assertIn('菜单管理', [label.text() for label in
                               dialog.stack.currentWidget().findChildren(QLabel)])
         dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['notifications'])
         self.assertIs(dialog.stack.currentWidget(), dialog.notification_page)

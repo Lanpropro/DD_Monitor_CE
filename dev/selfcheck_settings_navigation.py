@@ -98,6 +98,11 @@ class SettingsNavigationTests(unittest.TestCase):
         self.dialog.resize(760, 530)
         APP.processEvents()
         search.setFocus()
+        search.setText('隐藏后暂停播放')
+        self.assertEqual(search.results.rowCount(), 1)
+        result = search.results.item(0)
+        self.assertIn('菜单管理 › 关闭与托盘', result.text())
+        menu_target = result.data(Qt.UserRole)
         for query in ('导入备份', '导出设置与关注'):
             search.setText(query)
             self.assertEqual(search.results.rowCount(), 1)
@@ -136,6 +141,14 @@ class SettingsNavigationTests(unittest.TestCase):
         QTest.qWait(80)
         toggle = self.dialog.general_page._checks['keep_screen_awake']
         viewport = scroll.viewport()
+        self.assertTrue(viewport.rect().contains(toggle.mapTo(viewport, toggle.rect().center())))
+
+        self.dialog._open_search_result(*menu_target)
+        QTest.qWait(80)
+        self.assertEqual(self.dialog.nav.currentItem().text(), '菜单管理')
+        page = self.dialog.stack.currentWidget()
+        viewport = page.scroll.viewport()
+        toggle = page.pause_playback
         self.assertTrue(viewport.rect().contains(toggle.mapTo(viewport, toggle.rect().center())))
 
     def test_streamer_cards_keep_two_native_configs_and_split_display_groups(self):
