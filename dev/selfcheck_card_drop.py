@@ -366,13 +366,36 @@ class CardDropTests(unittest.TestCase):
             self.assertGreater(pixels.pixelColor(round(guide.target.center().x() * scale),
                                                 round(target_y * scale)).alpha(), 0)
 
+            badge_x = round(guide.target.center().x() * scale)
+            badge_y = round((guide.target.top() + 20) * scale)
+            self.assertLess(pixels.pixelColor(badge_x, badge_y).alpha(), 100)
+            self.assertTrue(guide._action_timer.isActive())
+            initial_offset = guide._action_offset
+            QTest.qWait(70)
+            current_offset = guide._action_offset
+            self.assertGreater(current_offset, initial_offset)
+            session._update_target()
+            self.assertEqual(guide._action_offset, current_offset)
+            QTest.qWait(350)
+            self.assertFalse(guide._action_timer.isActive())
+            settled = guide.grab().toImage()
+            self.assertGreater(settled.pixelColor(badge_x, badge_y).alpha(), 200)
+            right_x = round((guide.target.right() - 13) * scale)
+            middle_y = round(guide.target.center().y() * scale)
+            self.assertLess(settled.pixelColor(right_x, middle_y).alpha(), 100)
+
+            session._update_target()
+            self.assertFalse(guide._action_timer.isActive())
             target.room.clear()
             session._update_target()
             self.assertEqual((guide.target, guide.action), (target.geometry(), 'move'))
+            self.assertFalse(guide._action_timer.isActive())
 
             hit.return_value = chat.video
             session._update_target()
             self.assertEqual((guide.target, guide.action), (chat.geometry(), 'link'))
+            self.assertTrue(guide._action_timer.isActive())
+            self.assertLess(guide.grab().toImage().pixelColor(badge_x, badge_y).alpha(), 100)
             wall.pane_danmaku.tile_drop_swaps.return_value = True
             session._update_target()
             self.assertEqual((guide.target, guide.action), (chat.geometry(), 'swap'))
@@ -383,11 +406,21 @@ class CardDropTests(unittest.TestCase):
                 self.assertEqual(guide.source, self.tile.geometry())
                 self.assertIsNone(guide.target)
                 self.assertEqual(guide.action, '')
+                self.assertFalse(guide._action_timer.isActive())
+
+            with patch.object(motion, 'enabled', return_value=False):
+                hit.return_value = chat.video
+                session._update_target()
+                self.assertFalse(guide._action_timer.isActive())
+                chat_x = round(guide.target.center().x() * scale)
+                chat_y = round((guide.target.top() + 20) * scale)
+                self.assertGreater(guide.grab().toImage().pixelColor(chat_x, chat_y).alpha(), 200)
 
             hit.return_value = target.video
             session.position = target.mapToGlobal(target.rect().center())
             session._update_target()
             self.assertIs(session.target, target)
+            self.assertTrue(guide._action_timer.isActive())
             QTest.keyClick(self.window, Qt.Key_Escape)
             self.assertFalse(session.active)
             self.assertIsNone(QWidget.mouseGrabber())
@@ -397,8 +430,16 @@ class CardDropTests(unittest.TestCase):
             dropped.assert_not_called()
             QTest.keyClick(self.window, Qt.Key_Escape)
             restored.assert_called_once()
-        self.assertFalse(guide.isVisible())
-        self.assertIsNone(session.ghost)
+            self.assertFalse(guide.isVisible())
+            self.assertFalse(guide._action_timer.isActive())
+            self.assertIsNone(session.ghost)
+
+            self.assertTrue(session.start(self.tile, mime, self.snapshot, QPoint(), session.position))
+            self.assertTrue(guide._action_timer.isActive())
+            self.assertTrue(session.finish())
+            self.assertFalse(guide.isVisible())
+            self.assertFalse(guide._action_timer.isActive())
+            dropped.assert_called_once_with('1001')
 
     def test_new_drop_resize_hide_and_target_destruction_clean_up(self):
         first = self.overlay()

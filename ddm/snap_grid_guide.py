@@ -1,10 +1,10 @@
 """Input-transparent drag guides drawn over the native video surfaces."""
-from PySide6.QtCore import QByteArray, QPoint, QRect, QRectF, Qt
+from PySide6.QtCore import QByteArray, QElapsedTimer, QPoint, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
-from . import theme
+from . import motion, theme
 from .sidebar_navigation import PATHS
 
 
@@ -16,6 +16,9 @@ DROP_ICONS = {
 
 
 class SnapGridGuide(QWidget):
+    _CAPSULE_HEIGHT = 24
+    _CAPSULE_INSET = 7
+
     def __init__(self, wall):
         super().__init__(wall.window(), Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowTransparentForInput)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -26,18 +29,50 @@ class SnapGridGuide(QWidget):
         self.source = None
         self.target = None
         self.action = ''
+        self._action_offset = self._action_speed = 0.
+        self._action_clock = QElapsedTimer()
+        self._action_timer = QTimer(self, interval=16, timerType=Qt.PreciseTimer)
+        self._action_timer.timeout.connect(self._step_action)
 
     def present(self, units, target, *, source=None, action=''):
         bounds = QRect(self.wall.mapToGlobal(QPoint()), self.wall.size())
         if self.geometry() != bounds:
             self.setGeometry(bounds)
         action = action if target is not None else ''
+        visible = self.isVisible()
+        new_badge = not visible or target != self.target or not self.action
         if (units, source, target, action) != (self.units, self.source, self.target, self.action):
             self.units, self.source, self.target, self.action = units, source, target, action
             self.setAccessibleName(DROP_ICONS[action][0] if action else '')
             self.update()
-        if not self.isVisible():
+        if not action:
+            self._stop_action()
+        elif new_badge:
+            self._stop_action()
+            if motion.enabled():
+                self._action_offset = -(self._CAPSULE_HEIGHT + self._CAPSULE_INSET)
+                self._action_clock.start()
+                self._action_timer.start()
+        if not visible:
             self.show()
+
+    def _stop_action(self):
+        self._action_timer.stop()
+        self._action_offset = self._action_speed = 0.
+
+    def _step_action(self):
+        elapsed = self._action_clock.restart() / 1000
+        self._action_offset, self._action_speed = motion.spring_step(
+            self._action_offset, self._action_speed, 0., elapsed,
+            response=.28, damping_ratio=.8)
+        if (not motion.enabled() or
+                (abs(self._action_offset) < .1 and abs(self._action_speed) < 3.)):
+            self._stop_action()
+        self.update(self.target)
+
+    def hideEvent(self, event):
+        self._stop_action()
+        super().hideEvent(event)
 
     def paintEvent(self, event):
         with QPainter(self) as painter:
@@ -74,18 +109,26 @@ class SnapGridGuide(QWidget):
                     self._paint_action(painter, target)
 
     def _paint_action(self, painter, target):
-        size, inset = 24, 4
-        if target.width() < size + 2 * inset or target.height() < size + 2 * inset:
+        height, inset = self._CAPSULE_HEIGHT, self._CAPSULE_INSET
+        width = min(44., target.width() - 8)
+        if width < height or target.height() < height + inset + 2:
             return
-        badge = QRectF(target.right() - inset - size, target.center().y() - size / 2, size, size)
+        badge = QRectF(target.center().x() - width / 2,
+                       target.top() + inset + self._action_offset, width, height)
+        painter.save()
+        painter.setClipRect(target.adjusted(1, 1, -1, -1))
         background = theme.qcolor(theme.ELEVATED)
         background.setAlpha(245)
         painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1))
         painter.setBrush(background)
-        painter.drawRoundedRect(badge, 6, 6)
+        painter.drawRoundedRect(badge, height / 2, height / 2)
         color = theme.qcolor(theme.TEXT1)
         path = DROP_ICONS[self.action][1]
         svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
                f'fill="none" stroke="{color.name()}" stroke-width="1.8" stroke-linecap="round" '
                f'stroke-linejoin="round">{path}</svg>')
-        QSvgRenderer(QByteArray(svg.encode())).render(painter, badge.adjusted(4, 4, -4, -4))
+        icon_size = 16
+        icon = QRectF(badge.center().x() - icon_size / 2, badge.center().y() - icon_size / 2,
+                      icon_size, icon_size)
+        QSvgRenderer(QByteArray(svg.encode())).render(painter, icon)
+        painter.restore()
