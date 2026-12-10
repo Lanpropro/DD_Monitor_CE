@@ -360,7 +360,7 @@ class WallSnapGrid:
             if target is None:
                 self.hide_drag_guide()
                 return
-            units, source, action = (), None, ''
+            units, source = (), None
         if self.guide is None:
             from .snap_grid_guide import SnapGridGuide
             self.guide = SnapGridGuide(self.wall)

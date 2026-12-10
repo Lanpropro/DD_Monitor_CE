@@ -249,7 +249,7 @@ class GeneralSettingsPage(QWidget):
             if key == "inherit_custom_grid_layout":
                 box.setToolTip("开启时尽量沿用原布局的格子形状；关闭时按顺序填入单格。手动保存的目标预设优先。")
             if key == "show_custom_grid_drag_dashes":
-                tip = "关闭后，拖动时仅高亮预计放置的位置。"
+                tip = "关闭后，拖动时仍显示落点高亮和顶部提示。"
                 box.setToolTip(tip)
                 title.setToolTip(tip)
             self._checks[key] = box

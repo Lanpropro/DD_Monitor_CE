@@ -472,11 +472,18 @@ def check_snap_grid_and_other_presets(app):
             assert window.current_state()['settings'][key] is False
             begin_wall_drag(units[6].center(), show_dashes=False)
             session.position = wall.mapToGlobal(units[5].center())
-            session._update_target()
             expected = units[0].united(units[5])
-            assert guide.isVisible() and guide.target == expected
-            assert (guide.units, guide.source, guide.action) == ((), None, '')
+            with patch('ddm.snap_grid_guide.motion.enabled', return_value=True):
+                session._update_target()
+                assert guide.isVisible() and guide.target == expected
+                assert (guide.units, guide.source, guide.action) == ((), None, 'move')
+                assert guide.accessibleName() == '移到这里'
+                assert guide._action_timer.isActive()
+                QTest.qWait(420)
+                assert not guide._action_timer.isActive()
             image, scale = guide.grab().toImage(), guide.devicePixelRatioF()
+            capsule = QPoint(expected.center().x(), expected.top() + 20)
+            assert image.pixelColor(round(capsule.x() * scale), round(capsule.y() * scale)).alpha() > 200
             corner_unit = units[15].topLeft() + QPoint(4, 2)
             assert image.pixelColor(round(corner_unit.x() * scale), round(corner_unit.y() * scale)).alpha() == 0
             center = expected.center()
