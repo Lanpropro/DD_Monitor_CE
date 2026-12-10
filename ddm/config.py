@@ -97,6 +97,7 @@ DEFAULT_SETTINGS = {
     "keep_screen_awake": False,
     "wall_seamless": False,
     "inherit_custom_grid_layout": False,
+    "show_custom_grid_drag_dashes": True,
     "default_volume": DEFAULT_VOLUME,
     "streamer_defaults": {},
     "streamer_defaults_merge_identical": False,

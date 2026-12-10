@@ -356,6 +356,11 @@ class WallSnapGrid:
         self.present_drag_guide(units, target, source=source, action='move' if source is not None else '')
 
     def present_drag_guide(self, units, target, *, source=None, action=''):
+        if self.size and not getattr(self.wall.window(), 'settings', {}).get('show_custom_grid_drag_dashes', True):
+            if target is None:
+                self.hide_drag_guide()
+                return
+            units, source, action = (), None, ''
         if self.guide is None:
             from .snap_grid_guide import SnapGridGuide
             self.guide = SnapGridGuide(self.wall)

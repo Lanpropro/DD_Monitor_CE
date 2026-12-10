@@ -175,6 +175,7 @@ class GeneralSettingsPage(QWidget):
         ("wall_seamless", "无边界布局"),
         ("inherit_custom_grid_layout", "切入自定义网格时沿用原布局"),
         ("bili_live_catchup", "B 站直播默认开启自动追帧"),
+        ("show_custom_grid_drag_dashes", "显示自定义网格拖动虚线"),
     ]
 
     def __init__(self, settings: dict, parent=None):
@@ -247,6 +248,10 @@ class GeneralSettingsPage(QWidget):
                 box.setToolTip("移除画面墙格子之间的间距")
             if key == "inherit_custom_grid_layout":
                 box.setToolTip("开启时尽量沿用原布局的格子形状；关闭时按顺序填入单格。手动保存的目标预设优先。")
+            if key == "show_custom_grid_drag_dashes":
+                tip = "关闭后，拖动时仅高亮预计放置的位置。"
+                box.setToolTip(tip)
+                title.setToolTip(tip)
             self._checks[key] = box
             if key == "sidebar_platform_logos":
                 # Retain the saved master value and insertion anchor for plugin controls.
@@ -325,10 +330,10 @@ class GeneralSettingsPage(QWidget):
         grid.addWidget(quality_hint, hint_row, 0, 1, 2)
 
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (1, 16, 2, 3, 4, 15, 6, 7, 13, 14), False),
+            ('playback', '播放与声音', (1, 17, 2, 3, 4, 15, 6, 7, 13, 14, 16), False),
             ('entry_quality', '直播起播画质', quality_rows, False),
             ('following', '关注与预览', (0, 8, 9, 10, 11), False),
-            ('codecs', '编解码', (17,), False),
+            ('codecs', '编解码', (18,), False),
             ('normalization', '音量均衡', (5, row), True),
         ), anchor=self._checks['sidebar_platform_logos'])
         playback = self.sections.section('playback').grid

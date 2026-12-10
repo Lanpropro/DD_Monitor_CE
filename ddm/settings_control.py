@@ -279,7 +279,7 @@ class SettingsControl:
             | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu',
                                        'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
-                                       'keep_screen_awake'})
+                                       'keep_screen_awake', 'show_custom_grid_drag_dashes'})
         host.settings.update(updated_settings)
         if 'keep_screen_awake' in changed_keys:
             host.screen_awake.set_enabled(host.settings['keep_screen_awake'])

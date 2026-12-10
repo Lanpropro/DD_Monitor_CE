@@ -357,7 +357,7 @@ def check_snap_grid_and_other_presets(app):
         QApplication.sendEvent(wall, drop)
         return enter.isAccepted(), drop.isAccepted()
 
-    def begin_wall_drag(grab_point):
+    def begin_wall_drag(grab_point, *, show_dashes=True):
         local = first.mapFrom(wall, grab_point)
         QTest.mousePress(first, Qt.LeftButton, pos=local)
         moved = local + QPoint(18, 0)
@@ -365,8 +365,9 @@ def check_snap_grid_and_other_presets(app):
                             Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
         QApplication.sendEvent(first, event)
         assert session.active and session.ghost is None
-        assert wall.snap_grid.guide.isVisible()
-        assert len(wall.snap_grid.guide.units) == 16
+        assert wall.snap_grid.guide.isVisible() == show_dashes
+        if show_dashes:
+            assert len(wall.snap_grid.guide.units) == 16
 
     try:
         for group, base in (('弹幕布局', 'dm_pair'), ('竖屏布局', 'portrait_dm2')):
@@ -465,11 +466,25 @@ def check_snap_grid_and_other_presets(app):
             assert not guide.isVisible()
             assert first.geometry() == units[1].united(units[6])
 
-            begin_wall_drag(units[6].center())
+            from ddm.settings_autosave_apply import apply_changes
+            key = 'show_custom_grid_drag_dashes'
+            apply_changes(window, {'settings': {key: False}})
+            assert window.current_state()['settings'][key] is False
+            begin_wall_drag(units[6].center(), show_dashes=False)
             session.position = wall.mapToGlobal(units[5].center())
+            session._update_target()
+            expected = units[0].united(units[5])
+            assert guide.isVisible() and guide.target == expected
+            assert (guide.units, guide.source, guide.action) == ((), None, '')
+            image, scale = guide.grab().toImage(), guide.devicePixelRatioF()
+            corner_unit = units[15].topLeft() + QPoint(4, 2)
+            assert image.pixelColor(round(corner_unit.x() * scale), round(corner_unit.y() * scale)).alpha() == 0
+            center = expected.center()
+            assert image.pixelColor(round(center.x() * scale), round(center.y() * scale)).alpha() > 0
             assert session.finish() and not guide.isVisible()
-            assert first.geometry() == units[0].united(units[5])
+            assert first.geometry() == expected
             assert [int(tile.video.winId()) for tile in wall.tiles[:2]] == handles
+            apply_changes(window, {'settings': {key: True}})
 
             # A 2x2 source can swap with an edge 1x1 even where placing its footprint would overflow.
             first_rect, second_rect = first.geometry(), second.geometry()

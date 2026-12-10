@@ -129,6 +129,38 @@ def check_folder_collapse_mode(app):
     print('PASS: folder collapse choice, following section, reset, autosave delta, temporary persistence, startup and remote apply')
 
 
+def check_custom_grid_drag_dashes():
+    key = 'show_custom_grid_drag_dashes'
+    dialog = SettingsDialog({}, {}, preview=True)
+    try:
+        requests = []
+        dialog.auto_save.requested.connect(requests.append)
+        dialog.auto_save.start()
+        page = dialog.general_page
+        toggle = page._checks[key]
+        assert toggle.isChecked()
+        section = page.sections.section('playback')
+        assert section.isAncestorOf(toggle)
+        label = next(label for label in section.findChildren(QLabel) if label.buddy() is toggle)
+        dialog.show()
+        for width, height in ((1000, 720), (1440, 900)):
+            dialog.resize(width, height)
+            QApplication.processEvents()
+            assert section.rect().contains(label.geometry()) and section.rect().contains(toggle.geometry())
+            assert label.geometry().right() < toggle.geometry().left()
+        toggle.click()
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == {key: False}
+        reopened = GeneralSettingsPage(dialog.settings())
+        assert not reopened._checks[key].isChecked()
+        reopened.reset()
+        assert reopened.values()[key] is True
+        reopened.deleteLater()
+    finally:
+        dialog.auto_save.stop()
+        close_window(dialog)
+
+
 def check_entry_quality(app):
     from ddm.settings_autosave_apply import apply_changes
 
@@ -512,6 +544,7 @@ def main():
     if '--screen-awake-only' in sys.argv:
         return
     check_entry_quality(app)
+    check_custom_grid_drag_dashes()
     assert config.DEFAULT_VOLUME == config.DEFAULT_SETTINGS['default_volume'] == 40
     assert GeneralSettingsPage({}).values()['default_volume'] == 40
     assert config.DEFAULT_SETTINGS['volume_normalization'] is False
