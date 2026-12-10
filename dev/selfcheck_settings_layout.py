@@ -1088,7 +1088,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.values(), {key: config.DEFAULT_SETTINGS[key] for key in page.values()})
         header = page.scroll.widget().layout().itemAt(0).layout()
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['录制与即时回放'])
-        for control in (page.recording_enabled, page.lock_quality, page.replay_enabled):
+        for control in (page.recording_enabled, page.lock_quality, page.segment_enabled, page.replay_enabled):
             self.assertIsInstance(control, ToggleSwitch)
         self.assertEqual(page.lock_quality.accessibleName(), '录制时锁定可用最高分辨率')
         self.assertIn('录制时锁定可用最高分辨率', {label.text() for label in page.findChildren(QLabel)})
@@ -1111,6 +1111,15 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.codec.toolTip(), '直接保存原始流，画质不变、负载低。')
         self.assertIn('改动码率或帧率会自动切换为 H.264 重编码', page.bitrate.toolTip())
         self.assertEqual(page.segment_minutes.toolTip(), '每隔设定时长保存一段，继续录制。')
+        self.assertTrue(page.segment_enabled.isChecked())
+        self.assertTrue(page.segment_minutes.isEnabled())
+        page.segment_minutes.setValue(45)
+        page.segment_enabled.click()
+        self.assertFalse(page.segment_minutes.isEnabled())
+        self.assertEqual(page.values()['recording_segment_minutes'], 45)
+        page.segment_enabled.click()
+        self.assertTrue(page.segment_minutes.isEnabled())
+        self.assertEqual(page.segment_minutes.value(), 45)
         self.assertFalse(page.encoder.isEnabled())
         page.bitrate_stepper.plus.click()
         self.assertEqual(page.codec.currentData(), 'h264')
@@ -1134,7 +1143,7 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertEqual(page.encoder.toolTip(), hint)
         page.recording_enabled.setChecked(False)
         for control in (page.directory, page.browse, page.format, page.codec, page.encoder,
-                        page.bitrate, page.bitrate_stepper.plus, page.fps, page.segment_minutes,
+                        page.bitrate, page.bitrate_stepper.plus, page.fps, page.segment_enabled, page.segment_minutes,
                         page.min_free, page.lock_quality):
             self.assertFalse(control.isEnabled(), type(control).__name__)
         self.assertTrue(page.replay_scope.isEnabled())
@@ -1189,6 +1198,10 @@ class SettingsLayoutTests(unittest.TestCase):
             self.dialog.auto_save.flush()
             self.assertEqual(requests[-1]['settings'], {'recording_codec': 'h264', 'recording_bitrate': 6001})
             self.dialog.auto_save.acknowledge()
+            page.segment_enabled.click()
+            self.dialog.auto_save.flush()
+            self.assertEqual(requests[-1]['settings'], {'recording_segment_enabled': False})
+            self.dialog.auto_save.acknowledge()
             page.recording_enabled.setChecked(False)
             self.dialog.auto_save.flush()
             self.assertEqual(requests[-1]['settings'], {'recording_enabled': False})
@@ -1198,6 +1211,8 @@ class SettingsLayoutTests(unittest.TestCase):
             try:
                 self.assertEqual(restored.values(), page.values())
                 self.assertFalse(restored.recording_enabled.isChecked())
+                self.assertFalse(restored.segment_enabled.isChecked())
+                self.assertFalse(restored.segment_minutes.isEnabled())
                 self.assertEqual(restored.codec.currentData(), 'h264')
                 self.assertEqual(restored.bitrate.value(), 6001)
             finally:
@@ -1274,7 +1289,7 @@ class SettingsLayoutTests(unittest.TestCase):
     def test_tray_retains_menu_order_and_visibility(self):
         page = self.page(self.dialog.PAGE_INDEX['tray'])
         header = page.layout().itemAt(0).layout()
-        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['托盘行为'])
+        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['窗口与菜单'])
         close_card = page.sections.section('close')
         self.assertEqual(close_card.grid.itemAtPosition(1, 0).widget().text(), '右键打开托盘菜单，双击显示或隐藏窗口。')
         self.assertIsNone(close_card.grid.itemAtPosition(3, 0))

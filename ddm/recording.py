@@ -145,6 +145,8 @@ class RecordingManager(QObject):
                 return False
             session = self.sessions[tile]
             if recording and not session.recording:
+                for key in ("recording_segment_enabled", "recording_segment_minutes"):
+                    session.settings[key] = self.settings.get(key, config.DEFAULT_SETTINGS[key])
                 session.recording = True
                 session.output_started_at = time.monotonic()
                 if session.started_at:
@@ -438,8 +440,8 @@ class RecordingManager(QObject):
                 if not session.stopping:
                     self._check_space(session)
                     if not session.stopping and session.recording:
-                        # Background recordings using the built-in backend save on stop.
-                        if isinstance(tile, BackgroundRecordingSource) and type(session) is RecordingSession:
+                        if (not session.settings.get("recording_segment_enabled", True)
+                                and getattr(session, 'recording_mode', None) != 'clip'):
                             continue
                         minutes = max(1, int(
                             session.settings.get("recording_segment_minutes", 60)))

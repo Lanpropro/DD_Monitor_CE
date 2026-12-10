@@ -28,6 +28,7 @@ from ddm.auto_recording import AutoRecording
 from ddm.encoders import HARDWARE_ENCODERS, SOFTWARE_ENCODER, resolve_encoder
 from ddm.recording import (RecordingManager, ffmpeg_path, input_args, output_path,
                            safe_name, segment_args, _Session)  # noqa: E402
+from ddm.recording_session import BackgroundRecordingSource
 
 #: 硬件编码器名字集合；断言不能写死 libx264 —— 本机可能真的用上显卡。
 ENCODER_NAMES = {encoder for encoder, _args in HARDWARE_ENCODERS.values()} | {SOFTWARE_ENCODER}
@@ -192,10 +193,52 @@ def check_live_flv_timestamps(ffmpeg):
             thread.join()
 
 
+def check_recording_rotation_settings(root):
+    tile = FakeTile('手动', '1001', '')
+    background = BackgroundRecordingSource(tile.room, None, recording_mode='normal')
+    settings = {'recording_segment_minutes': 2}
+    manager = RecordingManager(settings)
+    try:
+        with patch.object(manager, '_check_space'), patch.object(manager, '_end_process') as end_process, \
+                patch('ddm.recording.time.monotonic') as clock:
+            for source in (tile, background):
+                for mode, enabled, rotates in (('normal', None, True), ('normal', True, True),
+                                               ('normal', False, False), ('both', False, False),
+                                               ('clip', False, True)):
+                    options = dict(settings)
+                    if enabled is not None:
+                        options['recording_segment_enabled'] = enabled
+                    session = _Session(source, options, True, root)
+                    session.recording_mode = mode
+                    session.process = FakeProcess()
+                    session.started_at = session.output_started_at = 10
+                    manager.sessions[source] = session
+                    clock.return_value = 129
+                    manager._poll()
+                    assert not session.rotating
+                    clock.return_value = 130
+                    manager._poll()
+                    assert session.rotating is rotates, (source, mode, enabled)
+                    assert end_process.call_count == int(rotates)
+                    end_process.reset_mock()
+                    del manager.sessions[source]
+            cache = _Session(tile, settings, False, root)
+            manager.sessions[tile] = cache
+            manager.settings = {'recording_segment_enabled': False, 'recording_segment_minutes': 5}
+            assert manager.start(tile, recording=True)
+            assert cache.settings['recording_segment_enabled'] is False
+            assert cache.settings['recording_segment_minutes'] == 5
+            del manager.sessions[tile]
+    finally:
+        manager.sessions.clear()
+        manager.shutdown()
+    print('PASS: 普通录制按开关与时长分段，切片独立，回放缓存升级使用最新设置')
+
+
 def check_background_recording(app, root, source, *, offline):
     folder = root / ('background-offline' if offline else 'background-stop')
     settings = dict(DEFAULT_SETTINGS, recording_dir=str(folder), recording_min_free_mb=256,
-                    recording_format='mkv', recording_segment_minutes=1,
+                    recording_format='mkv', recording_segment_enabled=False, recording_segment_minutes=1,
                     streamer_defaults={'fixture:1001': {'name': '后台测试', 'auto_record': True,
                                                          'auto_record_mode': 'normal' if offline else None,
                                                          'recording': {'qn': 720, 'label': '720P'}}})
@@ -563,6 +606,7 @@ def main():
                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
                    "-t", "2", "-c:v", "mpeg4", "-c:a", "aac", str(source)]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+        check_recording_rotation_settings(root)
         for offline in (True, False):
             check_background_recording(app, root, source, offline=offline)
         bundled = root / "ffmpeg.exe"
