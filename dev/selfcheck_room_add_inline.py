@@ -92,7 +92,6 @@ class InlineRoomAddTests(unittest.TestCase):
         host._stop_tile = Mock()
         host.start_tile = Mock()
         host.load_avatars_for = Mock()
-        host.apply_quality_policy = Mock(return_value=[])
         host._refresh_meta = Mock()
         host._save_timer = Mock()
         host._tile_of = lambda rid: next((tile for tile in wall.tiles if tile.room.get('room_id') == rid), None)

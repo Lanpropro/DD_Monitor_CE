@@ -339,6 +339,16 @@ class WallGrid(QWidget):
         """画面格子依次用哪些 cell（跳过弹幕占的那一格）。"""
         return self.layout_control.cell_order()
 
+    def entry_quality_role(self, index: int) -> str:
+        layout = layouts.BY_ID.get(self.layout_id, {})
+        main_cells = layout.get("main_cells")
+        if self.free_page is not None or not main_cells:
+            return "entry_quality"
+        order = self._cell_order()
+        if not 0 <= index < len(order):
+            return "entry_quality"
+        return "main_entry_quality" if order[index] in main_cells else "secondary_entry_quality"
+
     def main_index(self) -> int | None:
         """当前布局里"主画面"是第几路画面（弹幕格不算）；等分布局返回 None。"""
         return self.layout_control.main_index()

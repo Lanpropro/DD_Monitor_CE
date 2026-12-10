@@ -78,7 +78,10 @@ DEFAULT_SETTINGS = {
     "auto_update": False,     # 后台检查本体新版，用户确认下载与安装
     "plugin_preview_updates": False,
     "poll_minutes": 1,        # 关注列表直播状态轮询间隔（分钟）
-    "auto_quality": True,     # 主画面自动原画、其余 720P
+    "auto_quality": True,     # 新拖入的直播按主副画面分别选择起播画质
+    "entry_quality": "platform",
+    "main_entry_quality": 0,
+    "secondary_entry_quality": 720,
     "freeze_watch": True,     # 画面卡死检测（可能对静止画面误报）
     #: 选项定义见 DECODE_MODES；默认自动，兼容已有配置。
     "decode_mode": "auto",

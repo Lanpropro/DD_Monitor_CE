@@ -261,13 +261,12 @@ class StartupWindowsTests(unittest.TestCase):
     def test_startup_starts_one_current_tile_per_event_loop_turn_and_stops_on_close(self):
         tiles = [object(), object(), object()]
         host = SimpleNamespace(_closing=False, wall=SimpleNamespace(tiles=tiles[:]),
-            players={tiles[1]: object()}, _resolvers={}, apply_quality_policy=Mock(), start_tile=Mock())
+            players={tiles[1]: object()}, _resolvers={}, start_tile=Mock())
         from ddm.stream_playback import StreamPlayback
         host.stream_playback = StreamPlayback(host)
         callbacks = []
         with patch('ddm.app.QTimer.singleShot', side_effect=lambda delay, context, callback: callbacks.append(callback)):
             MainWindow._start_startup_tiles(host)
-            host.apply_quality_policy.assert_called_once_with(restart=False)
             host.start_tile.assert_not_called()
             callbacks.pop(0)()
             host.start_tile.assert_called_once_with(tiles[0])

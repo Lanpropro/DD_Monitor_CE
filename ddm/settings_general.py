@@ -11,6 +11,7 @@ from .motion import AnimatedDialog
 from .ui import ActionButton, SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
 from .settings_layout import SettingsColumns, SettingsSection, section_grid
 from .bili import BILI_CODECS
+from .streamer_defaults import entry_quality_choices, entry_quality_value
 
 
 class CodecSettingsPanel(QWidget):
@@ -180,7 +181,6 @@ class GeneralSettingsPage(QWidget):
         self.setObjectName("SettingsPage")
         self._checks: dict[str, QCheckBox] = {}
         self._hidden_values = {
-            "auto_quality": bool(settings.get("auto_quality", True)),
             "sidebar_card_mode": bool(settings.get("sidebar_card_mode", True)),
             "freeze_watch": True,
         }
@@ -289,8 +289,42 @@ class GeneralSettingsPage(QWidget):
         from .audio_normalization_ui import AudioNormalizationEditor
         self.normalization_editor = AudioNormalizationEditor(settings.get('volume_normalization_curve'))
         grid.addWidget(self.normalization_editor, row, 0, 1, 2)
+
+        quality_rows = range(row + 1, row + 6)
+        default_row, split_row, main_row, secondary_row, hint_row = quality_rows
+        split_label = QLabel('按主副画面分别设置')
+        self.split_entry_quality = ToggleSwitch(split_label.text())
+        self.split_entry_quality.setChecked(bool(settings.get('auto_quality', DEFAULT_SETTINGS['auto_quality'])))
+        split_label.setBuddy(self.split_entry_quality)
+        grid.addWidget(split_label, split_row, 0)
+        grid.addWidget(self.split_entry_quality, split_row, 1, Qt.AlignRight)
+        self.entry_quality_controls = {}
+        for quality_row, key, title in (
+                (default_row, 'entry_quality', '默认起播画质'),
+                (main_row, 'main_entry_quality', '主画面起播画质'),
+                (secondary_row, 'secondary_entry_quality', '副画面起播画质')):
+            label = QLabel(title)
+            label.setWordWrap(True)
+            combo = SelectControl()
+            combo.setAccessibleName(title)
+            for value, text in entry_quality_choices(key):
+                combo.addItem(text, value)
+            combo.setCurrentIndex(combo.findData(entry_quality_value(settings, key)))
+            label.setBuddy(combo)
+            grid.addWidget(label, quality_row, 0)
+            grid.addWidget(combo, quality_row, 1, Qt.AlignRight)
+            self.entry_quality_controls[key] = combo
+            if key != 'entry_quality':
+                self.split_entry_quality.toggled.connect(combo.setEnabled)
+                combo.setEnabled(self.split_entry_quality.isChecked())
+        quality_hint = QLabel('仅在新拖入或替换直播时生效。主播单独设置的画质优先。')
+        quality_hint.setObjectName('SettingsHint')
+        quality_hint.setWordWrap(True)
+        grid.addWidget(quality_hint, hint_row, 0, 1, 2)
+
         self.sections = section_grid(grid, (
             ('playback', '播放与声音', (1, 16, 2, 3, 4, 15, 6, 7, 13, 14), False),
+            ('entry_quality', '直播起播画质', quality_rows, False),
             ('following', '关注与预览', (0, 8, 9, 10, 11), False),
             ('codecs', '编解码', (17,), False),
             ('normalization', '音量均衡', (5, row), True),
@@ -330,7 +364,7 @@ class GeneralSettingsPage(QWidget):
         following.addWidget(self.folder_collapse_hint, collapse_row + 1, 0, 1, 2)
         self.folder_collapse_mode.valueChanged.connect(self._show_folder_collapse_hint)
         self._show_folder_collapse_hint(self.folder_collapse_mode.value())
-        for key in ('playback', 'following', 'codecs'):
+        for key in ('playback', 'entry_quality', 'following', 'codecs'):
             self.sections.section(key).setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         self.bilibili_logo = QCheckBox("显示 B 站 Logo")
         self.bilibili_logo.setChecked(bool(settings.get("sidebar_bilibili_logo", True)))
@@ -366,10 +400,15 @@ class GeneralSettingsPage(QWidget):
         self.bilibili_logo.setChecked(config_module.DEFAULT_SETTINGS["sidebar_bilibili_logo"])
         self.codec_editor.set_values(codec_settings(config_module.DEFAULT_SETTINGS))
         self.volume_slider.setValue(config_module.DEFAULT_SETTINGS["default_volume"])
+        self.split_entry_quality.setChecked(config_module.DEFAULT_SETTINGS['auto_quality'])
+        for key, combo in self.entry_quality_controls.items():
+            combo.setCurrentIndex(combo.findData(config_module.DEFAULT_SETTINGS[key]))
 
     def values(self) -> dict:
         result = {
             **self._hidden_values,
+            **{key: combo.currentData() for key, combo in self.entry_quality_controls.items()},
+            'auto_quality': self.split_entry_quality.isChecked(),
             "poll_minutes": int(self.poll_spin.value()),
             "default_volume": int(self.volume_slider.value()),
             "fullscreen_close_action": self.fullscreen_close_action.currentData(),

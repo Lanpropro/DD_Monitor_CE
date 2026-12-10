@@ -114,7 +114,7 @@ class Host(QObject):
         return next((tile for tile, current in self.players.items() if current is player), None)
 
 
-for name in ('_start_startup_tiles', 'start_all', 'apply_quality_policy', 'start_tile',
+for name in ('_start_startup_tiles', 'start_all', 'start_tile',
              '_on_resolver_finished', '_play_on', '_on_auto_quality', '_emit_stream_resolved',
              '_on_resolve_failed', '_codec_settings', '_is_bili_tile', '_keep_tile_codec', 'media_options'):
     setattr(Host, name, getattr(app_module.MainWindow, name))
@@ -213,7 +213,6 @@ class StreamPlaybackTests(unittest.TestCase):
 
     def test_first_stream_uses_selected_resolution_and_manual_change_removes_pending(self):
         self.tile.room.update(_streamer_playback=True, _streamer_pending_height=1440)
-        self.assertEqual(self.host.apply_quality_policy(), [])
         self.host.start_tile(self.tile)
         resolver = self.host._resolvers[self.tile]
         self.assertEqual(resolver.streamer_height, 1440)
@@ -226,6 +225,28 @@ class StreamPlaybackTests(unittest.TestCase):
         self.host.stream_playback.on_quality_changed(self.tile.room, 250)
         self.assertIsNone(self.host._resolvers[self.tile].streamer_height)
         self.assertEqual(self.tile.quality, 250)
+
+    def test_initial_quality_fallback_and_manual_choice_are_kept_on_reload(self):
+        self.tile.room['_entry_pending_height'] = 1080
+        self.host._sender_tile = lambda: self.tile
+        self.host._clear_freeze_recovery = Mock()
+        self.host.start_tile(self.tile)
+        resolver = self.host._resolvers[self.tile]
+        self.assertEqual(resolver.streamer_height, 1080)
+        resolver.resolved.emit('1001', 'fallback', 80, 'web', [])
+        self.assertEqual((self.tile.quality, self.tile.room['quality']), (80, 80))
+        self.assertNotIn('_entry_pending_height', self.tile.room)
+        self.host.stream_playback.on_reload(self.tile.room)
+        resolver = self.host._resolvers[self.tile]
+        self.assertEqual(resolver.quality, 80)
+        self.assertIsNone(resolver.streamer_height)
+        self.tile.room['_entry_pending_height'] = 720
+        self.host.stream_playback.on_quality_changed(self.tile.room, 400)
+        self.assertNotIn('_entry_pending_height', self.tile.room)
+        self.host.stream_playback.on_reload(self.tile.room)
+        resolver = self.host._resolvers[self.tile]
+        self.assertEqual(resolver.quality, 400)
+        self.assertIsNone(resolver.streamer_height)
 
     def test_pending_recording_cannot_follow_a_replaced_room(self):
         self.host._capture_quality[self.tile] = ('previous', 250)
@@ -253,6 +274,18 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertEqual(attempted, [4, 3])
         self.assertEqual(actual[:2], ('preferred', 3))
         self.assertTrue(resolver.applied_streamer_quality)
+
+    def test_highest_entry_quality_uses_the_first_native_tier_and_keeps_fixed_sources(self):
+        resolver = StreamResolver('fixture:1001', 80, self.host, platform=object())
+        resolver.streamer_height = 0
+        fallback = ('fallback', 80, 'fixture', {})
+        options = [{'qn': 10000, 'desc': '最高可用'}, {'qn': 4, 'desc': '2160P'},
+                   {'qn': 80, 'desc': '720P'}]
+        with patch.object(resolver, '_platform_play_url', return_value=('highest', 4, 'fixture', {})) as play:
+            self.assertIs(resolver._prefer_streamer_resolution(fallback, [{'qn': 0, 'desc': '源自适应'}]), fallback)
+            play.assert_not_called()
+            self.assertEqual(resolver._prefer_streamer_resolution(fallback, options)[:2], ('highest', 4))
+            play.assert_called_once_with()
 
     def test_wall_quality_command_supersedes_first_streamer_request(self):
         self.tile.room.update(_streamer_playback=True, _streamer_pending_height=1440)
@@ -733,33 +766,6 @@ class StreamPlaybackTests(unittest.TestCase):
         self.host._resolvers[self.tile] = object()
         self.host._on_auto_quality(player, 250)
         self.host.start_tile.assert_called_once()
-
-    def test_quality_policy_preserves_signal_block_and_manual_platform_capture_values(self):
-        self.host.wall.tiles += [Tile(self.host), Tile(self.host)]
-        self.host.wall.tiles[1].room['room_id'] = 'fixture:2'
-        self.host._capture_quality[self.host.wall.tiles[2]] = 10000
-        self.tile.blockSignals(True)
-        self.assertEqual(self.host.apply_quality_policy(restart=False), [self.tile])
-        self.assertTrue(self.tile.signalsBlocked())
-        self.assertEqual([t.quality for t in self.host.wall.tiles], [10000, 250, 250])
-        self.assertEqual(self.host._resolvers, {})
-
-    def test_drop_quality_policy_ignores_existing_players_and_resolvers(self):
-        old_main = self.tile
-        old_main.quality = 10000
-        player, resolver = Mock(), Mock()
-        self.host.players[old_main] = player
-        self.host._resolvers[old_main] = resolver
-        new_main = Tile(self.host)
-        new_main.room['room_id'] = '1002'
-        self.host.wall.tiles.append(new_main)
-        self.host.wall.main_index = lambda: 1
-
-        self.assertEqual(self.host.apply_quality_policy(restart=False, tiles=[new_main]), [new_main])
-        self.assertEqual((old_main.quality, new_main.quality), (10000, 10000))
-        self.assertIs(self.host.players[old_main], player)
-        self.assertIs(self.host._resolvers[old_main], resolver)
-        resolver.cancel.assert_not_called()
 
     def test_login_failure_and_capture_cleanup_keep_existing_decisions(self):
         self.tile.room['room_id'] = 'fixture:1'

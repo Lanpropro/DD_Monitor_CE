@@ -98,8 +98,6 @@ def check_window(app):
                     player.autoQualityRequested.emit(10000)
                     player._check_auto_quality()
                     assert get.call_count == calls
-                    window.apply_quality_policy(restart=False)
-                    assert tile.quality == 5000001
                     # 自动请求回来前用户改手动，旧回调不能改实际档或画质意图。
                     window._play_on(tile, "https://cdn.test/late.m3u8", 10000, kind, OPTIONS,
                                     room_id=rid, requested_quality=AUTO_QUALITY)

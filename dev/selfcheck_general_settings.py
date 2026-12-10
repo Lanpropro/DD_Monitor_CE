@@ -129,6 +129,65 @@ def check_folder_collapse_mode(app):
     print('PASS: folder collapse choice, following section, reset, autosave delta, temporary persistence, startup and remote apply')
 
 
+def check_entry_quality(app):
+    from ddm.settings_autosave_apply import apply_changes
+
+    defaults = {'entry_quality': 'platform', 'main_entry_quality': 0, 'secondary_entry_quality': 720}
+    dialog = SettingsDialog({'auto_quality': False}, {}, preview=True)
+    changed = {'auto_quality': True, 'entry_quality': 1080, 'main_entry_quality': 'inherit',
+               'secondary_entry_quality': 480}
+    try:
+        requests = []
+        dialog.auto_save.requested.connect(requests.append)
+        dialog.auto_save.start()
+        page = dialog.general_page
+        combos = page.entry_quality_controls
+        card = page.sections.section('entry_quality')
+        assert {key: combo.currentData() for key, combo in combos.items()} == defaults
+        assert combos['entry_quality'].isEnabled() and not combos['main_entry_quality'].isEnabled()
+        page.split_entry_quality.click()
+        for key, combo in combos.items():
+            assert combo.isEnabled() and card.isAncestorOf(combo)
+            combo.setCurrentIndex(combo.findData(changed[key]))
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == changed
+        dialog.show()
+        for width, height in ((1000, 720), (1440, 900)):
+            dialog.resize(width, height)
+            app.processEvents()
+            for combo in combos.values():
+                label = next(label for label in card.findChildren(QLabel) if label.buddy() is combo)
+                assert label.geometry().right() < combo.geometry().left()
+                assert card.rect().contains(combo.geometry())
+        page.reset()
+        assert page.split_entry_quality.isChecked()
+        assert {key: combo.currentData() for key, combo in combos.items()} == defaults
+    finally:
+        dialog.auto_save.stop()
+        close_window(dialog)
+
+    rooms = [dict(room_id=str(number), uname=f'主播 {number}', live=False) for number in (1001, 1002, 1003)]
+    state = {'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}}
+    with patch.object(app_module.QTimer, 'singleShot'), \
+            patch.object(app_module, 'StatusPoller', SilentPoller), \
+            patch.object(app_module, 'StatsPoller', SilentPoller):
+        window = app_module.MainWindow(rooms, rooms[:2], layout_id='two_rows', state=state)
+    try:
+        original = {tile.room['room_id']: tile for tile in window.wall.tiles if tile.room.get('room_id')}
+        original['1001'].set_quality(80)
+        original['1002'].set_quality(400)
+        apply_changes(window, {'settings': changed})
+        assert window.current_state()['settings'].items() >= changed.items()
+        window._on_layout_changed('2x2')
+        assert {rid: window._tile_of(rid).quality for rid in original} == {'1001': 80, '1002': 400}
+        target = next(tile for tile in window.wall.tiles if not tile.room.get('room_id'))
+        window.wall.roomDropped.emit(target, '1003')
+        assert target.room['_entry_pending_height'] == 1080
+    finally:
+        close_window(window)
+    print('PASS: entry quality defaults, role toggle, settings autosave, sizing, new drop and layout preservation')
+
+
 def check_keep_screen_awake(app):
     key = 'keep_screen_awake'
     assert config.DEFAULT_SETTINGS[key] is False
@@ -440,9 +499,13 @@ def main():
     if '--folder-mode-only' in sys.argv:
         check_folder_collapse_mode(app)
         return
+    if '--entry-quality-only' in sys.argv:
+        check_entry_quality(app)
+        return
     check_keep_screen_awake(app)
     if '--screen-awake-only' in sys.argv:
         return
+    check_entry_quality(app)
     assert config.DEFAULT_VOLUME == config.DEFAULT_SETTINGS['default_volume'] == 40
     assert GeneralSettingsPage({}).values()['default_volume'] == 40
     assert config.DEFAULT_SETTINGS['volume_normalization'] is False

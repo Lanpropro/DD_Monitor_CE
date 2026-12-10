@@ -251,7 +251,6 @@ class WindowLayout:
             host.wall.reset_layout_ratios()
             if panes_reset:
                 host.wall.relayout(force=True)
-                host.apply_quality_policy()
                 host._sync_tile_playback(start_visible=True)
                 host._refresh_meta()
                 host._save_timer.start()
@@ -296,7 +295,6 @@ class WindowLayout:
         # 记在**当前方向**名下：横屏选的布局不该被竖屏覆盖，反之亦然
         key = f"layout_{host.orientation or 'landscape'}"
         host.state.setdefault("ui", {})[key] = layout_id
-        host.apply_quality_policy()
         host._sync_tile_playback(start_visible=True)
         host._refresh_meta()
 

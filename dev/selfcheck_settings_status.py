@@ -520,10 +520,6 @@ def main() -> None:
     print(f"    silent={plain.silent} muted={plain.muted} volume={plain.volume}")
     assert plain.silent is False and plain.muted is False and plain.volume == config_module.DEFAULT_VOLUME
     plain.release()
-    calls: list = []
-    original = window.apply_quality_policy
-    window.apply_quality_policy()
-    print(f"  关掉主画面自动原画后：格子画质仍然={[t.quality for t in window.wall.tiles]}")
     assert window.settings["auto_quality"] is False
     window.settings["auto_reconnect"] = False  # 老配置即使仍有 False，也不能关闭内置重连
     retry_tile = window.wall.tiles[0]

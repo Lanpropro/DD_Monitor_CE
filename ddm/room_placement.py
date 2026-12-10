@@ -2,7 +2,7 @@
 import sys
 from .room_catalog import RoomCatalog
 from .room_navigation import RoomNavigation
-from .streamer_defaults import room_defaults
+from .streamer_defaults import entry_quality_value, room_defaults
 from .workspace_pages import workspace_room_action
 
 
@@ -58,6 +58,15 @@ class RoomPlacement:
             return
         if other is None:
             room = self.prepare_wall_entry(room)
+            if not room.get('_streamer_playback'):
+                settings = host.settings
+                key = (host.wall.entry_quality_role(position - 1)
+                       if settings.get('auto_quality', True) else 'entry_quality')
+                height = entry_quality_value(settings, key)
+                if height == 'inherit':
+                    height = entry_quality_value(settings, 'entry_quality')
+                if type(height) is int:
+                    room['_entry_pending_height'] = height
         newly_placed = other is None and not tile.room.get("room_id")
         to_start = []
         follows_room = other is not None and self._audio_follows_room()
@@ -83,7 +92,6 @@ class RoomPlacement:
                 other.sync_audio_ui()
                 tile.sync_audio_ui()
         to_start.append(tile)
-        host.apply_quality_policy(restart=False, tiles=to_start)
         for candidate in to_start:
             host.start_tile(candidate)
         host._refresh_meta()
@@ -138,7 +146,6 @@ class RoomPlacement:
             target_tile.sync_audio_ui()
         host.wall.pane_danmaku.swap_sources(source, target_tile)
         to_start = [tile for tile in (source, target_tile) if tile.room.get("room_id")]
-        host.apply_quality_policy(restart=False, tiles=to_start)
         for tile in to_start:
             host.start_tile(tile)
         host._refresh_meta()

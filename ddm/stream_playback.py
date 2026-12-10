@@ -71,7 +71,6 @@ class StreamPlayback:
         host = self.host
         if host._closing:
             return
-        host.apply_quality_policy(restart=False)
         pending = list(host.wall.tiles)
         def start_next():
             if host._closing:
@@ -87,45 +86,9 @@ class StreamPlayback:
         QTimer.singleShot(0, host, start_next)
 
     def start_all(self) -> None:
-        # 启动阶段先静默写好主次画质，再统一启动；否则 set_quality 的信号会
-        # 先取一次流，下面的循环又取一次，同一格两个 resolver 会互相抢播放器。
         host = self.host
-        host.apply_quality_policy(restart=False)
         for tile in host.wall.tiles:
             host.start_tile(tile)
-
-    def apply_quality_policy(self, *, restart: bool = True, tiles=None) -> list:
-        """按画面墙主次设置画质，可限定到本次需要启动的格子。"""
-        host = self.host
-        changed = []
-        if not host.settings.get("auto_quality", True):
-            return changed
-        main = host.wall.main_index()
-        if main is None:
-            return changed
-        for index, tile in enumerate(host.wall.tiles):
-            if tiles is not None and tile not in tiles:
-                continue
-            if not tile.room.get("room_id"):
-                continue
-            if not str(tile.room["room_id"]).isdigit():
-                continue                  # 原画/720P 策略仅适用于 B 站，插件沿用本平台手选档位
-            if tile in host._capture_quality or tile.room.get('_streamer_playback'):
-                continue
-            target = 10000 if index == main else 250
-            if tile.quality != target:
-                print(f"[画质策略] {tile.room.get('uname')} -> "
-                      f"{'原画' if target == 10000 else '720P'}", file=sys.stderr, flush=True)
-                blocked = tile.blockSignals(True)
-                try:
-                    tile.set_quality(target)
-                finally:
-                    tile.blockSignals(blocked)
-                tile.room["quality"] = target
-                changed.append(tile)
-                if restart and tile.room.get("live"):
-                    host.start_tile(tile)
-        return changed
 
     def start_tile(self, tile, *, stream_quality: int | None = None,
                    wall_quality: WallQualityRequest | None = None, resolver_type) -> None:
@@ -172,6 +135,7 @@ class StreamPlayback:
         preserving_pause = keeping_picture and tile.paused
         if wall_quality is not None:
             room.pop('_streamer_pending_height', None)
+            room.pop('_entry_pending_height', None)
             stream_quality = wall_quality.tiers[0]
             if keeping_picture and tile.quality == tile.actual_quality == stream_quality:
                 host._resolvers.pop(tile, None)
@@ -212,7 +176,7 @@ class StreamPlayback:
                 session = tile._platform_playback_session = (platform, room_id, uuid4().hex)
             resolver.playback_session = session[2]
         if stream_quality is None and tile not in host._capture_quality:
-            resolver.streamer_height = room.get('_streamer_pending_height')
+            resolver.streamer_height = room.get('_streamer_pending_height', room.get('_entry_pending_height'))
 
         def current():
             pip = getattr(host, 'picture_in_picture', None)
@@ -280,8 +244,10 @@ class StreamPlayback:
                 host._save_timer.start()
             elif getattr(resolver, 'streamer_height', None) is not None:
                 room.pop('_streamer_pending_height', None)
-                if getattr(resolver, 'applied_streamer_quality', False):
+                entry_height = room.pop('_entry_pending_height', None)
+                if getattr(resolver, 'applied_streamer_quality', False) or (entry_height is not None and qn > 0):
                     quality_for_playback = tile.quality = room['quality'] = int(qn)
+                    host._save_timer.start()
             if (quality_for_playback == AUTO_QUALITY and exact_quality_options
                     and qn > 0 and not any(int(item['qn']) == AUTO_QUALITY for item in options)):
                 quality_for_playback = tile.quality = room['quality'] = qn
@@ -806,6 +772,7 @@ class StreamPlayback:
         if tile in host._capture_quality:
             return
         tile.room.pop('_streamer_pending_height', None)
+        tile.room.pop('_entry_pending_height', None)
         tile.quality = quality
         tile.room["quality"] = quality
         host._save_timer.start()
