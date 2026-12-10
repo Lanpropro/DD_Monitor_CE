@@ -1,5 +1,6 @@
 """Playback controls: imports, Qt ownership and interaction; no media or user data."""
 from pathlib import Path
+from types import SimpleNamespace
 import subprocess
 import sys
 import unittest
@@ -9,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, QPointF, QTimer, Qt
 from PySide6.QtGui import QContextMenuEvent, QImage, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
 from shiboken6 import isValid
 from ddm import motion, theme, ui
 
@@ -101,7 +102,7 @@ assert not any(name in sys.modules for name in (
         button = ui.VolumeButton(self.owner)
         changed = []
         button.volumeChanged.connect(changed.append)
-        for initial, delta, expected in ((98, 120, 100), (2, -120, 0), (0, 120, 5)):
+        for initial, delta, expected in ((98, 120, 100), (2, -120, 0), (0, 120, 3)):
             button.set_state(False, initial, button.CHANNEL_LEFT)
             event = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(), QPoint(0, delta),
                                 Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
@@ -110,11 +111,72 @@ assert not any(name in sys.modules for name in (
             self.assertEqual(button.muted, expected == 0)
             self.assertEqual(button.audio_channel, button.CHANNEL_LEFT)
             self.assertIn('声道：左', button.toolTip())
-        self.assertEqual(changed, [100, 0, 5])
+        self.assertEqual(changed, [100, 0, 3])
         button.set_state(True, 200, button.CHANNEL_RIGHT)
         self.assertEqual(button.level, 100)
         self.assertIn('声道：右', button.toolTip())
         self.assertIn('取消静音', button.toolTip())
+
+    def test_playback_wheel_steps_follow_settings_across_windows(self):
+        from ddm.app_shortcuts import AppShortcuts
+        from ddm.picture_in_picture_audio import AudioRow
+        from ddm.playback_controls import VolumeSlider
+        from ddm.tile_widgets import Tile
+        from ddm.tray_preview import TrayPreviewAudio
+        from ddm.wall_quick_settings import WallQuickSettingsMenu
+
+        owner = self.owner
+        tile = Tile({'room_id': 'fixture', 'volume': 40}, owner)
+        pip = QWidget(None, Qt.Tool)
+        self.addCleanup(pip.deleteLater)
+        audio_panel = QWidget(pip, Qt.Tool)
+        audio = AudioRow('fixture', 0, lambda *_args, **_kwargs: None, lambda _muted: None, audio_panel)
+        tray = TrayPreviewAudio(QMenu(owner))
+        quick = WallQuickSettingsMenu(owner)
+        menu = tile.build_menu()
+        owner.picture_in_picture = SimpleNamespace(floating=pip)
+        owner.settings = {}
+        owner.shortcuts = {}
+        owner._fullscreen_tile = None
+        owner.wall = SimpleNamespace(tiles=[])
+        owner._tile_under_cursor = lambda: None
+        router = AppShortcuts(owner)
+        app = QApplication.instance()
+        self.addCleanup(app.setWheelScrollLines, app.wheelScrollLines())
+        app.setWheelScrollLines(5)
+        app.installEventFilter(router)
+        self.addCleanup(app.removeEventFilter, router)
+
+        def changes(control, angle, modifier=Qt.NoModifier, pixels=0):
+            if isinstance(control, VolumeSlider):
+                control.setValue(40)
+            else:
+                control.set_state(False, 40)
+            event = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, pixels), QPoint(0, angle),
+                                Qt.NoButton, modifier, Qt.NoScrollPhase, False)
+            app.sendEvent(control, event)
+            return (control.value() if isinstance(control, VolumeSlider) else control.level) - 40
+
+        controls = (tile.volume_button, tile.volume_slider, tile.vertical_volume, menu.findChild(VolumeSlider),
+                    audio.mute, audio.slider, tray.mute, tray.slider, quick.volume)
+        for control in controls:
+            self.assertEqual(changes(control, 120), 3)
+            self.assertEqual(changes(control, 120, Qt.ShiftModifier), 10)
+        owner.settings.update(hover_wheel_volume_step=4, wheel_volume_step=7)
+        owner.shortcuts.update(volume_up='Alt+WheelUp', volume_down='Ctrl+WheelDown')
+        for control in controls:
+            self.assertEqual(changes(control, 240), 8)
+            self.assertEqual(changes(control, 0, pixels=20), 4)
+            self.assertEqual(changes(control, 0, pixels=-20), -4)
+            self.assertEqual(changes(control, 120, Qt.ShiftModifier), 0)
+            self.assertEqual(changes(control, 120, Qt.AltModifier), 7)
+            self.assertEqual(changes(control, -120, Qt.ControlModifier), -7)
+        for fullscreen in (False, True):
+            tile.bottom.set_fullscreen(fullscreen, windowed_overlay=not fullscreen)
+            for control in (tile.volume_button, tile.volume_slider):
+                self.assertEqual(changes(control, 120), 4)
+                self.assertEqual(changes(control, 120, Qt.AltModifier), 7)
+        tile.bottom.set_fullscreen(False)
 
     def test_volume_icon_right_click_cycles_only_its_tile_without_a_menu(self):
         from ddm.tile_widgets import Tile
@@ -152,7 +214,7 @@ assert not any(name in sys.modules for name in (
         wheel = QWheelEvent(QPointF(position), QPointF(global_position), QPoint(), QPoint(0, 120),
                             Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
         QCoreApplication.sendEvent(button, wheel)
-        self.assertEqual((tile.volume, tile.audio_channel), (45, 0))
+        self.assertEqual((tile.volume, tile.audio_channel), (43, 0))
         QTest.mouseClick(button, Qt.LeftButton)
         self.assertTrue(tile.muted)
 

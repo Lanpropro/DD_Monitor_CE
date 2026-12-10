@@ -3,6 +3,7 @@ from contextlib import ExitStack
 import os
 from pathlib import Path
 import sys
+import tempfile
 from unittest.mock import Mock, patch
 
 os.environ['DDM_NO_SAVE'] = '1'
@@ -25,6 +26,9 @@ def wheel_over(widget, *, delta=120, modifiers=Qt.NoModifier):
 def main():
     app = QApplication([])
     with ExitStack() as stack:
+        folder = stack.enter_context(tempfile.TemporaryDirectory(prefix='ddm-fullscreen-volume-'))
+        stack.enter_context(patch('ddm.config.DATA_ROOT', folder))
+        stack.enter_context(patch('ddm.plugins.DEFAULT_PLUGINS_DIR', folder))
         for method in ('start_tile', 'refresh_status', 'refresh_stats', 'refresh_account',
                        'sync_danmaku', 'load_avatars_for', 'load_room_avatars',
                        'load_cached_covers', 'load_cached_avatars'):

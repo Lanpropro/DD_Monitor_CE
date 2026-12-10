@@ -236,10 +236,9 @@ def check_audio_controls(pip):
         tiles[0].set_volume(40)
         panel.refresh()
         assert row.slider.value() == 40 and not row.mute.muted
-        # Compare the real controls, including Qt's accumulated wheel deltas
-        # and modifier behavior; the speaker's own wheel remains its 5-step.
+        # The speaker and slider share the wall's playback wheel settings.
         for delta, modifiers in ((120, Qt.NoModifier), (-120, Qt.NoModifier),
-                                 (240, Qt.NoModifier), (120, Qt.ControlModifier)):
+                                 (240, Qt.NoModifier), (120, Qt.ShiftModifier), (120, Qt.ControlModifier)):
             for pip_control, monitor_control in ((row.slider, tiles[0].volume_slider),
                                                   (row.mute, tiles[0].volume_button)):
                 tiles[0].set_volume(40)
@@ -247,10 +246,11 @@ def check_audio_controls(pip):
                 wheel(monitor_control, delta, modifiers, direct=True)
                 expected = tiles[0].volume
                 tiles[0].set_volume(40)
+                tiles[0].volume_feedback.hide()
                 panel.refresh()
                 wheel(pip_control, delta, modifiers)
                 assert tiles[0].volume == expected, (type(pip_control), delta, modifiers, expected, tiles[0].volume)
-                assert tiles[0].volume_feedback.isVisible() == (pip_control is row.mute)
+                assert tiles[0].volume_feedback.isVisible() == (pip_control is row.mute and expected != 40)
         assert (other.volume, other.muted) == other_audio
         bounds, order = floating.geometry(), list(pip.selection)
         floating.tools.reorder.setChecked(True)
@@ -264,6 +264,13 @@ def check_audio_controls(pip):
         target.set_volume(50)
         target.set_muted(True)
         feedback = target.volume_feedback
+        wheel(target.video, 120)
+        assert target.volume == 50 and target.muted
+        with patch.dict(pip.host.settings, {'hover_wheel_volume': True, 'hover_wheel_volume_step': 4}):
+            wheel(target.video, 120)
+            assert target.volume == 54 and not target.muted
+        target.set_volume(50)
+        target.set_muted(True)
         with patch.dict(pip.host.settings, {'wheel_volume_step': 7}):
             wheel(target.video, 120, Qt.ShiftModifier)
             assert target.volume == 57 and not target.muted and tiles[0].volume == first_volume

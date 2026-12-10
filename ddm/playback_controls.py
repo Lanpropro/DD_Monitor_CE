@@ -10,6 +10,7 @@ from .corner_geometry import continuous_path
 from . import motion, theme
 from .config import DEFAULT_VOLUME
 from .dock_feedback import icon_color as navigation_icon_color
+from .shortcut_actions import volume_wheel_delta
 from .ui.slider import SettingsSlider
 from .widget_support import REPLAY_ICON_PATH
 
@@ -132,6 +133,15 @@ class TileButton(QPushButton):
             painter.drawPath(continuous_path(frame, radius))
 
 
+def apply_volume_wheel(control, event, settings=None, shortcuts=None):
+    delta = volume_wheel_delta(event, settings, shortcuts)
+    if delta and control.isEnabled():
+        control.step_volume(delta)
+        event.accept()
+    else:
+        event.ignore()
+
+
 class VolumeButton(TileButton):
     """音量按钮：细线喇叭 + 声道标记，静音时喇叭右边打一个 ×。
 
@@ -176,8 +186,13 @@ class VolumeButton(TileButton):
         self.setToolTip(f"{state}{channel}　（{action}，滚轮调音量，右键轮换声道与静音）")
 
     def wheelEvent(self, event) -> None:
-        step = 5 if event.angleDelta().y() > 0 else -5
-        self.level = max(0, min(100, self.level + step))
+        apply_volume_wheel(self, event)
+
+    def step_volume(self, delta) -> None:
+        value = max(0, min(100, self.level + delta))
+        if value == self.level:
+            return
+        self.level = value
         self.muted = self.level == 0
         self._update_tooltip()
         self.update()
@@ -268,10 +283,10 @@ class VolumeSlider(SettingsSlider):
         return super().event(event)
 
     def wheelEvent(self, event):
-        super().wheelEvent(event)
-        if event.angleDelta().y() or event.pixelDelta().y():
-            # Keep wheel input on the slider even at its minimum or maximum.
-            event.accept()
+        apply_volume_wheel(self, event)
+
+    def step_volume(self, delta):
+        self.setValue(self.value() + delta)
 
 
 class VolumePopup(QFrame):

@@ -172,17 +172,19 @@ class ShortcutSettingsPage(QWidget):
         grid.setColumnStretch(0, 1)
         self.wheel_step = self._add_wheel_step(
             grid, 0, '组合键滚动每格音量', wheel_volume_step(settings.get('wheel_volume_step')))
-        self.wheel_step.setToolTip('适用于上方设置的滚轮组合键，默认使用 Shift')
+        self.wheel_step.setToolTip('音量滑条、喇叭图标和直播画面均使用上方设置的滚轮组合键，默认使用 Shift。')
         hover = QLabel('悬停画面时滚轮调音量', options)
         hover.setWordWrap(True)
         self.hover_wheel_volume = ToggleSwitch(hover.text(), options)
         self.hover_wheel_volume.setChecked(bool(settings.get('hover_wheel_volume', False)))
+        self.hover_wheel_volume.setToolTip('开启后，主窗口和画中画的直播画面都可以直接滚轮调音量。')
         hover.setBuddy(self.hover_wheel_volume)
         grid.addWidget(hover, 1, 0)
         grid.addWidget(self.hover_wheel_volume, 1, 1, Qt.AlignRight)
         self.hover_wheel_step = self._add_wheel_step(
             grid, 2, '直接滚动每格音量',
             wheel_volume_step(settings.get('hover_wheel_volume_step'), DEFAULT_HOVER_WHEEL_VOLUME_STEP))
+        self.hover_wheel_step.setToolTip('适用于音量滑条和喇叭图标。开启悬停画面调音量后，也适用于直播画面。')
         return options
 
     def _add_wheel_step(self, grid, row, title, value):

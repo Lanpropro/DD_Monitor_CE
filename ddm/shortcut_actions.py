@@ -75,6 +75,24 @@ def wheel_volume_step(value, default=DEFAULT_WHEEL_VOLUME_STEP):
     return value if type(value) is int and 1 <= value <= 100 else default
 
 
+def volume_wheel_delta(event, settings=None, shortcuts=None):
+    angle = event.angleDelta().y()
+    delta = angle or event.pixelDelta().y()
+    if not delta:
+        return 0
+    settings = settings or {}
+    modifiers = event.modifiers()
+    if modifiers:
+        action = 'volume_up' if delta > 0 else 'volume_down'
+        binding = (shortcuts or {}).get(action, DEFAULT_SHORTCUTS[action])
+        if not matches_wheel(binding, modifiers, delta):
+            return 0
+        step = wheel_volume_step(settings.get('wheel_volume_step'))
+    else:
+        step = wheel_volume_step(settings.get('hover_wheel_volume_step'), DEFAULT_HOVER_WHEEL_VOLUME_STEP)
+    return (step if delta > 0 else -step) * max(1, abs(angle) // 120)
+
+
 def configured_shortcuts(saved, *, migrate_screenshot=False):
     """Load defaults and migrate bindings saved by earlier versions."""
     bindings = {**DEFAULT_SHORTCUTS, **saved}
