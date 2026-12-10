@@ -281,6 +281,8 @@ class SettingsControl:
                                        'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action'})
         host.settings.update(updated_settings)
+        if 'bili_viewing_report' in changed_keys:
+            host.bili_viewing.set_enabled(host.settings['bili_viewing_report'])
         if 'fullscreen_close_action' in changed_keys and host._fullscreen_tile is not None:
             host._fullscreen_tile.controls_control.sync_close_button_tooltip()
         if changed_keys & config_module.FLOAT_GLASS_KEYS:

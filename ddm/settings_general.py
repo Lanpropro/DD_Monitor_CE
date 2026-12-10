@@ -295,6 +295,16 @@ class GeneralSettingsPage(QWidget):
         close_row = playback.rowCount()
         playback.addWidget(close_label, close_row, 0)
         playback.addWidget(self.fullscreen_close_action, close_row, 1, Qt.AlignRight)
+        viewing_label = QLabel('B 站观看时长上报')
+        self.bili_viewing_report = ToggleSwitch(viewing_label.text())
+        self.bili_viewing_report.setChecked(settings.get('bili_viewing_report') is True)
+        viewing_label.setBuddy(self.bili_viewing_report)
+        playback.addWidget(viewing_label, close_row + 1, 0)
+        playback.addWidget(self.bili_viewing_report, close_row + 1, 1, Qt.AlignRight)
+        viewing_hint = QLabel('登录后向 B 站上报实际播放时长。多画面时只计一个房间，亲密度由 B 站结算。')
+        viewing_hint.setObjectName('SettingsHint')
+        viewing_hint.setWordWrap(True)
+        playback.addWidget(viewing_hint, close_row + 2, 0, 1, 2)
 
         following = self.sections.section('following').grid
         collapse_label = QLabel('全部展开后的收起方式')
@@ -378,6 +388,7 @@ class GeneralSettingsPage(QWidget):
             config_module.DEFAULT_SETTINGS["sidebar_compact_threshold"])
         self.fullscreen_close_action.setCurrentIndex(self.fullscreen_close_action.findData(
             config_module.DEFAULT_SETTINGS["fullscreen_close_action"]))
+        self.bili_viewing_report.setChecked(config_module.DEFAULT_SETTINGS['bili_viewing_report'])
         self.folder_collapse_mode.setValue(config_module.DEFAULT_SETTINGS['folder_collapse_mode'])
         self.bilibili_logo.setChecked(config_module.DEFAULT_SETTINGS["sidebar_bilibili_logo"])
         self.codec_editor.set_values(codec_settings(config_module.DEFAULT_SETTINGS))
@@ -390,6 +401,7 @@ class GeneralSettingsPage(QWidget):
             "poll_minutes": int(self.poll_spin.value()),
             "default_volume": int(self.volume_slider.value()),
             "fullscreen_close_action": self.fullscreen_close_action.currentData(),
+            "bili_viewing_report": self.bili_viewing_report.isChecked(),
             "volume_normalization_curve": self.normalization_editor.values(),
             "sidebar_compact_threshold": int(self.compact_threshold_spin.value()),
             "folder_collapse_mode": self.folder_collapse_mode.value(),

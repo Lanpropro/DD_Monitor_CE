@@ -55,6 +55,46 @@ def check_bilibili_logo():
         page.deleteLater()
 
 
+def check_bili_viewing_report(app):
+    key = 'bili_viewing_report'
+    dialog = SettingsDialog({}, {}, preview=True)
+    try:
+        page = dialog.general_page
+        toggle = page.bili_viewing_report
+        assert page.sections.section('playback').isAncestorOf(toggle)
+        assert toggle.accessibleName() == 'B 站观看时长上报'
+        assert page.values()[key] is False
+        requests = []
+        dialog.auto_save.requested.connect(requests.append)
+        dialog.auto_save.start()
+        toggle.click()
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == {key: True}
+        page.reset()
+        assert page.values()[key] is False
+    finally:
+        dialog.auto_save.stop()
+        dialog.close()
+        dialog.deleteLater()
+
+    with tempfile.TemporaryDirectory(prefix='ddm-bili-viewing-') as directory, \
+            patch.object(config, 'CONFIG_PATH', str(Path(directory) / 'config.json')), \
+            patch.dict(os.environ, {'DDM_NO_SAVE': ''}), \
+            patch.object(app_module.QTimer, 'singleShot'):
+        state = {'version': config.STATE_VERSION, 'plugins_enabled': [],
+                 'settings': {'close_behavior': 'exit', key: True}}
+        config.save(state, raise_errors=True)
+        window = app_module.MainWindow([], [], layout_id='1x1', state=config.load())
+        try:
+            assert window.bili_viewing.timer.isActive()
+            window._remote_settings_saved({'settings': {key: False}})
+            assert not window.bili_viewing.timer.isActive()
+            assert config.load()['settings'][key] is False
+        finally:
+            close_window(window)
+            app.processEvents()
+
+
 def check_folder_collapse_mode(app):
     from ddm.ui import SegmentedControl
     from ddm.settings_autosave_apply import apply_changes
@@ -381,6 +421,7 @@ def main():
     app = QApplication([])
     if '--folder-mode-only' in sys.argv:
         check_folder_collapse_mode(app)
+        check_bili_viewing_report(app)
         return
     assert config.DEFAULT_VOLUME == config.DEFAULT_SETTINGS['default_volume'] == 40
     assert GeneralSettingsPage({}).values()['default_volume'] == 40
