@@ -121,6 +121,9 @@ class SidebarDrag(QObject):
             self.position = event.globalPosition().toPoint()
             self.finish()
             return True
+        if kind == QEvent.ShortcutOverride and event.key() == Qt.Key_Escape:
+            event.accept()  # Keep the window shortcut from taking Esc before the drag receives it.
+            return True
         if kind == QEvent.KeyPress and event.key() == Qt.Key_Escape:
             self.cancel()
             return True

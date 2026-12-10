@@ -324,7 +324,6 @@ class WallSnapGrid:
         target, action = None, ''
         if receiver is not source and receiver in wall.tiles:
             target = receiver.geometry()
-            action = '交换' if receiver.room.get('room_id') else '移到这里'
         elif receiver is not None and wall.isAncestorOf(receiver):
             panes = wall.pane_danmaku
             if receiver in panes.rendered():
@@ -345,12 +344,12 @@ class WallSnapGrid:
         units = self.drag_units()
         plan = self._placement(mime, point)
         if isinstance(plan, _TileSwap):
-            self.present_drag_guide(units, plan.destination.geometry(), source=plan.source.geometry(), action='交换')
+            self.present_drag_guide(units, plan.destination.geometry(), source=plan.source.geometry())
             return
         target = (snap_grid.geometry(self.size, [plan.target], area, gap)[0]
                   if plan and plan.new_room not in self._orientation_checks and (source is None or plan.changed)
                   else None)
-        self.present_drag_guide(units, target, source=source, action='移到这里' if source is not None else '')
+        self.present_drag_guide(units, target, source=source)
 
     def present_drag_guide(self, units, target, *, source=None, action=''):
         if self.guide is None:

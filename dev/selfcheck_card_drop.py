@@ -16,7 +16,8 @@ if '--native' in sys.argv:
     os.environ['QT_QPA_PLATFORM'] = 'windows'
 
 from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, Qt, Signal
-from PySide6.QtGui import QColor, QMouseEvent, QPixmap
+from PySide6.QtGui import QColor, QKeySequence, QMouseEvent, QPixmap, QShortcut
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFrame, QWidget
 from shiboken6 import delete, isValid
 from ddm import card_drop, motion
@@ -334,6 +335,12 @@ class CardDropTests(unittest.TestCase):
         mime = QMimeData()
         mime.setData(TILE_MIME, b'1001')
         session = self.sidebar.drag_session
+        restore = QShortcut(QKeySequence('Esc'), self.window)
+        restore.setContext(Qt.WindowShortcut)
+        restored, dropped = Mock(), Mock()
+        restore.activated.connect(restored)
+        target.tileDropped.connect(dropped)
+        QApplication.setActiveWindow(self.window)
         with patch('ddm.sidebar_drag.widget_at', return_value=self.tile.video) as hit:
             self.assertTrue(session.start(self.tile, mime, self.snapshot, QPoint(), self.position))
             self.assertIsNone(session.ghost)
@@ -344,7 +351,7 @@ class CardDropTests(unittest.TestCase):
 
             hit.return_value = target.video
             session._update_target()
-            self.assertEqual((guide.target, guide.action), (target.geometry(), '交换'))
+            self.assertEqual((guide.target, guide.action), (target.geometry(), ''))
             self.assertFalse(target.property('dropActive'))
             self.assertTrue(guide.testAttribute(Qt.WA_TransparentForMouseEvents))
             pixels = guide.grab().toImage()
@@ -360,7 +367,7 @@ class CardDropTests(unittest.TestCase):
 
             target.room.clear()
             session._update_target()
-            self.assertEqual(guide.action, '移到这里')
+            self.assertEqual((guide.target, guide.action), (target.geometry(), ''))
 
             hit.return_value = chat.video
             session._update_target()
@@ -375,7 +382,20 @@ class CardDropTests(unittest.TestCase):
                 self.assertEqual(guide.source, self.tile.geometry())
                 self.assertIsNone(guide.target)
                 self.assertEqual(guide.action, '')
-            session.cancel()
+
+            hit.return_value = target.video
+            session.position = target.mapToGlobal(target.rect().center())
+            session._update_target()
+            self.assertIs(session.target, target)
+            QTest.keyClick(self.window, Qt.Key_Escape)
+            self.assertFalse(session.active)
+            self.assertIsNone(QWidget.mouseGrabber())
+            self.assertIsNone(QWidget.keyboardGrabber())
+            QTest.mouseRelease(target, Qt.LeftButton, pos=target.rect().center())
+            restored.assert_not_called()
+            dropped.assert_not_called()
+            QTest.keyClick(self.window, Qt.Key_Escape)
+            restored.assert_called_once()
         self.assertFalse(guide.isVisible())
         self.assertIsNone(session.ghost)
 
