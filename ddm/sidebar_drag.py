@@ -8,7 +8,7 @@ from shiboken6 import isValid
 
 from .sidebar_hit_test import widget_at
 from .card_drop import remember_card
-from .widget_support import DANMAKU_CELL_MIME
+from .widget_support import DANMAKU_CELL_MIME, DANMAKU_MIME
 
 ROOM_MIME = 'application/x-ddm-room'
 TILE_MIME = 'application/x-ddm-tile'
@@ -44,8 +44,9 @@ class SidebarDrag(QObject):
         return self.source is not None
 
     @property
-    def wall_tile_drag(self):
-        return self.snap_grid is not None and self.mime is not None and self.mime.hasFormat(TILE_MIME)
+    def wall_pane_drag(self):
+        return self.snap_grid is not None and self.mime is not None and (
+            self.mime.hasFormat(TILE_MIME) or self.mime.hasFormat(DANMAKU_MIME))
 
     def start(self, source, mime, pixmap, hotspot, global_pos, *, plugin_owner=None, on_finished=None):
         if self.active:
@@ -61,16 +62,16 @@ class SidebarDrag(QObject):
         self.owner = self.sidebar.window()
         wall = getattr(self.owner, 'wall', None)
         grid = getattr(wall, 'snap_grid', None)
-        pane = mime.hasFormat(DANMAKU_CELL_MIME)
+        pane = mime.hasFormat(DANMAKU_MIME)
         if grid is not None:
-            if mime.hasFormat(TILE_MIME) and source.parentWidget() is wall:
+            if (pane or mime.hasFormat(TILE_MIME)) and wall.isAncestorOf(source):
                 self.snap_grid = grid
-            if grid.interactive() and (pane or mime.hasFormat(ROOM_MIME) or self.snap_grid is grid):
+            if grid.interactive() and (mime.hasFormat(ROOM_MIME) or self.snap_grid is grid):
                 self.snap_grid = grid
                 grid.prepare_room_drag(mime)
         self.actions = (Qt.MoveAction if pane or mime.hasFormat(FOLDER_MIME) or mime.hasFormat(TILE_MIME)
                         else Qt.CopyAction | Qt.MoveAction)
-        if not pixmap.isNull() and not mime.hasFormat(TILE_MIME):
+        if not pixmap.isNull() and not (pane or mime.hasFormat(TILE_MIME)):
             self.ghost = QLabel(self.owner, Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowTransparentForInput)
             self.ghost.setAttribute(Qt.WA_ShowWithoutActivating)
             self.ghost.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -93,7 +94,7 @@ class SidebarDrag(QObject):
                 handle = self.ghost.windowHandle()
                 self._set_frame_interval(handle.screen())
                 handle.screenChanged.connect(self._set_frame_interval)
-            if self.wall_tile_drag:
+            if self.wall_pane_drag:
                 self.owner.grabMouse(QCursor(Qt.ClosedHandCursor))
             else:
                 self.owner.grabMouse()
@@ -210,9 +211,9 @@ class SidebarDrag(QObject):
                     widget = panel
                 elif grid_drag:
                     widget = wall
-                if not self.wall_tile_drag:
+                if not self.wall_pane_drag:
                     grid.show_drag_guide(self.mime, wall.mapFromGlobal(self.position))
-            elif not self.wall_tile_drag:
+            elif not self.wall_pane_drag:
                 grid.hide_drag_guide()
         candidate = None
         while widget is not None:
@@ -232,8 +233,8 @@ class SidebarDrag(QObject):
             self.target = candidate
         if self.target is not None:
             QApplication.sendEvent(self.target, self._event(QDragMoveEvent, self.target))
-        if self.wall_tile_drag:
-            grid.show_wall_tile_drag(self.source, self.target, self.mime, self.position)
+        if self.wall_pane_drag:
+            grid.show_wall_pane_drag(self.source, self.target, self.mime, self.position)
         viewport = self.sidebar.scroll.viewport()
         if not viewport.rect().contains(viewport.mapFromGlobal(self.position)):
             self.sidebar.list_box.set_scroll_dir(0)
@@ -293,7 +294,7 @@ class SidebarDrag(QObject):
                 self.ghost = None
             self.snap_grid = None
             folder = self.mime.hasFormat(FOLDER_MIME)
-            wall_pane = self.mime.hasFormat(TILE_MIME) or self.mime.hasFormat(DANMAKU_CELL_MIME)
+            wall_pane = self.mime.hasFormat(TILE_MIME) or self.mime.hasFormat(DANMAKU_MIME)
             plugin = self.plugin_owner is not None
             callback, self.on_finished = self.on_finished, None
             self.plugin_owner = None

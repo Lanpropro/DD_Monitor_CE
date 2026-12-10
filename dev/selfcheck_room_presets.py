@@ -453,7 +453,7 @@ def check_snap_grid_and_other_presets(app):
             assert guide.source == first.geometry() and guide.target is None
             session.position = wall.mapToGlobal(units[6].center())
             session._update_target()
-            assert guide.target == units[1].united(units[6]) and not guide.action
+            assert guide.target == units[1].united(units[6]) and guide.action == 'move'
             assert session.finish() and not guide.isVisible()
             assert first.geometry() == units[1].united(units[6])
 
@@ -485,7 +485,7 @@ def check_snap_grid_and_other_presets(app):
                 assert guide.source == first_rect and guide.target is None and not guide.action
                 session.position = wall.mapToGlobal(second_rect.center())
                 session._update_target()
-                assert guide.isVisible() and (guide.source, guide.target) == (first_rect, second_rect) and not guide.action
+                assert guide.isVisible() and (guide.source, guide.target, guide.action) == (first_rect, second_rect, 'swap')
                 session.position = wall.mapToGlobal(units[0].center())
                 session._update_target()
                 assert guide.source == first_rect and guide.target is None and not guide.action

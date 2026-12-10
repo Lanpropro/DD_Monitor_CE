@@ -446,10 +446,9 @@ class Tile(QFrame):
         if (event.mimeData().hasFormat(ROOM_MIME) or event.mimeData().hasFormat(TILE_MIME)
                 or event.mimeData().hasFormat(DANMAKU_MIME)):
             event.acceptProposedAction()
-            if event.mimeData().hasFormat(TILE_MIME):
-                session = getattr(getattr(self.window(), 'sidebar', None), 'drag_session', None)
-                if session is not None and session.wall_tile_drag and event.mimeData() is session.mime:
-                    return  # The wall guide paints above the video without changing its geometry.
+            session = getattr(getattr(self.window(), 'sidebar', None), 'drag_session', None)
+            if session is not None and session.wall_pane_drag and event.mimeData() is session.mime:
+                return  # The wall guide paints above the video without changing its geometry.
             self._set_drop_active(True)
 
     def dragLeaveEvent(self, event) -> None:

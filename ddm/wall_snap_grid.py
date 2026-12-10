@@ -316,24 +316,28 @@ class WallSnapGrid:
         mime.setData(GRID_GRAB_MIME, bytes((index, dy, dx)))
         return True
 
-    def show_wall_tile_drag(self, source, receiver, mime, position):
+    def show_wall_pane_drag(self, source, receiver, mime, position):
         wall = self.wall
+        origin = QRect(source.mapTo(wall, QPoint()), source.size())
         if receiver is wall and self.interactive():
-            self.show_drag_guide(mime, wall.mapFromGlobal(position), source=source.geometry())
+            self.show_drag_guide(mime, wall.mapFromGlobal(position), source=origin)
             return
+        panes = wall.pane_danmaku
+        dragging_chat = mime.hasFormat(DANMAKU_MIME)
         target, action = None, ''
         if receiver is not source and receiver in wall.tiles:
-            target = receiver.geometry()
-        elif receiver is not None and wall.isAncestorOf(receiver):
-            panes = wall.pane_danmaku
+            if not dragging_chat or panes.can_drag_to_tile(source, receiver):
+                target = receiver.geometry()
+                action = 'swap' if receiver.room.get('room_id') else 'move'
+        elif not dragging_chat and receiver is not None and wall.isAncestorOf(receiver):
             if receiver in panes.rendered():
                 if panes.tile_drop_swaps(receiver):
                     target = panes.rectangles.get(panes.cell_at(receiver, position))
-                    action = '交换位置'
+                    action = 'swap'
                 elif is_live_danmaku_source(source.room) and panes.panel_cell(receiver) is not None:
                     target = QRect(receiver.mapTo(wall, QPoint()), receiver.size())
-                    action = '关联弹幕'
-        self.present_drag_guide((), target, source=source.geometry(), action=action)
+                    action = 'link'
+        self.present_drag_guide((), target, source=origin, action=action)
 
     def show_drag_guide(self, mime, point, *, source=None):
         if not self.interactive():
@@ -344,12 +348,12 @@ class WallSnapGrid:
         units = self.drag_units()
         plan = self._placement(mime, point)
         if isinstance(plan, _TileSwap):
-            self.present_drag_guide(units, plan.destination.geometry(), source=plan.source.geometry())
+            self.present_drag_guide(units, plan.destination.geometry(), source=plan.source.geometry(), action='swap')
             return
         target = (snap_grid.geometry(self.size, [plan.target], area, gap)[0]
                   if plan and plan.new_room not in self._orientation_checks and (source is None or plan.changed)
                   else None)
-        self.present_drag_guide(units, target, source=source)
+        self.present_drag_guide(units, target, source=source, action='move' if source is not None else '')
 
     def present_drag_guide(self, units, target, *, source=None, action=''):
         if self.guide is None:

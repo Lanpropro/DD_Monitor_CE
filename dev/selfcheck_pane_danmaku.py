@@ -1702,6 +1702,47 @@ class PaneDanmakuTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '录制'):
             window.configure_wall_panes({panes.cell_for_tile(second): None})
 
+    def test_docked_danmaku_drag_has_wall_guides_and_moves_the_panel(self):
+        for layout, action in (('dm_main2', 'swap'), ('custom_grid9', 'move')):
+            with self.subTest(layout=layout):
+                window = self.wall_window()
+                wall, panes = window.wall, window.wall.pane_danmaku
+                window._on_layout_changed(layout)
+                if layout == 'custom_grid9':
+                    window.configure_wall_panes({0: -1})
+                    panel = panes.panels[0]
+                    occupied = [tile.geometry() for tile in wall.tiles if tile.isVisible()] + [panel.geometry()]
+                    destination = next(rect for rect in wall.snap_grid.drag_units()
+                                       if not any(rect.intersects(used) for used in occupied))
+                    receiver = wall
+                else:
+                    panel = wall.danmaku
+                    target = wall.tiles[0]
+                    destination = target.geometry()
+                    receiver = target.video
+                source = panel.geometry()
+                point = panel.rect().topLeft() + QPoint(32, 12)
+                move = point + QPoint(25, 0)
+                session = window.sidebar.drag_session
+                with patch('ddm.danmaku_widgets.QDrag') as native_drag, \
+                        patch('ddm.sidebar_drag.widget_at', return_value=panel.header) as hit:
+                    QTest.mousePress(panel, Qt.LeftButton, pos=point)
+                    event = QMouseEvent(QEvent.MouseMove, QPointF(move), QPointF(panel.mapToGlobal(move)),
+                                        Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
+                    self.app.sendEvent(panel, event)
+                    self.assertIs(session.source, panel)
+                    native_drag.assert_not_called()
+                    guide = wall.snap_grid.guide
+                    self.assertEqual((guide.source, guide.target), (source, None))
+                    self.assertIsNone(session.ghost)
+                    hit.return_value = receiver
+                    session.position = wall.mapToGlobal(destination.center())
+                    session._update_target()
+                    self.assertEqual((guide.target, guide.action), (destination, action))
+                    self.assertTrue(session.finish())
+                    self.assertFalse(guide.isVisible())
+                    self.assertEqual(panel.geometry(), destination)
+
     def test_video_drop_uses_independent_settings_for_linked_and_unlinked_panes(self):
         window = self.wall_window()
         wall, panes = window.wall, window.wall.pane_danmaku

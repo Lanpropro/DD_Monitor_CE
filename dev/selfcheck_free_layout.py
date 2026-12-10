@@ -2571,6 +2571,41 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertTrue(video.paused)
         self.assertEqual(read_drawing(path.read_text(encoding='utf-8'))[1]['横屏'], [first, second, chat])
 
+    def test_danmaku_drag_guides_skip_locked_free_layout_panes(self):
+        w = self.host(2, '2x2')
+        first = Pane('画面', 1, (0, 0, 390, 720), locked=True)
+        second = Pane('画面', 2, (410, 0, 690, 620))
+        chat = Pane('弹幕', 1, (710, 0, 990, 450), source=1)
+        key, _, _ = self.save_design(w, [first, second, chat])
+        self.assertTrue(w.layout_presets.apply(key))
+        wall = w.wall
+        locked, target = wall.tiles
+        panel = wall.pane_danmaku.panels[2]
+        origin, destination = panel.geometry(), target.geometry()
+        session = w.sidebar.drag_session
+        point = QPoint(26, 12)
+        move = point + QPoint(25, 0)
+        with patch('ddm.sidebar_drag.widget_at', return_value=panel.header) as hit:
+            QTest.mousePress(panel, Qt.LeftButton, pos=point)
+            event = QMouseEvent(QEvent.MouseMove, QPointF(move), QPointF(panel.mapToGlobal(move)),
+                                Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
+            APP.sendEvent(panel, event)
+            self.assertIs(session.source, panel)
+            guide = wall.snap_grid.guide
+            hit.return_value = locked.video
+            session.position = locked.mapToGlobal(locked.rect().center())
+            session._update_target()
+            self.assertEqual((guide.source, guide.target, guide.action), (origin, None, ''))
+            hit.return_value = target.video
+            session.position = target.mapToGlobal(target.rect().center())
+            session._update_target()
+            self.assertEqual((guide.source, guide.target, guide.action), (origin, destination, 'swap'))
+            self.assertTrue(session.finish())
+        self.assertFalse(guide.isVisible())
+        self.assertEqual(panel.geometry(), destination)
+        self.assertIs(wall.pane_danmaku.target(panel), locked)
+        self.assertEqual(tuple(p.box for p in wall.free_page.panes), (first.box, chat.box, second.box))
+
     def test_chat_only_and_invalid_edit_do_not_allocate_players(self):
         w = self.host(2, '2x2')
         key, _, path = self.save_design(w, [Pane('弹幕', 3, (0, 0, 1000, 1000))])

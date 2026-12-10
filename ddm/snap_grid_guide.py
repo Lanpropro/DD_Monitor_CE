@@ -1,9 +1,18 @@
 """Input-transparent drag guides drawn over the native video surfaces."""
-from PySide6.QtCore import QPoint, QRect, QRectF, Qt
+from PySide6.QtCore import QByteArray, QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
 from . import theme
+from .sidebar_navigation import PATHS
+
+
+DROP_ICONS = {
+    'swap': ('交换位置', PATHS['replace']),
+    'move': ('移到这里', '<path d="M4 12h15m-5-5 5 5-5 5"/>'),
+    'link': ('关联弹幕', '<path d="m9 15 6-6m-7 4-2 2a3.5 3.5 0 0 0 5 5l2-2m-2-12 2-2a3.5 3.5 0 0 1 5 5l-2 2"/>'),
+}
 
 
 class SnapGridGuide(QWidget):
@@ -25,6 +34,7 @@ class SnapGridGuide(QWidget):
         action = action if target is not None else ''
         if (units, source, target, action) != (self.units, self.source, self.target, self.action):
             self.units, self.source, self.target, self.action = units, source, target, action
+            self.setAccessibleName(DROP_ICONS[action][0] if action else '')
             self.update()
         if not self.isVisible():
             self.show()
@@ -64,19 +74,18 @@ class SnapGridGuide(QWidget):
                     self._paint_action(painter, target)
 
     def _paint_action(self, painter, target):
-        metrics = painter.fontMetrics()
-        margin, padding = 7, 8
-        height = metrics.height() + padding
-        available = int(target.width()) - 2 * (margin + padding)
-        if available < metrics.horizontalAdvance('…') or target.height() < height + 2 * margin:
+        size, inset = 24, 4
+        if target.width() < size + 2 * inset or target.height() < size + 2 * inset:
             return
-        text = metrics.elidedText(self.action, Qt.ElideRight, available)
-        width = metrics.horizontalAdvance(text) + 2 * padding
-        badge = QRectF(target.right() - margin - width, target.top() + margin, width, height)
+        badge = QRectF(target.right() - inset - size, target.center().y() - size / 2, size, size)
         background = theme.qcolor(theme.ELEVATED)
         background.setAlpha(245)
-        painter.setPen(Qt.NoPen)
+        painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1))
         painter.setBrush(background)
-        painter.drawRoundedRect(badge, height / 2, height / 2)
-        painter.setPen(theme.qcolor(theme.TEXT1))
-        painter.drawText(badge, Qt.AlignCenter, text)
+        painter.drawRoundedRect(badge, 6, 6)
+        color = theme.qcolor(theme.TEXT1)
+        path = DROP_ICONS[self.action][1]
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+               f'fill="none" stroke="{color.name()}" stroke-width="1.8" stroke-linecap="round" '
+               f'stroke-linejoin="round">{path}</svg>')
+        QSvgRenderer(QByteArray(svg.encode())).render(painter, badge.adjusted(4, 4, -4, -4))

@@ -351,7 +351,8 @@ class CardDropTests(unittest.TestCase):
 
             hit.return_value = target.video
             session._update_target()
-            self.assertEqual((guide.target, guide.action), (target.geometry(), ''))
+            self.assertEqual((guide.target, guide.action), (target.geometry(), 'swap'))
+            self.assertEqual(guide.accessibleName(), '交换位置')
             self.assertFalse(target.property('dropActive'))
             self.assertTrue(guide.testAttribute(Qt.WA_TransparentForMouseEvents))
             pixels = guide.grab().toImage()
@@ -367,14 +368,14 @@ class CardDropTests(unittest.TestCase):
 
             target.room.clear()
             session._update_target()
-            self.assertEqual((guide.target, guide.action), (target.geometry(), ''))
+            self.assertEqual((guide.target, guide.action), (target.geometry(), 'move'))
 
             hit.return_value = chat.video
             session._update_target()
-            self.assertEqual((guide.target, guide.action), (chat.geometry(), '关联弹幕'))
+            self.assertEqual((guide.target, guide.action), (chat.geometry(), 'link'))
             wall.pane_danmaku.tile_drop_swaps.return_value = True
             session._update_target()
-            self.assertEqual((guide.target, guide.action), (chat.geometry(), '交换位置'))
+            self.assertEqual((guide.target, guide.action), (chat.geometry(), 'swap'))
 
             for outside in (self.tile.video, self.sidebar):
                 hit.return_value = outside

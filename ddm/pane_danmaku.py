@@ -677,16 +677,31 @@ class PaneDanmaku:
                 entry.cell += count
                 entry.reserved = tuple(cell + count for cell in entry.reserved)
 
+    def can_drag_to_tile(self, panel, tile):
+        cell, destination = self.panel_cell(panel), self.cell_for_tile(tile)
+        if cell is None or destination is None or destination in self.bindings():
+            return False
+        if self.wall.free_page:
+            return self._free_exchange(cell, destination) is not None
+        return True
+
+    def _free_exchange(self, cell, destination):
+        if destination is None or self.panels.get(cell) in self.floating:
+            return None
+        wall = self.wall
+        displayed = wall.layout_control.free_presentation(wall._corner_area())
+        if candidate := displayed.exchanged(cell, destination):
+            return candidate, displayed is not wall.free_page
+        return None
+
     def move(self, cell, tile):
         wall = self.wall
         destination = self.cell_for_tile(tile)
         if wall.free_page:
-            if destination is None or self.panels.get(cell) in self.floating:
-                return
-            displayed = wall.layout_control.free_presentation(wall._corner_area())
-            if candidate := displayed.exchanged(cell, destination):
+            if exchange := self._free_exchange(cell, destination):
+                candidate, collapsed = exchange
                 wall._cancel_border_drag()
-                wall.layout_control.commit_free_geometry(candidate, collapsed=displayed is not wall.free_page)
+                wall.layout_control.commit_free_geometry(candidate, collapsed=collapsed)
             return
         bindings = dict(self.bindings())
         if cell not in bindings or destination is None or destination in bindings:
