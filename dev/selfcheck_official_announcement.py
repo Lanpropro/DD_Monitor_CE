@@ -1,11 +1,11 @@
 """Startup announcements use one background request and one notification per ID."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from threading import Thread
+from threading import Event, Thread, Timer
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QTimer, QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -34,24 +34,46 @@ def check_parsing():
     assert bulletin.parse_announcement(b' ' * (bulletin.MAX_RESPONSE_BYTES + 1)) is None
 
 
+def check_https_redirect():
+    response = Mock(is_redirect=True, url="https://example.test/feed")
+    response.headers = {"Location": "/new-feed"}
+    bulletin._check_redirect(response)
+    response.close.assert_not_called()
+    response.headers = {"Location": "http://example.test/feed"}
+    try:
+        bulletin._check_redirect(response)
+    except ValueError:
+        response.close.assert_called_once()
+    else:
+        raise AssertionError("HTTPS announcement accepted an HTTP redirect")
+
+
 def main():
     app = QApplication([])
     app.setStyleSheet(theme.qss())
     app.setQuitOnLastWindowClosed(False)
     check_parsing()
+    check_https_redirect()
     paths = []
+    pending, release_pending = Event(), Event()
     responses = {
         "/active": (200, json.dumps(ANNOUNCEMENT).encode()),
         "/empty": (200, b"null"),
         "/missing": (404, b""),
+        "/oversize": (200, b" " * (bulletin.MAX_RESPONSE_BYTES + 1)),
+        "/pending": (200, json.dumps(ANNOUNCEMENT).encode()),
     }
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             paths.append(self.path)
+            if self.path == "/pending":
+                pending.set()
+                release_pending.wait(2)
             status, payload = responses[self.path]
             self.send_response(status)
-            self.send_header("Content-Length", str(len(payload)))
+            if self.path != "/oversize":
+                self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
 
@@ -62,7 +84,7 @@ def main():
         worker = Thread(target=server.serve_forever, daemon=True)
         worker.start()
 
-        def launch(path, state, *, visible=False):
+        def launch(path, state, *, visible=False, wait=True):
             host = QWidget()
             host._closing = False
             host._save_timer = Mock()
@@ -76,12 +98,13 @@ def main():
             with patch.object(bulletin, "ANNOUNCEMENT_URL", f"http://127.0.0.1:{server.server_port}{path}"):
                 controller.check_official_announcement()
                 controller.check_official_announcement()
-            for _ in range(100):
-                if controller.official_announcement.reply is None:
-                    break
-                QTest.qWait(20)
-            assert controller.official_announcement.reply is None, path
-            controller.check_official_announcement()
+            if wait:
+                for _ in range(250):
+                    if controller.official_announcement.task is None:
+                        break
+                    QTest.qWait(20)
+                assert controller.official_announcement.task is None, path
+                controller.check_official_announcement()
             return host, controller
 
         try:
@@ -136,17 +159,37 @@ def main():
             host.close()
             host.deleteLater()
 
-            for path, saved in (("/active", state.copy()), ("/empty", {}), ("/missing", {})):
+            for path, saved in (("/active", state.copy()), ("/empty", {}), ("/missing", {}), ("/oversize", {})):
                 host, controller = launch(path, saved)
                 assert not host.sidebar.notification_button.center.entries
                 host._save_timer.start.assert_not_called()
                 host.deleteLater()
+
+            host, controller = launch("/pending", {}, wait=False)
+            heartbeat = Event()
+            QTimer.singleShot(0, heartbeat.set)
+            for _ in range(100):
+                if pending.is_set() and heartbeat.is_set():
+                    break
+                QTest.qWait(10)
+            assert pending.is_set() and heartbeat.is_set()
+            assert controller.official_announcement.task.isRunning()
+            timer = Timer(.05, release_pending.set)
+            timer.start()
+            controller.cancel_official_announcement()
+            timer.join()
+            QTest.qWait(20)
+            assert not host.sidebar.notification_button.center.entries
+            host._save_timer.start.assert_not_called()
+            host.deleteLater()
+
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-            assert paths == ["/active", "/active", "/empty", "/missing"], paths
+            assert paths == ["/active", "/active", "/empty", "/missing", "/oversize", "/pending"], paths
         finally:
+            release_pending.set()
             server.shutdown()
             worker.join()
-    print("PASS: startup-only request, deduplication, read-only details, empty feed and failed request")
+    print("PASS: background fetch, cancellation, HTTPS redirect policy, size limit, and announcement display")
 
 
 if __name__ == "__main__":
