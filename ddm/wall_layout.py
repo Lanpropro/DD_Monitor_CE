@@ -237,6 +237,34 @@ class WallLayout:
                 wall.paneConfigurationChanged.emit()
         wall.layoutRatiosChanged.emit()
 
+    def remove_free_panes(self, cells):
+        wall = self.host
+        host = wall.window()
+        previous = wall.free_page
+        removed = [wall.tiles[cell] for cell in sorted(cells) if cell < previous.video_count]
+        if not host.room_preset_control.confirm_removed_recordings(removed, '移除绘制格子'):
+            return False
+        keep = {cell: index for index, cell in enumerate(i for i in range(len(previous.panes))
+                                                        if i not in cells)}
+        sources = {previous.panes[i].number for i in cells if i < previous.video_count}
+        panes = [pane for index, pane in enumerate(previous.panes) if index in keep]
+        page = previous.with_panes([replace(pane, source=0) if pane.source in sources else pane for pane in panes])
+        wall._cancel_border_drag()
+        wall.pane_danmaku.remap_free_panels(keep)
+        wall.free_page = wall.free_layouts.applied[wall.layout_id] = page
+        wall.tiles[:] = [tile for tile in wall.tiles if tile not in removed]
+        for tile in removed:
+            host._clear_tile_room(tile)
+            if tile in host.recorder.sessions:
+                tile.hide()
+                host._preset_retired_tiles.add(tile)
+            else:
+                wall._drop_tile(tile)
+        wall.relayout(force=True)
+        wall.paneConfigurationChanged.emit()
+        wall.layoutRatiosChanged.emit()
+        return True
+
     def relayout_free(self, apply_visibility=False):
         host = self.host
         if host.picture_in_picture_tiles is not None or host._fullscreen_layout_pending:

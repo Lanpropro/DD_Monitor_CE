@@ -31,8 +31,10 @@ class DrawingDraft:
         portrait = host.sidebar.side == 'top'
         direction = '竖屏' if portrait else '横屏'
         key = f"{_DRAFT_LAYOUT}:{'portrait' if portrait else 'landscape'}"
-        draft = cls.load(presets.free.directory) or cls('我的布局', blank(), set(), {}, {}, {},
-                                                        {d: {} for d in DIRECTIONS}, direction, False)
+        saved = cls.load(presets.free.directory)
+        draft = saved or cls('我的布局', blank(), set(), {}, {}, {},
+                             {d: {} for d in DIRECTIONS}, direction, False)
+        resume_blank = saved is not None and saved.direction == direction and not saved.pages[direction]
         draft.direction = direction
         if wall.layout_id == key:
             return draft, key
@@ -44,6 +46,9 @@ class DrawingDraft:
         page = draft.page(direction)
         if page and not duplicate_rooms and page.video_count >= len(rooms) and len(page.sources) >= chats:
             placement = draft.resume_rooms(page, rooms)
+        elif resume_blank and not rooms and not chats:
+            page = FreePage.ordered(draft.name.strip() or '我的布局', [])
+            placement = {}
         else:
             page = draft.capture_page(wall, tiles, chats)
             placement = {pane.number: str(tile.room['room_id'])

@@ -38,8 +38,6 @@ class FreePage:
         if not isinstance(state, dict) or not isinstance(state.get('name'), str) or not state['name'].strip():
             raise ValueError('自由布局名称无效')
         panes = decode_panes(state.get('panes'))
-        if not panes:
-            raise ValueError('自由布局为空')
         return cls.ordered(state['name'], panes, state.get('fitted', True), layout_aspect(state.get('aspect')),
                            CollapsedLayout.read(state.get('collapsed'), panes))
 
@@ -169,10 +167,9 @@ class FreePage:
             raise ValueError(reason)
         collapsed = self.collapsed
         if collapsed is not None:
-            known = {(kind, number) for kind, number, _ in collapsed.boxes}
-            added = ((p.kind, p.number, p.box) for p in panes if (p.kind, p.number) not in known)
-            boxes = (*collapsed.boxes, *added)
-            collapsed = replace(collapsed, boxes=tuple(sorted(boxes)))
+            old = {(kind, number): box for kind, number, box in collapsed.boxes}
+            boxes = tuple(sorted((p.kind, p.number, old.get((p.kind, p.number), p.box)) for p in panes))
+            collapsed = replace(collapsed, boxes=boxes)
             if collapsed.apply(panes) is None:
                 collapsed = None
         return self.ordered(self.name, panes, self.fitted, self.aspect, collapsed)
@@ -243,8 +240,8 @@ class FreeLayouts:
         """Write the current wall into its template, keeping the other orientation."""
         match = PAGE_KEY.fullmatch(key)
         page = self.applied.get(key)
-        if not match or page is None:
-            raise ValueError('当前没有可保存的自由布局')
+        if not match or page is None or not page.panes:
+            raise ValueError('当前没有可保存的格子')
         path = self.directory / (match[1] + '.json')
         try:
             name, pages, fitted, aspects, collapsed = read_drawing(path.read_text(encoding='utf-8-sig'))

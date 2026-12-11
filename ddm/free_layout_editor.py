@@ -428,7 +428,7 @@ class FreeLayoutEditor(QDialog):
             self.live = LiveWallEditing(self)
             self.views.hide()
             self.name.setReadOnly(draft is None)
-            for button in (self.delete, self.undo_button, self.preview):
+            for button in (self.undo_button, self.preview):
                 button.hide()
         self.sync(0)
 
@@ -1050,6 +1050,7 @@ class FreeLayoutEditor(QDialog):
 
     def delete_selected(self):
         if self.live:
+            self.live.delete_selected()
             return
         panes = self.panes
         for index in sorted(self.canvas.indices, reverse=True):

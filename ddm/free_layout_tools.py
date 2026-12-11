@@ -262,6 +262,7 @@ class DrawerHandle(QAbstractButton):
         if event.button() == Qt.LeftButton:
             self.press_at = self.pointer(event)
             self.start_extent = self.drawer.extent() if self.drawer.body.isVisible() else 0
+            self.drag_limit = self.drawer.full_extent()
             self.dragging = False
         super().mousePressEvent(event)
 
@@ -272,10 +273,15 @@ class DrawerHandle(QAbstractButton):
                 self.dragging = True
                 self.single_click.stop()
                 self.drawer.slide.stop()
-                self.drawer.body.show()
-                self.drawer.set_extent(round(max(0, min(self.drawer.open_extent(), self.start_extent+delta))))
+                size = self.drag_extent(event)
+                self.drawer.set_extent(size)
+                self.drawer.body.setVisible(size > 0)
+                event.accept()
                 return
         super().mouseMoveEvent(event)
+
+    def drag_extent(self, event):
+        return round(max(0, min(self.drag_limit, self.start_extent + self.press_at - self.pointer(event))))
 
     def mouseDoubleClickEvent(self, event):
         if event.button() != Qt.LeftButton:
@@ -289,12 +295,12 @@ class DrawerHandle(QAbstractButton):
 
     def mouseReleaseEvent(self, event):
         if self.dragging and event.button() == Qt.LeftButton:
+            size = self.drag_extent(event)
             self.setDown(False)
-            self.setChecked(self.pointer(event) < self.press_at)
-            self.drawer.target_extent = -1
-            self.drawer.toggle_tools(self.isChecked())
             self.dragging = False
             self.press_at = None
+            self.drawer.finish_drag(size)
+            event.accept()
             return
         if event.button() == Qt.LeftButton and self.isDown() and self.hitButton(event.position().toPoint()):
             # Keep the handle under the pointer during the double-click interval.
@@ -327,6 +333,7 @@ class DrawingDrawer(QFrame):
         self.portrait_sidebar = self.sidebar.presentation_control.orientation.portrait
         self.restore_collapsed = False
         self.fully_open = False
+        self.manual_extent = None
         self.portrait = False
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         box = QBoxLayout(QBoxLayout.TopToBottom, self)
@@ -416,9 +423,18 @@ class DrawingDrawer(QFrame):
 
     def toggle_tools(self, _checked):
         self.fully_open = False
+        self.manual_extent = None
         self.apply_toggle()
 
+    def finish_drag(self, size):
+        self.fully_open = False
+        self.manual_extent = size or None
+        self.target_extent = -1
+        self.toggle.setChecked(bool(size))
+        self.sync()
+
     def toggle_full_extent(self):
+        self.manual_extent = None
         sidebar_open = not self.sidebar.collapsed
         already_full = (sidebar_open and self.toggle.isChecked() and
                         (self.fully_open or self.target_extent >= self.full_extent()))
@@ -440,6 +456,7 @@ class DrawingDrawer(QFrame):
             return
         self.slide.stop()
         self.target_extent = -1
+        self.manual_extent = None
         self.portrait = portrait
         self.setMinimumWidth(0)
         self.setMaximumWidth(16_777_215)
@@ -507,6 +524,8 @@ class DrawingDrawer(QFrame):
         return max(standard, min(content, available))
 
     def sync(self, animate=False):
+        if self.toggle.dragging:
+            return
         sb = self.sidebar
         if self.portrait:
             self.setFixedHeight(26 if sb.collapsed else sb.scroll.minimumHeight())
@@ -514,7 +533,14 @@ class DrawingDrawer(QFrame):
         label = '收起绘制工具' if expanded else '展开绘制工具'
         self.toggle.setToolTip(label + ' · 双击完全展开或收起')
         self.toggle.setAccessibleName(label)
-        target = (self.full_extent() if self.fully_open else self.open_extent()) if expanded else 0
+        target = 0
+        if expanded:
+            if self.fully_open:
+                target = self.full_extent()
+            elif self.manual_extent is not None:
+                target = min(self.manual_extent, self.full_extent())
+            else:
+                target = self.open_extent()
         if target == self.target_extent:
             return
         current = self.extent() if not self.body.isHidden() else 0

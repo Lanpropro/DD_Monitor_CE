@@ -46,14 +46,6 @@ from .tile_presentation import TilePresentation
 from .tile_context_menu import TileContextMenu
 
 
-def _move_drawing_pane(tile, receiver, event):
-    borders = getattr(tile.parentWidget(), '_border_interaction', None)
-    if borders is not None and borders.move_tile(tile, receiver, getattr(tile, '_press_pos', None), event):
-        tile._press_pos = None
-        return True
-    return False
-
-
 class Tile(QFrame):
     """一个播放格子：画面 + 底部信息条 + 独立控制。"""
 
@@ -490,15 +482,8 @@ class Tile(QFrame):
         self._press_pos = event.pos() if event.button() == Qt.LeftButton else None
         super().mousePressEvent(event)
 
-    def _finish_drawing_pane(self, event):
-        borders = getattr(self.parentWidget(), '_border_interaction', None)
-        return borders is not None and borders.finish_tile(self, event)
-
     def mouseMoveEvent(self, event) -> None:
-        """拖动画面本身可以移动绘制格子或交换播放位置。"""
-        if _move_drawing_pane(self, self, event):
-            event.accept()
-            return
+        """拖动画面本身可以和其他格子交换位置。"""
         room_id = str(self.room.get("room_id") or "")
         if not room_id or not (event.buttons() & Qt.LeftButton):
             self._press_pos = None
@@ -771,20 +756,7 @@ class Tile(QFrame):
         """
         return self.presentation_control.layout_controls()
 
-    def _cancel_drawing_pane(self, event):
-        if event.type() not in (QEvent.KeyPress, QEvent.ShortcutOverride) or event.key() != Qt.Key_Escape:
-            return False
-        borders = getattr(self.parentWidget(), '_border_interaction', None)
-        if borders is None or not borders.dragging_tile(self):
-            return False
-        if event.type() == QEvent.KeyPress:
-            borders.cancel()
-        event.accept()
-        return True
-
     def event(self, event) -> bool:
-        if self._cancel_drawing_pane(event):
-            return True
         result = super().event(event)
         kind = event.type()
         if (kind == QEvent.Type.DevicePixelRatioChange
@@ -798,11 +770,6 @@ class Tile(QFrame):
 
     def eventFilter(self, watched, event) -> bool:
         if watched is self.video:
-            if self._cancel_drawing_pane(event):
-                return True
-            if event.type() == QEvent.MouseMove and _move_drawing_pane(self, watched, event):
-                event.accept()
-                return True
             if (event.type() in (QEvent.Enter, QEvent.MouseMove) and not self._overlay_visible
                     and not self.property('fullscreen') and not self.property('pictureInPicture')):
                 self._poll_control_hover()
@@ -813,11 +780,9 @@ class Tile(QFrame):
                     self.activateWindow()
                     self.setFocus(Qt.MouseFocusReason)
                 self._press_pos = self.mapFromGlobal(event.globalPosition().toPoint())
-            elif event.type() == QEvent.MouseButtonRelease:
-                if (event.button() == Qt.LeftButton and self._finish_drawing_pane(event)
-                        or self._open_clicked_danmaku(event)):
-                    event.accept()
-                    return True
+            elif event.type() == QEvent.MouseButtonRelease and self._open_clicked_danmaku(event):
+                event.accept()
+                return True
         if watched in (self.volume_button, self.volume_menu):
             if (event.type() == QEvent.ContextMenu and watched is self.volume_button
                     and event.reason() == QContextMenuEvent.Mouse and self.room.get("room_id")):
@@ -1003,7 +968,7 @@ class Tile(QFrame):
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
-            if self._finish_drawing_pane(event) or self._open_clicked_danmaku(event):
+            if self._open_clicked_danmaku(event):
                 event.accept()
                 return
             self.clicked.emit(self.room)

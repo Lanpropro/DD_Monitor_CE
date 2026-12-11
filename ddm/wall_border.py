@@ -316,34 +316,6 @@ class WallBorderInteraction(QObject):
             self.drag['proportional'] = bool(modifiers & Qt.ShiftModifier or
                                              self.drawing_active and self.drawing.canvas.aspect_locked)
 
-    def move_tile(self, tile, receiver, start, event):
-        if not self.drawing_active or not event.buttons() & Qt.LeftButton:
-            return False
-        position = event.globalPosition().toPoint()
-        if not self.dragging_tile(tile):
-            if start is None or (tile.mapFromGlobal(position) - start).manhattanLength() < QApplication.startDragDistance():
-                return False
-            cell = self.wall.pane_danmaku.cell_for_tile(tile)
-            if cell is None:
-                return False
-            border = self.wall._pane_borders.get(tile)
-            area = tile.video.geometry() if receiver is tile.video and tile.video.isVisible() else tile.rect()
-            edges = border.edges_at(start, area=area, margin=9) if border else {}
-            self.begin_free(receiver, cell, edges or 'move', tile.mapToGlobal(start))
-        self.set_resize_modifiers(event.modifiers())
-        self.move(position)
-        return True
-
-    def dragging_tile(self, tile):
-        return self.drag is not None and self.drag['border'] in (tile, tile.video)
-
-    def finish_tile(self, tile, event):
-        if not self.dragging_tile(tile):
-            return False
-        self.set_resize_modifiers(event.modifiers())
-        self.finish(self.drag['border'], event.globalPosition().toPoint())
-        return True
-
     def move(self, position):
         if self.drag is None:
             return

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication
 from . import theme
 from .free_layout import grid_marks
 from .free_layout_canvas import LayoutCanvas
+from .free_layout_input import DrawingWallInput
 from .ui import ActionButton
 
 
@@ -113,10 +114,12 @@ class LiveWallEditing(QObject):
         self.wall = wall = editor.host.wall
         self.canvas = editor.canvas
         self.handle = MoveHandle(wall)
+        self.input = DrawingWallInput(self)
         self.target = None
         self.draft_tiles = ()
         self.lock = editor.icon_button(editor.pane_actions, '锁定格子', 'unlock', self.toggle_lock)
         self.lock.setCheckable(True)
+        editor.pane_actions.addWidget(editor.delete)
         self.exchange = editor.button(editor.drawer.commands, '与画面格换位', self.open_exchange_menu)
         editor.pick.setText('点选画面格边框')
         editor.drawer.toggle.toggled.connect(self.drawer_toggled)
@@ -155,16 +158,19 @@ class LiveWallEditing(QObject):
 
     def shown(self):
         self.wall._border_interaction.drawing = self
+        QApplication.instance().installEventFilter(self.input)
         draft = self.editor.drawing_draft
         self.editor.name.setText(draft.name if draft else self.wall.free_page.name)
         self.refresh()
 
     def detach(self):
+        QApplication.instance().removeEventFilter(self.input)
         if self.wall._border_interaction.drawing is self:
             self.wall._border_interaction.drawing = None
         self.hidden()
 
     def hidden(self):
+        self.input.cancel()
         self.wall._cancel_border_drag()
         self.canvas.reset_gesture()
         self.set_handle_target(None)
@@ -203,7 +209,7 @@ class LiveWallEditing(QObject):
         self.editor.sync(pick, indices)
 
     def select_border(self, index):
-        if not self.being_shown():
+        if not self.editing_wall():
             return
         if self.editor.picking:
             self.canvas.selected.emit(index)
@@ -316,6 +322,19 @@ class LiveWallEditing(QObject):
             if page.collapsed is not None and candidate.collapsed is None:
                 message = '格子已加入当前墙。关注栏收起时自动排布。'
             editor.hint.setText(message)
+
+    def delete_selected(self):
+        selected = self.canvas.indices
+        if not selected:
+            return
+        if any(self.presentation.panes[index].locked for index in selected):
+            self.editor.hint.setText('请先解锁要移除的格子')
+            return
+        self.set_handle_target(None)
+        if self.wall.layout_control.remove_free_panes(selected):
+            self.editor.sync()
+        else:
+            self.update_handle()
 
     def toggle_lock(self):
         index = self.canvas.index
