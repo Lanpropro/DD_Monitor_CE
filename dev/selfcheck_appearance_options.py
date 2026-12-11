@@ -436,7 +436,7 @@ class AppearanceOptionsTests(unittest.TestCase):
         from types import SimpleNamespace
         from ddm.skin_settings import SkinSettings
         from ddm.skins import SkinController
-        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'REPO', directory):
+        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'DATA_ROOT', directory):
             folder = Path(directory) / 'utils/skins'
             folder.mkdir(parents=True)
             image = QImage(100, 60, QImage.Format_RGB32)
@@ -575,7 +575,7 @@ class AppearanceOptionsTests(unittest.TestCase):
         from ddm.skin_settings import SkinSettings
         from types import SimpleNamespace
 
-        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'REPO', directory):
+        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'DATA_ROOT', directory):
             root = QWidget()
             root.setObjectName('Root')
             sidebar = QWidget(root)
@@ -659,7 +659,7 @@ class AppearanceOptionsTests(unittest.TestCase):
         from PySide6.QtGui import QDragEnterEvent, QDropEvent
         from PySide6.QtTest import QSignalSpy
         from ddm.skin_gallery import SkinGallery
-        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'REPO', directory):
+        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'DATA_ROOT', directory):
             folder = Path(directory) / 'utils/skins'
             folder.mkdir(parents=True)
             image = QImage(100, 300, QImage.Format_RGB32)
