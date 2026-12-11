@@ -70,6 +70,12 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--plugin-worker"]:
     from ddm.plugin_worker import run_worker
     raise SystemExit(run_worker(sys.argv[2], sys.argv[3]))
 
+if __name__ == "__main__" and sys.platform == 'win32' and getattr(sys, "frozen", False):
+    from ddm.data_paths import user_home
+    from ddm.restart_handoff import update_in_progress
+    if update_in_progress(user_home() / 'runtime'):
+        raise SystemExit(0)
+
 PROJ = os.path.dirname(os.path.abspath(__file__))
 os.chdir(PROJ)                       # 配置、日志、头像缓存都按这个目录算
 if PROJ not in sys.path:
@@ -94,6 +100,9 @@ except (OSError, ValueError) as error:
 if __name__ == "__main__":
     from ddm import diagnostics
     diagnostics.start(os.path.join(config.data_root(), 'logs'))
+    if sys.argv[1:2] == ['--wait-plugin-uninstall']:
+        from ddm.plugin_packages import wait_for_removal_restart
+        wait_for_removal_restart(sys.argv)
 
 from ddm.app import main         # noqa: E402
 

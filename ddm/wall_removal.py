@@ -149,7 +149,9 @@ class RemovalMenu(QFrame):
         button.setText(label + ('\n' + status if status else ''))
 
     def rebuild(self):
-        self.layout_name.setText(layouts.BY_ID[self.controller.host.wall.layout_id]['name'] + ' · 点击格子选择移除')
+        wall = self.controller.host.wall
+        name = wall.free_page.name if wall.free_page else layouts.BY_ID[wall.layout_id]['name']
+        self.layout_name.setText(name + ' · 点击格子选择移除')
         self.preview.rebuild()
         while self.hidden_box.count():
             item = self.hidden_box.takeAt(0)

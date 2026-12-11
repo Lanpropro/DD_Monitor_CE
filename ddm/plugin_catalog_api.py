@@ -8,7 +8,7 @@ import time
 import zipfile
 from types import SimpleNamespace
 import requests
-from . import image_cache
+from . import image_cache, plugin_delta
 from .cache_cleanup import store_catalog
 from .update_version import PLUGIN_VERSION_PATTERN, plugin_version_key, version_key
 from .plugin_manifest import PLUGIN_ID, UNLISTED_STORE_PLUGINS, read_manifest
@@ -48,11 +48,11 @@ def _package_metadata(path, plugin_id, plugin_version):
             'icon_png': package_icon(folder, manifest.get('icon'))}
 
 
-def plugin_catalog(client, current_version, cache=None, *, include_preview=False):
+def plugin_catalog(client, current_version, cache=None, *, include_preview=False, cancelled=lambda: False):
     from . import online as api
     try:
-        published = (api.releases(api.PLUGIN_REPOSITORY, client, cache=cache, include_preview=True)
-                     if include_preview else api.releases(api.PLUGIN_REPOSITORY, client, cache=cache))
+        published = api.releases(api.PLUGIN_REPOSITORY, client, cache=cache,
+                                 include_preview=include_preview, cancelled=cancelled)
     except requests.RequestException as error:
         if isinstance(error, GitHubRateLimit) and cache is not None:
             cache['retry_at'] = error.retry_at
@@ -83,10 +83,12 @@ def plugin_catalog(client, current_version, cache=None, *, include_preview=False
     saved = {offer['id']: offer for offer in (cache or {}).get('offers', [])}
     offers = []
     for plugin_id, channels in candidates.items():
+        if cancelled():
+            raise InterruptedError('插件目录查询已取消')
         primary = max(channels.values(), key=lambda item: (plugin_version_key(item[0]), not item[3]))
-        offer = _verified_offer(client, current_version, plugin_id, primary, saved.get(plugin_id, {}))
+        offer = _verified_offer(client, current_version, plugin_id, primary, saved.get(plugin_id, {}), cancelled)
         if offer['prerelease'] and not offer['available'] and False in channels:
-            stable = _verified_offer(client, current_version, plugin_id, channels[False], saved.get(plugin_id, {}))
+            stable = _verified_offer(client, current_version, plugin_id, channels[False], saved.get(plugin_id, {}), cancelled)
             if stable['available']:
                 offer = stable
         offers.append(offer)
@@ -95,7 +97,7 @@ def plugin_catalog(client, current_version, cache=None, *, include_preview=False
     return offers
 
 
-def _verified_offer(client, current_version, plugin_id, candidate, previous):
+def _verified_offer(client, current_version, plugin_id, candidate, previous, cancelled):
     from . import online as api
     plugin_version, asset, release, prerelease = candidate
     offer = {'id': plugin_id, 'name': plugin_id, 'description': '',
@@ -105,19 +107,41 @@ def _verified_offer(client, current_version, plugin_id, candidate, previous):
              'prerelease': prerelease}
     try:
         info = api.asset_info(asset, api.PLUGIN_REPOSITORY)
+        companions = plugin_delta.companion_assets(info, release)
         if (previous.get('version') == plugin_version and
                 all(previous.get(key) == info[key] for key in ('url', 'sha256', 'size')) and
+                previous.get('companions', {}) == companions and
                 all(key in previous for key in _PACKAGE_METADATA) and
                 (previous.get('available') or previous.get('reason', '').startswith('请先更新本体至 '))):
             offer.update({key: previous[key] for key in _PACKAGE_METADATA})
+            if companions:
+                offer['companions'] = companions
+                if previous.get('delta'):
+                    offer['delta'] = previous['delta']
         else:
             with tempfile.TemporaryDirectory(prefix='ddm-catalog-') as temporary:
-                path = api.download(info, Path(temporary) / 'plugin.zip', client)
-                offer.update(_package_metadata(path, plugin_id, plugin_version))
+                details = None
+                if 'metadata' in companions:
+                    try:
+                        path = api.download(companions['metadata'], Path(temporary) / 'plugin.json', client, cancelled)
+                        data = json.loads(Path(path).read_bytes())
+                        details = plugin_delta.catalog_details(data, plugin_id, plugin_version, info, companions)
+                    except InterruptedError:
+                        raise
+                    except plugin_delta.COMPANION_ERRORS:
+                        pass
+                if details is None:
+                    path = api.download(info, Path(temporary) / 'plugin.zip', client, cancelled)
+                    details = _package_metadata(path, plugin_id, plugin_version)
+                else:
+                    offer['companions'] = companions
+                offer.update(details)
         # Asset names are filenames, not the plugin's display name.
         offer.update({key: info[key] for key in ('url', 'sha256', 'size')})
         if version_key(current_version) < version_key(offer['min_app_version']):
             offer.update(available=False, reason='请先更新本体至 ' + offer['min_app_version'])
+    except InterruptedError:
+        raise
     except (requests.RequestException, OSError, ValueError, zipfile.BadZipFile, KeyError, TypeError) as error:
         offer.update(available=False, reason='插件包核验失败：' + str(error))
     return offer
@@ -181,7 +205,7 @@ def plugin_catalog_retry_at(path, cache):
     return max(saved, _retry_deadlines.get(Path(path).absolute().parent, 0))
 
 
-def cached_plugin_catalog(client, current_version, path, force=False, *, include_preview=False):
+def cached_plugin_catalog(client, current_version, path, force=False, *, include_preview=False, cancelled=lambda: False):
     from . import online as api
     stamp = image_cache.ticket()
     cache = api.load_plugin_cache(path)
@@ -199,12 +223,12 @@ def cached_plugin_catalog(client, current_version, path, force=False, *, include
     cache.pop('retry_at', None)
     offers = None
     try:
-        offers = (api.plugin_catalog(client, current_version, cache=cache, include_preview=True)
-                  if include_preview else api.plugin_catalog(client, current_version, cache=cache))
+        offers = api.plugin_catalog(client, current_version, cache=cache,
+                                    include_preview=include_preview, cancelled=cancelled)
         if not cache.get('retry_at'):
             cache.update(offers=offers, checked_at=now)
     finally:
-        if cache.get('retry_at') or offers is not None:
+        if not cancelled() and (cache.get('retry_at') or offers is not None):
             if cache.get('retry_at'):
                 _retry_deadlines[Path(path).absolute().parent] = cache['retry_at']
             cache.update(repository=api.PLUGIN_REPOSITORY, catalog_version=CATALOG_CACHE_VERSION,

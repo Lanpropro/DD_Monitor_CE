@@ -166,7 +166,7 @@ class SettingsCardLayoutTests(unittest.TestCase):
             page = dialog.general_page
             toggle = page._checks['default_muted']
             for control in (toggle, page.volume_slider, page.poll_stepper,
-                            page.compact_threshold_stepper, page.codec_editor):
+                            page.compact_threshold_stepper, page.codec_editor, page.fullscreen_close_action):
                 dialog.general_scroll.ensureWidgetVisible(control)
                 settle()
                 origin = control.mapTo(viewport, control.rect().topLeft())

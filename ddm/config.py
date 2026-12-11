@@ -57,6 +57,7 @@ DEFAULT_SETTINGS = {
     **APPEARANCE_DEFAULTS,
     "settings_wheel_speed": 1,
     "tile_context_menu": None,
+    "screenshot_dir": "",
     "tray_context_menu": None,
     "tray_preview_audio": False,
     "native_crash_dump": False,
@@ -84,9 +85,12 @@ DEFAULT_SETTINGS = {
     #: B 站直播流的编码方式。H.264 兼容性最好（默认）；HEVC 同画质码率约省一半；
     #: AV1 使用 HLS 通道，由 libmpv 原生播放。
     "bili_codec": "avc",
+    "bili_viewing_report": False,
+    "bili_viewing_scope": "main",
     "default_muted": True,    # 只用于新建格子；已有格子换主播沿用自己的静音状态
     "fullscreen_solo_audio": True,  # 全屏独占声音，退出恢复原静音状态
     "fullscreen_auto_hide_controls": True,  # 鼠标静止后向下收起全屏底栏
+    "fullscreen_close_action": "close_room",
     "windowed_transparent_controls": False,
     "windowed_auto_hide_controls": False,
     "wall_seamless": False,
@@ -95,6 +99,7 @@ DEFAULT_SETTINGS = {
     "streamer_defaults": {},
     "streamer_defaults_merge_identical": False,
     "audio_follows_room": False,
+    "danmaku_follows_room": False,
     "hover_wheel_volume": False,
     "hover_wheel_volume_step": DEFAULT_HOVER_WHEEL_VOLUME_STEP,
     "wheel_volume_step": DEFAULT_WHEEL_VOLUME_STEP,
@@ -158,8 +163,14 @@ DEFAULT_SETTINGS = {
     "recording_replay_max_tiles": 3,
     "recording_min_free_mb": 2048,
     "recording_lock_quality": True,  # 录制期间锁定原画，结束后恢复画质
-    "danmaku_font": "",       # 弹幕字体（空 = 内置思源黑体）
+    "danmaku_font": "",       # 空 = 弹幕栏使用微软雅黑 UI，画面弹幕使用内置思源黑体
     "danmaku_font_size": 13,  # 弹幕字号（面板上也能拖滑块实时改）
+    "danmaku_font_slider_visible": False,
+    "danmaku_emoticon_scale": 100,
+    "danmaku_official_emoticon_scale": 100,
+    "danmaku_emoticon_scales_linked": True,
+    "danmaku_mix_show_avatar": True,
+    "danmaku_mix_color_names": True,
     "danmaku_float_reuse_cell": False,
     "danmaku_float_keep_video_slots": False,
     "danmaku_float_glass_enabled": False,
@@ -170,6 +181,7 @@ DEFAULT_SETTINGS = {
     "danmaku_retention_version": 1,  # 旧版默认 300 条的一次性升级标记
     "danmaku_block_words": [],  # 屏蔽词：弹幕里包含这些词就不显示
     "danmaku_blocked_users": [],  # 本体统一屏蔽：{platform, uid, uname}，无ID时按昵称匹配
+    "bili_danmaku_levels": {},
     "video_danmaku_size": 28,
     "video_danmaku_speed": 100,
     "video_danmaku_opacity": 80,
@@ -201,6 +213,24 @@ DEFAULT_SETTINGS = {
 STATE_VERSION = 1
 
 FLOAT_GLASS_KEYS = {'danmaku_float_glass_enabled', 'danmaku_float_glass_opacity'}
+DANMAKU_EMOTICON_SCALE_KEYS = ('danmaku_emoticon_scale', 'danmaku_official_emoticon_scale')
+DANMAKU_EMOTICON_SCALE_RANGE = (25, 400)
+
+
+def danmaku_emoticon_scale_values(settings):
+    low, high = DANMAKU_EMOTICON_SCALE_RANGE
+    scales = []
+    for key in DANMAKU_EMOTICON_SCALE_KEYS:
+        value = settings.get(key)
+        scales.append(max(low, min(high, value)) if type(value) is int else DEFAULT_SETTINGS[key])
+    return tuple(scales)
+
+
+def danmaku_emoticon_scales(settings):
+    general, emoji = danmaku_emoticon_scale_values(settings)
+    if settings.get('danmaku_emoticon_scales_linked', True) is True:
+        emoji = general
+    return general, emoji
 
 
 def danmaku_float_material(settings):

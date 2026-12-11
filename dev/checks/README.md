@@ -104,6 +104,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 
 | 脚本 | 执行分类 |
 | --- | --- |
+| [selfcheck_tile_screenshot](../selfcheck_tile_screenshot.py) | `run.cmd --check-tile-screenshot`；截取指定直播格、快捷键与输入焦点、右键菜单开关及 Windows 原生 PNG 验证 |
 | [selfcheck_picture_in_picture](../selfcheck_picture_in_picture.py) | `native`；临时房间、1～16路布局边界、六路单主布局与横竖比例、主画面选择／预览／取消／保存、整窗实时合成／Windows原生拖动接管及Esc取消／源视频窗口保持静止、悬浮控件暂停同步／松手最终位置、拖动换位与缓冲缩放、缩放置顶、原音量／静音继承、分路面板与监控室同步、头像单行紧凑布局／后加载头像更新、深浅主题透明度／圆角、共用喇叭与滚轮行为对照／快捷键及退出恢复；Windows原生单项 `--native` 另验证仅关闭与返回监控室的最小化／托盘状态、本地横竖 MP4 的核心／HWND／进度、DWM 实时合成缩放及弹幕、醒目留言归属；`--live-resize` 可见连续帧取证，`--audio-preview` 输出隔离音量面板截图 |
 | [selfcheck_pip_picker](../selfcheck_pip_picker.py) | `native`；独立进程覆盖入墙优先、自定义弹幕格排除/下方回选/旧索引拒绝/再次管理、四视频＋两弹幕预览/来源/文档/消息路由/恢复、文件夹分块及智能归属／副本、上下重复入口鼠标／键盘勾选同步与单份组合、墙外选择与清理、80候选头像网格、中文／全拼／首字母／多词及文件夹搜索与关注栏对照、靓号搜索及刷新/保存恢复、搜索重排与选择保持、预览拖动／取消；复用隔离主窗口 fixture，不与其他主窗口测试共用进程 |
 
@@ -120,6 +121,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_bili_builtin_recent](../selfcheck_bili_builtin_recent.py) | `offline`、`smoke`；内置表情窗连续点选、模拟发送、最近记录与房间权限 |
 | [selfcheck_bili_plugin_boundary](../selfcheck_bili_plugin_boundary.py) | `offline`、`smoke` |
 | [selfcheck_bili_cookies](../selfcheck_bili_cookies.py) | `offline` |
+| [selfcheck_bili_request_policy](../selfcheck_bili_request_policy.py) | `offline`，覆盖限流冷却、并发恢复、验证确认与已取到的播放源 |
 | [selfcheck_cover_cache](../selfcheck_cover_cache.py) | 单项执行前核对 |
 | [selfcheck_drag_scroll](../selfcheck_drag_scroll.py) | 单项执行前核对 |
 | [selfcheck_drag_wheel](../selfcheck_drag_wheel.py) | `native`；合成视频与 60 次应用内拖放，报告 UI 心跳与抓起耗时；`--physical` 需交互桌面 |
@@ -148,7 +150,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_menu_drag](../selfcheck_menu_drag.py) | `offline`；菜单拖影、共享行让位、松手提交、取消不保存、相同落点不重启动画与系统动画关闭；合成控件，不做真实性能结论 |
 | [selfcheck_system_tray](../selfcheck_system_tray.py) | `offline` / `smoke`；托盘选项清洗/排序/显隐及动作复用、布局示意采集/绘制、最小化前快照保留与点击恢复、托盘画中画选中路恢复/关闭重暂停、托盘设置保存／重置、默认停止观看取流、恢复与手动暂停保留、录制保护、首次关闭选择及记忆、退出；隔离配置、无真实账号或鼠标操作 |
 | [selfcheck_settings_control](../selfcheck_settings_control.py) | `smoke` / `offline`；设置协调导入、旧对话框工厂、普通/独立入口、真实Qt信号、宿主页/更新页复用、保存取消异常清理、状态与应用顺序、SC预览；隔离替身、无窗口/进程/账号/网络 |
-| [selfcheck_settings_process](../selfcheck_settings_process.py) | 单项执行；保存取消与主线程隔离；windows 下 `--native-zorder` 检查屏幕外独立设置窗口归属、遮挡及重开，不移动光标或激活窗口；`--embedded-native` 检查屏幕外跨页 HWND/DPI；`--footer-native` 检查首次进入插件、切页返回和同进程关闭重开时原生内容完整位于分配区域、取消／保存不被覆盖，等待实际嵌入完成、检查分层子窗口透明底板及清晰文字；`--coordinates-native` 使用可见、不抢焦点的临时原生窗口，按真实异常位置检查首次显示及重绘、移动缩放、外观/插件/更新切换与同进程重开；不读取真实配置、不移动光标；`--restart-native` 检查安装/删除后的真实退出、隔离重启与无残留设置进程；`--native-focus` 会显示测试窗口并临时移动光标，须单独授权 |
+| [selfcheck_settings_process](../selfcheck_settings_process.py) | 单项执行；保存取消与主线程隔离；windows 下 `--native-zorder` 检查屏幕外独立设置窗口归属、遮挡及重开，不移动光标或激活窗口；`--embedded-native` 检查屏幕外跨页 HWND/DPI；`--footer-native` 检查首次进入插件、切页返回和同进程关闭重开时原生内容完整位于分配区域、取消／保存不被覆盖，等待实际嵌入完成、检查分层子窗口透明底板及清晰文字；`--coordinates-native` 使用可见、不抢焦点的临时原生窗口，检查首次显示、重绘、移动缩放、外观／录制／插件／软件更新切换与同进程重开；本机有非零坐标且启用缩放的副屏时也在副屏运行，不读取真实配置、不移动光标；`--cross-screen-native` 在双屏间往返移动同一隔离窗口，检查缩放、重绘边界、原生句柄和软件更新页滚轮；可由环境变量 `QT_SCREEN_SCALE_FACTORS` 覆盖测试进程的 Qt 缩放；`--restart-native` 检查安装/删除后的真实退出、隔离重启与无残留设置进程；`--native-focus` 会显示测试窗口并临时移动光标，须单独授权 |
 | [selfcheck_settings_occlusion](../selfcheck_settings_occlusion.py) | `native`；真实独立设置 HWND 与顶层 Quick 窗口，检查句柄交付前的显示屏障、反复抬升后的原生前后顺序、滞后设置矩形不留裁剪空洞、排序失败的原生裁剪回退、表面重建／呈现窗口切换，以及打开、移动、缩放、隐藏、最小化、重开、取消／退出／异常结束后的恢复；屏幕外窗口，不移动光标或激活窗口 |
 | [selfcheck_single_instance](../selfcheck_single_instance.py) | `offline` / `smoke`；隔离锁目录和真实子进程，检查重复／并发启动、启动中唤回、异常退出恢复、重启释放，以及第二实例在加载配置前退出 |
 | [check_settings_process_playback](../check_settings_process_playback.py) | 单项执行；需本机插件源码、双路合成媒体、libmpv、FFmpeg 和音频设备 |
@@ -219,6 +221,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_fullscreen_switch](../selfcheck_fullscreen_switch.py) | `native`，包含于根 `run.cmd --check-fullscreen-layers`；固定屏幕外且不接受焦点，验证进入先绘制重建底栏再显示全屏 HWND、退出先画好恢复的底栏再撤下全屏、共享弹幕及浮动 SC 转移、留言保留、零画面墙重排、原位置恢复、快捷键与 HWND 连续性；非 Windows 后端跳过，不是实际性能证据 |
 | [selfcheck_layout_16](../selfcheck_layout_16.py) | `offline`、`smoke`；十六分几何，以及九分／十六分／两分切换后的原房间、空位数量与提示 |
 | [selfcheck_window_layout](../selfcheck_window_layout.py) | `smoke` / `offline`；方向记忆/显式选择、布局扩缩与音频位置、异常恢复根布局、窗口限位、Qt父对象及原生子窗口身份；隐藏合成控件，无媒体/账户/桌面输入 |
+| [selfcheck_free_layout](../selfcheck_free_layout.py) | `offline`，覆盖自由布局编辑、16 格预设应用、弹幕来源、墙上共边缩放、横竖切换和组合恢复 |
 | [selfcheck_layout_growth_empty](../selfcheck_layout_growth_empty.py) | `offline`；使用空临时插件目录，布局增长不扫描本机安装副本 |
 | [selfcheck_layout_live_priority](../selfcheck_layout_live_priority.py) | 单项执行前核对 |
 | [selfcheck_layout_none](../selfcheck_layout_none.py) | 单项执行前核对 |
@@ -274,6 +277,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_video_danmaku_controls](../selfcheck_video_danmaku_controls.py) | `offline`；含按格独立设置、全局隔离、SC 范围、全屏、换格、空格及重启恢复 |
 | [selfcheck_caption_interaction](../selfcheck_caption_interaction.py) | 单项执行前核对；字幕交互与位置预览功能检查，原生视频／输入层级待人工验收 |
 | [selfcheck_video_caption](../selfcheck_video_caption.py) | `smoke` / `offline`；独立字幕样式边界、逐行背景、PiP 隐藏、播放栏安全区域及插件接口生命周期 |
+| [selfcheck_caption_playback](../selfcheck_caption_playback.py) | `offline`，检查字幕同步播放租约、音频时钟、解码回退、原源恢复与 MCP 指标 |
 | [selfcheck_live_translate_acceptance](../selfcheck_live_translate_acceptance.py) | `offline`；根入口验收配置与插件副本隔离、摘要验证、已有改动拒绝覆盖，不加载模型或真实账号 |
 | [selfcheck_danmaku_color](../selfcheck_danmaku_color.py) | `offline`；根入口 `run.cmd --check-danmaku-color` 另验 Windows Quick RGB 纹理；合成文字，无直播连接 |
 | [selfcheck_video_danmaku_native](../selfcheck_video_danmaku_native.py) | 单项执行前核对 |
@@ -290,6 +294,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | 脚本 | 执行分类 |
 | --- | --- |
 | [selfcheck_setup](../selfcheck_setup.py) | `offline`；安装输入白名单、初始清单及卸载脚本边界，不运行安装器 |
+| [selfcheck_playback_install_report](../selfcheck_playback_install_report.py) | Windows 单项；使用模拟安装登记、临时文件和事件数据检查报告与信息过滤 |
 | [check_setup_install](../check_setup_install.py) | 单项 Windows 后台隔离安装、修复、更新与卸载；需明确传入包路径，已有安装时拒绝执行 |
 | [check_setup_reinstall](../check_setup_reinstall.py) | 单项 Windows 实际微型安装器；独立 AppId、临时目录和合成数据，验证保留数据卸载后原目录重装，以及普通非空目录、损坏位置记录、程序文件冲突拒绝与数据保留 |
 | [check_setup_permissions](../check_setup_permissions.py) | 单项 Windows 后台检查；需原生入口和 ISCC，使用独立 AppId、临时目录 ACL 及合成安装验证目录／单文件权限、EXE／DLL 占用、只读文件拦截和解除限制后修复安装 |
@@ -308,7 +313,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_update_preview](../selfcheck_update_preview.py) | `offline`；本机 HTTP 真实传输、断流与错误摘要、半成品清理，以及验收窗口复用正式通知／设置控件但不安装本体或加载测试插件；不作为公网提速证据 |
 | [selfcheck_online_ui](../selfcheck_online_ui.py) | 离屏合成数据；64 项商店与 16 项已安装紧凑列表、固定搜索／状态筛选／排序／详情与目录变化、深浅主题及长文本、已安装和商店共用卡片玻璃材质；刷新／页签／保存区边界、列表末尾留白、未保存选择与隐藏条目重建清理；下载期间筛选与滚动、详情更新及待重启、关闭/重开普通及独立设置、后台完成/退出收尾、当前版本正文及更新保存衔接 |
 | [selfcheck_parallel_plugin_downloads](../selfcheck_parallel_plugin_downloads.py) | 单项执行前核对 |
-| [selfcheck_plugin_cache](../selfcheck_plugin_cache.py) | 合成 Release 与临时 ZIP；未知 ID 发现、包内元数据、分页与最高版本、坏包隔离、官方来源/哈希/路径校验、条件查询、旧缓存迁移及离线保留；不读取账号或执行插件代码 |
+| [selfcheck_plugin_cache](../selfcheck_plugin_cache.py) | `offline`；合成 Release 与临时 ZIP；覆盖插件发现、商店元数据及缓存、增量重建、全量回退、重启替换回滚、官方来源及完整性、条件查询与离线保留；不读取账号或执行插件代码 |
 | [selfcheck_plugin_drop_restart](../selfcheck_plugin_drop_restart.py) | 单项执行前核对 |
 | [selfcheck_plugin_rename](../selfcheck_plugin_rename.py) | 单项执行前核对 |
 | [selfcheck_plugin_settings](../selfcheck_plugin_settings.py) | 离屏单项；临时插件目录、商店请求替身；覆盖可见设置窗口安装成功提示、保存重启状态、禁用与删除，不读取真实账号或执行安装中的插件 |
@@ -323,7 +328,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_plugin_replacements](../selfcheck_plugin_replacements.py) | 单项执行；临时插件与内存设置，组合包迁移、独立禁用、设置继承和失败清理，不读取真实账号 |
 | [selfcheck_release_metadata](../selfcheck_release_metadata.py) | `offline` |
 | [selfcheck_hotfix_updates](../selfcheck_hotfix_updates.py) | `smoke` / `offline`；同版本修订号、hotfix 标签、包校验与回滚；根入口 `run.cmd --check-hotfix-updates` |
-| [selfcheck_update_install](../selfcheck_update_install.py) | 单项执行；临时更新目录验证回滚、目标访问检查、有限重试和失败记录的版本归属；Windows 下只读检查运行中的 Python 映像并使用临时文件句柄验证占用；不操作真实安装。根目录 `run.cmd --check-update-install` 联合执行更新、安装脚本、更新页和设置进程回归 |
+| [selfcheck_update_install](../selfcheck_update_install.py) | 单项执行；临时更新目录验证增量重建、全量回退、图标变体、回滚、目标访问检查、有限重试和失败记录的版本归属；Windows 下只读检查运行中的 Python 映像并使用临时文件句柄验证占用；不操作真实安装。根目录 `run.cmd --check-update-install` 联合执行更新、安装脚本、更新页和设置进程回归 |
 | [selfcheck_legacy_cleanup](../selfcheck_legacy_cleanup.py) | `offline`；历史包哈希、备份迁移、用户数据及链接保护 |
 | [selfcheck_update_notifications](../selfcheck_update_notifications.py) | 单项执行前核对 |
 | [selfcheck_windows_version](../selfcheck_windows_version.py) | 单项执行前核对 |
@@ -350,6 +355,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_auto_quality_switch_live](../selfcheck_auto_quality_switch_live.py) | 单项执行前核对 |
 | [selfcheck_bili_codec](../selfcheck_bili_codec.py) | `offline` |
 | [selfcheck_bili_catchup](../selfcheck_bili_catchup.py) | `offline`，验证 B 站画面墙及独立画中画的右键自动追帧开关、无重连切换、重连后保留、移动同一格进出画中画时保留选择及缓冲速率恢复 |
+| [selfcheck_bili_viewing](../selfcheck_bili_viewing.py) | `smoke`、`offline`，用替身检查 B 站观看上报协议、主画面与全部、同房间去重、缓冲计时及停止条件 |
 | [selfcheck_bili_quality](../selfcheck_bili_quality.py) | 单项执行前核对 |
 | [selfcheck_douyin_stream_fallback](../selfcheck_douyin_stream_fallback.py) | 单项执行前核对 |
 | [selfcheck_mpv](../selfcheck_mpv.py) | `native` |

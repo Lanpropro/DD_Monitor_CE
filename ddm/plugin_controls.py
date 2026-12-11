@@ -1,4 +1,4 @@
-"""Owned, platform-neutral controls in a centered tile bottom-bar region."""
+"""Owned, platform-neutral controls in the tile bottom bar."""
 from copy import deepcopy
 from dataclasses import dataclass, field
 import traceback
@@ -18,6 +18,8 @@ class TileControlContext:
 
 
 class TileControl:
+    placement = 'center'
+
     def __init__(self, widget, *, minimum_width=0, preferred_width=240):
         self.widget = widget
         self.minimum_width = max(0, int(minimum_width))
@@ -32,6 +34,13 @@ class TileControl:
     def focus_input(self):
         """Focus this control's input for the host shortcut, if supported."""
         return False
+
+    def shortcut_sequence(self):
+        """Return an optional, single-keystroke QKeySequence for this tile."""
+        return None
+
+    def activate_shortcut(self):
+        pass
 
     def shutdown(self):
         pass
@@ -59,12 +68,8 @@ class TileControls:
         self.entries = []
         self._disposed = False
         self._panel = None
-        self.widget = QWidget(tile.bottom)
-        self.widget.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
-        self.widget.hide()
-        layout = QHBoxLayout(self.widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        self.widget = self._make_group(tile.bottom)
+        self.recording_group = self._make_group(tile.bottom)
         self.spacer = QWidget(tile.bottom)
         self.spacer.setFixedWidth(0)
         self.spacer.hide()
@@ -72,6 +77,20 @@ class TileControls:
         index = bar.indexOf(tile.status_label) + 1
         bar.insertWidget(index, self.widget)
         bar.insertWidget(index + 1, self.spacer)
+        bar.insertWidget(bar.indexOf(tile.recording_button), self.recording_group, 0, Qt.AlignVCenter)
+        left, right, *other = tile.bottom.contrast_groups
+        index = right.index(tile.recording_button)
+        tile.bottom.contrast_groups = (left, right[:index] + (self.recording_group,) + right[index:], *other)
+
+    @staticmethod
+    def _make_group(parent):
+        group = QWidget(parent)
+        group.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        group.hide()
+        layout = QHBoxLayout(group)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        return group
 
     def room_id(self):
         tile = self._tile()
@@ -143,7 +162,7 @@ class TileControls:
         tile = self._tile()
         if self._panel is not None:
             self._panel.composer_bar.layout().removeWidget(self.widget)
-            self._panel.composer_bar.hide()
+            self._set_panel_controls_visible(False)
             self._panel._tile_controls = None
         else:
             tile.bottom.layout().removeWidget(self.widget)
@@ -164,11 +183,24 @@ class TileControls:
         tile._bottom_layout_signature_value = None
         tile._layout_bottom_controls()
 
+    def _set_panel_controls_visible(self, visible):
+        panel = self._panel
+        update = getattr(panel, 'set_composer_controls_visible', None)
+        if update is None:
+            # Plugin send rows own a bar containing only these controls.
+            panel.composer_bar.setVisible(visible)
+        else:
+            update(visible)
+
     def layout_panel(self):
         if self._panel is not None and not self._disposed:
-            width = max(0, self._panel.width() - 16)
+            panel = self._panel
+            targets = getattr(getattr(panel, 'source_picker', None), 'send_targets', None)
+            width = max(0, panel.width() - 16)
+            if targets is not None and not targets.isHidden():
+                width -= targets.width() + panel.composer_bar.layout().spacing()
             fitted = self._allocate(width)
-            self._panel.composer_bar.setVisible(bool(fitted))
+            self._set_panel_controls_visible(bool(fitted))
             self.spacer.hide()
 
     def add(self, owner, key, factory, priority, order):
@@ -194,6 +226,11 @@ class TileControls:
             control.widget.setParent(wrapper)
             layout.addWidget(control.widget)
             control.widget.setMinimumWidth(0)
+            group = self._group(control)
+            wrapper.setParent(group)
+            for widget in (wrapper, control.widget, *control.widget.findChildren(QWidget)):
+                for name in ('fullscreen', 'overVideo'):
+                    widget.setProperty(name, group.property(name) or tile.bottom.property(name))
         except Exception:
             ctx._active = False
             traceback.print_exc()
@@ -203,10 +240,11 @@ class TileControls:
         entry = _Entry(owner, key, priority, order, wrapper, ctx, control)
         self.entries.append(entry)
         self.entries.sort(key=lambda e: (-e.priority, e.order))
+        group_layout = group.layout()
         for item in self.entries:
-            self.widget.layout().removeWidget(item.wrapper)
-        for item in self.entries:
-            self.widget.layout().addWidget(item.wrapper)
+            if self._group(item.control) is group:
+                group_layout.removeWidget(item.wrapper)
+                group_layout.addWidget(item.wrapper)
         self._deliver(entry, tile.room)
         self.invalidate()
 
@@ -225,6 +263,23 @@ class TileControls:
     def applicable(self):
         return [e for e in self.entries if not e.control.widget.isHidden()]
 
+    def _group(self, control):
+        return self.recording_group if control.placement == 'before_recording' else self.widget
+
+    def shortcut_target(self, combination):
+        if self._disposed:
+            return None
+        for entry in self.applicable():
+            if entry.wrapper.isHidden() or not entry.control.widget.isEnabled():
+                continue
+            try:
+                shortcut = entry.control.shortcut_sequence()
+                if shortcut is not None and shortcut.count() == 1 and shortcut[0] == combination:
+                    return entry.control
+            except Exception:
+                traceback.print_exc()
+        return None
+
     def allocate(self, width):
         """Fit prioritized minima, then preferred widths, returning group width."""
         if self._panel is not None:
@@ -232,15 +287,20 @@ class TileControls:
             return 0
         return self._allocate(width)
 
-    def _allocate(self, width):
+    def allocate_recording_group(self, width):
+        return self._allocate(width, group=self.recording_group)
+
+    def _allocate(self, width, *, group=None):
         if self._disposed:
             return 0
+        group = self.widget if group is None else group
+        entries = [e for e in self.entries if self._group(e.control) is group]
         width = max(0, int(width))
         remaining = width
         selected = []
         sizes = []
-        for entry in self.applicable():
-            if remaining >= entry.control.minimum_width:
+        for entry in entries:
+            if not entry.control.widget.isHidden() and remaining >= entry.control.minimum_width:
                 selected.append(entry)
                 sizes.append(entry.control.minimum_width)
                 remaining -= entry.control.minimum_width
@@ -248,17 +308,18 @@ class TileControls:
             extra = min(remaining, entry.control.preferred_width - sizes[index])
             sizes[index] += extra
             remaining -= extra
-        if selected:
+        if selected and group is self.widget:
             sizes[0] += remaining
-        for entry in self.entries:
+        for entry in entries:
             entry.wrapper.setVisible(entry in selected)
         for entry, size in zip(selected, sizes):
             entry.wrapper.setFixedWidth(size)
         fitted = sum(sizes)
-        self.widget.setFixedWidth(fitted)
-        self.widget.setVisible(bool(selected))
-        self.spacer.setVisible(bool(selected))
-        self.widget.layout().activate()
+        group.setFixedWidth(fitted)
+        group.setVisible(bool(selected))
+        if group is self.widget:
+            self.spacer.setVisible(bool(selected))
+        group.layout().activate()
         return fitted
 
     def focus_input(self):
@@ -293,9 +354,8 @@ class TileControls:
             except Exception:
                 traceback.print_exc()
             try:
-                self.widget.layout().removeWidget(entry.wrapper)
+                self._group(entry.control).layout().removeWidget(entry.wrapper)
                 entry.wrapper.hide()
-                entry.wrapper.setParent(None)
                 entry.wrapper.deleteLater()
             except RuntimeError:
                 pass  # Qt already disposed the tile.
@@ -307,7 +367,7 @@ class TileControls:
         self._disposed = True
         if self._panel is not None:
             try:
-                self._panel.composer_bar.hide()
+                self._set_panel_controls_visible(False)
                 self._panel._tile_controls = None
             except RuntimeError:
                 pass  # The wall can destroy the panel before its tiles.
@@ -318,10 +378,15 @@ class TileControls:
             # Qt deletion can precede collection of a retained Python wrapper.
             callback(tile)
         self.remove_owner()
-        for widget in (self.widget, self.spacer):
+        if tile is not None:
+            tile.bottom.contrast_groups = tuple(tuple(w for w in group if w is not self.recording_group)
+                                                for group in tile.bottom.contrast_groups)
+        for widget in (self.widget, self.spacer, self.recording_group):
             try:
                 widget.hide()
-                widget.setParent(None)
+                parent = widget.parentWidget()
+                if parent is not None and parent.layout() is not None:
+                    parent.layout().removeWidget(widget)
                 widget.deleteLater()
             except RuntimeError:
                 pass

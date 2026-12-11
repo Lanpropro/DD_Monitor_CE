@@ -88,11 +88,23 @@ class SettingsHost(QObject):
                 self.stack.setParent(None, Qt.FramelessWindowHint)
                 self.stack.setAttribute(Qt.WA_ShowWithoutActivating)
                 self.stack.style().polish(self.stack)
+                windows = QApplication.platformName() == 'windows'
+                if windows:
+                    # Select Qt's composited backing store before creating the HWND.
+                    # Its raster flush also moves a layered child on scaled monitors.
+                    from PySide6.QtWidgets import QRhiWidget
+                    compositor = QRhiWidget(self.stack)
+                    compositor.setFixedSize(0, 0)
+                    compositor.hide()
                 self.stack.winId()
                 # Establish Qt's parent before the worker embeds the HWND, so
                 # layered repaints use child coordinates from the first frame.
                 self.embedded_parent = QWindow.fromWinId(message['parent_hwnd'])
+                if windows:
+                    self._set_embedded_screen(message['screen_origin'])
                 self.stack.windowHandle().setParent(self.embedded_parent)
+                if windows:
+                    self.stack.track_position(message['parent_hwnd'])
                 from .settings_wheel import EmbeddedSettingsWheel, deliver
                 self.wheel_bridge = EmbeddedSettingsWheel(
                     self.stack, lambda values: deliver(self.stack, values))
@@ -101,6 +113,11 @@ class SettingsHost(QObject):
             self.stack.finish_transition()
             self.client._send({'kind': 'host-ready', 'hwnd': int(self.stack.winId())})
             self.sync()
+        elif kind == 'host-screen' and self.embedded:
+            self._set_embedded_screen(message['screen_origin'])
+            # Windows may have resized the child using the OS DPI while Qt
+            # still had the previous screen. Reapply the shell's logical rect.
+            self.stack.setGeometry(*message['geometry'])
         elif kind == 'host-plugin-store':
             self.dialog.plugin_page.tabs.setCurrentIndex(1)
         elif kind == 'host-wheel':
@@ -170,6 +187,10 @@ class SettingsHost(QObject):
             _save_trace('host.validation.busy', started)
             self.sync()
             return
+        # Resume the whole host/worker handshake when pending edits are saved.
+        # Deferring only dialog._save() would lose the subsequent host-saved reply.
+        if self.dialog.auto_save.defer(lambda: self.save(changes)):
+            return
         self.dialog.setResult(SettingsDialog.Rejected)
         self.dialog._save()
         _save_trace('host.validation.finished', started)
@@ -195,9 +216,19 @@ class SettingsHost(QObject):
         self.client._send({'kind': 'host-saved'})
         _save_trace('host.reply.sent', started)
 
+    def _set_embedded_screen(self, origin):
+        # The foreign Qt wrapper does not receive the settings shell's screen
+        # changes. Use the desktop origin because two monitors can share a name.
+        screen = next((screen for screen in QApplication.screens()
+                       if screen.geometry().topLeft().toTuple() == tuple(origin)), None)
+        if screen is not None and self.embedded_parent.screen() != screen:
+            self.embedded_parent.setScreen(screen)
+
     def close(self):
         self.timer.stop()
         self.dialog.auto_save.stop()
+        if self.embedded_parent is not None and QApplication.platformName() == 'windows':
+            self.stack.stop_tracking_position()
         self.stack.close()
         if self.embedded_parent is not None:
             self.stack.windowHandle().setParent(None)

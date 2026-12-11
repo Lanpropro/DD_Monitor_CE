@@ -86,7 +86,11 @@ class SettingsDialog(SettingsWindow):
         right = QVBoxLayout(self.content)
         right.setContentsMargins(20, 18, 20, 16)
         right.setSpacing(14)
-        self.stack = SettingsStack()
+        if hosted and QApplication.platformName() == 'windows':
+            from .settings_native_position import WindowsHostedSettingsStack
+            self.stack = WindowsHostedSettingsStack()
+        else:
+            self.stack = SettingsStack()
         self.stack.setObjectName("SettingsStack")
         if hosted:
             from .settings_host_general import HostedGeneralPage
@@ -102,7 +106,7 @@ class SettingsDialog(SettingsWindow):
             PAGE_INDEX['diagnostics']: lambda: DiagnosticsPage(settings, self),
             PAGE_INDEX['streamer_defaults']: lambda: StreamerDefaultsPage(settings, streamer_rooms or {}),
             1: lambda: AppearanceSettingsPage(settings, skin_controller=getattr(parent, 'skin_controller', None)),
-            2: lambda: DanmakuSettingsPage(settings),
+            2: lambda: DanmakuSettingsPage(settings, streamer_rooms=streamer_rooms),
             3: lambda: self._recording_settings_page(settings),
             4: lambda: NotificationSettingsPage(settings),
             5: lambda: ShortcutSettingsPage(self._initial_shortcuts, settings=settings),
@@ -347,7 +351,7 @@ class SettingsDialog(SettingsWindow):
         restart = (plugin is not None and plugin.needs_restart()) or getattr(data, 'target', None) is not None
         self.confirm_button.setText("迁移并重启" if getattr(data, 'target', None) is not None else "重启以应用")
         self.confirm_button.setVisible(restart and self.nav.currentRow() in (PAGE_INDEX['plugins'], PAGE_INDEX['updates']))
-        self.confirm_button.setEnabled(not (plugin is not None and plugin.store_page.jobs)
+        self.confirm_button.setEnabled(not (plugin is not None and plugin.store_page.downloads.jobs)
                                       and not (update is not None and update.jobs))
 
     def _save(self) -> None:

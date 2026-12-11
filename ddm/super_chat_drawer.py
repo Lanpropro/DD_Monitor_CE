@@ -47,6 +47,7 @@ class DrawerDragButton(QPushButton):
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self._dragging:
+            self.dragged.emit(round(event.globalPosition().y() - self._origin))
             self._finish(True)
             event.accept()
             return
@@ -232,6 +233,7 @@ class SuperChatDrawer(QFrame):
         self._follow_tail = True
         self._preferred_height = 320
         self._drag_origin = None
+        self._floating_glass = False
         self.trigger = DrawerDragButton(header)
         self.trigger.setObjectName('SCFeedTrigger')
         self.trigger.setFixedSize(24, 24)
@@ -268,7 +270,7 @@ class SuperChatDrawer(QFrame):
         self.handle = DrawerDragButton(self, handle=True)
         self.handle.setObjectName('SCFeedResize')
         self.handle.setFixedHeight(23)
-        self.handle.setToolTip('上拖到底后松手或双击即可收起。方向键调整高度，Home 收回。')
+        self.handle.setToolTip('上拖到顶或双击可收起。方向键调整高度，Home 收回。')
         self.handle.setAccessibleName('调整 SC 抽屉高度，双击收起')
         self.handle.resizeRequested.connect(self._keyboard_resize)
         self.handle_row = QHBoxLayout()
@@ -302,7 +304,7 @@ class SuperChatDrawer(QFrame):
         return max(0, usable - min(120, max(0, usable // 3)))
 
     def _snap_height(self):
-        return min(self.SNAP_HEIGHT, self._max_height() // 2)
+        return max(self.handle_row.minimumSize().height(), min(self.SNAP_HEIGHT, self._max_height() // 2))
 
     def configure(self, settings):
         self.column_limit = drawer_columns(settings.get('super_chat_drawer_columns'))
@@ -378,9 +380,14 @@ class SuperChatDrawer(QFrame):
         if self._drag_origin is None:
             self._snap.stop()
             self._drag_origin = self.height() if self.opened else 0
-        if self._drag_origin == 0 and offset <= 0 and not self.opened:
+        requested = self._drag_origin + offset
+        if requested <= 0:
+            self._drag_origin = None
+            self.handle.setText('')
+            if self.opened:
+                self._set_height(0)
             return
-        height = max(self.handle_row.minimumSize().height(), self._drag_origin + offset)
+        height = max(self.handle_row.minimumSize().height(), requested)
         self.handle.setText('松开收回' if height <= self._snap_height() else '')
         self._set_height(height)
 
@@ -466,6 +473,12 @@ class SuperChatDrawer(QFrame):
             for card in self.cards.values():
                 card.tick()
 
+    def set_floating_glass(self, enabled):
+        if enabled == self._floating_glass:
+            return
+        self._floating_glass = enabled
+        self._refresh_surface()
+
     def _refresh_style(self):
         self.trigger.setStyleSheet(f'#SCFeedTrigger {{background:{theme.CONTENT_HOVER};color:{theme.TEXT1};'
                                    f'border:1px solid {theme.BORDER_STRONG};border-radius:12px;'
@@ -473,13 +486,19 @@ class SuperChatDrawer(QFrame):
                                    f'#SCFeedTrigger[expanded="true"], #SCFeedTrigger:hover {{'
                                    f'background:{theme.ACCENT_SOFT};border-color:{theme.ACCENT}}}'
                                    f'#SCFeedTrigger:focus {{border-color:{theme.ACCENT}}}')
-        self.setStyleSheet(f'#SCFeedDrawer {{background:{theme.ELEVATED}}}'
+        self._refresh_surface()
+        for card in self.cards.values():
+            card.refresh_style()
+
+    def _refresh_surface(self):
+        background = 'transparent' if self._floating_glass else theme.ELEVATED
+        self.setStyleSheet(f'#SCFeedDrawer {{background:{background}}}'
                            f'#SCFeedDrawer QLabel {{color:{theme.TEXT1}}}'
-                           f'#SCFeedDrawer QScrollArea {{background:{theme.ELEVATED}}}'
+                           f'#SCFeedDrawer QScrollArea {{background:{background}}}'
                            f'#SCFeedResize {{background:{theme.CONTENT_HOVER};color:{theme.TEXT2};'
                            f'border:1px solid {theme.BORDER_STRONG};border-radius:{theme.RADIUS_MD}px;'
                            f'font-size:11px;padding:0}}'
                            f'#SCFeedResize:hover, #SCFeedResize:focus {{background:{theme.ACCENT_SOFT};'
                            f'border-color:{theme.ACCENT}}}')
-        for card in self.cards.values():
-            card.refresh_style()
+        self.scroll.viewport().setAutoFillBackground(not self._floating_glass)
+        self.feed.setAutoFillBackground(not self._floating_glass)

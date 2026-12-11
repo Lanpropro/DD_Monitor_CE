@@ -1,4 +1,5 @@
 """Followed-room search for streamer monitoring, painted by the shared room picker."""
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox
 
 from .avatar_widgets import AVATAR_COLORS
@@ -33,6 +34,13 @@ class StreamerPicker(RoomCardPicker):
     def set_occupied(self, rooms):
         self.occupied = set(rooms)
         self._arrange()
+
+    def select_first(self):
+        for row in range(self.model.rowCount()):
+            index = self.model.index(row, 0)
+            if index.data(Qt.UserRole):
+                self._select(index)
+                break
 
     def _matches(self, card, query):
         return (card.room_id not in self.occupied and (not self.live_only.isChecked() or card.room.get('live'))

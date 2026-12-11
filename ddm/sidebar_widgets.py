@@ -85,6 +85,7 @@ class Sidebar(QFrame):
     openBrowserRequested = Signal(str)
     deleteRequested = Signal(list)
     collapsedChanged = Signal(bool)
+    sideChanged = Signal(str)
     collapseAnimationChanged = Signal(bool)
     logoutRequested = Signal()
     platformLogoutRequested = Signal(str)
@@ -402,6 +403,8 @@ class Sidebar(QFrame):
         self._bar_row: QWidget | None = None
         self._bar_row_box: QHBoxLayout | None = None
         self._bar_in_use = False
+        self._portrait_follow_row = None
+        self._drawing_drawer = None
         self.navigation = SidebarNavigation(self, self._outer_layout)
         self._hover_sync_timer.timeout.connect(self.navigation.sync_pointer_hover)
         from .sidebar_pages import SidebarPages
@@ -597,7 +600,10 @@ class Sidebar(QFrame):
         竖屏下侧栏变成一条顶部横栏：宽度撑满、搜索框变宽、列表只留一行头像
         （收起时只剩头像，展开时多一行按钮），逻辑和横屏的收起/展开一致。
         """
-        return self.presentation_control.set_side(side)
+        previous = self.side
+        self.presentation_control.set_side(side)
+        if self.side != previous:
+            self.sideChanged.emit(self.side)
 
     def _restore_toggle_to_header(self) -> None:
         """把「收起/展开」按钮放回标题行（竖屏时它是摘出来放在横栏右上角的）。"""

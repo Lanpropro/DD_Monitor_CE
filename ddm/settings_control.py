@@ -279,8 +279,12 @@ class SettingsControl:
             MATERIAL_DEFAULTS.keys() | APPEARANCE_DEFAULTS.keys() | config_module.FLOAT_GLASS_KEYS
             | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu',
                                        'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
-                                       'inherit_custom_grid_layout'})
+                                       'inherit_custom_grid_layout', 'fullscreen_close_action'})
         host.settings.update(updated_settings)
+        if changed_keys & {'bili_viewing_report', 'bili_viewing_scope'}:
+            host.bili_viewing.configure(host.settings['bili_viewing_report'], host.settings['bili_viewing_scope'])
+        if 'fullscreen_close_action' in changed_keys and host._fullscreen_tile is not None:
+            host._fullscreen_tile.controls_control.sync_close_button_tooltip()
         if changed_keys & config_module.FLOAT_GLASS_KEYS:
             for window in host.wall.pane_danmaku.floating_windows():
                 window.set_material(host.settings)

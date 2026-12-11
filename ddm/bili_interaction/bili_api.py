@@ -5,6 +5,7 @@ import requests
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36'
 HEADERS = {'User-Agent': UA, 'Referer': 'https://live.bilibili.com/'}
+CHARGE_EMOTICON_PREFIX = "upower_[UPOWER_"
 _device_lock = threading.Lock()
 _device = ''
 
@@ -97,10 +98,10 @@ def send_danmaku(room_id: str, message: str, *, dm_type: int = 0,
     return payload
 
 
-def get_emoticons(room_id: str, *, cookies: dict) -> list[dict]:
+def get_emoticons(room_id: str, *, cookies: dict, include_charge=True) -> list[dict]:
     """保留服务端表情类型、完整标识和解锁权限；设备身份复用接收弹幕的缓存。"""
     snapshot = dict(cookies)
-    real_id = _sending_room_id(room_id, snapshot)
+    real_id, uid = resolve_room(room_id, cookies=snapshot)
     if not snapshot.get("buvid3"):
         snapshot["buvid3"] = ensure_buvid3()
     response = requests.get(
@@ -115,4 +116,56 @@ def get_emoticons(room_id: str, *, cookies: dict) -> list[dict]:
         emotes = package.get("emoticons")
         if emotes is not None and (not isinstance(emotes, list) or any(not isinstance(e, dict) for e in emotes)):
             raise ValueError("表情列表格式异常，请重试")
+    if not include_charge or not snapshot.get("SESSDATA"):
+        return packages
+    native_ids = {emote["emoticon_unique"] for package in packages
+                  if package.get("pkg_type") in (1, 2, 5)
+                  for emote in package.get("emoticons") or []
+                  if isinstance(emote.get("emoticon_unique"), str)}
+    charge_emotes = _get_charge_emoticons(uid, snapshot, native_ids)
+    if charge_emotes:
+        packages = [*packages, {"pkg_id": f"charge-{uid}", "pkg_type": 5,
+                               "pkg_name": "充电表情", "emoticons": charge_emotes}]
     return packages
+
+
+def _get_charge_emoticons(uid, cookies, native_ids):
+    params = {"up_mid": uid}
+    if cookies.get("bili_jct"):
+        params["csrf"] = cookies["bili_jct"]
+    try:
+        response = requests.get("https://api.bilibili.com/x/upowerv2/gw/rights/guide",
+                                params=params, headers=HEADERS, cookies=cookies, timeout=5)
+        data = api_result(response).get("data")
+    except (ValueError, requests.RequestException):
+        return []
+
+    rights = data.get("rights") if isinstance(data, dict) else None
+    if not isinstance(rights, list):
+        return []
+    emotes = {}
+    for tier in rights:
+        entries = tier.get("right_list") if isinstance(tier, dict) else None
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("right_type") != "emote":
+                continue
+            items = entry.get("list")
+            if not isinstance(items, list):
+                continue
+            unlocked = entry.get("locked") is False
+            for item in items:
+                name = item.get("name") if isinstance(item, dict) else None
+                if not isinstance(name, str) or not name.strip():
+                    continue
+                identifier = f"{CHARGE_EMOTICON_PREFIX}{uid}_{name}]"
+                if identifier in native_ids:
+                    continue
+                # 多档位可包含同一表情。任一档位明确解锁即可使用。
+                if identifier not in emotes or unlocked:
+                    emotes[identifier] = {
+                        "emoji": name, "emoticon_unique": identifier, "url": item.get("icon"),
+                        "perm": int(unlocked), "unlock_show_text": "当前账号尚未解锁充电表情",
+                    }
+    return list(emotes.values())

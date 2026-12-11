@@ -17,6 +17,32 @@ from .live_danmaku_protocol import (MAX_PACKET, douyu_packet, douyu_messages, ta
 DOUYU_HEARTBEAT = 20.0
 DOUYU_RECEIVE_TIMEOUT = 45.0
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+DOUYIN_EMOJI_LIST = "https://www.douyin.com/aweme/v1/web/emoji/list/"
+DOUYIN_EMOJI_TOKEN = re.compile(r"\[[^\[\]\r\n]{1,32}\]")
+
+
+async def _douyin_emoji_catalog(session):
+    try:
+        async with session.get(DOUYIN_EMOJI_LIST, timeout=aiohttp.ClientTimeout(total=2)) as response:
+            response.raise_for_status()
+            data = await response.json()
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        return {}
+    entries = data.get("emoji_list") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return {}
+    catalog = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("emoji_url"), dict):
+            continue
+        name = entry.get("display_name", "")
+        urls = entry["emoji_url"].get("url_list")
+        if not isinstance(name, str) or not DOUYIN_EMOJI_TOKEN.fullmatch(name) or not isinstance(urls, list):
+            continue
+        url = next((url for url in urls if isinstance(url, str) and url.startswith("https://")), "")
+        if url:
+            catalog[name] = url
+    return catalog
 
 
 class LiveDanmakuClient(QThread):
@@ -30,6 +56,7 @@ class LiveDanmakuClient(QThread):
         self._stopped = threading.Event()
         self._loop = self._task = None
         self._connected = False
+        self._douyin_emojis = {}
 
     def stop(self):
         self._stopped.set()
@@ -172,6 +199,7 @@ class LiveDanmakuClient(QThread):
                     await asyncio.sleep(10)
             task = asyncio.create_task(keepalive())
             connected = False
+            catalog_requested = False
             try:
                 async for packet in ws:
                     if packet.type != aiohttp.WSMsgType.BINARY:
@@ -190,6 +218,15 @@ class LiveDanmakuClient(QThread):
                         self.status.emit("已连接")
                         connected = True
                     for event in events:
+                        if self.platform.kind == "douyin" and not event.get("emoticon"):
+                            parts = event.get("content_parts") or [(event["text"], "")]
+                            tokens = {token for text, url in parts if not url
+                                      for token in DOUYIN_EMOJI_TOKEN.findall(text)}
+                            if tokens and not self._douyin_emojis and not catalog_requested:
+                                catalog_requested = True
+                                self._douyin_emojis = await _douyin_emoji_catalog(session)
+                            if matches := tokens & self._douyin_emojis.keys():
+                                event["emoticons"] = {token: self._douyin_emojis[token] for token in matches}
                         self.message.emit(event)
             finally:
                 task.cancel()

@@ -72,6 +72,25 @@ class UpdateSettingsTests(unittest.TestCase):
         return dict(version='9.9.9', revision=2, size=12 * 1024 * 1024,
                     notes='# 更新内容\n\n下载和进度显示离线夹具。')
 
+    def test_catalog_refresh_allows_restart_but_active_plugin_install_blocks_it(self):
+        from ddm.dialogs import SettingsDialog
+        dialog = SettingsDialog(config.DEFAULT_SETTINGS, {})
+        try:
+            plugin = dialog.plugin_page
+            plugin._files_changed = True
+            store = plugin.store_page
+            store._jobs.append(Mock(key=None))  # Automatic catalog query.
+            dialog._update_save_button()
+            self.assertTrue(dialog.confirm_button.isEnabled())
+            store.downloads.jobs.append(Mock(key='fixture'))
+            dialog._update_save_button()
+            self.assertFalse(dialog.confirm_button.isEnabled())
+        finally:
+            store._jobs.clear()
+            store.downloads.jobs.clear()
+            dialog.reject()
+            dialog.deleteLater()
+
     def test_shared_controls_fixed_header_bounded_notes_and_original_data_page(self):
         page = self.page()
         self.assertIsInstance(page.auto, ToggleSwitch)

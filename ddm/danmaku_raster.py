@@ -5,26 +5,33 @@ from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QFontMetricsF, QImage, QPainter, QPainterPath,
                           QPen, QTextCharFormat, QTextCursor, QTextDocument)
 
-from .danmaku_content import content_html
+from .danmaku_content import content_html, has_unicode_emoji, scaled_emoticon_height
 from .corner_geometry import continuous_path
 from . import theme
 
 
 class CommentRaster:
-    def __init__(self, font, outline, scale, limit, images):
+    def __init__(self, font, outline, scale, limit, images, *, emoticon_scales=(100, 100)):
         self.font, self.outline = theme.danmaku_font(str(font.family())), outline
         self.font.setPixelSize(font.pixelSize())
         self.scale, self.limit = scale, limit
         self._images = {url: QImage(image) for url, image in images.items()}
+        self._image_heights = tuple(scaled_emoticon_height(self.font.pixelSize(), percent)
+                                    for percent in emoticon_scales)
+        self._emoji_pixels = self._image_heights[1]
 
-    def key(self, text, color, runs, self_sent):
+    def key(self, text, color, runs, self_sent, *, official=False):
         loaded = tuple((url, self._images[url].cacheKey()) for _, url in runs if url in self._images)
-        content = (text, tuple(runs), loaded, self.limit) if loaded else (
-            QFontMetrics(self.font).elidedText(text, Qt.ElideRight, self.limit),)
+        emoji_pixels = self._emoji_pixels if has_unicode_emoji(text) else None
+        if loaded or emoji_pixels is not None:
+            content = (text, tuple(runs), loaded, self.limit,
+                       self._image_heights[official] if loaded else None, emoji_pixels)
+        else:
+            content = (QFontMetrics(self.font).elidedText(text, Qt.ElideRight, self.limit),)
         return self.font.toString(), self.outline, self.scale, color.rgba(), self_sent, content
 
-    def _render_content(self, text, color, runs, self_sent=False) -> QImage:
-        if not any(url in self._images for _, url in runs if url):
+    def _render_content(self, text, color, runs, self_sent=False, *, official=False) -> QImage:
+        if not has_unicode_emoji(text) and not any(url in self._images for _, url in runs if url):
             return self._render_text(text, color, self_sent)
         outline = self.outline
         pad = (9 if self_sent else 4) + math.ceil(outline)
@@ -34,7 +41,8 @@ class CommentRaster:
         for _, url in runs:
             if url in self._images:
                 document.addResource(QTextDocument.ImageResource, QUrl(url), self._images[url])
-        body = content_html(runs, self._images, QFontMetrics(self.font).height())
+        body = content_html(runs or [(text, '')], self._images, self._image_heights[official],
+                            emoji_pixels=self._emoji_pixels)
         document.setHtml(f'<span style="color:{color.name()}">{body}</span>')
         if outline:
             style = QTextCharFormat()
@@ -145,11 +153,11 @@ class CommentRasterJob(QRunnable):
         result = None
         try:
             images = []
-            for identifier, key, text, color, runs, self_sent in self.rows:
+            for identifier, key, text, color, runs, self_sent, official in self.rows:
                 if key is None:
-                    key = self.renderer.key(text, color, runs, self_sent)
+                    key = self.renderer.key(text, color, runs, self_sent, official=official)
                 images.append((identifier, key, self.renderer._render_content(
-                    text, color, runs, self_sent)))
+                    text, color, runs, self_sent, official=official)))
             result = images
         finally:
             self.signals.finished.emit(result)

@@ -15,7 +15,7 @@ def available_plugin_updates(installed, pending, offers):
     for offer in offers:
         existing = installed.get(offer['id'])
         if (offer['id'] in UNLISTED_STORE_PLUGINS or not existing
-                or offer['id'] in pending or not offer.get('available')):
+                or existing.get('pending_removal') or offer['id'] in pending or not offer.get('available')):
             continue
         try:
             newer = plugin_version_key(offer['version']) > plugin_version_key(existing['version'])
