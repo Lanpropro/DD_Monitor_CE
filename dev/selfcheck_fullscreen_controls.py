@@ -372,6 +372,7 @@ def check_windowed_overlay(app):
     def check_bar(tile):
         bar = tile.bottom
         assert bar.windowed_overlay and bar.controls_exposed()
+        assert tile.controls.windowed_overlay and tile.quality_button.property('overVideo')
         assert not bar.property('fullscreen') and not tile.property('fullscreen')
         assert bar.tile_y() == tile.height() - TILE_BAR_HEIGHT - 1
         assert tile.video.geometry().contains(QRect(1, bar.tile_y(), bar.width(), bar.height()))
@@ -759,6 +760,7 @@ def check_fullscreen_close_action(app, window, tile):
         app.processEvents()
 
 
+@patch.object(app_module.MainWindow, '_check_startup_plugins', new=lambda self: None)
 def main():
     app = QApplication([])
     if '--windowed' in sys.argv:
