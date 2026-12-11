@@ -99,7 +99,8 @@ class RoomPresetController:
     def apply_snapshot(self, snapshot, preset_id=""):
         """Apply validated slots, reserving their current players before filling empty cells."""
         host = self.host
-        if room_presets.same(snapshot, host.room_preset_snapshot()):
+        if (snapshot["layout"]["id"] == host.wall.layout_id
+                and room_presets.same(snapshot, host.room_preset_snapshot())):
             if host._active_room_preset_id != preset_id:
                 host._active_room_preset_id = preset_id
                 host._save_timer.start()

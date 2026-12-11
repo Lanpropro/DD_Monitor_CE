@@ -1898,104 +1898,150 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertTrue(editor.drawing_draft)
         return editor
 
-    def test_draft_resumes_exact_layout_and_each_save_creates_a_new_preset(self):
+    def test_draft_resumes_on_the_playing_wall_and_each_save_creates_a_new_preset(self):
         host = self.host(2, '2x2')
-        panes = [Pane('画面', 1, (0, 0, 650, 1000)), Pane('弹幕', 1, (650, 0, 1000, 1000), 1)]
-        old_key, _, old_file = self.save_design(host, panes)
+        left = Pane('画面', 1, (0, 0, 600, 850))
+        right = Pane('画面', 2, (600, 0, 1000, 550))
+        chat = Pane('弹幕', 1, (600, 550, 1000, 1000), 2)
+        panes = [left, right, chat]
+        compact = [replace(p, box=box) for p, box in zip(panes, ((0, 0, 580, 900),
+                   (580, 0, 1000, 600), (580, 600, 1000, 1000)))]
+        portrait = [replace(left, box=(0, 0, 1000, 720))]
+        _, _, old_file = self.save_design(host, panes)
         old_contents = old_file.read_bytes()
+        saved = DrawingDraft('接着画', {'横屏': panes, '竖屏': portrait}, set(), {},
+                             {'横屏': compact}, {'横屏': 1.7},
+                             {'横屏': {1: '999', 2: '102'}, '竖屏': {1: '102'}}, '横屏', False)
+        saved.save(self.directory)
+
+        first, second = host.wall.tiles[:2]
+        players = {first: Mock(), second: Mock()}
+        host.players.update(players)
+        host.start_tile.reset_mock()
         editor = self.open_drawing_draft(host)
-        editor.name.setText('接着画')
-        editor.commit_edit(panes, 0, {1: '101'})
-        editor.views.setValue('竖屏')
-        portrait = [Pane('画面', 1, (0, 0, 1000, 710)), Pane('弹幕', 1, (0, 710, 1000, 1000), 1)]
-        editor.commit_edit(portrait, 0, {1: '102'})
-        editor.layout_variant.setValue('collapsed')
-        compact = [replace(p, box=box) for p, box in zip(portrait, ((0, 0, 1000, 600), (0, 600, 1000, 1000)))]
-        editor.commit_edit(compact, 0)
+        self.assertIsNotNone(editor.live)
+        self.assertTrue(host.wall.isVisible())
+        self.assertEqual(editor.name.text(), '接着画')
+        self.assertEqual(host.wall.free_page.panes, tuple(panes))
+        self.assertEqual(host.wall.free_page.collapsed.apply(panes), compact)
+        self.assertEqual(host.wall.tiles, [first, second])
+        self.assertEqual(host.players, players)
+        host.start_tile.assert_not_called()
+        panel = host.wall.pane_danmaku.rendered()[0]
+        self.assertTrue(panel.isVisibleTo(host.wall))
+        self.assertIs(host.wall.pane_danmaku.target(panel), second)
+        self.assertIs(second, host.wall.tiles[1])
+        self.assertTrue(second.isVisibleTo(host.wall))
+
+        for count in (2, 3):
+            editor.save_button.click()
+            self.assertIs(host.plugins._workspace_pages.active[1], editor)
+            self.assertEqual(len(list(self.directory.glob('*.json'))), count)
+            self.assertEqual(old_file.read_bytes(), old_contents)
+            self.assertEqual(host.players, players)
         editor.cancel()
         self.assertIsNone(host.plugins._workspace_pages.active)
-        self.assertEqual(set(host.layout_presets.free.available()), {old_key})
-        self.assertEqual(list(self.directory.glob('*.json')), [old_file])
+        self.assertTrue(panel.isVisibleTo(host.wall))
+        self.assertIs(host.wall.pane_danmaku.target(panel), second)
+        persisted = DrawingDraft.load(self.directory)
+        self.assertEqual(persisted.pages, {'横屏': panes, '竖屏': portrait})
+        self.assertEqual(persisted.placements, {'横屏': {1: '101', 2: '102'}, '竖屏': {1: '102'}})
+        reopened = self.open_drawing_draft(host)
+        self.assertIs(host.wall.pane_danmaku.rendered()[0], panel)
+        self.assertEqual(host.players, players)
+        reopened.cancel()
 
-        resumed = self.open_drawing_draft(host)
-        self.assertEqual(resumed.name.text(), '接着画')
-        self.assertEqual(resumed.pages, {'横屏': panes, '竖屏': portrait})
-        self.assertEqual(resumed.placements, {'横屏': {1: '101'}, '竖屏': {1: '102'}})
-        self.assertEqual(resumed.direction, '竖屏')
-        self.assertTrue(resumed.edit_collapsed)
-        self.assertEqual(resumed.panes, compact)
-        for expected_count in (2, 3):
-            self.assertIsNone(resumed.path)
-            resumed.save_button.click()
-            self.assertIsNone(host.plugins._workspace_pages.active)
-            self.assertEqual(len(list(self.directory.glob('*.json'))), expected_count)
-            self.assertEqual(old_file.read_bytes(), old_contents)
-            resumed = self.open_drawing_draft(host)
-            self.assertEqual(resumed.panes, compact)
-        resumed.cancel()
+    def test_smaller_draft_uses_current_layout_and_preserves_all_playing_rooms(self):
+        host = self.host(2, '2x2')
+        _, panes = capture_wall(host.wall)
+        page = [Pane('画面', 1, (10, 10, 510, 610))]
+        saved = DrawingDraft('继续绘制', {'横屏': page, '竖屏': []}, set(), {}, {}, {},
+                             {'横屏': {1: '777'}, '竖屏': {}}, '横屏', False)
+        saved.save(self.directory)
+        tiles = tuple(host.wall.tiles[:2])
+        players = {tile: Mock() for tile in tiles}
+        host.players.update(players)
+        host.start_tile.reset_mock()
+        editor = self.open_drawing_draft(host)
+        self.assertEqual(host.wall.free_page.panes, tuple(panes))
+        self.assertEqual(tuple(host.wall.tiles[:2]), tiles)
+        self.assertEqual(host.players, players)
+        host.start_tile.assert_not_called()
+        self.assertTrue(host.wall.isVisible())
+        editor.cancel()
 
-    def test_exit_application_preserves_even_an_unfinished_drawing(self):
+    def test_first_draft_keeps_the_current_danmaku_panel_and_video_overlay_receiving(self):
+        from selfcheck_video_danmaku import Client, Snapshot
+
+        host = self.host(1, 'dm_main3')
+        original = host.wall.pane_danmaku.rendered()[0]
+        source = host.wall.pane_danmaku.target(original)
+        self.assertIsNotNone(source)
+        with patch('ddm.app.DanmakuClient', Client), patch('ddm.app.SuperChatSnapshot', Snapshot), \
+                patch('ddm.app.bili._cookies', return_value={}), \
+                patch.object(host, 'sync_danmaku', wraps=host.danmaku_lifecycle.sync_danmaku):
+            host.sync_danmaku()
+            client = host._danmaku_clients['101']
+            client.message.emit(dict(text='进入绘制前'))
+            editor = self.open_drawing_draft(host)
+            self.assertTrue(host.wall.isVisible())
+            panel, = host.wall.pane_danmaku.rendered()
+            self.assertIs(panel, original)
+            self.assertTrue(panel.isVisibleTo(host.wall))
+            self.assertIs(host.wall.pane_danmaku.target(panel), source)
+            self.assertIs(host._danmaku_clients['101'], client)
+            source._set_video_danmaku_independent(True)
+            with patch.object(source.video_danmaku, 'add_event', wraps=source.video_danmaku.add_event) as overlay:
+                client.message.emit(dict(text='绘制过程中'))
+                self.assertEqual(overlay.call_args.args[0]['text'], '绘制过程中')
+            self.assertEqual([event['text'] for event in panel._blocks[-2:]], ['进入绘制前', '绘制过程中'])
+            editor.cancel()
+
+    def test_exit_application_preserves_the_edit_and_its_room(self):
         host = self.host(1, '2x2')
         editor = self.open_drawing_draft(host)
-        panes = [Pane('画面', 1, (10, 10, 510, 610)), Pane('画面', 2, (10, 10, 510, 610))]
-        editor.commit_edit(panes, 1, {1: '101'})
-        self.assertTrue(problem(editor.panes))
+        panes = list(host.wall.free_page.panes)
+        panes[0] = replace(panes[0], box=(10, 10, 400, 400))
+        editor.commit_edit(panes, 0)
+        self.assertEqual(host.wall.free_page.panes, tuple(panes))
         self.assertTrue(host.close())
         saved = DrawingDraft.load(self.directory)
         self.assertEqual(saved.pages['横屏'], panes)
         self.assertEqual(saved.placements['横屏'], {1: '101'})
         self.assertFalse(list(self.directory.glob('*.json')))
         reopened = self.open_drawing_draft(self.host(1, '2x2'))
-        self.assertEqual(reopened.panes, panes)
+        self.assertEqual(reopened.panes, tuple(panes))
         reopened.cancel()
 
-    def test_convert_selected_preserves_both_variant_boxes_and_undo_restores_rooms(self):
-        host = self.host(2, '2x2')
-        editor = self.open_drawing_draft(host)
-        first = Pane('画面', 1, (0, 0, 600, 700), group=1)
-        second = Pane('画面', 2, (600, 0, 1000, 1000))
-        chat = Pane('弹幕', 1, (0, 700, 600, 1000), 1, group=1)
-        expanded = [first, second, chat]
-        editor.commit_edit(expanded, 0, {1: '101', 2: '102'})
-        editor.layout_variant.setValue('collapsed')
-        compact = [replace(p, box=box) for p, box in zip(expanded,
-                   ((0, 0, 520, 600), (520, 0, 1000, 1000), (0, 600, 520, 1000)))]
-        editor.commit_edit(compact, 0)
-        self.assertTrue(editor.convert_video.isEnabled())
-        QTest.mouseClick(editor.convert_video, Qt.LeftButton)
-        converted = editor.panes[editor.canvas.index]
-        self.assertEqual((converted.kind, converted.box, converted.group), ('弹幕', compact[0].box, 1))
-        self.assertEqual(editor.pages['横屏'][0].box, first.box)
-        self.assertEqual(editor.pages['横屏'][2].source, 0)
-        self.assertEqual(editor.placements['横屏'], {2: '102'})
-        self.assertFalse(editor.convert_video.isEnabled())
-        editor.undo()
-        self.assertEqual(editor.pages['横屏'], expanded)
-        self.assertEqual(editor.panes, compact)
-        self.assertEqual(editor.placements['横屏'], {1: '101', 2: '102'})
-        editor.cancel()
-
-    def test_handle_double_click_toggles_full_extent_once(self):
-        host = self.host(0, '2x2')
-        with patch('ddm.motion.enabled', return_value=False):
-            for direction in ('landscape', 'portrait'):
-                with self.subTest(direction=direction):
-                    host._build_arrangement(direction)
-                    editor = self.open_drawing_draft(host)
-                    drawer, handle = editor.drawer, editor.drawer.toggle
-                    self.assertEqual(drawer.extent(), drawer.open_extent())
-                    for expanded in (False, True):
-                        QTest.mouseClick(handle, Qt.LeftButton)
-                        self.assertEqual(drawer.body.isVisible(), not expanded)
-                        QTest.mouseDClick(handle, Qt.LeftButton)
-                        QTest.mouseRelease(handle, Qt.LeftButton)
-                        self.assertFalse(handle.single_click.isActive())
-                        self.assertEqual(drawer.body.isVisible(), expanded)
-                        self.assertEqual(drawer.extent(), drawer.open_extent() if expanded else 0)
+    def test_handle_double_click_reaches_the_full_endpoint_then_collapses(self):
+        for direction, size in (('landscape', (1280, 1000)), ('portrait', (550, 1000))):
+            with self.subTest(direction=direction), patch('ddm.motion.enabled', return_value=False):
+                host = self.host(0, '2x2' if direction == 'landscape' else 'portrait_main4')
+                host.resize(*size)
+                host._build_arrangement(direction)
+                editor = self.open_drawing_draft(host)
+                drawer, handle = editor.drawer, editor.drawer.toggle
+                APP.processEvents()
+                standard = drawer.open_extent()
+                self.assertEqual(drawer.extent(), standard)
+                for expanded in (True, False, True):
                     QTest.mouseClick(handle, Qt.LeftButton)
-                    QTest.qWait(QApplication.doubleClickInterval() + 50)
-                    self.assertFalse(drawer.body.isVisible())
-                    editor.cancel()
+                    self.assertEqual(drawer.body.isVisible(), handle.isChecked())
+                    QTest.mouseDClick(handle, Qt.LeftButton)
+                    QTest.mouseRelease(handle, Qt.LeftButton)
+                    APP.processEvents()
+                    self.assertFalse(handle.single_click.isActive())
+                    self.assertEqual(drawer.body.isVisible(), expanded)
+                    if expanded:
+                        self.assertGreater(drawer.extent(), standard)
+                        self.assertEqual(drawer.extent(), drawer.full_extent())
+                    else:
+                        self.assertEqual(drawer.extent(), 0)
+                        self.assertTrue(handle.isVisible())
+                QTest.mouseClick(handle, Qt.LeftButton)
+                QTest.qWait(QApplication.doubleClickInterval() + 50)
+                self.assertFalse(drawer.body.isVisible())
+                editor.cancel()
 
     def test_drawer_slide_reverses_without_jumping(self):
         w = self.host(0, '2x2')

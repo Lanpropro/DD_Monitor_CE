@@ -104,7 +104,17 @@ class FreeLayoutEditor(QDialog):
             return None
         if host.picture_in_picture.moves_main_wall:
             host.picture_in_picture.restore()
-        editor = cls(host, on_wall=True, live=live, draft=draft)
+        draft_state = draft_key = None
+        if draft:
+            try:
+                draft_state, draft_key = DrawingDraft.open(host)
+            except (OSError, ValueError) as error:
+                host._show_notice(f'无法打开绘制草稿 · {error}')
+                return None
+            if draft_state is None:
+                return None
+            live = True
+        editor = cls(host, on_wall=True, live=live, draft=draft_state, draft_key=draft_key)
         if live:
             workspace.show_page('自由布局', editor, manages_content=True)
             return editor
@@ -117,16 +127,6 @@ class FreeLayoutEditor(QDialog):
                 return None
         editor.load_choice(idx)
         editor.follow_wall_direction(host.sidebar.side)
-        resumed = None
-        if draft:
-            try:
-                resumed = DrawingDraft.load(editor.directory)
-            except (OSError, ValueError) as error:
-                editor.deleteLater()
-                host._show_notice(f'无法打开绘制草稿 · {error}')
-                return None
-            if resumed is not None:
-                editor.restore_draft(resumed)
         if key and key.endswith(':portrait'):
             editor.views.setValue('竖屏')
         if key and key == host.wall.layout_id:
@@ -134,18 +134,17 @@ class FreeLayoutEditor(QDialog):
             editor.sync()
         editor.original_placements = {d: m.copy() for d, m in editor.placements.items()}
         workspace.show_page('自由布局', editor)
-        if resumed is not None:
-            editor.layout_variant.setValue('collapsed' if resumed.collapsed else 'expanded')
-        if key or resumed is not None:
+        if key:
             editor.canvas.setFocus()
         else:
             editor.arm('画面')
         return editor
 
-    def __init__(self, host=None, directory=None, *, on_wall=False, live=False, draft=False):
+    def __init__(self, host=None, directory=None, *, on_wall=False, live=False, draft=None, draft_key=None):
         super().__init__(host)
         self.on_wall = on_wall
         self.drawing_draft = draft
+        self.draft_key = draft_key
         self.live = None
         self.placements = {d: {} for d in DIRECTIONS}
         self.original_placements = {d: {} for d in DIRECTIONS}
@@ -391,8 +390,8 @@ class FreeLayoutEditor(QDialog):
             footer = QHBoxLayout()
             outer.addLayout(footer)
             footer.addWidget(self.hint, 1)
-        exit_label = '完成调整' if live else '退出绘制' if draft else '取消编辑'
-        save_label = '保存预设' if live else '另存为预设' if draft else '保存布局'
+        exit_label = '退出绘制' if draft else '完成调整' if live else '取消编辑'
+        save_label = '另存为预设' if draft else '保存预设' if live else '保存布局'
         self.button(footer, exit_label, self.cancel)
         self.save_button = self.button(footer, save_label, self.save)
         self.save_button.setObjectName('PrimaryButton')
@@ -422,7 +421,7 @@ class FreeLayoutEditor(QDialog):
             from .free_layout_live import LiveWallEditing
             self.live = LiveWallEditing(self)
             self.views.hide()
-            self.name.setReadOnly(True)
+            self.name.setReadOnly(draft is None)
             for button in (self.delete, self.undo_button, self.preview):
                 button.hide()
         self.sync(0)
@@ -701,22 +700,6 @@ class FreeLayoutEditor(QDialog):
         self.saved = encode(name, pages)
         self.history.clear()
         self.sync(0 if self.panes else -1)
-
-    def restore_draft(self, draft):
-        self.pages, self.fitted, self.aspects = draft.pages, draft.fitted, draft.aspects
-        self.compact_pages, self.compact_aspects = draft.compact_pages, draft.compact_aspects
-        self.placements = draft.placements
-        self.name.setText(draft.name)
-        self.saved = encode(draft.name, draft.pages)
-        self.saved_compact = self.compact_pages.copy()
-        self.views.setValue(draft.direction)
-        self.sync()
-
-    def save_drawing_draft(self):
-        draft = DrawingDraft(self.name.text(), self.pages, self.fitted, self.aspects,
-                             self.compact_pages, self.compact_aspects, self.placements,
-                             self.direction, self.edit_collapsed)
-        draft.save(self.directory)
 
     def sync(self, index=-1, indices=None):
         self.picking = False
@@ -1243,10 +1226,10 @@ class FreeLayoutEditor(QDialog):
                 return
             if remapped:
                 collapsed[direction] = CollapsedLayout.from_panes(self.compact_aspects[direction], remapped)
-        path = (self.path if not self.drawing_draft else None) or self.directory / f'{uuid4().hex}.json'
+        path = self.path or self.directory / f'{uuid4().hex}.json'
         raw = encode(name, self.pages, self.fitted, aspects=self.aspects, collapsed=collapsed)
         try:
-            if not self.drawing_draft and self.path and path.read_text(encoding='utf-8') != self.disk_text:
+            if self.path and path.read_text(encoding='utf-8') != self.disk_text:
                 self.show_save_error('此布局已在另一窗口更新，请重新打开后编辑')
                 return
             write_design(path, raw)
@@ -1277,7 +1260,8 @@ class FreeLayoutEditor(QDialog):
             return super().closeEvent(event)
         if self.drawing_draft:
             try:
-                self.save_drawing_draft()
+                self.live.update_draft()
+                self.drawing_draft.save(self.directory)
             except OSError as error:
                 self.show_save_error(f'绘制草稿保存失败 · {error}')
                 event.ignore()

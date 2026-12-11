@@ -114,6 +114,7 @@ class LiveWallEditing(QObject):
         self.canvas = editor.canvas
         self.handle = MoveHandle(wall)
         self.target = None
+        self.draft_tiles = ()
         row = editor.drawer.commands
         self.lock = editor.button(row, '锁定格子', self.toggle_lock)
         self.exchange = editor.button(row, '与画面格换位', self.open_exchange_menu)
@@ -151,7 +152,8 @@ class LiveWallEditing(QObject):
         editor.add_video.setEnabled(page.video_count < 16)
 
     def shown(self):
-        self.editor.name.setText(self.wall.free_page.name)
+        draft = self.editor.drawing_draft
+        self.editor.name.setText(draft.name if draft else self.wall.free_page.name)
         self.refresh()
 
     def hidden(self):
@@ -182,6 +184,8 @@ class LiveWallEditing(QObject):
     def refresh(self):
         if not self.editor.isVisible() or self.wall.free_page is None:
             return
+        if self.editor.drawing_draft:
+            self.draft_tiles = tuple(self.wall.tiles)
         panes, canvas = self.presentation.panes, self.canvas
         selected = {(canvas.panes[i].kind, canvas.panes[i].number) for i in canvas.indices}
         primary = canvas.panes[canvas.index] if canvas.index >= 0 else None
@@ -294,7 +298,7 @@ class LiveWallEditing(QObject):
         if brush:
             editor.set_brush(brush)
         if len(candidate.panes) > len(page.panes):
-            message = '格子已加入当前墙。点击「保存预设」更新模板。'
+            message = f'格子已加入当前墙。可点击「{editor.save_button.text()}」保存。'
             if page.collapsed is not None and candidate.collapsed is None:
                 message = '格子已加入当前墙。关注栏收起时自动排布。'
             editor.hint.setText(message)
@@ -314,10 +318,21 @@ class LiveWallEditing(QObject):
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(self.exchange.mapToGlobal(self.exchange.rect().bottomLeft()))
 
+    def update_draft(self):
+        editor, wall = self.editor, self.wall
+        page = wall.free_layouts.applied[editor.draft_key]
+        tiles = wall.tiles if wall.layout_id == editor.draft_key else self.draft_tiles
+        editor.drawing_draft.update(page, tiles, editor.name.text(), editor.host.sidebar.collapsed)
+
     def save_preset(self):
+        editor = self.editor
         try:
-            self.wall.free_layouts.save_applied(self.wall.layout_id)
+            if editor.drawing_draft:
+                self.update_draft()
+                editor.drawing_draft.save_preset(editor.directory)
+            else:
+                self.wall.free_layouts.save_applied(self.wall.layout_id)
         except (OSError, ValueError) as error:
-            self.editor.hint.setText(f'保存预设失败 · {error}')
+            editor.show_save_error(f'保存预设失败 · {error}')
         else:
-            self.editor.hint.setText('已保存当前排布到预设')
+            editor.hint.setText('已另存为新预设' if editor.drawing_draft else '已保存当前排布到预设')

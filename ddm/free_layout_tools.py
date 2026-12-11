@@ -1,7 +1,7 @@
 """Collapsible wall drawing tools hosted beside the account row during editing."""
 import re
 
-from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QAbstractAnimation, QEvent, QRectF, QSignalBlocker, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QButtonGroup, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea, QSizePolicy, QSpinBox, QToolButton,
@@ -282,8 +282,9 @@ class DrawerHandle(QAbstractButton):
             return super().mouseDoubleClickEvent(event)
         self.single_click.stop()
         self.press_at = None
+        self.dragging = False
         self.setDown(False)
-        self.click()
+        self.drawer.toggle_full_extent()
         event.accept()
 
     def mouseReleaseEvent(self, event):
@@ -325,6 +326,7 @@ class DrawingDrawer(QFrame):
         self.sidebar = editor.host.sidebar
         self.portrait_sidebar = self.sidebar.presentation_control.orientation.portrait
         self.restore_collapsed = False
+        self.fully_open = False
         self.portrait = False
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         box = QBoxLayout(QBoxLayout.TopToBottom, self)
@@ -342,6 +344,7 @@ class DrawingDrawer(QFrame):
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setWidget(panel)
+        panel.installEventFilter(self)
         self.scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         body.addWidget(self.scroll, 1)
         self.actions = QFrame()
@@ -411,7 +414,19 @@ class DrawingDrawer(QFrame):
         self.sync(animate=True)
         self.editor.follow_sidebar_collapse(collapsed)
 
-    def toggle_tools(self, checked):
+    def toggle_tools(self, _checked):
+        self.fully_open = False
+        self.apply_toggle()
+
+    def toggle_full_extent(self):
+        sidebar_open = not self.sidebar.collapsed
+        already_full = (sidebar_open and self.toggle.isChecked() and
+                        (self.fully_open or self.target_extent >= self.full_extent()))
+        self.fully_open = not already_full
+        self.toggle.setChecked(self.fully_open)
+        self.apply_toggle()
+
+    def apply_toggle(self):
         if self.sidebar.collapsed:
             mode = self.editor.layout_variant.value()
             self.toggle.setChecked(True)
@@ -475,15 +490,31 @@ class DrawingDrawer(QFrame):
         limit = min(480, height * 2 // 5)
         return max(80, limit) + self.actions.sizeHint().height() + self.body.layout().spacing()
 
+    def full_extent(self):
+        sidebar = self.sidebar
+        panel = self.scroll.widget()
+        standard = self.open_extent()
+        if self.portrait:
+            width = sidebar._layout.contentsRect().width()
+            available = width - self.toggle.minimumWidth() - self.box.spacing() - 64
+            content = panel.sizeHint().width()
+        else:
+            available = self.extent() + sidebar.scroll.height() - 96
+            if self.body.isHidden():
+                available -= self.box.spacing()
+            tools = max(panel.sizeHint().height(), panel.layout().heightForWidth(self.scroll.viewport().width()))
+            content = tools + self.actions.sizeHint().height() + self.body.layout().spacing()
+        return max(standard, min(content, available))
+
     def sync(self, animate=False):
         sb = self.sidebar
         if self.portrait:
             self.setFixedHeight(26 if sb.collapsed else sb.scroll.minimumHeight())
         expanded = self.toggle.isChecked() and not sb.collapsed
         label = '收起绘制工具' if expanded else '展开绘制工具'
-        self.toggle.setToolTip(label + ' · 双击也可切换')
+        self.toggle.setToolTip(label + ' · 双击完全展开或收起')
         self.toggle.setAccessibleName(label)
-        target = self.open_extent() if expanded else 0
+        target = (self.full_extent() if self.fully_open else self.open_extent()) if expanded else 0
         if target == self.target_extent:
             return
         current = self.extent() if not self.body.isHidden() else 0
@@ -501,4 +532,6 @@ class DrawingDrawer(QFrame):
     def eventFilter(self, watched, event):
         if watched is self.sidebar and event.type() == QEvent.Resize:
             self.sync()
+        elif watched is self.scroll.widget() and event.type() == QEvent.LayoutRequest and self.fully_open:
+            self.sync(animate=self.slide.state() == QAbstractAnimation.Running)
         return super().eventFilter(watched, event)
