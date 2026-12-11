@@ -12,12 +12,13 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 from ddm import app as app_module, config, danmaku_actions, plugins, theme
 from ddm.danmaku_filter import event_blocked, manual_user_error, normalize_users, user_identity
+from ddm.danmaku_level_filter import SETTING as BILI_LEVEL_SETTING
 from ddm.settings_danmaku_blocking import BlockedUsersEditor
 from ddm.settings_focus import SettingsInputFocus
 from ddm.settings_danmaku import DanmakuSettingsPage
@@ -33,6 +34,58 @@ class FilterTests(unittest.TestCase):
         _Handler(events.append)._on_danmaku(SimpleNamespace(uid=0),
             SimpleNamespace(uid=1234567890123, uname='User', msg='text', dm_type=0))
         self.assertEqual(events[0]['uid'], '1234567890123')
+
+    def test_bilibili_level_adapter_distinguishes_zero_missing_and_legacy_fields(self):
+        from blivedm.models.web import DanmakuMessage
+        from ddm.danmaku import _Handler
+
+        events = []
+        handler = _Handler(events.append)
+        client = SimpleNamespace(room_id=1001, room_owner_uid=4321)
+        medal = [9, '测试牌', '主播', 0, 0, '', 0, 0, 0, 0, 0, 0, 4321]
+        info = [[0] * 16, '测试弹幕', [0] * 8, medal, [55, 0, 0, 0], [], [], 0]
+        message = DanmakuMessage.from_command(info)
+        handler._on_danmaku(client, message)
+        self.assertEqual(events[-1]['bili_fan_medal'], {'owner_uid': '4321', 'room_id': '', 'level': 9})
+        self.assertIsNone(events[-1]['bili_glory_level'])
+        message.mode_info = {'user': {'medal': {'ruid': 4321, 'level': 10, 'is_light': 1},
+                                      'wealth': {'level': 0}}, 'extra': '{"wealth_level":7}'}
+        handler._on_danmaku(client, message)
+        self.assertEqual(events[-1]['bili_fan_medal'], {'owner_uid': '4321', 'level': 10})
+        self.assertEqual(events[-1]['bili_room_id'], '1001')
+        self.assertEqual(events[-1]['bili_anchor_uid'], '4321')
+        self.assertEqual(events[-1]['bili_glory_level'], 0)
+        message.mode_info['user'] = {'medal': None, 'wealth': None}
+        handler._on_danmaku(client, message)
+        self.assertEqual(events[-1]['bili_fan_medal'], {'worn': False})
+        self.assertEqual(events[-1]['bili_glory_level'], 7)
+
+    def test_level_thresholds_use_the_source_rooms_medal_and_independent_overrides(self):
+        event = {'uid': '42', 'bili_anchor_uid': '5', 'bili_fan_medal': {'owner_uid': '5', 'level': 9}}
+        rules = {'global': {'medal': {'minimum': 10}, 'glory': 5},
+                 'rooms': {'1002': {'medal': {'minimum': 0}}, '1003': {'glory': 0}}}
+        settings = {BILI_LEVEL_SETTING: rules}
+        self.assertTrue(event_blocked(event, '1001', settings))
+        self.assertFalse(event_blocked(event, '1002', settings))
+        self.assertFalse(event_blocked(event, 'twitch:1001', settings))
+        self.assertFalse(event_blocked(dict(event, kind='gift'), '1001', settings))
+        self.assertFalse(event_blocked(dict(event, bili_room_id='1002'), '12', settings))
+        rules['rooms'].update({'1004': {}, '14': {'glory': 8}})
+        self.assertTrue(event_blocked({'bili_room_id': '1004', 'bili_glory_level': 6}, '14', settings))
+        at_limit = dict(event, bili_fan_medal={'owner_uid': '5', 'level': 10}, bili_glory_level=5)
+        self.assertFalse(event_blocked(at_limit, '1001', settings))
+        self.assertTrue(event_blocked(dict(at_limit, bili_glory_level=0), '1002', settings))
+        self.assertFalse(event_blocked(dict(at_limit, bili_glory_level=0), '1003', settings))
+        self.assertTrue(event_blocked(dict(event, bili_anchor_uid='', bili_fan_medal={'room_id': 12, 'level': 9},
+                                           bili_room_id='1001'), '12', settings))
+        other_medal = dict(event, bili_anchor_uid='6')
+        self.assertFalse(event_blocked(other_medal, '1001', settings))
+        rules['global']['medal'] = {'minimum': 0, 'hide_unworn': True}
+        self.assertFalse(event_blocked(event, '1001', settings))
+        self.assertTrue(event_blocked(other_medal, '1001', settings))
+        self.assertTrue(event_blocked(dict(event, bili_fan_medal={'worn': False}), '1001', settings))
+        self.assertFalse(event_blocked(dict(event, bili_fan_medal={'level': 3}), '1001', settings))
+        self.assertFalse(event_blocked(dict(event, bili_fan_medal=None), '1001', settings))
 
     def test_platform_ids_are_independent_and_uid_survives_rename(self):
         settings = {'danmaku_blocked_users': [{'platform': 'douyin', 'uid': '42', 'uname': '旧名字'}]}
@@ -311,6 +364,21 @@ class BlockingTests(unittest.TestCase):
                 self.assertEqual(panel._blocks[-1]['platform'], platform)
                 self.assertEqual(self.emitted.call_count, 1)
 
+    def test_level_changes_refilter_mixed_danmaku_by_original_room(self):
+        panel = self.window.wall.danmaku
+        panel._linked_room_id = '1001'
+        panel.source_picker.mix.active = ('1002',)
+        first, second = object(), object()
+        self.window._danmaku_clients = {'1001': first, '1002': second}
+        event = {'uid': '42', 'bili_glory_level': 2}
+        self.window._on_danmaku_message(first, dict(event, text='主房'))
+        self.window._on_danmaku_message(second, dict(event, text='混合来源'))
+        self.assertEqual([entry['room_id'] for entry in panel._blocks], ['1001', '1002'])
+        self.window.settings[BILI_LEVEL_SETTING] = {'rooms': {'1002': {'glory': 10}}}
+        self.window.danmaku_blocking.apply()
+        self.window._on_danmaku_message(second, dict(event, text='混合来源后续弹幕'))
+        self.assertEqual([entry['text'] for entry in panel._blocks], ['主房'])
+
     def test_left_click_user_block_retains_identity_and_removes_existing_messages(self):
         self.route('douyin:one', {'uid': '42', 'uname': '用户', 'text': 'first'})
         self.quick_action(3)
@@ -464,6 +532,315 @@ class BlockingTests(unittest.TestCase):
             dialog.auto_save.stop()
             dialog.close()
             dialog.deleteLater()
+
+    def test_level_settings_scope_autosave_reopen_reset_and_fit(self):
+        rooms = {'1001': {'name': '奶茶姬', 'display_room_id': '328'},
+                 '1002': {'name': '其他主播'}, 'twitch:test': {'name': '其他平台'}}
+
+        def results(picker):
+            model = picker.model
+            return [rid for row in range(model.rowCount()) for column in range(model.columnCount())
+                    if (rid := model.index(row, column).data(Qt.UserRole))]
+
+        with patch.object(self.window.settings_control, 'streamer_rooms', return_value=rooms):
+            dialog = self.window._create_settings_dialog()
+        try:
+            dialog.show()
+            dialog.nav.setCurrentRow(2)
+            APP.processEvents()
+            page = dialog._loaded_pages[2]
+            editor = page.bili_levels
+            self.assertIsNone(editor.room_section)
+            self.assertFalse(editor.global_rules.enabled['medal'].isChecked())
+            self.assertFalse(editor.global_rules.enabled['glory'].isChecked())
+            editor.global_rules.enabled['medal'].click()
+            editor.global_rules.minimum['medal'].setValue(10)
+            editor.scope.buttons['room'].click()
+            self.assertFalse(editor.room_section.isHidden())
+            self.assertFalse(editor.global_rules.isHidden())
+            self.assertEqual(results(editor.picker), ['1001', '1002'])
+            APP.processEvents()
+            self.assertLess(editor.picker.scroll.geometry().bottom(), editor.picker.height())
+            for query in ('奶茶', 'nai cha', 'ncj', '1001', '328'):
+                editor.picker.search.setText(query)
+                self.assertEqual(results(editor.picker), ['1001'])
+            editor.picker.search.setText('其他平台')
+            self.assertEqual(results(editor.picker), [])
+            QTest.keyClick(editor.picker.search, Qt.Key_Return)
+            self.assertFalse(editor.cards)
+            editor.picker.search.setText('328')
+            QTest.keyClick(editor.picker.search, Qt.Key_Return)
+            self.assertEqual(results(editor.picker), [])
+            first = editor.cards[('1001',)]
+            rule = first.controls
+            self.assertTrue(rule.follow['medal'].isChecked())
+            self.assertTrue(rule.follow['glory'].isChecked())
+            self.assertTrue(rule.enabled['medal'].isChecked())
+            self.assertFalse(rule.enabled['medal'].isEnabled())
+            self.assertEqual(rule.minimum['medal'].value(), 10)
+            rule.follow['medal'].click()
+            self.assertTrue(rule.enabled['medal'].isChecked())
+            self.assertTrue(rule.enabled['medal'].isEnabled())
+            rule.enabled['medal'].click()
+            rule.follow['glory'].click()
+            rule.enabled['glory'].click()
+            rule.minimum['glory'].setValue(8)
+            rule.follow['glory'].click()
+            self.assertNotIn('glory', editor.values()['rooms']['1001'])
+            self.assertFalse(rule.enabled['glory'].isEnabled())
+            rule.follow['glory'].click()
+            rule.enabled['glory'].click()
+            rule.minimum['glory'].setValue(8)
+            first.toggle.click()
+            self.assertFalse(first.summary.isHidden())
+            self.assertEqual(first.summary_values['medal'].toolTip(), '关闭')
+            self.assertEqual(first.summary_values['glory'].toolTip(), '8 级起')
+            self.assertTrue(rule.isHidden())
+            editor.picker.search.setText('其他主播')
+            QTest.keyClick(editor.picker.search, Qt.Key_Return)
+            second = editor.cards[('1002',)].controls
+            self.assertTrue(second.follow['medal'].isChecked())
+            self.assertTrue(second.follow['glory'].isChecked())
+
+            editor.global_rules.minimum['medal'].setValue(11)
+            self.assertEqual(second.minimum['medal'].value(), 11)
+            self.assertEqual(editor.cards[('1002',)].summary_values['medal'].toolTip(), '继承 · 11 级起')
+            self.assertFalse(rule.enabled['medal'].isChecked())
+
+            editor.scope.buttons['global'].click()
+            self.assertTrue(editor.room_section.isHidden())
+            self.assertFalse(editor.global_rules.isHidden())
+            editor.scope.buttons['room'].click()
+            self.assertEqual(second.minimum['medal'].value(), 11)
+            self.assertFalse(rule.enabled['medal'].isChecked())
+            dialog.auto_save.flush()
+            expected = {'global': {'medal': {'minimum': 11}},
+                        'rooms': {'1001': {'medal': {'minimum': 0}, 'glory': 8}, '1002': {}}}
+            self.assertEqual(self.window.settings[BILI_LEVEL_SETTING], expected)
+            with patch.dict(os.environ):
+                os.environ.pop('DDM_NO_SAVE', None)
+                config.save(self.window.current_state(), raise_errors=True)
+                saved = config.load()['settings']
+            reopened = DanmakuSettingsPage(saved)
+            try:
+                self.assertEqual(reopened.values()[BILI_LEVEL_SETTING], expected)
+                other = reopened.bili_levels
+                reopened.show()
+                other.scope.setValue('room')
+                self.assertEqual(list(other.cards), [('1001',), ('1002',)])
+                self.assertIsNone(other.cards[('1001',)].controls)
+                other.cards[('1001',)].toggle.click()
+                reopened_rule = other.cards[('1001',)].controls
+                self.assertEqual(reopened_rule.minimum['glory'].value(), 8)
+                self.assertFalse(reopened_rule.enabled['medal'].isChecked())
+                self.assertFalse(reopened_rule.follow['medal'].isChecked())
+                for width in (420, 1050):
+                    reopened.resize(width, 750)
+                    APP.processEvents()
+                    self.assertEqual(reopened.scroll.horizontalScrollBar().maximum(), 0)
+                    self.assertLess(reopened_rule.enabled['medal'].geometry().right(), reopened_rule.width())
+                    self.assertLess(reopened_rule.steppers['glory'].geometry().bottom(), reopened_rule.height())
+            finally:
+                reopened.close()
+                reopened.deleteLater()
+            first.remove.click()
+            editor.picker.search.clear()
+            self.assertEqual(results(editor.picker), ['1001'])
+            self.assertEqual(editor.values()['rooms'], {'1002': {}})
+            page.reset()
+            dialog.auto_save.flush()
+            self.assertEqual(self.window.settings[BILI_LEVEL_SETTING], {})
+        finally:
+            dialog.auto_save.stop()
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_level_scope_and_profile_resize_enclosing_card_and_scroll_area(self):
+        self.window.settings[BILI_LEVEL_SETTING] = {'rooms': {'2001': {'glory': 8}}}
+        rooms = {str(room): {'name': f'测试主播 {room}'} for room in range(2001, 2030)}
+        with patch.object(self.window.settings_control, 'streamer_rooms', return_value=rooms):
+            dialog = self.window._create_settings_dialog()
+        try:
+            dialog.show()
+            dialog.nav.setCurrentRow(2)
+            APP.processEvents()
+            page = dialog._loaded_pages[2]
+            editor = page.bili_levels
+            blocking = page.sections.section('blocking')
+            following = page.sections.section('sc_placement')
+
+            def check_height():
+                QTest.qWait(45)
+                editor_bottom = editor.mapTo(blocking, QPoint(0, editor.height())).y()
+                self.assertEqual(blocking.height() - editor_bottom,
+                                 blocking.layout().contentsMargins().bottom())
+                self.assertEqual(following.y() - blocking.geometry().bottom() - 1,
+                                 page.sections.grid.verticalSpacing())
+                return blocking.height(), page.scroll.verticalScrollBar().maximum()
+
+            for width, height in ((1240, 805), (760, 890)):
+                with self.subTest(width=width):
+                    dialog.resize(width, height)
+                    initial_height, initial_scroll = check_height()
+                    editor.scope.buttons['room'].click()
+                    collapsed_height, collapsed_scroll = check_height()
+                    self.assertGreater(collapsed_height, initial_height)
+                    profile = editor.cards[('2001',)]
+                    self.assertFalse(profile.toggle.isCheckable())
+                    page.scroll.ensureWidgetVisible(profile.toggle, 0, 12)
+                    viewport = page.scroll.viewport()
+                    header_y = profile.toggle.mapTo(viewport, QPoint()).y()
+                    ranges = []
+                    bar = page.scroll.verticalScrollBar()
+
+                    def watch_range(_minimum, _maximum):
+                        ranges.append(page.scroll.updatesEnabled())
+
+                    bar.rangeChanged.connect(watch_range)
+                    profile.toggle.click()
+                    expanded_height, expanded_scroll = check_height()
+                    bar.rangeChanged.disconnect(watch_range)
+                    self.assertLessEqual(sum(ranges), 1)
+                    self.assertEqual(profile.toggle.mapTo(viewport, QPoint()).y(), header_y)
+                    self.assertGreater(expanded_height, collapsed_height)
+                    self.assertGreater(expanded_scroll, collapsed_scroll)
+                    page.scroll.ensureWidgetVisible(profile, 0, 12)
+                    self.assertLess(profile.mapTo(blocking, QPoint(0, profile.height())).y(), blocking.height())
+                    editor.scope.buttons['global'].click()
+                    self.assertEqual(check_height(), (initial_height, initial_scroll))
+                    editor.scope.buttons['room'].click()
+                    self.assertEqual(check_height(), (expanded_height, expanded_scroll))
+                    profile.toggle.click()
+                    self.assertEqual(check_height(), (collapsed_height, collapsed_scroll))
+                    editor.scope.buttons['global'].click()
+                    self.assertEqual(check_height(), (initial_height, initial_scroll))
+        finally:
+            dialog.auto_save.stop()
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_level_scope_switch_paints_only_final_scroll_geometry(self):
+        rooms = {str(room): {'name': f'测试主播 {room}', 'folder': f'分组 {room // 15}'}
+                 for room in range(2001, 2080)}
+        self.window.settings[BILI_LEVEL_SETTING] = {'rooms': {'2001': {}, '2002': {}}}
+        with patch.object(self.window.settings_control, 'streamer_rooms', return_value=rooms):
+            dialog = self.window._create_settings_dialog()
+        try:
+            dialog.resize(1220, 800)
+            dialog.show()
+            dialog.nav.setCurrentRow(2)
+            QTest.qWait(65)
+            page = dialog._loaded_pages[2]
+            scope = page.bili_levels.scope
+            viewport = page.scroll.viewport()
+            content = page.scroll.widget()
+            bar = page.scroll.verticalScrollBar()
+            bar.setValue(scope.mapTo(content, QPoint()).y() - viewport.height() // 2)
+            QTest.qWait(30)
+            anchor = scope.mapTo(viewport, QPoint()).y()
+            painted = []
+
+            class Paints(QObject):
+                def eventFilter(self, watched, event):
+                    if event.type() == QEvent.Paint:
+                        painted.append((scope.value(), scope.mapTo(viewport, QPoint()).y(), bar.maximum()))
+                    return False
+
+            observer = Paints(viewport)
+            viewport.installEventFilter(observer)
+            for target in ('room', 'global') * 3:
+                with self.subTest(scope=target):
+                    painted.clear()
+                    QTest.mouseClick(scope.buttons[target], Qt.LeftButton)
+                    QTest.qWait(60)
+                    self.assertEqual(scope.value(), target)
+                    self.assertEqual({y for _, y, _ in painted}, {anchor})
+                    self.assertEqual({maximum for mode, _, maximum in painted if mode == target}, {bar.maximum()})
+        finally:
+            dialog.auto_save.stop()
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_merge_level_profiles_edits_whole_group_or_a_selected_room(self):
+        medal = {'minimum': 10}
+        rooms = {'1001': {'medal': medal}, '1002': {'medal': medal}, '1003': {'medal': medal, 'glory': 0}}
+        page = DanmakuSettingsPage({BILI_LEVEL_SETTING: {'rooms': rooms}})
+        try:
+            page.show()
+            editor = page.bili_levels
+            editor.scope.setValue('room')
+            group = ('1001', '1002')
+            self.assertTrue(editor.merge.isChecked())
+            self.assertEqual(set(editor.cards), {group, ('1003',)})
+            editor.merge.click()
+            self.assertEqual(len(editor.cards), 3)
+            disabled = editor.values()
+            self.assertIs(disabled['merge_identical'], False)
+            unmerged = DanmakuSettingsPage({BILI_LEVEL_SETTING: disabled})
+            try:
+                unmerged.bili_levels.scope.setValue('room')
+                self.assertFalse(unmerged.bili_levels.merge.isChecked())
+                self.assertEqual(len(unmerged.bili_levels.cards), 3)
+            finally:
+                unmerged.deleteLater()
+            editor.merge.click()
+            self.assertEqual(set(editor.cards), {group, ('1003',)})
+            card = editor.cards[group]
+            self.assertEqual(editor._profiles.indexOf(card), 0)
+            APP.processEvents()
+            self.assertEqual(card.summary_values['medal'].toolTip(), '10 级起')
+            self.assertEqual(card.summary_values['glory'].toolTip(), '继承 · 关闭')
+            self.assertLess(card.summary_values['medal'].x(), card.summary_values['glory'].x())
+            card.toggle.click()
+            card.controls.minimum['medal'].setValue(12)
+            QTest.qWait(30)
+            self.assertIs(editor.cards[group], card)
+            self.assertEqual(editor.values()['rooms']['1001'], {'medal': {'minimum': 12}})
+            self.assertEqual(editor.values()['rooms']['1002'], {'medal': {'minimum': 12}})
+            card.avatars['1002'].click()
+            card.controls.minimum['medal'].setValue(15)
+            QTest.qWait(30)
+            self.assertEqual(set(editor.cards), {('1001',), ('1002',), ('1003',)})
+            saved = editor.values()
+            self.assertEqual(saved['rooms']['1001'], {'medal': {'minimum': 12}})
+            self.assertEqual(saved['rooms']['1002'], {'medal': {'minimum': 15}})
+            self.assertTrue(saved['merge_identical'])
+            editor.cards[('1002',)].controls.minimum['medal'].setValue(12)
+            QTest.qWait(30)
+            self.assertEqual(editor.cards[group].selected, '1002')
+            editor.cards[group].remove.click()
+            self.assertNotIn('1002', editor.values()['rooms'])
+            self.assertIn('1001', editor.values()['rooms'])
+            self.assertIn('1003', editor.values()['rooms'])
+            notice = editor.undo_notice
+            self.assertEqual(notice.undo_button.text(), '撤回')
+            notice.undo_button.click()
+            self.assertEqual(list(editor.values()['rooms']), ['1001', '1002', '1003'])
+            card = editor.cards[group]
+            self.assertTrue(card.expanded)
+            if card.selected is not None:
+                card.avatars[card.selected].click()
+            card.remove.click()
+            self.assertEqual(set(editor.values()['rooms']), {'1003'})
+            self.assertEqual(notice.undo_button.text(), '全部撤回')
+            notice.expand_button.click()
+            notice.detail_rows['1001'].findChild(QPushButton).click()
+            self.assertEqual(set(editor.values()['rooms']), {'1001', '1003'})
+            self.assertEqual(notice.undo_button.text(), '撤回')
+            notice.undo_button.click()
+            self.assertEqual(list(editor.values()['rooms']), ['1001', '1002', '1003'])
+            self.assertEqual(editor.values()['rooms']['1002'], {'medal': {'minimum': 12}})
+            self.assertIn(group, editor.cards)
+            reopened = DanmakuSettingsPage({BILI_LEVEL_SETTING: saved})
+            try:
+                reopened.bili_levels.scope.setValue('room')
+                self.assertTrue(reopened.bili_levels.merge.isChecked())
+                self.assertEqual(reopened.bili_levels.values(), saved)
+            finally:
+                reopened.deleteLater()
+        finally:
+            page.close()
+            page.deleteLater()
 
     def test_menu_updates_loaded_and_lazy_settings_without_restoring_old_rules(self):
         dialog = self.window._create_settings_dialog()

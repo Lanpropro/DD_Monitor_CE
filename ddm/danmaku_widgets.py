@@ -14,7 +14,6 @@ from shiboken6 import isValid
 from . import motion, theme
 from .corner_geometry import continuous_path
 from .danmaku_content import content_html, content_runs
-from .images import AvatarLoader
 from .playback_controls import _icon_color
 from .sidebar_drag import ROOM_MIME
 from .super_chat_model import SC_BODY_PADDING, SC_CONTENT_COLOR, SC_PRICE_COLOR, SC_USER_COLOR, format_price, format_remaining, order_super_chats, remaining_seconds, super_chat_palette
@@ -48,6 +47,17 @@ class DanmakuTextBrowser(QTextBrowser):
         self.viewport().setMouseTracking(True)
         self._hover_block = None
         self._action_block = None
+        self._danmaku_font = None
+
+    def apply_danmaku_font(self, font):
+        self._danmaku_font = font
+        self.document().setDefaultFont(font)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # 样式表会重设 QTextBrowser 的文档字体。
+        if event.type() in (QEvent.StyleChange, QEvent.FontChange) and self._danmaku_font is not None:
+            self.document().setDefaultFont(self._danmaku_font)
 
     def _block_at(self, position):
         if not getattr(self.parentWidget(), '_has_content', True):
@@ -199,7 +209,6 @@ class DanmakuPanel(QFrame):
 
     MAX_BLOCKS = 3000         # 默认最多留多少条（设置里可改）
     MIN_BLOCKS = 20
-    EMOTICON_HEIGHT = 48      # 默认字号下的表情高度
     BASE_FONT_SIZE = 13       # 默认弹幕字号
     MIN_FONT_SIZE = 8
     MAX_FONT_SIZE = 32
@@ -227,8 +236,6 @@ class DanmakuPanel(QFrame):
         self._blocks: list[dict] = []            # 每条消息的原始信息
         self._message_epoch = 0
         self._images: dict = {}                  # 表情图 / 粉丝牌底图：url -> 图片
-        self._loading_emoticons: set[str] = set()
-        self._emoticon_loaders: list = []
         self._has_content = False
         self._base_size = self.BASE_FONT_SIZE
         self._font_family = theme.danmaku_font_family()
@@ -275,13 +282,15 @@ class DanmakuPanel(QFrame):
         self.font_slider.setToolTip("拖一下就能改弹幕字号，直接生效")
         self.font_slider.setAccessibleName("弹幕字号")
         self.font_slider.valueChanged.connect(self._on_font_slider)
-        font_box.addWidget(self.font_slider, 0, Qt.AlignVCenter)
+        font_box.addWidget(self.font_slider, 1, Qt.AlignVCenter)
         self.font_value = QLabel(str(self._base_size))
         self.font_value.setObjectName("DanmakuBarValue")
         self.font_value.setFixedWidth(22)
         self.font_value.setFixedHeight(20)
         self.font_value.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         font_box.addWidget(self.font_value, 0, Qt.AlignVCenter)
+        self.font_slider.hide()
+        self.font_value.hide()
         header_box.addWidget(self.font_controls, 0, Qt.AlignVCenter)
         header_box.addStretch(1)
         header_box.addWidget(self.count, 0, Qt.AlignVCenter)
@@ -315,6 +324,7 @@ class DanmakuPanel(QFrame):
         self.composer_bar.setFixedHeight(TILE_BAR_HEIGHT)
         composer_layout = QHBoxLayout(self.composer_bar)
         composer_layout.setContentsMargins(8, 4, 8, 4)
+        self._composer_controls_visible = False
         self.composer_bar.hide()
         layout.addWidget(self.composer_bar)
         self.super_chat_drawer = SuperChatDrawer(self, header)
@@ -337,23 +347,38 @@ class DanmakuPanel(QFrame):
         self.super_chat_drawer.geometry_changed()
         self._sync_super_chat_limit()
 
+    def set_composer_controls_visible(self, visible):
+        self._composer_controls_visible = visible
+        self.refresh_composer_bar()
+
+    def refresh_composer_bar(self):
+        picker = getattr(self, 'source_picker', None)
+        self.composer_bar.setVisible(self._composer_controls_visible
+                                     or picker is not None and not picker.send_targets.isHidden())
+
     def event(self, event):
         result = super().event(event)
         if event.type() == QEvent.DevicePixelRatioChange and getattr(self, '_has_content', False):
             QTimer.singleShot(0, self, self.document_control.refresh_medal_scale)
         return result
 
+    def set_font_slider_visible(self, visible: bool) -> None:
+        self.font_slider.setVisible(visible)
+        self.font_value.setVisible(visible)
+        self._layout_header()
+
     def _layout_header(self) -> None:
         box = self.header.layout()
         margins = box.contentsMargins()
-        minimum = self.font_slider.minimumWidth() + self.font_value.width() + 6
+        minimum = self.font_slider.minimumWidth() + self.font_value.width() + self.font_controls.layout().spacing()
         used = (margins.left() + margins.right() + 4 * box.spacing()
                 + sum(box.itemAt(i).widget().sizeHint().width() for i in (0, 1))
                 + self.count.width())
         trigger = self.super_chat_drawer.trigger
         if not trigger.isHidden():
             used += trigger.width() + box.spacing()
-        self.font_controls.setMaximumWidth(max(minimum, min(124, self.width() - used)))
+        expanded = max(minimum, min(124, self.width() - used))
+        self.font_controls.setMaximumWidth(0 if self.font_slider.isHidden() else expanded)
 
     def eventFilter(self, watched, event):
         if watched is self.body.viewport() and event.type() == QEvent.Resize:
@@ -478,7 +503,7 @@ class DanmakuPanel(QFrame):
         """连接状态（连接中… / 已连接 / 连接失败…）。"""
         self._status = text
         self._refresh_count()
-        if text == "已连接" and not self._has_content:
+        if text.startswith("已连接") and not self._has_content:
             color = "#5e6a7d" if theme.is_light() else "#8a8f98"
             self.body.setHtml(f'<div style="color:{color};line-height:160%">等待弹幕…</div>')
 
@@ -603,9 +628,9 @@ class DanmakuPanel(QFrame):
             old, new = ("#8a8f98", "#5e6a7d") if theme.is_light() else ("#5e6a7d", "#8a8f98")
             self.body.setHtml(self.body.toHtml().replace(old, new))
 
-    def apply_style(self, font_family: str = "", font_size: int = BASE_FONT_SIZE) -> None:
-        """设置里的字体和字号（字号也能在底部滑块上实时拖）。"""
-        return self.document_control.apply_style(font_family, font_size)
+    def apply_style(self, font_family: str = "", font_size: int = BASE_FONT_SIZE, *, emoticon_scales=(100, 100)) -> None:
+        """应用字体、字号及表情大小。"""
+        return self.document_control.apply_style(font_family, font_size, emoticon_scales=emoticon_scales)
 
     def _font_size(self) -> int:
         return self.document_control.font_size()
@@ -638,10 +663,10 @@ class DanmakuPanel(QFrame):
 
     # ---- 表情 ----
     def _ensure_emoticon(self, url: str) -> None:
-        return self.document_control.ensure_emoticon(url, loader_type=AvatarLoader, thread_running=_is_running)
+        return self.document_control.ensure_emoticon(url)
 
     def _on_emoticon_loaded(self, url: str, pixmap) -> None:
-        return self.document_control.on_emoticon_loaded(url, pixmap)
+        return self.document_control.on_emoticon_loaded(url, pixmap.toImage())
 
     def clear(self) -> None:
         return self.document_control.clear()

@@ -12,6 +12,9 @@ def wall_state(host):
         slots.append(dict(slot=index, occupied=bool(tile.room.get('room_id')),
                           visible=tile.isVisible(), state=getattr(player, 'state', 'idle'),
                           paused=bool(tile.paused or getattr(player, 'paused', False))))
+        lease = getattr(player, 'caption_playback', None)
+        if lease is not None and lease.active:
+            slots[-1]['caption_playback'] = dict(lease.metrics, position=lease.position())
     return dict(layout=host.wall.layout_id, orientation=host.orientation, slots=slots,
                 playing=sum(row['state'] == 'playing' and not row['paused'] for row in slots),
                 picture_in_picture=host.picture_in_picture.active,
@@ -48,7 +51,7 @@ def dispatch(host, request):
         return dict(pages=[dict(id=key, label=label) for key, label in SETTINGS_PAGES])
     presets = host.layout_presets
     if operation == 'layouts':
-        return dict(builtin=list(layouts.BY_ID), saved=list(presets.items))
+        return dict(builtin=list(layouts.BY_ID), saved=[*presets.items, *presets.free.available()])
     if host._closing or host._fullscreen_tile is not None:
         raise ValueError('host-busy')
     if operation == 'settings_open':
@@ -94,9 +97,12 @@ def dispatch(host, request):
                     sync_ms=round((time.perf_counter() - started) * 1000, 3))
     if operation == 'set_layout':
         key = request['layout']
-        if type(key) is not str or key not in layouts.BY_ID and key not in presets.items:
+        if type(key) is str and key.startswith('free:'):
+            if not presets.apply(key):
+                raise ValueError('unknown-layout')
+        elif type(key) is not str or key not in layouts.BY_ID and key not in presets.items:
             raise ValueError('unknown-layout')
-        if key in layouts.BY_ID:
+        elif key in layouts.BY_ID:
             presets.select_builtin(key)
         else:
             presets.apply(key)

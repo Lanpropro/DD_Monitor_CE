@@ -1,7 +1,10 @@
 """Status requests and updates; the host owns Qt thread and UI lifetimes."""
 import sys
 
+from PySide6.QtWidgets import QMessageBox
+
 from . import plugins as plugin_api
+from .bili_request_policy import policy
 from .qt_lifecycle import delete_requested
 from .streamer_defaults import monitored_streamers
 
@@ -101,11 +104,25 @@ class RoomStatus:
     def status_failed(self, reason: str) -> None:
         host = self.host
         print(f"[状态刷新失败] {reason}", file=sys.stderr, flush=True)
-        host.sidebar.count_label.setText("状态刷新失败 · 点击重试")
+        if policy.verification_required():
+            label = "B 站需要网页验证 · 点击刷新确认"
+        elif reason.startswith("B 站限制请求"):
+            label = reason + " · 已保留上次状态"
+        else:
+            label = "状态刷新失败 · 点击重试"
+        host.sidebar.count_label.setText(label)
 
     def refresh_follow(self) -> None:
         """侧栏的「刷新」：立刻拉一次直播状态，并把还没显示的头像补上。"""
         host = self.host
+        if policy.verification_required():
+            reply = QMessageBox.question(
+                host, "B 站网页验证",
+                "请先在 B 站官网完成验证，再确认恢复 DD Monitor 的 B 站请求。已完成验证吗？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if reply == QMessageBox.StandardButton.Yes:
+                policy.resume_verified()
         host.sidebar.refresh_frequent_order()
         host.sidebar.set_refreshing(True)
         host.refresh_status(force=True)

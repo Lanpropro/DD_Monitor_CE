@@ -140,9 +140,13 @@ def unit(app):
         assert not first._recover_decoder()
         assert seen == ["none"] and other.decode_mode == "d3d11va"
         assert play.call_args.args[:3] == ("https://example.test/live", "app", headers)
+        play.assert_called_once()
         first.play("https://example.test/other-cdn", "web", headers,
                    decode_media_options("d3d11va"))
         assert first.decode_mode == "none", "同编码 CDN 轮换保留失败记录"
+        first.diagnostic_room = "another-room"
+        first.play("https://example.test/live", "app", headers, decode_media_options("d3d11va"))
+        assert first.decode_mode == "d3d11va", "换房后应重新应用用户的解码偏好"
         for mode in ("auto", "d3d11va-copy", "dxva2"):
             first.play("https://example.test/live", options=decode_media_options(mode))
             first._decoder_error = True

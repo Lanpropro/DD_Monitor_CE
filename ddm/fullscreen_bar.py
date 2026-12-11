@@ -54,7 +54,7 @@ class ChildPanelOcclusion(QObject):
 
     def refresh(self):
         owner = self.wall.window()
-        region = QRegion()
+        region = self.wall.free_overlay_region.translated(self.wall.mapTo(owner, QPoint()))
         for child in owner.children():
             if self.is_panel(child, owner) and child.isVisible():
                 mask = child.mask()
@@ -233,6 +233,10 @@ class FullscreenBar(QWidget):
         if not self.windowed_overlay:
             return
         tile = self.parentWidget()
+        target = getattr(tile.parentWidget(), 'fullscreen_tile', None)
+        if target is not None and (target is tile or not target.isWindow()):
+            self.hide()
+            return
         owner = tile.window()
         auto_hide = getattr(owner, 'settings', {}).get('windowed_auto_hide_controls', False)
         composited = self.qt_composited

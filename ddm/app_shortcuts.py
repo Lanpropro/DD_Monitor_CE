@@ -1,13 +1,13 @@
 """Main window app shortcuts; window remains the only state and Qt lifetime owner."""
 import sys
-from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut, QWindow
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QTextEdit, QWidget
 from . import window_fullscreen
 from .playback_controls import VolumeButton
 from .sidebar_hit_test import widget_at
 from .shortcut_actions import (
-    DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
+    DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
     LAYOUT_HEIGHT_SHORTCUTS, LAYOUT_RESIZE_SHORTCUTS, WHEEL_SHORTCUTS,
     matches_wheel, wheel_action_step, wheel_volume_step
 )
@@ -18,10 +18,12 @@ _LIVE_CURSOR = object()
 _CLOSE_KEY_QUEUE_LIMIT_MS = 150
 
 
-FLOAT_PLAYBACK_ACTIONS = ('focus', 'mute', 'audio_cycle', 'record', 'video_danmaku', 'solo', 'danmaku_input')
+FLOAT_PLAYBACK_ACTIONS = ('focus', 'mute', 'audio_cycle', 'record', 'screenshot', 'video_danmaku', 'solo', 'danmaku_input')
 
 
 class AppShortcuts(QObject):
+    bindingsChanged = Signal(dict)
+
     def __init__(self, host):
         super().__init__(host)
         self.host = host
@@ -51,7 +53,8 @@ class AppShortcuts(QObject):
             if host._fullscreen_tile is not None else set()
         )
         sequences = [value for key, value in host.shortcuts.items()
-                     if key not in WHEEL_SHORTCUTS + FULLSCREEN_VOLUME_SHORTCUTS and not key.startswith('pip_')]
+                     if key not in WHEEL_SHORTCUTS + FULLSCREEN_VOLUME_SHORTCUTS + DRAWING_SHORTCUTS
+                     and not key.startswith('pip_')]
         sequences.extend(fullscreen_volume)
         if host.shortcuts.get("danmaku_input") == "Return":
             sequences.append("Enter")
@@ -74,6 +77,7 @@ class AppShortcuts(QObject):
                 shortcut.setContext(Qt.WindowShortcut)
                 shortcut.setAutoRepeat(False)
                 shortcut.setProperty('folderToggle', sequence == host.shortcuts.get('toggle_folders'))
+                shortcut.setProperty('videoScreenshot', sequence == host.shortcuts.get('screenshot'))
                 shortcut.setProperty('fullscreenVolume', sequence in fullscreen_volume)
                 shortcut.setProperty('layoutPreset', sequence in layout_sequences)
                 shortcut.setProperty("danmakuInput", sequence in (
@@ -84,6 +88,7 @@ class AppShortcuts(QObject):
         for floating in host.wall.pane_danmaku.floating_windows():
             self.refresh_floating_shortcuts(floating)
         host._sync_input_shortcuts()
+        self.bindingsChanged.emit(host.shortcuts)
 
     def refresh_floating_shortcuts(self, floating):
         shortcuts = getattr(self.host, 'shortcuts', DEFAULT_SHORTCUTS)
@@ -115,7 +120,10 @@ class AppShortcuts(QObject):
         return True
 
     def eventFilter(self, watched, event):
-        if event.type() == QEvent.ShortcutOverride:
+        event_type = event.type()
+        if event_type in (QEvent.ShortcutOverride, QEvent.KeyPress) and self._tile_plugin_shortcut(watched, event):
+            return True
+        if event_type == QEvent.ShortcutOverride:
             if isinstance(watched, QWindow):
                 self._queued_fullscreen_toggle = self._is_queued_fullscreen_toggle(watched, event)
             if isinstance(watched, (QWindow, QWidget)):
@@ -132,7 +140,7 @@ class AppShortcuts(QObject):
                     and floating.parentWidget() is self.host):
                 # Leave keys such as arrows to the floating widgets before Qt matches them.
                 floating.enable_playback_shortcuts(self._floating_shortcuts_target_tile())
-        if event.type() != QEvent.Wheel:
+        if event_type != QEvent.Wheel:
             return False
         host = self.host
         window = watched.window() if hasattr(watched, 'window') else None
@@ -179,6 +187,38 @@ class AppShortcuts(QObject):
         event.accept()
         return True
 
+    def _tile_plugin_shortcut(self, watched, event):
+        active = QApplication.activeWindow()
+        if active is None or QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None:
+            return False
+        if isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit)):
+            return False
+        fullscreen = self.host._fullscreen_tile
+        tile = fullscreen or self.host._tile_under_cursor()
+        if tile is None or not tile.isVisible() or tile.property('pictureInPicture'):
+            return False
+        windows = (tile.window(), tile.bottom.window())
+        if active not in windows:
+            return False
+        if isinstance(watched, QWidget):
+            if watched.window() not in windows:
+                return False
+        elif event.type() != QEvent.ShortcutOverride or not isinstance(watched, QWindow) or not any(
+                watched is window.windowHandle() for window in windows):
+            return False
+        controls = getattr(tile, '_plugin_controls', None)
+        target = controls.shortcut_target(event.keyCombination()) if controls is not None else None
+        if target is None:
+            return False
+        event.accept()
+        if event.type() == QEvent.KeyPress and not event.isAutoRepeat():
+            if fullscreen is not None:
+                tile.set_fullscreen_controls_hidden(False)
+            else:
+                tile.set_controls_visible(True)
+            target.activate_shortcut()
+        return True
+
     def _is_queued_fullscreen_toggle(self, receiver, event):
         finished = self._fullscreen_toggle_finished
         if finished is None or event.isAutoRepeat():
@@ -212,6 +252,8 @@ class AppShortcuts(QObject):
         return window_fullscreen.key_message_point(receiver, timestamp)
 
     def handle_key_press(self, sequence, event):
+        if sequence and sequence == self.host.shortcuts.get('screenshot') and event.isAutoRepeat():
+            return True
         if not sequence or sequence != self.host.shortcuts.get('close_tile'):
             return self.host._handle_shortcut(sequence)
         snapshot, self._close_key = self._close_key, None
@@ -243,7 +285,8 @@ class AppShortcuts(QObject):
             if shortcut.property('layoutPreset'):
                 shortcut.setEnabled(not editing and host._fullscreen_tile is None)
             elif (sequence in ("Up", "Down") or shortcut.property("fullscreenVolume")
-                    or shortcut.property("danmakuInput") or shortcut.property('folderToggle')):
+                    or shortcut.property("danmakuInput") or shortcut.property('folderToggle')
+                    or shortcut.property('videoScreenshot')):
                 shortcut.setEnabled(not editing)
 
     def tile_under_cursor(self, point=None):
@@ -299,6 +342,12 @@ class AppShortcuts(QObject):
             tile = host._tile_under_cursor()
             if tile is not None and tile.room.get("room_id"):
                 host._toggle_recording(tile)
+        elif pressed and pressed == shortcuts.get('screenshot'):
+            if isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit)):
+                return False
+            tile = host._tile_under_cursor()
+            if tile is not None:
+                tile.menu_control.capture_screenshot()
         elif pressed and pressed == shortcuts.get("video_danmaku"):
             tile = host._tile_under_cursor()
             if tile is not None:

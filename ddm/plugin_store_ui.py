@@ -260,9 +260,8 @@ class PluginStorePage(OnlinePage):
             self.open_release.hide()
         def read(cancelled, progress):
             with online.session() as client:
-                if self.include_preview:
-                    return online.cached_plugin_catalog(client, version.VERSION, self.cache_path, force, include_preview=True)
-                return online.cached_plugin_catalog(client, version.VERSION, self.cache_path, force)
+                return online.cached_plugin_catalog(client, version.VERSION, self.cache_path, force,
+                    include_preview=self.include_preview, cancelled=cancelled)
         self.start(read, self._catalog_ready)
 
     def _catalog_ready(self, offers):
@@ -340,7 +339,11 @@ class PluginStorePage(OnlinePage):
             note = offer.get('reason', '')
             allowed = offer.get('available', False) and self.manager is not None
             existing = installed.get(offer['id'])
-            if offer['id'] in pending:
+            if existing and existing.get('pending_removal'):
+                button.setText('待重启卸载')
+                note = existing['reason']
+                allowed = False
+            elif offer['id'] in pending:
                 button.setText('待重启')
                 note = '新版本已下载'
                 allowed = False

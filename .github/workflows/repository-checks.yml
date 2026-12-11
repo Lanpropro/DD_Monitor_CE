@@ -36,7 +36,8 @@ jobs:
   smoke:
     name: Functional smoke
     runs-on: windows-latest
-    timeout-minutes: 25
+    # Budget for both the isolated smoke suite and native Windows checks at two DPI scales.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

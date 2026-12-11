@@ -79,6 +79,7 @@ class SettingsDialog(SettingsWindow):
         self.navigation = SettingsNavigation(self.PAGES, self)
         self.nav = self.navigation.nav
         self.window_header.set_search(self.navigation.search)
+        self.navigation.search.resultChosen.connect(self._open_search_result)
         self.nav.currentRowChanged.connect(self._update_window_heading)
         root.addWidget(self.navigation)
 
@@ -86,7 +87,11 @@ class SettingsDialog(SettingsWindow):
         right = QVBoxLayout(self.content)
         right.setContentsMargins(20, 18, 20, 16)
         right.setSpacing(14)
-        self.stack = SettingsStack()
+        if hosted and QApplication.platformName() == 'windows':
+            from .settings_native_position import WindowsHostedSettingsStack
+            self.stack = WindowsHostedSettingsStack()
+        else:
+            self.stack = SettingsStack()
         self.stack.setObjectName("SettingsStack")
         if hosted:
             from .settings_host_general import HostedGeneralPage
@@ -102,7 +107,7 @@ class SettingsDialog(SettingsWindow):
             PAGE_INDEX['diagnostics']: lambda: DiagnosticsPage(settings, self),
             PAGE_INDEX['streamer_defaults']: lambda: StreamerDefaultsPage(settings, streamer_rooms or {}),
             1: lambda: AppearanceSettingsPage(settings, skin_controller=getattr(parent, 'skin_controller', None)),
-            2: lambda: DanmakuSettingsPage(settings),
+            2: lambda: DanmakuSettingsPage(settings, streamer_rooms=streamer_rooms),
             3: lambda: self._recording_settings_page(settings),
             4: lambda: NotificationSettingsPage(settings),
             5: lambda: ShortcutSettingsPage(self._initial_shortcuts, settings=settings),
@@ -347,7 +352,7 @@ class SettingsDialog(SettingsWindow):
         restart = (plugin is not None and plugin.needs_restart()) or getattr(data, 'target', None) is not None
         self.confirm_button.setText("迁移并重启" if getattr(data, 'target', None) is not None else "重启以应用")
         self.confirm_button.setVisible(restart and self.nav.currentRow() in (PAGE_INDEX['plugins'], PAGE_INDEX['updates']))
-        self.confirm_button.setEnabled(not (plugin is not None and plugin.store_page.jobs)
+        self.confirm_button.setEnabled(not (plugin is not None and plugin.store_page.downloads.jobs)
                                       and not (update is not None and update.jobs))
 
     def _save(self) -> None:
@@ -404,6 +409,21 @@ class SettingsDialog(SettingsWindow):
                 page.hide()
                 page.setParent(self.parentWidget())
         super().done(result)
+
+    def _open_search_result(self, index, section, label):
+        self.nav.setCurrentRow(index)
+        self._reveal_search_result(index, section, label)
+
+    def _reveal_search_result(self, index, section, label):
+        if self.nav.currentRow() != index:
+            return
+        from .settings_search import reveal_setting
+        if index == PAGE_INDEX['shortcuts']:
+            self.shortcut_page.search.clear()
+        self.stack.finish_transition()
+        page = self.stack.currentWidget()
+        QTimer.singleShot(0, page, lambda: reveal_setting(page, section, label)
+                          if self.nav.currentRow() == index and self.stack.currentWidget() is page else None)
 
     def _on_page_changed(self, index: int) -> None:
         if index >= 0:

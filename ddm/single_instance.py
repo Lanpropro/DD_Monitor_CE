@@ -9,6 +9,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
 from .data_paths import user_home
+from .restart_handoff import update_in_progress
 
 
 class SingleInstance(QObject):
@@ -16,10 +17,13 @@ class SingleInstance(QObject):
         super().__init__(parent)
         root = Path(runtime_dir) if runtime_dir is not None else user_home() / 'runtime'
         root.mkdir(parents=True, exist_ok=True)
+        self.runtime = root
         identity = hashlib.sha256(str(root.resolve()).lower().encode()).hexdigest()[:24]
         self.name = 'DDMonitorCE-' + identity
         self.lock = QLockFile(str(root / 'main-instance.lock'))
         self.lock.setStaleLockTime(0)
+        self.restart_lock = QLockFile(str(root / 'main-restarting.lock'))
+        self.restart_lock.setStaleLockTime(0)
         self.server = QLocalServer(self)
         self.server.setSocketOptions(QLocalServer.UserAccessOption)
         self.server.newConnection.connect(self._accept)
@@ -33,6 +37,9 @@ class SingleInstance(QObject):
         while True:
             if self.lock.tryLock(0):
                 self._primary = True
+                if update_in_progress(self.runtime):
+                    self.close()
+                    return False
                 # Only the lock owner may remove an endpoint left by a crash.
                 QLocalServer.removeServer(self.name)
                 if not self.server.listen(self.name):
@@ -40,6 +47,9 @@ class SingleInstance(QObject):
                     self.close()
                     raise RuntimeError('无法创建单实例通信：' + error)
                 return True
+            owner_pid = self.lock.getLockInfo()[0]
+            if owner_pid and self.restart_lock.getLockInfo()[0] == owner_pid:
+                return False
             socket = QLocalSocket()
             socket.connectToServer(self.name)
             if socket.waitForConnected(300):
@@ -54,12 +64,20 @@ class SingleInstance(QObject):
                 if not socket.bytesAvailable():
                     socket.waitForReadyRead(5000)
                 if bytes(socket.readAll()) != b'ok\n':
+                    if owner_pid and self.restart_lock.getLockInfo()[0] == owner_pid:
+                        return False
+                    if self.lock.getLockInfo()[0] != owner_pid:
+                        continue
                     raise RuntimeError('已运行的软件暂时未响应，请稍后重试。')
                 socket.disconnectFromServer()
                 return False
             if time.monotonic() >= deadline:
                 raise RuntimeError('软件已在启动或退出中，暂时无法唤回窗口，请稍后重试。')
             time.sleep(0.05)
+
+    def begin_restart(self):
+        if self._primary and not self.restart_lock.isLocked():
+            self.restart_lock.tryLock(0)
 
     def set_restore(self, callback):
         self._restore = callback
@@ -88,6 +106,8 @@ class SingleInstance(QObject):
         if self._primary:
             self.server.close()
             self.lock.unlock()
+            if self.restart_lock.isLocked():
+                self.restart_lock.unlock()
             self._primary = False
 
 

@@ -150,6 +150,8 @@ class SettingsLayoutTests(unittest.TestCase):
         for index in (0, 1, 2, 4):
             page = self.page(index)
             sliders = page.findChildren(QSlider)
+            if index == 2:
+                sliders.remove(page.emoticon_preview.font_slider)
             self.assertTrue(sliders, index)
             for slider in sliders:
                 self.assertEqual(slider.minimumWidth(), theme.SETTINGS_SLIDER_WIDTH)
@@ -655,12 +657,14 @@ class SettingsLayoutTests(unittest.TestCase):
         header = page.scroll.widget().layout().itemAt(0).layout()
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['弹幕'])
         font_card = page.sections.section('font_filter')
-        self.assertEqual([label.text() for label in font_card.findChildren(QLabel) if label.isVisible()],
-                         ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '最多保留'])
+        labels = font_card.findChildren(QLabel, options=Qt.FindDirectChildrenOnly)
+        self.assertEqual([label.text() for label in labels if label.isVisible()],
+                         ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '显示弹幕栏字号滑块',
+                          '最多保留', '表情大小', '联动调整'])
         for row, control, hint in (
             (0, page.font_box, '字体共用于弹幕格和画面弹幕。'),
-            (1, page.size_spin, '这里的字号仅控制弹幕格，也可在弹幕格底部调整。'),
-            (2, page.keep_spin, '超过保留上限后移除最早的内容。'),
+            (1, page.size_spin, '仅控制弹幕栏字号。'),
+            (3, page.keep_spin, '超过保留上限后移除最早的内容。'),
         ):
             self.assertEqual(font_card.grid.itemAtPosition(row, 0).widget().toolTip(), hint)
             self.assertIn(hint, control.toolTip())
@@ -707,7 +711,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.super_chat_placement.toolTip(),
                          '拖动卡片调整位置，拖动右下角调整大小。双击恢复当前布局的默认位置和大小。')
         self.assertEqual([key for key, _card, _wide in page.sections.entries],
-                         ['font_filter', 'danmaku_float', 'danmaku_curve', 'danmaku_drag',
+                         ['font_filter', 'danmaku_mix', 'danmaku_float', 'danmaku_curve', 'danmaku_drag',
                           'blocking', 'sc_placement', 'sc_drawer', 'sc_duration'])
         card = page.sections.section('sc_placement')
         for control in (page.super_chat_enabled, page.super_chat_opacity,
@@ -792,6 +796,26 @@ class SettingsLayoutTests(unittest.TestCase):
             theme.configure_appearance({'appearance_font_size': 13})
             theme.apply('dark')
 
+    def test_mixed_danmaku_appearance_saves_independently_and_resets(self):
+        from ddm.settings_danmaku import DanmakuSettingsPage
+
+        page = self.page(2)
+        keys = ('danmaku_mix_show_avatar', 'danmaku_mix_color_names')
+        self.assertEqual([page.values()[key] for key in keys], [True, True])
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        for key in keys:
+            page.mix_switches[key].click()
+            self.dialog.auto_save.flush()
+            self.assertEqual(requested[-1]['settings'], {key: False})
+            self.dialog.auto_save.acknowledge()
+        reopened = DanmakuSettingsPage(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertEqual([reopened.values()[key] for key in keys], [False, False])
+        reopened.reset()
+        self.assertEqual([reopened.values()[key] for key in keys], [True, True])
+
     def test_danmaku_drag_choices_autosave_independently_and_reset_to_source(self):
         page = self.page(2)
         keys = ('danmaku_drag_unlinked_swap', 'danmaku_drag_linked_swap')
@@ -811,6 +835,181 @@ class SettingsLayoutTests(unittest.TestCase):
         page.reset()
         self.assertEqual([page.values()[key] for key in keys], [False, False])
 
+    def test_danmaku_emoticon_sizes_preview_link_autosave_and_reset(self):
+        from PySide6.QtGui import QTextFormat
+
+        page = self.page(2)
+        keys = config.DANMAKU_EMOTICON_SCALE_KEYS
+        link_key = 'danmaku_emoticon_scales_linked'
+        slider_key = 'danmaku_font_slider_visible'
+        preview = page.emoticon_preview
+        emoji = page.emoticon_scale_spins[keys[1]]
+        self.assertTrue(preview.isVisible())
+        self.assertIn('晚上好！ 😀', preview.body.toPlainText())
+        self.assertIn('图片表情：', preview.body.toPlainText())
+        self.assertIn('B 站默认表情：', preview.body.toPlainText())
+        self.assertTrue(preview.font_slider.isHidden())
+        for resource in ('preview:bilibili-emoticon', 'preview:bilibili-default-emoji'):
+            self.assertFalse(preview._images[resource].isNull())
+            self.assertEqual(preview.body.toHtml().count(f'src="{resource}"'), 1)
+
+        def preview_sizes():
+            sizes = []
+            block = preview.body.document().begin()
+            while block.isValid():
+                for fragment in block:
+                    fmt = fragment.fragment().charFormat()
+                    if fmt.isImageFormat():
+                        image = fmt.toImageFormat()
+                        pixmap = preview._images[image.name()]
+                        sizes.append(round(image.width() * pixmap.height() / pixmap.width()))
+                block = block.next()
+            return sizes
+
+        def emoji_size():
+            fmt, = (part.fragment().charFormat() for part in preview.body.document().begin()
+                    if '😀' in part.fragment().text())
+            return fmt.property(QTextFormat.FontPixelSize)
+
+        self.assertEqual([page.values()[key] for key in keys], [100, 100])
+        self.assertEqual(preview_sizes(), [13, 13])
+        self.assertEqual(emoji_size(), 13)
+        self.assertTrue(page.emoticon_scales_linked.isChecked())
+        self.assertFalse(emoji.parentWidget().isVisible())
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        page.font_slider_visible.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {slider_key: True})
+        self.dialog.auto_save.acknowledge()
+        self.assertTrue(preview.font_slider.isVisible())
+        page.emoticon_scales_linked.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {link_key: False})
+        self.dialog.auto_save.acknowledge()
+        self.assertTrue(emoji.parentWidget().isVisible())
+        self.assertEqual(preview_sizes(), [13, 13])
+        self.assertEqual(emoji_size(), 13)
+        for key, value in zip(keys, (80, 150)):
+            page.emoticon_scale_spins[key].setValue(value)
+            self.dialog.auto_save.flush()
+            self.assertEqual(requested[-1]['settings'], {key: value})
+            self.dialog.auto_save.acknowledge()
+        self.assertEqual(preview_sizes(), [10, 20])
+        self.assertEqual(emoji_size(), 20)
+        page.emoticon_scales_linked.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {link_key: True})
+        self.dialog.auto_save.acknowledge()
+        self.assertEqual(preview_sizes(), [10, 10])
+        self.assertEqual(emoji_size(), 10)
+        self.assertFalse(emoji.parentWidget().isVisible())
+        page.emoticon_scale_spins[keys[0]].setValue(400)
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {keys[0]: 400})
+        self.dialog.auto_save.acknowledge()
+        self.assertEqual(preview_sizes(), [52, 52])
+        self.assertEqual(emoji_size(), 52)
+        self.assertEqual(emoji.value(), 150)
+        preview.font_slider.setValue(32)
+        settle()
+        self.assertEqual(preview_sizes(), [128, 128])
+        self.assertEqual(emoji_size(), 128)
+        self.assertEqual(preview.body.verticalScrollBar().maximum(), 0)
+        self.dialog.auto_save.flush()
+        self.dialog.auto_save.acknowledge()
+        page.emoticon_scales_linked.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {link_key: False})
+        self.dialog.auto_save.acknowledge()
+        self.assertTrue(emoji.parentWidget().isVisible())
+        self.assertEqual(emoji.value(), 150)
+        self.assertEqual(preview_sizes(), [128, 48])
+        self.assertEqual(emoji_size(), 48)
+        emoji.setValue(200)
+        self.assertEqual(page.size_spin.value(), 32)
+        self.assertEqual(preview_sizes(), [128, 64])
+        self.assertEqual(preview._font_size(), 32)
+        page.font_box.setCurrentIndex((page.font_box.currentIndex() + 1) % page.font_box.count())
+        self.assertEqual(preview.body.document().defaultFont().family(), page.font_box.currentFont().family())
+        preview.body.setStyleSheet('QTextBrowser {font-size: 11px;}')
+        self.assertEqual(preview.body.document().defaultFont().family(), page.font_box.currentFont().family())
+        page.reset()
+        self.assertEqual([page.values()[key] for key in keys], [100, 100])
+        self.assertTrue(page.values()[link_key])
+        self.assertFalse(page.values()[slider_key])
+        self.assertTrue(preview.font_slider.isHidden())
+        self.assertFalse(emoji.parentWidget().isVisible())
+        self.assertEqual(preview_sizes(), [13, 13])
+
+    def test_danmaku_emoticon_link_keeps_saved_emoji_size_when_settings_reopen(self):
+        settings = dict(config.DEFAULT_SETTINGS, danmaku_emoticon_scale=400,
+                        danmaku_official_emoticon_scale=75)
+        dialog = SettingsDialog(settings, {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        dialog.nav.setCurrentRow(2)
+        settle()
+        page = dialog._loaded_pages[2]
+        self.assertTrue(page.emoticon_scales_linked.isChecked())
+        self.assertEqual(page.values()['danmaku_official_emoticon_scale'], 75)
+        self.assertIn('width="52"', page.emoticon_preview.body.toHtml())
+        page.emoticon_scales_linked.click()
+        self.assertEqual(page.emoticon_scale_spins['danmaku_official_emoticon_scale'].value(), 75)
+        self.assertIn('width="10"', page.emoticon_preview.body.toHtml())
+
+    def test_danmaku_emoticon_preview_resizes_its_card_and_moves_the_next_card(self):
+        page = self.page(2)
+        page.size_spin.setValue(17)
+        switch = page.emoticon_scales_linked
+        general, emoji = page.emoticon_scale_spins.values()
+        card = page.sections.section('font_filter')
+        preview = page.emoticon_preview
+        next_card = page.sections.section('danmaku_curve')
+
+        def assert_preview_fits():
+            bottom_padding = card.layout().contentsMargins().bottom()
+            self.assertLess(preview.geometry().bottom(), card.height() - bottom_padding)
+            self.assertLess(card.geometry().bottom(), next_card.y())
+            self.assertEqual(preview.body.verticalScrollBar().maximum(), 0)
+
+        for width, height in ((1200, 800), (760, 650)):
+            with self.subTest(width=width):
+                self.dialog.resize(width, height)
+                switch.setChecked(False)
+                general.setValue(100)
+                emoji.setValue(100)
+                settle()
+                initial_height = card.height()
+                initial_next_y = next_card.y()
+                assert_preview_fits()
+
+                general.setValue(400)
+                emoji.setValue(200)
+                settle()
+                assert_preview_fits()
+                self.assertGreater(card.height(), initial_height)
+                self.assertGreater(next_card.y(), initial_next_y)
+                self.assertIn('width="68"', preview.body.toHtml())
+                self.assertIn('width="34"', preview.body.toHtml())
+
+                QTest.mouseClick(switch, Qt.LeftButton)
+                settle()
+                assert_preview_fits()
+                self.assertEqual(preview.body.toHtml().count('width="68"'), 2)
+                QTest.mouseClick(switch, Qt.LeftButton)
+                settle()
+                assert_preview_fits()
+                self.assertEqual(emoji.value(), 200)
+                self.assertIn('width="34"', preview.body.toHtml())
+
+                general.setValue(100)
+                emoji.setValue(100)
+                settle()
+                assert_preview_fits()
+                self.assertEqual(card.height(), initial_height)
+                self.assertEqual(next_card.y(), initial_next_y)
+
     def test_scale_curve_hint_stays_below_graph(self):
         page = self.page(2)
         self.dialog.resize(1200, 850)
@@ -824,6 +1023,19 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertIn('拖动线条新增节点', graph.toolTip())
             self.assertIn('右键删除节点', graph.toolTip())
             self.assertIn('720 px / 100%', graph.toolTip())
+
+    def test_video_danmaku_curve_hint_is_fully_visible_at_multiple_widths(self):
+        page = self.page(2)
+        curve = page.video_danmaku_scale_curve
+        hint = curve.findChild(QLabel, 'SettingsHint')
+        for width, height in ((1200, 850), (680, 900), (2050, 950), (1200, 850)):
+            with self.subTest(width=width, height=height):
+                self.dialog.resize(width, height)
+                settle()
+                page.scroll.ensureWidgetVisible(hint, 0, 20)
+                settle()
+                self.assertGreaterEqual(hint.height(), hint.heightForWidth(hint.width()))
+                self.assertEqual(hint.visibleRegion().boundingRect(), hint.rect())
 
     def test_video_danmaku_curve_can_reset_while_scaling_is_off(self):
         from ddm.viewport_scale import scale_curve_points
@@ -1033,7 +1245,7 @@ class SettingsLayoutTests(unittest.TestCase):
     def test_shortcut_wheel_and_pip_groups_are_separate_and_match_edit_style(self):
         page = self.page(5)
         self.assertEqual([key for key, _widget, _wide in page.sections.entries],
-                         ['home', 'general', 'fullscreen', 'wheel', 'pip', 'custom_layout'])
+                         ['home', 'general', 'fullscreen', 'wheel', 'pip', 'custom_layout', 'drawing'])
         for key in ('volume_up', 'volume_down'):
             edit = page._edits[key]
             self.assertIsInstance(edit, QLineEdit)
@@ -1062,7 +1274,7 @@ class SettingsLayoutTests(unittest.TestCase):
     def test_tray_retains_menu_order_and_visibility(self):
         page = self.page(self.dialog.PAGE_INDEX['tray'])
         header = page.layout().itemAt(0).layout()
-        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['托盘行为'])
+        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['菜单管理'])
         close_card = page.sections.section('close')
         self.assertEqual(close_card.grid.itemAtPosition(1, 0).widget().text(), '右键打开托盘菜单，双击显示或隐藏窗口。')
         self.assertIsNone(close_card.grid.itemAtPosition(3, 0))
@@ -1185,6 +1397,60 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(requested[-1]['settings'], {'tile_context_menu': menu_choices(None)})
         self.assertEqual([entry['id'] for entry in editor.values()], [key for key, _label in MENU_ITEMS])
         self.dialog.auto_save.acknowledge()
+
+    def test_tile_browser_menu_defaults_off_and_uses_current_room_and_order(self):
+        from types import SimpleNamespace
+        from ddm.room_navigation import RoomNavigation
+        from ddm.tile_menu import OPEN_ROOM_BROWSER
+        from ddm.tile_widgets import Tile
+
+        editor = self.page(self.dialog.PAGE_INDEX['tray']).tile_menu
+        switch = editor.checks[OPEN_ROOM_BROWSER]
+        self.assertFalse(switch.isChecked())
+        editor.set_choices([{'id': 'reload', 'enabled': True}])
+        self.assertFalse(switch.isChecked())
+        self.assertNotIn(OPEN_ROOM_BROWSER, dict(editor.preview.rows()))
+
+        tile = Tile({'room_id': '123'})
+        self.addCleanup(tile.deleteLater)
+        platform = SimpleNamespace(room_url=lambda room_id: 'https://example.invalid/live/' + room_id.split(':')[1])
+        navigation = RoomNavigation(SimpleNamespace(plugins=SimpleNamespace(platforms={'fixture': platform})))
+        settings = {'tile_context_menu': editor.values()}
+        tile.menu_control.bind_room_navigation(settings, navigation)
+
+        def actions():
+            menu = tile.build_menu()
+            self.addCleanup(menu.deleteLater)
+            return {action.data(): action for action in menu.actions() if not action.isSeparator()}
+
+        self.assertNotIn(OPEN_ROOM_BROWSER, actions())
+        switch.click()
+        editor.move_before(OPEN_ROOM_BROWSER, 'reload')
+        settings['tile_context_menu'] = editor.values()
+        self.assertIn(OPEN_ROOM_BROWSER, dict(editor.preview.rows()))
+        with patch('ddm.room_navigation.webbrowser.open', return_value=True) as browser:
+            ordered = actions()
+            self.assertLess(list(ordered).index(OPEN_ROOM_BROWSER), list(ordered).index('reload'))
+            action = ordered[OPEN_ROOM_BROWSER]
+            self.assertEqual(action.text(), '用默认浏览器打开直播间')
+            action.trigger()
+            browser.assert_called_once_with('https://live.bilibili.com/123')
+            tile.set_room({'room_id': 'fixture:456'})
+            tile.setProperty('fullscreen', True)
+            actions()[OPEN_ROOM_BROWSER].trigger()
+            self.assertEqual(browser.call_args.args, ('https://example.invalid/live/456',))
+            tile.setProperty('fullscreen', False)
+            tile.setProperty('pictureInPictureIndependent', True)
+            self.assertIn(OPEN_ROOM_BROWSER, actions())
+            tile.set_room({'room_id': 'unsupported:789'})
+            self.assertNotIn(OPEN_ROOM_BROWSER, actions())
+            tile.set_room({})
+            self.assertNotIn(OPEN_ROOM_BROWSER, actions())
+            self.assertEqual(browser.call_count, 2)
+
+        editor.set_choices(None)
+        self.assertFalse(switch.isChecked())
+        self.assertNotIn(OPEN_ROOM_BROWSER, dict(editor.preview.rows()))
 
     def test_separate_menu_sections_preserve_drafts_and_save_only_tray_edits(self):
         from ddm.tray_menu import tray_menu_choices

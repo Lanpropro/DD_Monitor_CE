@@ -5,7 +5,9 @@ from PySide6.QtWidgets import QApplication, QMenu
 
 from . import theme
 from .continuous_corners import source_stylesheet, stylesheet
+from .settings_backdrop import apply_blur
 from .settings_material import BASE_COLORS, normalize
+from .settings_material_paint import glass_tint, sync_text_contrast, window_background_tint
 
 
 def _glass_opacity(settings):
@@ -43,8 +45,11 @@ def paint_playback_popup(popup, painter, rect, radius):
 
 def refresh_plugin_popups(owner):
     for popup in QApplication.topLevelWidgets():
-        if (popup.isVisible() and popup.property('playbackGlassPopup')
-                and _popup_settings(popup) is owner.settings):
+        if not popup.isVisible():
+            continue
+        if isinstance(popup, PlaybackSettingsMenu) and popup._material_owner is owner:
+            popup._refresh_material()
+        elif popup.property('playbackGlassPopup') and _popup_settings(popup) is owner.settings:
             popup.update()
 
 
@@ -64,11 +69,48 @@ def style_menu(menu, opacity):
         menu.setWindowFlag(Qt.FramelessWindowHint, True)
         menu.setAttribute(Qt.WA_TranslucentBackground)
     # A text-heavy popup needs a readable base over a changing video frame.
+    _set_menu_tint(menu, menu._playback_base_style, None if opacity is None else _popup_tint(opacity))
+
+
+def _set_menu_tint(menu, base_style, color):
     rule = ''
-    if opacity is not None:
-        color = _popup_tint(opacity)
+    if color is not None:
         rule = (f'\nQMenu {{ background: rgba({color.red()}, {color.green()}, '
                 f'{color.blue()}, {color.alphaF():.3f}); }}')
-    styled = stylesheet(menu._playback_base_style + rule)
+    styled = stylesheet(base_style + rule)
     if menu.styleSheet() != styled:
         menu.setStyleSheet(styled)
+
+
+class PlaybackSettingsMenu(QMenu):
+    """Anchored settings menu with the host's live blur and background opacity."""
+
+    def __init__(self, parent, *, settings_owner):
+        super().__init__(parent)
+        self._material_owner = settings_owner
+        self._settings_base_style = None
+        self.setWindowFlag(Qt.FramelessWindowHint, True)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        theme.signals().changed.connect(self._theme_changed)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._refresh_material()
+
+    def _theme_changed(self):
+        if self.isVisible():
+            self._refresh_material()
+
+    def _refresh_material(self):
+        if self._settings_base_style is None:
+            self._settings_base_style = source_stylesheet(self.styleSheet())
+        opacity = _glass_opacity(self._material_owner.settings)
+        native_glass = apply_blur(self, opacity is not None)
+        self.setProperty('settings_glass_enabled', native_glass)
+        self.setProperty('settings_glass_opacity', opacity)
+        tint = glass_tint(self, window_background_tint(self)) if native_glass else None
+        if tint is not None and tint.alpha() == 0:
+            # Windows passes mouse input through fully transparent layered pixels.
+            tint.setAlpha(1)
+        _set_menu_tint(self, self._settings_base_style, tint)
+        sync_text_contrast(self)

@@ -1,5 +1,6 @@
 """Main window app notices; window remains the only state and Qt lifetime owner."""
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 from .streamer_defaults import monitored_streamers, room_defaults
 
@@ -9,6 +10,21 @@ class AppNotices:
         self.host = host
         self.official_announcement = None
         self._windows_live = {}
+        self._screenshot_bursts = {}
+
+    def screenshot_saved(self, room, path):
+        now = monotonic()
+        bursts = self._screenshot_bursts
+        for identity, (last, _key, _count) in tuple(bursts.items()):
+            if now - last > 3:
+                del bursts[identity]
+        identity = str(room.get('room_id') or ''), Path(path).parent
+        previous = bursts.get(identity)
+        key, count = (previous[1], previous[2] + 1) if previous else (('screenshot', uuid4().hex), 1)
+        bursts[identity] = now, key, count
+        message = f'已成功截图 {count} 张'
+        self.show_notice(message, rooms=(room,), kind='screenshot', file_path=path, notice_key=key)
+        return message
 
     def check_official_announcement(self):
         if self.host._closing or self.official_announcement is not None:
@@ -112,10 +128,11 @@ class AppNotices:
         from .online_ui import show_result
         by_id = {str(item.room.get('room_id')): item.room for item in host.sidebar._items}
         rooms = [{**by_id.get(str(room.get('room_id')), {}), **room} for room in rooms]
-        host._load_room_banners(rooms)
+        if kind != 'screenshot':
+            host._load_room_banners(rooms)
         pinned_live = kind == 'live' and any(
             str(room.get('room_id')) in host.sidebar.pinned for room in rooms)
-        category = 'pinned_live' if pinned_live else kind
+        category = 'pinned_live' if pinned_live else 'info' if kind == 'screenshot' else kind
         persistent = host.settings.get('notice_persist_' + category, pinned_live)
         if auto_room_link and on_click is None and rooms and not file_path:
             if kind == 'live':

@@ -91,13 +91,19 @@ class TilePresentation:
                     for widget in visible)
         # 原有控件的宽度完全按「没有输入区」时算，按钮位置因此不会变。
         available = width - fixed - margin * 2 - spacing * (len(visible) + 1)
+        extensions = getattr(host, '_plugin_controls', None)
+        if extensions is not None and not extensions._disposed:
+            slider_min = 0 if host.volume_slider.isHidden() else 18
+            budget = available - slider_min - spacing if replay is None else 0
+            fitted = extensions.allocate_recording_group(budget)
+            if fitted:
+                available -= fitted + spacing
         slider_width = max(18, min(86, available - 8))
         host.volume_slider.setFixedWidth(slider_width)
         host.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         host.status_label.setMinimumWidth(0)
         host.status_label.setMaximumWidth(16777215)
         layout.setStretchFactor(host.status_label, 1)
-        extensions = getattr(host, '_plugin_controls', None)
         if replay is not None and extensions is not None and extensions._panel is None:
             extensions.widget.hide()
             extensions.spacer.hide()
@@ -109,7 +115,8 @@ class TilePresentation:
             left_controls = [w for w in (host.pause_button, host.volume_button,
                 host.volume_slider, host.volume_label) if not w.isHidden()]
             right_controls = [w for w in (host.replay_button, host.danmaku_button, host.danmaku_settings_button,
-                host.recording_button, host.recording_time, host.fullscreen_button) if not w.isHidden()]
+                extensions.recording_group, host.recording_button, host.recording_time,
+                host.fullscreen_button) if not w.isHidden()]
             left = margin + sum(w.width() for w in left_controls) + spacing * len(left_controls)
             right = (host.bottom.width() - margin - sum(w.width() for w in right_controls)
                      - spacing * max(0, len(right_controls) - 1))
@@ -124,7 +131,7 @@ class TilePresentation:
                 extensions.spacer.setFixedWidth(max(0, right - 2 * spacing - x - fitted))
         layout.activate()
 
-    def raise_overlays(self) -> None:
+    def raise_overlays(self, *, visible_only=False) -> None:
         """把浮层重新抬到**原生视频窗口**之上。
 
         画面是原生子窗口（HWND），默认压在所有 Qt 子控件上面；浮层只有也是原生
@@ -138,16 +145,16 @@ class TilePresentation:
             host._resize_raise_pending = True
             host._update_quick_danmaku_mask()
             return
-        compact = bool(host.property('pictureInPicture'))
+        visible_only = visible_only or host.property('pictureInPicture')
         if host._replay_view is not None:
             host._replay_view.sync_surface()
         host.video_danmaku.raise_()
         for corner in host.video_corners:
-            if not compact or corner.isVisible():
+            if not visible_only or corner.isVisible():
                 corner.raise_()
         for widget in (host.controls, host.stream_badge, host.title_badge,
                        host.time_badge, host.spinner, host.pause_overlay, host.bottom):
-            if not compact or widget.isVisible():
+            if not visible_only or widget.isVisible():
                 widget.raise_()
         host._update_quick_danmaku_mask()
         wall = host.parentWidget()
@@ -281,14 +288,14 @@ class TilePresentation:
                                max(1, video_height - inset))
         return inset, video_height
 
-    def layout_areas(self) -> None:
+    def layout_areas(self, *, visible_overlays_only=False) -> None:
         """统一摆放：视频区、浮标、控制条、信息条。"""
         host = self.host
         if getattr(host, '_presentation_changing', False):
             return
         width, height = host.width(), host.height()
         scale = 1.0
-        if host._status_detail:
+        if host._status_detail or host.spinner.ad_waiting:
             natural = host.spinner.natural_size()
             scale = min(1.0, max(1, width - 20) / natural.width(),
                         max(1, height - TILE_BAR_HEIGHT - 20) / natural.height())
@@ -348,11 +355,18 @@ class TilePresentation:
         elif not fullscreen:
             host.bottom.show()
         host._layout_cover()
+        wall_layout = getattr(host.parentWidget(), 'layout_control', None)
         if host._interactive_resize:
             # Resizing existing HWNDs preserves their stacking order. Keep the
             # Quick clip current, then restore the complete order on release.
             host._update_quick_danmaku_mask()
             host._resize_raise_pending = True
+        elif wall_layout and wall_layout.defer_switch_restack(host):
+            host._update_quick_danmaku_mask()
+        elif visible_overlays_only:
+            # Child state may change while covered. Restore the current overlay
+            # order without issuing native raises for hidden controls.
+            self.raise_overlays(visible_only=True)
         else:
             host.raise_overlays()
 
