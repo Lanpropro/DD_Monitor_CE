@@ -23,9 +23,11 @@ class DrawingWallInput(QObject):
     def cancel(self):
         if self.press is None:
             return
+        brush = self.press[3]
         self.press = None
         self.borders.cancel()
         self.release_grab()
+        self.editing.restore_brush(brush)
 
     def release_grab(self):
         if QWidget.mouseGrabber() is self.wall:
@@ -79,12 +81,12 @@ class DrawingWallInput(QObject):
                 if target is None:
                     return False
                 cell, edges = target
-                if edges == 'move':
+                if edges == 'move' and not self.editing.pen_mode:
                     # Let the tile start its usual content drag after selection.
                     if watched is self.wall._preset_widgets().get(cell):
                         self.editing.select_border(cell)
                     return False
-            self.press = (point, *target)
+            self.press = (point, *target, self.editing.canvas.tool)
             self.wall.setFocus(Qt.MouseFocusReason)
             self.wall.grabMouse()
             return True
@@ -101,7 +103,7 @@ class DrawingWallInput(QObject):
             return True
         if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
             point = event.globalPosition().toPoint()
-            cell = self.press[1]
+            cell, brush = self.press[1], self.press[3]
             self.begin_drag_if_needed(point)
             self.press = None
             if self.borders.drag is not None:
@@ -110,11 +112,12 @@ class DrawingWallInput(QObject):
             else:
                 self.editing.select_border(cell)
             self.release_grab()
+            self.editing.restore_brush(brush)
             return True
         return False
 
     def begin_drag_if_needed(self, point):
-        origin, cell, edges = self.press
+        origin, cell, edges, _brush = self.press
         if (self.borders.drag is None and not self.editing.presentation.panes[cell].locked
                 and (point - origin).manhattanLength() >= QApplication.startDragDistance()):
             self.borders.begin_free(self.wall, cell, edges, origin)

@@ -260,7 +260,13 @@ class FreeLayoutEditor(QDialog):
             self._name_row.addLayout(tools)
             side.addLayout(self._name_row)
             side.addLayout(create)
-            if not live:
+            if live:
+                self.drag_mode = SegmentedControl([('pointer', '指针'), ('pen', '笔')], 'pointer')
+                self.drag_mode.setAccessibleName('绘制工具模式')
+                self.drag_mode.buttons['pointer'].setToolTip('拖画面换位，拖「移动」按钮调整位置')
+                self.drag_mode.buttons['pen'].setToolTip('拖画面直接移动，在空白处绘制格子')
+                side.addWidget(self.drag_mode)
+            else:
                 try:
                     _, original = capture_wall(host.wall)
                 except ValueError:
@@ -732,7 +738,7 @@ class FreeLayoutEditor(QDialog):
                                         for h in self.history)
                                     and not self.canvas.locked)
         issue = problem(self.panes)
-        self.hint.setText('拖「移动」把手调整位置，拖画面换位，拖边缘或角落缩放。' if self.live else
+        self.hint.setText(self.live.drag_hint() if self.live else
                           '再点眼睛图标可继续编辑' if self.canvas.locked else
                           f'保存前需调整 · {issue}' if issue else
                           'Ctrl 多选，Alt 横移或竖移，Shift 等比缩放。')
@@ -907,10 +913,13 @@ class FreeLayoutEditor(QDialog):
         if kind == '画面' and len(existing) >= 16:
             self.hint.setText('这一版已有 16 个画面格')
             return
+        if self.live:
+            self.drag_mode.setValue('pen')
         self.canvas.tool = replace(p, number=max(existing, default=0) + 1, group=0)
         self.add_video.setChecked(kind == '画面')
         self.add_chat.setChecked(kind == '弹幕')
-        self.hint.setText(f'在空白处连续绘制{kind}格，点已有格子可调整')
+        self.hint.setText(f'在空白处绘制{kind}格，拖已有格子移动。' if self.live else
+                          f'在空白处连续绘制{kind}格，点已有格子可调整')
         self.canvas.setCursor(Qt.CrossCursor)
         self.canvas.setFocus()
         if self.live and not self.live.arm_canvas():

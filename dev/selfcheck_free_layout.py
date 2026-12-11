@@ -2728,6 +2728,52 @@ class PlaybackWallTests(unittest.TestCase):
             swap.assert_called_once()
             self.assertEqual(host.wall.free_page.panes, before)
 
+    def test_drawing_mode_switches_between_video_drag_and_button_drag(self):
+        host = self.host(2, '2x2')
+        first = Pane('画面', 1, (0, 0, 450, 500))
+        second = Pane('画面', 2, (720, 580, 1000, 980))
+        key, _, _ = self.save_design(host, [first, second])
+        self.assertTrue(host.layout_presets.apply(key))
+        editor = self.open_drawing_draft(host)
+        wall = host.wall
+        tile = wall.tiles[0]
+        handle = editor.live.handle
+        self.assertEqual(editor.drag_mode.value(), 'pointer')
+        self.assertTrue(handle.isVisible())
+        quality = tile.controls.layout_rect
+        self.assertEqual(handle.y(), quality.y())
+        self.assertEqual(handle.geometry().right() + 7, quality.left())
+
+        editor.drag_mode.buttons['pen'].click()
+        self.assertFalse(handle.isVisible())
+        self.assertTrue(editor.canvas.isVisible())
+        self.assertEqual(editor.canvas.tool.kind, '画面')
+        before, page = tile.geometry(), wall.free_page
+        source = tile.video.rect().center()
+        start = tile.video.mapToGlobal(source)
+        end = start + QPoint(40, 24)
+        with patch.object(host.sidebar.drag_session, 'start') as swap:
+            QTest.mousePress(tile.video, Qt.LeftButton, pos=source)
+            for kind, point, button, held in (
+                    (QEvent.MouseMove, end, Qt.NoButton, Qt.LeftButton),
+                    (QEvent.MouseButtonRelease, end, Qt.LeftButton, Qt.NoButton)):
+                QApplication.sendEvent(wall, QMouseEvent(kind, QPointF(wall.mapFromGlobal(point)),
+                                                          QPointF(point), button, held, Qt.NoModifier))
+                if kind == QEvent.MouseMove:
+                    wall._border_interaction.flush()
+                    self.assertGreater(tile.x(), before.x())
+                    self.assertIs(wall.free_page, page)
+            swap.assert_not_called()
+        self.assertIsNot(wall.free_page, page)
+        self.assertEqual(wall.free_page.panes[1], second)
+        self.assertTrue(editor.canvas.isVisible())
+
+        editor.drag_mode.buttons['pointer'].click()
+        self.assertFalse(editor.canvas.isVisible())
+        self.assertTrue(handle.isVisible())
+        self.assertIs(handle.parentWidget(), tile)
+        editor.cancel()
+
     def test_drawing_draft_swaps_playing_content_inside_fixed_video_cells(self):
         host = self.host(2, '2x2')
         left = Pane('画面', 1, (0, 0, 420, 800))
@@ -2796,7 +2842,7 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertIs(host.players[first_tile], first_player)
 
         extra = Pane('画面', 3, (80, 550, 400, 790))
-        editor.arm('画面')
+        self.assertIsNotNone(editor.canvas.tool)
         layout = [*wall.free_page.panes, extra]
         editor.commit_edit(layout, len(layout) - 1)
         self.assertIsNotNone(editor.canvas.tool)

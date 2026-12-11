@@ -173,13 +173,28 @@ class TilePresentation:
             border.raise_()
         if host.video_caption is not None:
             host.video_caption.raise_()
-        drawing = getattr(getattr(wall, '_border_interaction', None), 'drawing', None)
-        if drawing is not None and drawing.target is host:
+        drawing = self.drawing_controls()
+        if drawing is not None:
             drawing.handle.raise_()
+
+    def drawing_controls(self):
+        host = self.host
+        drawing = getattr(getattr(host.parentWidget(), '_border_interaction', None), 'drawing', None)
+        return drawing if drawing is not None and drawing.target is host else None
+
+    def top_control_area(self):
+        controls = self.host.controls.layout_rect
+        drawing = self.drawing_controls()
+        if drawing is not None and drawing.handle.isVisible() and drawing.handle.y() == controls.y():
+            controls = controls.united(drawing.handle.geometry())
+        return controls
 
     def update_quick_danmaku_mask(self) -> None:
         host = self.host
         widgets = (host.spinner, host.pause_overlay, host.volume_feedback)
+        drawing = self.drawing_controls()
+        if drawing is not None and drawing.handle.isVisible():
+            widgets += (drawing.handle,)
         paths = [(badge, badge.badge_path) for badge in
                  (host.stream_badge, host.title_badge, host.time_badge) if badge.isVisible()]
         if host.controls.isVisible():
@@ -453,7 +468,7 @@ class TilePresentation:
         show_stream = host._sync_stream_badge()
         gap = 6
         row_y = host.stream_badge.y()
-        controls = host.controls.layout_rect
+        controls = self.top_control_area()
         controls_left = video_right - 10 if controls.y() - row_y > 12 else controls.x()
         limit = controls_left - 8
         x = host.stream_badge.x() + (host.stream_badge.width() + gap if show_stream else 0)
@@ -492,7 +507,7 @@ class TilePresentation:
         """
         host = self.host
         width = host.video.width() if host.property('videoAdapted') else host.width()
-        room = width - 10 - host.controls.width() - 12 - 10
+        room = width - 10 - self.top_control_area().width() - 12 - 10
         host.stream_badge.set_compact(host.stream_badge.full_width() > room)
         visible = (not host.property('pictureInPicture') and host._overlay_visible and bool(host.room.get("room_id"))
                    and host.stream_badge.width() <= room)
@@ -592,6 +607,9 @@ class TilePresentation:
                      width, theme.TILE_CONTROL_HEIGHT)
         moved = rect != host.controls.layout_rect
         host.controls.set_tile_geometry(*rect.getRect())
+        drawing = self.drawing_controls()
+        if moved and drawing is not None:
+            drawing.position_handle()
         host._update_controls_mask()
         host.controls.sync_windowed_visibility()
         if moved and host._overlay_visible:

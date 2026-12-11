@@ -9,6 +9,7 @@ from . import theme
 from .free_layout import grid_marks
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_input import DrawingWallInput
+from .tile_widgets import Tile
 from .ui import ActionButton
 
 
@@ -98,6 +99,8 @@ class LiveWallEditing(QObject):
         self.exchange = editor.button(editor.drawer.commands, '与画面格换位', self.open_exchange_menu)
         editor.pick.setText('点选画面格边框')
         editor.drawer.toggle.toggled.connect(self.drawer_toggled)
+        editor.drag_mode.valueChanged.connect(self.drag_mode_changed)
+        editor.drag_mode.buttons['pen'].clicked.connect(self.arm_pen)
         editor.destroyed.connect(self.canvas.deleteLater)
         editor.destroyed.connect(self.handle.deleteLater)
 
@@ -117,6 +120,31 @@ class LiveWallEditing(QObject):
 
     def being_shown(self):
         return self.editing_wall() and self.editor.drawer.toggle.isChecked()
+
+    @property
+    def pen_mode(self):
+        return self.editor.drag_mode.value() == 'pen'
+
+    def drag_hint(self):
+        if self.pen_mode:
+            return '拖画面移动，拖边缘或角落缩放。'
+        return '拖「移动」按钮调整位置，拖画面换位。'
+
+    def drag_mode_changed(self, value):
+        self.input.cancel()
+        if value == 'pointer':
+            self.editor.sync(self.canvas.index, self.canvas.indices)
+        else:
+            self.update_handle()
+            self.editor.hint.setText(self.drag_hint())
+
+    def arm_pen(self):
+        if self.canvas.tool is None:
+            self.editor.arm('画面')
+
+    def restore_brush(self, brush):
+        if brush is not None and self.pen_mode and self.being_shown():
+            self.editor.set_brush(brush)
 
     def configure_canvas(self):
         editor, canvas, wall = self.editor, self.canvas, self.wall
@@ -213,18 +241,24 @@ class LiveWallEditing(QObject):
         index, wall = self.handle.cell, self.wall
         panes = self.presentation.panes if wall.free_page is not None else ()
         visible = (0 <= index < len(panes) and not panes[index].locked and self.being_shown()
-                   and not self.canvas.isVisible())
+                   and not self.pen_mode)
         self.set_handle_target(wall._preset_widgets().get(index) if visible else None)
 
     def set_handle_target(self, target):
-        if target is not self.target:
-            if self.target is not None:
-                self.target.removeEventFilter(self)
+        previous = self.target
+        if target is not previous:
+            if previous is not None:
+                previous.removeEventFilter(self)
             self.target = target
             self.handle.setParent(target or self.wall)
             if target is not None:
                 target.installEventFilter(self)
         self.position_handle()
+        if target is not previous:
+            for pane in (previous, target):
+                if isinstance(pane, Tile):
+                    pane.presentation_control.layout_status_badges()
+                    pane._update_quick_danmaku_mask()
 
     def position_handle(self):
         target, handle = self.target, self.handle
@@ -232,11 +266,21 @@ class LiveWallEditing(QObject):
         handle.setVisible(visible)
         if visible:
             width, height = min(48, target.width()), min(23, target.height())
+            left = (target.width() - width) // 2
             header = getattr(target, 'header', None)
             top = header.geometry().bottom() + 5 if header is not None else 8
+            if isinstance(target, Tile):
+                controls = target.controls.layout_rect
+                height = min(theme.TILE_CONTROL_HEIGHT, target.height())
+                available = controls.left() - 6
+                if available >= 22:
+                    width = min(width, available)
+                    left, top = available - width, controls.top()
+                else:
+                    left, top = max(0, min(controls.left(), target.width() - width)), controls.bottom() + 5
             handle.setFixedSize(width, height)
             handle.setText('移动' if width >= 42 and height >= 20 else '↕')
-            handle.move((target.width() - width) // 2, min(top, target.height() - height))
+            handle.move(left, max(0, min(top, target.height() - height)))
             handle.raise_()
 
     def eventFilter(self, watched, event):
