@@ -197,19 +197,14 @@ class SidebarDrag(QObject):
     def _update_target(self):
         widget = widget_at(self.position)
         grid = self.snap_grid
+        grid_drag = False
         if grid is not None:
             wall = grid.wall
             if widget is not None and (widget is wall or wall.isAncestorOf(widget)):
-                grid_drag = grid.interactive() and (self.mime.hasFormat(GRID_GRAB_MIME)
+                grid_drag = grid.interactive() and (self.mime.hasFormat(TILE_MIME)
+                                                    or self.mime.hasFormat(GRID_GRAB_MIME)
                                                     or self.mime.hasFormat(DANMAKU_CELL_MIME))
-                panel = None
-                if grid_drag and self.mime.hasFormat(TILE_MIME):
-                    panel = next((pane for pane in wall.pane_danmaku.rendered()
-                                  if pane is widget or pane.isAncestorOf(widget)), None)
-                if panel is not None:
-                    # Let the chat pane apply its link-or-swap setting.
-                    widget = panel
-                elif grid_drag:
+                if grid_drag:
                     widget = wall
                 if not self.wall_pane_drag:
                     grid.show_drag_guide(self.mime, wall.mapFromGlobal(self.position))
@@ -234,7 +229,7 @@ class SidebarDrag(QObject):
         if self.target is not None:
             QApplication.sendEvent(self.target, self._event(QDragMoveEvent, self.target))
         if self.wall_pane_drag:
-            grid.show_wall_pane_drag(self.source, self.target, self.mime, self.position)
+            grid.show_wall_pane_drag(self.source, grid.wall if grid_drag else self.target, self.mime, self.position)
         viewport = self.sidebar.scroll.viewport()
         if not viewport.rect().contains(viewport.mapFromGlobal(self.position)):
             self.sidebar.list_box.set_scroll_dir(0)

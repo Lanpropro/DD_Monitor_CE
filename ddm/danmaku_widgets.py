@@ -419,6 +419,7 @@ class DanmakuPanel(QFrame):
         grid = getattr(wall, 'snap_grid', None)
         session = getattr(getattr(window, 'sidebar', None), 'drag_session', None)
         if grid is not None and wall.isAncestorOf(self) and session is not None:
+            grid.mark_danmaku_drag(mime, self, start)
             session.start(self, mime, QPixmap(), QPoint(), event.globalPosition().toPoint())
             return
         drag = QDrag(self)

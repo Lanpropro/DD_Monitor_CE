@@ -23,8 +23,8 @@ SHORTCUT_ACTIONS = [
     ("layout_grow", "等比放大鼠标所在的自定义布局直播格", "Ctrl+WheelUp"),
     ("layout_shrink", "等比缩小鼠标所在的自定义布局直播格", "Ctrl+WheelDown"),
     # Keep the saved action IDs from the original portrait-only shortcuts.
-    ("layout_portrait_tall", "增加鼠标所在直播格的高度，保持宽度", "Alt+WheelUp"),
-    ("layout_portrait_short", "减少鼠标所在直播格的高度，保持宽度", "Alt+WheelDown"),
+    ("layout_portrait_tall", "增加鼠标所在直播格或弹幕格的高度，保持宽度", "Alt+WheelUp"),
+    ("layout_portrait_short", "减少鼠标所在直播格或弹幕格的高度，保持宽度", "Alt+WheelDown"),
     ("drawing_delete", "移除画板上选中的格子", "Del"),
     ("drawing_delete_alt", "移除选中格子的第二个按键", "Backspace"),
     ("drawing_copy", "复制画板上选中的格子", "Ctrl+C"),

@@ -1,10 +1,17 @@
 """Fixed grid coordinates for editable nine- and sixteen-cell layouts."""
 from itertools import product
-from math import gcd
+from math import gcd, sqrt
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, QRectF
 
 from .layouts import even_cells
+
+
+def internal_swap_area(rect):
+    # Scale both axes by sqrt(1/2) to reserve half of the tile's area.
+    margin = (1 - sqrt(0.5)) / 2
+    x, y = rect.width() * margin, rect.height() * margin
+    return QRectF(rect).adjusted(x, y, -x, -y)
 
 
 def tiles_in(cell):

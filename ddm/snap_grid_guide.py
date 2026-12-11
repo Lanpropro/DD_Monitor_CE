@@ -11,6 +11,9 @@ from .sidebar_navigation import PATHS
 DROP_ICONS = {
     'swap': ('交换位置', PATHS['replace']),
     'move': ('移到这里', '<path d="M4 12h15m-5-5 5 5-5 5"/>'),
+    'inside': ('内部交换', ''),
+    'outside': ('外部换位', ''),
+    'blocked': ('空间不足', ''),
     'link': ('关联弹幕', '<path d="m9 15 6-6m-7 4-2 2a3.5 3.5 0 0 0 5 5l2-2m-2-12 2-2a3.5 3.5 0 0 1 5 5l-2 2"/>'),
 }
 
@@ -28,21 +31,22 @@ class SnapGridGuide(QWidget):
         self.units = ()
         self.source = None
         self.target = None
+        self.secondary = ()
         self.action = ''
         self._action_offset = self._action_speed = 0.
         self._action_clock = QElapsedTimer()
         self._action_timer = QTimer(self, interval=16, timerType=Qt.PreciseTimer)
         self._action_timer.timeout.connect(self._step_action)
 
-    def present(self, units, target, *, source=None, action=''):
+    def present(self, units, target, *, source=None, action='', secondary=()):
         bounds = QRect(self.wall.mapToGlobal(QPoint()), self.wall.size())
         if self.geometry() != bounds:
             self.setGeometry(bounds)
         action = action if target is not None else ''
         visible = self.isVisible()
         new_badge = not visible or target != self.target or not self.action
-        if (units, source, target, action) != (self.units, self.source, self.target, self.action):
-            self.units, self.source, self.target, self.action = units, source, target, action
+        if (units, source, target, action, secondary) != (self.units, self.source, self.target, self.action, self.secondary):
+            self.units, self.source, self.target, self.action, self.secondary = units, source, target, action, secondary
             self.setAccessibleName(DROP_ICONS[action][0] if action else '')
             self.update()
         if not action:
@@ -86,7 +90,7 @@ class SnapGridGuide(QWidget):
                 for rect in self.units:
                     painter.drawRect(QRectF(rect).adjusted(2, 2, -2, -2))
 
-            if self.source is not None:
+            if self.source is not None and self.source not in self.secondary:
                 source = QRectF(self.source).adjusted(3, 3, -3, -3)
                 for color, width in ((shadow, 4), (accent, 2)):
                     pen = QPen(color, width)
@@ -95,6 +99,13 @@ class SnapGridGuide(QWidget):
                     painter.drawRoundedRect(source, 7, 7)
 
             if self.target is not None:
+                for rect in self.secondary:
+                    pen = QPen(accent, 2, Qt.DashLine)
+                    painter.setPen(pen)
+                    painter.setBrush(Qt.NoBrush)
+                    painter.drawRoundedRect(QRectF(rect).adjusted(4, 4, -4, -4), 7, 7)
+                if self.action == 'blocked':
+                    accent = QColor('#ed7979')
                 target = QRectF(self.target).adjusted(1, 1, -1, -1)
                 fill = QColor(accent)
                 fill.setAlpha(20 if self.source is not None else 56)
@@ -110,7 +121,10 @@ class SnapGridGuide(QWidget):
 
     def _paint_action(self, painter, target, accent):
         height, inset = self._CAPSULE_HEIGHT, self._CAPSULE_INSET
-        width = min(44., target.width() - 8)
+        label, path = DROP_ICONS[self.action]
+        text_badge = self.action in ('inside', 'outside', 'blocked')
+        desired_width = painter.fontMetrics().horizontalAdvance(label) + 16 if text_badge else 44.
+        width = min(desired_width, target.width() - 8)
         if width < height or target.height() < height + inset + 2:
             return
         badge = QRectF(target.center().x() - width / 2,
@@ -123,7 +137,11 @@ class SnapGridGuide(QWidget):
         painter.setBrush(background)
         painter.drawRoundedRect(badge, height / 2, height / 2)
         color = theme.qcolor(theme.TEXT1)
-        path = DROP_ICONS[self.action][1]
+        if text_badge:
+            painter.setPen(color)
+            painter.drawText(badge, Qt.AlignCenter, label)
+            painter.restore()
+            return
         svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
                f'fill="none" stroke="{color.name()}" stroke-width="1.8" stroke-linecap="round" '
                f'stroke-linejoin="round">{path}</svg>')

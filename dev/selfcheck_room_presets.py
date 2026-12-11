@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QInputMethodEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QKeySequenceEdit, QMessageBox, QPushButton
 from PySide6.QtTest import QTest
@@ -470,7 +470,8 @@ def check_snap_grid_and_other_presets(app):
             assert snapshot['layout']['ratios']['grid'][0] == (0, 0, 2, 2)
             assert set(room_presets.thumbnail_geometry(snapshot, wall.rect())) == {0, 1}
 
-        assert drop_room(TILE_MIME, '701', units[3].center()) == (False, False)
+        outside = QPoint(wall.rect().right() + 1, units[3].center().y())
+        assert drop_room(TILE_MIME, '701', outside) == (False, False)
         assert wall.snap_grid.cells()[0] == (0, 0, 2, 2), 'Moving a large tile cannot cross the grid edge'
 
         assert wheel(first.video, first.video.rect().center(), -120)
@@ -483,12 +484,16 @@ def check_snap_grid_and_other_presets(app):
             assert guide.source == first.geometry() and guide.target is None
             session.position = wall.mapToGlobal(units[6].center())
             session._update_target()
-            assert guide.target == units[1].united(units[6]) and guide.action == 'move'
+            assert guide.target == units[1].united(units[6]) and guide.action == 'outside'
             assert session.finish() and not guide.isVisible()
             assert first.geometry() == units[1].united(units[6])
 
             begin_wall_drag(units[6].center())
             session.position = wall.mapToGlobal(units[12].center())
+            session._update_target()
+            assert guide.target == units[8].united(units[13]) and guide.action == 'outside'
+            outside = QPoint(units[12].center().x(), wall.rect().bottom() + 1)
+            session.position = wall.mapToGlobal(outside)
             session._update_target()
             assert guide.target is None and guide.isVisible()
             session.cancel()
@@ -505,8 +510,8 @@ def check_snap_grid_and_other_presets(app):
             with patch('ddm.snap_grid_guide.motion.enabled', return_value=True):
                 session._update_target()
                 assert guide.isVisible() and guide.target == expected
-                assert (guide.units, guide.source, guide.action) == ((), None, 'move')
-                assert guide.accessibleName() == '移到这里'
+                assert (guide.units, guide.source, guide.action) == ((), None, 'outside')
+                assert guide.accessibleName() == '外部换位'
                 assert guide._action_timer.isActive()
                 QTest.qWait(420)
                 assert not guide._action_timer.isActive()
@@ -536,7 +541,7 @@ def check_snap_grid_and_other_presets(app):
                 assert guide.source == first_rect and guide.target is None and not guide.action
                 session.position = wall.mapToGlobal(second_rect.center())
                 session._update_target()
-                assert guide.isVisible() and (guide.source, guide.target, guide.action) == (first_rect, second_rect, 'swap')
+                assert guide.isVisible() and (guide.source, guide.target, guide.action) == (first_rect, second_rect, 'inside')
                 session.position = wall.mapToGlobal(units[0].center())
                 session._update_target()
                 assert guide.source == first_rect and guide.target is None and not guide.action
@@ -633,8 +638,11 @@ def check_snap_grid_and_other_presets(app):
             hit.return_value = first.video
             session.position = first.video.mapToGlobal(first.video.rect().center())
             session._update_target()
-            assert session.active and guide.isVisible() and guide.target is None
-            assert session.target in (None, wall), 'The video tile cannot take over the drag'
+            assert session.active and guide.isVisible() and guide.action == 'blocked'
+            assert not guide.secondary and session.target in (None, wall)
+            before = wall.snap_grid.cells()
+            assert not wall.snap_grid.drop(session.mime, wall.mapFromGlobal(session.position))
+            assert wall.snap_grid.cells() == before
             hit.return_value = wall
             destination = units[8].center()
             QTest.mouseRelease(wall, Qt.LeftButton, pos=destination)
@@ -841,6 +849,26 @@ def check_custom_grid_inheritance(app):
                 restored.close()
                 app.processEvents()
     print('PASS: inherited geometry, compact reset, setting persistence and editor precedence for custom grids')
+
+
+def check_snap_grid_collision_geometry():
+    from ddm import snap_grid, snap_grid_moves
+
+    tile = QRect(17, 39, 373, 207)
+    inside = snap_grid.internal_swap_area(tile)
+    assert abs(inside.width() * inside.height() - tile.width() * tile.height() / 2) < 1e-6
+    assert inside.center() == tile.toRectF().center()
+
+    source = (0, 0, 2, 2)
+    target = (0, 1, 2, 2)
+    obstacles = ((0, 2, 1, 1), (1, 2, 2, 1))
+    fixed = [(3, 2, 1, 2), (2, 0, 2, 1), (0, 3, 3, 1), (2, 1, 2, 1)]
+    assert snap_grid_moves.avoid(4, source, target, obstacles, fixed) == ((2, 2, 1, 1), (0, 0, 2, 1))
+    assert snap_grid_moves.avoid(4, source, target, obstacles, [*fixed, (2, 2, 1, 1)]) is None
+    assert snap_grid_moves.small_tile_exchange_areas(source, target, ((0, 2, 1, 1), (1, 2, 1, 1))) == (
+        (0, 2, 2, 1), (0, 0, 2, 1))
+    diagonal = ((1, 2, 1, 1), (2, 1, 1, 1), (2, 2, 1, 1))
+    assert snap_grid_moves.small_tile_exchange_areas(source, (1, 1, 2, 2), diagonal) is None
 
 
 def check_full_snap_grid_swaps(app):
@@ -1205,6 +1233,7 @@ def main():
         check_snap_grid_and_other_presets(app)
         check_custom_grid_entry_and_double_click_order(app)
         check_custom_grid_inheritance(app)
+        check_snap_grid_collision_geometry()
         check_full_snap_grid_swaps(app)
         check_portrait_live_defaults(app)
         check_auto_portrait_owner_on_layout_switch(app)
