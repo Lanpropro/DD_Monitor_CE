@@ -366,6 +366,46 @@ def check_quick_surface_recovery(app):
     assert not layer.items, 'Deleting the last tile must not leave an opaque shared window'
 
 
+def check_quick_empty_hide(app):
+    from ddm.video_danmaku_quick import QuickDanmakuLayer, _MovingDanmakuWindow
+
+    python_hide = Mock()
+
+    class WindowWithPythonHide(_MovingDanmakuWindow):
+        def hide(self):
+            python_hide()
+            super().hide()
+
+    owner = QWidget()
+    owner.resize(320, 180)
+    owner.setAttribute(Qt.WA_ShowWithoutActivating)
+    owner.show()
+    with patch('ddm.video_danmaku_quick._MovingDanmakuWindow', WindowWithPythonHide):
+        layer = QuickDanmakuLayer(owner)
+    try:
+        group = layer.create_group(0, 0, 320, 180)
+        image = QImage(10, 10, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.white)
+        first = layer.add(group, image, 10, 10, 10, 10)
+        assert layer.window.isVisible()
+        python_hide.reset_mock()
+        layer.remove(first)
+        app.processEvents()
+        assert not layer.window.isVisible(), 'The empty layer must hide'
+        python_hide.assert_not_called()
+
+        second = layer.add(group, image, 10, 10, 10, 10)
+        assert layer.window.isVisible(), 'The next comment must show the layer'
+        layer.remove(second)
+        layer.add(group, image, 10, 10, 10, 10)
+        app.processEvents()
+        assert layer.window.isVisible(), 'A new comment must cancel a pending empty-layer hide'
+    finally:
+        owner.close()
+        owner.deleteLater()
+        app.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
 def wait_comment_raster(app, overlay):
     deadline = time.perf_counter() + 5
     while (overlay._comment_resize_timer.isActive() or overlay._comment_raster_job is not None):
@@ -1129,6 +1169,7 @@ def main():
         print('PASS: isolated main-window routing, settings and connection cancellation')
         return
     check_quick_surface_recovery(app)
+    check_quick_empty_hide(app)
     check_fonts(app)
     check_initial_background_raster(app)
     check_resize_rebuild_coalescing(app)

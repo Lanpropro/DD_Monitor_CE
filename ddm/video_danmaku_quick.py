@@ -6,7 +6,7 @@ from shiboken6 import isValid
 # Animator clocks must follow real time even when the driver disables VSync.
 os.environ.setdefault("QSG_USE_SIMPLE_ANIMATION_DRIVER", "1")
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, QUrl, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, QUrl, Qt, SIGNAL, SLOT
 from PySide6.QtGui import QImage, QRegion, QSurfaceFormat
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickImageProvider, QQuickWindow
@@ -318,7 +318,8 @@ class QuickDanmakuLayer(QObject):
         parent.destroyed.connect(self.window.deleteLater)
         self._empty_hide = QTimer(self)
         self._empty_hide.setSingleShot(True)
-        self._empty_hide.timeout.connect(self.window.hide)
+        # Call Qt directly so the GUI does not hold the GIL while Quick stops rendering.
+        QObject.connect(self._empty_hide, SIGNAL("timeout()"), self.window, SLOT("hide()"))
         surface_format = QSurfaceFormat()
         surface_format.setAlphaBufferSize(8)
         self.window.setFormat(surface_format)
@@ -710,7 +711,6 @@ class QuickDanmakuLayer(QObject):
         self.images.remove_image(record["key"])
         self.set_group_active(record["group"], record["group"] in self._active_groups)
         if not self.items:
-            # Let the render thread finish a Python frame callback before hiding.
             self._empty_hide.start(0)
 
     def clear_group(self, identifier):

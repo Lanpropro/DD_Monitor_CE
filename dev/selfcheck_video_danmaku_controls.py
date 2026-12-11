@@ -260,6 +260,8 @@ def check_controls(app):
 
 def check_overlay_mask(app):
     tile = Tile({"room_id": "1", "uname": "Mask regression", "live": True})
+    tile.setAttribute(Qt.WA_ShowWithoutActivating)
+    tile.move(-10000, -10000)
     tile.resize(900, 540)
     tile.show()
     app.processEvents()
@@ -276,6 +278,17 @@ def check_overlay_mask(app):
         alpha = lambda image, point: image.pixelColor(round(point.x() * scale),
                                                      round(point.y() * scale)).alpha()
         assert alpha(image, button_point) == 0
+        for light in (False, True):
+            with patch.object(theme, 'is_light', return_value=light):
+                tile._update_quick_danmaku_mask()
+                image = layer.set_group_mask.call_args.args[1]
+                for widget in (tile.stream_badge, tile.title_badge, tile.reload_button):
+                    assert widget.isVisible()
+                    corner = overlay.mapFromGlobal(widget.mapToGlobal(QPoint(widget.width() - 2, 1)))
+                    center = overlay.mapFromGlobal(widget.mapToGlobal(widget.rect().center()))
+                    assert alpha(image, center) == 0
+                    assert alpha(image, corner) == 255, ("弹幕应能经过顶部浮标与按钮的透明圆角",
+                                                         type(widget).__name__, light)
         # Hiding controls does not change the cached video geometry.
         tile.set_controls_visible(False)
         hidden = layer.set_group_mask.call_args.args[1]

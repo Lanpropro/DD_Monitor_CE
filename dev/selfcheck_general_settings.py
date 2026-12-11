@@ -435,6 +435,11 @@ def main():
     assert config.DEFAULT_VOLUME == config.DEFAULT_SETTINGS['default_volume'] == 40
     assert GeneralSettingsPage({}).values()['default_volume'] == 40
     assert config.DEFAULT_SETTINGS['volume_normalization'] is False
+    assert GeneralSettingsPage({}).values()['bili_live_catchup'] is False
+    catchup_page = GeneralSettingsPage({'bili_live_catchup': True})
+    assert catchup_page.values()['bili_live_catchup'] is True
+    catchup_page.reset()
+    assert catchup_page.values()['bili_live_catchup'] is False
     assert GeneralSettingsPage({}).values()['volume_normalization'] is False
     normalization_page = GeneralSettingsPage({'volume_normalization': True})
     assert normalization_page.values()['volume_normalization'] is True

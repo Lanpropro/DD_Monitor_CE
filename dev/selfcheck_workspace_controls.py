@@ -667,7 +667,8 @@ class WorkspaceControlTests(unittest.TestCase):
         self.sidebar.set_side('top')
         settle()
         self.assertFalse(menu.isVisible())
-        self.assertFalse(button.isVisible())
+        self.assertTrue(button.isVisible())
+        self.assertFalse(button.isChecked())
 
     def test_dock_selection_tracks_follow_interaction_without_closing_plugin(self):
         nav = self.sidebar.navigation
