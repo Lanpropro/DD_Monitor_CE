@@ -532,7 +532,8 @@ class BlockingTests(unittest.TestCase):
             dialog.deleteLater()
 
     def test_level_settings_scope_autosave_reopen_reset_and_fit(self):
-        rooms = {'1001': {'name': '测试主播'}, 'twitch:test': {'name': '其他平台'}}
+        rooms = {'1001': {'name': '奶茶姬', 'display_room_id': '328'},
+                 '1002': {'name': '其他主播'}, 'twitch:test': {'name': '其他平台'}}
         with patch.object(self.window.settings_control, 'streamer_rooms', return_value=rooms):
             dialog = self.window._create_settings_dialog()
         try:
@@ -541,17 +542,53 @@ class BlockingTests(unittest.TestCase):
             APP.processEvents()
             page = dialog._loaded_pages[2]
             editor = page.bili_levels
-            self.assertEqual(editor.scope.count(), 2)
-            self.assertEqual(editor.medal_mode.currentData(), 'off')
-            self.assertEqual(editor.glory_mode.currentData(), 'off')
-            editor.medal_mode.setCurrentIndex(editor.medal_mode.findData('on'))
-            editor.medal_minimum.setValue(10)
-            editor.scope.setCurrentIndex(editor.scope.findData('1001'))
-            self.assertEqual(editor.medal_mode.currentData(), 'inherit')
-            self.assertEqual(editor.glory_mode.currentData(), 'inherit')
-            editor.medal_mode.setCurrentIndex(editor.medal_mode.findData('off'))
-            editor.glory_mode.setCurrentIndex(editor.glory_mode.findData('on'))
-            editor.glory_minimum.setValue(8)
+            self.assertTrue(editor.room_picker.isHidden())
+            self.assertTrue(editor.follow['medal'].isHidden())
+            self.assertFalse(editor.enabled['medal'].isChecked())
+            self.assertFalse(editor.enabled['glory'].isChecked())
+            editor.enabled['medal'].click()
+            editor.minimum['medal'].setValue(10)
+            editor.scope.buttons['room'].click()
+            self.assertFalse(editor.room_picker.isHidden())
+            self.assertTrue(editor.rule_panel.isHidden())
+            self.assertEqual(editor.room_list.count(), 2)
+            APP.processEvents()
+            self.assertLess(editor.room_row.y() - editor.scope.geometry().bottom(), 26)
+            for query in ('奶茶', 'nai cha', 'ncj', '1001', '328'):
+                editor.room_search.setText(query)
+                self.assertEqual(editor.room_list.count(), 1)
+                self.assertEqual(editor.room_list.item(0).data(Qt.UserRole), '1001')
+            editor.room_search.setText('其他平台')
+            self.assertIsNone(editor.room_list.item(0).data(Qt.UserRole))
+            QTest.keyClick(editor.room_search, Qt.Key_Return)
+            self.assertTrue(editor.rule_panel.isHidden())
+            editor.room_search.setText('328')
+            QTest.keyClick(editor.room_search, Qt.Key_Return)
+            self.assertTrue(editor.room_picker.isHidden())
+            self.assertIn('奶茶姬', editor.room_name.text())
+            self.assertTrue(editor.follow['medal'].isChecked())
+            self.assertTrue(editor.follow['glory'].isChecked())
+            self.assertTrue(editor.enabled['medal'].isChecked())
+            self.assertFalse(editor.enabled['medal'].isEnabled())
+            self.assertEqual(editor.minimum['medal'].value(), 10)
+            editor.follow['medal'].click()
+            self.assertTrue(editor.enabled['medal'].isChecked())
+            self.assertTrue(editor.enabled['medal'].isEnabled())
+            editor.enabled['medal'].click()
+            editor.follow['glory'].click()
+            editor.enabled['glory'].click()
+            editor.minimum['glory'].setValue(8)
+            editor.follow['glory'].click()
+            self.assertNotIn('glory', editor.values()['rooms']['1001'])
+            self.assertFalse(editor.enabled['glory'].isEnabled())
+            editor.follow['glory'].click()
+            editor.enabled['glory'].click()
+            editor.minimum['glory'].setValue(8)
+            editor.choose_room.click()
+            editor.room_search.setText('其他主播')
+            QTest.keyClick(editor.room_search, Qt.Key_Return)
+            self.assertTrue(editor.follow['medal'].isChecked())
+            self.assertTrue(editor.follow['glory'].isChecked())
             dialog.auto_save.flush()
             expected = {'global': {'medal': {'minimum': 10}},
                         'rooms': {'1001': {'medal': {'minimum': 0}, 'glory': 8}}}
@@ -564,15 +601,18 @@ class BlockingTests(unittest.TestCase):
             try:
                 self.assertEqual(reopened.values()[BILI_LEVEL_SETTING], expected)
                 other = reopened.bili_levels
-                other.scope.setCurrentIndex(other.scope.findData('1001'))
-                self.assertEqual(other.glory_minimum.value(), 8)
-                self.assertEqual(other.medal_mode.currentData(), 'off')
                 reopened.show()
+                other.scope.setValue('room')
+                self.assertEqual(other.room_list.item(0).text(), '1001')
+                QTest.keyClick(other.room_search, Qt.Key_Return)
+                self.assertEqual(other.minimum['glory'].value(), 8)
+                self.assertFalse(other.enabled['medal'].isChecked())
+                self.assertFalse(other.follow['medal'].isChecked())
                 for width in (420, 1050):
                     reopened.resize(width, 750)
                     APP.processEvents()
                     self.assertEqual(reopened.scroll.horizontalScrollBar().maximum(), 0)
-                    self.assertLess(other.medal_mode.geometry().right(), other.width())
+                    self.assertLess(other.enabled['medal'].geometry().right(), other.rule_panel.width())
             finally:
                 reopened.close()
                 reopened.deleteLater()
