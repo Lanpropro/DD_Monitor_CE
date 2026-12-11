@@ -331,8 +331,8 @@ class LiveWallEditing(QObject):
             self.editor.hint.setText('请先解锁要移除的格子')
             return
         self.set_handle_target(None)
-        if self.wall.layout_control.remove_free_panes(selected):
-            self.editor.sync()
+        if self.wall.layout_control.delete_free_selection(selected):
+            self.refresh()
         else:
             self.update_handle()
 

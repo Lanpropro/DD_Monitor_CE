@@ -237,13 +237,21 @@ class WallLayout:
                 wall.paneConfigurationChanged.emit()
         wall.layoutRatiosChanged.emit()
 
-    def remove_free_panes(self, cells):
+    def delete_free_selection(self, cells):
         wall = self.host
         host = wall.window()
         previous = wall.free_page
-        removed = [wall.tiles[cell] for cell in sorted(cells) if cell < previous.video_count]
-        if not host.room_preset_control.confirm_removed_recordings(removed, '移除绘制格子'):
+        videos = {cell: wall.tiles[cell] for cell in sorted(cells) if cell < previous.video_count}
+        occupied = {cell: tile for cell, tile in videos.items() if tile.room.get('room_id') or tile in host.players}
+        if not host.room_preset_control.confirm_removed_recordings(occupied.values(), '移除画面'):
             return False
+        for tile in occupied.values():
+            host._clear_tile_room(tile)
+        cells = cells - occupied.keys()
+        if not cells:
+            wall.paneConfigurationChanged.emit()
+            return True
+        removed = [tile for cell, tile in videos.items() if cell in cells]
         keep = {cell: index for index, cell in enumerate(i for i in range(len(previous.panes))
                                                         if i not in cells)}
         sources = {previous.panes[i].number for i in cells if i < previous.video_count}

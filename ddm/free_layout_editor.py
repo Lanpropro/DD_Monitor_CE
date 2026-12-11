@@ -339,7 +339,8 @@ class FreeLayoutEditor(QDialog):
             side.addLayout(actions)
         self.duplicate = self.icon_button(self.pane_actions if live else actions, '复制格子', 'copy',
                                           self.duplicate_selected)
-        self.delete = self.icon_button(actions, '移除', 'clear', self.delete_selected)
+        delete_label = '移除画面或格子' if live else '移除选中的格子'
+        self.delete = self.icon_button(actions, delete_label, 'clear', self.delete_selected)
         self.undo_button = self.icon_button(actions, '撤销', 'undo', self.undo)
         self.preview = self.icon_button(actions, '锁定预览', 'eye', self.lock)
         self.preview.setCheckable(True)
@@ -448,7 +449,7 @@ class FreeLayoutEditor(QDialog):
     def set_shortcuts(self, shortcuts):
         self.canvas.drawing_shortcuts = shortcuts
         for button, label, actions in (
-            (self.delete, '移除选中的格子', ('drawing_delete', 'drawing_delete_alt')),
+            (self.delete, self.delete.accessibleName(), ('drawing_delete', 'drawing_delete_alt')),
             (self.group_button, '组合格子', ('drawing_group',)),
             (self.ungroup, '解组', ('drawing_ungroup',)),
         ):
