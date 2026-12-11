@@ -88,6 +88,7 @@ class FunctionalModulesTests(unittest.TestCase):
         })
         self.assertEqual(vars(tile.state_control), {
             'host': tile, 'source_resolution': '', 'pending_grid_aspect': None,
+            'live_catchup_override': None,
         })
         changes = []
         tile.volumeChanged.connect(lambda room, value: changes.append(value))
@@ -282,12 +283,12 @@ class FunctionalModulesTests(unittest.TestCase):
     def test_chat_emoticons_load_without_constructing_avatar_threads(self):
         from threading import get_ident
         from PySide6.QtGui import QPixmap
-        from PySide6.QtTest import QTest
         from ddm import image_workers, images
         from ddm.danmaku_widgets import DanmakuPanel
 
         panel = DanmakuPanel()
         self.widgets.append(panel)
+        document = panel.document_control
         gui_thread = get_ident()
         loaded = []
         pixmap = QPixmap(8, 8)
@@ -299,24 +300,27 @@ class FunctionalModulesTests(unittest.TestCase):
                 return None
             return pixmap
 
+        def collect_downloads():
+            for future in tuple(document._emoticon_downloads.values()):
+                future.result(timeout=12)
+            document._collect_emoticon_results()
+
         with patch.object(image_workers.AvatarLoader, '__init__', side_effect=AssertionError(
                 'a panel emoticon must not construct a QThread')), patch.object(images, 'load_pixmap', load):
-            for url in ('fixture:first', 'fixture:second', 'fixture:first'):
-                panel._ensure_emoticon(url)
-            for _ in range(100):
-                if not panel.document_control._emoticon_downloads:
-                    break
-                QTest.qWait(20)
-            self.assertEqual(set(panel._images), {'fixture:second'})
-            panel._ensure_emoticon('fixture:first')
-            for _ in range(100):
-                if len(panel._images) == 2:
-                    break
-                QTest.qWait(20)
+            try:
+                for url in ('fixture:first', 'fixture:second', 'fixture:first'):
+                    panel._ensure_emoticon(url)
+                self.assertTrue(document._emoticon_results.isActive())
+                collect_downloads()
+                self.assertEqual(set(panel._images), {'fixture:second'})
+                panel._ensure_emoticon('fixture:first')
+                collect_downloads()
+            finally:
+                self.assertTrue(document._emoticon_pool.waitForDone(15000))
         self.assertEqual(set(panel._images), {'fixture:first', 'fixture:second'})
         self.assertCountEqual([url for url, _ in loaded], ['fixture:first', 'fixture:first', 'fixture:second'])
         self.assertTrue(all(thread != gui_thread for _, thread in loaded))
-        self.assertFalse(panel.document_control._emoticon_results.isActive())
+        self.assertFalse(document._emoticon_results.isActive())
 
     def test_destroying_chat_panel_cancels_queued_emoticons(self):
         from concurrent.futures import Future

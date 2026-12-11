@@ -194,8 +194,15 @@ class VideoDanmaku(BadgeSurface):
     def _poll_hover(self):
         if self._menu_open or QApplication.mouseButtons():
             return
-        point = QCursor.pos()
         tile = self.parentWidget()
+        bottom = getattr(tile, 'bottom', None)
+        if bottom is not None and bottom.isHidden() and tile.property('fullscreen'):
+            # The idle cursor still has a global position after it disappears.
+            cursor = QApplication.overrideCursor()
+            if cursor is not None and cursor.shape() == Qt.BlankCursor:
+                self._set_hover(None)
+                return
+        point = QCursor.pos()
         active = self.window().isActiveWindow()
         if not active and self._native_layered():
             import ctypes
@@ -210,7 +217,6 @@ class VideoDanmaku(BadgeSurface):
         if eligible and tile is not None:
             widgets = tuple(getattr(tile, name, None)
                             for name in ('controls', 'stream_badge', 'title_badge'))
-            bottom = getattr(tile, 'bottom', None)
             if bottom is not None and bottom.isVisible() and bottom.windowOpacity() > 0:
                 widgets += (bottom,)
             occluders = self.surface_control.windowed_occluders
@@ -777,8 +783,8 @@ class VideoDanmaku(BadgeSurface):
     def set_quick_rounded(self, rounded: bool) -> None:
         return self.surface_control.set_quick_rounded(rounded)
 
-    def update_quick_mask(self, widgets) -> None:
-        return self.surface_control.update_quick_mask(widgets)
+    def update_quick_mask(self, widgets, *, paths=()) -> None:
+        return self.surface_control.update_quick_mask(widgets, paths=paths)
 
     def _set_quick_active(self) -> None:
         return self.surface_control.set_quick_active()

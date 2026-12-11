@@ -366,6 +366,46 @@ def check_quick_surface_recovery(app):
     assert not layer.items, 'Deleting the last tile must not leave an opaque shared window'
 
 
+def check_quick_empty_hide(app):
+    from ddm.video_danmaku_quick import QuickDanmakuLayer, _MovingDanmakuWindow
+
+    python_hide = Mock()
+
+    class WindowWithPythonHide(_MovingDanmakuWindow):
+        def hide(self):
+            python_hide()
+            super().hide()
+
+    owner = QWidget()
+    owner.resize(320, 180)
+    owner.setAttribute(Qt.WA_ShowWithoutActivating)
+    owner.show()
+    with patch('ddm.video_danmaku_quick._MovingDanmakuWindow', WindowWithPythonHide):
+        layer = QuickDanmakuLayer(owner)
+    try:
+        group = layer.create_group(0, 0, 320, 180)
+        image = QImage(10, 10, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.white)
+        first = layer.add(group, image, 10, 10, 10, 10)
+        assert layer.window.isVisible()
+        python_hide.reset_mock()
+        layer.remove(first)
+        app.processEvents()
+        assert not layer.window.isVisible(), 'The empty layer must hide'
+        python_hide.assert_not_called()
+
+        second = layer.add(group, image, 10, 10, 10, 10)
+        assert layer.window.isVisible(), 'The next comment must show the layer'
+        layer.remove(second)
+        layer.add(group, image, 10, 10, 10, 10)
+        app.processEvents()
+        assert layer.window.isVisible(), 'A new comment must cancel a pending empty-layer hide'
+    finally:
+        owner.close()
+        owner.deleteLater()
+        app.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
 def wait_comment_raster(app, overlay):
     deadline = time.perf_counter() + 5
     while (overlay._comment_resize_timer.isActive() or overlay._comment_raster_job is not None):
@@ -964,8 +1004,9 @@ def check_settings(app):
         assert {box.accessibleName() or box.text() for box in page.findChildren(QCheckBox)} == {
             '显示弹幕栏字号滑块', '联动调整', '显示消息来源的主播头像', '按来源为发言者昵称着色',
             '显示醒目留言', 'SC 随画面缩放', '同步画面与弹幕栏的 SC 位置', '弹幕随画面缩放',
-            '关闭后保留直播格', '浮窗毛玻璃', '启用 SC 抽屉', '仅展开时保留过期 SC'}, \
-            'Global danmaku settings expose SC and scaling curves without unrelated rolling-text controls'
+            '关闭后保留直播格', '浮窗毛玻璃', '启用 SC 抽屉', '仅展开时保留过期 SC', '隐藏未佩戴本房粉丝牌',
+            '本房粉丝牌过滤', '直播荣耀过滤'}, \
+            'Global danmaku settings expose the supported switches'
         page.super_chat_enabled.setChecked(False)
         page.super_chat_opacity.setValue(35)
         page.super_chat_collapse_delay.setValue(12)
@@ -1009,7 +1050,7 @@ def check_cancel(app):
     def lookup(room_id, **kwargs):
         started.set()
         assert release.wait(3)
-        return 123, "token", [{"host": "example.invalid", "wss_port": 443}]
+        return 123, "token", [{"host": "example.invalid", "wss_port": 443}], 345
 
     with patch("ddm.danmaku.bili.danmaku_conf", lookup), \
             patch("ddm.danmaku._Client._init_uid", new_callable=AsyncMock), \
@@ -1128,6 +1169,7 @@ def main():
         print('PASS: isolated main-window routing, settings and connection cancellation')
         return
     check_quick_surface_recovery(app)
+    check_quick_empty_hide(app)
     check_fonts(app)
     check_initial_background_raster(app)
     check_resize_rebuild_coalescing(app)

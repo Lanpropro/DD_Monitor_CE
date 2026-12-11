@@ -85,6 +85,8 @@ DEFAULT_SETTINGS = {
     #: B 站直播流的编码方式。H.264 兼容性最好（默认）；HEVC 同画质码率约省一半；
     #: AV1 使用 HLS 通道，由 libmpv 原生播放。
     "bili_codec": "avc",
+    "bili_viewing_report": False,
+    "bili_viewing_scope": "main",
     "default_muted": True,    # 只用于新建格子；已有格子换主播沿用自己的静音状态
     "fullscreen_solo_audio": True,  # 全屏独占声音，退出恢复原静音状态
     "fullscreen_auto_hide_controls": True,  # 鼠标静止后向下收起全屏底栏
@@ -102,6 +104,7 @@ DEFAULT_SETTINGS = {
     "hover_wheel_volume_step": DEFAULT_HOVER_WHEEL_VOLUME_STEP,
     "wheel_volume_step": DEFAULT_WHEEL_VOLUME_STEP,
     "volume_normalization": False,  # 播放时减小不同直播间与片段的音量差异。
+    "bili_live_catchup": False,
     "volume_normalization_curve": None,  # 缺省使用平缓时间响应；编辑后保存独立参数。
     "sidebar_card_mode": True,  # 关注列表用大封面卡片；关闭后恢复头像 + 文字列表
     "sidebar_auto_compact": True,  # 关注较多时自动切换为头像 + 文字列表
@@ -179,6 +182,7 @@ DEFAULT_SETTINGS = {
     "danmaku_retention_version": 1,  # 旧版默认 300 条的一次性升级标记
     "danmaku_block_words": [],  # 屏蔽词：弹幕里包含这些词就不显示
     "danmaku_blocked_users": [],  # 本体统一屏蔽：{platform, uid, uname}，无ID时按昵称匹配
+    "bili_danmaku_levels": {},
     "video_danmaku_size": 28,
     "video_danmaku_speed": 100,
     "video_danmaku_opacity": 80,

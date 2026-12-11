@@ -364,6 +364,17 @@ def check_sidebar_arrangements(window):
             assert content.geometry() == normal_content and root.layout().isEnabled()
         window._build_arrangement('landscape')
         root.layout().activate()
+        normal_sidebar = QRect(sidebar.geometry())
+        window._on_fullscreen(tile)
+        window._exit_fullscreen()
+        window._on_fullscreen(tile)
+        QTest.qWait(60)
+        assert window.isFullScreen() and not root.layout().isEnabled()
+        assert sidebar.geometry() == normal_sidebar
+        window._exit_fullscreen()
+        QTest.qWait(60)
+        assert root.layout().isEnabled(), 'A quick return to fullscreen must preserve the original layout state'
+        assert sidebar.geometry() == normal_sidebar
         width = content.width()
         window.resize(window.width() + 60, window.height())
         QTest.qWait(90)
