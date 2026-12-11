@@ -246,13 +246,16 @@ class StartupWindowsTests(unittest.TestCase):
                 # Tiles may already have mutated the shared model: compare displayed state.
                 item.room.update(live=True, title='New', uname='Renamed')
                 item.set_live(True)
+                layout.assert_called_once()
+                self.assertEqual(item.sub._full_text, 'New')
                 item.set_title('New')
+                layout.assert_called_once()
                 item.set_uname('Renamed')
                 self.assertEqual(item.badge.text(), '直播中')
                 self.assertEqual(item.sub._full_text, 'New')
                 self.assertEqual(item.name_label._full_text, 'Renamed')
                 self.assertEqual(polish.call_count, 1)
-                self.assertEqual(layout.call_count, 3)
+                self.assertEqual(layout.call_count, 2)
         finally:
             sidebar.close()
             sidebar.deleteLater()
