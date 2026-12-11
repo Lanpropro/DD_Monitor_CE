@@ -18,7 +18,7 @@ os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
-from PySide6.QtGui import QImage, QMouseEvent, QPixmap, QTextCharFormat
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPixmap, QTextCharFormat
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
 from ddm import bili, config, plugins
@@ -260,6 +260,42 @@ class BiliPluginBoundaryTests(unittest.TestCase):
                     image = popup.grab().toImage()
                     self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
                     self.assertEqual(image.pixelColor(image.width() // 2, 4).alpha(), expected)
+
+    def test_emoticon_trigger_has_a_readable_resting_surface_over_video(self):
+        tile = self.window.wall.tiles[0]
+        composer, = tile.bottom.findChildren(DanmakuComposer)
+        button = composer.emote_button
+        self.window.show()
+        APP.processEvents()
+
+        def render(backdrop):
+            image = QImage(button.size(), QImage.Format_ARGB32_Premultiplied)
+            image.fill(QColor(backdrop))
+            painter = QPainter(image)
+            button.render(painter, QPoint())
+            painter.end()
+            return image
+
+        fill = QPoint(button.width() // 2, 3)
+        glyph = QPoint(button.width() // 2, 5)
+        for fullscreen, windowed in ((True, False), (False, True)):
+            with self.subTest(fullscreen=fullscreen):
+                tile.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed)
+                self.assertIs(button.property('overVideo'), True)
+                button.clearFocus()
+                button.setAttribute(Qt.WA_UnderMouse, False)
+                button.setProperty('hovered', False)
+                for backdrop in ('#ffffff', '#101010'):
+                    image = render(backdrop)
+                    self.assertEqual(image.pixelColor(0, 0), QColor(backdrop))
+                    self.assertEqual(image.pixelColor(fill), QColor('#303944'))
+                    self.assertGreater(image.pixelColor(glyph).lightness(), 200)
+                button.setProperty('hovered', True)
+                self.assertEqual(render('#101010').pixelColor(fill), QColor('#e7ebf0'))
+                button.setDown(True)
+                self.assertEqual(render('#101010').pixelColor(fill), QColor('#cbd2da'))
+                button.setDown(False)
+        tile.bottom.set_fullscreen(False)
 
     def test_super_chat_from_gift_picker_requires_explicit_confirmation(self):
         tile = self.window.wall.tiles[0]

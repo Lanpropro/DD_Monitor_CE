@@ -50,15 +50,30 @@ class EmoticonButton(QPushButton):
         _style_button(self, diameter=24)
 
     def paintEvent(self, event):
-        super().paintEvent(event)
-        color = theme.TEXT2 if self.isEnabled() else theme.TEXT4
-        if self.isEnabled() and (self.underMouse() or self.property("hovered") is True):
-            color = theme.ACCENT if theme.is_light() else theme.BG
+        over_video = self.property('overVideo') is True
+        enabled = self.isEnabled()
+        hovered = self.underMouse() or self.property('hovered') is True
+        if not over_video:
+            super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
+        if over_video:
+            if enabled and (hovered or self.hasFocus() or self.isDown()):
+                fill = '#cbd2da' if self.isDown() else '#e7ebf0'
+                border, color = '#f5f7fa', '#202630'
+            else:
+                fill, border = '#303944', '#738091'
+                color = '#f1f4f8' if enabled else '#aab4c2'
+            painter.setPen(QPen(theme.qcolor(border), 1))
+            painter.setBrush(theme.qcolor(fill))
+            painter.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+        else:
+            color = theme.TEXT2 if enabled else theme.TEXT4
+            if enabled and hovered:
+                color = theme.ACCENT if theme.is_light() else theme.BG
         painter.translate(self.width() / 2, self.height() / 2)
         painter.scale(.875, .875)
-        pen = QPen(theme.qcolor(color), 1.7)
+        pen = QPen(theme.qcolor(color), 2 if over_video else 1.7)
         pen.setCapStyle(Qt.RoundCap)
         pen.setJoinStyle(Qt.RoundJoin)
         painter.setPen(pen)
