@@ -965,7 +965,7 @@ def check_settings(app):
             '显示弹幕栏字号滑块', '联动调整', '显示消息来源的主播头像', '按来源为发言者昵称着色',
             '显示醒目留言', 'SC 随画面缩放', '同步画面与弹幕栏的 SC 位置', '弹幕随画面缩放',
             '关闭后保留直播格', '浮窗毛玻璃', '启用 SC 抽屉', '仅展开时保留过期 SC', '隐藏未佩戴本房粉丝牌',
-            '本房粉丝牌过滤', '直播荣耀过滤', '本房粉丝牌过滤跟随全局', '直播荣耀过滤跟随全局'}, \
+            '本房粉丝牌过滤', '直播荣耀过滤'}, \
             'Global danmaku settings expose the supported switches'
         page.super_chat_enabled.setChecked(False)
         page.super_chat_opacity.setValue(35)

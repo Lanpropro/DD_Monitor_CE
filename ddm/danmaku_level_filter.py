@@ -53,8 +53,9 @@ def normalize_rules(value):
         result['global'] = defaults
     rooms = value.get('rooms')
     if isinstance(rooms, dict):
+        # An explicitly added room can inherit both global rules.
         saved = {rid: row for key, rules in rooms.items()
-                 if (rid := identity(key)) and (row := normalize_row(rules))}
+                 if (rid := identity(key)) and ((row := normalize_row(rules)) or rules == {})}
         if saved:
             result['rooms'] = saved
     return result
@@ -97,7 +98,7 @@ def bili_levels_blocked(event, room_id, value):
     defaults = value.get('global')
     defaults = defaults if isinstance(defaults, dict) else {}
     rooms = value.get('rooms')
-    local = rooms.get(room_id, rooms.get(source_room)) if isinstance(rooms, dict) else None
+    local = (rooms.get(room_id) or rooms.get(source_room)) if isinstance(rooms, dict) else None
     local = local if isinstance(local, dict) else {}
     glory = level_number(event.get('bili_glory_level'))
     minimum = _threshold(local.get('glory', defaults.get('glory')))

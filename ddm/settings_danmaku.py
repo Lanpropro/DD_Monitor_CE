@@ -1,5 +1,5 @@
 """Danmaku settings presentation; the page owns controls, previews and saved values."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 from . import config, theme
@@ -402,6 +402,8 @@ class DanmakuSettingsPage(QWidget):
         self.sections.add_section('danmaku_drag', drag)
         self.sections.add_section('blocking', blocking, wide=True)
         self.bili_levels.layoutChanged.connect(lambda: self.sections.refresh_section('blocking'))
+        self.bili_levels.profileAdded.connect(
+            lambda card: QTimer.singleShot(0, card, lambda: self.scroll.ensureWidgetVisible(card, 0, 12)))
         self.sections.add_section('sc_placement', placement, wide=True)
         self.sections.add_section('sc_drawer', self._create_sc_drawer_section(settings))
         self.sections.add_section('sc_duration', self._create_sc_duration_section(settings))
