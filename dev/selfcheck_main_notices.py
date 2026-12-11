@@ -28,6 +28,33 @@ from ddm.online_ui import show_result, UpdateNotice
 
 
 class MainNoticesTests(unittest.TestCase):
+    def test_update_notice_uses_selected_app_icon_and_refreshes_on_change(self):
+        from ddm import app_icon
+        from ddm.notice_dialog import NoticeDialog
+        from ddm.online_ui import ResultNotice
+
+        owner = QWidget()
+        initial_app_icon = QApplication.windowIcon()
+        self.addCleanup(QApplication.setWindowIcon, initial_app_icon)
+        self.addCleanup(owner.deleteLater)
+        app_icon.apply_icon('f', owner)
+        update = UpdateNotice(owner)
+
+        def check_icon(label, style):
+            expected = app_icon.load_icon(style).pixmap(label.pixmap().deviceIndependentSize().toSize(),
+                                                      label.devicePixelRatioF())
+            self.assertFalse(expected.isNull())
+            self.assertEqual(label.pixmap().toImage(), expected.toImage())
+
+        check_icon(update.indicator, 'f')
+        result = ResultNotice(owner)
+        result.indicator.setText('!')
+        app_icon.apply_icon('b', owner)
+        check_icon(update.indicator, 'b')
+        self.assertEqual(result.indicator.text(), '!')
+        details = NoticeDialog('官方公告', '测试', '确认', owner, settings={'app_icon_style': 'd'})
+        check_icon(details.findChild(QLabel, 'NoticeAppIcon'), 'd')
+
     @unittest.skipUnless(sys.platform == 'win32', 'Windows MSG layout required')
     def test_native_caption_press_delegates_without_mouse_capture(self):
         import ctypes
@@ -92,6 +119,22 @@ class MainNoticesTests(unittest.TestCase):
             tile._poll_control_hover()
             self.assertFalse(tile._normal_hover_active)
             self.assertFalse(tile._control_hover_timer.isActive())
+
+    def test_windowed_tile_can_keep_its_cursor_when_idle(self):
+        window = self.window([{'room_id': '1001'}])
+        tile = window.wall.tiles[0]
+        tile.setProperty('keepWindowedVideoCursor', True)
+        point = tile.video.mapToGlobal(tile.video.rect().center())
+        tile.video.setCursor(Qt.CrossCursor)
+        with patch('ddm.widgets.QCursor.pos', return_value=point), \
+                patch('ddm.widgets.time.monotonic', return_value=100.) as clock, \
+                patch('ddm.tile_widgets.set_native_cursor') as native:
+            tile._poll_control_hover()
+            clock.return_value += tile.CONTROL_IDLE_SECONDS + .1
+            tile._poll_control_hover()
+            self.assertFalse(tile.controls.isVisible())
+            self.assertEqual(tile.video.cursor().shape(), Qt.CrossCursor)
+            native.assert_not_called()
 
     def test_normal_cursor_restores_for_menu_hide_and_fullscreen_without_a_global_override(self):
         window = self.window([{'room_id': '1001'}])
@@ -327,7 +370,7 @@ class MainNoticesTests(unittest.TestCase):
         wall.set_layout('dm_main3')
         with patch.object(wall, '_clear', wraps=wall._clear) as clear:
             wall.set_sidebar_animating(False)
-        clear.assert_called_once_with()
+        clear.assert_called_once_with(keep_borders=True)
         self.assertEqual(len(wall.visible_tiles()), 3)
         self.assertTrue(wall.danmaku.isVisible())
         self.assertTrue(wall.updatesEnabled() and wall.grid.isEnabled())
@@ -891,6 +934,54 @@ class MainNoticesTests(unittest.TestCase):
             self.assertEqual(center.entries[-1].secondary_action, '查看设置详情')
             center.entries[-1].secondary_callback()
             settings.assert_called_once_with('updates')
+
+    def test_manually_closed_update_versions_stay_quiet_after_restart(self):
+        from ddm import config
+        from ddm.update_version import update_identity
+
+        window = self.window([])
+        app_offer = dict(version='9.0', revision=1)
+        plugin = dict(id='fixture', name='测试插件', version='2.0', available=True)
+        window.settings['auto_update'] = True
+        window._set_app_update(app_offer)
+        window._plugin_update_offers = [plugin]
+        window._show_update_notice()
+        notice = window._update_notice
+        notice.timer.timeout.emit()
+        self.assertFalse(notice.isVisible())
+        self.assertNotIn('dismissed_update_versions', window.settings)
+        window._show_update_notice()
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            config, 'CONFIG_PATH', str(Path(directory) / 'config.json')
+        ):
+            with patch.dict(os.environ):
+                os.environ.pop('DDM_NO_SAVE', None)
+                notice.findChild(QPushButton, 'NoticeClose').click()
+            saved = config.load()
+        self.assertEqual(saved['settings']['dismissed_update_versions'],
+                         {'app': update_identity(app_offer), 'fixture': '2.0'})
+        self.assertTrue(all(not entry.unread for entry in window.sidebar.notification_button.center.entries))
+
+        reopened = MainWindow([], [], layout_id='2x2', state=saved)
+        self.addCleanup(self.close_window, reopened)
+        reopened.show()
+        self.app.processEvents()
+        installed = [dict(id='fixture', version='1.0')]
+        with patch.object(reopened.plugins, 'catalog', return_value=installed):
+            reopened._startup_update_ready((None, app_offer))
+            reopened._startup_plugins_ready((None, [plugin]))
+            self.assertIsNone(reopened._update_notice)
+            self.assertEqual(reopened.sidebar.notification_button.center.entries, [])
+            self.assertEqual(reopened._available_update, app_offer)
+            self.assertEqual(reopened._plugin_update_offers, [plugin])
+            reopened._startup_update_ready((None, dict(app_offer, revision=2)))
+            notice = reopened._update_notice
+            self.assertEqual(list(notice._update_rows), ['app'])
+            notice.findChild(QPushButton, 'NoticeClose').click()
+            reopened._startup_plugins_ready((None, [dict(plugin, version='2.1')]))
+            self.assertTrue(notice.isVisible())
+            self.assertEqual(list(notice._update_rows), ['fixture'])
 
     def test_closed_update_notice_can_resume_from_history_without_duplicate_or_lost_progress(self):
         window = self.window([])
@@ -1601,9 +1692,9 @@ class MainNoticesTests(unittest.TestCase):
         self.stack.enter_context(patch('ddm.images.load_room_avatar', return_value=None))
         self.stack.enter_context(patch('ddm.images.load_cached_avatar', return_value=None))
 
-    def window(self, rooms, *, offscreen=False):
+    def window(self, rooms, *, offscreen=False, layout_id='2x2'):
         window = MainWindow([dict(room) for room in rooms], [dict(room) for room in rooms],
-                            layout_id='2x2', state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
+                            layout_id=layout_id, state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
         window.resize(1000, 700)
         if offscreen:
             window.move(-10000, -10000)
@@ -1672,7 +1763,8 @@ class MainNoticesTests(unittest.TestCase):
         self.assertTrue(window._startup_status_complete)
 
     def test_b_targets_one_tile_remaps_and_preserves_typing(self):
-        window = self.window([{'room_id': '1001'}, {'room_id': '1001'}])
+        window = self.window([{'room_id': '1001', 'video_danmaku_enabled': False},
+                              {'room_id': '1002', 'video_danmaku_enabled': False}])
         first, second = window.wall.tiles[:2]
         cursor = self.stack.enter_context(patch.object(window, '_tile_under_cursor', return_value=second))
         self.assertEqual(window.shortcuts['video_danmaku'], 'B')
@@ -1857,6 +1949,53 @@ class MainNoticesTests(unittest.TestCase):
             QTest.keyClick(window, Qt.Key_Delete)
             clear.assert_not_called()
 
+    def test_close_shortcut_uses_the_key_position_instead_of_the_moved_cursor(self):
+        from PySide6.QtGui import QKeyEvent
+
+        for shortcut_dispatch in (True, False):
+            with self.subTest(shortcut_dispatch=shortcut_dispatch):
+                window = self.window([{'room_id': '1001'}, {'room_id': '1002'}], offscreen=True)
+                first, second = window.wall.tiles[:2]
+                window.shortcuts['close_tile'] = 'Ctrl+W'
+                point_a = first.mapToGlobal(first.rect().center())
+                point_b = second.mapToGlobal(second.rect().center())
+                event = QKeyEvent(QEvent.ShortcutOverride, Qt.Key_W, Qt.ControlModifier)
+                event.setTimestamp(1000)
+                controller = window.shortcut_control
+                with patch.object(controller, '_close_key_point', return_value=point_a), \
+                        patch('ddm.app_shortcuts.QCursor.pos', return_value=point_b):
+                    controller.eventFilter(window.windowHandle(), event)
+                    if shortcut_dispatch:
+                        controller._activate_shortcut('Ctrl+W')
+                    else:
+                        press = QKeyEvent(QEvent.KeyPress, Qt.Key_W, Qt.ControlModifier)
+                        press.setTimestamp(1000)
+                        window.keyPressEvent(press)
+                self.assertFalse(first.room.get('room_id'))
+                self.assertEqual(second.room.get('room_id'), '1002')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows key message timestamps')
+    def test_close_shortcut_skips_stale_and_unmatched_native_messages(self):
+        from PySide6.QtGui import QKeyEvent
+        from ddm import window_fullscreen
+
+        window = self.window([{'room_id': '1001'}, {'room_id': '1002'}], offscreen=True)
+        window.shortcuts['close_tile'] = 'Ctrl+W'
+        controller = window.shortcut_control
+        for stamp, transition, expected_read in ((766, None, False), (998, 999, False), (998, 997, True)):
+            with self.subTest(stamp=stamp, transition=transition):
+                controller._close_layout_changed = transition
+                event = QKeyEvent(QEvent.ShortcutOverride, Qt.Key_W, Qt.ControlModifier)
+                event.setTimestamp(stamp)
+                with patch.object(QApplication, 'platformName', return_value='windows'), \
+                        patch.object(window_fullscreen, 'keyboard_tick_ms', return_value=1000), \
+                        patch.object(window_fullscreen, 'key_message_point', return_value=None) as read, \
+                        patch.object(window, '_clear_tile_room') as clear:
+                    controller.eventFilter(window.windowHandle(), event)
+                    controller._activate_shortcut('Ctrl+W')
+                self.assertEqual(read.called, expected_read)
+                clear.assert_not_called()
+
     def test_batch_delete_removes_selected_follows_without_new_windows(self):
         rooms = [{'room_id': rid, 'uname': rid, 'live': False} for rid in ('1001', '1002', '1003')]
         window = self.window(rooms)
@@ -1878,6 +2017,57 @@ class MainNoticesTests(unittest.TestCase):
         self.assertTrue({widget for widget in QApplication.topLevelWidgets() if widget.isVisible()} <= visible_windows)
         saved = window.current_state()
         self.assertEqual([room['room_id'] for room in saved['wall'] if room.get('room_id')], ['1003'])
+
+    def test_full_wall_adds_to_follows_without_creating_an_outside_slot(self):
+        rooms = [dict(room_id=str(index), uname=f'主播 {index}', live=False) for index in range(1, 7)]
+        window = self.window(rooms, layout_id='corner')
+        slots = list(window.wall.tiles)
+        added = dict(room_id='7', uname='新主播', live=True)
+        window.start_tile.reset_mock()
+        window._on_room_added(added, notify=False)
+        self.assertEqual(window.wall.tiles, slots)
+        self.assertEqual([tile.room['room_id'] for tile in slots], [room['room_id'] for room in rooms])
+        self.assertIn('7', window.current_state()['rooms'])
+        self.assertIsNone(window._tile_of('7'))
+        window.start_tile.assert_not_called()
+
+        window._clear_tile_room(slots[3])
+        window._on_room_added(added, notify=False)
+        self.assertEqual(window.wall.tiles, slots)
+        self.assertIs(window._tile_of('7'), slots[3])
+        window.start_tile.assert_called_once_with(slots[3])
+
+        window.sidebar.clear_wall_button.click()
+        menu = window.wall_removal.menu
+        window.wall_removal.select('all')
+        self.assertTrue(window.wall_removal.remove_selected())
+        self.assertFalse(menu.extra_panes)
+        self.assertTrue(all(not tile.room.get('room_id') for tile in slots))
+        self.assertIn('7', window.current_state()['rooms'])
+
+    def test_restart_and_smaller_layout_keep_excess_rooms_only_in_follows(self):
+        rooms = [dict(room_id=str(index), uname=f'主播 {index}', live=index == 2) for index in range(1, 6)]
+        window = self.window(rooms)
+        self.assertEqual([tile.room['room_id'] for tile in window.wall.tiles], ['1', '2', '3', '4'])
+        window._on_layout_changed('1x1')
+        self.assertEqual([tile.room['room_id'] for tile in window.wall.tiles], ['2'])
+        saved = window.current_state()
+        self.assertEqual(saved['rooms'], ['1', '2', '3', '4', '5'])
+        self.assertEqual([slot['room_id'] for slot in saved['wall']], ['2'])
+        window._on_layout_changed('2x2')
+        self.assertEqual([tile.room.get('room_id', '') for tile in window.wall.tiles], ['2', '', '', ''])
+
+        restored = 'fixture:6'
+        window.state['suspended_platform_rooms'] = {'fixture': {
+            'rooms': [{'index': 5, 'room_id': restored}],
+            'wall': [{'index': 5, 'slot': {'room_id': restored}}],
+        }}
+        window.plugins.enabled = {'fixture'}
+        window.plugins._platform_owner['fixture'] = 'fixture'
+        window._sync_platform_rooms()
+        self.assertIn(restored, window.current_state()['rooms'])
+        self.assertIsNone(window._tile_of(restored))
+        self.assertEqual(len(window.wall.tiles), 4)
 
     def test_clear_wall_removes_immediately_without_confirmation_and_empty_wall_is_a_noop(self):
         window = self.window([{'room_id': '1001', 'live': False}])

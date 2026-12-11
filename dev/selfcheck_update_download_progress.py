@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QIcon
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
 from shiboken6 import isValid
@@ -158,14 +158,16 @@ class UpdateDownloadTests(unittest.TestCase):
         theme.apply('dark')
 
     def test_single_update_notice_uses_one_headline_and_horizontal_actions(self):
+        icon = QIcon(str(Path(__file__).resolve().parents[1] / 'assets/app-icons/classic.ico'))
+        self.assertFalse(icon.isNull())
+        self.host.setWindowIcon(icon)
         notice = UpdateNotice(self.host)
         self.addCleanup(theme.apply, 'dark')
         app_entry = dict(key='app', title='软件 v0.8', enabled=True)
         notice.set_updates([app_entry])
         notice.show_offer({'version': '0.8'}, persistent=True)
-        logo = QPixmap(str(Path(__file__).resolve().parents[1] / 'assets/logo.png'))
-        self.assertFalse(logo.isNull())
-        self.assertEqual(notice.indicator.pixmap().toImage(), logo.toImage())
+        expected = icon.pixmap(notice.indicator.size(), notice.indicator.devicePixelRatioF())
+        self.assertEqual(notice.indicator.pixmap().toImage(), expected.toImage())
         row, progress, download = notice._update_rows['app']
         settings = notice.settings_action
         requested, opened = [], []
@@ -701,7 +703,7 @@ class UpdateDownloadTests(unittest.TestCase):
             self.assertEqual(states, [Qt.Checked.value if check.isChecked() else Qt.Unchecked.value])
             self.assertEqual(toggled, [not before])
             self.assertEqual(page_changes, [not before])
-            self.assertIn('重启后生效', page.card_details[key][1].text())
+            self.assertIn('重启后' + ('禁用' if before else '启用'), page.card_details[key][1].text())
             for control in (page.install_button, page.update_buttons[key], store.refresh,
                             *store.buttons.values(), prompt.cancel_button, prompt.delete_button):
                 self.assertIsInstance(control, ActionButton)
@@ -710,7 +712,7 @@ class UpdateDownloadTests(unittest.TestCase):
             self.assertIsInstance(page._detail_buttons[key], DisclosureButton)
             self.assertTrue(prompt.cancel_button.isDefault())
             self.assertFalse(prompt.delete_button.autoDefault())
-            self.assertEqual(prompt.delete_button.objectName(), 'PrimaryButton')
+            self.assertEqual(prompt.delete_button.objectName(), 'DangerButton')
             with patch('ddm.settings_plugins.QFileDialog.getOpenFileName', return_value=('', '')) as choose:
                 page.install_button.click()
                 choose.assert_called_once()

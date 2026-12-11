@@ -98,6 +98,39 @@ class PlaybackBadgeTests(unittest.TestCase):
         self.assertEqual(badge.natural_size(), original)
         badge.stop()
 
+    def test_ad_wait_replaces_connection_and_clears_on_room_change(self):
+        from PySide6.QtCore import QSize
+        from ddm.tile_widgets import Tile
+
+        theme.apply('dark')
+        tile = Tile({'room_id': 'tencent_video:1', 'platform': 'tencent_video', 'live': True}, self.owner)
+        tile.resize(390, 226)
+        tile.set_status('连接中…', detail='较长的连接诊断提示' * 10)
+        badge = tile.spinner
+        self.assertEqual(badge._movie.state(), QMovie.Running)
+        tile.state_control.set_ad_waiting(True)
+        self.assertEqual(badge.size(), QSize(128, 46))
+        self.assertLessEqual(abs(badge.geometry().center().x() - tile.video.geometry().center().x()), 2)
+        self.assertEqual(badge._movie.state(), QMovie.NotRunning)
+        self.assertFalse(badge._ad_icon.isNull())
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            image = QImage(badge.size(), QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            painter = QPainter(image)
+            badge._render_badge(painter)
+            painter.end()
+            self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+            self.assertGreater(image.pixelColor(28, 23).alpha(), 205)
+
+        tile.state_control.set_ad_waiting(False)
+        self.assertEqual(badge._movie.state(), QMovie.Running)
+        self.assertGreater(badge.natural_size().width(), 128)
+        tile.state_control.set_ad_waiting(True)
+        tile.set_room(None)
+        self.assertFalse(badge.ad_waiting)
+        self.assertTrue(badge.isHidden())
+
     def test_pause_indicator_is_static_accessible_and_mouse_transparent(self):
         from PySide6.QtWidgets import QLabel
         badge = PauseIndicator(self.owner)

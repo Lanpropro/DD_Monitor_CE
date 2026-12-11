@@ -83,6 +83,35 @@ class StartupWindowsTests(unittest.TestCase):
             sidebar.deleteLater()
             self.app.processEvents()
 
+    def test_startup_sets_saved_icon_on_window_and_first_tray_icon(self):
+        from ddm import app_icon, system_tray
+        from selfcheck_system_tray import FakeTray
+
+        self.addCleanup(self.app.setWindowIcon, self.app.windowIcon())
+        # Model a generic/stale application-wide icon at the start of an upgrade.
+        self.app.setWindowIcon(app_icon.load_icon('f'))
+        with patch.object(system_tray, 'QSystemTrayIcon', FakeTray):
+            for saved, expected_style in (({}, 'd'), ({'app_icon_style': 'b'}, 'b'),
+                                          ({'app_icon_style': 'f'}, 'f')):
+                with self.subTest(style=expected_style):
+                    window = MainWindow([], [], layout_id='1x1', state={
+                        'plugins_enabled': [], 'settings': {'close_behavior': 'exit', **saved}})
+                    try:
+                        expected = app_icon.load_icon(expected_style).pixmap(32, 32).toImage()
+                        self.assertEqual(window.windowIcon().pixmap(32, 32).toImage(), expected)
+                        self.assertEqual(window._tray.icon.current_icon.pixmap(32, 32).toImage(), expected)
+                        if self.app.platformName() == 'windows':
+                            import ctypes
+                            from ctypes import wintypes
+                            send = ctypes.windll.user32.SendMessageW
+                            send.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+                            send.restype = ctypes.c_ssize_t
+                            self.assertTrue(send(int(window.winId()), 0x007f, 1, 0))  # WM_GETICON / ICON_BIG
+                    finally:
+                        window.close()
+                        window.deleteLater()
+                        self.app.processEvents()
+
     def test_startup_restores_normal_geometry_saved_on_close(self):
         state = {'plugins_enabled': [], 'settings': {'auto_update': False, 'close_behavior': 'exit'}}
         source = MainWindow([], [], layout_id='1x1', state=state)
@@ -102,6 +131,13 @@ class StartupWindowsTests(unittest.TestCase):
             restored.show_initial_maximized()
             self.app.processEvents()
             self.assertFalse(restored.isMaximized(), 'Saved normal state must survive startup')
+            self.assertFalse(restored.windowFlags() & Qt.FramelessWindowHint)
+            self.assertFalse(restored.property('appWindowChrome'))
+            if self.app.platformName() == 'windows':
+                import ctypes
+                from ctypes import wintypes
+                style = ctypes.windll.user32.GetWindowLongW(wintypes.HWND(int(restored.winId())), -16)
+                self.assertEqual(style & 0x00c00000, 0x00c00000, 'Main window needs the native WS_CAPTION')
             self.assertLessEqual(abs(restored.width() - expected.width()), 1)
             self.assertLessEqual(abs(restored.height() - expected.height()), 1)
             self.assertLessEqual(abs(restored.x() - expected_pos.x()), 2)

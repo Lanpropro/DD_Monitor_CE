@@ -1,6 +1,4 @@
 """Shared painted selection controls; Qt owns input, focus and checked state."""
-import math
-
 from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QCheckBox, QHBoxLayout, QSizePolicy, QWidget
@@ -9,8 +7,9 @@ from .. import motion, theme
 
 
 class ToggleSwitch(QCheckBox):
-    def __init__(self, label='', parent=None):
+    def __init__(self, label='', parent=None, *, animate=True):
         super().__init__(parent)
+        self._animate = animate
         self.setProperty('customControlSurface', True)
         self.setFixedSize(theme.SWITCH_WIDTH, theme.SWITCH_HEIGHT)
         self.setAccessibleName(label)
@@ -29,8 +28,9 @@ class ToggleSwitch(QCheckBox):
     def setChecked(self, checked):
         super().setChecked(checked)
         if self.signalsBlocked():
-            # Loading a saved value suppresses business signals, not its paint state.
-            self._retarget(self.isChecked())
+            # A state sync may run inside the click that started the transition.
+            self._transition.stop()
+            self._set_position(float(self.isChecked()))
 
     def _set_position(self, value):
         self._position = float(value)
@@ -39,7 +39,7 @@ class ToggleSwitch(QCheckBox):
     def _retarget(self, checked):
         self._transition.stop()
         target = float(checked)
-        if self._pointer_toggle and self.isVisible() and motion.enabled():
+        if self._animate and self._pointer_toggle and self.isVisible() and motion.enabled():
             self._transition.setStartValue(self._position)
             self._transition.setEndValue(target)
             self._transition.start()
@@ -117,9 +117,6 @@ class ToggleSwitch(QCheckBox):
 class SegmentMotion(QObject):
     """One moving selection indicator for button groups and native tabs."""
 
-    RESPONSE_SECONDS = .5
-    DAMPING_RATIO = .84
-
     def __init__(self, surface, items, selected, choose):
         super().__init__(surface)
         self.surface = surface
@@ -163,6 +160,9 @@ class SegmentMotion(QObject):
     def dragging(self):
         return self._press is not None and self._dragging
 
+    def pressed_inside(self, rect):
+        return self._press is not None and not self._dragging and rect.contains(self._press[1])
+
     def finish(self):
         self._press = None
         self._timer.stop()
@@ -185,19 +185,9 @@ class SegmentMotion(QObject):
         if not self.enabled() or not self.surface.isVisible():
             self.finish()
             return
-        elapsed = min(.08, self._frame_clock.restart() / 1000)
-        count = max(1, math.ceil(elapsed * 120))
-        dt = elapsed / count
-        omega = 2 * math.pi / self.RESPONSE_SECONDS
-        stiffness = omega * omega
-        damping = 2 * self.DAMPING_RATIO * omega
-        x, width = self.rect.x(), self.rect.width()
-        vx, vw = self._velocity
-        for _ in range(count):
-            vx += (-damping * vx - stiffness * (x - self._target.x())) * dt
-            vw += (-damping * vw - stiffness * (width - self._target.width())) * dt
-            x += vx * dt
-            width += vw * dt
+        elapsed = self._frame_clock.restart() / 1000
+        x, vx = motion.spring_step(self.rect.x(), self._velocity[0], self._target.x(), elapsed)
+        width, vw = motion.spring_step(self.rect.width(), self._velocity[1], self._target.width(), elapsed)
         if (abs(x - self._target.x()) + abs(width - self._target.width()) < .08
                 and abs(vx) + abs(vw) < .8):
             self.finish()
@@ -227,6 +217,7 @@ class SegmentMotion(QObject):
                 self._last_drag_x = point.x()
                 self._pointer_clock.start()
                 watched.setFocus(Qt.MouseFocusReason)
+                self.surface.update()
                 return True
         if self._press is None:
             return False
@@ -244,6 +235,7 @@ class SegmentMotion(QObject):
             self.finish()
         elif kind == QEvent.KeyPress and event.key() == Qt.Key_Escape:
             self._press = None
+            self.surface.update()
             self._settle(self._selected_rect())
             return True
         return False
@@ -279,6 +271,7 @@ class SegmentMotion(QObject):
         elif key not in items or not items[key].contains(point):
             key = None
         self._press = None
+        self.surface.update()
         if key is not None:
             self._committing = True
             try:
@@ -303,7 +296,7 @@ class _SegmentButton(QAbstractButton):
         theme.signals().changed.connect(self.update)
 
     def sizeHint(self):
-        return QSize(self.fontMetrics().horizontalAdvance(self.text()) + 2 * theme.SEGMENT_ITEM_PADDING,
+        return QSize(self.fontMetrics().horizontalAdvance(self.text()) + 2 * self.parentWidget().item_padding,
                      max(theme.CONTROL_HEIGHT - 2 * theme.SEGMENT_PADDING, self.fontMetrics().height() + 4))
 
     def enterEvent(self, event):
@@ -354,12 +347,19 @@ class _SegmentButton(QAbstractButton):
             painter.setPen(QPen(edge, 1))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        pressed = self.isDown() or self.parentWidget()._selection.pressed_inside(self.geometry())
+        if self.isEnabled() and (pressed or (self.isChecked() and self.underMouse())):
+            tint = theme.qcolor(theme.ACCENT)
+            tint.setAlpha(90 if pressed else 42)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(tint)
+            painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
         if self.hasFocus() and not self._pointer_focus:
             painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1.5))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
         text = self.fontMetrics().elidedText(self.text(), Qt.ElideRight,
-                                            max(0, self.width() - 2 * theme.SEGMENT_ITEM_PADDING))
+                                            max(0, self.width() - 2 * self.parentWidget().item_padding))
         painter.setPen(theme.qcolor(theme.ACCENT if self.isChecked() and not sliding else theme.TEXT2))
         painter.drawText(rect, Qt.AlignCenter, text)
         if sliding:
@@ -374,8 +374,9 @@ class _SegmentButton(QAbstractButton):
 class SegmentedControl(QWidget):
     valueChanged = Signal(str)
 
-    def __init__(self, options, value=None, parent=None):
+    def __init__(self, options, value=None, parent=None, *, item_padding=theme.SEGMENT_ITEM_PADDING):
         super().__init__(parent)
+        self.item_padding = item_padding
         self.setProperty('customControlSurface', True)
         self.setFixedHeight(theme.CONTROL_HEIGHT)
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)

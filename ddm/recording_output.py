@@ -5,6 +5,7 @@ import re
 import shutil
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 from . import config
 from .encoders import gop_args, resolve_encoder, segment_extension, segment_format
 
@@ -38,6 +39,9 @@ def output_path(folder: Path, name: str, extension: str) -> Path:
 def input_args(url: str, headers: dict) -> list[str]:
     args = ["-hide_banner", "-loglevel", "warning"]
     if url.lower().startswith(("http://", "https://")):
+        if urlsplit(url).path.lower().endswith(".flv"):
+            # Live FLV enables FFmpeg's timestamp-discontinuity correction.
+            args += ["-f", "live_flv"]
         # 断流时先让 ffmpeg 自己接回去：URL 还有效的话能自愈，比整段重启便宜
         # —— 重启会新开一个分段文件，也会在「最近 N 分钟」里多一个接缝。
         # URL 过期（B 站流的 expires 到了）时重连也救不回来，那时仍走外层重取流。
@@ -48,6 +52,19 @@ def input_args(url: str, headers: dict) -> list[str]:
         args += ["-headers", "".join(f"{key}: {value}\r\n"
                                        for key, value in headers.items())]
     return args + ["-i", url]
+
+
+def chzzk_recording_input_options(room_id: str, url: str) -> list[str]:
+    if not room_id.startswith("chzzk:"):
+        return []
+    source = urlsplit(url)
+    if source.scheme != "https" or not source.path.lower().endswith(".m3u8"):
+        return []
+    # CHZZK serves fragmented MP4 as .m4v. Keep FFmpeg restricted to network
+    # protocols and HLS media demuxers when relaxing the extension check.
+    return ["-f", "hls", "-extension_picky", "0",
+            "-protocol_whitelist", "http,https,tcp,tls,crypto",
+            "-format_whitelist", "hls,mov,mpegts"]
 
 
 def segment_extension_for(settings: dict, video_codec: str) -> str:

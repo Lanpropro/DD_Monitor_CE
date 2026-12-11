@@ -1,7 +1,8 @@
 """video danmaku raster; VideoDanmaku retains comment state, timers and Qt ownership."""
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from .danmaku_content import has_unicode_emoji, uses_emoji_scale
 from .danmaku_raster import CommentRaster, CommentRasterJob
 from .images import AvatarLoader
 
@@ -9,6 +10,46 @@ from .images import AvatarLoader
 class VideoDanmakuRaster:
     def __init__(self, host):
         self.host = host
+        self.motion_flush_timer = None
+        self.pending_motion_damage = None
+        self.joined_motion_updates = 0
+        self.standalone_motion_updates = 0
+
+    def enable_motion_coalescing(self):
+        if self.motion_flush_timer is None:
+            self.motion_flush_timer = QTimer(self.host)
+            self.motion_flush_timer.setSingleShot(True)
+            self.motion_flush_timer.setTimerType(Qt.PreciseTimer)
+            self.motion_flush_timer.setInterval(4)
+            self.motion_flush_timer.timeout.connect(self.flush_motion_update)
+        return self.flush_motion_with_video
+
+    def uses_video_motion_updates(self):
+        return self.motion_flush_timer is not None and not self.host.native_video
+
+    def queue_motion_update(self, damage):
+        if not self.uses_video_motion_updates():
+            self.host.update(damage)
+            return
+        if self.pending_motion_damage is None:
+            self.pending_motion_damage = damage
+            self.motion_flush_timer.start()
+        else:
+            self.pending_motion_damage = self.pending_motion_damage.united(damage)
+
+    def flush_motion_with_video(self):
+        self.flush_motion_update(joined=True)
+
+    def flush_motion_update(self, *, joined=False):
+        damage, self.pending_motion_damage = self.pending_motion_damage, None
+        if damage is None:
+            return
+        if joined:
+            self.motion_flush_timer.stop()
+            self.joined_motion_updates += 1
+        else:
+            self.standalone_motion_updates += 1
+        self.host.update(damage)
 
     def ensure_emoticon(self, url: str) -> None:
         host = self.host
@@ -36,15 +77,16 @@ class VideoDanmakuRaster:
 
     def comment_renderer(self):
         host = self.host
-        return CommentRaster(host._font(), host.outline_width(),
+        font = host._font()
+        return CommentRaster(font, host.outline_width(),
             host.devicePixelRatioF() * host.TEXT_SAMPLE_SCALE,
-            max(128, host.width() * 2), host._images)
+            max(128, host.width() * 2), host._images, emoticon_scales=host._emoticon_scales(font, QFontMetricsF(font)))
 
-    def render_content(self, text, color, runs, self_sent=False) -> QPixmap:
+    def render_content(self, text, color, runs, self_sent=False, *, official=False) -> QPixmap:
         host = self.host
-        if not any(url in host._images for _, url in runs if url):
+        if not has_unicode_emoji(text) and not any(url in host._images for _, url in runs if url):
             return host._render_text(text, color, self_sent)
-        return QPixmap.fromImage(host._comment_renderer()._render_content(text, color, runs, self_sent))
+        return QPixmap.fromImage(host._comment_renderer()._render_content(text, color, runs, self_sent, official=official))
 
     def render_text(self, text, color, self_sent=False) -> QPixmap:
         host = self.host
@@ -57,16 +99,17 @@ class VideoDanmakuRaster:
         renderer = host._comment_renderer()
         cached, rows = [], []
         for comment in host.comments:
-            key = renderer.key(comment.text, comment.color, comment.runs, comment.self_sent)
+            official = uses_emoji_scale(comment.event)
+            key = renderer.key(comment.text, comment.color, comment.runs, comment.self_sent, official=official)
             if key == comment.raster_key:
                 continue
             if key in comment.rasters:
                 cached.append((id(comment), key, comment.rasters[key]))
             else:
                 rows.append((id(comment), key, comment.text, QColor(comment.color),
-                             tuple(comment.runs), comment.self_sent))
-        for identifier, (text, color, runs, self_sent, _event) in host._pending_comments.items():
-            rows.append((identifier, None, text, QColor(color), tuple(runs), self_sent))
+                             tuple(comment.runs), comment.self_sent, official))
+        for identifier, (text, color, runs, self_sent, event) in host._pending_comments.items():
+            rows.append((identifier, None, text, QColor(color), tuple(runs), self_sent, uses_emoji_scale(event)))
         host._apply_comment_rasters(cached)
         if rows:
             job = host._comment_raster_job = CommentRasterJob(renderer, rows)
@@ -98,7 +141,8 @@ class VideoDanmakuRaster:
             if result is None or result[0] == comment.raster_key:
                 continue
             key, image = result
-            if key != renderer.key(comment.text, comment.color, comment.runs, comment.self_sent):
+            if key != renderer.key(comment.text, comment.color, comment.runs, comment.self_sent,
+                                   official=uses_emoji_scale(comment.event)):
                 continue  # Ignore an old size, changed settings or newly loaded emoticons.
             reflowed = True
             distance = host.width() + comment.image.width() / comment.image.devicePixelRatioF()
@@ -125,11 +169,13 @@ class VideoDanmakuRaster:
                 break
             text, color, runs, self_sent, event = pending
             key, image = result
-            if key != renderer.key(text, color, runs, self_sent):
+            if key != renderer.key(text, color, runs, self_sent, official=uses_emoji_scale(event)):
                 break
             host._pending_comments.pop(identifier)
             host._admit_comment(image, key, text, color, runs, self_sent, event)
-        if host._quick_layer is None:
+        # A newly admitted comment starts outside the right edge. The motion
+        # timer will paint it when it enters; changed existing pixels need an update now.
+        if host._quick_layer is None and (reflowed or not self.uses_video_motion_updates()):
             host.update()
 
     def resize_comments(self, *, redraw=True) -> None:
@@ -142,10 +188,11 @@ class VideoDanmakuRaster:
             old_distance = host._comment_width + comment.image.width() / comment.image.devicePixelRatioF()
             progress = (host._comment_width - comment.x) / max(1, old_distance)
             if redraw:
+                official = uses_emoji_scale(comment.event)
                 comment.image = host._render_content(comment.text, comment.color, comment.runs,
-                                                     comment.self_sent)
+                                                     comment.self_sent, official=official)
                 comment.raster_key = host._comment_renderer().key(
-                    comment.text, comment.color, comment.runs, comment.self_sent)
+                    comment.text, comment.color, comment.runs, comment.self_sent, official=official)
                 comment.rasters = {comment.raster_key: comment.image.toImage()}
             distance = host.width() + comment.image.width() / comment.image.devicePixelRatioF()
             comment.x = host.width() - progress * distance
@@ -165,3 +212,5 @@ class VideoDanmakuRaster:
                         comment.lane * host.lane_height(), comment.motion_speed)
         else:
             host.update()
+        if redraw and host._pending_comments:
+            host._comment_resize_timer.start(0)

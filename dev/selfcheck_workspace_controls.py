@@ -10,9 +10,9 @@ os.environ['DDM_NO_SAVE'] = '1'
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from PySide6.QtCore import QAbstractAnimation, QEvent, QObject, QPoint, QPointF, Qt
-from PySide6.QtGui import (QAction, QEnterEvent, QFocusEvent, QIcon, QInputDevice, QMouseEvent, QPainter,
-                          QPixmap, QPointingDevice, QTransform, QWheelEvent)
+from PySide6.QtCore import QAbstractAnimation, QEvent, QObject, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import (QAction, QColor, QEnterEvent, QFocusEvent, QIcon, QImage, QInputDevice,
+                          QMouseEvent, QPainter, QPixmap, QPointingDevice, QTransform, QWheelEvent)
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QStyle, QToolButton, QVBoxLayout, QWidget
 from ddm import continuous_corners as corners, motion, theme
@@ -525,11 +525,11 @@ class WorkspaceControlTests(unittest.TestCase):
         self.sidebar.rooms()[1]['uid'] = 1024
         host.auto_recording.room_details['off-wall'] = {'anchor_uid': '117', 'platform': 'douyin'}
         capture = CaptureControl(host)
-        active = SimpleNamespace(room_id='1', name='示例主播1', recording=True, stopping=False,
+        active = SimpleNamespace(tile=SimpleNamespace(), room_id='1', name='示例主播1', recording=True, stopping=False,
                                  started_at=11, recording_started_at=1, retry_at=0, refreshing=False, room={})
-        reconnecting = SimpleNamespace(room_id='manual', name='手动录制主播', recording=True,
+        reconnecting = SimpleNamespace(tile=SimpleNamespace(), room_id='manual', name='手动录制主播', recording=True,
                                        stopping=False, started_at=1, retry_at=1, refreshing=False, room={})
-        duplicate = SimpleNamespace(room_id='1', name='同一主播旧会话', recording=True,
+        duplicate = SimpleNamespace(tile=SimpleNamespace(), room_id='1', name='同一主播旧会话', recording=True,
                                     stopping=True, started_at=1, retry_at=0, refreshing=False, room={})
         cache = SimpleNamespace(room_id='3', recording=False)
         host.recorder.sessions = dict(active=active, reconnecting=reconnecting, duplicate=duplicate, cache=cache)
@@ -562,7 +562,8 @@ class WorkspaceControlTests(unittest.TestCase):
         button, menu = navigation.monitor_button, navigation.monitor_menu
         panel = menu.panel
         rows = [MonitorEntry('fixture:1', '一位主播', 'monitoring', 'bilibili', '1024', live=True),
-                MonitorEntry('fixture:2', '另一位主播', 'recording', 'douyin', display_room_id='77')]
+                MonitorEntry('fixture:2', '另一位主播', 'recording', 'douyin', display_room_id='77'),
+                MonitorEntry('fixture:3', '未开播主播', 'monitoring', live=False)]
         menu.read_rows = lambda: tuple(rows)
         available = button.screen().availableGeometry()
         self.assertNotIn(button, navigation.movable_tools())
@@ -586,10 +587,16 @@ class WorkspaceControlTests(unittest.TestCase):
         first_row = panel.rows.itemAt(0).widget()
         self.assertEqual(first_row.name.accessibleName(), '一位主播')
         self.assertEqual(first_row.identifier.text(), 'ID 1024')
-        self.assertEqual(first_row.status.text(), '监控中 · 直播中')
+        self.assertEqual(first_row.status.text(), '直播中')
+        self.assertEqual(first_row.status.accessibleDescription(), '监控中 · 直播中')
         badge = first_row.status.grab().toImage()
-        blue = badge.pixelColor(6, badge.height() // 2)
-        self.assertGreater(blue.blue() - blue.red(), 45)
+        self.assertEqual(badge.pixelColor(badge.width() - 5, badge.height() // 2), QColor('#48549a'))
+        offline = panel.rows.itemAt(2).widget().status
+        self.assertEqual(offline.text(), '监控中')
+        self.assertEqual(offline.accessibleDescription(), '监控中 · 未开播')
+        badge = offline.grab().toImage()
+        blue = badge.pixelColor(badge.width() - 6, badge.height() // 2)
+        self.assertGreater(blue.blue(), max(blue.red(), blue.green()))
         self.assertTrue(first_row.elapsed.isHidden())
         self.assertFalse(first_row.avatar.pixmap().isNull())
         self.assertEqual(first_row.platform_badge.parentWidget(), first_row.avatar.parentWidget())
@@ -608,7 +615,9 @@ class WorkspaceControlTests(unittest.TestCase):
             panel._timer.timeout.emit()
             settle()
         first_row = panel.rows.itemAt(0).widget()
-        self.assertEqual(first_row.status.text(), '正在录制')
+        self.assertEqual(first_row.status.text(), '录制中')
+        badge = first_row.status.grab().toImage()
+        self.assertEqual(badge.pixelColor(badge.width() - 5, badge.height() // 2), QColor(theme.PINK))
         self.assertTrue(first_row.elapsed.isVisible())
         self.assertEqual(first_row.elapsed.text(), '01:01:01')
         self.assertEqual(first_row.avatar.recording_state, 'recording')
@@ -658,7 +667,8 @@ class WorkspaceControlTests(unittest.TestCase):
         self.sidebar.set_side('top')
         settle()
         self.assertFalse(menu.isVisible())
-        self.assertFalse(button.isVisible())
+        self.assertTrue(button.isVisible())
+        self.assertFalse(button.isChecked())
 
     def test_dock_selection_tracks_follow_interaction_without_closing_plugin(self):
         nav = self.sidebar.navigation
@@ -799,6 +809,83 @@ class WorkspaceControlTests(unittest.TestCase):
         QTest.mouseClick(first, Qt.LeftButton)
         self.assertFalse(first.property('keyboardFocus'))
         self.assertEqual(corners._filter.values(first)['border'], 'none')
+
+    def test_dock_parts_follow_their_paths_and_return_to_rest(self):
+        buttons = (self.sidebar.navigation.monitor_button, self.sidebar.replay_button,
+                   self.sidebar.wall_settings_button, self.sidebar.clear_wall_button)
+        mouse = QPointingDevice.primaryPointingDevice()
+        touch = QPointingDevice('Touch', 1, QInputDevice.DeviceType.TouchScreen,
+                                QPointingDevice.PointerType.Finger, QInputDevice.Capability.Position, 1, 0)
+
+        def frame(button):
+            image = QImage(72, 72, QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            painter = QPainter(image)
+            painter.translate(36, 36)
+            painter.scale(4, 4)  # Three image pixels per SVG unit.
+            with patch('ddm.sidebar_navigation.icon_color', return_value=QColor(Qt.white)):
+                button._paint_icon(painter)
+            painter.end()
+            return image
+
+        def ink(image, x, y):
+            return image.pixelColor(round(3 * x), round(3 * y)).alpha() > 100
+
+        with patch.object(motion, 'enabled', return_value=True):
+            for button in buttons:
+                with self.subTest(icon=button.kind):
+                    feedback = button._dock_feedback
+                    feedback.hover(animate=False)
+                    feedback.transition(1, animate=False)
+                    geometry = button.geometry()
+                    before = frame(button)
+                    pos = QPointF(button.rect().center())
+                    global_pos = QPointF(button.mapToGlobal(pos.toPoint()))
+                    APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, touch))
+                    self.assertEqual(feedback.hover_animation.state(), QAbstractAnimation.Stopped)
+                    APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, mouse))
+                    self.assertEqual(feedback.hover_animation.state(), QAbstractAnimation.Running)
+                    duration = feedback.hover_animation.duration()
+                    self.assertEqual(duration, 340)
+                    feedback.hover_animation.setCurrentTime(duration // 4)
+                    early = frame(button)
+                    progress = feedback.part_progress
+                    APP.sendEvent(button, QEvent(QEvent.Leave))
+                    APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, mouse))
+                    self.assertEqual(feedback.part_progress, progress)
+                    feedback.hover_animation.setCurrentTime(duration // 2)
+                    middle = frame(button)
+                    self.assertNotEqual(before, middle)
+                    self.assertEqual(feedback.pose, REST)
+                    self.assertEqual(feedback.scale, 1)
+                    self.assertEqual(button.geometry(), geometry)
+                    if button.kind == 'monitor':
+                        self.assertTrue(ink(early, 7, 12))
+                        self.assertFalse(ink(early, 18, 12))
+                        self.assertTrue(ink(before, 18, 12))
+                    elif button.kind == 'replay':
+                        play = QRect(30, 33, 17, 6)
+                        self.assertTrue(ink(before, 10.33, 12))
+                        self.assertEqual(before.copy(play), early.copy(play))
+                        self.assertNotEqual(before, early)
+                    elif button.kind == 'wall_settings':
+                        self.assertTrue(ink(before, 9, 8) and ink(before, 15, 17))
+                        self.assertTrue(ink(middle, 16, 8) and ink(middle, 8, 17))
+                    else:
+                        self.assertFalse(ink(before, 5, 1.4))
+                        self.assertTrue(ink(middle, 5, 1.4) and ink(middle, 21, 6))
+                        self.assertEqual(before.copy(0, 27, 72, 45), middle.copy(0, 27, 72, 45))
+                    feedback.hover_animation.setCurrentTime(duration)
+                    self.assertEqual(frame(button), before)
+                    APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, mouse))
+                    feedback.hover_animation.setCurrentTime(duration // 2)
+                    APP.sendEvent(button, QFocusEvent(QEvent.FocusIn, Qt.TabFocusReason))
+                    self.assertEqual(frame(button), before)
+                    APP.sendEvent(button, QFocusEvent(QEvent.FocusOut))
+                    with patch.object(motion, 'enabled', return_value=False):
+                        APP.sendEvent(button, QEnterEvent(pos, pos, global_pos, mouse))
+                        self.assertEqual(feedback.hover_animation.state(), QAbstractAnimation.Stopped)
+                        self.assertEqual(frame(button), before)
 
     def test_dock_feedback_preserves_geometry_and_respects_motion_and_keyboard(self):
         button = self.sidebar.navigation.follow_button

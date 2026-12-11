@@ -1,13 +1,11 @@
 """Update indicators and update notification presentation."""
-import os
-
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, Qt, QTimer, Signal, QVariantAnimation
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QStyledItemDelegate, QVBoxLayout, QWidget
 from .corner_geometry import continuous_path
-from . import motion, theme
+from . import app_icon, motion, theme
 from .update_version import release_label
-from .widget_support import BRAND_ASSETS_DIR, _repolish
+from .widget_support import _repolish
 from .window_fullscreen import set_presentation_owner
 
 
@@ -49,6 +47,7 @@ class UpdateNavDelegate(QStyledItemDelegate):
 class UpdateNotice(QFrame):
     """不抢焦点的悬浮更新提醒，十秒后自动收起。"""
     activated = Signal()
+    dismissed = Signal(object)
     updateRequested = Signal(str)
     _slide_distance = 24
 
@@ -60,6 +59,7 @@ class UpdateNotice(QFrame):
         self.setObjectName('UpdateNotice')
         self._history_entries = set()
         self._update_rows = {}
+        self._offered_versions = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 12, 14)
         layout.setSpacing(12)
@@ -67,8 +67,7 @@ class UpdateNotice(QFrame):
         self.heading.setSpacing(10)
         self.indicator = QLabel(self)
         self.indicator.setFixedSize(28, 28)
-        self.indicator.setPixmap(QPixmap(os.path.join(BRAND_ASSETS_DIR, 'logo.png')))
-        self.indicator.setScaledContents(True)
+        self._sync_app_icon()
         self.heading.addWidget(self.indicator, 0, Qt.AlignTop)
         self.text_column = QWidget(self)
         self.text_column.setMinimumWidth(0)
@@ -93,7 +92,7 @@ class UpdateNotice(QFrame):
         close.setObjectName('NoticeClose')
         close.setFixedSize(24, 24)
         close.setToolTip('关闭提示')
-        close.clicked.connect(lambda: self.dismiss(handled=True))
+        close.clicked.connect(self._dismiss_by_user)
         self.heading.addWidget(close, 0, Qt.AlignTop)
         layout.addLayout(self.heading)
         self.updates_scroll = None
@@ -278,11 +277,19 @@ class UpdateNotice(QFrame):
         else:
             super().mouseReleaseEvent(event)
 
+    def _sync_app_icon(self):
+        icon = self.parentWidget().windowIcon()
+        if icon.isNull():
+            icon = app_icon.load_icon(None)
+        self.indicator.setPixmap(icon.pixmap(self.indicator.size(), self.indicator.devicePixelRatioF()))
+
     def eventFilter(self, watched, event):
-        if not self.isVisible():
-            return False
         kind = event.type()
         parent = self.parentWidget()
+        if watched is parent and kind == QEvent.WindowIconChange and not self.indicator.text():
+            self._sync_app_icon()
+        if not self.isVisible():
+            return False
         if watched is (self._fullscreen_owner or parent):
             if kind == QEvent.Resize:
                 self._resize_to_content()
@@ -298,6 +305,11 @@ class UpdateNotice(QFrame):
     def track_history(self, record):
         if record is not None and record[1] is not None:
             self._history_entries.add(record)
+
+    def _dismiss_by_user(self):
+        versions = dict(self._offered_versions)
+        self.dismiss(handled=True)
+        self.dismissed.emit(versions)
 
     def dismiss(self, animate=True, *, handled=False):
         if handled:
@@ -331,6 +343,7 @@ class UpdateNotice(QFrame):
 
     def set_updates(self, entries):
         from .update_progress_ui import UpdateProgress
+        self._offered_versions = {entry['key']: entry['version'] for entry in entries if 'version' in entry}
         single = len(entries) == 1
         if self.updates_scroll is None:
             self.updates_container = QWidget(self)

@@ -46,6 +46,8 @@ class RepositoryMapTests(unittest.TestCase):
                      "docs/development/testing.md", "CONTRIBUTING.md",
                      "docs/development/workspace-maintenance.md",
                      "docs/references/README.md",
+                     "docs/references/bililive-danmaku.md",
+                     "docs/references/bililive-recorder.md",
                      "docs/references/biliup-recording.md",
                      "docs/archive/appearance-implementation-202610.md",
                      "docs/archive/skins-implementation-202610.md",
@@ -164,7 +166,7 @@ class RepositoryMapTests(unittest.TestCase):
             ui = SimpleNamespace(notes_title=Mock(), notes=Mock())
             show = scope["show_current_notes"]
             show(ui)
-            self.assertIn("本地未附带", ui.notes.setMarkdown.call_args.args[0])
+            ui.notes.setMarkdown.assert_called_with("本地无更新说明，可打开发布页面查看。")
             portable = root / "RELEASE-vtest.md"
             portable.write_text("# Portable notes", encoding="utf-8-sig")
             show(ui)

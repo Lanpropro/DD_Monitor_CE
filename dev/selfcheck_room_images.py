@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QObject, QThread, Qt
+from PySide6.QtCore import QEventLoop, QObject, QThread, Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 from ddm import app as app_module, images
@@ -229,10 +229,15 @@ class ImageThreadTests(unittest.TestCase):
             player = SimpleNamespace(request_video_frame=Mock(return_value=result))
             host.room_images.capture_first_frame(room, player)
             job = host.room_images._first_frame_jobs[room['room_id']]
+            finished = QEventLoop()
+            job.finished.connect(finished.quit)
             host.room_images.capture_first_frame(room, player)
             result.set_result({'format': 'bgr0', 'w': 32, 'h': 32, 'stride': 128,
                                'data': b'\x00\xff\x00\x00' * (32 * 32)})
-            self.assertTrue(job.wait(2500))
+            # The runner bounds the test. Wait for the real cache write and Qt delivery
+            # before the temporary directory is closed, including on a cold Windows worker.
+            if not job.isFinished():
+                finished.exec()
             self.app.processEvents()
             self.assertFalse(host.room_images._first_frame_jobs)
             cached = images.load_room_cover(room['room_id'])

@@ -11,6 +11,11 @@ def _swap_audio_settings(first, second):
     first.audio_channel, second.audio_channel = second.audio_channel, first.audio_channel
 
 
+def _swap_danmaku_overrides(first, second):
+    first.video_danmaku_overrides, second.video_danmaku_overrides = (
+        second.video_danmaku_overrides, first.video_danmaku_overrides)
+
+
 class RoomPlacement:
     def __init__(self, host):
         self.host = host
@@ -58,8 +63,7 @@ class RoomPlacement:
         follows_room = other is not None and self._audio_follows_room()
         if other is not None and other is not tile:
             # 已经在别的格子里：两边交换，避免同一个直播间出现两次
-            room = dict(other.room)  # 包括该房间独立的弹幕开关，侧栏副本不带格子设置。
-            previous = dict(tile.room) if tile.room.get("room_id") else None
+            room, previous = dict(other.room), dict(tile.room)
             host.recorder.stop(other)
             host._stop_tile(other)
         host.recorder.stop(tile)
@@ -67,10 +71,11 @@ class RoomPlacement:
         if other is not None:
             if follows_room:
                 _swap_audio_settings(other, tile)
-            other.set_room(previous)
-            if previous and previous.get("room_id"):
+            self._assign_swapped_rooms(other, tile, room, previous)
+            if previous.get("room_id"):
                 to_start.append(other)
-        tile.set_room(room)
+        else:
+            tile.set_room(room)
         self._sync_snap_grid(new_tile=tile if newly_placed else None)
         if other is not None:
             host.wall.pane_danmaku.swap_sources(other, tile)
@@ -83,6 +88,25 @@ class RoomPlacement:
             host.start_tile(candidate)
         host._refresh_meta()
         print(f"{room.get('uname')} → 第 {position} 个格子")
+
+    def _assign_swapped_rooms(self, first, second, first_room, second_room):
+        follows_room = self._danmaku_follows_room()
+        if follows_room:
+            _swap_danmaku_overrides(first, second)
+        first_enabled = first.danmaku_button.isChecked()
+        second_enabled = second.danmaku_button.isChecked()
+        for tile, room, enabled, catchup_override in (
+                (first, second_room, second_enabled if follows_room else first_enabled,
+                 second.state_control.live_catchup_override),
+                (second, first_room, first_enabled if follows_room else second_enabled,
+                 first.state_control.live_catchup_override)):
+            tile.set_room(room if room.get("room_id") else None, danmaku_enabled=enabled)
+            tile.state_control.live_catchup_override = catchup_override
+            if follows_room:
+                tile.apply_video_danmaku_settings()
+
+    def _danmaku_follows_room(self):
+        return getattr(self.host, "settings", {}).get("danmaku_follows_room", False)
 
     def swap_tiles(self, source_room_id: str, target_tile) -> None:
         self.swap_tile_widgets(self.host._tile_of(source_room_id), target_tile)
@@ -107,8 +131,7 @@ class RoomPlacement:
         follows_room = self._audio_follows_room()
         if follows_room:
             _swap_audio_settings(source, target_tile)
-        source.set_room(second if second.get("room_id") else None)
-        target_tile.set_room(first if first.get("room_id") else None)
+        self._assign_swapped_rooms(source, target_tile, first, second)
         self._sync_snap_grid()
         if follows_room:
             source.sync_audio_ui()
@@ -159,8 +182,11 @@ class RoomPlacement:
                     player.set_muted(tile.muted)
                     player.set_audio_channel(int(tile.audio_channel))
                     player.reapply_audio_channel()
-        source.video_danmaku_overrides, target.video_danmaku_overrides = \
-            target.video_danmaku_overrides, source.video_danmaku_overrides
+        danmaku_follows_room = self._danmaku_follows_room()
+        if not danmaku_follows_room:
+            _swap_danmaku_overrides(source, target)
+        source_enabled = source.danmaku_button.isChecked()
+        target_enabled = target.danmaku_button.isChecked()
         # Disabling paint alone still lets child HWNDs move with stale pixels
         # while the composer is reparented. Apply each bar's layout only once.
         bars = [(tile.bottom, tile.bottom.updatesEnabled(), tile.bottom.layout().isEnabled())
@@ -183,6 +209,10 @@ class RoomPlacement:
         for tile in (source, target):
             tile.apply_video_danmaku_settings()
             tile._refresh_moved_overlays()
+        if not danmaku_follows_room and source_enabled != target_enabled:
+            # Synchronize subscriptions once through _refresh_meta, with both tiles in place.
+            for tile, enabled in ((source, target_enabled), (target, source_enabled)):
+                tile.state_control.restore_video_danmaku(enabled)
         host._refresh_meta()
         print("两个格子的画面已秒切（格子互换位置，媒体没有中断）",
               file=sys.stderr, flush=True)
@@ -275,28 +305,23 @@ class RoomPlacement:
     def add_to_wall(self, room: dict, *, empty_only=False, max_tiles) -> None:
         from . import plugins as plugin_api
         host = self.host
-        MAX_TILES = max_tiles
+        wall = host.wall
         room_id = str(room.get("room_id"))
         host.sidebar.watch_history.select(room_id)
         if host._tile_of(room_id) is not None:
             print(f"{room.get('uname')} 已经在画面墙上")
             return
-        room = self.prepare_wall_entry(room)
-        grid = getattr(host.wall, 'snap_grid', None)
-        custom_grid = grid is not None and grid.size
-        if custom_grid:
-            candidates = grid.free_tiles()
-        else:
-            candidates = host.wall.visible_tiles() if empty_only else host.wall.tiles
-        panes = host.wall.pane_danmaku
-        chat_cells = panes.bindings()
-        chat_tiles = {tile for cell, tile in panes.cell_tiles().items() if cell in chat_cells}
+        grid = wall.snap_grid
+        candidates = grid.free_tiles() if grid.size else wall.video_slots()
+        if empty_only and not grid.size:
+            visible = set(wall.visible_tiles())
+            candidates = [tile for tile in candidates if tile in visible]
         empty = next((tile for tile in candidates
-                      if tile not in chat_tiles and not tile.room.get("room_id")), None)
+                      if not tile.room.get("room_id")), None)
         if empty is not None:                      # 优先填空位
             host.recorder.stop(empty)
             host._stop_tile(empty)
-            empty.set_room(room)
+            empty.set_room(self.prepare_wall_entry(room))
             self._sync_snap_grid(new_tile=empty)
             host._wire_tile(empty)
             host.start_tile(empty)
@@ -306,13 +331,13 @@ class RoomPlacement:
             return
         if empty_only:
             return
-        if custom_grid:
-            print('自定义网格没有空闲的画面格')
+        if wall._capacity() or wall.free_page:
+            print('当前布局没有空闲的画面格')
             return
-        if len(host.wall.tiles) >= MAX_TILES:
-            print(f"画面墙已满（{MAX_TILES} 路）")
+        if len(wall.tiles) >= max_tiles:
+            print(f"画面墙已满（{max_tiles} 路）")
             return
-        tile = host.wall.add_room(room)
+        tile = wall.add_room(self.prepare_wall_entry(room))
         host._wire_tile(tile)
         host.start_tile(tile)
         host.plugins.emit(plugin_api.EVENT_TILE_ADDED, tile=tile,

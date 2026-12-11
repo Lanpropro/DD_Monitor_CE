@@ -2,7 +2,10 @@
 import fnmatch
 from pathlib import Path
 import subprocess
+import sys
+import tempfile
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,7 +82,18 @@ class RepositoryFilesTests(unittest.TestCase):
             self.assertIn(path, doc)
         self.assertIn('DD_Monitor_Plugins', doc)
         build = (ROOT / 'dev/build_release.ps1').read_text(encoding='utf-8')
-        self.assertIn("'plugins_user/*'", build)
+        export = build.split("$extractSource = @'\n", 1)[1].split("\n'@", 1)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            snapshot = Path(temp) / 'snapshot.zip'
+            output = Path(temp) / 'portable'
+            with zipfile.ZipFile(snapshot, 'w') as archive:
+                for name in ('ddm/plugin_types.py', 'plugins_user/_template_platform/plugin.py',
+                             'plugins_user/match_sync/plugin.py', 'plugins_user/.updates/package.zip'):
+                    archive.writestr(name, b'test')
+            subprocess.run([sys.executable, '-c', export, str(snapshot), str(output),
+                            'v1.1.1', 'v1.1.1'], check=True)
+            self.assertTrue((output / 'ddm/plugin_types.py').is_file())
+            self.assertFalse((output / 'plugins_user').exists())
         self.assertIn('archive --format=zip --output=$snapshot HEAD', build)
         self.assertIn('Join-Path $exeDir "plugins_user"', build)
 

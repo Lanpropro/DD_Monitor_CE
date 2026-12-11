@@ -131,7 +131,7 @@ class Platform:
         raise NotImplementedError
 
     def play_url_for_codec(self, room_id: str, quality: int = 250,
-                           *, codec: str = "avc", cancelled=None) -> tuple:
+                           *, codec: str = "avc", cancelled=None, on_ad_wait=None) -> tuple:
         """Strict selection: (url, quality, channel, headers, actual_codec).
 
         Implementations must identify the requested codec from source metadata;
@@ -141,8 +141,10 @@ class Platform:
         if codec != "avc":
             raise StreamCodecUnavailable("旧版平台插件不支持选择 HEVC 直播源")
         import inspect
-        options = ({'cancelled': cancelled} if cancelled is not None and
-                   'cancelled' in inspect.signature(self.play_url).parameters else {})
+        parameters = inspect.signature(self.play_url).parameters
+        options = {name: callback for name, callback in
+                   (('cancelled', cancelled), ('on_ad_wait', on_ad_wait))
+                   if callback is not None and name in parameters}
         result = self.play_url(room_id, quality, **options)
         return (*result[:3], dict(result[3]) if len(result) > 3 else {}, "")
 
@@ -183,6 +185,7 @@ class PluginContext:
         self.name = name
         self._active = not manager._unloaded
         self._recording = None
+        self._caption_playbacks = set()
         self._caption_edits = weakref.WeakKeyDictionary()
         manager._contexts.add(self)
 
@@ -201,8 +204,15 @@ class PluginContext:
         return retain(factory, prepared, self)
 
     def _clear_media_sources(self):
+        for lease in tuple(self._caption_playbacks):
+            lease.close()
         from .media_sources import revoke
         revoke(self)
+
+    def begin_caption_playback(self, tile, source, url):
+        """Use a local synchronized AV source on this tile until close or replacement."""
+        from .caption_playback import begin
+        return begin(self, tile, source, url)
 
     def register_danmaku_sender(self, sender: DanmakuSender) -> None:
         self._manager.register_danmaku_sender(self.name, sender)
@@ -365,23 +375,47 @@ class PluginContext:
         container = getattr(self.window, '_content', None)
         if container is None:
             return False
-        if self._manager._workspace_pages is None:
-            from .workspace_pages import WorkspacePages
-            self._manager._workspace_pages = WorkspacePages(
-                container, getattr(self.window, 'set_match_sync_playback', None))
-            controls = getattr(getattr(self.window, 'sidebar', None), 'workspace_controls', None)
-            if controls is not None:
-                controls.bind_pages(self._manager._workspace_pages)
-            notices = getattr(self.window, 'notice_control', None)
-            if notices is not None:
-                self._manager._workspace_pages.changed.connect(notices.refresh_live_room_actions)
-        return self._manager._workspace_pages.show_page(
+        from .workspace_pages import host_workspace
+        return host_workspace(self.window, self._manager).show_page(
             self.name, widget, manages_content=manages_content, pause_wall_playback=pause_wall_playback)
+
+    def collapse_workspace_follow(self) -> bool:
+        """Collapse the host follow sidebar for the currently embedded plugin."""
+        if not self._active:
+            raise RuntimeError('Plugin context is inactive')
+        pages = self._manager._workspace_pages
+        if pages is None or pages.active is None or pages.active[0] != self.name:
+            return False
+        sidebar = getattr(self.window, 'sidebar', None)
+        if sidebar is None:
+            return False
+        sidebar.set_collapsed(True, animate=False)
+        return True
 
     def workspace_background_mask(self) -> int:
         """Return the effective host background-mask strength as a percentage."""
         controller = getattr(self.window, 'skin_controller', None)
         return controller.layer.mask if controller is not None else 0
+
+    def workspace_background_image(self):
+        """Return the current static workspace background as an independent Qt image."""
+        from pathlib import Path
+        from PySide6.QtGui import QImage
+        from .skin_assets import IMAGES
+        layer = getattr(getattr(self.window, 'skin_controller', None), 'layer', None)
+        if layer is not None and layer.image is not None and Path(layer.path).suffix.lower() in IMAGES:
+            return QImage(layer.image)
+        return QImage()
+
+    def settings_presentation(self) -> dict:
+        """Read the host's settings window material and wheel preferences."""
+        from .settings_focus import normalize_wheel_speed
+        from .settings_material import normalize
+        values = getattr(self.window, 'settings', {})
+        presentation = normalize(values)
+        presentation.pop('settings_card_layout')
+        presentation['settings_wheel_speed'] = normalize_wheel_speed(values.get('settings_wheel_speed'))
+        return presentation
 
     @property
     def workspace_background_changed(self):
@@ -429,6 +463,15 @@ class PluginContext:
             from .recording_service import RecordingService
             self._recording = RecordingService(self)
         return self._recording
+
+    def set_recording_settings_managed(self, enabled):
+        """Control editing ownership of the native recording preferences page."""
+        self._manager.recording_settings_access.set_managed(self, enabled)
+
+    def create_recording_preferences_editor(self, parent):
+        """Create a host-bound recording editor for a plugin's own settings UI."""
+        from .recording_preferences import PluginRecordingPreferencesEditor
+        return PluginRecordingPreferencesEditor(self._manager.recording_settings_access, self, parent)
 
     @property
     def window(self):
@@ -485,8 +528,15 @@ class Plugin:
         """本体播报事件。只读，别在这里改 ``payload`` 里的对象。"""
 
     # ---- 界面 ----
+    # Optional hook for the shortcut on the host recording page while this plugin manages it.
+    open_managed_recording_settings = None
+
     def create_embedded_widget(self, capability, parent, caller, **options):
         """Optionally supply a child widget to another plugin."""
+        return None
+
+    def recording_settings_view(self, parent, controls):
+        """Optionally lay out the host-owned inputs in a replacement recording page."""
         return None
 
     def recording_settings(self, parent):

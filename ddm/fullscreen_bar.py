@@ -6,13 +6,64 @@ import os
 import sys
 import time
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QTimer, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QTimer, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
+from .badge_surface import BadgeSurface
 from .corner_geometry import continuous_path
 from .theme import VIDEO_CONTROL_BACKING, VIDEO_CONTROL_RADIUS
 from .window_fullscreen import raise_below_native_windows
+
+
+class ChildPanelOcclusion(QObject):
+    """Clip owned tool-window bars around native child panels of the host."""
+
+    def __init__(self, wall):
+        super().__init__(wall)
+        self.wall = wall
+        self.region = QRegion()
+        self.timer = QTimer(self, singleShot=True)
+        self.timer.timeout.connect(self.refresh)
+
+    def start_watching(self):
+        QApplication.instance().installEventFilter(self)
+        self.timer.start(0)
+
+    def stop_watching(self):
+        QApplication.instance().removeEventFilter(self)
+        self.timer.stop()
+
+    def is_panel(self, widget, owner):
+        return (isinstance(widget, QWidget) and not widget.isWindow()
+                and widget.parentWidget() is owner and widget is not self.wall
+                and widget.testAttribute(Qt.WA_NativeWindow)
+                and widget.testAttribute(Qt.WA_DontCreateNativeAncestors)
+                and not widget.testAttribute(Qt.WA_TransparentForMouseEvents))
+
+    def eventFilter(self, watched, event):
+        event_type = event.type()
+        if (event_type == QEvent.DeferredDelete and isinstance(watched, QWidget)
+                and (watched is self.wall or watched.isAncestorOf(self.wall))):
+            # Native child windows can dispatch events during the wall's destruction.
+            self.stop_watching()
+        elif (event_type in (QEvent.Show, QEvent.Hide, QEvent.Move, QEvent.Resize, QEvent.ParentChange)
+                and self.is_panel(watched, self.wall.window())):
+            self.timer.start(0)
+        return False
+
+    def refresh(self):
+        owner = self.wall.window()
+        region = self.wall.free_overlay_region.translated(self.wall.mapTo(owner, QPoint()))
+        for child in owner.children():
+            if self.is_panel(child, owner) and child.isVisible():
+                mask = child.mask()
+                region |= (mask if not mask.isEmpty() else QRegion(child.rect())).translated(child.pos())
+        if self.region != region:
+            self.region = region
+            for tile in self.wall.tiles:
+                if tile.isVisible() and tile.bottom.windowed_overlay:
+                    tile.bottom.sync_windowed_visibility()
 
 
 class FullscreenBar(QWidget):
@@ -142,8 +193,10 @@ class FullscreenBar(QWidget):
         tile = self.parentWidget()
         position = QPoint(x, y)
         if self.qt_composited:
-            # An independent tile already has global geometry before Qt exposes it.
-            position += tile.geometry().topLeft() if tile.isWindow() else tile.mapToGlobal(QPoint())
+            # A native tile can still report its old screen origin inside the
+            # move/resize event. Map its new logical position through its parent.
+            position += (tile.geometry().topLeft() if tile.isWindow()
+                         else tile.parentWidget().mapToGlobal(tile.pos()))
         self.setGeometry(QRect(position, self._tile_rect.size()))
         if not self.windowed_overlay:
             if self.qt_composited:
@@ -163,6 +216,11 @@ class FullscreenBar(QWidget):
         user32.RedrawWindow(int(self.winId()), None, None, 0x181)
         self.repaint()
 
+    @property
+    def layout_top(self):
+        """The bar's assigned top edge in tile coordinates."""
+        return self._tile_rect.top()
+
     def tile_y(self):
         return self.parentWidget().mapFromGlobal(self.mapToGlobal(QPoint())).y()
 
@@ -175,6 +233,10 @@ class FullscreenBar(QWidget):
         if not self.windowed_overlay:
             return
         tile = self.parentWidget()
+        target = getattr(tile.parentWidget(), 'fullscreen_tile', None)
+        if target is not None and (target is tile or not target.isWindow()):
+            self.hide()
+            return
         owner = tile.window()
         auto_hide = getattr(owner, 'settings', {}).get('windowed_auto_hide_controls', False)
         composited = self.qt_composited
@@ -196,6 +258,10 @@ class FullscreenBar(QWidget):
                 region = QRegion(outline.toFillPolygon().toPolygon())
             region &= self._tile_rect
             region.translate(-self._tile_rect.topLeft())
+            panels = getattr(tile.parentWidget(), 'control_bar_occlusion', None) if composited else None
+            if panels is not None and not panels.region.isEmpty():
+                origin = owner.mapFromGlobal(self.geometry().topLeft())
+                region -= panels.region.translated(-origin)
             if settings is not None and settings.visible and not settings.closing:
                 if settings.window_hwnd:
                     region -= QRegion(settings.occlusion.translated(-self.geometry().topLeft()))
@@ -221,22 +287,46 @@ class FullscreenBar(QWidget):
     def refresh_theme(self):
         self.update()
 
-    def _raise_below_floating_chat(self):
+    def _raise_below_owned_windows(self):
         if not self.qt_composited or not self.isVisible():
             return False
+        owners = set()
         owner = self._owner_window.windowHandle()
+        while owner is not None:
+            owners.add(owner)
+            owner = owner.transientParent()
+
         anchors = []
         for widget in QApplication.topLevelWidgets():
-            if (not widget.property('floatingDanmaku') or not widget.isVisible()
-                    or widget.isMinimized() or widget.testAttribute(Qt.WA_DontShowOnScreen)):
+            # Video overlays, input-transparent transitions and unpinned
+            # fullscreen chats keep their own playback stacking rules.
+            if (isinstance(widget, (FullscreenBar, BadgeSurface))
+                    or not widget.isVisible() or widget.isMinimized()
+                    or widget.testAttribute(Qt.WA_DontShowOnScreen)
+                    or widget.windowFlags() & Qt.WindowTransparentForInput
+                    or widget.property('behindFullscreen')):
                 continue
             window = widget.windowHandle()
-            if window is not None and window.transientParent() is owner:
-                anchors.append(int(window.winId()))
-        return raise_below_native_windows(self, anchors)
+            if window is None or window in owners:
+                continue
+            parent = window.transientParent()
+            while parent is not None:
+                if parent in owners:
+                    anchors.append(int(window.winId()))
+                    break
+                parent = parent.transientParent()
+
+        host = self._owner_window
+        while host.parentWidget() is not None:
+            host = host.parentWidget().window()
+        settings = getattr(host, '_settings_process', None)
+        if settings is not None and settings.visible and not settings.closing and settings.window_hwnd:
+            anchors.append(settings.window_hwnd)
+        owner = self._owner_window if self.windowed_overlay else None
+        return raise_below_native_windows(self, anchors, owner=owner)
 
     def raise_(self):
-        if not self._raise_below_floating_chat():
+        if not self._raise_below_owned_windows():
             super().raise_()
 
     def _render_badge(self, painter):
@@ -316,7 +406,7 @@ class FullscreenBar(QWidget):
             event.child().installEventFilter(self)
         elif event.type() in (QEvent.Show, QEvent.WindowActivate) and self.qt_composited:
             # Qt and Windows can raise an owned HWND when mapping or activating it.
-            QTimer.singleShot(0, self, self._raise_below_floating_chat)
+            QTimer.singleShot(0, self, self._raise_below_owned_windows)
         return QWidget.event(self, event)
 
     def eventFilter(self, watched, event):

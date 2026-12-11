@@ -11,6 +11,7 @@ from . import motion, theme
 # Each pose is (scale_x, scale_y, rotation, vertical_offset); hit targets stay fixed.
 REST = (1.0, 1.0, 0.0, 0.0)
 SPEED_LINES_MS = 260
+PART_MOTION_MS = 340
 HOVER_POSES = {
     'follow': [(0, REST), (.3, (1.2, 1.2, 10, 0)), (.62, (.96, .96, -5, 0)), (1, REST)],
     'functions': [(0, REST), (1, (1, 1, 90, 0))],
@@ -58,13 +59,15 @@ class DockFeedback(QObject):
         self.pose = REST
         self._poses = [(0, REST), (1, REST)]
         self.has_speed_lines = button.property('dockMotion') == 'slide-in-left'
+        self.has_part_motion = bool(button.property('dockGlyphMotion'))
         self.streak_progress = 1.0
+        self.part_progress = 1.0
         self.hover_animation = QVariantAnimation(self)
         self.hover_animation.setStartValue(0.0)
         self.hover_animation.setEndValue(1.0)
-        if self.has_speed_lines:
-            self.hover_animation.setDuration(SPEED_LINES_MS)
-            self.hover_animation.valueChanged.connect(self._set_streak_progress)
+        if self.has_speed_lines or self.has_part_motion:
+            self.hover_animation.setDuration(SPEED_LINES_MS if self.has_speed_lines else PART_MOTION_MS)
+            self.hover_animation.valueChanged.connect(self._one_shot_frame)
         else:
             self.hover_animation.valueChanged.connect(self._hover_frame)
             self.hover_animation.finished.connect(self._finish_hover)
@@ -83,14 +86,18 @@ class DockFeedback(QObject):
         self.pose = REST
         self.button.update()
 
+    def _motion_enabled(self):
+        return (not self.keyboard and motion.enabled()
+                and (self.button.property('dockRail') or self.button.property('portraitDockMotion')))
+
     def hover(self, *, entering=False, animate=True):
-        allowed = animate and self.button.property('dockRail') and not self.keyboard and motion.enabled()
-        if self.has_speed_lines:
+        allowed = animate and self._motion_enabled()
+        if self.has_speed_lines or self.has_part_motion:
             if not allowed or not self.button.isEnabled():
                 self.hover_animation.stop()
-                self._set_streak_progress(1.0)
+                self._one_shot_frame(1.0)
             elif entering and self.hover_animation.state() != QAbstractAnimation.Running:
-                self._set_streak_progress(0.0)
+                self._one_shot_frame(0.0)
                 self.hover_animation.start()
             return
         self.hover_animation.stop()
@@ -105,8 +112,11 @@ class DockFeedback(QObject):
         self.hover_animation.setDuration(280 if entering else motion.CONTROL_FEEDBACK_MS)
         self.hover_animation.start()
 
-    def _set_streak_progress(self, value):
-        self.streak_progress = float(value)
+    def _one_shot_frame(self, value):
+        if self.has_speed_lines:
+            self.streak_progress = float(value)
+        else:
+            self.part_progress = float(value)
         self.button.update()
 
     def _paint_speed_lines(self, painter):
@@ -144,10 +154,10 @@ class DockFeedback(QObject):
 
     def transition(self, target, *, animate=True):
         target = float(target)
-        if self.has_speed_lines:
+        if self.has_speed_lines or self.has_part_motion:
             target = min(1.0, target)
         self.animation.stop()
-        if not self.button.property('dockRail') or self.keyboard or not motion.enabled():
+        if not self._motion_enabled():
             target, animate = 1.0, False
         if animate and self.button.isVisible() and self.scale != target:
             self.animation.setStartValue(self.scale)
@@ -181,12 +191,14 @@ class DockFeedback(QObject):
         elif kind == QEvent.MouseButtonPress:
             self._keyboard_focus(False)
             self.transition(.9, animate=False)
-            if not self.has_speed_lines:
+            if self.has_part_motion:
+                self.hover(animate=False)
+            elif not self.has_speed_lines:
                 self.hover()
         elif kind == QEvent.MouseButtonRelease:
             self.transition(1.1 if watched.underMouse() else 1.0)
         elif kind == QEvent.Enter:
-            if self.has_speed_lines:
+            if self.has_speed_lines or self.has_part_motion:
                 self.hover(entering=isinstance(event, QEnterEvent) and event.pointingDevice().type()
                            in (QInputDevice.DeviceType.Mouse, QInputDevice.DeviceType.TouchPad))
             else:

@@ -1,10 +1,14 @@
 # 插件接口
 
+> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：1.1 ｜ 更新：2026-12-02 ｜ 读者：插件作者
+
 `context.retain_media_source(factory, prepared)` 将插件已准备的二进制媒体读取器交给播放器，返回随机路径的本机回环 HTTP 地址。读取器实现 `read(size)`、幂等 `close()`，可选 `network_speed()`；`factory(cancelled)` 为录制等额外消费者创建独立读取器，不共享消费位置。插件负责协议、分片和复用，宿主负责 HTTP 交付及停止生命周期。播放器切档、停止或插件卸载时关闭读取器；取消后未使用的地址也会清理。该接口不读取账号配置。
 
 `context.ffmpeg_executable()` 返回宿主录制功能所用的 FFmpeg 路径。平台的 `play_url`、`preview_url` 可声明 `cancelled` 回调，后台取流器会传入取消状态；旧签名保持兼容。回归入口为根 `run.cmd --check-media-sources`。
 
-> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-11-16 ｜ 读者：插件作者
+画面墙取流时，平台的 `play_url` 或 `play_url_for_codec` 也可以声明可选的
+`on_ad_wait` 回调。插件在确认官网广告开始／结束时调用 `on_ad_wait(True/False)`，
+宿主在当前请求的播放格显示／清除广告提示。插件继续按原流程等待官网播放器进入正片。
 
 ## 本页导航
 
@@ -36,10 +40,20 @@ YouTube和Twitch导入页提供“重新读取”，重新请求当前账号的�
 
 ## 录制服务 v1（配套开发接口）
 
+`Plugin.recording_settings_view(parent, controls)` 可提供完整的录制页内容。宿主采用首个返回 QWidget 的插件，并由原页面继续读取、重置和保存本体录制值。`controls` 提供已绑定状态的本体控件，以 `directory`、`browse`、`recording_enabled`、`lock_quality`、`min_free_stepper`、`format`、`codec`、`encoder`、`bitrate_stepper`、`fps`、`segment_stepper`、`replay_enabled`、`replay_scope`、`replay_max_stepper`、`replay_minutes_stepper` 为键。接管者须在返回的控件中安放这些输入，保证用户仍可编辑原设置。返回 `None` 时沿用下面的扩展方式。
+
+如果录制页提供 `parent.presentation_refresh_requested` 信号，插件保存界面选择后可调用其 `emit()`。宿主会保留当前本体录制值，重新调用录制页钩子并重建控件，原控件随后销毁。旧宿主将在下次打开设置时读取新的选择。
+
 插件可覆盖 `Plugin.recording_settings(parent)`，返回一个由父级拥有的 Qt 控件，或返回 `None`。
 本体在首次打开“设置 → 录制”时调用，按插件名放在本体参数下方的独立区域；可选 `Plugin.recording_settings_title` 指定区域标题。页面公开 `add_recording_mode(widget)`，用于在页首放置插件拥有的格子录制方式选择。独立设置进程也嵌入本体的同一页面，不在工作进程加载插件或账号。
 插件控件通过自己的公开服务与持久化接口保存配置，不向本体 `settings()` 塞入私有字段；卸载时插件停止回调并禁用仍存活的控件，Qt 对象由页面销毁。
-旧宿主忽略此可选钩子，插件仍可保留工作区入口。相关离线检查：`python dev/selfcheck_recording_plugin_settings.py`。
+
+只接管录制参数编辑的插件可调用 `context.set_recording_settings_managed(enabled)`。本体保留原录制页，接管期间将字段显示为只读。该操作不更改录制后端、当前录制方式或会话。同一时刻允许一个插件持有接管权，插件卸载时宿主释放接管权。
+
+接管期间，录制页顶部显示接管插件的名称。插件可实现 `Plugin.open_managed_recording_settings()`，提供直达插件录制设置的入口。本体关闭当前设置窗并处理待保存的修改后，才在界面线程调用此方法。旧宿主会忽略此可选钩子。
+
+`context.create_recording_preferences_editor(parent)` 返回供插件自己的设置界面使用的本体录制参数编辑器。可以通过 `recording_controls()` 和 `use_recording_view(widget)` 安排其控件。编辑器仅在本插件持有接管权时自动保存本体录制字段，`flush()` 可立即提交，`refresh()` 重新读取本体参数，`save_error` 信号报告保存结果。切换接管权前可先刷新待保存的参数。
+相关离线检查：`python dev/selfcheck_recording_plugin_settings.py`。
 
 `context.recording` 在 GUI 线程提供 `api_version == 1` 的录制桥接；旧版本没有该属性。
 默认沿用本体录制；功能插件可注册录制会话实现，播放后端不变。`options()` 返回录制目录、FFmpeg 路径及尚在导出的文件；
@@ -47,7 +61,9 @@ YouTube和Twitch导入页提供“重新读取”，重新请求当前账号的�
 
 `control(source_id, action, session_id=...)` 支持 `record`、`stop`、`buffer`、
 `stop_buffer`、`save_replay`，沿用本体画质/设置流程。传入 `session_id` 时会核对当前会话，变化后拒绝旧操作；省略时不做会话代次校验。
-主播监控的后台来源可通过 `sources()` 的 `recording_mode` 获取会话启动时的选项（`normal`、`clip`、`None` 表示沿用全局）。录制启停由主播监控管理。
+主播监控的后台来源可通过 `sources()` 的 `recording_mode` 获取会话启动时的选项（`normal`、`clip`、`None` 表示沿用全局）。录制启停由主播监控管理。活动会话可另行提供 `active_recording_mode`。本体报告 `normal`，插件会话可通过其类的 `recording_mode` 标记实际输出方式。
+
+`monitoring_status()` 返回与本体主播监控一致的状态快照，包含 `room_id`、`name`、`platform`、`state`、`display_room_id` 和 `live`。`live` 为 `True`（直播中）、`False`（未开播）或 `None`（未知）。插件兼容旧宿主时可先检查该方法和 `live` 字段是否存在。
 `open_settings()` 打开本体录制设置。
 
 `register_backend(RecordingSessionSubclass, enabled=True)` 将本体后续新建的录制/缓存会话交给插件，
@@ -64,6 +80,7 @@ HLS 会话可生成含初始化段/断点的冻结 VOD 输入。`snapshot_info(p
 此项是 v1 的新增能力，插件应检查方法是否存在；已发布版本号不保证包含该开发接口。
 
 `select_backend(session_factory=None)` 在注册所有权内选择本体或插件会话类，有活动录制/缓存时拒绝更换；不传会话类表示本体。它允许插件提供同时输出本体文件和切片归档的会话类，不必另开一套取流或操作宿主私有状态。
+可选的 `select_backend_for_new_sessions(session_factory=None)` 切换后续录制使用的会话类，保留已经开始的录制。旧后端的纯回放缓存会结束，避免升级为新录制时沿用旧方式。旧宿主可退回 `select_backend()`。
 可选的 `register_background_clip_backend(RecordingSessionSubclass)` 由已注册后端的插件调用，用于主播监控中明确选择切片的后续会话。既有会话继续使用原实现。插件应检查宿主是否提供此方法。
 `record_danmaku(room_id, message)` 在GUI线程向匹配房间、实现了该可选方法的录制会话转交弹幕副本。
 录制会话可设置 `wants_danmaku = True`。本体为录制中的房间保持共享弹幕订阅，和画面及面板共用连接。仅缓存、停止录制和明确不支持直播弹幕的来源不产生订阅需求。
@@ -134,7 +151,8 @@ plugins_user/
 - 以 `_` 或 `.` 开头的目录会被**跳过**（给模板和插件自己的数据用）。
 - 装载失败的插件只会被跳过并在 stderr 打印原因，不会影响程序启动。
 
-可在「设置 → 插件」点击「装载插件…」选择 ZIP，查看插件卡片、当前加载状态，并切换启用状态或删除插件。安装和删除文件是即时操作；已加载插件在本次进程中仍运行，重启后才会停止。关闭设置窗口不会撤销文件操作。启用选择自动保存，在下次启动时生效。
+可在「设置 → 插件」点击「装载插件…」选择 ZIP，查看插件卡片、当前加载状态，并切换启用状态或删除插件。文件可访问时会立即安装或删除。已加载插件在本次进程中仍运行，重启后才会停止。关闭设置窗口会保留已安排的卸载。启用选择自动保存，在下次启动时生效。
+删除时遇到文件占用，插件卡片会显示「待重启卸载」。点击「重启以应用」后，软件正常退出，在下次启动加载插件前自动继续删除。文件仍被占用时，软件会保留卸载任务、跳过加载该插件，并在卡片状态提示中显示原因。关闭占用文件的程序后再次重启即可继续。
 手动导入只新增尚不存在的插件 ID；同 ID 的在线升级由商店暂存后重启应用，见[在线更新](online-updates.md#发布插件)。插件页的「删除」会删除整个插件目录、该插件的待应用更新和插件配置段，包括目录内未登记的自建数据；需要保留的内容应先备份。这与主软件卸载时按文件清单清理的范围不同。
 插件安装、删除或启用选择改变后，插件页标题旁会显示「重启以应用」；点击前会等待尚未完成的设置保存，再正常收尾录制、插件与播放器并重新启动。仅更改启用选择并改回原样时，该按钮隐藏；文件已变更时仍需重启。源码运行和打包 EXE 均沿用当前程序入口。通用热重载暂不支持：现有插件可持有界面信号、线程和本机资源，接口尚不能保证彻底卸载。
 也可直接在当前数据目录 `utils/config.json` 的 `plugins_enabled` 写入插件目录名数组，
@@ -387,10 +405,20 @@ context.set_setting("show_badge", False)     # 写，并通知本体落盘
 不支持的房间无需重新注册，移除格子或卸载时 `shutdown()` 只调用一次。
 注册在 `on_load` 成功之后生效；不要修改格子私有布局或包裹本体方法。
 
+录制相关的紧凑按钮可在 `TileControl` 子类中设置
+`placement = 'before_recording'`，进入弹幕设置与录制按钮之间的底栏区域。
+可覆盖 `shortcut_sequence()` 返回单次按键的 `QKeySequence`，并在
+`activate_shortcut()` 中复用按钮的操作。快捷键作用于鼠标所在格子或当前全屏格，
+输入框有焦点时交回文本输入。仅当前可用、且有底栏空间的控件参与匹配。
+
 播放控件的圆角弹窗可通过 `getattr(ddm.ui, 'paint_playback_popup', None)` 探测材质绘制入口。
 支持时，在透明弹窗的 `paintEvent` 中传入 `(popup, painter, rect, radius)` 绘制底板，并设置
 `playbackGlassPopup` 属性为 `True`，让弹窗在宿主修改毛玻璃设置时重绘。弹窗应保留所属窗口的
 Qt 父子关系。旧宿主使用插件自己的底板绘制。
+
+带设置控件的锚定菜单可以探测 `ddm.ui.PlaybackSettingsMenu`，将它用作 `QMenu` 基类，构造时传入
+弹窗的 Qt 父控件以及 `settings_owner=context.window`。本体负责在显示时应用系统毛玻璃和底色不透明度，
+并在可见时响应本体的材质设置变更。菜单中覆盖底板的容器需要使用透明背景。旧宿主可继续使用 `QMenu`。
 
 ## 格子字幕覆盖层
 
@@ -417,7 +445,7 @@ context.clear_tile_caption(tile)
 
 `context.create_caption_preview(parent)` 返回使用同一渲染器和手势的嵌入式设置预览，提供 `set_style(dict)` 和 `styleChanged(dict)`；预览始终可操作，保留传入的真实锁定偏好，不创建 native 浮窗。`context.room_presentation(tile)` 返回房间 ID、名称及与画中画选择器相同的缓存头像 `pixmap`，无网络或截图操作；插件可用它构建房间多选界面。
 
-职责边界：`video_caption.py` 拥有当前字幕与样式、绘制和 native 层级；`caption_geometry.py` 计算归一化安全位置；`caption_interaction.py` 处理编辑手势与快捷菜单；`caption_toolbar.py` 提供字幕上方的图标快捷栏，不占用字幕文字区域，不保存第二份样式；`caption_preview.py` 复用真实渲染组件并桥接预览参数；`plugin_types.py` 维护回调所有权与公开预览／房间展示入口。预览与实际字幕通过映射交换值，不共享可变控件状态。
+职责边界：`video_caption.py` 拥有当前字幕与样式、绘制和 native 层级；`caption_geometry.py` 计算归一化安全位置；`caption_interaction.py` 处理编辑手势与快捷菜单；`caption_toolbar.py` 将图标快捷栏居中放在字幕框上方，背景跟随字幕的黑底透明度；`caption_preview.py` 复用真实渲染组件并桥接预览参数；`plugin_types.py` 维护回调所有权与公开预览／房间展示入口。预览与实际字幕通过映射交换值，不共享可变控件状态。
 
 未锁定字幕悬停时显示图标栏，提供显示内容、字号、位置复位和锁定；鼠标离开字幕及工具栏后收起。工具栏跟随字幕并限制在视频安全区域，清除、隐藏和销毁字幕时一并回收。锁定后仍从格子右键或设置页解锁。
 
@@ -428,6 +456,12 @@ context.clear_tile_caption(tile)
 字幕使用宿主的独立覆盖层，位于视频、弹幕和醒目留言之上；全屏显示，画中画隐藏。播放栏显示或收起时，字幕安全区域随可用画面高度调整。字幕不会进入 `VideoDanmaku` 的弹幕轨道，真实弹幕仍可经过字幕区域；清除字幕不会停止插件任务。
 
 `set_tile_caption()` 返回 `False` 表示当前宿主不支持覆盖层，插件应回退到自己的独立字幕窗。字幕正文不写入宿主日志或插件设置。
+
+需要把译文与直播内容对齐时，可调用 `context.begin_caption_playback(tile, source, url)`。传入这格最近一次 `stream.resolved` 的原始 `StreamSource` 和已就绪的 `http://127.0.0.1:端口/路径` 音画中继。此入口仅替换该格播放器的输入，录制等消费者仍使用原始来源。插件负责中继的缓存、时间戳和关闭。
+
+返回的租约通过 `position()` 给出中继容器时间轴上的音频播放秒数，尚未播放、暂停或等待缓存时返回 `None`。`active` 表示此租约是否仍拥有该格。换源、停止和卸载会释放租约。停用同步时调用 `close()` 以恢复普通播放。已被替换的租约可安全重复关闭。每格仅能有一个租约，原来源失效或发生冲突时抛出 `RuntimeError`。
+
+租约的 `update_metrics(mapping)` 可提供 `speech_pts`、`first_zh_error_ms`、`final_zh_error_ms`、`source_error_ms`、`segment_id`、`shown`、`total`、`delay_seconds`。宿主只接受这些字段的有限数值。MCP 的 `get_state` 在该格 `caption_playback` 中返回这些指标和 `position`。
 
 字幕所有者由 PluginManager 维护，公开接口位于 `plugin_types.py`。失活上下文不能再写入字幕，但可以清除仍属于自己的字幕；不会清除后续由其他上下文接管的内容。装载失败、卸载、格子换房和关闭均清理相应字幕。
 
@@ -478,6 +512,10 @@ context.notify("【示例主播（房间 120）】发送失败：登录失效，
 ## 内置 B 站直播互动
 
 在本体账号界面登录 B 站后，可从直播格或对应弹幕栏使用弹幕输入、表情和礼物。礼物和表情面板跟随「设置 → 外观」的毛玻璃与底色不透明度。
+当前主播提供充电表情时，可在表情面板查看。已解锁的表情可以点选，发送前会重新核对当前账号与房间的权限，发送结果以 B 站返回为准。
+表情面板用白色闪电标识充电表情。「设置 → 弹幕」的预览会实时更新字体、字号和表情大小。「显示弹幕栏字号滑块」默认关闭，开启后在弹幕栏顶部显示滑块。表情大小可设为 25% 至 400%，同时用于弹幕栏和画面弹幕。「联动调整」默认开启，两类表情共用上方比例，关闭后恢复 Unicode emoji 和 B 站默认表情的独立比例。
+两类表情使用相同的字号基准。弹幕栏预览分别使用装扮表情「贴贴」和默认表情分类中的「[dog]」。素材来自 B 站图床的 [「贴贴」原图](https://i0.hdslb.com/bfs/garb/83047f97169d8e85ebc7fb507148a5b04ec43e74.png) 和 [「[dog]」原图](https://i0.hdslb.com/bfs/live/4428c84e694fbf4e0ef6c06e958d9352c3582740.png)。
+
 新版宿主自动使用内置实现，磁盘上保留原 `bili_live` 插件目录及表情排序数据以便回退。插件商店仅面向仍独立分发的功能。
 内置实现位于 `ddm/bili_interaction/`，源自 DD_Monitor_Plugins 的 `bili_live`，作者 reon-nynes，迁移基线为包含弹窗材质接入的提交 `eac153e`，沿用 LGPL-2.1。
 
@@ -521,6 +559,10 @@ B 站互动由本体提供，其他平台的互动能力通过插件扩展。
 
 `context.show_workspace(widget, manages_content=False, pause_wall_playback=False)` 将 QWidget 嵌入主内容区并替换画面墙显示，返回是否成功。功能页必须使用普通 QWidget 而非独立窗口；返回/关闭页面恢复原内容的可见状态，后台任务由插件管理，不能因返回而取消。播放型功能页可设置 `pause_wall_playback=True`，在显示期间暂停画面墙观看，退出后恢复。录制继续进行，保留的播放器在功能页显示期间静音。
 
+在 `context.show_workspace()` 成功后，插件可以按自己的开关调用 `context.collapse_workspace_follow()`，把关注栏收起到头像栏。只有当前内嵌工作区的所属插件可调用此操作。关闭工作区时保留关注栏当前状态，用户可使用宿主控件展开。兼容旧宿主的插件可用 `getattr` 检查接口。
+
+`context.settings_presentation()` 返回本体设置页的材质和滚轮偏好快照。复用 `SettingsWindow` 的插件可以在显示或重新激活时调用 `set_material(values)` 和 `input_focus.set_wheel_speed(values['settings_wheel_speed'])`。设置窗口的 `skinPart` 使用 `settings` 可沿用当前皮肤的设置窗口配色。宿主返回的是可独立使用的字典，插件可自行安排分类和卡片布局。
+
 `context.create_workspace_player(video_widget)` 在 GUI 线程为功能页的 QWidget 创建本体原生播放器。插件在视频承载控件显示后使用 `play(url, profile, headers=None)` 开始播放，通过 `stateChanged` 接收 `connecting`、`buffering`、`playing`、`frozen` 和 `error` 等状态。`set_muted(bool)` 控制声音。页面关闭或插件卸载时调用 `release()` 释放播放资源，重新播放时可创建新的播放器。旧宿主需先检查此方法是否存在。
 
 需要在直播缓存内微调偏移的功能页可传 `live_rewind=True` 保留最近的已播放数据。`cached_seek_ranges()` 返回可跳转区间，`seek_cached(seconds)` 仅接受当前缓存内的目标位置。`playback_timing()` 返回主画面当前媒体位置及可用时长，`play(..., options=decode_media_options(mode))` 可沿用本体的解码模式。
@@ -530,6 +572,8 @@ B 站互动由本体提供，其他平台的互动能力通过插件扩展。
 `context.create_plugin_widget(plugin_id, capability, parent, **options)` 在 GUI 线程调用已启用插件的 `create_embedded_widget(capability, parent, caller, **options)`。各提供方定义能力名称和选项。提供方缺失或不支持该能力时返回 `None`。提供的控件以调用方传入的容器为父对象，调用方在关闭页面时负责关闭并释放控件。
 
 `context.workspace_background_mask()` 返回本体生效的背景蒙版强度（0 到 100）。关闭蒙版时返回 0。功能页可监听 `context.workspace_background_changed` 更新蒙版强度，无背景控制器时该信号为 `None`。可同时监听 `theme.signals().changed` 更新蒙版颜色。
+
+`context.workspace_background_image()` 返回当前静态背景的 `QImage` 副本。无静态背景时返回空图像，可与 `workspace_background_changed` 配合更新功能页材质。
 
 使用本体 `Tile` 的功能页可以将 `roomDropOnly` 动态属性设为 `True`，保留关注卡片拖放并关闭空状态的添加按钮和右键菜单。
 
