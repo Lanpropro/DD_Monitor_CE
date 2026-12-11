@@ -46,6 +46,14 @@ from .tile_presentation import TilePresentation
 from .tile_context_menu import TileContextMenu
 
 
+def _move_drawing_pane(tile, receiver, event):
+    borders = getattr(tile.parentWidget(), '_border_interaction', None)
+    if borders is not None and borders.move_tile(tile, receiver, getattr(tile, '_press_pos', None), event):
+        tile._press_pos = None
+        return True
+    return False
+
+
 class Tile(QFrame):
     """一个播放格子：画面 + 底部信息条 + 独立控制。"""
 
@@ -482,20 +490,13 @@ class Tile(QFrame):
         self._press_pos = event.pos() if event.button() == Qt.LeftButton else None
         super().mousePressEvent(event)
 
-    def _move_drawing_pane(self, receiver, event):
-        borders = getattr(self.parentWidget(), '_border_interaction', None)
-        if borders is not None and borders.move_tile(self, receiver, getattr(self, '_press_pos', None), event):
-            self._press_pos = None
-            return True
-        return False
-
     def _finish_drawing_pane(self, event):
         borders = getattr(self.parentWidget(), '_border_interaction', None)
         return borders is not None and borders.finish_tile(self, event)
 
     def mouseMoveEvent(self, event) -> None:
         """拖动画面本身可以移动绘制格子或交换播放位置。"""
-        if self._move_drawing_pane(self, event):
+        if _move_drawing_pane(self, self, event):
             event.accept()
             return
         room_id = str(self.room.get("room_id") or "")
@@ -799,7 +800,7 @@ class Tile(QFrame):
         if watched is self.video:
             if self._cancel_drawing_pane(event):
                 return True
-            if event.type() == QEvent.MouseMove and self._move_drawing_pane(watched, event):
+            if event.type() == QEvent.MouseMove and _move_drawing_pane(self, watched, event):
                 event.accept()
                 return True
             if (event.type() in (QEvent.Enter, QEvent.MouseMove) and not self._overlay_visible
