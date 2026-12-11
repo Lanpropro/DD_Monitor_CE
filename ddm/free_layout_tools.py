@@ -495,13 +495,15 @@ class DrawingDrawer(QFrame):
         panel = self.scroll.widget()
         standard = self.open_extent()
         if self.portrait:
-            width = sidebar._layout.contentsRect().width()
+            margins = sidebar._layout.contentsMargins()
+            width = sidebar._column.width() - margins.left() - margins.right()
             available = width - self.toggle.minimumWidth() - self.box.spacing() - 64
             content = panel.sizeHint().width()
         else:
-            available = self.extent() + sidebar.scroll.height() - 96
-            if self.body.isHidden():
-                available -= self.box.spacing()
+            # Use the two outer widgets' allocated heights. The body can already
+            # have its new fixed height while the follow list still has its old one.
+            combined_height = self.height() + sidebar.scroll.height()
+            available = combined_height - self.toggle.height() - self.box.spacing() - 96
             tools = max(panel.sizeHint().height(), panel.layout().heightForWidth(self.scroll.viewport().width()))
             content = tools + self.actions.sizeHint().height() + self.body.layout().spacing()
         return max(standard, min(content, available))

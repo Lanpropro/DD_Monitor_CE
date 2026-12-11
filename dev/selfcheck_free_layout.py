@@ -1912,6 +1912,47 @@ class PlaybackWallTests(unittest.TestCase):
                 self.assertFalse(drawer.body.isVisible())
                 editor.cancel()
 
+    def test_drawing_drawer_double_click_reaches_both_endpoints_from_each_preset_entry(self):
+        for direction, size in (('landscape', (1280, 1000)), ('portrait', (550, 1000))):
+            for entry in ('new', 'edit', 'live'):
+                with self.subTest(direction=direction, entry=entry), patch('ddm.motion.enabled', return_value=False):
+                    w = self.host(0, '2x2' if direction == 'landscape' else 'portrait_main4')
+                    w.resize(*size)
+                    w._build_arrangement(direction)
+                    if entry == 'new':
+                        editor = self.start_drawing(w)
+                    else:
+                        panes = [Pane('画面', 1, (0, 0, 600, 850))]
+                        land, port, _ = self.save_design(w, panes, panes)
+                        key = land if direction == 'landscape' else port
+                        if entry == 'live':
+                            self.assertTrue(w.layout_presets.apply(key))
+                            editor = self.open_live_tools(w)
+                        else:
+                            w.sidebar.open_layout_picker()
+                            w.sidebar._picker._open_free_layout(key=key)
+                            editor = w.plugins._workspace_pages.active[1]
+                    drawer, handle = editor.drawer, editor.drawer.toggle
+                    QTest.qWait(20)
+                    standard = drawer.extent()
+                    full = None
+                    for expanded in (True, False, True):
+                        self.assertIs(w.childAt(handle.mapTo(w, handle.rect().center())), handle)
+                        QTest.mouseClick(handle, Qt.LeftButton)
+                        QTest.mouseDClick(handle, Qt.LeftButton)
+                        QTest.mouseRelease(handle, Qt.LeftButton)
+                        QTest.qWait(20)
+                        self.assertEqual(drawer.body.isVisible(), expanded)
+                        if expanded:
+                            self.assertGreater(drawer.extent(), standard)
+                            self.assertEqual(drawer.extent(), drawer.full_extent())
+                            if full is None:
+                                full = drawer.extent()
+                            self.assertEqual(drawer.extent(), full)
+                        else:
+                            self.assertEqual(drawer.extent(), 0)
+                    editor.cancel()
+
     def test_drawer_slide_reverses_without_jumping(self):
         w = self.host(0, '2x2')
         with patch('ddm.motion.enabled', return_value=True):
