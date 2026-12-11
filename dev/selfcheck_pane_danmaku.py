@@ -20,7 +20,7 @@ if NATIVE:
 
 import selfcheck_main_notices as fixtures
 from PySide6.QtCore import QAbstractAnimation, QEvent, QMimeData, QPoint, QPointF, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QContextMenuEvent, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QPixmap
+from PySide6.QtGui import QColor, QContextMenuEvent, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QPixmap, QWheelEvent
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenu, QPushButton, QTabBar, QWidget
 from ddm import config, layouts, room_presets, theme
@@ -1727,10 +1727,10 @@ class PaneDanmakuTests(unittest.TestCase):
                     else:
                         self.assertIs(panes.cell_tiles()[1], video)
 
-    def test_custom_grid9_video_drag_honors_linked_and_unlinked_settings(self):
+    def test_custom_grid9_video_layout_drag_exchanges_geometry(self):
         self.check_custom_grid_video_drag('custom_grid9')
 
-    def test_custom_grid16_video_drag_honors_linked_and_unlinked_settings(self):
+    def test_custom_grid16_video_layout_drag_exchanges_geometry(self):
         self.check_custom_grid_video_drag('custom_grid16')
 
     def check_custom_grid_video_drag(self, layout):
@@ -1766,10 +1766,82 @@ class PaneDanmakuTests(unittest.TestCase):
                             self.assertTrue(session.finish())
                         finally:
                             session.cancel()
-                    self.assertEqual(grid.cells(), cells_before)
-                    self.assertEqual(panes.bindings(), {source_cell: source} if swap else {cell: video})
-                    self.assertIs(panes.cell_tiles()[cell if swap else source_cell], video)
-                    self.assertIs(panes.panels[source_cell if swap else cell], original)
+                    expected = list(cells_before)
+                    expected[source_cell], expected[cell] = expected[cell], expected[source_cell]
+                    self.assertEqual(grid.cells(), expected)
+                    self.assertEqual(panes.bindings(), {cell: source})
+                    self.assertIs(panes.cell_tiles()[source_cell], video)
+                    self.assertIs(panes.panels[cell], original)
+
+    def test_custom_grid_merged_chat_moves_avoids_and_resizes_as_one_panel(self):
+        from ddm import snap_grid
+        from ddm.widget_support import DANMAKU_CELL_MIME, DANMAKU_MIME
+
+        for size in (3, 4):
+            layout = f'custom_grid{size * size}'
+            rooms = [dict(room_id='1001', uname='主播', live=True)]
+            with self.subTest(size=size), closing(self.window(rooms, offscreen=True, layout_id=layout)) as window:
+                wall = window.wall
+                panes, grid, video = wall.pane_danmaku, wall.snap_grid, wall.tiles[0]
+                base = snap_grid.place(size, layouts.even_cells(size, size), 0, (0, 0, 2, 2), {0})
+                grid._commit(base)
+                members = tuple(base.index(rect) for rect in ((0, 2, 1, 1), (1, 2, 1, 1)))
+                window.configure_wall_panes(dict.fromkeys(members, video))
+                panel, = panes.rendered()
+                leader = panes.panel_cell(panel)
+                self.assertEqual(panes.cells_for(leader), tuple(sorted(members)))
+                units = grid.drag_units()
+                checks = ((units[2].center().x(), 'swap', 0), (units[2].left() + 4, 'avoid', 0 if size == 3 else 3))
+                for x, action, chat_column in checks:
+                    grid._commit(base)
+                    mime = QMimeData()
+                    mime.setData(TILE_MIME, b'1001')
+                    press = video.mapFrom(wall, units[1].center())
+                    self.assertTrue(grid.mark_drag(mime, video, press))
+                    target = QPoint(x, units[2].bottom() - 4)
+                    session = window.sidebar.drag_session
+                    with patch('ddm.sidebar_drag.widget_at', return_value=video) as hit:
+                        try:
+                            self.assertTrue(session.start(video, mime, QPixmap(), QPoint(), video.mapToGlobal(press)))
+                            hit.return_value = panel.body.viewport()
+                            session.position = wall.mapToGlobal(target)
+                            session._update_target()
+                            self.assertEqual(grid.guide.action, action)
+                            self.assertEqual(len(grid.guide.secondary), 1)
+                            self.assertTrue(session.finish())
+                        finally:
+                            session.cancel()
+                    cells = grid.cells()
+                    self.assertEqual(cells[0], (0, 1, 2, 2))
+                    self.assertEqual([cells[i] for i in members], [(0, chat_column, 1, 1), (1, chat_column, 1, 1)])
+                    self.assertEqual(snap_grid.validate(size, cells), cells)
+                    self.assertIs(panes.panels[leader], panel)
+                    self.assertIs(panes.target(panel), video)
+
+                mime = QMimeData()
+                mime.setData(DANMAKU_MIME, b'1')
+                mime.setData(DANMAKU_CELL_MIME, str(leader).encode())
+                press = panel.mapFrom(wall, units[size + chat_column].center())
+                self.assertTrue(grid.mark_danmaku_drag(mime, panel, press))
+                self.assertTrue(grid.drop(mime, units[size * 2 + chat_column].center()))
+                self.assertEqual([grid.cells()[i] for i in members], [(1, chat_column, 1, 1), (2, chat_column, 1, 1)])
+
+                def wheel(delta):
+                    global_point = panel.mapToGlobal(panel.rect().center())
+                    event = QWheelEvent(QPointF(panel.rect().center()), QPointF(global_point), QPoint(), QPoint(0, delta),
+                                        Qt.NoButton, Qt.AltModifier, Qt.NoScrollPhase, False)
+                    self.app.sendEvent(panel, event)
+                    self.assertTrue(event.isAccepted())
+
+                wheel(120)
+                expected = [(0, chat_column, 2, 1), (2, chat_column, 1, 1)] if size == 3 else [
+                    (1, chat_column, 1, 1), (2, chat_column, 2, 1)]
+                self.assertEqual([grid.cells()[i] for i in members], expected)
+                wheel(-120)
+                self.assertEqual(snap_grid.validate(size, grid.cells()), grid.cells())
+                self.assertEqual(panes.rendered(), [panel])
+                self.assertIs(panes.target(panel), video)
+                self.assertEqual(wall.layout_ratios()[layout]['grid'], grid.cells())
 
     def test_video_drop_in_legacy_layout_can_relink_or_swap_without_relinking(self):
         window = self.wall_window()

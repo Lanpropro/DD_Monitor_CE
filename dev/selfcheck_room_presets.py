@@ -450,7 +450,7 @@ def check_snap_grid_and_other_presets(app):
                    first if first.geometry().contains(wall.mapFromGlobal(point)) else wall):
             begin_wall_drag(units[5].center())
             guide = wall.snap_grid.guide
-            assert guide.target == first.geometry()
+            assert guide.target is None and guide.block_source == first.geometry()
             session.position = wall.mapToGlobal(units[6].center())
             session._update_target()
             assert guide.target == units[1].united(units[6])
@@ -494,7 +494,8 @@ def check_snap_grid_and_other_presets(app):
                     assert marker.focusPolicy() == Qt.NoFocus and marker.testAttribute(Qt.WA_TransparentForMouseEvents)
                 session.position = wall.mapToGlobal(units[0].center())
                 session._update_target()
-                assert guide.target == first_rect and not any(marker.isVisible() for marker in guide.swap_markers)
+                assert guide.target is None and guide.block_source == first_rect
+                assert not any(marker.isVisible() for marker in guide.swap_markers)
                 session.position = wall.mapToGlobal(second_rect.center())
                 assert first.geometry() == first_rect and second.geometry() == second_rect
                 assert session.finish() and not guide.isVisible()
@@ -588,8 +589,11 @@ def check_snap_grid_and_other_presets(app):
             hit.return_value = first.video
             session.position = first.video.mapToGlobal(first.video.rect().center())
             session._update_target()
-            assert session.active and guide.isVisible() and guide.target is None
-            assert session.target in (None, wall), 'The video tile cannot take over the drag'
+            assert session.active and guide.isVisible() and guide.action == 'blocked'
+            assert not guide.secondary and session.target in (None, wall)
+            before = wall.snap_grid.cells()
+            assert not wall.snap_grid.drop(session.mime, wall.mapFromGlobal(session.position))
+            assert wall.snap_grid.cells() == before
             hit.return_value = wall
             destination = units[8].center()
             QTest.mouseRelease(wall, Qt.LeftButton, pos=destination)
@@ -796,6 +800,17 @@ def check_custom_grid_inheritance(app):
                 restored.close()
                 app.processEvents()
     print('PASS: inherited geometry, compact reset, setting persistence and editor precedence for custom grids')
+
+
+def check_joint_snap_grid_avoidance():
+    from ddm import snap_grid_moves
+
+    source = (0, 0, 2, 2)
+    target = (0, 1, 2, 2)
+    obstacles = ((0, 2, 1, 1), (1, 2, 2, 1))
+    fixed = [(3, 2, 1, 2), (2, 0, 2, 1), (0, 3, 3, 1), (2, 1, 2, 1)]
+    assert snap_grid_moves.avoid(4, source, target, obstacles, fixed) == ((2, 2, 1, 1), (0, 0, 2, 1))
+    assert snap_grid_moves.avoid(4, source, target, obstacles, [*fixed, (2, 2, 1, 1)]) is None
 
 
 def check_full_snap_grid_swaps(app):
@@ -1164,6 +1179,7 @@ def main():
         check_snap_grid_and_other_presets(app)
         check_custom_grid_entry_and_double_click_order(app)
         check_custom_grid_inheritance(app)
+        check_joint_snap_grid_avoidance()
         check_full_snap_grid_swaps(app)
         check_portrait_live_defaults(app)
         check_auto_portrait_owner_on_layout_switch(app)
