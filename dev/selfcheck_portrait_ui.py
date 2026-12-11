@@ -466,7 +466,7 @@ class PortraitUiTests(unittest.TestCase):
             self.host.setStyleSheet(theme.qss())
             sidebar._sync_top_mode()
             settle()
-            expected = theme.qcolor(theme.ACCENT if mode == 'light' else theme.TEXT1)
+            expected = theme.qcolor(theme.LIGHT_INDICATOR_PINK if mode == 'light' else theme.TEXT1)
             self.assertTrue(nav.follow_button.property('dockActive'))
             self.assertEqual(nav.follow_button.grab().toImage().pixelColor(17, 4), expected)
             sidebar.workspace_controls.launcher.click()
