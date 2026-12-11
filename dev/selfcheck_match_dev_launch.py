@@ -35,20 +35,20 @@ def main():
                 gpu = viewer.d3d11_picture
                 assert viewer.quick_danmaku is not None
                 assert not hasattr(viewer, 'monitor_bridge')
-                assert gpu is not None and not gpu.requested
+                assert gpu is not None and gpu.requested
                 assert (gpu.directory / 'presenter.exe').is_file()
                 assert (gpu.directory / 'mailbox.dll').is_file()
                 gpu.toggle()
-                assert gpu.requested
-                gpu.toggle()
                 assert not gpu.requested
+                gpu.toggle()
+                assert gpu.requested
             finally:
                 viewer.close()
                 viewer.deleteLater()
                 app.processEvents()
         manager.unload()
     host.close()
-    print('PASS: installed Match Sync 2.0, Qt Quick, default raster and optional D3D11 via run.cmd')
+    print('PASS: installed Match Sync 2.0, Qt Quick, default D3D11 and optional raster via run.cmd')
 
 
 if __name__ == '__main__':

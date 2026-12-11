@@ -1,6 +1,8 @@
 """Portrait toolbar and follow strip; borrow the landscape controls and signals."""
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLayout, QSizePolicy, QVBoxLayout, QWidget
+from shiboken6 import delete
+from .dock_feedback import attach
 
 
 class PortraitBar(QWidget):
@@ -66,6 +68,13 @@ class PortraitSidebar:
             launcher.setParent(host._bar_row)
             host._bar_row_box.insertWidget(1, launcher)
 
+    def _animated_buttons(self):
+        host, nav = self.host, self.host.navigation
+        return (host.layout_button, host.wall_settings_button, host.replay_button, host.picture_in_picture_button,
+                host.clear_wall_button, nav.monitor_button, host.notification_button, host.appearance_button,
+                host.settings_button, nav.all_button, nav.live_button, nav.folder_toggle_button, host.batch_button,
+                host.refresh_button, host.toggle_button, nav.add_button, nav.manage_button, nav.collapsed_add_button)
+
     def adopt(self):
         host, nav = self.host, self.host.navigation
         self.ensure()
@@ -75,7 +84,7 @@ class PortraitSidebar:
             for widget in (host._header_row, host.search, host._head_scroll, host.batch_bar,
                            host.notification_button, host.appearance_button, host.layout_button,
                            host.wall_settings_button, host.picture_in_picture_button, host.replay_button, host.clear_wall_button,
-                           host.settings_button, host.account_row, host.toggle_button,
+                           host.settings_button, host.account_row, host.toggle_button, nav.monitor_button,
                            nav.follow_button, nav.filters, nav.folder_toggle_button, nav.add_button, nav.manage_button,
                            host.batch_button, host.refresh_button):
                 self._detach(widget)
@@ -91,7 +100,9 @@ class PortraitSidebar:
                            host.picture_in_picture_button, host.clear_wall_button):
                 host._bar_row_box.addWidget(widget)
             host._bar_row_box.addWidget(self.divider)
-            for widget in (host.notification_button, host.appearance_button, host.settings_button, host.account_row):
+            nav.monitor_button.setProperty('dockRail', False)
+            for widget in (nav.monitor_button, host.notification_button, host.appearance_button,
+                           host.settings_button, host.account_row):
                 host._bar_row_box.addWidget(widget)
             for widget in (host.search, host._head_scroll, host.batch_bar):
                 self.controls_box.addWidget(widget, 1)
@@ -107,8 +118,46 @@ class PortraitSidebar:
             # hundreds of styled card descendants is expensive on each switch.
             host._layout.insertWidget(2, host.scroll, 1)
             host._bar_in_use = True
+            for button in self._animated_buttons():
+                attach(button)
+                button.setProperty('portraitDockMotion', True)
+            if host._drawing_drawer is not None:
+                self.add_follow_drawer(host._drawing_drawer)
         host._bar_row.show()
         self.controls.show()
+
+    def set_drawing_drawer(self, drawer):
+        host = self.host
+        if host._portrait_follow_row is not None:
+            index = self.remove_follow_drawer()
+            host._layout.insertWidget(index, host.scroll, 1)
+        host._drawing_drawer = drawer
+        if drawer is not None and host._bar_in_use:
+            self.add_follow_drawer(drawer)
+
+    def add_follow_drawer(self, drawer):
+        host = self.host
+        index = host._layout.indexOf(host.scroll)
+        host._layout.removeWidget(host.scroll)
+        host._layout.removeWidget(drawer)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        host._layout.insertLayout(index, row, 1)
+        row.addWidget(host.scroll, 1)
+        row.addWidget(drawer)
+        host._portrait_follow_row = row
+
+    def remove_follow_drawer(self):
+        host = self.host
+        row = host._portrait_follow_row
+        index = host._layout.indexOf(row)
+        row.removeWidget(host.scroll)
+        row.removeWidget(host._drawing_drawer)
+        host._layout.removeItem(row)
+        host._portrait_follow_row = None
+        delete(row)
+        return index
 
     def sync_density(self):
         host = self.host
@@ -117,7 +166,7 @@ class PortraitSidebar:
         nav = host.navigation
         narrow = host.width() < 420
         for button in (host.layout_button, host.wall_settings_button, host.picture_in_picture_button, host.settings_button,
-                       host.replay_button, host.clear_wall_button):
+                       host.replay_button, host.clear_wall_button, nav.monitor_button):
             button.setProperty('dockRail', False)
             button.set_navigation_mode(True, width=30 if narrow else 34)
         replay = host.replay_button
@@ -128,6 +177,14 @@ class PortraitSidebar:
         elif host._bar_row_box.indexOf(replay) < 0:
             self.controls_box.removeWidget(replay)
             host._bar_row_box.insertWidget(host._bar_row_box.indexOf(host.picture_in_picture_button), replay)
+        monitor = nav.monitor_button
+        if host.width() < 520:
+            if self.controls_box.indexOf(monitor) < 0:
+                host._bar_row_box.removeWidget(monitor)
+                self.controls_box.insertWidget(self.controls_box.indexOf(nav.filters), monitor)
+        elif host._bar_row_box.indexOf(monitor) < 0:
+            self.controls_box.removeWidget(monitor)
+            host._bar_row_box.insertWidget(host._bar_row_box.indexOf(host.notification_button), monitor)
         nav.follow_button.setProperty('dockRail', True)
         header_spacing = max(0, min(6, (host.width() - 420) // 12))
         host._bar_row_box.setSpacing(header_spacing)
@@ -139,7 +196,7 @@ class PortraitSidebar:
             button.setFixedSize(30 if host.width() < 440 else 34, 34)
         for button in (nav.follow_button, host.layout_button, host.wall_settings_button,
                        host.picture_in_picture_button, host.replay_button, host.clear_wall_button,
-                       host.notification_button, host.appearance_button, host.settings_button,
+                       nav.monitor_button, host.notification_button, host.appearance_button, host.settings_button,
                        host.workspace_controls.launcher, host.toggle_button):
             button.show()
         follow_controls = not host.collapsed and not host.select_mode
@@ -181,11 +238,15 @@ class PortraitSidebar:
         host, nav = self.host, self.host.navigation
         if not host._bar_in_use:
             return
+        if host._portrait_follow_row is not None:
+            self.remove_follow_drawer()
         for row in (host._bar_row, self.controls, host._bar_row2):
             host._layout.removeWidget(row)
             row.hide()
+        for button in self._animated_buttons():
+            button.setProperty('portraitDockMotion', False)
         for widget in (nav.follow_button, host.toggle_button, nav.filters, nav.folder_toggle_button, nav.add_button,
-                       nav.manage_button, host.batch_button, host.refresh_button, host.clear_wall_button,
+                       nav.manage_button, host.batch_button, host.refresh_button, host.clear_wall_button, nav.monitor_button,
                        *host._column_order):
             self._detach(widget)
         for widget in host._column_order:
@@ -193,6 +254,9 @@ class PortraitSidebar:
         nav.follow_button.setParent(nav.rail)
         nav.follow_button.setProperty('dockRail', True)
         nav.top.insertWidget(0, nav.follow_button)
+        nav.monitor_button.setParent(nav.rail)
+        nav.monitor_button.setProperty('dockRail', True)
+        nav.monitor_button.set_navigation_mode(True)
         host._detach_from_rows(host.appearance_button)
         host.appearance_button.setParent(host.status_row)
         for button in (host.layout_button, host.wall_settings_button, host.replay_button, host.picture_in_picture_button,

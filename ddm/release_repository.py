@@ -47,7 +47,7 @@ def session():
     return client
 
 
-def releases(repository, client, cache=None, *, include_preview=False):
+def releases(repository, client, cache=None, *, include_preview=False, cancelled=lambda: False):
     from . import online as api
     if repository not in (api.APP_REPOSITORY, api.PLUGIN_REPOSITORY):
         raise ValueError('不支持的更新仓库')
@@ -57,6 +57,8 @@ def releases(repository, client, cache=None, *, include_preview=False):
     if (cache or {}).get('releases', {}).get('paginated'):
         conditional = {}
     while True:
+        if cancelled():
+            raise InterruptedError('版本查询已取消')
         params = {'per_page': 30}
         if page > 1:
             params['page'] = page

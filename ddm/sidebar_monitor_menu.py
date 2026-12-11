@@ -1,4 +1,4 @@
-"""Streamer monitoring popup anchored to the sidebar rail."""
+"""Streamer monitoring popup anchored to the shared sidebar button."""
 from PySide6.QtCore import QEvent, QPoint, Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
@@ -51,10 +51,17 @@ class StreamerMonitorMenu(QFrame):
         area = button.screen().availableGeometry().adjusted(8, 8, -8, -8)
         size = self.sizeHint()
         self.resize(min(size.width(), area.width()), min(360, size.height(), area.height()))
-        right = anchor.x() + button.width() + 7
-        left = right if right + self.width() <= area.right() + 1 else anchor.x() - self.width() - 7
-        top = max(area.top(), min(anchor.y(), area.bottom() + 1) - self.height())
-        self.move(max(area.left(), left), top)
+        if button.property('dockRail'):
+            right = anchor.x() + button.width() + 7
+            x = right if right + self.width() <= area.right() + 1 else anchor.x() - self.width() - 7
+            y = anchor.y() - self.height()
+        else:
+            x = anchor.x() + button.width() - self.width()
+            y = anchor.y() + 7
+            if y + self.height() > area.bottom() + 1:
+                y = anchor.y() - button.height() - self.height() - 7
+        self.move(max(area.left(), min(x, area.right() + 1 - self.width())),
+                  max(area.top(), min(y, area.bottom() + 1 - self.height())))
         self.show()
         self.panel.scroll.setFocus(Qt.PopupFocusReason)
 

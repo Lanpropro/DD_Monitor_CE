@@ -118,6 +118,7 @@ class SystemTrayTests(unittest.TestCase):
         self.assertEqual(config.DEFAULT_SETTINGS['close_behavior'], 'ask')
         for action in ('tray', 'exit'):
             dialog = system_tray.CloseWindowDialog()
+            self.assertIn('设置 → 菜单管理', dialog.findChild(QObject, 'NavSub').text())
             self.assertFalse(dialog.remember.isChecked())
             getattr(dialog, 'hide_button' if action == 'tray' else 'exit_button').click()
             self.assertEqual(dialog.choice, action)
@@ -183,7 +184,7 @@ class SystemTrayTests(unittest.TestCase):
         dialog = SettingsDialog(original, {}, preview=True)
         index = dialog.PAGE_INDEX['tray']
         dialog.nav.setCurrentRow(index)
-        self.assertEqual(dialog.nav.item(index).text(), '托盘行为')
+        self.assertEqual(dialog.nav.item(index).text(), '菜单管理')
         self.assertFalse(dialog.settings()['tray_pause_playback'])
         dialog._reset_current()
         self.assertTrue(dialog.settings()['tray_pause_playback'])
@@ -195,7 +196,8 @@ class SystemTrayTests(unittest.TestCase):
     def test_default_hide_releases_watching_and_restore_reconnects(self):
         window = self.window('tray')
         tile = window.wall.tiles[0]
-        tile.set_room({'room_id': '123', 'uname': 'Fixture', 'live': True})
+        with patch.object(window, 'start_tile'):
+            window.add_to_wall({'room_id': '123', 'uname': 'Fixture', 'live': True})
         self.assertTrue(tile.danmaku_button.isChecked())
         self.assertIsInstance(window._danmaku_clients['123'], Client)
         player, resolver = Mock(), Mock()

@@ -91,13 +91,19 @@ class TilePresentation:
                     for widget in visible)
         # 原有控件的宽度完全按「没有输入区」时算，按钮位置因此不会变。
         available = width - fixed - margin * 2 - spacing * (len(visible) + 1)
+        extensions = getattr(host, '_plugin_controls', None)
+        if extensions is not None and not extensions._disposed:
+            slider_min = 0 if host.volume_slider.isHidden() else 18
+            budget = available - slider_min - spacing if replay is None else 0
+            fitted = extensions.allocate_recording_group(budget)
+            if fitted:
+                available -= fitted + spacing
         slider_width = max(18, min(86, available - 8))
         host.volume_slider.setFixedWidth(slider_width)
         host.status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         host.status_label.setMinimumWidth(0)
         host.status_label.setMaximumWidth(16777215)
         layout.setStretchFactor(host.status_label, 1)
-        extensions = getattr(host, '_plugin_controls', None)
         if replay is not None and extensions is not None and extensions._panel is None:
             extensions.widget.hide()
             extensions.spacer.hide()
@@ -109,7 +115,8 @@ class TilePresentation:
             left_controls = [w for w in (host.pause_button, host.volume_button,
                 host.volume_slider, host.volume_label) if not w.isHidden()]
             right_controls = [w for w in (host.replay_button, host.danmaku_button, host.danmaku_settings_button,
-                host.recording_button, host.recording_time, host.fullscreen_button) if not w.isHidden()]
+                extensions.recording_group, host.recording_button, host.recording_time,
+                host.fullscreen_button) if not w.isHidden()]
             left = margin + sum(w.width() for w in left_controls) + spacing * len(left_controls)
             right = (host.bottom.width() - margin - sum(w.width() for w in right_controls)
                      - spacing * max(0, len(right_controls) - 1))
@@ -149,6 +156,8 @@ class TilePresentation:
                        host.time_badge, host.spinner, host.pause_overlay, host.bottom):
             if not visible_only or widget.isVisible():
                 widget.raise_()
+        if host.volume_feedback.isVisible():
+            host.volume_feedback.raise_()
         host._update_quick_danmaku_mask()
         wall = host.parentWidget()
         quick_layer = getattr(wall, "_quick_danmaku_layer", None)
@@ -162,11 +171,14 @@ class TilePresentation:
 
     def update_quick_danmaku_mask(self) -> None:
         host = self.host
-        widgets = (host.controls, host.stream_badge, host.title_badge, host.time_badge,
-                   host.spinner, host.pause_overlay)
+        widgets = (host.spinner, host.pause_overlay, host.volume_feedback)
+        paths = [(badge, badge.badge_path) for badge in
+                 (host.stream_badge, host.title_badge, host.time_badge) if badge.isVisible()]
+        if host.controls.isVisible():
+            paths.extend((host.controls, path) for path in self.top_control_paths())
         if host.bottom.controls_exposed():
             widgets += (host.bottom,)
-        host.video_danmaku.update_quick_mask(widgets)
+        host.video_danmaku.update_quick_mask(widgets, paths=paths)
 
     def set_cover(self, pixmap: QPixmap | None) -> None:
         host = self.host
@@ -256,7 +268,7 @@ class TilePresentation:
         host._move_repaint_pending = host._interactive_resize
         queued = queued or host._interactive_resize
         for widget in (host.video_danmaku, host.stream_badge, host.title_badge, host.time_badge,
-                       host.controls, host.spinner, host.pause_overlay, host.bottom):
+                       host.controls, host.spinner, host.pause_overlay, host.volume_feedback, host.bottom):
             if widget.isVisible():
                 widget.update() if queued else widget.repaint()
         if host.video_caption is not None and host.video_caption.isVisible():
@@ -279,6 +291,8 @@ class TilePresentation:
         video_height = max(1, host.height() - reserved)
         host.video.setGeometry(inset, inset, max(1, host.width() - inset * 2),
                                max(1, video_height - inset))
+        if host.volume_feedback.isVisible():
+            host.volume_feedback.center_in(host.video.geometry())
         return inset, video_height
 
     def layout_areas(self, *, visible_overlays_only=False) -> None:
@@ -288,7 +302,7 @@ class TilePresentation:
             return
         width, height = host.width(), host.height()
         scale = 1.0
-        if host._status_detail:
+        if host._status_detail or host.spinner.ad_waiting:
             natural = host.spinner.natural_size()
             scale = min(1.0, max(1, width - 20) / natural.width(),
                         max(1, height - TILE_BAR_HEIGHT - 20) / natural.height())
@@ -301,7 +315,10 @@ class TilePresentation:
             # windows out of the synchronous resize path while retaining video,
             # comments, SC, loading and pause presentation.
             host.bottom.hide()
+            host.volume_feedback.set_over_video(True)
             host.video.setGeometry(host.rect())
+            if host.volume_feedback.isVisible():
+                host.volume_feedback.center_in(host.video.geometry())
             host.video_danmaku.setGeometry(host.rect())
             host._round_video()
             host.spinner.move(max(0, (width - host.spinner.width()) // 2),
@@ -320,6 +337,7 @@ class TilePresentation:
         if not fullscreen and windowed_overlay != host.bottom.windowed_overlay:
             host.bottom.hide()
         host.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
+        host.volume_feedback.set_over_video(host.bottom.property('overVideo'))
         if not fullscreen:
             host._bar_clock.stop()
             host._bar_animation.stop()
@@ -348,11 +366,14 @@ class TilePresentation:
         elif not fullscreen:
             host.bottom.show()
         host._layout_cover()
+        wall_layout = getattr(host.parentWidget(), 'layout_control', None)
         if host._interactive_resize:
             # Resizing existing HWNDs preserves their stacking order. Keep the
             # Quick clip current, then restore the complete order on release.
             host._update_quick_danmaku_mask()
             host._resize_raise_pending = True
+        elif wall_layout and wall_layout.defer_switch_restack(host):
+            host._update_quick_danmaku_mask()
         elif visible_overlays_only:
             # Child state may change while covered. Restore the current overlay
             # order without issuing native raises for hidden controls.
@@ -514,6 +535,13 @@ class TilePresentation:
                 widget.setMask(mask)
         host._layout_areas()
 
+    def top_control_paths(self):
+        host = self.host
+        for button in (host.quality_button, host.reload_button, host.close_button):
+            rect = QRectF(button.geometry())
+            radius = min(rect.height() / 2, theme.TILE_CONTROL_HEIGHT / 2)
+            yield continuous_path(rect, radius)
+
     def update_controls_mask(self) -> None:
         """裁掉原生控制窗口的矩形底，只留下三个圆角按钮的轮廓。"""
         host = self.host
@@ -529,12 +557,8 @@ class TilePresentation:
             host.controls.clearMask()
         host._controls_mask_scale = scale
         region = QRegion()
-        for button in (host.quality_button, host.reload_button, host.close_button):
-            rect = QRectF(button.geometry())
-            path = QPainterPath()
-            radius = min(rect.height() / 2, theme.TILE_CONTROL_HEIGHT / 2)
+        for path in self.top_control_paths():
             # 原生底色只能按整数区域裁切；扩张轮廓会露出圆角外的黑色底层。
-            path.addPath(continuous_path(rect, radius))
             region = region.united(QRegion(path.toFillPolygon().toPolygon()))
         if (sys.platform == "win32" and QApplication.platformName() == "windows"
                 and host.controls.internalWinId()):

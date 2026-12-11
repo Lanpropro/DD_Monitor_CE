@@ -9,6 +9,21 @@ from . import follow_folders, layouts, motion, theme, version as version_module
 class SidebarCollapse:
     def __init__(self, host):
         self.host = host
+        self._portrait_extents = {}
+
+    def wall_size_for(self, size, collapsed):
+        host = self.host
+        width, height = size
+        if host.collapsed == collapsed:
+            return width, height
+        if host.side != 'top':
+            difference = theme.SIDEBAR_WIDTH - theme.SIDEBAR_RAIL_WIDTH
+            return max(1, width + (difference if collapsed else -difference)), height
+        extent = self._portrait_extents.get(collapsed)
+        if extent is None:
+            difference = max(0, host.scroll.minimumHeight() + host._layout.spacing())
+            extent = host.height() + (-difference if collapsed else difference)
+        return width, max(1, height + host.height() - extent)
 
     def toggle_collapsed(self) -> None:
         host = self.host
@@ -32,6 +47,8 @@ class SidebarCollapse:
         if editor is not None:
             editor.close_editor()
         if host.side == "top":
+            if host.isVisible():
+                self._portrait_extents[host.collapsed] = host.height()
             host.collapsed = collapsed
             # 竖屏：宽度始终撑满，收起/展开只影响露出哪些控件。
             host._layout.setContentsMargins(10, 8, 10, 8)

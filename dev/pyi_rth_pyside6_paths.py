@@ -7,6 +7,11 @@ import os
 import sys
 
 if getattr(sys, "frozen", False):
+    if sys.platform == "win32":
+        # The bundled setuptools hook asks for Windows metadata before main.py runs.
+        from ddm.windows_metadata import use_native_windows_metadata
+        use_native_windows_metadata()
+
     # Match run.cmd, including the verified cross-screen composition fix.
     os.environ.setdefault("DDM_QTQUICK_DANMAKU", "1")
     os.environ.setdefault("DDM_SETTINGS_PROCESS", "1")

@@ -1,13 +1,14 @@
 """Settings general; owned page implementations with legacy exports in dialogs."""
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QAbstractSpinBox, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 )
 from .config import DEFAULT_SETTINGS, DEFAULT_VOLUME, DECODE_HINTS, DECODE_MODES, codec_settings
 from .motion import AnimatedDialog
-from .ui import SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
+from .ui import ActionButton, SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
 from .settings_layout import SettingsColumns, SettingsSection, section_grid
+from .settings_pages import MENU_MANAGEMENT_PAGE_TITLE
 from .bili import BILI_CODECS
 
 
@@ -154,9 +155,12 @@ class CodecSettingsDialog(AnimatedDialog):
 class GeneralSettingsPage(QWidget):
     """常规：关注列表、直播预览、解码与新格子初始声音。"""
 
+    changed = Signal()
+
     ITEMS = [
         ("default_muted", "新建格子初始静音"),
         ("audio_follows_room", "交换时声音跟随"),
+        ("danmaku_follows_room", "交换时画面弹幕跟随"),
         ("fullscreen_solo_audio", "全屏独享"),
         ("volume_normalization", "音量均衡（减小直播间音量差异）"),
         ("fullscreen_auto_hide_controls", "全屏时自动收起控制栏"),
@@ -166,6 +170,7 @@ class GeneralSettingsPage(QWidget):
         ("sidebar_platform_logos", "显示关注栏平台 Logo"),
         ("wall_seamless", "无边界布局"),
         ("inherit_custom_grid_layout", "切入自定义网格时沿用原布局"),
+        ("bili_live_catchup", "B 站直播默认开启自动追帧"),
     ]
 
     def __init__(self, settings: dict, parent=None):
@@ -222,8 +227,14 @@ class GeneralSettingsPage(QWidget):
                     toggle_row.addStretch(1)
                 grid.addLayout(toggle_row, row, 0, 1, 2)
             box.setChecked(bool(settings.get(key, DEFAULT_SETTINGS[key])))
+            if key == "danmaku_follows_room":
+                box.setToolTip("交换画面时，弹幕开关和独立样式随主播移动。关闭时，设置留在原格位。")
             if key == "volume_normalization":
                 box.setToolTip("自动调整偏轻或偏响的声音；保存后应用于所有播放格子，仍可独立调节音量。")
+            if key == "bili_live_catchup":
+                tip = "缓冲积压时短暂加速。默认选择会跨重启保存，画面右键菜单可单独调整本场直播。"
+                box.setToolTip(tip)
+                title.setToolTip(tip)
             if key == "wall_seamless":
                 box.setToolTip("移除画面墙格子之间的间距")
             if key == "inherit_custom_grid_layout":
@@ -271,12 +282,28 @@ class GeneralSettingsPage(QWidget):
         from .audio_normalization_ui import AudioNormalizationEditor
         self.normalization_editor = AudioNormalizationEditor(settings.get('volume_normalization_curve'))
         grid.addWidget(self.normalization_editor, row, 0, 1, 2)
+        viewing_row = grid.rowCount()
+        self._add_bili_viewing_controls(grid, viewing_row, settings)
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (1, 13, 2, 3, 5, 11, 12), False),
-            ('following', '关注与预览', (0, 6, 7, 8, 9), False),
-            ('codecs', '编解码', (14,), False),
-            ('normalization', '音量均衡', (4, row), True),
+            ('playback', '播放与声音', (*range(viewing_row, viewing_row + 3), 1, 15, 2, 3, 4, 14, 6, 12, 13), False),
+            ('following', '关注与预览', (0, 7, 8, 9, 10), False),
+            ('codecs', '编解码', (16,), False),
+            ('normalization', '音量均衡', (5, row), True),
         ), anchor=self._checks['sidebar_platform_logos'])
+        playback = self.sections.section('playback').grid
+        close_label = QLabel("全屏右上角 ×")
+        close_label.setWordWrap(True)
+        self.fullscreen_close_action = SelectControl()
+        self.fullscreen_close_action.setAccessibleName(close_label.text())
+        for title, action in (("关闭直播格并退出全屏", "close_room"), ("仅退出全屏", "exit_fullscreen")):
+            self.fullscreen_close_action.addItem(title, action)
+        self.fullscreen_close_action.setCurrentIndex(max(0, self.fullscreen_close_action.findData(
+            settings.get("fullscreen_close_action", DEFAULT_SETTINGS["fullscreen_close_action"]))))
+        close_label.setBuddy(self.fullscreen_close_action)
+        close_row = playback.rowCount()
+        playback.addWidget(close_label, close_row, 0)
+        playback.addWidget(self.fullscreen_close_action, close_row, 1, Qt.AlignRight)
+
         following = self.sections.section('following').grid
         collapse_label = QLabel('全部展开后的收起方式')
         collapse_label.setWordWrap(True)
@@ -300,6 +327,28 @@ class GeneralSettingsPage(QWidget):
         self._show_folder_collapse_hint(self.folder_collapse_mode.value())
         for key in ('playback', 'following', 'codecs'):
             self.sections.section(key).setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        from .tile_screenshot import screenshot_directory
+        screenshot = SettingsSection('截图')
+        self.screenshot_directory = QLineEdit(str(settings.get('screenshot_dir') or ''))
+        self.screenshot_directory.setReadOnly(True)
+        self.screenshot_directory.setPlaceholderText(str(screenshot_directory()))
+        label = QLabel('截图保存目录')
+        label.setBuddy(self.screenshot_directory)
+        self.screenshot_directory.setAccessibleName(label.text())
+        self.screenshot_directory.textChanged.connect(self.changed)
+        browse = ActionButton('浏览…')
+        browse.setAccessibleName('选择截图保存目录')
+        browse.clicked.connect(self._browse_screenshot_directory)
+        restore = ActionButton('恢复默认')
+        restore.setAccessibleName('恢复默认截图保存目录')
+        restore.clicked.connect(self.screenshot_directory.clear)
+        controls = QHBoxLayout()
+        controls.addWidget(self.screenshot_directory, 1)
+        controls.addWidget(browse)
+        controls.addWidget(restore)
+        screenshot.grid.addWidget(label, 0, 0, 1, 2)
+        screenshot.grid.addLayout(controls, 1, 0, 1, 2)
+        self.sections.add_section('screenshot', screenshot, wide=True)
         self.bilibili_logo = QCheckBox("显示 B 站 Logo")
         self.bilibili_logo.setChecked(bool(settings.get("sidebar_bilibili_logo", True)))
         self.sections._arrange()
@@ -310,8 +359,37 @@ class GeneralSettingsPage(QWidget):
         grid.addWidget(self.bilibili_logo, grid.rowCount(), 0, 1, 2)
         self.contributions.collect()
 
+    def _add_bili_viewing_controls(self, grid, row, settings):
+        viewing_label = QLabel('B 站观看时长上报')
+        self.bili_viewing_report = ToggleSwitch(viewing_label.text())
+        self.bili_viewing_report.setChecked(settings.get('bili_viewing_report') is True)
+        viewing_label.setBuddy(self.bili_viewing_report)
+        grid.addWidget(viewing_label, row, 0)
+        grid.addWidget(self.bili_viewing_report, row, 1, Qt.AlignRight)
+
+        scope_label = QLabel('观看时长上报范围')
+        scope_label.setWordWrap(True)
+        scope = 'all' if settings.get('bili_viewing_scope') == 'all' else 'main'
+        self.bili_viewing_scope = SegmentedControl([('main', '主画面'), ('all', '全部')], scope)
+        self.bili_viewing_scope.setAccessibleName(scope_label.text())
+        scope_label.setBuddy(self.bili_viewing_scope.buttons['main'])
+        grid.addWidget(scope_label, row + 1, 0)
+        grid.addWidget(self.bili_viewing_scope, row + 1, 1, Qt.AlignRight)
+
+        hint = QLabel('登录后向 B 站上报实际播放时长。同一房间只计一次，亲密度由 B 站结算。')
+        hint.setObjectName('SettingsHint')
+        hint.setWordWrap(True)
+        grid.addWidget(hint, row + 2, 0, 1, 2)
+
     def _show_folder_collapse_hint(self, mode):
         self.folder_collapse_hint.setVisible(mode == 'previous')
+
+    def _browse_screenshot_directory(self):
+        field = self.screenshot_directory
+        directory = QFileDialog.getExistingDirectory(self, '选择截图保存目录',
+                                                      field.text() or field.placeholderText())
+        if directory:
+            field.setText(directory)
 
     def plugin_controls(self):
         return self.contributions.checks()
@@ -328,20 +406,29 @@ class GeneralSettingsPage(QWidget):
             self._checks[key].setChecked(bool(config_module.DEFAULT_SETTINGS[key]))
         self.compact_threshold_spin.setValue(
             config_module.DEFAULT_SETTINGS["sidebar_compact_threshold"])
+        self.fullscreen_close_action.setCurrentIndex(self.fullscreen_close_action.findData(
+            config_module.DEFAULT_SETTINGS["fullscreen_close_action"]))
+        self.bili_viewing_report.setChecked(config_module.DEFAULT_SETTINGS['bili_viewing_report'])
+        self.bili_viewing_scope.setValue(config_module.DEFAULT_SETTINGS['bili_viewing_scope'])
         self.folder_collapse_mode.setValue(config_module.DEFAULT_SETTINGS['folder_collapse_mode'])
         self.bilibili_logo.setChecked(config_module.DEFAULT_SETTINGS["sidebar_bilibili_logo"])
         self.codec_editor.set_values(codec_settings(config_module.DEFAULT_SETTINGS))
         self.volume_slider.setValue(config_module.DEFAULT_SETTINGS["default_volume"])
+        self.screenshot_directory.clear()
 
     def values(self) -> dict:
         result = {
             **self._hidden_values,
             "poll_minutes": int(self.poll_spin.value()),
             "default_volume": int(self.volume_slider.value()),
+            "fullscreen_close_action": self.fullscreen_close_action.currentData(),
+            "bili_viewing_report": self.bili_viewing_report.isChecked(),
+            "bili_viewing_scope": self.bili_viewing_scope.value(),
             "volume_normalization_curve": self.normalization_editor.values(),
             "sidebar_compact_threshold": int(self.compact_threshold_spin.value()),
             "folder_collapse_mode": self.folder_collapse_mode.value(),
             "sidebar_bilibili_logo": self.bilibili_logo.isChecked(),
+            "screenshot_dir": self.screenshot_directory.text(),
             **self.codec_editor.values(),
         }
         for key, _label in self.ITEMS:
@@ -356,7 +443,7 @@ class TraySettingsPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(14)
-        outer.addLayout(_page_head("托盘行为", ""))
+        outer.addLayout(_page_head(MENU_MANAGEMENT_PAGE_TITLE, ""))
         self.scroll = QScrollArea(self)
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)

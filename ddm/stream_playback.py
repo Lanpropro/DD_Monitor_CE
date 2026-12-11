@@ -1,7 +1,7 @@
 """Stream requests and playback coordination; state and Qt children belong to the window."""
 import sys
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 
 from . import bili
 from . import plugins as plugin_api
@@ -17,6 +17,7 @@ class StreamPlayback:
 
     @staticmethod
     def _refreshing(tile, active):
+        tile.state_control.set_ad_waiting(False)
         fixed = source_quality_option(tile.quality_options) is not None
         if active and fixed:
             tile.state_control.set_source_resolution('')
@@ -260,6 +261,13 @@ class StreamPlayback:
                 host._on_resolve_failed(tile, reason, requested_quality=quality,
                                         login_required=resolver.login_required)
 
+        def ad_wait_changed(active):
+            if not keeping_picture and current() and int(tile.quality) == quality:
+                tile.state_control.set_ad_waiting(active)
+
+        ad_wait_signal = getattr(resolver, "ad_wait_changed", None)
+        if ad_wait_signal is not None:
+            ad_wait_signal.connect(ad_wait_changed, Qt.QueuedConnection)
         resolver.resolved.connect(resolved)
         resolver.failed.connect(failed)
         resolver.finished.connect(lambda t=tile, r=resolver: host._on_resolver_finished(t, r))
@@ -278,10 +286,17 @@ class StreamPlayback:
         host._resolvers_running.discard(resolver)
 
     def set_live_catchup(self, tile, enabled: bool) -> None:
-        tile.room["live_catchup_enabled"] = enabled
+        if not tile.room.get("live"):
+            return
+        tile.state_control.live_catchup_override = enabled
         player = self.host.players.get(tile)
         if player is not None:
             player.set_live_catchup_enabled(enabled)
+
+    def apply_live_catchup_default(self) -> None:
+        for tile, player in self.host.players.items():
+            if tile.state_control.live_catchup_override is None:
+                player.set_live_catchup_enabled(tile.state_control.live_catchup_enabled(self.host.settings))
 
     def play_on(self, tile, url: str, quality: int = 0, profile: str = "web",
                  options: list | None = None, headers: dict | None = None,
@@ -351,7 +366,7 @@ class StreamPlayback:
         player.set_volume(int(tile.volume))
         player.set_audio_channel(int(tile.audio_channel))
         player.set_muted(tile.muted or bool(getattr(host, "_match_sync_active", False)))
-        player.set_live_catchup_enabled(tile.room.get("live_catchup_enabled", True))
+        player.set_live_catchup_enabled(tile.state_control.live_catchup_enabled(host.settings))
         # 把这一路的取流结果记在格子和播放器上：插件（录像等）要拿它去拉同一路流；
         # 播放器上那份是给「秒切」用的 —— 画面搬走时取流结果跟着一起走。
         room = tile.room or {}

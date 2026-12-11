@@ -4,7 +4,6 @@ from math import ceil
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from . import theme
-from .corner_geometry import continuous_path
 
 
 def _brightness(color: str) -> int:
@@ -33,19 +32,22 @@ def _medal_chip(name: str, level: str, color: str, font_size: int, *,
 
     QTextDocument 的富文本不支持圆角，所以直接把牌子画成图片贴进弹幕行里。
     """
-    font = theme.danmaku_font(font_family, max(8, round(font_size * 0.88)))
-    font.setWeight(QFont.Weight.DemiBold)
-    metrics = QFontMetricsF(font)
-    padding = max(4, round(font_size * 0.42))
+    name_font = theme.danmaku_font(font_family, max(8, round(font_size * 0.76)))
+    name_font.setWeight(QFont.Weight.Bold)
+    level_font = QFont(name_font)
+    level_font.setFamilies(["Segoe UI", *name_font.families()])
+    level_font.setPixelSize(max(9, round(font_size * 0.92)))
+    level_font.setWeight(QFont.Weight.Black)
+    name_metrics = QFontMetricsF(name_font)
+    level_metrics = QFontMetricsF(level_font)
+    name = name_metrics.elidedText(name, Qt.ElideRight, ceil(name_metrics.horizontalAdvance("粉丝徽章")))
+    level = level_metrics.elidedText(level, Qt.ElideLeft, ceil(level_metrics.horizontalAdvance("9999")))
+    name_width = ceil(name_metrics.horizontalAdvance(name))
+    level_width = ceil(level_metrics.horizontalAdvance(level))
+    gap = max(2, round(font_size * 0.14)) if level else 0
+    padding = max(3, round(font_size * 0.33))
     height = max(12, round(font_size * 1.2))
-    level_gap = "\u2002"  # 半个字宽，便于区分牌名末尾的数字和等级。
-    content_width = ceil(metrics.horizontalAdvance(f"粉丝徽章{level_gap}99"))
-    separator = level_gap if level else ""
-    level = metrics.elidedText(level, Qt.ElideLeft, content_width - metrics.horizontalAdvance(separator))
-    suffix = separator + level
-    name_width = max(0, content_width - metrics.horizontalAdvance(suffix))
-    text = metrics.elidedText(name, Qt.ElideRight, name_width) + suffix
-    width = content_width + padding * 2
+    width = padding * 2 + name_width + gap + level_width
     pixmap = QPixmap(round(width * dpr), round(height * dpr))
     pixmap.setDevicePixelRatio(dpr)
     pixmap.fill(Qt.transparent)
@@ -73,11 +75,15 @@ def _medal_chip(name: str, level: str, color: str, font_size: int, *,
         painter.drawPath(path)
         painter.setPen(_medal_css_color(text_color, QColor("#ffffff")))
     else:
-        radius = max(3.0, height * 0.28)
-        painter.fillPath(continuous_path(rect, radius), QColor(color))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(color))
+        painter.drawRoundedRect(rect, height / 2, height / 2)
         painter.setPen(QColor("#14161a" if _brightness(color) > 150 else "#ffffff"))
-    painter.setFont(font)
-    painter.drawText(rect, int(Qt.AlignCenter), text)
+    painter.setFont(name_font)
+    painter.drawText(QRectF(padding, 0, name_width, height), Qt.AlignCenter, name)
+    if level:
+        painter.setFont(level_font)
+        painter.drawText(QRectF(padding + name_width + gap, 0, level_width, height), Qt.AlignCenter, level)
     painter.end()
     return pixmap
 

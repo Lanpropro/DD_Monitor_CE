@@ -8,6 +8,7 @@ SHORTCUT_ACTIONS = [
     ("mute", "静音鼠标所在那一路（再按一次取消）", "M"),
     ("audio_cycle", "轮换声道与静音", "E"),
     ("record", "开始／停止鼠标所在格子的录制", "R"),
+    ("screenshot", "将鼠标所在格子的直播画面保存为 PNG", "Q"),
     ("video_danmaku", "切换鼠标所在格子的画面弹幕", "B"),
     ("solo", "只保留鼠标所在那一路的声音", "Alt+M"),
     ("volume_up", "按住设定的修饰键向上滚动以提高音量", "Shift+WheelUp"),
@@ -22,11 +23,19 @@ SHORTCUT_ACTIONS = [
     ("layout_grow", "等比放大鼠标所在的自定义布局直播格", "Ctrl+WheelUp"),
     ("layout_shrink", "等比缩小鼠标所在的自定义布局直播格", "Ctrl+WheelDown"),
     # Keep the saved action IDs from the original portrait-only shortcuts.
-    ("layout_portrait_tall", "增加鼠标所在直播格的高度，保持宽度", "Alt+WheelUp"),
-    ("layout_portrait_short", "减少鼠标所在直播格的高度，保持宽度", "Alt+WheelDown"),
+    ("layout_portrait_tall", "增加鼠标所在直播格或弹幕格的高度，保持宽度", "Alt+WheelUp"),
+    ("layout_portrait_short", "减少鼠标所在直播格或弹幕格的高度，保持宽度", "Alt+WheelDown"),
+    ("drawing_delete", "移除画板上选中的格子", "Del"),
+    ("drawing_delete_alt", "移除选中格子的第二个按键", "Backspace"),
+    ("drawing_copy", "复制画板上选中的格子", "Ctrl+C"),
+    ("drawing_paste", "粘贴已复制的格子到画板", "Ctrl+V"),
+    ("drawing_group", "将选中的格子组合在一起", "Ctrl+G"),
+    ("drawing_ungroup", "取消选中格子的组合", "Ctrl+Shift+G"),
+    ("drawing_cancel", "取消当前绘制操作或清除选区", "Esc"),
 ]
 
 DEFAULT_SHORTCUTS = {key: default for key, _description, default in SHORTCUT_ACTIONS}
+DRAWING_SHORTCUTS = tuple(key for key in DEFAULT_SHORTCUTS if key.startswith('drawing_'))
 VOLUME_WHEEL_SHORTCUTS = ('volume_up', 'volume_down')
 LAYOUT_RESIZE_SHORTCUTS = ('layout_grow', 'layout_shrink')
 LAYOUT_HEIGHT_SHORTCUTS = ('layout_portrait_tall', 'layout_portrait_short')
@@ -66,9 +75,11 @@ def wheel_volume_step(value, default=DEFAULT_WHEEL_VOLUME_STEP):
     return value if type(value) is int and 1 <= value <= 100 else default
 
 
-def configured_shortcuts(saved):
-    """Copy old shared bindings into each newly independent setting once."""
+def configured_shortcuts(saved, *, migrate_screenshot=False):
+    """Load defaults and migrate bindings saved by earlier versions."""
     bindings = {**DEFAULT_SHORTCUTS, **saved}
+    if migrate_screenshot and saved.get('screenshot') == 'Ctrl+Shift+S':
+        bindings['screenshot'] = DEFAULT_SHORTCUTS['screenshot']
     for key, previous in (('fullscreen_volume_up', 'pip_volume_up'),
                           ('fullscreen_volume_down', 'pip_volume_down'),
                           ('pip_mute', 'mute'), ('pip_solo', 'solo')):

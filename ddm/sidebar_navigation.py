@@ -1,4 +1,6 @@
 """Global tool rail and compact follow controls, using the existing sidebar actions."""
+from math import hypot
+
 from PySide6.QtCore import (QAbstractAnimation, QByteArray, QEvent, QObject, QPoint, QRectF, QSize, Qt,
                            Signal, QVariantAnimation)
 from PySide6.QtGui import QCursor, QPainter
@@ -9,19 +11,18 @@ from shiboken6 import isValid
 
 from . import motion, theme
 from .dock_feedback import active, attach, icon_color
-from .widget_support import REPLAY_ICON_PATH
+from .widget_support import REPLAY_ARROW_PATH, REPLAY_PLAY_PATH
 
 
 RAIL_WIDTH = 48
 PATHS = {
+    'copy': '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/>',
+    'undo': '<path d="m8 4-5 5 5 5M4 9h9a7 7 0 0 1 0 14" transform="translate(0 -1)"/>',
+    'eye': '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="2.5"/>',
     'follow': '<path d="M12 21 3.5 12.5C-2 6 7 0 12 7c5-7 14-1 8.5 5.5Z"/>',
     'functions': '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
     'layout': '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M14 3v18M14 12h7"/>',
-    'clear': '<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/>',
-    'wall_settings': '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 10h12M6 15h12M9 8v4M15 13v4"/>',
     'pip': '<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1"/>',
-    'replay': f'<path d="{REPLAY_ICON_PATH}"/>',
-    'monitor': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M5 12h4l2-4 3 8 2-4h3"/>',
     'settings': '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
     'import': '<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>',
     'import_follows': '<circle cx="8" cy="7" r="3"/><path d="M2 20v-2a6 6 0 0 1 12 0v2m8-8h-7m3-3-3 3 3 3"/>',
@@ -46,6 +47,45 @@ PATHS = {
 }
 
 
+def _monitor_path(progress):
+    frame = '<rect x="3" y="5" width="18" height="14" rx="2"/>'
+    if progress == 0:
+        return frame
+    length = 7 + 2 * hypot(2, 4) + hypot(3, 8)
+    dash = f' stroke-dasharray="{progress * length:.3f} {length:.3f}"' if progress < 1 else ''
+    return frame + f'<path d="M5 12h4l2-4 3 8 2-4h3"{dash}/>'
+
+
+def _replay_path(progress):
+    angle = -360 * progress if progress < 1 else 0
+    return (f'<path d="{REPLAY_ARROW_PATH}" transform="rotate({angle:.2f} 12 12)"/>'
+            f'<path d="{REPLAY_PLAY_PATH}"/>')
+
+
+def _out_and_back(progress):
+    if progress <= .5:
+        return motion.THEME_WAVE_EASING.valueForProgress(2 * progress)
+    return 1 - motion.THEME_WAVE_EASING.valueForProgress(2 * progress - 1)
+
+
+def _wall_settings_path(progress):
+    offset = 7 * _out_and_back(progress)
+    return ('<rect x="2" y="4" width="20" height="16" rx="2"/>'
+            f'<path d="M6 10h12M6 15h12M{9 + offset:.2f} 8v4M{15 - offset:.2f} 13v4"/>')
+
+
+def _clear_path(progress):
+    angle = 16 * _out_and_back(progress)
+    return ('<path d="M5 6l1 15h12l1-15M10 10v7M14 10v7"/>'
+            f'<path d="M3 6h18M9 6V3h6v3" transform="rotate({angle:.2f} 21 6)"/>')
+
+
+_PART_GLYPHS = {
+    'monitor': _monitor_path, 'replay': _replay_path,
+    'wall_settings': _wall_settings_path, 'clear': _clear_path,
+}
+
+
 class NavigationButton(QPushButton):
     def __init__(self, text, kind, parent=None):
         super().__init__(text, parent)
@@ -56,6 +96,7 @@ class NavigationButton(QPushButton):
         self.setToolTip(text)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
+        self.setProperty('dockGlyphMotion', kind in _PART_GLYPHS)
         attach(self)
         self.set_navigation_mode(True)
 
@@ -98,10 +139,12 @@ class NavigationButton(QPushButton):
     def _paint_icon(self, painter):
         color = icon_color(self)
         fill = color.name() if self.kind in ('follow', 'functions') and active(self) else 'none'
+        draw_parts = _PART_GLYPHS.get(self.kind)
+        paths = draw_parts(self._dock_feedback.part_progress) if draw_parts else PATHS[self.kind]
         svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
                f'fill="{fill}" stroke="{color.name()}" stroke-opacity="{color.alphaF()}" '
                'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'
-               + PATHS[self.kind]
+               + paths
                + (f'<circle cx="12" cy="12" r="3" fill="{theme.PINK}" stroke="none"/>'
                   if self.kind == 'filter_live' else '') + '</svg>')
         QSvgRenderer(QByteArray(svg.encode())).render(
@@ -232,7 +275,7 @@ class SidebarNavigation(QObject):
         self.bottom = QVBoxLayout()
         self.bottom.setSpacing(6)
         rail_box.addLayout(self.bottom)
-        self.monitor_button = NavigationButton('监控', 'monitor', self.rail)
+        self.monitor_button = NavigationButton('主播监控', 'monitor', self.rail)
         self.monitor_button.setProperty('dockRail', True)
         from .sidebar_monitor_menu import StreamerMonitorMenu
         self.monitor_menu = StreamerMonitorMenu(self.monitor_button)
@@ -542,13 +585,9 @@ class SidebarNavigation(QObject):
             button.set_navigation_mode(True)
             button.show()
         for button in (sidebar.notification_button, sidebar.appearance_button):
-            motion_kind = 'notification' if button is sidebar.notification_button else 'appearance'
-            style_changed = (button.property('dockMotion') != motion_kind
-                             or button.property('dockRail') is not True
+            style_changed = (button.property('dockRail') is not True
                              or button.objectName() != 'NavigationButton'
                              or button.property('sidebarCompact') is not False)
-            attach(button)
-            button.setProperty('dockMotion', motion_kind)
             button.setProperty('dockRail', True)
             button.setObjectName('NavigationButton')
             button.setProperty('sidebarCompact', False)

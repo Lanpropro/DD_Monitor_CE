@@ -157,7 +157,7 @@ class VideoDanmakuSurface:
         if host._quick_layer is not None and host._quick_group is not None:
             host._quick_layer.set_group_rounded(host._quick_group, rounded)
 
-    def update_quick_mask(self, widgets) -> None:
+    def update_quick_mask(self, widgets, *, paths=()) -> None:
         host = self.host
         if host._quick_layer is None or host._quick_group is None:
             return
@@ -171,6 +171,10 @@ class VideoDanmakuSurface:
                 if region.isEmpty():
                     region = QRegion(widget.rect())
                 holes |= region.translated(origin).intersected(QRegion(host.rect()))
+        rounded_holes = []
+        for widget, path in paths:
+            origin = host.mapFromGlobal(widget.mapToGlobal(QPoint()))
+            rounded_holes.append(path.translated(origin.x(), origin.y()))
         sc = host.super_chat_overlay
         clips_window = getattr(host._quick_layer, 'clips_sc_window', None)
         if sc.isVisible() and not (sc.qt_composited and clips_window and clips_window(sc)):
@@ -184,7 +188,7 @@ class VideoDanmakuSurface:
             area = QRect(0, 0, host.width(), min(host.height(), host.lane_count() * host.lane_height()))
             video_mask = (video_mask if not video_mask.isEmpty() else QRegion(host.rect())) & QRegion(area)
         signature = (host.width(), host.height(), host.devicePixelRatioF(),
-                     host._quick_rounded,
+                     host._quick_rounded, tuple(rounded_holes),
                      holes, video_mask)
         if signature == host._quick_mask_signature:
             return
@@ -201,6 +205,12 @@ class VideoDanmakuSurface:
             region = QRegion(host.rect())
         painter.setClipRegion(region.subtracted(holes))
         painter.fillRect(host.rect(), Qt.white)
+        if rounded_holes:
+            # Keep the transparent corners and antialiased edges of top controls.
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setCompositionMode(QPainter.CompositionMode_DestinationOut)
+            for path in rounded_holes:
+                painter.fillPath(path, Qt.white)
         painter.end()
         host._quick_layer.set_group_mask(host._quick_group, image)
 

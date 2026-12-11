@@ -19,6 +19,7 @@ from ddm.danmaku_widgets import DanmakuPanel
 
 
 MEDALS = (
+    ('笨奶笨', '29', '#399bd2'),
     ('不醒9', '15', '#184f48'),
     ('不醒91', '5', '#f5c542'),
     ('茶水间', '1000', '#122a74'),
@@ -138,7 +139,7 @@ def main():
     rectangles = [bounds(image, color or '#c792ea') for _, _, color in MEDALS]
     widths = [right - left + 1 for left, _, right, _ in rectangles]
     heights = [bottom - top + 1 for _, top, _, bottom in rectangles]
-    assert max(widths) - min(widths) <= 1, widths
+    assert widths[0] < widths[3] and widths[1] < widths[4], widths
     assert max(heights) - min(heights) <= 1, heights
     for (_, _, color), (_, top, right, bottom) in zip(MEDALS, rectangles, strict=True):
         midpoint = (top + bottom) / 2
@@ -158,6 +159,16 @@ def main():
     original = panel._images['medal:不醒9|15|#184f48']
     other = _medal_chip('不醒91', '5', '#184f48', 17, font_family=panel._font_family, dpr=dpr)
     assert original.toImage() != other.toImage(), 'A name ending in a digit must be distinct from its level'
+    for size in (13, 20):
+        def chip(name, level):
+            return _medal_chip(name, level, '#399bd2', size, font_family=panel._font_family, dpr=dpr)
+
+        reference = chip('笨奶笨', '29').deviceIndependentSize()
+        assert 3 < reference.width() / reference.height() < 4, reference
+        assert chip('绿冻', '29').width() < chip('笨奶笨', '29').width()
+        assert chip('笨奶笨', '').width() < chip('笨奶笨', '9').width() < chip('笨奶笨', '29').width()
+        assert chip('很长很长的牌名甲', '31').toImage() == chip('很长很长的牌名乙', '31').toImage()
+        assert chip('很长很长的牌名甲', '31').toImage() != chip('很长很长的牌名甲', '32').toImage()
     medal_count = len(panel._images)
     new_dpr = 2 if dpr != 2 else 1.5
     with patch.object(panel.body.viewport(), 'devicePixelRatioF', return_value=new_dpr):
@@ -172,7 +183,7 @@ def main():
         app.processEvents()
         assert panel.grab().save(str(args.snapshot))
     panel.close()
-    print(f'PASS: uniform, centered fan medals with readable levels and DPI-matched text at {dpr:g}×')
+    print(f'PASS: compact, content-sized fan medals with distinct levels and DPI-matched text at {dpr:g}×')
 
 
 if __name__ == '__main__':

@@ -99,7 +99,8 @@ WALL_PANE_SEAMLESS_STYLE = '''
     border-top-left-radius: 0;
     border-top-right-radius: 0;
 }
-#WallGrid[seamless="true"] > #DanmakuPanel #DanmakuBody {
+#WallGrid[seamless="true"] > #DanmakuPanel #DanmakuBody,
+#WallGrid[seamless="true"] > #DanmakuPanel #DanmakuBar {
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
 }
@@ -518,6 +519,10 @@ def _light_style(widget):
     }.get(name, '')
 
 
+_THEME_EVENTS = frozenset((QEvent.Polish, QEvent.ParentChange, QEvent.MouseButtonPress,
+                           QEvent.Enter, QEvent.Leave, QEvent.HoverEnter, QEvent.HoverLeave, QEvent.Paint))
+
+
 class ThemeSignals(QObject):
     changed = Signal(str)
 
@@ -548,6 +553,8 @@ class ThemeSignals(QObject):
 
     def eventFilter(self, widget, event):
         kind = event.type()
+        if kind not in _THEME_EVENTS:
+            return False
         if (kind in (QEvent.Polish, QEvent.ParentChange) and isinstance(widget, QWidget)
                 and widget.isWindow() and (kind == QEvent.Polish or widget.testAttribute(Qt.WA_WState_Polished))):
             from .window_chrome import install_window_chrome

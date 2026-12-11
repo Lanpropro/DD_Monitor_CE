@@ -44,6 +44,25 @@ class SidebarFolderControlTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.stack.close()
 
+    def test_startup_lays_out_assigned_rooms_once(self):
+        rooms = [{'room_id': '1001', 'uname': 'Alice'}, {'room_id': '1002', 'uname': 'Bob'}]
+        with patch.object(module.RoomListBox, 'relayout', autospec=True,
+                          side_effect=module.RoomListBox.relayout) as relayout:
+            sidebar = module.Sidebar(rooms, parent=self.sidebar)
+        relayout.assert_called_once_with(sidebar.list_box, animate=False)
+        first, second = sidebar.items()
+        header = sidebar._folder_buttons[sidebar.default_folder()['id']]
+        self.assertFalse(first.isHidden())
+        self.assertFalse(second.isHidden())
+        self.assertGreater(first.y(), header.geometry().bottom())
+        self.assertGreater(second.y(), first.geometry().bottom())
+        self.assertEqual(first.width(), sidebar.list_box.width())
+
+        sidebar.apply_filter('Bob')
+        self.assertTrue(first.isHidden())
+        self.assertFalse(second.isHidden())
+        self.assertEqual(second.y(), first.y())
+
     def test_smart_folder_popup_rows_use_the_pointing_cursor(self):
         from ddm import theme
         from ddm.sidebar_folders import SmartFolderDialog

@@ -102,7 +102,7 @@ def main():
             patch.object(config, "save") as save, \
             patch.object(user_notice, "UserNoticeDialog", return_value=closing), \
             patch("ddm.update_install.clean_previous"), \
-            patch("ddm.legacy_cleanup.start_legacy_cleanup"), \
+            patch("ddm.legacy_cleanup.start_legacy_cleanup") as start_cleanup, \
             patch("ddm.on_demand_diagnostics.DiagnosticEndpoint"), \
             patch.dict(os.environ), \
             patch.object(app_module.overlay, "module_paths", return_value=[]), \
@@ -114,6 +114,7 @@ def main():
             patch.object(app_module, "MainWindow") as window, \
             patch.object(app_module.TilePlayer, "backend_version", return_value="test"):
         os.environ.pop("DDM_NO_SAVE", None)
+        window.return_value.show_initial_maximized.side_effect = start_cleanup.assert_not_called
         window.return_value._update_plan = ""
         window.return_value._restart_requested = False
         try:
@@ -124,6 +125,7 @@ def main():
             raise AssertionError("main must complete its normal event loop and shutdown")
         window.assert_called_once()
         window.return_value.show_initial_maximized.assert_called_once()
+        start_cleanup.assert_called_once_with(config.REPO)
         app_module.QTimer.singleShot.assert_called_once_with(
             0, window.return_value, window.return_value.notice_control.check_official_announcement)
         save.assert_called_once_with(unconfirmed, raise_errors=True)
@@ -144,6 +146,7 @@ def main():
                 window.reset_mock()
                 assert app_module.main([]) == 1
                 window.assert_not_called()
+                start_cleanup.assert_called_once_with(config.REPO)
                 error_dialog.assert_called_once()
                 assert error_dialog.call_args.args[1] == "无法保存配置"
                 assert str(obstruction) in error_dialog.call_args.args[2]

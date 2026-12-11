@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QInputMethodEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QKeySequenceEdit, QMessageBox, QPushButton
 from PySide6.QtTest import QTest
@@ -86,6 +86,7 @@ def check_portrait_preset_cards():
 
 def check_layout_only_presets(app, directory):
     from ddm.layout_preset_editor import LayoutPresetEditor
+    from ddm.free_layout_editor import FreeLayoutEditor
     from ddm.layout_presets_ui import edit_shortcut
 
     rooms = [dict(room_id=str(n), uname=str(n), live=False) for n in range(20, 26)]
@@ -101,6 +102,21 @@ def check_layout_only_presets(app, directory):
         before = [(tile, tile.room['room_id'], tile.volume, tile.muted, tile.audio_channel,
                    int(tile.video.winId())) for tile in wall.tiles]
         before_geometry = [tile.geometry() for tile in wall.tiles]
+
+        window.sidebar.open_layout_picker()
+        picker = window.sidebar._picker
+        picker.set_group(layouts.CUSTOM_GRID_GROUP)
+        QTest.mouseClick(picker.free_layout, Qt.LeftButton)
+        app.processEvents()
+        draft = next(d for d in window.findChildren(FreeLayoutEditor) if d.isVisible())
+        draft.cards.setFocus(Qt.TabFocusReason)
+        QTest.mouseClick(draft.copy_wall, Qt.LeftButton)
+        assert draft.cards.isAncestorOf(draft.copy_wall) and draft.copy_wall.accessibleName() == '沿用原墙排布'
+        assert len(draft.panes) == 6 and draft.canvas.placements == {
+            i: row[1] for i, row in enumerate(before, 1)}, draft.canvas.placements
+        draft.undo()
+        draft.close()
+        assert [tile.geometry() for tile in wall.tiles] == before_geometry
 
         def button(editor, label):
             return next(item for item in editor.actions.findChildren(QPushButton) if item.text() == label)
@@ -424,7 +440,8 @@ def check_snap_grid_and_other_presets(app):
             assert snapshot['layout']['ratios']['grid'][0] == (0, 0, 2, 2)
             assert set(room_presets.thumbnail_geometry(snapshot, wall.rect())) == {0, 1}
 
-        assert drop_room(TILE_MIME, '701', units[3].center()) == (False, False)
+        outside = QPoint(wall.rect().right() + 1, units[3].center().y())
+        assert drop_room(TILE_MIME, '701', outside) == (False, False)
         assert wall.snap_grid.cells()[0] == (0, 0, 2, 2), 'Moving a large tile cannot cross the grid edge'
 
         assert wheel(first.video, first.video.rect().center(), -120)
@@ -434,7 +451,7 @@ def check_snap_grid_and_other_presets(app):
                    first if first.geometry().contains(wall.mapFromGlobal(point)) else wall):
             begin_wall_drag(units[5].center())
             guide = wall.snap_grid.guide
-            assert guide.target == first.geometry()
+            assert guide.target is None and guide.block_source == first.geometry()
             session.position = wall.mapToGlobal(units[6].center())
             session._update_target()
             assert guide.target == units[1].united(units[6])
@@ -443,6 +460,10 @@ def check_snap_grid_and_other_presets(app):
 
             begin_wall_drag(units[6].center())
             session.position = wall.mapToGlobal(units[12].center())
+            session._update_target()
+            assert guide.target == units[8].united(units[13]) and guide.action == 'outside'
+            outside = QPoint(units[12].center().x(), wall.rect().bottom() + 1)
+            session.position = wall.mapToGlobal(outside)
             session._update_target()
             assert guide.target is None and guide.isVisible()
             session.cancel()
@@ -469,7 +490,8 @@ def check_snap_grid_and_other_presets(app):
                 assert not any(marker.isVisible() for marker in guide.swap_markers)
                 session.position = wall.mapToGlobal(second_rect.center())
                 session._update_target()
-                assert guide.isVisible() and (guide.swap_source, guide.target) == (first_rect, second_rect)
+                assert guide.isVisible() and guide.action == 'inside'
+                assert (guide.swap_source, guide.target) == (first_rect, second_rect)
                 for marker, rect in zip(guide.swap_markers, (first_rect, second_rect), strict=True):
                     assert type(marker) is type(first.replace_room_button)
                     assert marker.kind == first.replace_room_button.kind == 'replace'
@@ -478,7 +500,8 @@ def check_snap_grid_and_other_presets(app):
                     assert marker.focusPolicy() == Qt.NoFocus and marker.testAttribute(Qt.WA_TransparentForMouseEvents)
                 session.position = wall.mapToGlobal(units[0].center())
                 session._update_target()
-                assert guide.target == first_rect and not any(marker.isVisible() for marker in guide.swap_markers)
+                assert guide.target is None and guide.block_source == first_rect
+                assert not any(marker.isVisible() for marker in guide.swap_markers)
                 session.position = wall.mapToGlobal(second_rect.center())
                 assert first.geometry() == first_rect and second.geometry() == second_rect
                 assert session.finish() and not guide.isVisible()
@@ -572,8 +595,11 @@ def check_snap_grid_and_other_presets(app):
             hit.return_value = first.video
             session.position = first.video.mapToGlobal(first.video.rect().center())
             session._update_target()
-            assert session.active and guide.isVisible() and guide.target is None
-            assert session.target in (None, wall), 'The video tile cannot take over the drag'
+            assert session.active and guide.isVisible() and guide.action == 'blocked'
+            assert not guide.secondary and session.target in (None, wall)
+            before = wall.snap_grid.cells()
+            assert not wall.snap_grid.drop(session.mime, wall.mapFromGlobal(session.position))
+            assert wall.snap_grid.cells() == before
             hit.return_value = wall
             destination = units[8].center()
             QTest.mouseRelease(wall, Qt.LeftButton, pos=destination)
@@ -780,6 +806,26 @@ def check_custom_grid_inheritance(app):
                 restored.close()
                 app.processEvents()
     print('PASS: inherited geometry, compact reset, setting persistence and editor precedence for custom grids')
+
+
+def check_snap_grid_collision_geometry():
+    from ddm import snap_grid, snap_grid_moves
+
+    tile = QRect(17, 39, 373, 207)
+    inside = snap_grid.internal_swap_area(tile)
+    assert abs(inside.width() * inside.height() - tile.width() * tile.height() / 2) < 1e-6
+    assert inside.center() == tile.toRectF().center()
+
+    source = (0, 0, 2, 2)
+    target = (0, 1, 2, 2)
+    obstacles = ((0, 2, 1, 1), (1, 2, 2, 1))
+    fixed = [(3, 2, 1, 2), (2, 0, 2, 1), (0, 3, 3, 1), (2, 1, 2, 1)]
+    assert snap_grid_moves.avoid(4, source, target, obstacles, fixed) == ((2, 2, 1, 1), (0, 0, 2, 1))
+    assert snap_grid_moves.avoid(4, source, target, obstacles, [*fixed, (2, 2, 1, 1)]) is None
+    assert snap_grid_moves.small_tile_exchange_areas(source, target, ((0, 2, 1, 1), (1, 2, 1, 1))) == (
+        (0, 2, 2, 1), (0, 0, 2, 1))
+    diagonal = ((1, 2, 1, 1), (2, 1, 1, 1), (2, 2, 1, 1))
+    assert snap_grid_moves.small_tile_exchange_areas(source, (1, 1, 2, 2), diagonal) is None
 
 
 def check_full_snap_grid_swaps(app):
@@ -1137,6 +1183,8 @@ def main():
                     muted=i % 2 == 0, audio_channel=(0, 3, 4)[i % 3]) for i in range(6)]
     with tempfile.TemporaryDirectory(prefix='ddm-combinations-') as temporary, ExitStack() as stack:
         stack.enter_context(patch.object(config, 'CONFIG_PATH', str(Path(temporary) / 'state.json')))
+        stack.enter_context(patch('ddm.free_layout_wall.default_directory',
+                                  return_value=Path(temporary) / 'free-layouts'))
         stack.enter_context(patch('ddm.plugins.DEFAULT_PLUGINS_DIR', str(Path(temporary) / 'plugins')))
         for method in ('start_tile', 'refresh_status', 'refresh_stats', 'refresh_account', 'sync_danmaku',
                        'load_avatars_for', 'load_room_avatars', 'load_cached_covers', 'load_cached_avatars',
@@ -1146,6 +1194,7 @@ def main():
         check_snap_grid_and_other_presets(app)
         check_custom_grid_entry_and_double_click_order(app)
         check_custom_grid_inheritance(app)
+        check_snap_grid_collision_geometry()
         check_full_snap_grid_swaps(app)
         check_portrait_live_defaults(app)
         check_auto_portrait_owner_on_layout_switch(app)

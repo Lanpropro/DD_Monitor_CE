@@ -370,7 +370,7 @@ class MainNoticesTests(unittest.TestCase):
         wall.set_layout('dm_main3')
         with patch.object(wall, '_clear', wraps=wall._clear) as clear:
             wall.set_sidebar_animating(False)
-        clear.assert_called_once_with()
+        clear.assert_called_once_with(keep_borders=True)
         self.assertEqual(len(wall.visible_tiles()), 3)
         self.assertTrue(wall.danmaku.isVisible())
         self.assertTrue(wall.updatesEnabled() and wall.grid.isEnabled())

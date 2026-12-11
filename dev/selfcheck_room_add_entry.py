@@ -175,6 +175,9 @@ class AddRoomEntryTests(unittest.TestCase):
         self.assertEqual(targets, [tile, tile, tile])
         tile.set_live(True)
         self.assertFalse(replace.isVisible())
+        with patch.object(tile, '_layout_cover') as layout_cover:
+            tile.set_live(True)
+            layout_cover.assert_not_called()
         tile.set_offline()
         self.assertEqual(status.text(), '已下播')
         self.assertTrue(replace.isVisible())

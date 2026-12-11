@@ -49,8 +49,10 @@ def check():
     for image in logos + images:
         assert image in tracked and (ROOT / image).is_file(), f'README image must be included in the repository: {image}'
     assert f'docs/releases/RELEASE-v{download_version}.md' in links
-    assert 'https://github.com/Lanpropro/DD_Monitor_CE/graphs/contributors' in links
-    print("PASS: README downloads, local links/anchors, selected tracked images and contributor link")
+    contributors = 'https://github.com/Lanpropro/DD_Monitor_CE/graphs/contributors'
+    avatar_wall = 'https://contrib.rocks/image?repo=Lanpropro/DD_Monitor_CE'
+    assert f'[![DD监控室CE 贡献者]({avatar_wall})]({contributors})' in readme, 'README is missing the linked contributor avatar wall'
+    print("PASS: README downloads, local links/anchors, selected tracked images and contributor wall")
 
 
 if __name__ == "__main__":

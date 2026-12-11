@@ -112,7 +112,8 @@ class SelectControl(QComboBox):
         background = base_color(self, 'card', 'palette(tooltip-base)')
         popup.setStyleSheet(f'#SelectPopup {{background: {background}; border: 1px solid palette(mid); '
                            f'border-radius: {theme.RADIUS_LG}px; padding: 4px;}}')
-        self.view().window().setWindowFlag(Qt.NoDropShadowWindowHint, not shadows_enabled(self))
+        if QApplication.platformName() != 'windows':
+            popup.setWindowFlag(Qt.NoDropShadowWindowHint, not shadows_enabled(self))
         super().showPopup()
         self.update()
 

@@ -6,11 +6,16 @@ from shiboken6 import isValid
 # Animator clocks must follow real time even when the driver disables VSync.
 os.environ.setdefault("QSG_USE_SIMPLE_ANIMATION_DRIVER", "1")
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, QUrl, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, QUrl, Qt, SIGNAL, SLOT
 from PySide6.QtGui import QImage, QRegion, QSurfaceFormat
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickImageProvider, QQuickWindow
 from PySide6.QtWidgets import QApplication, QWidget
+
+
+_WINDOW_EVENTS = frozenset((QEvent.Show, QEvent.Hide, QEvent.Close, QEvent.Move, QEvent.Resize,
+                            QEvent.ScreenChangeInternal, QEvent.DevicePixelRatioChange,
+                            QEvent.WindowStateChange, QEvent.DynamicPropertyChange))
 
 
 def _owned_by(widget, owner):
@@ -250,9 +255,13 @@ class _MovingDanmakuWindow(QQuickWindow):
     def _after_move_frame(self, epoch):
         if epoch != self._move_epoch:
             return  # Ignore queued swaps from before the latest geometry submission.
-        for identifier in tuple(self._move_frames):
-            if self._move_frames[identifier]:
-                self.cancel_move(identifier)
+        self.begin_mask_batch()
+        try:
+            for identifier in tuple(self._move_frames):
+                if self._move_frames[identifier]:
+                    self.cancel_move(identifier)
+        finally:
+            self.end_mask_batch()
         if self._move_frames:
             self.requestUpdate()
 
@@ -278,7 +287,8 @@ class _MovingDanmakuWindow(QQuickWindow):
             # Empty means no clipping; retain one edge pixel so Quick stays exposed and renders.
             if region.isEmpty():
                 region = QRegion(0, max(0, self.height() - 1), 1, 1)
-        super().setMask(region)
+        if region != self.mask():
+            super().setMask(region)
 
 
 class QuickDanmakuLayer(QObject):
@@ -308,7 +318,8 @@ class QuickDanmakuLayer(QObject):
         parent.destroyed.connect(self.window.deleteLater)
         self._empty_hide = QTimer(self)
         self._empty_hide.setSingleShot(True)
-        self._empty_hide.timeout.connect(self.window.hide)
+        # Call Qt directly so the GUI does not hold the GIL while Quick stops rendering.
+        QObject.connect(self._empty_hide, SIGNAL("timeout()"), self.window, SLOT("hide()"))
         surface_format = QSurfaceFormat()
         surface_format.setAlphaBufferSize(8)
         self.window.setFormat(surface_format)
@@ -362,20 +373,24 @@ class QuickDanmakuLayer(QObject):
         user32.SetLayeredWindowAttributes(hwnd, 0, 255, 0x00000002)
 
     def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind not in _WINDOW_EVENTS or not isinstance(watched, QWidget):
+            return False
         # QWidget destruction can dispatch events before its child filter is removed.
         if isinstance(self.parent, QWidget) and not isValid(self.parent):
             return False
-        kind = event.type()
-        if (watched is not self.parent and watched is not self.parent.window()
-                and watched is not self._presentation_window):
-            if (isinstance(watched, QWidget) and watched.isWindow()
-                    and _owned_by(watched, self.parent.window())
-                    and (kind in (QEvent.Show, QEvent.Hide, QEvent.Move, QEvent.Resize, QEvent.Close)
-                         or (kind == QEvent.DynamicPropertyChange and bytes(event.propertyName()) == b'behindFullscreen'))):
-                if not (self._floating_stacked and _native_occluder(self, watched)
-                        and kind in (QEvent.Move, QEvent.Resize)):
+        if watched is not self.parent and watched is not self._presentation_window:
+            if not watched.isWindow():
+                return False
+            owner = self.parent.window()
+            if watched is not owner:
+                relevant = kind in (QEvent.Show, QEvent.Hide, QEvent.Move, QEvent.Resize, QEvent.Close) or (
+                    kind == QEvent.DynamicPropertyChange and bytes(event.propertyName()) == b'behindFullscreen')
+                if relevant and _owned_by(watched, owner) and not (
+                        self._floating_stacked and kind in (QEvent.Move, QEvent.Resize)
+                        and _native_occluder(self, watched)):
                     self._occlusion_timer.start(0)
-            return False
+                return False
         if kind in (QEvent.ScreenChangeInternal, QEvent.DevicePixelRatioChange):
             self.reset_surface()
         elif kind == QEvent.WindowStateChange:
@@ -696,7 +711,6 @@ class QuickDanmakuLayer(QObject):
         self.images.remove_image(record["key"])
         self.set_group_active(record["group"], record["group"] in self._active_groups)
         if not self.items:
-            # Let the render thread finish a Python frame callback before hiding.
             self._empty_hide.start(0)
 
     def clear_group(self, identifier):
