@@ -1883,13 +1883,19 @@ class PaneDanmakuTests(unittest.TestCase):
                                 self.assertEqual(grid.guide.action, 'avoid')
                                 self.assertEqual(len(grid.guide.secondary), 1)
 
-                        for point in (edge, units[8].center()):
-                            session.position = wall.mapToGlobal(point)
-                            session._update_target()
-                            self.assertEqual(grid.guide.action, 'swap')
-                            self.assertEqual(grid.guide.target, units[rows * 4].united(units[rows * 4 + 5]))
-                            self.assertEqual(grid.guide.secondary, (units[0].united(units[(rows - 1) * 4 + 1]),))
-                            self.assertEqual(grid.cells(), before)
+                        session.position = wall.mapToGlobal(units[8].center())
+                        session._update_target()
+                        self.assertEqual(grid.guide.swap_source, video.geometry())
+                        self.assertEqual(grid.guide.target, units[8])
+                        self.assertEqual(grid.guide.secondary, ())
+                        self.assertEqual(grid.cells(), before)
+
+                        session.position = wall.mapToGlobal(edge)
+                        session._update_target()
+                        self.assertEqual(grid.guide.action, 'swap')
+                        self.assertEqual(grid.guide.target, units[rows * 4].united(units[rows * 4 + 5]))
+                        self.assertEqual(grid.guide.secondary, (units[0].united(units[(rows - 1) * 4 + 1]),))
+                        self.assertEqual(grid.cells(), before)
                         self.assertTrue(session.finish())
                     finally:
                         session.cancel()
