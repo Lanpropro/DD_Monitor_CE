@@ -2584,6 +2584,9 @@ class PlaybackWallTests(unittest.TestCase):
         tools.drawer.toggle.click()
         APP.processEvents()
         grip = tools.live.handle
+        with patch.object(grip, 'raise_', wraps=grip.raise_) as raise_grip:
+            tile.raise_overlays()
+        raise_grip.assert_called_once()
         start = grip.rect().center()
         end = start + QPoint(38, 17)
         before = tile.geometry()

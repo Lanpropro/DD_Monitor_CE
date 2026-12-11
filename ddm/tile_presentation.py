@@ -173,6 +173,9 @@ class TilePresentation:
             border.raise_()
         if host.video_caption is not None:
             host.video_caption.raise_()
+        drawing = getattr(getattr(wall, '_border_interaction', None), 'drawing', None)
+        if drawing is not None and drawing.target is host:
+            drawing.handle.raise_()
 
     def update_quick_danmaku_mask(self) -> None:
         host = self.host
