@@ -1,7 +1,7 @@
 """Present the existing video in an owned window or in the main capture window."""
 import os
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QRegion
 from PySide6.QtWidgets import QApplication
 
@@ -19,6 +19,7 @@ class FullscreenPresentation(QObject):
         self._windowed_geometry = None
         self._maximized_frame = None
         self._content_geometry = None
+        self._root_layout_enabled = None
         window.installEventFilter(self)
 
     def save_window_geometry(self):
@@ -76,7 +77,8 @@ class FullscreenPresentation(QObject):
             self._windowed_state = self.window.windowState()
             self._windowed_geometry = self.window.saveGeometry()
             root = self.window.centralWidget()
-            self._root_layout_enabled = root.layout().isEnabled()
+            if self._root_layout_enabled is None:
+                self._root_layout_enabled = root.layout().isEnabled()
             self._content_geometry = QRect(self.window._content.geometry())
             root.layout().setEnabled(False)
             sidebar_search = self.window.sidebar.find_shortcut
@@ -265,7 +267,9 @@ class FullscreenPresentation(QObject):
                 content.setGeometry(self._content_geometry)
                 content.layout().activate()
                 self._content_geometry = None
-                self.window.centralWidget().layout().setEnabled(self._root_layout_enabled)
+                # Windows can deliver the restored client resize after SetWindowPos returns.
+                # Leave the sidebar at its windowed size until Qt has handled that message.
+                QTimer.singleShot(0, self, self._restore_root_layout)
             for pane, visible in self._visible:
                 if pane is tile:
                     pane.setVisible(visible)
@@ -302,6 +306,11 @@ class FullscreenPresentation(QObject):
         if dialog is not None and dialog.isVisible():
             dialog.raise_()
         self._set_comments_changing(False)
+
+    def _restore_root_layout(self):
+        if self._windowed_state is None and self._root_layout_enabled is not None:
+            self.window.centralWidget().layout().setEnabled(self._root_layout_enabled)
+            self._root_layout_enabled = None
 
     def eventFilter(self, watched, event):
         tile = self.tile
