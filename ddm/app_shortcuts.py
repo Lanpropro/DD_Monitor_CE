@@ -160,6 +160,9 @@ class AppShortcuts(QObject):
             step = height_step or wheel_action_step(host.shortcuts, LAYOUT_RESIZE_SHORTCUTS, modifiers, delta)
             if step:
                 point = host.wall.mapFromGlobal(event.globalPosition().toPoint())
+                if height_step and snap_grid.resize_danmaku_at(point, height_step):
+                    event.accept()
+                    return True
                 tile = next((tile for tile in host.wall.visible_tiles() if tile.geometry().contains(point)), None)
                 if tile is not None and snap_grid.resize_tile(tile, step, height_only=bool(height_step)):
                     event.accept()
