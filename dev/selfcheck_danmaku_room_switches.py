@@ -17,7 +17,7 @@ from ddm import config
 from ddm.app import MainWindow
 from ddm.plugins import Platform, PluginManager
 from ddm.settings_general import GeneralSettingsPage
-from ddm.widgets import ROOM_MIME
+from ddm.widgets import ROOM_MIME, TILE_MIME
 from dev.selfcheck_video_danmaku import Client, Snapshot, wait_comment_raster
 
 APP = QApplication.instance() or QApplication([])
@@ -37,6 +37,8 @@ class RoomSwitchTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
+        plugins_dir = self.stack.enter_context(tempfile.TemporaryDirectory(prefix='ddm-room-switches-'))
+        self.stack.enter_context(patch("ddm.plugins.DEFAULT_PLUGINS_DIR", plugins_dir))
         self.stack.enter_context(patch("ddm.app.DanmakuClient", Client))
         self.stack.enter_context(patch("ddm.app.SuperChatSnapshot", Snapshot))
         self.stack.enter_context(patch.object(PluginManager, "load", lambda manager:
@@ -138,6 +140,49 @@ class RoomSwitchTests(unittest.TestCase):
             self.assertFalse(reopened.wall.tiles[0].room)
         finally:
             reopened.close()
+
+    def test_custom_grid_move_into_an_empty_slot_honors_danmaku_follow(self):
+        window = self.window
+        window._on_layout_changed('custom_grid16')
+        APP.processEvents()
+        wall, grid = window.wall, window.wall.snap_grid
+        grid.resize_tile(self.second, 1, height_only=True)
+        self.assertIn(None, grid.cells())
+        source = self.first
+        source_slot = wall.pane_danmaku.cell_for_tile(source)
+        target_slot = 15
+        target = wall.pane_danmaku.cell_tiles()[target_slot]
+        source._set_video_danmaku_independent(True)
+        source._change_video_danmaku_settings({'video_danmaku_size': 44})
+        self.assertFalse(target.room)
+        self.assertFalse(target.danmaku_button.isChecked())
+        start = grid.drag_units()[source_slot].center()
+        end = grid.drag_units()[target_slot].center()
+        player = Mock()
+
+        def move(point):
+            mime = QMimeData()
+            mime.setData(TILE_MIME, b'1001')
+            self.assertTrue(grid.mark_drag(mime, source, source.rect().center()))
+            event = QDropEvent(QPointF(point), Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+            wall.dropEvent(event)
+            self.assertTrue(event.isAccepted())
+            self.assertTrue(source.geometry().contains(point))
+            self.assertIs(window.players[source], player)
+
+        with patch.dict(window.players, {source: player}):
+            window.settings['danmaku_follows_room'] = True
+            move(end)
+            self.assertTrue(source.danmaku_button.isChecked())
+            self.assertEqual(source.video_danmaku.settings['video_danmaku_size'], 44)
+
+            window.settings['danmaku_follows_room'] = False
+            move(start)
+            self.assertFalse(source.danmaku_button.isChecked())
+            self.assertIsNone(source.video_danmaku_overrides)
+            self.assertTrue(target.danmaku_button.isChecked())
+            self.assertEqual(target.video_danmaku_overrides['video_danmaku_size'], 44)
+            self.assertNotIn('1001', window._danmaku_clients)
 
     def test_swap_keeps_manual_preference_through_reload_and_next_drop(self):
         self.first.danmaku_button.click()

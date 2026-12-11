@@ -119,6 +119,17 @@ class RoomPlacement:
     def swap_tiles(self, source_room_id: str, target_tile) -> None:
         self.swap_tile_widgets(self.host._tile_of(source_room_id), target_tile)
 
+    def preserve_vacant_slot_danmaku(self, source, vacant) -> None:
+        if self._danmaku_follows_room():
+            return
+        # The custom grid already exchanged the rectangles and kept the player on its tile.
+        enabled = vacant.danmaku_button.isChecked(), source.danmaku_button.isChecked()
+        _swap_danmaku_overrides(source, vacant)
+        for tile, checked in zip((source, vacant), enabled):
+            tile.state_control.restore_video_danmaku(checked)
+            tile.apply_video_danmaku_settings()
+        self.host.sync_danmaku()
+
     def swap_tile_widgets(self, source, target_tile) -> None:
         """把来源格子里的直播间和目标格子互换（也包括拖到空格子上）。
 

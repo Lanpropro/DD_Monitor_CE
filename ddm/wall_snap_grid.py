@@ -19,6 +19,7 @@ class _Placement:
     cells: list
     changed: bool
     new_room: str | None
+    vacant_exchange: int | None = None
 
 
 @dataclass
@@ -390,7 +391,8 @@ class WallSnapGrid:
         cells = self.cells()
         occupied = self.occupied()
         dy, dx = 0, 0
-        if mime.hasFormat(DANMAKU_MIME):
+        dragging_chat = mime.hasFormat(DANMAKU_MIME)
+        if dragging_chat:
             value = bytes(mime.data(DANMAKU_CELL_MIME))
             if not value.isdigit() or (index := int(value)) not in wall.pane_danmaku.bindings():
                 return None
@@ -426,6 +428,13 @@ class WallSnapGrid:
         if not (0 <= row <= self.size - height and 0 <= column <= self.size - width):
             return None
         target = row, column, height, width
+        if not dragging_chat and target in cells:
+            destination = cells.index(target)
+            if destination not in occupied:
+                # Keep the exact vacant slot paired with the source even if other slots have no footprint.
+                result = list(cells)
+                result[index], result[destination] = result[destination], result[index]
+                return _Placement(index, target, result, True, None, vacant_exchange=destination)
         result = snap_grid.place(self.size, cells, index, target, occupied)
         changed = result != cells
         if changed or target == cells[index]:
@@ -470,6 +479,9 @@ class WallSnapGrid:
             return self._place_room(plan, self.wall.roomDropped.emit)
         if plan.changed:
             self._commit(plan.cells)
+            if plan.vacant_exchange is not None:
+                tiles = self.wall.pane_danmaku.cell_tiles()
+                self.wall.vacantTileExchanged.emit(tiles[plan.index], tiles[plan.vacant_exchange])
         return True
 
     def _place_room(self, plan, assign):

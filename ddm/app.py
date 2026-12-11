@@ -423,6 +423,7 @@ class MainWindow(QMainWindow):
         self.wall.roomDropped.connect(self._on_room_dropped)
         self.wall.tileSwapped.connect(self._on_tile_swapped)
         self.wall.tilePairSwapRequested.connect(self._on_grid_tile_swap)
+        self.wall.vacantTileExchanged.connect(self.room_placement.preserve_vacant_slot_danmaku)
         self.wall.tileCreated.connect(self._wire_tile)
         for tile in self.wall.tiles:
             self._wire_tile(tile)
