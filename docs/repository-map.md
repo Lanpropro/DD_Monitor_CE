@@ -95,6 +95,8 @@
 
 ### 专项检查脚本
 
+- `dev/selfcheck_pending_room_follow.py`
+- `dev/selfcheck_playback_account_ui.py`
 - `dev/selfcheck_bili_builtin_recent.py`
 - `dev/selfcheck_match_dev_launch.py`
 - `dev/selfcheck_quick_child_occlusion.py`
@@ -547,6 +549,12 @@
 
 ### 版本说明
 
+- `docs/releases/RELEASE-v1.1.2.md`
+- `docs/releases/RELEASE-v1.1.1.md`
+- `docs/releases/RELEASE-v1.0.1.md`
+- `docs/releases/RELEASE-v1.0.md`
+- `docs/releases/RELEASE-v0.9.1.md`
+- `docs/releases/RELEASE-v0.9.md`
 - `docs/releases/RELEASE-v1.1.md`
 - `docs/releases/README.md`
 - `docs/releases/RELEASE-v0.1.md`

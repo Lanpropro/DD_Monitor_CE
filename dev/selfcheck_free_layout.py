@@ -2441,10 +2441,11 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertTrue(tile.isVisible())
         self.assertTrue(tools.live.handle.isVisible())
         QTest.mouseClick(tools.drawer.toggle, Qt.LeftButton)
+        QTest.qWait(QApplication.doubleClickInterval() + 80)
         self.assertFalse(tools.live.handle.isVisible())
         self.assertTrue(tile.isVisible())
         QTest.mouseClick(tools.drawer.toggle, Qt.LeftButton)
-        APP.processEvents()
+        QTest.qWait(QApplication.doubleClickInterval() + 80)
         grip = tools.live.handle
         start = grip.rect().center()
         end = start + QPoint(38, 17)

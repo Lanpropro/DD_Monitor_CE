@@ -12,8 +12,12 @@
 | 脚本 | 执行分类 |
 | --- | --- |
 | [selfcheck_playback_account_ui](../selfcheck_playback_account_ui.py) | `offline`；隔离平台状态、账号切换、等待取消、侧栏退出以及已安装插件入口 |
+| [selfcheck_pending_room_follow](../selfcheck_pending_room_follow.py) | 离屏单项；用模拟平台和临时数据验证待识别房间的关注及刷新 |
+| [selfcheck_bili_builtin_recent](../selfcheck_bili_builtin_recent.py) | `smoke` / `offline`；用合成目录和替身发送验证内置表情最近使用 |
+| [selfcheck_match_dev_launch](../selfcheck_match_dev_launch.py) | 本机开发插件单项；验证已安装比赛二路开发副本的 Qt Quick 与 D3D11 入口，以临时宿主代替个人设置，阻断真实媒体及网络 |
+| [selfcheck_quick_child_occlusion](../selfcheck_quick_child_occlusion.py) | Windows 原生单项；检查 Qt Quick 子窗口遮挡区移动，使用合成区域，无视频或账号 |
 
-本轮设置与竖屏专项均使用临时数据，不连接直播或读取账号：
+本轮设置与竖屏专项均使用临时数据，不连接直播或读取账号：本轮设置与竖屏专项均使用临时数据，不连接直播或读取账号：
 
 | 脚本 | 执行分类 |
 | --- | --- |
