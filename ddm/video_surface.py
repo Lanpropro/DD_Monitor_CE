@@ -32,7 +32,21 @@ class VideoCorner(BadgeSurface):
     def set_fitted(self, fitted):
         if self._fitted != fitted:
             self._fitted = fitted
+            extent = 12 + int(fitted)
+            self.setFixedSize(extent, extent)
             self.update()
+
+    def align_to_video(self, area, *, fitted):
+        self.set_fitted(fitted)
+        # Keep 12 logical pixels inside the picture and cover the fractional
+        # DPI rounding difference outside the edge of the video HWND.
+        pad = int(fitted)
+        x = area.right() + 1 + pad - self.width() if self.right else area.left() - pad
+        y = area.bottom() + 1 + pad - self.height() if self.bottom else area.top() - pad
+        if (x, y) != (self.x(), self.y()):
+            self.move(x, y)
+            if fitted and self.isVisible():
+                self.refresh_backdrop()
 
     def refresh_backdrop(self):
         self._backdrop_revision += 1
@@ -43,35 +57,63 @@ class VideoCorner(BadgeSurface):
 
     def _layered_render_key(self):
         if self._fitted:
-            return (self.geometry(), self.parentWidget().video.geometry(), theme.is_light(),
-                    self._backdrop_revision)
+            return (self.geometry(), self._native_video_rect(), theme.is_light(), self._backdrop_revision)
         return self.right, theme.is_light()
 
-    def _paint_fitted(self, painter):
+    def _logical_video_rect(self):
+        return QRectF(self.parentWidget().video.geometry().translated(-self.x(), -self.y()))
+
+    def _native_video_rect(self):
+        video = int(self.parentWidget().video.internalWinId())
+        corner = int(self.internalWinId())
+        if not video or not corner:
+            return self._logical_video_rect()
+        user32 = ctypes.windll.user32
+        user32.GetClientRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+        user32.MapWindowPoints.argtypes = (wintypes.HWND, wintypes.HWND,
+                                         ctypes.POINTER(wintypes.POINT), wintypes.UINT)
+        bounds = wintypes.RECT()
+        if not user32.GetClientRect(video, ctypes.byref(bounds)):
+            return self._logical_video_rect()
+        origin = wintypes.POINT()
+        user32.MapWindowPoints(video, corner, ctypes.byref(origin), 1)
+        scale = self.devicePixelRatioF()
+        return QRectF(origin.x / scale, origin.y / scale, bounds.right / scale, bounds.bottom / scale)
+
+    def _paint_fitted(self, painter, clip):
         tile = self.parentWidget()
-        scale = painter.device().devicePixelRatioF()
-        image = QImage(round(self.width() * scale), round(self.height() * scale),
-                       QImage.Format_ARGB32_Premultiplied)
-        image.setDevicePixelRatio(scale)
-        image.fill(theme.qcolor(theme.BG))
-        with QPainter(image) as corner:
-            backdrop = getattr(tile.parentWidget(), 'paint_tile_backdrop', None)
-            if backdrop is not None:
-                corner.save()
-                corner.translate(-self.x(), -self.y())
-                backdrop(tile, corner, self.geometry())
-                corner.restore()
-            # Cut this image only. The resulting partial pixels blend the real
-            # backdrop with the video, independent of the Win32 region grid.
-            corner.setRenderHint(QPainter.Antialiasing)
-            corner.setCompositionMode(QPainter.CompositionMode_DestinationOut)
-            clip = QRectF(tile.video.geometry().translated(-self.x(), -self.y()))
-            corner.fillPath(continuous_path(clip, 9), Qt.black)
-        painter.drawImage(0, 0, image)
+        painter.save()
+        painter.setClipRect(clip, Qt.IntersectClip)
+        painter.fillRect(clip, theme.qcolor(theme.BG))
+        backdrop = getattr(tile.parentWidget(), 'paint_tile_backdrop', None)
+        if backdrop is not None:
+            painter.save()
+            painter.translate(-self.x(), -self.y())
+            backdrop(tile, painter, self.geometry())
+            painter.restore()
+        # Blend the backdrop on the actual video pixels only. The outer
+        # guard stays transparent even when native geometry shifts by a pixel.
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setCompositionMode(QPainter.CompositionMode_DestinationOut)
+        painter.fillPath(continuous_path(clip, 9), Qt.black)
+        painter.restore()
+
+    def _render_layered(self, painter):
+        if self._fitted:
+            self._paint_fitted(painter, self._native_video_rect())
+        else:
+            super()._render_layered(painter)
 
     def _render_badge(self, painter):
         if self._fitted:
-            self._paint_fitted(painter)
+            scale = painter.device().devicePixelRatioF()
+            image = QImage(round(self.width() * scale), round(self.height() * scale),
+                           QImage.Format_ARGB32_Premultiplied)
+            image.setDevicePixelRatio(scale)
+            image.fill(Qt.transparent)
+            with QPainter(image) as corner:
+                self._paint_fitted(corner, self._logical_video_rect())
+            painter.drawImage(0, 0, image)
             return
         painter.setRenderHint(QPainter.Antialiasing)
         if self.right:

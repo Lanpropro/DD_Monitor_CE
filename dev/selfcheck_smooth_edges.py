@@ -1,4 +1,5 @@
 """Corner selection markers and native loading pills render correctly."""
+import math
 import os
 from pathlib import Path
 import sys
@@ -8,7 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -107,10 +108,7 @@ class SmoothEdges(unittest.TestCase):
         try:
             for right, bottom in ((False, False), (True, False), (False, True), (True, True)):
                 corner = VideoCorner(tile, right=right, bottom=bottom)
-                corner.set_fitted(True)
-                rect = tile.video.geometry()
-                corner.move(rect.right() - corner.width() + 1 if right else rect.x(),
-                            rect.bottom() - corner.height() + 1 if bottom else rect.y())
+                corner.align_to_video(tile.video.geometry(), fitted=True)
                 expected = QColor(corner.x() % 255, corner.y() % 255, 137)
                 for scale in (1, 1.25, 1.5, 1.75, 2):
                     with self.subTest(right=right, bottom=bottom, scale=scale):
@@ -118,15 +116,77 @@ class SmoothEdges(unittest.TestCase):
                         with QPainter(image) as painter:
                             corner._render_badge(painter)
                         x_max, y_max = image.width() - 1, image.height() - 1
-                        outside = image.pixelColor(x_max if right else 0, y_max if bottom else 0)
-                        inside = image.pixelColor(0 if right else x_max, 0 if bottom else y_max)
-                        self.assertEqual(outside, expected)
-                        self.assertEqual(inside.alpha(), 0)
+                        edge = corner._logical_video_rect()
+                        x = math.floor(edge.right() * scale) - 1 if right else math.ceil(edge.left() * scale)
+                        y = math.floor(edge.bottom() * scale) - 1 if bottom else math.ceil(edge.top() * scale)
+                        self.assertEqual(image.pixelColor(x, y), expected)
+                        self.assertEqual(image.pixelColor(x_max if right else 0, y_max if bottom else 0).alpha(), 0)
+                        self.assertEqual(image.pixelColor(0 if right else x_max, 0 if bottom else y_max).alpha(), 0)
                         alphas = (image.pixelColor(x, y).alpha()
                                   for y in range(image.height()) for x in range(image.width()))
                         self.assertGreater(sum(0 < alpha < 255 for alpha in alphas), 3)
         finally:
             owner.deleteLater()
+
+    def test_fitted_corners_cover_the_native_edge_after_a_wall_move(self):
+        if APP.platformName() != 'windows':
+            self.skipTest('Windows native video and corner bounds')
+        import ctypes
+        from ctypes import wintypes
+        from types import SimpleNamespace
+        from ddm.wall_widgets import WallGrid
+
+        get_bounds = ctypes.windll.user32.GetWindowRect
+        get_bounds.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+
+        def bounds(widget):
+            rect = wintypes.RECT()
+            self.assertTrue(get_bounds(int(widget.winId()), ctypes.byref(rect)))
+            return rect
+
+        owner = QWidget(None, Qt.Tool | Qt.WindowDoesNotAcceptFocus)
+        owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        owner.setGeometry(-3000, -3000, 1850, 850)
+        owner.settings = {'windowed_transparent_controls': True, 'windowed_auto_hide_controls': True}
+        wall = WallGrid([{'room_id': '15', 'uname': 'Fixture', 'live': True}], '1x1', owner)
+        wall.setGeometry(owner.rect())
+        tile = wall.tiles[0]
+        owner.players = {tile: SimpleNamespace(video_fits_16_9=True)}
+        theme.apply('dark')
+        try:
+            owner.show()
+            tile.set_video_active(True)
+            APP.processEvents()
+            images = {}
+            for corner in tile.video_corners:
+                transfer = corner._copy_layered_pixels
+
+                def record(image, destination, widget=corner, copy=transfer):
+                    images[widget] = image.copy()
+                    copy(image, destination)
+
+                corner._copy_layered_pixels = record
+            for x in (13, 541, 1081):
+                for width in (648, 649, 650, 651, 736, 737):
+                    with self.subTest(x=x, width=width, scale=tile.devicePixelRatioF()):
+                        tile.setGeometry(x, 19, width, 430)
+                        images.clear()
+                        wall.refresh_fitted_video_corners()
+                        APP.processEvents()
+                        video = bounds(tile.video)
+                        for corner in tile.video_corners:
+                            outside = bounds(corner)
+                            x_pixel = video.right - 1 if corner.right else video.left
+                            y_pixel = video.bottom - 1 if corner.bottom else video.top
+                            point = QPoint(x_pixel - outside.left, y_pixel - outside.top)
+                            image = images[corner]
+                            self.assertTrue(image.rect().contains(point), 'Uncovered physical video pixel')
+                            self.assertEqual(image.pixelColor(point).alpha(), 255)
+                            guard = point + QPoint(1 if corner.right else -1, 0)
+                            if image.rect().contains(guard):
+                                self.assertEqual(image.pixelColor(guard).alpha(), 0)
+        finally:
+            owner.close()
 
     def test_corner_marker_has_an_empty_ring_and_fills_when_selected(self):
         marker = NavSelectionCheck()

@@ -521,14 +521,8 @@ class TilePresentation:
                                    VideoCorner(host, right=True, bottom=True))
         area = host.video.geometry()
         for corner in host.video_corners:
-            x = area.right() - corner.width() + 1 if corner.right else area.x()
-            y = area.bottom() - corner.height() + 1 if corner.bottom else area.y()
-            moved = corner.x() != x or corner.y() != y
-            corner.set_fitted(adapted)
-            corner.move(x, y)
+            corner.align_to_video(area, fitted=adapted)
             corner.setVisible(not square_corners and (adapted or not corner.bottom))
-            if adapted and moved and corner.isVisible():
-                corner.refresh_backdrop()
         round_bottom = adapted or host.bottom.windowed_overlay
         key = (host.video.width(), host.video.height(), host.devicePixelRatioF(),
                square_corners, round_bottom, adapted, int(host.video.internalWinId()))
