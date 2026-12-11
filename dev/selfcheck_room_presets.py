@@ -806,7 +806,7 @@ def check_custom_grid_inheritance(app):
     print('PASS: inherited geometry, compact reset, setting persistence and editor precedence for custom grids')
 
 
-def check_joint_snap_grid_avoidance():
+def check_snap_grid_collision_geometry():
     from ddm import snap_grid_moves
 
     source = (0, 0, 2, 2)
@@ -815,6 +815,10 @@ def check_joint_snap_grid_avoidance():
     fixed = [(3, 2, 1, 2), (2, 0, 2, 1), (0, 3, 3, 1), (2, 1, 2, 1)]
     assert snap_grid_moves.avoid(4, source, target, obstacles, fixed) == ((2, 2, 1, 1), (0, 0, 2, 1))
     assert snap_grid_moves.avoid(4, source, target, obstacles, [*fixed, (2, 2, 1, 1)]) is None
+    assert snap_grid_moves.small_tile_exchange_areas(source, target, ((0, 2, 1, 1), (1, 2, 1, 1))) == (
+        (0, 2, 2, 1), (0, 0, 2, 1))
+    diagonal = ((1, 2, 1, 1), (2, 1, 1, 1), (2, 2, 1, 1))
+    assert snap_grid_moves.small_tile_exchange_areas(source, (1, 1, 2, 2), diagonal) is None
 
 
 def check_full_snap_grid_swaps(app):
@@ -1183,7 +1187,7 @@ def main():
         check_snap_grid_and_other_presets(app)
         check_custom_grid_entry_and_double_click_order(app)
         check_custom_grid_inheritance(app)
-        check_joint_snap_grid_avoidance()
+        check_snap_grid_collision_geometry()
         check_full_snap_grid_swaps(app)
         check_portrait_live_defaults(app)
         check_auto_portrait_owner_on_layout_switch(app)

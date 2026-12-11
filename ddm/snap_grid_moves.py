@@ -61,6 +61,21 @@ def swap_positions(source, other):
         yield tuple(a), tuple(b)
 
 
+def small_tile_exchange_areas(source, target, small_tiles):
+    """Match a filled incoming rectangle to the equal rectangle freed by a move."""
+    if not small_tiles or any(rect[2:] != (1, 1) for rect in small_tiles):
+        return None
+    previous, next_tiles = tiles_in(source), tiles_in(target)
+    vacated = previous - next_tiles
+    if len(vacated) != len(small_tiles) or {rect[:2] for rect in small_tiles} != next_tiles - previous:
+        return None
+    incoming = bounds(small_tiles)
+    destination = bounds([(*point, 1, 1) for point in vacated])
+    if incoming[2:] == destination[2:] and len(vacated) == destination[2] * destination[3]:
+        return incoming, destination
+    return None
+
+
 def avoid(size, source, target, obstacles, fixed):
     """Find a joint placement for the blocks directly obstructing the target."""
     dy, dx = target[0] - source[0], target[1] - source[1]
