@@ -1,7 +1,7 @@
 """Collapsible wall drawing tools hosted beside the account row during editing."""
 import re
 
-from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QButtonGroup, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea, QSizePolicy, QSpinBox, QToolButton,
@@ -237,6 +237,8 @@ class DrawerHandle(QAbstractButton):
         self.setAttribute(Qt.WA_Hover)
         self.press_at = None
         self.dragging = False
+        self.single_click = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer)
+        self.single_click.timeout.connect(self.click)
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -268,11 +270,21 @@ class DrawerHandle(QAbstractButton):
             delta = self.press_at - self.pointer(event)
             if self.dragging or abs(delta) >= QApplication.startDragDistance():
                 self.dragging = True
+                self.single_click.stop()
                 self.drawer.slide.stop()
                 self.drawer.body.show()
                 self.drawer.set_extent(round(max(0, min(self.drawer.open_extent(), self.start_extent+delta))))
                 return
         super().mouseMoveEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() != Qt.LeftButton:
+            return super().mouseDoubleClickEvent(event)
+        self.single_click.stop()
+        self.press_at = None
+        self.setDown(False)
+        self.click()
+        event.accept()
 
     def mouseReleaseEvent(self, event):
         if self.dragging and event.button() == Qt.LeftButton:
@@ -282,6 +294,13 @@ class DrawerHandle(QAbstractButton):
             self.drawer.toggle_tools(self.isChecked())
             self.dragging = False
             self.press_at = None
+            return
+        if event.button() == Qt.LeftButton and self.isDown() and self.hitButton(event.position().toPoint()):
+            # Keep the handle under the pointer during the double-click interval.
+            self.setDown(False)
+            self.press_at = None
+            self.single_click.start(QApplication.doubleClickInterval())
+            event.accept()
             return
         self.press_at = None
         super().mouseReleaseEvent(event)
@@ -375,6 +394,7 @@ class DrawingDrawer(QFrame):
             return
         sb.removeEventFilter(self)
         self.slide.stop()
+        self.toggle.single_click.stop()
         self.target_extent = -1
         sb.collapsedChanged.disconnect(self.sidebar_collapsed)
         sb.sideChanged.disconnect(self.sync_orientation)
@@ -414,6 +434,7 @@ class DrawingDrawer(QFrame):
         self.body.setMaximumSize(16_777_215, 16_777_215)
         self.toggle.setMinimumSize(0, 0)
         self.toggle.setMaximumSize(16_777_215, 16_777_215)
+        self.toggle.single_click.stop()
         self.toggle.press_at = None
         self.toggle.dragging = False
         self.toggle.setDown(False)
@@ -460,7 +481,7 @@ class DrawingDrawer(QFrame):
             self.setFixedHeight(26 if sb.collapsed else sb.scroll.minimumHeight())
         expanded = self.toggle.isChecked() and not sb.collapsed
         label = '收起绘制工具' if expanded else '展开绘制工具'
-        self.toggle.setToolTip(label)
+        self.toggle.setToolTip(label + ' · 双击也可切换')
         self.toggle.setAccessibleName(label)
         target = self.open_extent() if expanded else 0
         if target == self.target_extent:

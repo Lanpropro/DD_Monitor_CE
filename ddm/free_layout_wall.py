@@ -6,8 +6,8 @@ import re
 from PySide6.QtCore import QIODevice, QRect, QRectF, QSaveFile
 
 from .data_paths import user_home
-from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, decode_panes, encode,
-                          layout_aspect, moved, problem, read_drawing, remove)
+from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, convert_video_to_chat, decode_panes, encode,
+                          layout_aspect, moved, problem, read_drawing)
 from .free_layout_adapt import adapt_collapsed, adapt_single_video
 
 PAGE_KEY = re.compile(r'free:([0-9a-f]{32}):(landscape|portrait)')
@@ -124,7 +124,7 @@ class FreePage:
             raise ValueError('请先解锁要切换的画面格')
         number = max((p.number for p in self.panes if p.kind == '弹幕'), default=0) + 1
         chat = replace(video, kind='弹幕', number=number)
-        panes = [*remove(self.panes, cell), chat]
+        panes = convert_video_to_chat(self.panes, video.number, number)
         candidate = replace(self, collapsed=None).with_panes(panes)
         if self.collapsed is None:
             return candidate

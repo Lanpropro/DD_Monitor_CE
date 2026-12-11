@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import layouts, theme
+from .free_layout_draft import DRAFT_CARD, DrawingDraft
 from .panel_resize import resize_edges, resized_rect, set_resize_cursor
 from .ui import ActionButton, ElidedLabel, NavigationButton, SegmentedControl, TitleLabel
 
@@ -48,6 +49,12 @@ class LayoutPicker(QFrame):
         self.presets_page = None
         self.custom_layouts_page = None
         self.layout_presets = getattr(presets_host, 'layout_presets', None)
+        self.drawing_draft = None
+        if self.layout_presets is not None:
+            try:
+                self.drawing_draft = DrawingDraft.load(self.layout_presets.free.directory)
+            except (ValueError, OSError):
+                pass
         self.edit_button = None
 
         outer = QVBoxLayout(self)
@@ -161,6 +168,8 @@ class LayoutPicker(QFrame):
         cards, sections = [], []
         if name == layouts.CUSTOM_GRID_GROUP:
             group = list(group)
+            if self.layout_presets is not None:
+                group.append(dict(id=DRAFT_CARD, name='继续绘制', hint='退出时自动保留绘制草稿，可另存为新预设'))
             for key, page in self._free_pages.items():
                 direction = '竖屏' if layouts.is_portrait_layout(key) else '横屏'
                 group.append(dict(id=key, name=f'{page.name} · {direction}',
@@ -176,7 +185,7 @@ class LayoutPicker(QFrame):
             button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             button.setIconSize(self._portrait_icon_size if item.get('portrait') else self._icon_size)
             button.setText(item['name'])
-            button.setCheckable(True)
+            button.setCheckable(item['id'] != DRAFT_CARD)
             button.setChecked(item['id'] == current)
             button.setProperty('layoutId', item['id'])
             button.setProperty('layoutSection', section)
@@ -184,7 +193,7 @@ class LayoutPicker(QFrame):
             if (item['id'] == current and layouts.capacity(current) > 1 and not layouts.snap_grid_size(current)
                     and not self._has_override(current)):
                 button.setToolTip(button.toolTip() + '\n再次点击恢复默认比例')
-            if self.layout_presets is not None:
+            if self.layout_presets is not None and item['id'] != DRAFT_CARD:
                 shortcut = self.layout_presets.overrides.get(item['id'], {}).get('shortcut')
                 if shortcut and self.layout_presets.shortcuts().get(shortcut) == item['id']:
                     button.setToolTip(button.toolTip() + '\n快捷键：' + shortcut)
@@ -223,7 +232,7 @@ class LayoutPicker(QFrame):
         row = column = 0
         drawn = 0
         for card in cards:
-            if card.property('layoutId') in self._free_pages:
+            if card.property('layoutId') == DRAFT_CARD or card.property('layoutId') in self._free_pages:
                 self._drawn_grid.addWidget(card, drawn // columns, drawn % columns)
                 drawn += 1
                 continue
@@ -320,6 +329,15 @@ class LayoutPicker(QFrame):
         for cards in self._cards.values():
             for card in cards:
                 key = card.property('layoutId')
+                if key == DRAFT_CARD:
+                    from .free_layout_editor import thumbnail
+                    draft = self.drawing_draft
+                    direction = draft.direction if draft else '横屏'
+                    page = draft.pages[direction] if draft else []
+                    if draft and draft.collapsed:
+                        page = draft.compact_pages.get(direction, page)
+                    card.setIcon(thumbnail(page, direction == '竖屏'))
+                    continue
                 if key in self._free_pages:
                     from .free_layout_editor import thumbnail
                     host = self.layout_presets.host
@@ -379,11 +397,11 @@ class LayoutPicker(QFrame):
         self._choosing_edit = not self._choosing_edit
         self._update_edit_button()
 
-    def _open_free_layout(self, *, key=None):
+    def _open_free_layout(self, *, key=None, draft=False):
         from .free_layout_editor import FreeLayoutEditor
         host = self.layout_presets.host
         self.close()
-        FreeLayoutEditor.open_on_wall(host, key)
+        FreeLayoutEditor.open_on_wall(host, key, draft=draft)
 
     def _open_free_live_tools(self):
         from .free_layout_editor import FreeLayoutEditor
@@ -416,6 +434,9 @@ class LayoutPicker(QFrame):
         return [card.property('layoutId') for card in self._cards[self.group()]]
 
     def _choose(self, layout_id: str) -> None:
+        if layout_id == DRAFT_CARD:
+            self._open_free_layout(draft=True)
+            return
         if layout_id in self._free_pages:
             if self._choosing_edit:
                 self._open_free_layout(key=layout_id)

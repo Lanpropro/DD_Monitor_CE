@@ -16,6 +16,7 @@ from ddm import layouts, theme
 from ddm.free_layout import CollapsedLayout, Pane, decode, demo, encode, insert_style, moved, problem, read_drawing, remove
 from ddm.free_layout_adapt import adapt_collapsed
 from ddm.free_layout_editor import FreeLayoutEditor, capture_wall
+from ddm.free_layout_draft import DRAFT_CARD, DrawingDraft
 from ddm.free_layout_wall import FreeLayouts, FreePage
 from ddm.motion import AnimatedDialog
 from ddm.settings_window import SettingsTitleBar
@@ -1204,8 +1205,10 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertEqual(heading.mapTo(viewport, QPoint()).x(),
                              builtin_heading.mapTo(viewport, QPoint()).x())
             self.assertGreater(p.free_layout.x(), heading.geometry().right())
+            builtin = next(card for card in p._cards[group] if card.property('layoutId') == 'custom_grid9')
             self.assertGreater(p.drawn_header.mapTo(viewport, QPoint()).y(),
-                               p._cards[group][-1].mapTo(viewport, p._cards[group][-1].rect().bottomLeft()).y())
+                               builtin.mapTo(viewport, builtin.rect().bottomLeft()).y())
+            self.assertEqual(p._drawn_grid.itemAtPosition(0, 0).widget().property('layoutId'), DRAFT_CARD)
         self.assertIn('custom_grid9', p.card_ids())
         p.set_group('普通布局')
         self.assertFalse(p.free_layout.isVisible())
@@ -1882,6 +1885,118 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertTrue(preview.use_layout.isHidden())
         e.cancel()
 
+    def open_drawing_draft(self, host):
+        host.sidebar.open_layout_picker()
+        picker = host.sidebar._picker
+        picker.set_group(layouts.CUSTOM_GRID_GROUP)
+        card = next(card for card in picker._cards[picker.group()] if card.property('layoutId') == DRAFT_CARD)
+        first_drawn = picker._drawn_grid.itemAtPosition(0, 0)
+        self.assertIs(first_drawn.widget(), card)
+        QTest.mouseClick(card, Qt.LeftButton)
+        APP.processEvents()
+        editor = host.plugins._workspace_pages.active[1]
+        self.assertTrue(editor.drawing_draft)
+        return editor
+
+    def test_draft_resumes_exact_layout_and_each_save_creates_a_new_preset(self):
+        host = self.host(2, '2x2')
+        panes = [Pane('画面', 1, (0, 0, 650, 1000)), Pane('弹幕', 1, (650, 0, 1000, 1000), 1)]
+        old_key, _, old_file = self.save_design(host, panes)
+        old_contents = old_file.read_bytes()
+        editor = self.open_drawing_draft(host)
+        editor.name.setText('接着画')
+        editor.commit_edit(panes, 0, {1: '101'})
+        editor.views.setValue('竖屏')
+        portrait = [Pane('画面', 1, (0, 0, 1000, 710)), Pane('弹幕', 1, (0, 710, 1000, 1000), 1)]
+        editor.commit_edit(portrait, 0, {1: '102'})
+        editor.layout_variant.setValue('collapsed')
+        compact = [replace(p, box=box) for p, box in zip(portrait, ((0, 0, 1000, 600), (0, 600, 1000, 1000)))]
+        editor.commit_edit(compact, 0)
+        editor.cancel()
+        self.assertIsNone(host.plugins._workspace_pages.active)
+        self.assertEqual(set(host.layout_presets.free.available()), {old_key})
+        self.assertEqual(list(self.directory.glob('*.json')), [old_file])
+
+        resumed = self.open_drawing_draft(host)
+        self.assertEqual(resumed.name.text(), '接着画')
+        self.assertEqual(resumed.pages, {'横屏': panes, '竖屏': portrait})
+        self.assertEqual(resumed.placements, {'横屏': {1: '101'}, '竖屏': {1: '102'}})
+        self.assertEqual(resumed.direction, '竖屏')
+        self.assertTrue(resumed.edit_collapsed)
+        self.assertEqual(resumed.panes, compact)
+        for expected_count in (2, 3):
+            self.assertIsNone(resumed.path)
+            resumed.save_button.click()
+            self.assertIsNone(host.plugins._workspace_pages.active)
+            self.assertEqual(len(list(self.directory.glob('*.json'))), expected_count)
+            self.assertEqual(old_file.read_bytes(), old_contents)
+            resumed = self.open_drawing_draft(host)
+            self.assertEqual(resumed.panes, compact)
+        resumed.cancel()
+
+    def test_exit_application_preserves_even_an_unfinished_drawing(self):
+        host = self.host(1, '2x2')
+        editor = self.open_drawing_draft(host)
+        panes = [Pane('画面', 1, (10, 10, 510, 610)), Pane('画面', 2, (10, 10, 510, 610))]
+        editor.commit_edit(panes, 1, {1: '101'})
+        self.assertTrue(problem(editor.panes))
+        self.assertTrue(host.close())
+        saved = DrawingDraft.load(self.directory)
+        self.assertEqual(saved.pages['横屏'], panes)
+        self.assertEqual(saved.placements['横屏'], {1: '101'})
+        self.assertFalse(list(self.directory.glob('*.json')))
+        reopened = self.open_drawing_draft(self.host(1, '2x2'))
+        self.assertEqual(reopened.panes, panes)
+        reopened.cancel()
+
+    def test_convert_selected_preserves_both_variant_boxes_and_undo_restores_rooms(self):
+        host = self.host(2, '2x2')
+        editor = self.open_drawing_draft(host)
+        first = Pane('画面', 1, (0, 0, 600, 700), group=1)
+        second = Pane('画面', 2, (600, 0, 1000, 1000))
+        chat = Pane('弹幕', 1, (0, 700, 600, 1000), 1, group=1)
+        expanded = [first, second, chat]
+        editor.commit_edit(expanded, 0, {1: '101', 2: '102'})
+        editor.layout_variant.setValue('collapsed')
+        compact = [replace(p, box=box) for p, box in zip(expanded,
+                   ((0, 0, 520, 600), (520, 0, 1000, 1000), (0, 600, 520, 1000)))]
+        editor.commit_edit(compact, 0)
+        self.assertTrue(editor.convert_video.isEnabled())
+        QTest.mouseClick(editor.convert_video, Qt.LeftButton)
+        converted = editor.panes[editor.canvas.index]
+        self.assertEqual((converted.kind, converted.box, converted.group), ('弹幕', compact[0].box, 1))
+        self.assertEqual(editor.pages['横屏'][0].box, first.box)
+        self.assertEqual(editor.pages['横屏'][2].source, 0)
+        self.assertEqual(editor.placements['横屏'], {2: '102'})
+        self.assertFalse(editor.convert_video.isEnabled())
+        editor.undo()
+        self.assertEqual(editor.pages['横屏'], expanded)
+        self.assertEqual(editor.panes, compact)
+        self.assertEqual(editor.placements['横屏'], {1: '101', 2: '102'})
+        editor.cancel()
+
+    def test_handle_double_click_toggles_full_extent_once(self):
+        host = self.host(0, '2x2')
+        with patch('ddm.motion.enabled', return_value=False):
+            for direction in ('landscape', 'portrait'):
+                with self.subTest(direction=direction):
+                    host._build_arrangement(direction)
+                    editor = self.open_drawing_draft(host)
+                    drawer, handle = editor.drawer, editor.drawer.toggle
+                    self.assertEqual(drawer.extent(), drawer.open_extent())
+                    for expanded in (False, True):
+                        QTest.mouseClick(handle, Qt.LeftButton)
+                        self.assertEqual(drawer.body.isVisible(), not expanded)
+                        QTest.mouseDClick(handle, Qt.LeftButton)
+                        QTest.mouseRelease(handle, Qt.LeftButton)
+                        self.assertFalse(handle.single_click.isActive())
+                        self.assertEqual(drawer.body.isVisible(), expanded)
+                        self.assertEqual(drawer.extent(), drawer.open_extent() if expanded else 0)
+                    QTest.mouseClick(handle, Qt.LeftButton)
+                    QTest.qWait(QApplication.doubleClickInterval() + 50)
+                    self.assertFalse(drawer.body.isVisible())
+                    editor.cancel()
+
     def test_drawer_slide_reverses_without_jumping(self):
         w = self.host(0, '2x2')
         with patch('ddm.motion.enabled', return_value=True):
@@ -2228,7 +2343,7 @@ class PlaybackWallTests(unittest.TestCase):
         picker = w.sidebar._picker
         QTest.mouseClick(picker.tabs.buttons[layouts.CUSTOM_GRID_GROUP], Qt.LeftButton)
         APP.processEvents()
-        self.assertEqual(picker.card_ids(), ['custom_grid9', 'custom_grid16', key])
+        self.assertEqual(picker.card_ids(), ['custom_grid9', 'custom_grid16', DRAFT_CARD, key])
         QTest.mouseClick(picker._cards[picker.group()][-1], Qt.LeftButton)
         self.assertFalse(picker.isVisible())
         self.assertEqual(wall.layout_id, key)
@@ -2410,10 +2525,10 @@ class PlaybackWallTests(unittest.TestCase):
         tools = self.open_live_tools(w)
         self.assertTrue(tile.isVisible())
         self.assertTrue(tools.live.handle.isVisible())
-        QTest.mouseClick(tools.drawer.toggle, Qt.LeftButton)
+        tools.drawer.toggle.click()
         self.assertFalse(tools.live.handle.isVisible())
         self.assertTrue(tile.isVisible())
-        QTest.mouseClick(tools.drawer.toggle, Qt.LeftButton)
+        tools.drawer.toggle.click()
         APP.processEvents()
         grip = tools.live.handle
         start = grip.rect().center()
@@ -2455,6 +2570,26 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertTrue(tools.drawer.isVisible())
         w.window_layout.on_layout_changed('2x2')
         self.assertTrue(tools.isHidden())
+
+    def test_live_tools_convert_selected_video_without_moving_the_other_room(self):
+        host = self.host(2, '2x2')
+        left = Pane('画面', 1, (0, 0, 600, 1000))
+        right = Pane('画面', 2, (600, 0, 1000, 1000))
+        key, _, path = self.save_design(host, [left, right])
+        self.assertTrue(host.layout_presets.apply(key))
+        original = path.read_bytes()
+        survivor = host.wall.tiles[1]
+        player = host.players[survivor] = Mock()
+        editor = self.open_live_tools(host)
+        editor.sync(0)
+        self.assertTrue(editor.convert_video.isEnabled())
+        QTest.mouseClick(editor.convert_video, Qt.LeftButton)
+        video, chat = host.wall.free_page.panes
+        self.assertEqual(video, right)
+        self.assertEqual((chat.kind, chat.box), ('弹幕', left.box))
+        self.assertIs(host.wall.tiles[0], survivor)
+        self.assertIs(host.players[survivor], player)
+        self.assertEqual(path.read_bytes(), original)
 
     def test_live_drawing_adds_a_real_tile_with_normal_room_and_vod_drop_routes(self):
         from ddm.plugin_controls import TileControl
