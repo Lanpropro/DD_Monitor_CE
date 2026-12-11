@@ -12,7 +12,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
@@ -714,6 +714,48 @@ class BlockingTests(unittest.TestCase):
                     self.assertEqual(check_height(), (collapsed_height, collapsed_scroll))
                     editor.scope.buttons['global'].click()
                     self.assertEqual(check_height(), (initial_height, initial_scroll))
+        finally:
+            dialog.auto_save.stop()
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_level_scope_switch_paints_only_final_scroll_geometry(self):
+        rooms = {str(room): {'name': f'测试主播 {room}', 'folder': f'分组 {room // 15}'}
+                 for room in range(2001, 2080)}
+        self.window.settings[BILI_LEVEL_SETTING] = {'rooms': {'2001': {}, '2002': {}}}
+        with patch.object(self.window.settings_control, 'streamer_rooms', return_value=rooms):
+            dialog = self.window._create_settings_dialog()
+        try:
+            dialog.resize(1220, 800)
+            dialog.show()
+            dialog.nav.setCurrentRow(2)
+            QTest.qWait(65)
+            page = dialog._loaded_pages[2]
+            scope = page.bili_levels.scope
+            viewport = page.scroll.viewport()
+            content = page.scroll.widget()
+            bar = page.scroll.verticalScrollBar()
+            bar.setValue(scope.mapTo(content, QPoint()).y() - viewport.height() // 2)
+            QTest.qWait(30)
+            anchor = scope.mapTo(viewport, QPoint()).y()
+            painted = []
+
+            class Paints(QObject):
+                def eventFilter(self, watched, event):
+                    if event.type() == QEvent.Paint:
+                        painted.append((scope.value(), scope.mapTo(viewport, QPoint()).y(), bar.maximum()))
+                    return False
+
+            observer = Paints(viewport)
+            viewport.installEventFilter(observer)
+            for target in ('room', 'global') * 3:
+                with self.subTest(scope=target):
+                    painted.clear()
+                    QTest.mouseClick(scope.buttons[target], Qt.LeftButton)
+                    QTest.qWait(60)
+                    self.assertEqual(scope.value(), target)
+                    self.assertEqual({y for _, y, _ in painted}, {anchor})
+                    self.assertEqual({maximum for mode, _, maximum in painted if mode == target}, {bar.maximum()})
         finally:
             dialog.auto_save.stop()
             dialog.close()

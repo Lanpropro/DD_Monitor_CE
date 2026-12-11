@@ -1,5 +1,5 @@
 """Danmaku settings presentation; the page owns controls, previews and saved values."""
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QTimer, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 from . import config, theme
@@ -533,6 +533,9 @@ class DanmakuSettingsPage(QWidget):
             self.bili_levels.layout().activate()
             self.sections.section('blocking').grid.invalidate()
             self.sections.refresh_section('blocking')
+            # Settle the page layout and scroll range before showing the next frame.
+            self.scroll.widget().layout().activate()
+            QCoreApplication.sendEvent(self.scroll, QEvent(QEvent.Type.LayoutRequest))
         finally:
             self.scroll.setUpdatesEnabled(True)
 
