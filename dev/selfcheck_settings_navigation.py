@@ -62,6 +62,12 @@ class SettingsNavigationTests(unittest.TestCase):
         search.setText('防')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['general'], '播放与声音', '防熄屏'))
+        search.setText('B 站观看时长上报')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['general'], '播放与声音', 'B 站观看时长上报'))
+        search.setText('观看时长上报范围')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['general'], '播放与声音', '观看时长上报范围'))
         search.setText('外观')
         self.assertEqual(search.results.item(0).text(), '没有匹配的设置项')
         search.setText('shi pin ma lv')

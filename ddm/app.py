@@ -468,6 +468,9 @@ class MainWindow(QMainWindow):
         for entry, reason in self.plugins.skipped:
             print(f"[插件] 跳过 {entry}：{reason}", file=sys.stderr, flush=True)
         self._tray = SystemTray(self)
+        from .bili_viewing_playback import BiliViewingPlayback
+        self.bili_viewing = BiliViewingPlayback(self)
+        self.bili_viewing.configure(self.settings['bili_viewing_report'], self.settings['bili_viewing_scope'])
         QTimer.singleShot(0, lambda: self.plugins.emit(plugin_api.EVENT_STARTED))
 
         QTimer.singleShot(0, self._start_startup_tiles)
@@ -877,6 +880,7 @@ class MainWindow(QMainWindow):
         self._fullscreen_cursor.stop()
         # 先关闭独立设置界面；迟到回调不得访问正在释放的播放器。
         self._closing = True
+        self.bili_viewing.configure(False)
         self.screen_awake.set_enabled(False)
         self.dpi_control.cancel()
         if getattr(self, "_settings_process", None) is not None:
