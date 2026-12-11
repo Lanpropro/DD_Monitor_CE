@@ -71,6 +71,9 @@ class SettingsNavigationTests(unittest.TestCase):
         search.setText('观看时长上报范围')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['general'], '播放与声音', '观看时长上报范围'))
+        search.setText('最低直播荣耀等级')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['danmaku'], '屏蔽管理', '最低直播荣耀等级'))
         search.setText('外观')
         self.assertEqual(search.results.item(0).text(), '没有匹配的设置项')
         search.setText('shi pin ma lv')

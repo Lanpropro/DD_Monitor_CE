@@ -40,7 +40,7 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         if url.endswith("/finger/spi"):
             payload = {"code": 0, "data": {"b_3": "fixture-browser"}}
         elif url.endswith("/room_init"):
-            payload = {"code": 0, "data": {"room_id": 123}}
+            payload = {"code": 0, "data": {"room_id": 123, "uid": 345}}
         elif url.endswith("/getDanmuInfo"):
             if kwargs.get("cookies", {}).get("buvid3") != "fixture-browser":
                 payload = {"code": -352}
@@ -64,6 +64,7 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(bili.requests, "get", self.config_get), \
                 patch.object(bili, "_wbi_key", return_value="fixture-wbi-key"):
             client = await self.connect()
+            self.assertEqual(client.room_owner_uid, 345)
             socket = Socket()
             client._websocket = socket
             await client._send_auth()
@@ -90,8 +91,8 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_lookup_failure_can_recover_on_next_attempt(self):
         client = _Client(123, session=self.session)
         with patch.object(bili, "ensure_buvid3", return_value="fixture-browser"), \
-                patch.object(bili, "danmaku_conf", side_effect=[(123, "", []),
-                             (123, "new-token", [{"host": "example.invalid", "wss_port": 443}])]):
+                patch.object(bili, "danmaku_conf", side_effect=[(123, "", [], 0),
+                             (123, "new-token", [{"host": "example.invalid", "wss_port": 443}], 345)]):
             with self.assertRaises(aiohttp.ClientConnectionError):
                 await client._on_before_ws_connect(0)
             await client._on_before_ws_connect(1)
