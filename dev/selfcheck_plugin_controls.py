@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import shiboken6
 
 os.environ.setdefault('DDM_NO_SAVE', '1')
@@ -94,6 +94,52 @@ class ControlsTests(unittest.TestCase):
         first.set_room({'room_id': '11'})
         self.assertEqual(self.controls[0].rooms, [empty_room, {'room_id': '11'}])
         self.assertFalse(self.controls[0].widget.isHidden())
+
+    def test_startup_attachment_finishes_one_layout_before_returning(self):
+        events = []
+
+        class Editor(api.TileControl):
+            def __init__(self, ctx, key):
+                super().__init__(QLineEdit(ctx.parent), minimum_width=90)
+                self.ctx, self.key = ctx, key
+                events.append(('factory', key, ctx.room['room_id']))
+                ctx.invalidate_layout()
+
+            def set_room(self, room):
+                events.append(('room', self.key, room['room_id']))
+                self.widget.setVisible(True)
+                self.ctx.invalidate_layout()
+
+        self.manager.register_tile_control('demo', 'low', lambda ctx: Editor(ctx, 'low'))
+        self.manager.register_tile_control('demo', 'high', lambda ctx: Editor(ctx, 'high'), priority=100)
+        tile = Tile({'room_id': '12'})
+        self.tiles.append(tile)
+        tile.resize(900, 400)
+        tile._layout_areas()
+        layout_bar = tile._layout_bottom_controls
+
+        def layout():
+            events.append(('layout', tuple(e.key for e in tile._plugin_controls.entries)))
+            layout_bar()
+
+        with patch.object(tile, '_layout_bottom_controls', side_effect=layout) as relayout:
+            self.manager.attach_tile(tile, startup=True)
+            self.assertEqual(events, [
+                ('factory', 'low', '12'), ('room', 'low', '12'),
+                ('factory', 'high', '12'), ('room', 'high', '12'),
+                ('layout', ('high', 'low')),
+            ])
+            entries = tile._plugin_controls.entries
+            self.assertTrue(all(not entry.wrapper.isHidden() for entry in entries))
+            self.assertTrue(all(entry.wrapper.width() >= 90 for entry in entries))
+            relayout.reset_mock()
+            self.manager.attach_tile(tile, startup=True)
+            relayout.assert_not_called()
+            entries[0].context.invalidate_layout()
+            relayout.assert_called_once_with()
+            relayout.reset_mock()
+            self.register(owner='late')
+            relayout.assert_called_once_with()
 
     def test_equal_tiles_share_volume_style_across_pixel_rounding(self):
         wall = WallGrid([], layout_id='1x2')
@@ -190,6 +236,7 @@ class ControlsTests(unittest.TestCase):
         self.assertIs(small._plugin_controls.widget.parentWidget(), small.bottom)
         wall.resize(600, 480)
         APP.processEvents()
+
         self.assertTrue(panel.composer_bar.rect().contains(controls.widget.geometry()))
         wall.set_fullscreen_tile(main)
         APP.processEvents()
@@ -216,6 +263,92 @@ class ControlsTests(unittest.TestCase):
         APP.processEvents()
         self.assertIsNone(panel._tile_controls)
         self.assertTrue(panel.composer_bar.isHidden())
+
+    def test_plugin_send_row_owns_its_composer_bar(self):
+        panel = QWidget()
+        self.addCleanup(panel.deleteLater)
+        panel.composer_bar = QWidget(panel)
+        QHBoxLayout(panel.composer_bar)
+        panel.resize(340, 40)
+        tile = self.tile({'room_id': '12'})
+        controls = tile._plugin_controls
+        controls.set_panel(panel)
+        self.assertTrue(panel.composer_bar.isHidden())
+        self.register()
+        self.assertIs(controls.widget.parentWidget(), panel.composer_bar)
+        self.assertFalse(panel.composer_bar.isHidden())
+        self.assertEqual(controls.widget.width(), panel.width() - 16)
+        edit = controls.entries[0].control.widget
+        edit.setText('unsent')
+        controls.set_panel(None)
+        self.assertTrue(panel.composer_bar.isHidden())
+        self.assertIsNone(panel._tile_controls)
+        self.assertIs(controls.widget.parentWidget(), tile.bottom)
+        controls.set_panel(panel)
+        self.assertEqual(edit.text(), 'unsent')
+        self.manager.detach_tile(tile)
+        self.assertTrue(panel.composer_bar.isHidden())
+        self.assertIsNone(panel._tile_controls)
+        self.assertEqual(self.controls[0].stops, 1)
+
+    def test_mixed_wall_picker_retains_its_space_and_bar_without_controls(self):
+        self.register()
+        wall = WallGrid([{'room_id': '12'}, {'room_id': '13'}], layout_id='2x2')
+        self.addCleanup(wall.deleteLater)
+        self.addCleanup(wall.close)
+        wall.resize(1200, 700)
+        wall.show()
+        first = wall.tiles[0]
+        self.manager.attach_tile(first)
+        wall.pane_danmaku.apply({3: first})
+        APP.processEvents()
+        panel = wall.pane_danmaku.panels[3]
+        controls, picker = panel._tile_controls, panel.source_picker
+        self.assertTrue(picker.send_targets.isHidden())
+        full_width = panel.width() - 16
+        self.assertEqual(controls.widget.width(), full_width)
+        picker.mix.selected = ('13',)
+        picker.mix.extras(picker.available_rooms(), '12')
+        picker.refresh()
+        self.assertTrue(picker.send_targets.isVisible())
+        self.assertEqual(controls.widget.width(),
+                         full_width - picker.send_targets.width() - panel.composer_bar.layout().spacing())
+        self.manager._remove_tile_owner('demo')
+        self.assertTrue(controls.widget.isHidden())
+        self.assertTrue(panel.composer_bar.isVisible())
+        self.manager.detach_tile(first)
+        self.assertIsNone(panel._tile_controls)
+        self.assertTrue(picker.send_targets.isVisible())
+        self.assertTrue(panel.composer_bar.isVisible())
+
+    def test_recording_slot_stays_between_gear_and_rec_when_composer_moves(self):
+        self.register()
+
+        class RecordingControl(api.TileControl):
+            placement = 'before_recording'
+
+        self.manager.register_tile_control('recording', 'mark',
+            lambda ctx: RecordingControl(QPushButton('P', ctx.parent), minimum_width=26, preferred_width=26))
+        tile = self.tile({'room_id': '12'})
+        tile.resize(900, 420)
+        APP.processEvents()
+        controls = tile._plugin_controls
+        group = controls.recording_group
+        layout = tile.bottom.layout()
+        self.assertTrue(group.isVisible())
+        self.assertEqual(group.width(), 26)
+        self.assertEqual(layout.indexOf(group), layout.indexOf(tile.danmaku_settings_button) + 1)
+        self.assertEqual(layout.indexOf(group), layout.indexOf(tile.recording_button) - 1)
+        self.assertIn(group, tile.bottom.contrast_groups[1])
+        panel = DanmakuPanel()
+        self.addCleanup(panel.deleteLater)
+        controls.set_panel(panel)
+        self.assertIs(controls.widget.parentWidget(), panel.composer_bar)
+        self.assertIs(group.parentWidget(), tile.bottom)
+        self.assertEqual(group.layout().count(), 1)
+        controls.set_panel(None)
+        controls.remove_owner('recording')
+        self.assertTrue(group.isHidden())
 
     def test_destroyed_wall_disposes_docked_controls_once(self):
         self.register()
@@ -337,7 +470,9 @@ class ControlsTests(unittest.TestCase):
         try:
             presentation.enter(tile, QRect(-15000, -15000, 2560, 1080))
             APP.processEvents()
-            self.assertEqual(bar.width(), 2560)
+            # Native resize events can change the offscreen window's actual Qt width.
+            self.assertEqual(bar.width(), tile.width())
+            self.assertNotEqual(bar.width(), normal_width, 'The fixture must exercise a change in bar width')
             bar.installEventFilter(observer)
             presentation.leave()
             self.assertTrue(first_show)

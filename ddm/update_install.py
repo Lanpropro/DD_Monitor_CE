@@ -1,5 +1,6 @@
 """独立于 Qt/VLC 的本体更新助手：暂存、等待退出、替换和失败回滚。"""
 import ctypes
+import errno
 import filecmp
 import json
 import os
@@ -23,7 +24,7 @@ def relative_path(name):
     path = PurePosixPath(name)
     if (not name or '\\' in name or ':' in name or path.is_absolute()
             or any(part in ('', '.', '..') for part in name.split('/'))
-            or path.parts[0].casefold() in PROTECTED or name in (MANIFEST, RESULT, 'update-plan.json')
+            or path.parts[0].casefold() in PROTECTED or name.casefold() in (MANIFEST, RESULT, 'update-plan.json')
             or path.parts[0].casefold() == 'backup' or name.casefold() == INSTALL_MARKER):
         raise ValueError('更新包包含用户数据目录或无效路径')
     return path
@@ -41,8 +42,37 @@ def destination(root, name):
     return path
 
 
+def archive_files(package):
+    """Index the files in a single portable program directory."""
+    files, seen, top = {}, set(), None
+    for item in package.infolist():
+        if item.is_dir():
+            continue
+        full = relative_path(item.filename)
+        if (len(full.parts) < 2 or (item.external_attr >> 16) & 0o170000 == 0o120000
+                or item.flag_bits & 1):
+            raise ValueError('更新包必须是单一程序目录，不能包含链接或加密文件')
+        top = top or full.parts[0]
+        if full.parts[0] != top:
+            raise ValueError('更新包包含多个程序目录')
+        name = '/'.join(full.parts[1:])
+        relative_path(name)
+        if name.casefold() in seen:
+            raise ValueError('更新包包含重复文件')
+        seen.add(name.casefold())
+        files[name] = item
+    return files
+
+
+def check_staging_space(root, stage, count, size):
+    if not 0 < count <= 50000 or not 0 <= size <= 2 * 1024 ** 3:
+        raise ValueError('更新包为空或超过限制')
+    if shutil.disk_usage(root).free < size * 2 or shutil.disk_usage(stage).free < size * 2:
+        raise OSError(errno.ENOSPC, '磁盘空间不足以暂存更新和备份')
+
+
 def prepare(archive, install_root, current_exe, cancelled=lambda: False, expected_version=None, data_root=None,
-            expected_revision=None):
+            expected_revision=None, *, delta_base=None):
     root = Path(install_root).resolve()
     old_exe = Path(current_exe).resolve()
     if root == Path(root.anchor) or old_exe.parent != root or not old_exe.is_file():
@@ -50,33 +80,21 @@ def prepare(archive, install_root, current_exe, cancelled=lambda: False, expecte
     stage = Path(tempfile.mkdtemp(prefix='ddm-app-update-'))
     try:
         with zipfile.ZipFile(archive) as package:
-            files = [item for item in package.infolist() if not item.is_dir()]
-            size = sum(item.file_size for item in files)
-            if not files or len(files) > 50000 or size > 2 * 1024 ** 3:
-                raise ValueError('更新包为空或超过限制')
-            if shutil.disk_usage(root).free < size * 2 or shutil.disk_usage(stage).free < size * 2:
-                raise ValueError('磁盘空间不足以暂存更新和备份')
-            paths, seen, top = [], set(), None
-            for item in files:
-                if cancelled():
-                    raise InterruptedError('更新准备已取消')
-                full = relative_path(item.filename)
-                if len(full.parts) < 2 or (item.external_attr >> 16) & 0o170000 == 0o120000:
-                    raise ValueError('更新包必须是单一程序目录，不能包含链接')
-                top = top or full.parts[0]
-                if full.parts[0] != top:
-                    raise ValueError('更新包包含多个程序目录')
-                name = '/'.join(full.parts[1:])
-                relative_path(name)
-                if name.casefold() in seen:
-                    raise ValueError('更新包包含重复文件')
-                seen.add(name.casefold())
-                destination(root, name)
-                target = destination(stage, name)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with package.open(item) as source, target.open('wb') as output:
-                    shutil.copyfileobj(source, output)
-                paths.append(name)
+            files = archive_files(package)
+            if delta_base is not None:
+                from .update_delta import stage_delta
+                paths = stage_delta(package, files, root, stage, delta_base, cancelled)
+            else:
+                check_staging_space(root, stage, len(files), sum(item.file_size for item in files.values()))
+                paths = list(files)
+                for name, item in files.items():
+                    if cancelled():
+                        raise InterruptedError('更新准备已取消')
+                    destination(root, name)
+                    target = destination(stage, name)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with package.open(item) as source, target.open('wb') as output:
+                        shutil.copyfileobj(source, output)
         fixed = 'DD监控室CE.exe'
         executables = ([fixed] if fixed in paths else [name for name in paths if '/' not in name
                        and name.startswith('DD监控室CE-v') and name.endswith('.exe')])

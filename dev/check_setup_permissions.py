@@ -17,6 +17,50 @@ from ddm.version import DISPLAY_NAME
 from ddm import config, data_paths
 
 
+def check_automatic_close(setup, install, sandbox):
+    """Start a disposable window whose normal shutdown releases the program file."""
+    target = install / f'{DISPLAY_NAME}.exe'
+    target.write_bytes(b'program held by test application')
+    ready = sandbox / 'lock-holder-ready'
+    code = """
+import ctypes
+from pathlib import Path
+import sys
+from PySide6.QtCore import QTimer, Qt
+from PySide6.QtWidgets import QApplication, QWidget
+
+with Path(sys.argv[1]).open('rb') as locked:
+    app = QApplication([])
+    window = QWidget()
+    window.setWindowTitle('DDMonitorCE isolated lock holder')
+    window.setAttribute(Qt.WA_ShowWithoutActivating)
+    window.setGeometry(-16000, -16000, 120, 80)
+    window.show()
+    app.commitDataRequest.connect(lambda session: QTimer.singleShot(0, app.quit))
+    QTimer.singleShot(0, lambda: Path(sys.argv[2]).touch())
+    sys.exit(app.exec())
+"""
+    env = dict(os.environ, QT_QPA_PLATFORM='windows')
+    holder = subprocess.Popen([sys.executable, '-B', '-c', code, str(target), str(ready)],
+                              env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.exists() and holder.poll() is None and time.monotonic() < deadline:
+            time.sleep(.05)
+        assert ready.exists() and holder.poll() is None, 'Lock holder did not start'
+        log = sandbox / 'automatic-close.log'
+        result = check_setup_install.run_installer(setup,
+            ['/NOICONS', '/TASKS=', '/DIR=' + str(install)], log)
+        content = log.read_text(encoding='utf-8-sig')
+        assert result == 0 and 'RestartManager found an application using one of our files' in content, content[-5000:]
+        assert holder.wait(timeout=5) == 0
+        assert target.read_bytes() == b'program'
+    finally:
+        if holder.poll() is None:
+            holder.terminate()
+            holder.wait(timeout=5)
+
+
 def check(iscc):
     if sys.platform != 'win32':
         raise RuntimeError('This check requires Windows')
@@ -95,7 +139,7 @@ def check(iscc):
                     try:
                         log = sandbox / f'locked-{index}.log'
                         assert check_setup_install.run_installer(setup,
-                            ['/NOICONS', '/TASKS=', '/DIR=' + str(install)], log) != 0
+                            ['/NOCLOSEAPPLICATIONS', '/NOICONS', '/TASKS=', '/DIR=' + str(install)], log) != 0
                         content = log.read_text(encoding='utf-8-sig')
                         assert '无法覆盖程序文件' in content, content[-5000:]
                         assert executable.read_bytes() == b'original program'
@@ -141,6 +185,8 @@ def check(iscc):
                     ['/NOICONS', '/TASKS=', '/DIR=' + str(install)], repair_log) == 0
                 assert executable.read_bytes() == b'program'
                 assert 'DDM_DIR_PAGE' in repair_log.read_text(encoding='utf-8-sig'), 'Repeat install skipped the directory page'
+                check_automatic_close(setup, install, sandbox)
+                print('PASS: Restart Manager closed the isolated holder and replaced the occupied file')
                 subprocess.run(['icacls', str(install), '/deny', '*S-1-1-0:(WD,AD)'],
                                check=True, capture_output=True)
                 try:

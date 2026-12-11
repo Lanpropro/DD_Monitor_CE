@@ -1,11 +1,25 @@
 """Geometry and disk format for the independent free-layout editor."""
 from dataclasses import asdict, dataclass, replace
 import json
-from math import isfinite
+from math import ceil, isfinite
 
 SIZE = 1000
 MIN_EDGE = 24
 DIRECTIONS = ('横屏', '竖屏')
+DEFAULT_GRID = (12, 8)
+GRID_PRESETS = (DEFAULT_GRID, (2, 2), (3, 3), (4, 4))
+MAX_GRID_DIVISIONS = 32
+
+
+def grid_spec(value):
+    if (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(type(n) is int and 1 <= n <= MAX_GRID_DIVISIONS for n in value)):
+        return tuple(value)
+    return DEFAULT_GRID
+
+
+def grid_marks(divisions):
+    return tuple(round(i * SIZE / divisions) for i in range(1, divisions))
 
 
 @dataclass(frozen=True)
@@ -107,11 +121,17 @@ def new_numbers(panes, incoming):
 def duplicate(panes, indices, gap):
     """Place a selected copy below the originals. Overlaps can be resolved before saving."""
     selected = [panes[i] for i in sorted(indices)]
+    return paste_panes(panes, selected, gap, keep_sources=True)
+
+
+def paste_panes(panes, selected, gap, *, keep_sources):
     numbers = new_numbers(panes, selected)
+    sources = {p.number for p in panes if p.kind == '画面'} if keep_sources else set()
     last_group = max((p.group for p in panes), default=0)
     groups = {g: last_group + i for i, g in enumerate(sorted({p.group for p in selected if p.group}), 1)}
     copies = [replace(p, number=numbers[p.kind, p.number], group=groups.get(p.group, 0),
-                      source=numbers.get(('画面', p.source), p.source)) for p in selected]
+                      source=numbers.get(('画面', p.source), p.source if p.source in sources else 0))
+              for p in selected]
     _, top, _, bottom = bounds(copies)
     return [*panes, *translated(copies, range(len(copies)), 0, bottom-top+gap)]
 
@@ -155,8 +175,8 @@ def fit_style(panes, original_aspect, target_aspect):
             for p in panes]
 
 
-def _scaled_box(box, edges, dx, dy):
-    """Keep the opposite corner (or midpoint for a side handle) stationary."""
+def _scaled_box(box, edges, dx, dy, obstacles):
+    """Scale one pane within the board and its stationary neighbors."""
     x, y, r, b = box
     w, h = r - x, b - y
     hx = -1 if 'l' in edges else 1 if 'r' in edges else 0
@@ -165,20 +185,65 @@ def _scaled_box(box, edges, dx, dy):
     # when the horizontal and vertical components point in opposite directions.
     vx, vy = hx * w, hy * h
     factor = 1 + (vx * dx + vy * dy) / (vx * vx + vy * vy)
-    ax = r if hx < 0 else x if hx > 0 else (x + r) / 2
-    ay = b if hy < 0 else y if hy > 0 else (y + b) / 2
-    anchors = (ax, ay, ax, ay)
-    for value, anchor in zip(box, anchors):
-        if value > anchor:
-            factor = min(factor, (SIZE - anchor) / (value - anchor))
-        elif value < anchor:
-            factor = min(factor, anchor / (anchor - value))
-    factor = max(factor, MIN_EDGE / w, MIN_EDGE / h)
-    return tuple(round(a + (v - a) * factor) for v, a in zip(box, anchors))
+    # Use the dragged axis first. Only a side handle can use spare room on
+    # the perpendicular axis; a corner always keeps its opposite corner fixed.
+    axis = 0 if hx else 1
+    cross = 1 - axis
+    directions = (hx, hy)
+    start, end = box[axis::2]
+    cross_start, cross_end = box[cross::2]
+    span = max(w, h)
+
+    def fit(length):
+        extent = round((end - start) * length / span)
+        cross_extent = round((cross_end - cross_start) * length / span)
+        near = start if directions[axis] > 0 else end - extent
+        far = near + extent
+        if near < 0 or far > SIZE:
+            return None
+        low, high = 0, SIZE
+        if length > span:
+            for other in obstacles:
+                if far <= other[axis] or near >= other[axis + 2]:
+                    continue
+                if other[cross + 2] <= cross_start:
+                    low = max(low, other[cross + 2])
+                elif other[cross] >= cross_end:
+                    high = min(high, other[cross])
+                else:
+                    return None
+        if directions[cross] > 0:
+            origin = cross_start
+        elif directions[cross] < 0:
+            origin = cross_end - cross_extent
+        else:
+            centered = round((cross_start + cross_end - cross_extent) / 2)
+            origin = max(low, min(centered, high - cross_extent))
+        if origin < low or origin + cross_extent > high:
+            return None
+        if axis == 0:
+            return near, origin, far, origin + cross_extent
+        return origin, near, origin + cross_extent, far
+
+    requested = min(SIZE, max(ceil(MIN_EDGE * span / min(w, h)), round(span * factor)))
+    if target := fit(requested):
+        return target
+    # Larger boxes need at least as much clearance. Find the last fitting
+    # size in integer canvas units so a fast drag also stops at first contact.
+    low, high = span + 1, requested - 1
+    best = box
+    while low <= high:
+        middle = (low + high) // 2
+        if target := fit(middle):
+            best = target
+            low = middle + 1
+        else:
+            high = middle - 1
+    return best
 
 
 def moved(panes, index, edges, dx, dy, proportional=False):
-    """Resize an entire connected seam, including T junctions."""
+    """Move one pane, resize it proportionally, or drag a connected seam."""
     original = panes[index]
     boxes = [list(p.box) for p in panes]
     x, y, r, b = original.box
@@ -186,12 +251,13 @@ def moved(panes, index, edges, dx, dy, proportional=False):
         dx = max(-x, min(dx, SIZE - r))
         dy = max(-y, min(dy, SIZE - b))
         boxes[index] = [x + dx, y + dy, r + dx, b + dy]
+    elif proportional:
+        obstacles = [p.box for i, p in enumerate(panes) if i != index and
+                     (p.kind == original.kind or not (p.overlay or original.overlay))]
+        boxes[index] = _scaled_box(original.box, edges, dx, dy, obstacles)
     else:
-        if proportional:
-            target = _scaled_box(original.box, edges, dx, dy)
-        else:
-            target = [v + (dy if i % 2 else dx) if e in edges else v
-                      for i, (v, e) in enumerate(zip(original.box, 'ltrb'))]
+        target = [v + (dy if i % 2 else dx) if e in edges else v
+                  for i, (v, e) in enumerate(zip(original.box, 'ltrb'))]
         for axis, value in enumerate(target):
             if value == original.box[axis]:
                 continue
@@ -216,11 +282,70 @@ def moved(panes, index, edges, dx, dy, proportional=False):
     return [replace(p, box=tuple(box)) for p, box in zip(panes, boxes)]
 
 
-def encode(name, pages, fitted=()):
+def layout_aspect(value):
+    if type(value) not in (float, int):
+        return None
+    try:
+        value = float(value)
+    except OverflowError:
+        return None
+    return value if value > 0 and isfinite(value) else None
+
+
+def collapsed_slots(original, edited):
+    """Reuse the expanded slots even if a redrawn draft has new local numbers."""
+    originals = sorted(original, key=lambda p: (p.kind, p.number))
+    draft = sorted(edited, key=lambda p: (p.kind, p.number))
+    if [p.kind for p in originals] != [p.kind for p in draft]:
+        return None
+    slots = {(p.kind, p.number): base for p, base in zip(draft, originals)}
+    result = []
+    for p in edited:
+        base = slots[p.kind, p.number]
+        result.append(replace(p, number=base.number, source=base.source, overlay=base.overlay))
+    return result
+
+
+@dataclass(frozen=True)
+class CollapsedLayout:
+    aspect: float
+    boxes: tuple
+
+    @classmethod
+    def from_panes(cls, aspect, panes):
+        return cls(aspect, tuple(sorted((p.kind, p.number, p.box) for p in panes)))
+
+    @classmethod
+    def read(cls, data, panes):
+        if not isinstance(data, dict) or not (aspect := layout_aspect(data.get('aspect'))):
+            return None
+        try:
+            boxes = tuple(sorted((kind, number, tuple(box)) for kind, number, box in data['boxes']))
+            layout = cls(aspect, boxes)
+            return layout if layout.apply(panes) is not None else None
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def state(self):
+        return dict(aspect=self.aspect, boxes=[(kind, number, list(box)) for kind, number, box in self.boxes])
+
+    def apply(self, panes):
+        boxes = {(kind, number): box for kind, number, box in self.boxes}
+        if len(boxes) != len(self.boxes) or boxes.keys() != {(p.kind, p.number) for p in panes}:
+            return None
+        resolved = [replace(p, box=boxes[p.kind, p.number]) for p in panes]
+        return None if problem(resolved) else resolved
+
+
+def encode(name, pages, fitted=(), *, aspects=None, collapsed=None):
     data = {'version': 2, 'name': name, 'pages': {
         d: [asdict(p) for p in pages[d]] for d in DIRECTIONS}}
     if fitted:
         data['fitted'] = sorted(fitted)
+    if aspects:
+        data['aspects'] = aspects
+    if collapsed:
+        data['collapsed'] = {direction: layout.state() for direction, layout in collapsed.items()}
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -237,13 +362,28 @@ def decode_panes(rows):
     return panes
 
 
-def read_design(raw):
+def read_drawing(raw):
     data = json.loads(raw)
     if data['version'] not in (1, 2) or not isinstance(data['name'], str) or not data['name'].strip():
         raise ValueError('无法识别布局')
     pages = {d: decode_panes(data['pages'][d]) for d in DIRECTIONS}
     fitted = set(DIRECTIONS if data['version'] == 1 else data.get('fitted', ()))
-    return data['name'], pages, fitted.intersection(d for d in DIRECTIONS if pages[d])
+    aspects, collapsed = {}, {}
+    stored_aspects = data.get('aspects', {})
+    stored_collapsed = data.get('collapsed', {})
+    for direction in DIRECTIONS:
+        if not pages[direction]:
+            continue
+        if isinstance(stored_aspects, dict) and (aspect := layout_aspect(stored_aspects.get(direction))):
+            aspects[direction] = aspect
+        if isinstance(stored_collapsed, dict) and (variant := CollapsedLayout.read(
+                stored_collapsed.get(direction), pages[direction])):
+            collapsed[direction] = variant
+    return data['name'], pages, fitted.intersection(d for d in DIRECTIONS if pages[d]), aspects, collapsed
+
+
+def read_design(raw):
+    return read_drawing(raw)[:3]
 
 
 def decode(raw):

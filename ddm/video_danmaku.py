@@ -7,11 +7,11 @@ from time import perf_counter
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-from . import motion, theme
-from .danmaku_content import content_runs
+from . import config, motion, theme
+from .danmaku_content import content_runs, scaled_emoticon_height
 from .danmaku_raster import CommentRaster, CommentRasterJob
 from .images import AvatarLoader
 from .badge_surface import BadgeSurface
@@ -194,8 +194,15 @@ class VideoDanmaku(BadgeSurface):
     def _poll_hover(self):
         if self._menu_open or QApplication.mouseButtons():
             return
-        point = QCursor.pos()
         tile = self.parentWidget()
+        bottom = getattr(tile, 'bottom', None)
+        if bottom is not None and bottom.isHidden() and tile.property('fullscreen'):
+            # The idle cursor still has a global position after it disappears.
+            cursor = QApplication.overrideCursor()
+            if cursor is not None and cursor.shape() == Qt.BlankCursor:
+                self._set_hover(None)
+                return
+        point = QCursor.pos()
         active = self.window().isActiveWindow()
         if not active and self._native_layered():
             import ctypes
@@ -210,7 +217,6 @@ class VideoDanmaku(BadgeSurface):
         if eligible and tile is not None:
             widgets = tuple(getattr(tile, name, None)
                             for name in ('controls', 'stream_badge', 'title_badge'))
-            bottom = getattr(tile, 'bottom', None)
             if bottom is not None and bottom.isVisible() and bottom.windowOpacity() > 0:
                 widgets += (bottom,)
             occluders = self.surface_control.windowed_occluders
@@ -251,12 +257,19 @@ class VideoDanmaku(BadgeSurface):
         values['video_danmaku_scale_strength'] = settings.get('video_danmaku_scale_strength', 35)
         values['super_chat_scale_curve'] = settings.get('super_chat_scale_curve')
         values['video_danmaku_scale_curve'] = settings.get('video_danmaku_scale_curve')
+        values.update(zip(config.DANMAKU_EMOTICON_SCALE_KEYS, config.danmaku_emoticon_scale_values(settings)))
+        values['danmaku_emoticon_scales_linked'] = settings.get('danmaku_emoticon_scales_linked', True)
         if values != self.settings:
             if self._quick_animated() and self.timer.isActive():
                 self._tick()
-            redraw = any(values.get(key) != self.settings.get(key)
-                         for key in ("danmaku_font", "video_danmaku_size", "video_danmaku_scale", "video_danmaku_scale_strength", "video_danmaku_scale_curve",
-                                     "video_danmaku_outline_width"))
+            scales = config.danmaku_emoticon_scales(values)
+            area_changed = values["video_danmaku_area"] != self.settings.get("video_danmaku_area")
+            redraw = (scales != config.danmaku_emoticon_scales(self.settings)
+                      or (area_changed and max(scales) > 100)
+                      or any(values.get(key) != self.settings.get(key)
+                             for key in ("danmaku_font", "video_danmaku_size", "video_danmaku_scale",
+                                         "video_danmaku_scale_strength", "video_danmaku_scale_curve",
+                                         "video_danmaku_outline_width")))
             self.settings = values
             color_changed = False
             for comment in self.comments:
@@ -368,7 +381,28 @@ class VideoDanmaku(BadgeSurface):
         return max(10, min(144, size))
 
     def lane_height(self) -> int:
-        return QFontMetrics(self._font()).height() + 8 + math.ceil(self.outline_width() * 2)
+        font = self._font()
+        metrics = QFontMetricsF(font)
+        font_height = math.ceil(metrics.height())
+        general, emoji = self._emoticon_scales(font, metrics)
+        image_height = scaled_emoticon_height(font.pixelSize(), max(general, emoji))
+        # Inline images sit on the baseline and leave room below it for text.
+        height = max(font_height, image_height + math.ceil(metrics.descent()),
+                     math.ceil(font_height * emoji / 100))
+        return height + self._lane_padding()
+
+    def _lane_padding(self) -> int:
+        return 8 + 2 * math.ceil(self.outline_width())
+
+    def _emoticon_scales(self, font, metrics):
+        general, emoji = config.danmaku_emoticon_scales(self.settings)
+        if max(general, emoji) <= 100:
+            return general, emoji
+        # Fit oversized emotes into one lane so short video tiles can still show comments.
+        available = self._comment_area_height() - self._lane_padding()
+        limit = max(100, min(available * 100 // math.ceil(metrics.height()),
+                             (available - math.ceil(metrics.descent())) * 100 // font.pixelSize()))
+        return min(general, limit), min(emoji, limit)
 
     def outline_width(self) -> float:
         width = max(0, min(6, int(self.settings.get("video_danmaku_outline_width") or 0)))
@@ -382,9 +416,12 @@ class VideoDanmaku(BadgeSurface):
         font.setWeight(QFont.Medium)
         return font
 
-    def lane_count(self) -> int:
+    def _comment_area_height(self) -> int:
         area = int(self.settings.get("video_danmaku_area") or 50)
-        return max(0, int(self.height() * area / 100) // self.lane_height())
+        return self.height() * area // 100
+
+    def lane_count(self) -> int:
+        return max(0, self._comment_area_height() // self.lane_height())
 
     def add_event(self, event: dict) -> bool:
         """Accept a comment for bounded background painting; admit it when ready."""
@@ -527,8 +564,8 @@ class VideoDanmaku(BadgeSurface):
     def _comment_renderer(self):
         return self.raster_control.comment_renderer()
 
-    def _render_content(self, text, color, runs, self_sent=False) -> QPixmap:
-        return self.raster_control.render_content(text, color, runs, self_sent)
+    def _render_content(self, text, color, runs, self_sent=False, *, official=False) -> QPixmap:
+        return self.raster_control.render_content(text, color, runs, self_sent, official=official)
 
     def _render_text(self, text, color, self_sent=False) -> QPixmap:
         return self.raster_control.render_text(text, color, self_sent)
@@ -746,8 +783,8 @@ class VideoDanmaku(BadgeSurface):
     def set_quick_rounded(self, rounded: bool) -> None:
         return self.surface_control.set_quick_rounded(rounded)
 
-    def update_quick_mask(self, widgets) -> None:
-        return self.surface_control.update_quick_mask(widgets)
+    def update_quick_mask(self, widgets, *, paths=()) -> None:
+        return self.surface_control.update_quick_mask(widgets, paths=paths)
 
     def _set_quick_active(self) -> None:
         return self.surface_control.set_quick_active()

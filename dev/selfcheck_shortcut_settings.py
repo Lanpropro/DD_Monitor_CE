@@ -73,7 +73,8 @@ class ShortcutSettingsTests(unittest.TestCase):
         self.assertEqual(page.values(), before)
         page.search.clear()
         self.assertTrue(all(row.isVisible() for row in page._rows.values()))
-        self.assertEqual(len(page.sections.entries), 6)
+        self.assertEqual([key for key, _card, _wide in page.sections.entries],
+                         ['home', 'general', 'fullscreen', 'wheel', 'pip', 'custom_layout', 'drawing'])
         self.assertEqual(page.values(), before)
 
     def test_keyboard_mouse_binding_disabled_values_and_reset_keep_original_contract(self):
@@ -256,6 +257,36 @@ class ShortcutSettingsTests(unittest.TestCase):
         reset.click()
         self.assertEqual(page.settings_values(), {'wheel_volume_step': 10, 'hover_wheel_volume_step': 3,
                                                    'hover_wheel_volume': False, 'settings_wheel_speed': 1})
+
+    def test_drawing_shortcuts_can_be_recorded_disabled_and_reset(self):
+        dialog = SettingsDialog({}, {}, preview=True)
+        self.addCleanup(dispose, dialog)
+        page = dialog.shortcut_page
+        dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['shortcuts'])
+        page.search.setText('自由布局')
+        self.assertEqual([key for key, _card, _wide in page.sections.entries], ['drawing'])
+        self.assertEqual(page.values()['drawing_copy'], 'Ctrl+C')
+        self.assertEqual(page.values()['drawing_paste'], 'Ctrl+V')
+        editor = page._edits['drawing_delete_alt']
+        self.assertEqual(page.values()['drawing_delete_alt'], 'Backspace')
+        self.assertEqual(editor.maximumSequenceLength(), 1)
+        requested = []
+        dialog.auto_save.requested.connect(requested.append)
+        dialog.auto_save.start()
+        self.addCleanup(dialog.auto_save.stop)
+        QTest.keyClick(editor, Qt.Key_K, Qt.ControlModifier)
+        dialog.auto_save.flush()
+        self.assertEqual(requested[-1], {'shortcuts': {'drawing_delete_alt': 'Ctrl+K'}})
+        dialog.auto_save.acknowledge()
+        page._row_toggles['drawing_delete_alt'].click()
+        dialog.auto_save.flush()
+        self.assertEqual(requested[-1], {'shortcuts': {'drawing_delete_alt': ''}})
+        dialog.auto_save.acknowledge()
+        reset = next(button for button in page.sections.entries[0][1].findChildren(QPushButton)
+                     if button.accessibleName() == '恢复本组')
+        reset.click()
+        dialog.auto_save.flush()
+        self.assertEqual(requested[-1], {'shortcuts': {'drawing_delete_alt': 'Backspace'}})
 
     def test_shared_legacy_bindings_are_copied_and_explicit_context_bindings_win(self):
         bindings = configured_shortcuts({'mute': 'Ctrl+M', 'solo': '',

@@ -15,11 +15,11 @@ def inherit_settings(manager, plugin_id, manifest, *, enable_from_legacy=False):
         manager.enabled.add(plugin_id)
 
 
-def prepare(manager, manifest_reader):
+def prepare(manager, manifest_reader, *, removing=()):
     manifests = {}
     entries = []
     for folder in sorted(Path(manager.plugins_dir).iterdir()):
-        if folder.name.startswith(('.', '_')) or folder.name in RETIRED_BUNDLED_PLUGINS:
+        if folder.name.startswith(('.', '_')) or folder.name in RETIRED_BUNDLED_PLUGINS or folder.name in removing:
             continue
         try:
             if not (folder / 'plugin.py').is_file():

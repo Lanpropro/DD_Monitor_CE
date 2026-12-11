@@ -1,7 +1,7 @@
 """Playback buttons and popup; playback state and native surfaces stay with the host."""
 import math
 
-from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QPointF, QRectF, Qt, Signal, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QPushButton, QStyle, QStyleOption, QStyleOptionButton
@@ -10,6 +10,7 @@ from .corner_geometry import continuous_path
 from . import motion, theme
 from .config import DEFAULT_VOLUME
 from .dock_feedback import icon_color as navigation_icon_color
+from .ui.slider import SettingsSlider
 from .widget_support import REPLAY_ICON_PATH
 
 
@@ -58,6 +59,9 @@ class TileButton(QPushButton):
             painter.translate(center)
             painter.scale(self._press_scale, self._press_scale)
             painter.translate(-center)
+
+    def icon_color(self):
+        return _icon_color(self)
 
     def set_popup_open(self, open_):
         if self.property('playbackPopupOpen') == open_:
@@ -251,6 +255,25 @@ class VolumeButton(TileButton):
 
 
 
+class VolumeSlider(SettingsSlider):
+    """Give direct volume slider input priority over playback shortcuts."""
+
+    def event(self, event):
+        if (event.type() == QEvent.ShortcutOverride
+                and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier)
+                and event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down,
+                                    Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home, Qt.Key_End)):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def wheelEvent(self, event):
+        super().wheelEvent(event)
+        if event.angleDelta().y() or event.pixelDelta().y():
+            # Keep wheel input on the slider even at its minimum or maximum.
+            event.accept()
+
+
 class VolumePopup(QFrame):
     visibilityChanged = Signal(bool)
 
@@ -341,6 +364,8 @@ class SidebarToggleButton(QPushButton):
         pen.setJoinStyle(Qt.RoundJoin)
         painter.setPen(pen)
         painter.translate(QRectF(self.rect()).center())
+        if hasattr(self, '_dock_feedback'):
+            self._dock_feedback.transform(painter)
         if self.portrait:
             painter.rotate(90)
         painter.drawRoundedRect(QRectF(-6.75, -6.75, 13.5, 13.5), 2.25, 2.25)
@@ -519,6 +544,8 @@ class RefreshButton(TileButton):
         painter.setRenderHint(QPainter.Antialiasing, True)
         center = QPointF(self.width() / 2, self.height() / 2)
         painter.translate(center)
+        if hasattr(self, '_dock_feedback'):
+            self._dock_feedback.transform(painter)
         painter.rotate(self._angle)
         painter.translate(-center)
         navigation = self.objectName() == 'NavigationButton'

@@ -456,7 +456,7 @@ class MainWindow(QMainWindow):
         self.plugins.load_bili_interaction()
         self.plugins.load()
         for tile in self.wall.tiles:
-            self.plugins.attach_tile(tile)
+            self.plugins.attach_tile(tile, startup=True)
         self.refresh_skin()
         self._restore_platform_accounts()
         self._sync_platform_rooms()
@@ -465,6 +465,9 @@ class MainWindow(QMainWindow):
         for entry, reason in self.plugins.skipped:
             print(f"[插件] 跳过 {entry}：{reason}", file=sys.stderr, flush=True)
         self._tray = SystemTray(self)
+        from .bili_viewing_playback import BiliViewingPlayback
+        self.bili_viewing = BiliViewingPlayback(self)
+        self.bili_viewing.configure(self.settings['bili_viewing_report'], self.settings['bili_viewing_scope'])
         QTimer.singleShot(0, lambda: self.plugins.emit(plugin_api.EVENT_STARTED))
 
         QTimer.singleShot(0, self._start_startup_tiles)
@@ -572,7 +575,9 @@ class MainWindow(QMainWindow):
         self.sidebar.set_sort_mode(str(self.state.get("sort") or "custom"), notify=False)
         self.sidebar.apply_pins(self.state.get("pinned") or [])
         self.sidebar.set_folders(self.state.get("follow_folders") or [])
-        self.shortcuts = configured_shortcuts((self.state.get("ui") or {}).get("shortcuts") or {})
+        ui = self.state.get("ui") or {}
+        self.shortcuts = configured_shortcuts(ui.get("shortcuts") or {},
+                                              migrate_screenshot=not ui.get("screenshot_shortcut_default_q"))
         # 旧版画面弹幕的默认键为 D，随本次默认键调整到 B；其他自定义键保留。
         if (not (self.state.get("ui") or {}).get("danmaku_shortcut_default_b")
                 and self.shortcuts.get("video_danmaku") == "D"):
@@ -827,6 +832,7 @@ class MainWindow(QMainWindow):
                 "pane_layouts": self.wall.pane_danmaku.state(),
                 "shortcuts": dict(self.shortcuts),
                 "danmaku_shortcut_default_b": True,
+                "screenshot_shortcut_default_q": True,
             },
             "pinned": list(self.sidebar.pinned),
             "sort": self.sidebar.sort_mode,
@@ -850,6 +856,9 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if self._tray.handle_close(event):
             return
+        instance = getattr(self, '_single_instance', None)
+        if instance is not None and (self._restart_requested or self._update_plan):
+            instance.begin_restart()
         self.picture_in_picture.restore()
         # 先隐藏界面，再逐路终止播放并等待后台任务收尾。
         t0 = time.perf_counter()
@@ -863,6 +872,7 @@ class MainWindow(QMainWindow):
         self._fullscreen_cursor.stop()
         # 先关闭独立设置界面；迟到回调不得访问正在释放的播放器。
         self._closing = True
+        self.bili_viewing.configure(False)
         self.dpi_control.cancel()
         if getattr(self, "_settings_process", None) is not None:
             self._settings_process.stop()
@@ -922,7 +932,9 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
         app = QApplication.instance()
         if not app.quitOnLastWindowClosed():
-            app.quit()
+            # Shutdown is committed. A hosted settings widget can veto a
+            # second round of close events from quit() after the wall is hidden.
+            app.exit(0)
 
     def _wait_background(self) -> None:
         """等在跑的线程收尾；线程还在跑就析构，Qt 会直接崩。"""
@@ -1304,6 +1316,8 @@ class MainWindow(QMainWindow):
         tile.qualityChanged.connect(self._on_quality_changed)
         tile.codecSettingsRequested.connect(lambda t=tile: self._open_tile_codecs(t))
         tile.streamInfoRequested.connect(lambda t=tile: self._open_tile_stream_info(t))
+        tile.menu_control.bind_room_navigation(self.settings, self.room_placement.navigation)
+        tile.menu_control.bind_screenshot(self.players, self.settings, self.notice_control)
         tile.liveCatchupToggled.connect(lambda enabled: self.stream_playback.set_live_catchup(tile, enabled))
         tile.muteToggled.connect(self._on_mute_changed)
         tile.volumeChanged.connect(self._on_volume_changed)
@@ -1661,20 +1675,31 @@ class MainWindow(QMainWindow):
         return self.shortcut_control.toggle_solo_audio()
 
 
-def _launch_restart() -> bool:
+def _launch_restart(*, pending_plugin_removal=False) -> bool:
     arguments = list(sys.argv[1:])
+    if pending_plugin_removal and sys.platform == 'win32':
+        arguments[:0] = ['--wait-plugin-uninstall', str(os.getpid())]
     if not getattr(sys, "frozen", False):
         arguments.insert(0, os.path.join(config_module.REPO, "main.py"))
     started, _pid = QProcess.startDetached(sys.executable, arguments, config_module.REPO)
     return started
 
 
-def _launch_update(plan_path) -> bool:
+def _launch_update(plan_path, instance=None) -> bool:
     import json
     with open(plan_path, encoding="utf-8") as handle:
         plan = json.load(handle)
     executable = os.path.join(plan["stage"], plan["new_exe"])
-    started, _pid = QProcess.startDetached(executable, ["--apply-update", plan_path], plan["stage"])
+    started, pid = QProcess.startDetached(executable, ["--apply-update", plan_path], plan["stage"])
+    if started and instance is not None:
+        from .restart_handoff import reserve_update
+        from .update_install import RESULT
+        result_path = os.path.join(plan.get("result_root", plan["root"]), RESULT)
+        try:
+            reserve_update(instance.runtime, pid, executable, result_path)
+        except OSError as error:
+            # The helper is already waiting for this PID. Exit so it can proceed.
+            print(f"[更新] 无法记录更新助手：{error}", file=sys.stderr, flush=True)
     return started
 
 
@@ -1714,8 +1739,6 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         return 1
     from .update_install import clean_previous
     clean_previous(config_module.REPO, config_module.data_root())
-    from .legacy_cleanup import start_legacy_cleanup
-    start_legacy_cleanup(config_module.REPO)
     t_load = time.perf_counter()
     settings = dict(config_module.DEFAULT_SETTINGS)
     settings.update(state.get("settings") or {})
@@ -1755,9 +1778,12 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     ticker.timeout.connect(watchdog.tick)
     ticker.start()
     window.show_initial_maximized()
+    from .legacy_cleanup import start_legacy_cleanup
+    start_legacy_cleanup(config_module.REPO)
     if not os.environ.get("DDM_NO_SAVE"):
         QTimer.singleShot(0, window, window.notice_control.check_official_announcement)
     if instance is not None:
+        window._single_instance = instance
         instance.set_restore(lambda: restore_main_window(window))
     if config_module.DATA_MIGRATION_ERROR:
         QMessageBox.warning(window, '数据迁移未完成', config_module.DATA_MIGRATION_ERROR)
@@ -1773,14 +1799,12 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     watchdog.stop()
     if session is not None:
         faulthandler.enable(file=session.crash_handle, all_threads=True)
-    if instance is not None:
-        instance.close()  # A settings restart must acquire a new instance lock.
     if window._update_plan:
         update_error = '无法启动更新助手，原程序已保留，请稍后重新下载更新。'
         try:
             if not settings_stopped:
                 raise OSError('独立设置进程尚未退出，更新未执行；请完全退出软件后重试。')
-            launched = _launch_update(window._update_plan)
+            launched = _launch_update(window._update_plan, instance)
         except (OSError, ValueError) as error:
             launched = False
             update_error = str(error)
@@ -1796,8 +1820,12 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
                 icon_sync_started = launch_sync(window.settings.get("app_icon_style"), restart_arguments)
         except (OSError, ValueError, KeyError) as error:
             QMessageBox.warning(None, "EXE 图标同步未完成", f"{error}\n下次完全退出软件时会重试。")
-        if window._restart_requested and not icon_sync_started and not _launch_restart():
-            QMessageBox.critical(None, "重启失败", "无法重新启动软件，请手动打开程序。设置已保存。")
+        if window._restart_requested and not icon_sync_started:
+            from .plugin_packages import pending_removals
+            if instance is not None:
+                instance.close()  # Allow the replacement main window to claim ownership.
+            if not _launch_restart(pending_plugin_removal=bool(pending_removals(window.plugins.plugins_dir))):
+                QMessageBox.critical(None, "重启失败", "无法重新启动软件，请手动打开程序。设置已保存。")
     # 关窗时可能还有网络线程在收尾，Qt / 播放器 的析构顺序会偶发崩在退出瞬间，
     # 配置在 closeEvent 里已经存好了，这里直接退出进程最稳。
     try:
@@ -1806,7 +1834,10 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     except Exception:  # noqa: BLE001
         pass
     diagnostics.close()
-    os._exit(code)
+    if instance is not None:
+        instance.close()
+    from .restart_handoff import exit_after_cleanup
+    exit_after_cleanup(code)
 
 
 if __name__ == "__main__":

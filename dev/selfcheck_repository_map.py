@@ -46,6 +46,8 @@ class RepositoryMapTests(unittest.TestCase):
                      "docs/development/testing.md", "CONTRIBUTING.md",
                      "docs/development/workspace-maintenance.md",
                      "docs/references/README.md",
+                     "docs/references/bililive-danmaku.md",
+                     "docs/references/bililive-recorder.md",
                      "docs/references/biliup-recording.md",
                      "docs/archive/appearance-implementation-202610.md",
                      "docs/archive/skins-implementation-202610.md",

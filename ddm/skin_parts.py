@@ -91,9 +91,13 @@ def configure(package, personal):
     global _active, _package, _personal
     if package == _package and personal == _personal:
         return
+    was_active = _active
     _package, _personal = deepcopy(package), deepcopy(personal)
-    _active = bool(package or personal)
     _values.cache_clear()
+    # A saved "builtin" choice can mask package styles without styling any widget.
+    _active = any(_values(part, light) for part in PARTS for light in (False, True))
+    if not _active and not was_active:
+        return
     from . import theme
     theme.apply(theme.mode())
 

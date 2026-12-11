@@ -83,6 +83,7 @@ class WallGrid(QWidget):
         self._defer_show = False
         self._pending_reveal: list[Tile] = []
         self._fullscreen_layout_pending = False
+        self._applied_preset_viewport = None
         self._stagger_first: Tile | None = None
         self._sidebar_animating = False
         self._sidebar_layout = None
@@ -205,6 +206,7 @@ class WallGrid(QWidget):
         self._relayout_timer.stop()
         self._cancel_border_drag()
         self._preset_dividers = {}
+        self._applied_preset_viewport = None
         if self.free_page and not page:
             for tile in self.tiles:
                 tile.setMinimumSize(*Tile.WALL_MINIMUM)
@@ -417,6 +419,7 @@ class WallGrid(QWidget):
             self._drop_tile(empty)
 
     def _clear(self, *, keep_borders=False) -> None:
+        self._applied_preset_viewport = None
         if not (keep_borders and self.free_page) and not self.free_overlay_region.isEmpty():
             self.set_free_overlay_region(QRegion())
         self._cancel_border_drag()
@@ -455,18 +458,18 @@ class WallGrid(QWidget):
         desired = dict.fromkeys(panes.all_panels())
         shared = {}
         floating_rooms = {str(tile.room['room_id']) for panel in panes.floating
-                          if (tile := panes.target(panel)) is not None}
+                          if (tile := panes.send_target(panel)) is not None}
         panels = sorted((panel for panel in panes.rendered() if panel not in panes.floating),
                         key=lambda panel: (panel.geometry().bottom(), panel.geometry().right()), reverse=True)
         for panel in panels:
-            tile = panes.target(panel) if self.has_danmaku and self.fullscreen_tile is None else None
+            tile = panes.send_target(panel) if self.has_danmaku and self.fullscreen_tile is None else None
             target = getattr(tile, '_plugin_controls', None)
             room = str(tile.room.get('room_id') or '') if tile is not None else ''
             if target is not None and not target._disposed and room not in shared and room not in floating_rooms:
                 desired[panel] = target
                 shared[room] = target
         for panel in panes.all_panels():
-            tile = panes.target(panel)
+            tile = panes.send_target(panel)
             room = str(tile.room.get('room_id') or '') if tile is not None else ''
             panel._linked_controls = (getattr(tile, '_plugin_controls', None)
                                       if room in floating_rooms else shared.get(room))
@@ -500,6 +503,9 @@ class WallGrid(QWidget):
 
     def _relayout_preset(self, apply_visibility=False):
         return self.layout_control.relayout_preset(apply_visibility)
+
+    def _preset_viewport(self):
+        return self.layout_id, self._corner_area(), self.grid.spacing(), self.devicePixelRatioF()
 
     def _sync_pane_borders(self, widgets, dividers):
         return self.layout_control.sync_pane_borders(widgets, dividers, border_type=WallPaneBorder)
@@ -699,15 +705,18 @@ class WallGrid(QWidget):
             if not self._resize_timer.isActive():
                 self._resize_timer.start()
             return
-        if self.fullscreen_tile is None and self.layout_id == "corner":
-            self._relayout_corner()
-            return
         if self.fullscreen_tile is None and self.free_page:
             self.layout_control.relayout_free()
             return
         if (self.fullscreen_tile is None and hasattr(self, "_partitions")
-                and self.layout_id in self._partitions):
-            self._relayout_preset()
+                and (self.layout_id == "corner" or self.layout_id in self._partitions)):
+            # The native fullscreen frame can deliver the restored wall size
+            # after the presenter already put the target in its original slot.
+            if self._applied_preset_viewport != self._preset_viewport() or self._resize_on_show:
+                if self.layout_id == "corner":
+                    self._relayout_corner()
+                else:
+                    self._relayout_preset()
             return
         # 兼容未指定预设的旧自动模式，仍由网格布局管理。
         if self.fullscreen_tile is None and self.layout_id == "auto":

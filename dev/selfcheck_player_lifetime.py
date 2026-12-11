@@ -312,7 +312,8 @@ class PlayerLifetimeTests(unittest.TestCase):
         self.assertNotIn(tile, recovery.retry_count)
 
     def test_all_platforms_keep_pending_recovery_without_restarting_it(self):
-        for room_id in ('1001', 'huya:123', 'youtube:fixture', 'douyu:123'):
+        cases = (('1001', 1000), ('huya:123', 5000), ('youtube:fixture', 5000), ('douyu:123', 5000))
+        for room_id, first_delay_ms in cases:
             with self.subTest(room_id=room_id):
                 tile = Mock(room={'room_id': room_id}, paused=False)
                 host = QObject()
@@ -329,7 +330,7 @@ class PlayerLifetimeTests(unittest.TestCase):
                     recovery.schedule_retry(tile)
                     recovery.picture_frozen(tile)
                     create.assert_called_once_with(recovery)
-                    create.return_value.start.assert_called_once_with(5000)
+                    create.return_value.start.assert_called_once_with(first_delay_ms)
                     self.assertEqual(recovery.retry_count[tile], 1)
                     host.start_tile.assert_not_called()
 
@@ -402,11 +403,41 @@ class SourceRecoveryTests(unittest.TestCase):
 
     def test_decoder_failure_without_transport_error_still_falls_back(self):
         player = self.player()
+        relay = player._hls_proxy = Mock()
+        relay.refresh_required.is_set.return_value = False
+        relay.live_ended.is_set.return_value = False
         player._log('error', 'ffmpeg/video', 'hardware decoder failed')
-        with patch.object(player, '_prop', return_value=None), patch.object(player, '_play_media') as reload:
+        with patch.object(player, '_prop', return_value=None), patch.object(player, '_set') as set_option, \
+                patch.object(player, '_play_media') as reload:
             self.assertTrue(player._recover_decoder())
-            reload.assert_called_once_with(*player._play_request)
+            set_option.assert_called_once_with('hwdec', 'no')
+            reload.assert_not_called()
+        relay.stop.assert_not_called()
         self.assertEqual(player.decode_mode, 'none')
+
+    def test_bitstream_errors_from_cctv_feed_do_not_disable_hardware_decoding(self):
+        for profile in ('m3u', 'douyu', 'web'):
+            with self.subTest(profile=profile):
+                player = self.player(profile)
+                for message in ('h264: top block unavailable for requested intra mode',
+                                'h264: error while decoding MB 27 0, bytestream 169388',
+                                'h264: Reference 13 >= 4'):
+                    player._log('error', 'ffmpeg/video', message)
+                self.assertFalse(player._recover_decoder())
+                self.assertEqual(player.decode_mode, 'auto')
+
+    def test_eof_refill_seek_or_native_software_cannot_latch_a_cpu_fallback(self):
+        for key, value in (('eof-reached', True), ('idle-active', True), ('paused-for-cache', True),
+                           ('seeking', True), ('hwdec-current', 'no')):
+            with self.subTest(key=key):
+                player = self.player()
+                player._log('error', 'vd', 'hardware decoder failed')
+                props = {key: value, 'time-pos': 12}
+                with patch.object(player, '_prop', side_effect=props.get):
+                    self.assertFalse(player._recover_decoder())
+                    props.pop(key)
+                    self.assertFalse(player._recover_decoder())
+                self.assertEqual(player.decode_mode, 'auto')
 
     def test_warnings_and_unrelated_curl_messages_do_not_suppress_fallback(self):
         for level, prefix, message in (('warn','curl','transfer failed'),

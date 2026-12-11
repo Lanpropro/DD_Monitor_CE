@@ -59,6 +59,28 @@ class TileControls:
         host = self.host
         host._toggle_mute()
 
+    def _fullscreen_close_keeps_room(self) -> bool:
+        parent = self.host.parentWidget()
+        settings = getattr(parent.window(), 'settings', {}) if parent is not None else {}
+        return settings.get('fullscreen_close_action') == 'exit_fullscreen'
+
+    def sync_close_button_tooltip(self) -> None:
+        host = self.host
+        label = "关闭这一路"
+        if host.property('fullscreen'):
+            label = "退出全屏" if self._fullscreen_close_keeps_room() else "关闭直播格并退出全屏"
+        host.close_button.setToolTip(label)
+
+    def close_from_button(self) -> None:
+        host = self.host
+        if not host.property('fullscreen'):
+            host.closeRequested.emit(host.room)
+            return
+        if host.room.get('room_id') and not self._fullscreen_close_keeps_room():
+            host.closeRequested.emit(host.room)
+        if host.property('fullscreen'):
+            host.fullscreenRequested.emit(host)
+
     def show_volume_popup(self) -> None:
         host = self.host
         if not host.volume_button.isVisible() or not host.volume_slider.isHidden():
@@ -90,6 +112,8 @@ class TileControls:
         target = 1.0 if hidden and hide_bar and host.property("fullscreen") else 0.0
         if hidden == getattr(host, "_fullscreen_controls_hidden", False) and target == host._bar_target:
             return
+        if target == 0.0 and host._bar_target == 1.0:
+            host.volume_feedback.hide()
         host._bar_clock.stop()
         host._bar_animation.stop()
         host._fullscreen_controls_hidden = hidden
@@ -147,7 +171,11 @@ class TileControls:
         if visible and ready and host.bottom.windowed_overlay:
             # Windowed hover only reveals the existing bar and badges. Video,
             # covers and the native player keep their current geometry.
+            was_exposed = host.bottom.controls_exposed()
             host.bottom.sync_windowed_visibility()
+            if (not was_exposed and host.bottom.controls_exposed()
+                    and getattr(host.window(), 'settings', {}).get('windowed_auto_hide_controls', False)):
+                host.volume_feedback.hide()
             host.controls.show()
             host.presentation_control.layout_hover_badges()
             host.raise_overlays()

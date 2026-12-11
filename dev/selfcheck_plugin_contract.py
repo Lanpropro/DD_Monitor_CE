@@ -6,7 +6,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -51,6 +51,24 @@ class PluginContractTests(unittest.TestCase):
         self.assertEqual(settings['settings_glass_opacity'], 40)
         settings['settings_wheel_speed'] = 0
         self.assertEqual(context.settings_presentation()['settings_wheel_speed'], 1)
+
+    def test_follow_sidebar_can_only_be_collapsed_by_active_workspace(self):
+        sidebar = SimpleNamespace(set_collapsed=Mock())
+        manager = SimpleNamespace(window=SimpleNamespace(sidebar=sidebar), _unloaded=False,
+                                  _contexts=set(), _workspace_pages=None)
+        context = api.PluginContext(manager, 'smoke')
+        self.assertFalse(context.collapse_workspace_follow())
+        manager._workspace_pages = SimpleNamespace(active=('other', object(), False))
+        self.assertFalse(context.collapse_workspace_follow())
+        sidebar.set_collapsed.assert_not_called()
+        manager._workspace_pages.active = ('smoke', object(), False)
+        self.assertTrue(context.collapse_workspace_follow())
+        sidebar.set_collapsed.assert_called_once_with(True, animate=False)
+        manager.window = SimpleNamespace()
+        self.assertFalse(context.collapse_workspace_follow())
+        context._active = False
+        with self.assertRaises(RuntimeError):
+            context.collapse_workspace_follow()
 
     def test_documented_recording_example_preserves_all_headers(self):
         reference = (Path(__file__).resolve().parents[1] / 'docs/plugins.md').read_text(encoding='utf-8')

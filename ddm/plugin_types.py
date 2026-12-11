@@ -131,7 +131,7 @@ class Platform:
         raise NotImplementedError
 
     def play_url_for_codec(self, room_id: str, quality: int = 250,
-                           *, codec: str = "avc", cancelled=None) -> tuple:
+                           *, codec: str = "avc", cancelled=None, on_ad_wait=None) -> tuple:
         """Strict selection: (url, quality, channel, headers, actual_codec).
 
         Implementations must identify the requested codec from source metadata;
@@ -141,8 +141,10 @@ class Platform:
         if codec != "avc":
             raise StreamCodecUnavailable("旧版平台插件不支持选择 HEVC 直播源")
         import inspect
-        options = ({'cancelled': cancelled} if cancelled is not None and
-                   'cancelled' in inspect.signature(self.play_url).parameters else {})
+        parameters = inspect.signature(self.play_url).parameters
+        options = {name: callback for name, callback in
+                   (('cancelled', cancelled), ('on_ad_wait', on_ad_wait))
+                   if callback is not None and name in parameters}
         result = self.play_url(room_id, quality, **options)
         return (*result[:3], dict(result[3]) if len(result) > 3 else {}, "")
 
@@ -183,6 +185,7 @@ class PluginContext:
         self.name = name
         self._active = not manager._unloaded
         self._recording = None
+        self._caption_playbacks = set()
         self._caption_edits = weakref.WeakKeyDictionary()
         manager._contexts.add(self)
 
@@ -201,8 +204,15 @@ class PluginContext:
         return retain(factory, prepared, self)
 
     def _clear_media_sources(self):
+        for lease in tuple(self._caption_playbacks):
+            lease.close()
         from .media_sources import revoke
         revoke(self)
+
+    def begin_caption_playback(self, tile, source, url):
+        """Use a local synchronized AV source on this tile until close or replacement."""
+        from .caption_playback import begin
+        return begin(self, tile, source, url)
 
     def register_danmaku_sender(self, sender: DanmakuSender) -> None:
         self._manager.register_danmaku_sender(self.name, sender)
@@ -368,6 +378,19 @@ class PluginContext:
         from .workspace_pages import host_workspace
         return host_workspace(self.window, self._manager).show_page(
             self.name, widget, manages_content=manages_content, pause_wall_playback=pause_wall_playback)
+
+    def collapse_workspace_follow(self) -> bool:
+        """Collapse the host follow sidebar for the currently embedded plugin."""
+        if not self._active:
+            raise RuntimeError('Plugin context is inactive')
+        pages = self._manager._workspace_pages
+        if pages is None or pages.active is None or pages.active[0] != self.name:
+            return False
+        sidebar = getattr(self.window, 'sidebar', None)
+        if sidebar is None:
+            return False
+        sidebar.set_collapsed(True, animate=False)
+        return True
 
     def workspace_background_mask(self) -> int:
         """Return the effective host background-mask strength as a percentage."""

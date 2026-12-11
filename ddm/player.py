@@ -103,6 +103,7 @@ class TilePlayer(QObject):
         self._bound = False
         self._bound_hwnd = 0
         self._media = None
+        self.caption_playback = None
         self._hls_proxy = None
         self.diagnostic_room = ""
         self.play_session = ""
@@ -177,13 +178,14 @@ class TilePlayer(QObject):
             status = re.search(r"HTTP(?:/\d(?:\.\d)?| error)?\s+([45]\d\d)", message, re.I)
             if status and not self.source_failure:
                 self.source_failure = "HTTP_" + status[1]
-        corrupt_input = (self.stream_profile == "douyu" and prefix == "ffmpeg/video" and
-                         any(text in message for text in (
-                             "mmco: unref short failure", "probably corrupt input", "Invalid NAL unit size",
-                             "missing picture in access unit", "Error splitting the input into NAL units")))
-        if (level in ("error", "fatal") and prefix.startswith(("vd", "ffmpeg/video"))
-                and not corrupt_input):
-            self._decoder_error = True
+        if level in ("error", "fatal") and prefix.startswith(("vd", "ffmpeg/video")):
+            # FFmpeg reports damaged input pictures at error level, even on CPU.
+            # Let mpv skip those pictures and negotiate its own hardware backends.
+            lower = message.lower()
+            if any(marker in lower for marker in (
+                    "decoder failed", "hardware decoding failed", "failed to initialize decoder",
+                    "failed to initialize a decoder", "dxgi_error_device_removed", "dxgi_error_device_hung")):
+                self._decoder_error = True
 
     def _transport_diagnostic(self, session, room, **event):
         if session == self.play_session and not event["local"] and not self.source_failure:
@@ -248,7 +250,7 @@ class TilePlayer(QObject):
         hwdec = next((item.split("=", 1)[1] for item in options if item.startswith("hwdec=")),
                       "auto")
         requested = next((mode for mode, value in HWDEC.items() if value == hwdec), "auto")
-        key = (self.stream_codec or profile, requested)
+        key = (self.stream_codec or profile, requested, self.diagnostic_room)
         if key != self._decode_key:
             self._decode_key = key
             self.decode_mode = "none" if self.silent else requested
@@ -259,12 +261,13 @@ class TilePlayer(QObject):
             self._startup_buffering = True
         self._play_media(url, profile, headers, options)
 
-    def _play_media(self, url, profile, headers, options) -> None:
-        self._stop_media()
+    def _play_media(self, url, profile, headers, options, *, caption_playback=None) -> None:
+        self._stop_media(url)
+        self.caption_playback = caption_playback
         self.bind()
         self.url = url
-        self.stream_profile = profile
-        self.play_session = uuid.uuid4().hex[:8]
+        self.stream_profile = self._play_request[1] if caption_playback is not None else profile
+        session_id = self.play_session = uuid.uuid4().hex[:8]
         self._reported_video_resolution = ''
         self.source_failure = ""
         self.paused = False
@@ -319,6 +322,8 @@ class TilePlayer(QObject):
         self._last_picture = self._last_time = None
         self._stall_ticks = self._frozen_ticks = 0
         self._set_state("connecting")
+        if self.play_session != session_id or self._media is None:
+            return  # A synchronous listener may have stopped or replaced this load.
         self._watch.start()
         self._picture_watch.start()
         self._live_catchup = (not self.silent and profile in BILI_PROFILES
@@ -334,7 +339,10 @@ class TilePlayer(QObject):
             self.player.command("loadfile", self._media, "replace")
             self._set("pause", self.paused)
 
-    def _stop_media(self):
+    def _stop_media(self, next_url=None):
+        lease, self.caption_playback = self.caption_playback, None
+        if lease is not None:
+            lease.detach(next_url)
         self._catchup_watch.stop()
         self._set_catchup_speed(1.0)
         self._live_catchup = False
@@ -592,7 +600,8 @@ class TilePlayer(QObject):
         if (self.silent or self.paused or self._released or self._play_request is None
                 or self.decode_mode == "none" or self._source_read_error):
             return False
-        if self._hls_proxy is not None and self._hls_proxy.refresh_required.is_set():
+        if self._hls_proxy is not None and (self._hls_proxy.refresh_required.is_set()
+                                            or self._hls_proxy.live_ended.is_set()):
             return False
         cache_end = (self._prop("demuxer-cache-state", {}) or {}).get("cache-end", 0) or 0
         pts = self._prop("time-pos")
@@ -603,18 +612,24 @@ class TilePlayer(QObject):
         if not frozen:
             self._decode_snapshot = (cache_end, pts)
             self._decode_stall_ticks = self._decode_stall_ticks + 1 if blocked else 0
-        if (self._prop("hwdec-current") == "no" and pts is not None and pts > 0 and not blocked
-                and self._decode_stall_ticks == 0):
-            self._decoder_error = False
         if not (self._decoder_error or self._decode_stall_ticks >= 3
                 or frozen and blocked and self._decode_stall_ticks > 0):
             return False
-        mode = "none"
-        self.decode_mode = mode
-        self._decode_tried.add(mode)
-        url, profile, headers, options = self._play_request
-        self._play_media(url, profile, headers, options)
-        self.decoderFallback.emit(mode)
+        self._decoder_error = False
+        self._decode_snapshot = None
+        self._decode_stall_ticks = 0
+        if (self.source_failure or self._prop("hwdec-current") == "no"
+                or any(self._prop(flag, False) for flag in
+                       ("eof-reached", "idle-active", "seeking", "paused-for-cache"))):
+            return False
+        # Switching the active decoder preserves the live connection, including
+        # one-time plugin readers and caption relays.
+        self._set("hwdec", HWDEC["none"])
+        self.decode_mode = "none"
+        self._decode_tried.add("none")
+        self._stall_ticks = self._frozen_ticks = 0
+        self._set_state("connecting")
+        self.decoderFallback.emit("none")
         return True
 
     def _check_picture(self, playing: bool) -> bool:

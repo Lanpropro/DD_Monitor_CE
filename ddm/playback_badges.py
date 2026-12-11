@@ -3,7 +3,7 @@ import os
 import sys
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QMovie, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QMovie, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QWidget
 
 from .corner_geometry import continuous_path
@@ -209,6 +209,8 @@ class LoadingIndicator(BadgeSurface):
         self.setAttribute(Qt.WA_NoSystemBackground, True)
         self._mask_path = QPainterPath()
         self._presentation_scale = 1.0
+        self.ad_waiting = False
+        self._ad_icon = None
         self._content = QWidget(self)
         self._content.setAttribute(Qt.WA_TransparentForMouseEvents)
         layout = QHBoxLayout(self._content)
@@ -230,8 +232,23 @@ class LoadingIndicator(BadgeSurface):
         self.setVisible(False)
 
     def natural_size(self) -> QSize:
+        if self.ad_waiting:
+            return QSize(128, 46)
         self._content.ensurePolished()
         return self._content.sizeHint()
+
+    def set_ad_waiting(self, active: bool) -> bool:
+        if self.ad_waiting == active:
+            return False
+        self.ad_waiting = active
+        if active:
+            if self._ad_icon is None:
+                self._ad_icon = QPixmap(os.path.join(ASSETS_DIR, "ad_wait_tv.png"))
+            if self._movie is not None:
+                self._movie.stop()
+        self._sync_size()
+        self.update()
+        return True
 
     def set_text(self, text: str) -> None:
         if text == self._text.text():
@@ -257,17 +274,20 @@ class LoadingIndicator(BadgeSurface):
         self.update()
 
     def _sync_size(self) -> None:
-        self._content.resize(self.natural_size())
-        self._content.layout().activate()
-        self.resize(round(self._content.width() * self._presentation_scale),
-                    round(self._content.height() * self._presentation_scale))
+        size = self.natural_size()
+        if not self.ad_waiting:
+            self._content.resize(size)
+            self._content.layout().activate()
+            size = self._content.size()
+        self.resize(round(size.width() * self._presentation_scale),
+                    round(size.height() * self._presentation_scale))
         self._apply_mask()
 
     def start(self) -> None:
         if self._movie is not None:
             scale = self.devicePixelRatioF() * self._presentation_scale
             self._movie.setScaledSize(QSize(round(32 * scale), round(32 * scale)))
-        if self._movie is not None and self._movie.isValid():
+        if not self.ad_waiting and self._movie is not None and self._movie.isValid():
             self._movie.start()
         self._sync_size()
         self.setVisible(True)
@@ -280,7 +300,12 @@ class LoadingIndicator(BadgeSurface):
 
     def _apply_mask(self) -> None:
         path = QPainterPath()
-        path.addPath(continuous_path(QRectF(self._content.rect()), self._content.height() / 2))
+        if self.ad_waiting:
+            size = self.natural_size()
+            rect = QRectF(0, 0, size.width(), size.height())
+        else:
+            rect = QRectF(self._content.rect())
+        path.addPath(continuous_path(rect, rect.height() / 2))
         self._mask_path = path
         self.clearMask()
 
@@ -298,12 +323,30 @@ class LoadingIndicator(BadgeSurface):
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.setOpacity(205 / 255)
         painter.fillPath(self._mask_path, theme.overlay_color('#1b1e24', '#F7F9FC'))
+        if self.ad_waiting:
+            self._paint_ad_wait(painter)
+            return
         if self._movie is not None:
             pixmap = self._movie.currentPixmap()
             painter.drawPixmap(self._icon.geometry(), pixmap, pixmap.rect())
         painter.setFont(self._text.font())
         painter.setPen(theme.qcolor(theme.TEXT2))
         painter.drawText(self._text.geometry(), Qt.AlignCenter, self._text.text())
+
+    def _paint_ad_wait(self, painter):
+        painter.setOpacity(1)
+        painter.drawPixmap(QRectF(12, 7, 32, 32), self._ad_icon, QRectF(self._ad_icon.rect()))
+        font = QFont(self._text.font())
+        font.setPixelSize(12)
+        font.setWeight(QFont.DemiBold)
+        painter.setFont(font)
+        painter.setPen(theme.overlay_color('#EDF0F4', '#292F3B'))
+        painter.drawText(QRectF(52, 9, 60, 15), Qt.AlignLeft | Qt.AlignVCenter, "少女祈祷中")
+        font.setPixelSize(10)
+        font.setWeight(QFont.Medium)
+        painter.setFont(font)
+        painter.setPen(theme.overlay_color('#A5ACB8', '#566173'))
+        painter.drawText(QRectF(52, 25, 60, 13), Qt.AlignLeft | Qt.AlignVCenter, "其实是广告")
 
     def paintEvent(self, event):
         if sys.platform == 'win32' and QApplication.platformName() == 'windows':

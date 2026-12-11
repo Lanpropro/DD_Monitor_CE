@@ -1,10 +1,156 @@
 """Collapsible wall drawing tools hosted beside the account row during editing."""
-from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QFrame, QGridLayout,
-                               QHBoxLayout, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+import re
+
+from PySide6.QtCore import QEvent, QRectF, QSignalBlocker, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap, QWheelEvent
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QButtonGroup, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea, QSizePolicy, QSpinBox, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from . import motion, theme
+from .free_layout import GRID_PRESETS, MAX_GRID_DIVISIONS, SIZE
+from .ui import SelectControl
+
+
+class PaneGeometryFields(QWidget):
+    submitted = Signal()
+
+    def __init__(self):
+        super().__init__()
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(5)
+        self.fields = []
+        for i, title in enumerate(('左', '上', '宽', '高')):
+            label = QLabel(title)
+            field = QLineEdit()
+            field.setAccessibleName(title + '（画布百分比）')
+            field.setToolTip('输入百分比，支持一位小数。按 Enter 应用。')
+            field.setMinimumWidth(52)
+            field.setMaximumWidth(96)
+            field.setAlignment(Qt.AlignCenter)
+            field.returnPressed.connect(self.submitted)
+            label.setBuddy(field)
+            self.fields.append(field)
+            row, column = divmod(i, 2)
+            grid.addWidget(label, row, column * 2)
+            grid.addWidget(field, row, column * 2 + 1)
+            grid.setColumnStretch(column * 2 + 1, 1)
+
+    def set_box(self, box):
+        left, top, right, bottom = box
+        for field, units in zip(self.fields, (left, top, right-left, bottom-top)):
+            text = f'{units * 100 / SIZE:g}%'
+            if field.text() != text:
+                field.setText(text)
+
+    def box(self):
+        values = []
+        for field in self.fields:
+            text = field.text().strip().removesuffix('%').strip()
+            if not re.fullmatch(r'[0-9]{1,3}(?:\.[0-9])?', text):
+                raise ValueError('请输入百分比，最多一位小数。')
+            values.append(round(float(text) * SIZE / 100))
+        left, top, width, height = values
+        return left, top, left + width, top + height
+
+
+def _scroll_grid_controls(widget, event):
+    parent = widget.parentWidget()
+    while parent is not None and not isinstance(parent, QScrollArea):
+        parent = parent.parentWidget()
+    if parent is None:
+        event.ignore()
+        return
+    viewport = parent.viewport()
+    position = event.globalPosition()
+    wheel = QWheelEvent(viewport.mapFromGlobal(position), position, event.pixelDelta(), event.angleDelta(),
+                        event.buttons(), event.modifiers(), event.phase(), event.inverted(),
+                        event.source(), event.pointingDevice())
+    QApplication.sendEvent(viewport, wheel)
+    event.accept()
+
+
+class _GridPresetSelect(SelectControl):
+    def sizeHint(self):
+        return super().sizeHint() + QSize(8, 0)
+
+    def wheelEvent(self, event):
+        _scroll_grid_controls(self, event)
+
+
+class _GridCountSpin(QSpinBox):
+    def __init__(self):
+        super().__init__()
+        self.lineEdit().installEventFilter(self)
+
+    def wheelEvent(self, event):
+        _scroll_grid_controls(self, event)
+
+    def eventFilter(self, watched, event):
+        if watched is self.lineEdit() and event.type() == QEvent.Wheel:
+            self.wheelEvent(event)
+            return event.isAccepted()
+        return super().eventFilter(watched, event)
+
+
+class GridOptions(QWidget):
+    specChanged = Signal(object)
+
+    def __init__(self):
+        super().__init__()
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(5)
+        title = QLabel('网格规格')
+        self.presets = _GridPresetSelect()
+        self.presets.setAccessibleName(title.text())
+        title.setBuddy(self.presets)
+        row = QHBoxLayout()
+        row.addWidget(title)
+        row.addWidget(self.presets)
+        box.addLayout(row)
+        for columns, rows in GRID_PRESETS:
+            self.presets.addItem(f'{columns} × {rows}', (columns, rows))
+        self.presets.addItem('自定义', None)
+        self.custom = QWidget()
+        counts = QHBoxLayout(self.custom)
+        counts.setContentsMargins(0, 0, 0, 0)
+        counts.setSpacing(5)
+        self.columns, self.rows = _GridCountSpin(), _GridCountSpin()
+        for spin, unit in ((self.columns, '列'), (self.rows, '行')):
+            spin.setRange(1, MAX_GRID_DIVISIONS)
+            spin.setAlignment(Qt.AlignCenter)
+            spin.setAccessibleName(f'网格{unit}数')
+            spin.setKeyboardTracking(False)
+            spin.setMaximumWidth(76)
+            spin.setStyleSheet('QSpinBox QLineEdit { background: transparent; border: none; padding: 0; }')
+            spin.valueChanged.connect(self._changed)
+            counts.addWidget(spin, 1)
+            label = QLabel(unit)
+            label.setBuddy(spin)
+            counts.addWidget(label)
+        box.addWidget(self.custom)
+        self.presets.currentIndexChanged.connect(self._changed)
+
+    def set_spec(self, spec):
+        index = GRID_PRESETS.index(spec) if spec in GRID_PRESETS else len(GRID_PRESETS)
+        with QSignalBlocker(self.presets):
+            self.presets.setCurrentIndex(index)
+        self.sync_counts(spec)
+        self.custom.setVisible(spec not in GRID_PRESETS)
+
+    def _changed(self):
+        spec = self.presets.currentData()
+        self.custom.setVisible(spec is None)
+        if spec is not None:
+            self.sync_counts(spec)
+        self.specChanged.emit(spec or (self.columns.value(), self.rows.value()))
+
+    def sync_counts(self, spec):
+        with QSignalBlocker(self.columns), QSignalBlocker(self.rows):
+            self.columns.setValue(spec[0])
+            self.rows.setValue(spec[1])
 
 
 class DrawingRatios(QWidget):
@@ -22,7 +168,7 @@ class DrawingRatios(QWidget):
         for index, label in enumerate(self.ratios):
             button = QToolButton(objectName='LayoutCard')
             button.setText(label)
-            button.setAccessibleName('自由绘制' if label == '自由' else f'按 {label} 绘制')
+            button.setAccessibleName('自由绘制' if label == '自由' else f'按 {label} 绘制或调整选中格子')
             button.setToolTip(button.accessibleName())
             button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             button.setIconSize(QSize(25, 20))
@@ -37,6 +183,18 @@ class DrawingRatios(QWidget):
         group.buttonClicked.connect(lambda button: self.ratioChanged.emit(self.ratios[button.text()]))
         theme.signals().changed.connect(self.refresh_icons)
         self.refresh_icons()
+
+    def set_portrait(self, portrait):
+        grid = self.layout()
+        columns = len(self.buttons) if portrait else 3
+        icon_size = QSize(18, 14) if portrait else QSize(25, 20)
+        padding = 'QToolButton#LayoutCard { padding: 1px 2px; }' if portrait else ''
+        for index, button in enumerate(self.buttons.values()):
+            grid.removeWidget(button)
+            grid.addWidget(button, index // columns, index % columns)
+            grid.setColumnStretch(index, int(index < columns))
+            button.setIconSize(icon_size)
+            button.setStyleSheet(padding)
 
     def refresh_icons(self):
         for label, button in self.buttons.items():
@@ -77,7 +235,7 @@ class DrawerHandle(QAbstractButton):
         self.setFixedHeight(18)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setAttribute(Qt.WA_Hover)
-        self.press_y = None
+        self.press_at = None
         self.dragging = False
 
     def paintEvent(self, event):
@@ -88,39 +246,57 @@ class DrawerHandle(QAbstractButton):
         if active:
             p.setBrush(theme.qcolor(theme.ACCENT_SOFT if self.isDown() else theme.CONTENT_HOVER))
             p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 0, -1, 0), 8, 8)
-        width = min(max(12, self.width()-12), 42 if active else 32)
+        length = min(max(12, (self.height() if self.drawer.portrait else self.width()) - 12),
+                     42 if active else 32)
+        width, height = (4, length) if self.drawer.portrait else (length, 4)
         p.setBrush(theme.qcolor(theme.ACCENT if active else theme.TEXT2))
-        p.drawRoundedRect(QRectF((self.width()-width)/2, (self.height()-4)/2, width, 4), 2, 2)
+        p.drawRoundedRect(QRectF((self.width()-width)/2, (self.height()-height)/2, width, height), 2, 2)
+
+    def pointer(self, event):
+        point = event.globalPosition()
+        return point.x() if self.drawer.portrait else point.y()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self.press_y = event.globalPosition().y()
-            self.start_height = self.drawer.body.height() if self.drawer.body.isVisible() else 0
+            self.press_at = self.pointer(event)
+            self.start_extent = self.drawer.extent() if self.drawer.body.isVisible() else 0
             self.dragging = False
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self.press_y is not None and not self.drawer.sidebar.collapsed:
-            delta = self.press_y - event.globalPosition().y()
+        if self.press_at is not None and not self.drawer.sidebar.collapsed:
+            delta = self.press_at - self.pointer(event)
             if self.dragging or abs(delta) >= QApplication.startDragDistance():
                 self.dragging = True
                 self.drawer.slide.stop()
                 self.drawer.body.show()
-                self.drawer.body.setFixedHeight(round(max(0, min(self.drawer.open_height(), self.start_height+delta))))
+                self.drawer.set_extent(round(max(0, min(self.drawer.open_extent(), self.start_extent+delta))))
                 return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self.dragging and event.button() == Qt.LeftButton:
             self.setDown(False)
-            self.setChecked(event.globalPosition().y() < self.press_y)
-            self.drawer.target_height = -1
+            self.setChecked(self.pointer(event) < self.press_at)
+            self.drawer.target_extent = -1
             self.drawer.toggle_tools(self.isChecked())
             self.dragging = False
-            self.press_y = None
+            self.press_at = None
             return
-        self.press_y = None
+        self.press_at = None
         super().mouseReleaseEvent(event)
+
+
+class DrawingToolScroll(QScrollArea):
+    def wheelEvent(self, event):
+        if self.verticalScrollBarPolicy() != Qt.ScrollBarAlwaysOff:
+            super().wheelEvent(event)
+            return
+        pixels, angles = event.pixelDelta(), event.angleDelta()
+        delta = pixels.x() or pixels.y() or angles.x() or angles.y()
+        bar = self.horizontalScrollBar()
+        bar.setValue(bar.value() - delta)
+        event.accept()
 
 
 class DrawingDrawer(QFrame):
@@ -128,9 +304,12 @@ class DrawingDrawer(QFrame):
         super().__init__(editor)
         self.editor = editor
         self.sidebar = editor.host.sidebar
+        self.portrait_sidebar = self.sidebar.presentation_control.orientation.portrait
         self.restore_collapsed = False
+        self.portrait = False
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        box = QVBoxLayout(self)
+        box = QBoxLayout(QBoxLayout.TopToBottom, self)
+        self.box = box
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(4)
         self.body = QFrame()
@@ -139,19 +318,23 @@ class DrawingDrawer(QFrame):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(4)
         box.addWidget(self.body)
-        self.scroll = QScrollArea()
+        self.scroll = DrawingToolScroll()
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setWidget(panel)
-        body.addWidget(self.scroll)
+        self.scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        body.addWidget(self.scroll, 1)
         self.actions = QFrame()
         action_box = QVBoxLayout(self.actions)
+        action_box.setVerticalSizeConstraint(QLayout.SetMinimumSize)
         action_box.setContentsMargins(0, 0, 0, 0)
         action_box.setSpacing(3)
-        self.commands = QHBoxLayout()
+        self.commands_row = QWidget()
+        self.commands = QHBoxLayout(self.commands_row)
+        self.commands.setContentsMargins(0, 0, 0, 0)
         self.footer = QHBoxLayout()
-        action_box.addLayout(self.commands)
+        action_box.addWidget(self.commands_row)
         action_box.addLayout(self.footer)
         body.addWidget(self.actions)
         self.toggle = DrawerHandle(self)
@@ -160,28 +343,31 @@ class DrawingDrawer(QFrame):
         self.slide = QVariantAnimation(self)
         self.slide.setDuration(motion.SWITCH_TRANSITION_MS)
         self.slide.setEasingCurve(motion.THEME_WAVE_EASING)
-        self.slide.valueChanged.connect(self.body.setFixedHeight)
-        self.slide.finished.connect(lambda: self.body.setVisible(self.target_height > 0))
-        self.target_height = -1
+        self.slide.valueChanged.connect(self.set_extent)
+        self.slide.finished.connect(lambda: self.body.setVisible(self.target_extent > 0))
+        self.target_extent = -1
         self.hide()
 
     def attach(self):
         sb = self.sidebar
         if self in sb._column_order:
-            return
+            return False
         self.restore_collapsed = sb.collapsed
         if sb.collapsed:
             sb.set_collapsed(False, animate=False)
         # Portrait borrows the account row for its top toolbar and restores
         # landscape children in _column_order. Keep the same drawer throughout.
         sb._column_order.insert(sb._column_order.index(sb.account_row), self)
-        index = (sb._layout.indexOf(sb.account_row) if sb.side == 'left'
-                 else sb._layout.indexOf(sb.scroll) + 1)
-        sb._layout.insertWidget(index, self)
+        if sb.side == 'left':
+            sb._layout.insertWidget(sb._layout.indexOf(sb.account_row), self)
+        self.portrait_sidebar.set_drawing_drawer(self)
         sb.collapsedChanged.connect(self.sidebar_collapsed)
+        sb.sideChanged.connect(self.sync_orientation)
+        self.sync_orientation(sb.side)
         self.sync(animate=True)
         sb.installEventFilter(self)
         self.show()
+        return True
 
     def detach(self):
         sb = self.sidebar
@@ -189,8 +375,10 @@ class DrawingDrawer(QFrame):
             return
         sb.removeEventFilter(self)
         self.slide.stop()
-        self.target_height = -1
+        self.target_extent = -1
         sb.collapsedChanged.disconnect(self.sidebar_collapsed)
+        sb.sideChanged.disconnect(self.sync_orientation)
+        self.portrait_sidebar.set_drawing_drawer(None)
         sb._column_order.remove(self)
         sb._layout.removeWidget(self)
         self.hide()
@@ -201,30 +389,84 @@ class DrawingDrawer(QFrame):
     def sidebar_collapsed(self, collapsed):
         self.restore_collapsed = False
         self.sync(animate=True)
+        self.editor.follow_sidebar_collapse(collapsed)
 
     def toggle_tools(self, checked):
         if self.sidebar.collapsed:
+            mode = self.editor.layout_variant.value()
             self.toggle.setChecked(True)
             self.sidebar.set_collapsed(False, animate=False)
+            self.editor.layout_variant.setValue(mode)
         self.sync(animate=True)
 
-    def open_height(self):
+    def sync_orientation(self, side):
+        portrait = side == 'top'
+        if portrait == self.portrait:
+            return
+        self.slide.stop()
+        self.target_extent = -1
+        self.portrait = portrait
+        self.setMinimumWidth(0)
+        self.setMaximumWidth(16_777_215)
+        self.setMinimumHeight(0)
+        self.setMaximumHeight(16_777_215)
+        self.body.setMinimumSize(0, 0)
+        self.body.setMaximumSize(16_777_215, 16_777_215)
+        self.toggle.setMinimumSize(0, 0)
+        self.toggle.setMaximumSize(16_777_215, 16_777_215)
+        self.toggle.press_at = None
+        self.toggle.dragging = False
+        self.toggle.setDown(False)
+        if portrait:
+            self.box.setDirection(QBoxLayout.LeftToRight)
+            self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            self.toggle.setFixedWidth(18)
+            self.toggle.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+            self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        else:
+            self.box.setDirection(QBoxLayout.TopToBottom)
+            self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            self.toggle.setFixedHeight(18)
+            self.toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.editor.set_portrait_tools(portrait)
+        self.sync()
+
+    def extent(self):
+        return self.body.width() if self.portrait else self.body.height()
+
+    def set_extent(self, size):
+        if self.portrait:
+            self.body.setFixedWidth(size)
+            width = self.toggle.minimumWidth() + (self.box.spacing() + size if size else 0)
+            self.setFixedWidth(width)
+        else:
+            self.body.setFixedHeight(size)
+
+    def open_extent(self):
+        if self.portrait:
+            margins = self.sidebar._layout.contentsMargins()
+            width = self.sidebar.width() - margins.left() - margins.right()
+            return max(0, min(340, max(238, round(width * 0.53)), width - 96))
         height = self.sidebar.window().height()
-        limit = min(200, height // 5) if self.sidebar.side == 'top' else min(480, height * 2 // 5)
-        self.scroll.setFixedHeight(max(80, limit))
-        return self.scroll.height() + self.actions.sizeHint().height() + self.body.layout().spacing()
+        limit = min(480, height * 2 // 5)
+        return max(80, limit) + self.actions.sizeHint().height() + self.body.layout().spacing()
 
     def sync(self, animate=False):
         sb = self.sidebar
+        if self.portrait:
+            self.setFixedHeight(26 if sb.collapsed else sb.scroll.minimumHeight())
         expanded = self.toggle.isChecked() and not sb.collapsed
         label = '收起绘制工具' if expanded else '展开绘制工具'
         self.toggle.setToolTip(label)
         self.toggle.setAccessibleName(label)
-        target = self.open_height() if expanded else 0
-        if target == self.target_height:
+        target = self.open_extent() if expanded else 0
+        if target == self.target_extent:
             return
-        current = self.body.height() if not self.body.isHidden() else 0
-        self.target_height = target
+        current = self.extent() if not self.body.isHidden() else 0
+        self.target_extent = target
         self.slide.stop()
         if animate and current != target and motion.enabled():
             self.body.show()
@@ -232,7 +474,7 @@ class DrawingDrawer(QFrame):
             self.slide.setEndValue(target)
             self.slide.start()
         else:
-            self.body.setFixedHeight(target)
+            self.set_extent(target)
             self.body.setVisible(expanded)
 
     def eventFilter(self, watched, event):

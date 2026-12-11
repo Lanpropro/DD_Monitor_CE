@@ -6,7 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6.QtWidgets import QApplication
 
@@ -16,7 +16,7 @@ os.environ.setdefault("DDM_NO_SAVE", "1")
 
 from ddm.app import MainWindow  # noqa: E402
 from ddm.config import DEFAULT_SETTINGS  # noqa: E402
-from ddm.recording import RecordingManager, _Session, ffmpeg_path  # noqa: E402
+from ddm.recording import STOP_TIMEOUT_SECONDS, RecordingManager, _Session, ffmpeg_path  # noqa: E402
 from selfcheck_recording import FakeTile, until, isolated_window_tasks  # noqa: E402
 
 
@@ -42,6 +42,35 @@ def verify_outputs(folder, *, saved):
 
 def main():
     app = QApplication(sys.argv)
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        manager = RecordingManager(dict(DEFAULT_SETTINGS))
+        tile = FakeTile('停止切片录制', 'clip-stop', '')
+        session = _Session(tile, manager.settings, True, root)
+        session.recording_mode = 'clip'
+        session.supports_replay = False
+        part = root / 'sealed.ts'
+        part.write_bytes(b'sealed segment')
+        session.parts.append(part)
+        process = Mock()
+        process.poll.return_value = None
+        session.process = process
+        manager.sessions[tile] = session
+        with patch('ddm.recording.time.monotonic', return_value=100) as now, patch.object(
+                manager, '_export') as export:
+            manager.stop(tile)
+            process.stdin.write.assert_called_once_with(b'q\n')
+            now.return_value += STOP_TIMEOUT_SECONDS - .1
+            manager._poll()
+            process.kill.assert_not_called()
+            now.return_value += .2
+            manager._poll()
+            process.kill.assert_called_once()
+            process.poll.return_value = process.returncode = 1
+            manager._poll()
+            export.assert_called_once_with(session, [part], full=True)
+            assert tile not in manager.sessions and part.is_file()
+        manager.shutdown()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         manager = RecordingManager(dict(DEFAULT_SETTINGS))

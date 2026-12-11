@@ -155,7 +155,7 @@ def build_rooms(state: dict) -> tuple[list[dict], list[dict]]:
                 "volume": int(slot.get("volume", default_volume)),
                 "quality": int(slot.get("quality", 250)),
                 "audio_channel": int(slot.get("audio_channel", 0)),
-                "video_danmaku_enabled": False,
+                "video_danmaku_enabled": slot.get("video_danmaku_enabled") is True,
                 "video_danmaku_overrides": settings_api.video_danmaku_overrides(slot.get("video_danmaku_overrides")),
                 "codec_overrides": settings_api.codec_overrides(slot.get("codec_overrides")),
             })
@@ -166,6 +166,8 @@ def build_rooms(state: dict) -> tuple[list[dict], list[dict]]:
         room["quality"] = int(slot.get("quality", 250))
         room["audio_channel"] = int(slot.get("audio_channel", 0))
         room["video_danmaku_enabled"] = switches.get(room_id, True)
+        if "danmaku_follows_room" in (state.get("settings") or {}) and isinstance(slot.get("video_danmaku_enabled"), bool):
+            room["video_danmaku_enabled"] = slot["video_danmaku_enabled"]
         room["video_danmaku_overrides"] = settings_api.video_danmaku_overrides(slot.get("video_danmaku_overrides"))
         room["codec_overrides"] = settings_api.codec_overrides(slot.get("codec_overrides"))
         wall.append(room)

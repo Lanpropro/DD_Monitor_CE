@@ -241,7 +241,7 @@ def check_drawer_widget(app):
         panel.apply_super_chat_settings({'super_chat_drawer_columns': 1, 'super_chat_drawer_column_width': 160})
         assert drawer._placement[0] == 1
         origin = drawer.handle.rect().center()
-        target = origin - QPoint(0, drawer.height())
+        target = origin - QPoint(0, drawer.height() - drawer._snap_height())
         QTest.mousePress(drawer.handle, Qt.LeftButton, pos=origin)
         QTest.mouseMove(drawer.handle, target)
         assert drawer.opened and drawer.handle.text() == '松开收回'
@@ -269,6 +269,70 @@ def check_drawer_widget(app):
         assert panel.super_chats.isVisible()
     finally:
         panel.close()
+
+
+def check_floating_drawer(app):
+    from ddm.danmaku_float_window import DanmakuFloatWindow
+    from ddm.wall_widgets import WallGrid
+
+    owner = WallGrid([], layout_id='1x1')
+    panel = owner.danmaku
+    owner.pane_danmaku._install_panel_menu(panel)
+    floating = DanmakuFloatWindow(owner, owner.pane_danmaku, QRect(40, 40, 450, 560))
+    floating.setAttribute(Qt.WA_ShowWithoutActivating)
+    floating.setAttribute(Qt.WA_DontShowOnScreen)
+    floating.attach_panel(panel)
+    floating.show()
+    drawer = panel.super_chat_drawer
+    drawer.set_room('123')
+    try:
+        drawer.trigger.click()
+        app.processEvents()
+        handle = drawer.handle
+        press = handle.mapToGlobal(handle.rect().center())
+        top = press - QPoint(0, drawer.height() + 1)
+        QTest.mousePress(handle, Qt.LeftButton, pos=handle.mapFromGlobal(press))
+        QTest.mouseMove(handle, handle.mapFromGlobal(press - QPoint(0, 40)))
+        assert drawer.opened
+        QTest.mouseMove(handle, handle.mapFromGlobal(top))
+        assert not drawer.opened, 'Dragging the handle all the way to the top must collapse the drawer'
+        QTest.mouseRelease(handle, Qt.LeftButton, pos=handle.mapFromGlobal(top))
+        app.processEvents()
+        assert not drawer.opened
+
+        drawer.trigger.click()
+        app.processEvents()
+        press = handle.mapToGlobal(handle.rect().center())
+        top = press - QPoint(0, drawer.height())
+        QTest.mousePress(handle, Qt.LeftButton, pos=handle.mapFromGlobal(press))
+        QTest.mouseMove(handle, handle.mapFromGlobal(press - QPoint(0, 40)))
+        QTest.mouseRelease(handle, Qt.LeftButton, pos=handle.mapFromGlobal(top))
+        assert not drawer.opened, 'The release position must be honored if the last move stops short'
+
+        drawer.trigger.click()
+        app.processEvents()
+        point = drawer.mapTo(floating, QPoint(3, 38))
+
+        def alpha():
+            app.processEvents()
+            image = floating.grab().toImage()
+            return image.pixelColor(point * image.devicePixelRatio()).alpha()
+
+        assert alpha() == 255
+        floating.set_material({'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 60})
+        empty_alpha = alpha()
+        assert abs(empty_alpha - 183) <= 1, empty_alpha
+        drawer.set_entries([super_chat.normalize(chat('glass'))])
+        assert drawer.scroll.isVisible() and abs(alpha() - empty_alpha) <= 1
+        drawer.toggle()
+        assert abs(alpha() - empty_alpha) <= 1
+        drawer.toggle()
+        floating.set_material({'danmaku_float_glass_enabled': False})
+        assert alpha() == 255
+    finally:
+        floating.hide()
+        owner.deleteLater()
+    print('PASS: floating SC drawer collapses at the top and shares the chat glass background')
 
 
 def check_drawer_avatar_download():
@@ -379,8 +443,13 @@ def check_snapshot():
         assert request.call_args.kwargs["params"] == {"room_id": "456"}
 
     class Failing:
+        status_code = 503
+
         def raise_for_status(self):
             raise RuntimeError("network")
+
+        def json(self):
+            raise ValueError("Service unavailable response is HTML")
 
     with patch.object(super_chat.requests, "get", return_value=Failing()):
         try:
@@ -1071,6 +1140,7 @@ def main():
         check_display_durations()
         check_drawer_store()
         check_drawer_widget(app)
+        check_floating_drawer(app)
         check_drawer_avatar_download()
         check_drawer_room_lifecycle()
         check_drawer_open_only_history()
@@ -1094,6 +1164,7 @@ def main():
     check_display_durations()
     check_drawer_store()
     check_drawer_widget(app)
+    check_floating_drawer(app)
     check_drawer_avatar_download()
     check_text_contrast()
     check_snapshot()
@@ -1113,4 +1184,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with patch.object(MainWindow, "_check_startup_update"), \
+            patch.object(MainWindow, "_check_startup_plugins"):
+        main()
