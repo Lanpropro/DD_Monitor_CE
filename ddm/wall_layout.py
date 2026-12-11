@@ -273,14 +273,15 @@ class WallLayout:
         wall.layoutRatiosChanged.emit()
         return True
 
-    def relayout_free(self, apply_visibility=False):
+    def relayout_free(self, apply_visibility=False, *, page=None):
         host = self.host
         if host.picture_in_picture_tiles is not None or host._fullscreen_layout_pending:
             return
         area = host._corner_area()
         if area.isEmpty():
             return
-        page = self.free_presentation(area)
+        if page is None:
+            page = self.free_presentation(area)
         rects = page.geometry(area, layouts.is_portrait_layout(host.layout_id))
         panes = host.pane_danmaku
         panes.rectangles = rects

@@ -65,11 +65,10 @@ class LiveDrawingCanvas(LayoutCanvas):
 
 
 class MoveHandle(ActionButton):
-    """A grip keeps the rest of the pane available to playback controls."""
+    """Move the pane without taking over the video content drag."""
 
     def __init__(self, wall):
         super().__init__('移动', wall)
-        self.interaction = wall._border_interaction
         self.cell = -1
         self.setAutoDefault(False)
         self.setAccessibleName('移动选中的格子')
@@ -79,30 +78,6 @@ class MoveHandle(ActionButton):
         self.setAttribute(Qt.WA_NativeWindow)
         self.setFixedSize(48, 23)
         self.hide()
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.interaction.begin_free(self, self.cell, 'move', event.globalPosition().toPoint())
-            event.accept()
-        else:
-            super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event):
-        if self.interaction.drag and self.interaction.drag['border'] is self:
-            self.interaction.move(event.globalPosition().toPoint())
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.interaction.finish(self, event.globalPosition().toPoint())
-            event.accept()
-        else:
-            super().mouseReleaseEvent(event)
-
-    def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape:
-            self.interaction.cancel()
-        else:
-            super().keyPressEvent(event)
 
 
 class LiveWallEditing(QObject):
@@ -141,8 +116,7 @@ class LiveWallEditing(QObject):
                 and self.wall.picture_in_picture_tiles is None)
 
     def being_shown(self):
-        return (self.editing_wall() and self.editor.drawer.isVisible()
-                and self.editor.drawer.toggle.isChecked() and not self.editor.host.sidebar.collapsed)
+        return self.editing_wall() and self.editor.drawer.toggle.isChecked()
 
     def configure_canvas(self):
         editor, canvas, wall = self.editor, self.canvas, self.wall

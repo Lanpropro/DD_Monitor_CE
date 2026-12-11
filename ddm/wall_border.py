@@ -242,7 +242,6 @@ class WallBorderInteraction(QObject):
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setTimerType(Qt.PreciseTimer)
-        self.timer.setInterval(32)
         self.timer.timeout.connect(self.flush)
         self.preview = WallResizePreview(wall)
 
@@ -302,9 +301,10 @@ class WallBorderInteraction(QObject):
         self.freePaneSelected.emit(cell)
         if displayed.panes[cell].locked:
             return
+        drawing = self.drawing_active
         self.drag = dict(border=owner, edges=edges, origin=position, cell=cell, page=displayed,
                          collapsed=displayed is not wall.free_page, area=area, dividers=wall._divider_rects,
-                         candidate=None, proportional=False, drawing=self.drawing_active)
+                         candidate=None, proportional=False, drawing=drawing, live_move=drawing and edges == 'move')
         owner.setFocus(Qt.MouseFocusReason)
 
     @property
@@ -321,7 +321,7 @@ class WallBorderInteraction(QObject):
             return
         self.pending = position
         if not self.timer.isActive():
-            self.timer.start()
+            self.timer.start(16 if self.drag.get('live_move') else 32)
 
     def flush(self, *, show_guides=True):
         position, self.pending = self.pending, None
@@ -335,7 +335,11 @@ class WallBorderInteraction(QObject):
             state['candidate'] = candidate
             if not show_guides:
                 return
-            if candidate and candidate != page:
+            if state['live_move']:
+                if candidate and candidate != state.get('preview_page', page):
+                    state['preview_page'] = candidate
+                    self.wall.layout_control.relayout_free(page=candidate)
+            elif candidate and candidate != page:
                 rects = candidate.geometry(state['area'], portrait)
                 self.preview.show_guides(rects, candidate.borders(rects), state['dividers'])
             else:
@@ -373,6 +377,8 @@ class WallBorderInteraction(QObject):
             page = state['candidate']
             if page and page != state['page']:
                 self.wall.layout_control.commit_free_geometry(page, collapsed=state['collapsed'])
+            else:
+                self.restore_move(state)
             return
         before = state["before"]
         self.drag = None
@@ -386,12 +392,17 @@ class WallBorderInteraction(QObject):
         elif before != self.wall.layout_ratios():
             self.wall.layoutRatiosChanged.emit()
 
+    def restore_move(self, state):
+        if ('preview_page' in state and self.wall.free_page is not None and self.wall.fullscreen_tile is None):
+            self.wall.layout_control.relayout_free()
+
     def cancel(self):
         self.timer.stop()
         self.pending = None
         self.preview.clear()
         state, self.drag = self.drag, None
         if state is not None:
+            self.restore_move(state)
             border = state["border"]
             if QWidget.mouseGrabber() is border:
                 border.releaseMouse()

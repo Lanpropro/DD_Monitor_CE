@@ -2586,12 +2586,17 @@ class PlaybackWallTests(unittest.TestCase):
         grip = tools.live.handle
         start = grip.rect().center()
         end = start + QPoint(38, 17)
+        before = tile.geometry()
+        destination = grip.mapToGlobal(end)
         QTest.mousePress(grip, Qt.LeftButton, pos=start)
         QTest.mouseMove(grip, end)
         w.wall._border_interaction.flush()
-        self.assertTrue(w.wall._border_preview.guides)
+        self.assertGreater(tile.x(), before.x())
+        self.assertLessEqual(abs(tile.width() - before.width()), 1)
+        self.assertLessEqual(abs(tile.height() - before.height()), 1)
+        self.assertFalse(w.wall._border_preview.guides)
         self.assertEqual(w.wall.free_page.panes, (pane,))
-        QTest.mouseRelease(grip, Qt.LeftButton, pos=end)
+        QTest.mouseRelease(grip, Qt.LeftButton, pos=grip.mapFromGlobal(destination))
         shifted, = w.wall.free_page.panes
         self.assertGreater(shifted.box[0], pane.box[0])
         self.assertEqual(shifted.box[2] - shifted.box[0], pane.box[2] - pane.box[0])
@@ -2624,7 +2629,7 @@ class PlaybackWallTests(unittest.TestCase):
         w.window_layout.on_layout_changed('2x2')
         self.assertTrue(tools.isHidden())
 
-    def test_drawing_draft_moves_the_video_surface_and_resizes_its_visible_edge(self):
+    def test_drawing_draft_moves_with_the_handle_and_resizes_its_visible_edge(self):
         host = self.host(2, '2x2')
         first = Pane('画面', 1, (100, 100, 580, 600))
         second = Pane('画面', 2, (760, 600, 960, 940))
@@ -2639,18 +2644,20 @@ class PlaybackWallTests(unittest.TestCase):
         def drag(receiver, start, offset, *, cancel=False):
             end = start + offset
             QTest.mousePress(receiver, Qt.LeftButton, pos=start)
-            move = QMouseEvent(QEvent.MouseMove, QPointF(end), QPointF(receiver.mapToGlobal(end)),
+            endpoint = receiver.mapToGlobal(end)
+            move = QMouseEvent(QEvent.MouseMove, QPointF(end), QPointF(endpoint),
                                Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
             QApplication.sendEvent(receiver, move)
             interaction.flush()
             if cancel:
                 QTest.keyClick(receiver, Qt.Key_Escape)
                 self.assertIsNone(interaction.drag)
-            QTest.mouseRelease(receiver, Qt.LeftButton, pos=end)
+            QTest.mouseRelease(receiver, Qt.LeftButton, pos=receiver.mapFromGlobal(endpoint))
             APP.processEvents()
 
+        grip = editor.live.handle
         with patch.object(host.sidebar.drag_session, 'start') as swap:
-            drag(tile.video, tile.video.rect().center(), QPoint(38, 22))
+            drag(grip, grip.rect().center(), QPoint(38, 22))
         swap.assert_not_called()
         moved_pane = host.wall.free_page.panes[0]
         self.assertGreater(moved_pane.box[0], first.box[0])
@@ -2666,7 +2673,7 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertEqual(editor.live.lock.toolTip(), '锁定格子')
         editor.live.lock.click()
         self.assertEqual(editor.live.lock.toolTip(), '解锁格子')
-        drag(tile.video, tile.video.rect().center(), QPoint(27, -12))
+        self.assertFalse(grip.isVisible())
         self.assertEqual(host.wall.free_page.panes[0].box, moved_pane.box)
         editor.live.lock.click()
 
@@ -2702,10 +2709,12 @@ class PlaybackWallTests(unittest.TestCase):
 
         editor.drawer.toggle.click()
         self.assertTrue(interaction.drawing_active)
-        before = host.wall.free_page.panes
-        drag(tile.video, tile.video.rect().center(), QPoint(0, -22), cancel=True)
+        editor.drawer.toggle.click()
+        before, rect = host.wall.free_page.panes, tile.geometry()
+        drag(grip, grip.rect().center(), QPoint(0, -22), cancel=True)
         self.assertEqual(host.wall.free_page.panes, before)
-        drag(tile.video, tile.video.rect().center(), QPoint(0, -22))
+        self.assertEqual(tile.geometry(), rect)
+        drag(grip, grip.rect().center(), QPoint(0, -22))
         self.assertLess(host.wall.free_page.panes[0].box[1], before[0].box[1])
         editor.cancel()
         self.assertFalse(interaction.drawing_active)
@@ -2715,6 +2724,42 @@ class PlaybackWallTests(unittest.TestCase):
                 drag(tile.video, tile.video.rect().center(), QPoint(0, -22))
             swap.assert_called_once()
             self.assertEqual(host.wall.free_page.panes, before)
+
+    def test_drawing_draft_swaps_playing_content_inside_fixed_video_cells(self):
+        host = self.host(2, '2x2')
+        left = Pane('画面', 1, (0, 0, 420, 800))
+        right = Pane('画面', 2, (600, 100, 1000, 900))
+        key, _, _ = self.save_design(host, [left, right])
+        self.assertTrue(host.layout_presets.apply(key))
+        editor = self.open_drawing_draft(host)
+        wall = host.wall
+        first, second = wall.tiles
+        first_player = host.players[first] = Mock()
+        second_player = host.players[second] = Mock()
+        original = wall.free_page
+        positions = [tile.geometry() for tile in wall.tiles]
+        start = first.video.rect().center()
+        drop = second.video.mapToGlobal(second.video.rect().center())
+        with patch('ddm.sidebar_drag.widget_at', return_value=second.video):
+            QTest.mousePress(first.video, Qt.LeftButton, pos=start)
+            QApplication.sendEvent(first.video, QMouseEvent(
+                QEvent.MouseMove, QPointF(first.video.mapFromGlobal(drop)), QPointF(drop),
+                Qt.NoButton, Qt.LeftButton, Qt.NoModifier))
+            self.assertTrue(host.sidebar.drag_session.active)
+            QApplication.sendEvent(host, QMouseEvent(
+                QEvent.MouseButtonRelease, QPointF(host.mapFromGlobal(drop)), QPointF(drop),
+                Qt.LeftButton, Qt.NoButton, Qt.NoModifier))
+        APP.processEvents()
+        self.assertFalse(host.sidebar.drag_session.active)
+        self.assertEqual(wall.tiles, [second, first])
+        self.assertIs(wall.free_page, original)
+        self.assertEqual([tile.geometry() for tile in wall.tiles], positions)
+        self.assertIs(host.players[first], first_player)
+        self.assertIs(host.players[second], second_player)
+        first_player.release.assert_not_called()
+        second_player.release.assert_not_called()
+        self.assertIs(editor.live.handle.parentWidget(), second)
+        editor.cancel()
 
     def test_draft_brush_can_resize_from_the_gap_and_delete_a_drawn_slot(self):
         host = self.host(2, '2x2')

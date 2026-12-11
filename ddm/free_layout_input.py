@@ -1,8 +1,11 @@
 """Pointer and delete handling for the live free-layout editor."""
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QWindow
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox,
                                QLineEdit, QPlainTextEdit, QScrollBar, QSlider, QTextEdit, QWidget)
+
+from .sidebar_drag import TILE_MIME
+from .tile_widgets import Tile
 
 
 class DrawingWallInput(QObject):
@@ -62,15 +65,25 @@ class DrawingWallInput(QObject):
         if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
             if not (watched is self.wall or self.wall.isAncestorOf(watched)):
                 return False
-            control = watched
-            while control is not self.wall:
-                if isinstance(control, self.CONTROLS):
-                    return False
-                control = control.parentWidget()
             point = event.globalPosition().toPoint()
-            target = self.hit(point)
-            if target is None:
-                return False
+            handle = self.editing.handle
+            if watched is handle:
+                target = (handle.cell, 'move')
+            else:
+                control = watched
+                while control is not self.wall:
+                    if isinstance(control, self.CONTROLS):
+                        return False
+                    control = control.parentWidget()
+                target = self.hit(point)
+                if target is None:
+                    return False
+                cell, edges = target
+                if edges == 'move':
+                    # Let the tile start its usual content drag after selection.
+                    if watched is self.wall._preset_widgets().get(cell):
+                        self.editing.select_border(cell)
+                    return False
             self.press = (point, *target)
             self.wall.setFocus(Qt.MouseFocusReason)
             self.wall.grabMouse()
@@ -136,6 +149,9 @@ class DrawingWallInput(QObject):
                         self.editing.editor.delete_selected()
                 event.accept()
                 return True
+        if (kind == QEvent.Drop and isinstance(watched, Tile) and watched.parentWidget() is self.wall
+                and event.mimeData().hasFormat(TILE_MIME)):
+            QTimer.singleShot(0, self.editing, self.editing.refresh)
         if isinstance(watched, QWidget) and self.pointer_event(watched, event):
             event.accept()
             return True

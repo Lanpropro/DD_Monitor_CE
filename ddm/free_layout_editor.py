@@ -732,7 +732,7 @@ class FreeLayoutEditor(QDialog):
                                         for h in self.history)
                                     and not self.canvas.locked)
         issue = problem(self.panes)
-        self.hint.setText('拖动画面移动，拖边缘或角落缩放。' if self.live else
+        self.hint.setText('拖「移动」把手调整位置，拖画面换位，拖边缘或角落缩放。' if self.live else
                           '再点眼睛图标可继续编辑' if self.canvas.locked else
                           f'保存前需调整 · {issue}' if issue else
                           'Ctrl 多选，Alt 横移或竖移，Shift 等比缩放。')
