@@ -58,7 +58,7 @@ class DanmakuFloatWindow(QWidget):
     CORNER_RADIUS = 14
     TEXT_MASK_ALPHA = 76
 
-    def __init__(self, owner, controller, area):
+    def __init__(self, owner, controller, area, *, position=None):
         super().__init__(owner, Qt.Window | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         self.controller = controller
         self._fullscreen_owner = None
@@ -128,11 +128,13 @@ class DanmakuFloatWindow(QWidget):
             shortcut_control.refresh_floating_shortcuts(self)
         self.grip = QSizeGrip(self)
         self.grip.setToolTip('拖动调整大小')
-        screen = QApplication.screenAt(area.center()) or owner.screen()
+        anchor = area.topLeft() if position is None else position
+        screen_point = area.center() if position is None else position
+        screen = QApplication.screenAt(screen_point) or owner.screen()
         available = screen.availableGeometry()
         size = area.size().expandedTo(self.minimumSize()).boundedTo(available.size())
-        point = QPoint(max(available.left(), min(area.x(), available.right() - size.width() + 1)),
-                       max(available.top(), min(area.y(), available.bottom() - size.height() + 1)))
+        point = QPoint(max(available.left(), min(anchor.x(), available.right() - size.width() + 1)),
+                       max(available.top(), min(anchor.y(), available.bottom() - size.height() + 1)))
         self.setGeometry(QRect(point, size))
         self.set_material(getattr(owner, 'settings', {}))
         owner.installEventFilter(self)

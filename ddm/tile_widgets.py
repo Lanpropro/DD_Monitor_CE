@@ -902,15 +902,17 @@ class Tile(QFrame):
             return
         # 插件要先把自己那一组菜单项登记进来（本体不认识它们）
         self.pluginMenuRequested.emit()
-        menu = self.build_menu()
+        position = event.globalPos()
+        float_position = position if self.property('fullscreen') and event.reason() == QContextMenuEvent.Mouse else None
+        menu = self.build_menu(float_position=float_position)
         try:
-            menu.exec(event.globalPos())
+            menu.exec(position)
         finally:
             menu.deleteLater()
 
-    def build_menu(self) -> QMenu:
+    def build_menu(self, *, float_position=None) -> QMenu:
         """右键菜单：音量滑条 + 画质 + 声道 + 常规操作。"""
-        return self.menu_control.build_menu(menu_type=QMenu)
+        return self.menu_control.build_menu(menu_type=QMenu, float_position=float_position)
 
     def set_volume(self, value: int) -> None:
         return self.state_control.set_volume(value)

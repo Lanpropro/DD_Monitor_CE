@@ -359,7 +359,7 @@ class PaneDanmaku:
         panel.tileDropped.connect(lambda rid, point: self.tile_dropped(panel, rid, point))
         panel.setProperty('paneMenuInstalled', True)
 
-    def open_for_tile(self, tile):
+    def open_for_tile(self, tile, *, position=None):
         if not tile.isVisible() or not tile.room.get('room_id'):
             return
         pinned = self.wall.fullscreen_tile is tile
@@ -377,7 +377,7 @@ class PaneDanmaku:
                 return
         for panel in self.rendered():
             if panel.isVisible() and self.target(panel) is tile:
-                self.toggle_floating(panel, pinned=pinned)
+                self.toggle_floating(panel, pinned=pinned, position=position)
                 return
 
         from .danmaku_widgets import DanmakuPanel
@@ -385,12 +385,13 @@ class PaneDanmaku:
         self._install_panel_menu(panel)
         self.wall.danmakuPanelCreated.emit(panel)
         size = tile.size().boundedTo(QSize(360, 480))
-        window = self._open_window(panel, None, QRect(tile.mapToGlobal(QPoint()), size), {}, tile)
+        window = self._open_window(panel, None, QRect(tile.mapToGlobal(QPoint()), size), {}, tile,
+                                   position=position)
         window.pin.setChecked(pinned)
         window.show()
         self.wall.floatingDanmakuChanged.emit()
 
-    def toggle_floating(self, panel, *, pinned=False):
+    def toggle_floating(self, panel, *, pinned=False, position=None):
         if panel in self.floating:
             self.return_floating(panel)
             return
@@ -405,7 +406,8 @@ class PaneDanmaku:
         released = {index: bindings[index] for index in group} if reuse else {}
         rect = QRect(panel.mapToGlobal(QPoint()), panel.size())
         slot = None if reuse else DanmakuFloatSlot(self.wall, lambda: self.return_floating(panel))
-        window = self._open_window(panel, cell, rect, released, self.target(panel), slot, () if reuse else group)
+        window = self._open_window(panel, cell, rect, released, self.target(panel), slot, () if reuse else group,
+                                   position=position)
         if released:
             self.apply({index: source for index, source in bindings.items() if index not in released})
         else:
@@ -414,8 +416,8 @@ class PaneDanmaku:
         window.show()
         self.wall.paneConfigurationChanged.emit()
 
-    def _open_window(self, panel, cell, rect, released, source, slot=None, reserved=()):
-        window = self._create_floating_window(rect)
+    def _open_window(self, panel, cell, rect, released, source, slot=None, reserved=(), *, position=None):
+        window = self._create_floating_window(rect, position=position)
         border = self.wall._pane_borders.pop(panel, None)
         if border is not None:
             border.hide()
@@ -427,9 +429,9 @@ class PaneDanmaku:
         window.attach_panel(panel)
         return window
 
-    def _create_floating_window(self, rect):
+    def _create_floating_window(self, rect, *, position=None):
         from .danmaku_float_window import DanmakuFloatWindow
-        window = DanmakuFloatWindow(self.wall.window(), self, rect)
+        window = DanmakuFloatWindow(self.wall.window(), self, rect, position=position)
         window.returnRequested.connect(lambda: self._return_window(window))
         tile = self.wall.fullscreen_tile
         if tile is not None:

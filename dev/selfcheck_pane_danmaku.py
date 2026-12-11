@@ -1004,6 +1004,37 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertEqual(slot.room['room_id'], '7001')
         self.assertFalse(panel.isVisible())
 
+    def test_fullscreen_context_menu_places_new_float_at_right_click(self):
+        window = self.wall_window()
+        wall = window.wall
+        tile = wall.tiles[0]
+        panes = wall.pane_danmaku
+        available = window.screen().availableGeometry()
+
+        class OpenChatMenu(QMenu):
+            def exec(self, _position):
+                next(action for action in self.actions() if action.data() == 'danmaku_float').trigger()
+
+        for fullscreen, clicks_at_edge in ((False, False), (True, False), (True, True)):
+            with self.subTest(fullscreen=fullscreen, clicks_at_edge=clicks_at_edge):
+                wall.set_fullscreen_tile(tile if fullscreen else None)
+                clicked = available.bottomRight() if clicks_at_edge else available.topLeft() + QPoint(30, 40)
+                event = QContextMenuEvent(QContextMenuEvent.Mouse, tile.mapFromGlobal(clicked), clicked)
+                with patch('ddm.tile_widgets.QMenu', OpenChatMenu), patch.object(DanmakuFloatWindow, 'show'):
+                    tile.contextMenuEvent(event)
+                floating, = panes.floating_windows()
+                try:
+                    self.assertEqual(floating.pin.isChecked(), fullscreen)
+                    self.assertTrue(available.contains(floating.geometry()))
+                    if clicks_at_edge:
+                        self.assertEqual(floating.geometry().bottomRight(), clicked)
+                    elif fullscreen:
+                        self.assertEqual(floating.pos(), clicked)
+                    else:
+                        self.assertNotEqual(floating.pos(), clicked)
+                finally:
+                    panes.return_floating(floating.tabs.panels()[0])
+
     def test_fullscreen_float_can_change_room_without_syncing_wall_playback(self):
         window = self.wall_window()
         window.setAttribute(Qt.WA_ShowWithoutActivating)

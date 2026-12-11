@@ -24,7 +24,7 @@ class TileContextMenu:
         if self.screenshot is not None:
             self.screenshot.capture()
 
-    def build_menu(self, *, menu_type) -> QMenu:
+    def build_menu(self, *, menu_type, float_position=None) -> QMenu:
         QMenu = menu_type
         """右键菜单：音量滑条 + 画质 + 声道 + 常规操作。"""
         host = self.host
@@ -100,7 +100,8 @@ class TileContextMenu:
             if (host.open_danmaku_float is not None and not host.property('pictureInPicture')
                     and host.room.get('room_id')
                     and host.room.get('supports_live_danmaku') is not False):
-                menu.addAction("打开弹幕浮窗", host.open_danmaku_float).setData('danmaku_float')
+                menu.addAction("打开弹幕浮窗",
+                               lambda: host.open_danmaku_float(float_position)).setData('danmaku_float')
         menu.addAction("刷新重连", lambda: host.reloadRequested.emit(host.room)).setData('reload')
         if self.screenshot is not None and host.room.get('room_id'):
             capture = menu.addAction("截取直播画面", self.capture_screenshot)

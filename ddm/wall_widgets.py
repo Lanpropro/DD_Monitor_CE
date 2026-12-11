@@ -273,7 +273,7 @@ class WallGrid(QWidget):
         # 先挂到画面墙，新增空格才不会在 setVisible() 时变成顶层悬浮窗。
         tile = Tile(room, self, room_danmaku_switches=self.room_danmaku_switches)
         tile.videoDanmakuChanged.connect(lambda enabled, t=tile: self._sync_room_danmaku(t, enabled))
-        tile.open_danmaku_float = lambda: self.pane_danmaku.open_for_tile(tile)
+        tile.open_danmaku_float = lambda position=None: self.pane_danmaku.open_for_tile(tile, position=position)
         if self._quick_danmaku_layer is not None:
             tile.video_danmaku.attach_quick_layer(self._quick_danmaku_layer)
         tile.addRoomRequested.connect(lambda t=tile: self.addRoomRequested.emit(t))
