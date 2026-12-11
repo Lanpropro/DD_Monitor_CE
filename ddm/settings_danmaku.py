@@ -1,9 +1,11 @@
 """Danmaku settings presentation; the page owns controls, previews and saved values."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QTimer, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 from . import config, theme
 from .danmaku_emoticon_preview import DanmakuEmoticonPreview
+from .danmaku_level_filter import SETTING as BILI_LEVEL_SETTING
+from .settings_danmaku_levels import DanmakuLevelsEditor
 from .super_chat_model import (
     DEFAULT_COLLAPSE_DELAY, MAX_DRAWER_COLUMNS, MAX_DRAWER_COLUMN_WIDTH, MAX_SC_DISPLAY_DURATION,
     MIN_DRAWER_COLUMN_WIDTH, SC_DURATION_DEFAULTS, SC_HISTORY_LIMIT, drawer_column_width,
@@ -24,7 +26,7 @@ def _hint(text):
 
 class DanmakuSettingsPage(QWidget):
     """Shared fonts/filtering plus independent video/panel SC placement."""
-    def __init__(self, settings: dict, parent=None):
+    def __init__(self, settings: dict, parent=None, *, streamer_rooms=None):
         super().__init__(parent)
         self.setObjectName('SettingsPage')
         outer = QVBoxLayout(self)
@@ -261,6 +263,8 @@ class DanmakuSettingsPage(QWidget):
         self.blocking_columns.add_section('words', word_panel)
         self.blocking_columns.add_section('users', user_panel)
         blocking.grid.addWidget(self.blocking_columns, 0, 0, 1, 2)
+        self.bili_levels = DanmakuLevelsEditor(settings.get(BILI_LEVEL_SETTING), streamer_rooms, scroll=self.scroll)
+        blocking.grid.addWidget(self.bili_levels, 1, 0, 1, 2)
 
         display = QWidget()
         display.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
@@ -397,6 +401,11 @@ class DanmakuSettingsPage(QWidget):
         self.video_columns.columnCountChanged.connect(self._refresh_video_curve_layout, Qt.QueuedConnection)
         self.sections.add_section('danmaku_drag', drag)
         self.sections.add_section('blocking', blocking, wide=True)
+        self._level_layout_timer = QTimer(self, singleShot=True)
+        self._level_layout_timer.timeout.connect(self._refresh_level_layout)
+        self.bili_levels.layoutChanged.connect(self._schedule_level_layout)
+        self.bili_levels.profileAdded.connect(
+            lambda card: QTimer.singleShot(0, card, lambda: self.scroll.ensureWidgetVisible(card, 0, 12)))
         self.sections.add_section('sc_placement', placement, wide=True)
         self.sections.add_section('sc_drawer', self._create_sc_drawer_section(settings))
         self.sections.add_section('sc_duration', self._create_sc_duration_section(settings))
@@ -514,6 +523,22 @@ class DanmakuSettingsPage(QWidget):
         for price, spin in self.sc_duration_spins.items():
             spin.setValue(SC_DURATION_DEFAULTS[price])
 
+    def _schedule_level_layout(self):
+        self.scroll.setUpdatesEnabled(False)
+        self._level_layout_timer.start(0)
+
+    def _refresh_level_layout(self):
+        # The editor's height constraint must settle before its enclosing grid is measured.
+        try:
+            self.bili_levels.layout().activate()
+            self.sections.section('blocking').grid.invalidate()
+            self.sections.refresh_section('blocking')
+            # Settle the page layout and scroll range before showing the next frame.
+            self.scroll.widget().layout().activate()
+            QCoreApplication.sendEvent(self.scroll, QEvent(QEvent.Type.LayoutRequest))
+        finally:
+            self.scroll.setUpdatesEnabled(True)
+
     def _refresh_blocking_layout(self):
         self.blocking_details_title.setVisible(bool(self.blocked_users.list.selectedItems()))
         self.blocking_columns.refresh_section('words')
@@ -525,6 +550,8 @@ class DanmakuSettingsPage(QWidget):
             self.block_edit.setPlainText('\n'.join(values['danmaku_block_words'] or []))
         if 'danmaku_blocked_users' in values:
             self.blocked_users.set_users(values['danmaku_blocked_users'])
+        if BILI_LEVEL_SETTING in values:
+            self.bili_levels.set_rules(values[BILI_LEVEL_SETTING])
 
     def _sc_placement_changed(self, values):
         self._sync_sc_controls()
@@ -596,6 +623,7 @@ class DanmakuSettingsPage(QWidget):
         self.block_edit.setPlainText("")
         self.blocked_users.set_users([])
         self.blocked_users.changed.emit()
+        self.bili_levels.reset()
 
     def _selected_font_family(self) -> str:
         return self.font_box.currentText() if self.font_box.currentIndex() > 0 else ''
@@ -618,6 +646,7 @@ class DanmakuSettingsPage(QWidget):
             "danmaku_max_blocks": int(self.keep_spin.value()),
             "danmaku_block_words": [word for word in words if word],
             "danmaku_blocked_users": self.blocked_users.users(),
+            BILI_LEVEL_SETTING: self.bili_levels.values(),
             "super_chat_enabled": self.super_chat_enabled.isChecked(),
             "super_chat_drawer_enabled": self.sc_drawer_enabled.isChecked(),
             "super_chat_drawer_keep_expired_only_open": self.sc_drawer_keep_expired_only_open.isChecked(),

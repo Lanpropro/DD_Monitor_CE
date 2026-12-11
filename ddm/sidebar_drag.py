@@ -186,20 +186,12 @@ class SidebarDrag(QObject):
         if grid is not None:
             wall = grid.wall
             if widget is not None and (widget is wall or wall.isAncestorOf(widget)):
-                grid_drag = grid.interactive() and (self.mime.hasFormat(GRID_GRAB_MIME)
+                grid_drag = grid.interactive() and (self.mime.hasFormat(TILE_MIME)
+                                                    or self.mime.hasFormat(GRID_GRAB_MIME)
                                                     or self.mime.hasFormat(DANMAKU_CELL_MIME))
-                panel = None
-                if grid_drag and self.mime.hasFormat(TILE_MIME):
-                    panel = next((pane for pane in wall.pane_danmaku.rendered()
-                                  if pane is widget or pane.isAncestorOf(widget)), None)
-                if panel is not None:
-                    # Let the chat pane apply its link-or-swap setting.
-                    grid.hide_drag_guide()
-                    widget = panel
-                else:
-                    grid.show_drag_guide(self.mime, wall.mapFromGlobal(self.position))
-                    if grid_drag:
-                        widget = wall
+                if grid_drag:
+                    widget = wall
+                grid.show_drag_guide(self.mime, wall.mapFromGlobal(self.position))
             else:
                 grid.hide_drag_guide()
         candidate = None

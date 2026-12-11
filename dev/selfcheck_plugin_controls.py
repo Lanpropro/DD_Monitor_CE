@@ -424,7 +424,9 @@ class ControlsTests(unittest.TestCase):
         try:
             presentation.enter(tile, QRect(-15000, -15000, 2560, 1080))
             APP.processEvents()
-            self.assertEqual(bar.width(), 2560)
+            # Native resize events can change the offscreen window's actual Qt width.
+            self.assertEqual(bar.width(), tile.width())
+            self.assertNotEqual(bar.width(), normal_width, 'The fixture must exercise a change in bar width')
             bar.installEventFilter(observer)
             presentation.leave()
             self.assertTrue(first_show)

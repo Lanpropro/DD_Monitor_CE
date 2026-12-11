@@ -79,6 +79,7 @@ class SettingsDialog(SettingsWindow):
         self.navigation = SettingsNavigation(self.PAGES, self)
         self.nav = self.navigation.nav
         self.window_header.set_search(self.navigation.search)
+        self.navigation.search.resultChosen.connect(self._open_search_result)
         self.nav.currentRowChanged.connect(self._update_window_heading)
         root.addWidget(self.navigation)
 
@@ -106,7 +107,7 @@ class SettingsDialog(SettingsWindow):
             PAGE_INDEX['diagnostics']: lambda: DiagnosticsPage(settings, self),
             PAGE_INDEX['streamer_defaults']: lambda: StreamerDefaultsPage(settings, streamer_rooms or {}),
             1: lambda: AppearanceSettingsPage(settings, skin_controller=getattr(parent, 'skin_controller', None)),
-            2: lambda: DanmakuSettingsPage(settings),
+            2: lambda: DanmakuSettingsPage(settings, streamer_rooms=streamer_rooms),
             3: lambda: self._recording_settings_page(settings),
             4: lambda: NotificationSettingsPage(settings),
             5: lambda: ShortcutSettingsPage(self._initial_shortcuts, settings=settings),
@@ -408,6 +409,21 @@ class SettingsDialog(SettingsWindow):
                 page.hide()
                 page.setParent(self.parentWidget())
         super().done(result)
+
+    def _open_search_result(self, index, section, label):
+        self.nav.setCurrentRow(index)
+        self._reveal_search_result(index, section, label)
+
+    def _reveal_search_result(self, index, section, label):
+        if self.nav.currentRow() != index:
+            return
+        from .settings_search import reveal_setting
+        if index == PAGE_INDEX['shortcuts']:
+            self.shortcut_page.search.clear()
+        self.stack.finish_transition()
+        page = self.stack.currentWidget()
+        QTimer.singleShot(0, page, lambda: reveal_setting(page, section, label)
+                          if self.nav.currentRow() == index and self.stack.currentWidget() is page else None)
 
     def _on_page_changed(self, index: int) -> None:
         if index >= 0:

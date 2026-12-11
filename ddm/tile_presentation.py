@@ -171,11 +171,14 @@ class TilePresentation:
 
     def update_quick_danmaku_mask(self) -> None:
         host = self.host
-        widgets = (host.controls, host.stream_badge, host.title_badge, host.time_badge,
-                   host.spinner, host.pause_overlay, host.volume_feedback)
+        widgets = (host.spinner, host.pause_overlay, host.volume_feedback)
+        paths = [(badge, badge.badge_path) for badge in
+                 (host.stream_badge, host.title_badge, host.time_badge) if badge.isVisible()]
+        if host.controls.isVisible():
+            paths.extend((host.controls, path) for path in self.top_control_paths())
         if host.bottom.controls_exposed():
             widgets += (host.bottom,)
-        host.video_danmaku.update_quick_mask(widgets)
+        host.video_danmaku.update_quick_mask(widgets, paths=paths)
 
     def set_cover(self, pixmap: QPixmap | None) -> None:
         host = self.host
@@ -532,6 +535,13 @@ class TilePresentation:
                 widget.setMask(mask)
         host._layout_areas()
 
+    def top_control_paths(self):
+        host = self.host
+        for button in (host.quality_button, host.reload_button, host.close_button):
+            rect = QRectF(button.geometry())
+            radius = min(rect.height() / 2, theme.TILE_CONTROL_HEIGHT / 2)
+            yield continuous_path(rect, radius)
+
     def update_controls_mask(self) -> None:
         """裁掉原生控制窗口的矩形底，只留下三个圆角按钮的轮廓。"""
         host = self.host
@@ -547,12 +557,8 @@ class TilePresentation:
             host.controls.clearMask()
         host._controls_mask_scale = scale
         region = QRegion()
-        for button in (host.quality_button, host.reload_button, host.close_button):
-            rect = QRectF(button.geometry())
-            path = QPainterPath()
-            radius = min(rect.height() / 2, theme.TILE_CONTROL_HEIGHT / 2)
+        for path in self.top_control_paths():
             # 原生底色只能按整数区域裁切；扩张轮廓会露出圆角外的黑色底层。
-            path.addPath(continuous_path(rect, radius))
             region = region.united(QRegion(path.toFillPolygon().toPolygon()))
         if (sys.platform == "win32" and QApplication.platformName() == "windows"
                 and host.controls.internalWinId()):

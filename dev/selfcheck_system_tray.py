@@ -118,6 +118,7 @@ class SystemTrayTests(unittest.TestCase):
         self.assertEqual(config.DEFAULT_SETTINGS['close_behavior'], 'ask')
         for action in ('tray', 'exit'):
             dialog = system_tray.CloseWindowDialog()
+            self.assertIn('设置 → 菜单管理', dialog.findChild(QObject, 'NavSub').text())
             self.assertFalse(dialog.remember.isChecked())
             getattr(dialog, 'hide_button' if action == 'tray' else 'exit_button').click()
             self.assertEqual(dialog.choice, action)
@@ -183,7 +184,7 @@ class SystemTrayTests(unittest.TestCase):
         dialog = SettingsDialog(original, {}, preview=True)
         index = dialog.PAGE_INDEX['tray']
         dialog.nav.setCurrentRow(index)
-        self.assertEqual(dialog.nav.item(index).text(), '托盘行为')
+        self.assertEqual(dialog.nav.item(index).text(), '菜单管理')
         self.assertFalse(dialog.settings()['tray_pause_playback'])
         dialog._reset_current()
         self.assertTrue(dialog.settings()['tray_pause_playback'])

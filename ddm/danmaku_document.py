@@ -55,6 +55,10 @@ class DanmakuDocument:
             "color": event.get("color") or host.KIND_COLORS.get(
                 event.get("kind") or "danmaku", theme.ACCENT),
             "medal": event.get("medal") or {},
+            "bili_room_id": event.get('bili_room_id'),
+            "bili_anchor_uid": event.get('bili_anchor_uid'),
+            "bili_fan_medal": event.get('bili_fan_medal'),
+            "bili_glory_level": event.get('bili_glory_level'),
             "emoticon": event.get("emoticon") or "",
             "dm_type": event.get("dm_type", 0),
             "emoticon_unique": event.get("emoticon_unique") or "",
