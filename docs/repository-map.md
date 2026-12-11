@@ -68,6 +68,8 @@
 - `tools/diagnostics/OnDemand.cs`
 - `tools/diagnostics/Program.cs`
 - `tools/diagnostics/README.md`
+- `tools/diagnostics/DDMonitorCE-check.cmd`
+- `dev/selfcheck_playback_install_report.py`
 - `tools/host_mcp/README.md`
 - `tools/host_mcp/server.py`
 - `tools/host_mcp/release_startup.py`
