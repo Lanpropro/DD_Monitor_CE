@@ -401,6 +401,7 @@ class DanmakuSettingsPage(QWidget):
         self.video_columns.columnCountChanged.connect(self._refresh_video_curve_layout, Qt.QueuedConnection)
         self.sections.add_section('danmaku_drag', drag)
         self.sections.add_section('blocking', blocking, wide=True)
+        self.bili_levels.layoutChanged.connect(lambda: self.sections.refresh_section('blocking'))
         self.sections.add_section('sc_placement', placement, wide=True)
         self.sections.add_section('sc_drawer', self._create_sc_drawer_section(settings))
         self.sections.add_section('sc_duration', self._create_sc_duration_section(settings))
