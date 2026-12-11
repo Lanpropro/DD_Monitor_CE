@@ -8,8 +8,8 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 from ddm import theme
@@ -93,6 +93,40 @@ class SmoothEdges(unittest.TestCase):
         finally:
             owner.close()
             theme.apply('dark')
+
+    def test_fitted_corners_blend_the_aligned_backdrop_at_fractional_dpi(self):
+        owner = QWidget()
+        tile = QWidget(owner)
+        tile.video = QWidget(tile)
+        tile.video.setGeometry(QRect(23, 41, 320, 180))
+
+        def backdrop(_tile, painter, exposed):
+            painter.fillRect(exposed, QColor(exposed.x() % 255, exposed.y() % 255, 137))
+
+        owner.paint_tile_backdrop = backdrop
+        try:
+            for right, bottom in ((False, False), (True, False), (False, True), (True, True)):
+                corner = VideoCorner(tile, right=right, bottom=bottom)
+                corner.set_fitted(True)
+                rect = tile.video.geometry()
+                corner.move(rect.right() - corner.width() + 1 if right else rect.x(),
+                            rect.bottom() - corner.height() + 1 if bottom else rect.y())
+                expected = QColor(corner.x() % 255, corner.y() % 255, 137)
+                for scale in (1, 1.25, 1.5, 1.75, 2):
+                    with self.subTest(right=right, bottom=bottom, scale=scale):
+                        image = canvas(corner.width(), corner.height(), scale)
+                        with QPainter(image) as painter:
+                            corner._render_badge(painter)
+                        x_max, y_max = image.width() - 1, image.height() - 1
+                        outside = image.pixelColor(x_max if right else 0, y_max if bottom else 0)
+                        inside = image.pixelColor(0 if right else x_max, 0 if bottom else y_max)
+                        self.assertEqual(outside, expected)
+                        self.assertEqual(inside.alpha(), 0)
+                        alphas = (image.pixelColor(x, y).alpha()
+                                  for y in range(image.height()) for x in range(image.width()))
+                        self.assertGreater(sum(0 < alpha < 255 for alpha in alphas), 3)
+        finally:
+            owner.deleteLater()
 
     def test_corner_marker_has_an_empty_ring_and_fills_when_selected(self):
         marker = NavSelectionCheck()

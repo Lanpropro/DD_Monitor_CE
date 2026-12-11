@@ -105,6 +105,10 @@ assert not any(name in sys.modules for name in (
                 self.assertAlmostEqual(fitted.width() / fitted.height(), 16 / 9, delta=.005)
                 self.assertLessEqual((fitted.center() - full.center()).manhattanLength(), 1)
                 self.assertEqual(tile.bottom.layout_top, height - TILE_BAR_HEIGHT)
+                self.assertEqual(tile.video.mask().boundingRect(), tile.video.rect())
+                self.assertFalse(tile.video_danmaku.mask().contains(QPoint()))
+                self.assertEqual([c.isVisible() for c in tile.video_corners], [True] * 4)
+                edge = QPoint(width // 2, 0) if width < height else QPoint(0, height // 2)
                 for mode in ('dark', 'light'):
                     theme.apply(mode)
                     image = tile.grab().toImage()
@@ -112,7 +116,15 @@ assert not any(name in sys.modules for name in (
                                               round(8 * image.devicePixelRatio()))
                     wall_image = wall.grab().toImage()
                     dpr = wall_image.devicePixelRatio()
-                    self.assertEqual(sample, wall_image.pixelColor(round(8 * dpr), round(8 * dpr)))
+                    background = wall_image.pixelColor(round(8 * dpr), round(8 * dpr))
+                    self.assertEqual(sample, background)
+                    self.assertEqual(image.pixelColor(round(edge.x() * dpr), round(edge.y() * dpr)),
+                                     background, 'The old cell border still shows through the fitted area')
+                    tile._set_drop_active(True)
+                    drop_image = tile.grab().toImage()
+                    self.assertNotEqual(drop_image.pixelColor(round(edge.x() * dpr),
+                                                              round(edge.y() * dpr)), background)
+                    tile._set_drop_active(False)
                 tile._replay_view = SimpleNamespace(in_history=True, sync_surface=lambda: None)
                 try:
                     tile._layout_areas()
@@ -129,6 +141,7 @@ assert not any(name in sys.modules for name in (
                 tile.presentation_control.sync_video_fit()
                 self.assertEqual(tile.video.geometry(), full)
                 self.assertFalse(tile.property('videoAdapted'))
+                self.assertEqual([c.isVisible() for c in tile.video_corners], [True, True, False, False])
 
     def test_zero_volume_draws_mute_icon_without_changing_explicit_mute(self):
         from ddm.tile_widgets import Tile

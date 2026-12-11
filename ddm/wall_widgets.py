@@ -659,6 +659,10 @@ class WallGrid(QWidget):
     def _has_custom_backdrop(self):
         return self.picture_in_picture_tiles is None and (self.free_page is not None or self.snap_grid.size)
 
+    def refresh_fitted_video_corners(self):
+        for tile in self.tiles:
+            tile.presentation_control.refresh_fitted_corners()
+
     def paint_tile_backdrop(self, tile, painter, exposed):
         controller = getattr(self.window(), 'skin_controller', None)
         if controller is None or not controller.layer.isVisible():

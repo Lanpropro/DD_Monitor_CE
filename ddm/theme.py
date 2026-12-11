@@ -369,7 +369,8 @@ def _skin_style(widget):
             selector += ', ' + selector + '[empty="true"]'
         rules.append(f'{selector} {{background: rgba({color.red()}, {color.green()}, {color.blue()}, {opacity});}}')
     if name == 'Tile':
-        rules.append('#Tile[videoAdapted="true"][dropActive="false"] {background: transparent;}')
+        rules.append('#Tile[videoAdapted="true"][dropActive="false"] '
+                     '{background: transparent; border: none; border-radius: 0;}')
     return ''.join(rules)
 
 

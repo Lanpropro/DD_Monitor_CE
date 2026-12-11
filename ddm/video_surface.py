@@ -5,7 +5,7 @@ import sys
 from ctypes import wintypes
 
 from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QPainter, QPainterPath, QTransform
+from PySide6.QtGui import QImage, QPainter, QPainterPath, QTransform
 from PySide6.QtWidgets import QApplication, QFrame
 
 from .corner_geometry import continuous_path
@@ -15,9 +15,11 @@ from .badge_surface import BadgeSurface
 
 class VideoCorner(BadgeSurface):
     """Small alpha-blended corners above libmpv's binary native clipping region."""
-    def __init__(self, parent, *, right=False):
+    def __init__(self, parent, *, right=False, bottom=False):
         super().__init__(parent)
-        self.right = right
+        self.right, self.bottom = right, bottom
+        self._fitted = False
+        self._backdrop_revision = 0
         self._mask_path = QPainterPath()
         self.setFixedSize(12, 12)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -27,10 +29,50 @@ class VideoCorner(BadgeSurface):
     def refresh_theme(self):
         super().refresh_theme()
 
+    def set_fitted(self, fitted):
+        if self._fitted != fitted:
+            self._fitted = fitted
+            self.update()
+
+    def refresh_backdrop(self):
+        self._backdrop_revision += 1
+        if sys.platform == 'win32' and QApplication.platformName() == 'windows' and self.isVisible():
+            self._schedule_layered_paint()
+        else:
+            self.update()
+
     def _layered_render_key(self):
+        if self._fitted:
+            return (self.geometry(), self.parentWidget().video.geometry(), theme.is_light(),
+                    self._backdrop_revision)
         return self.right, theme.is_light()
 
+    def _paint_fitted(self, painter):
+        tile = self.parentWidget()
+        scale = painter.device().devicePixelRatioF()
+        image = QImage(round(self.width() * scale), round(self.height() * scale),
+                       QImage.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(scale)
+        image.fill(theme.qcolor(theme.BG))
+        with QPainter(image) as corner:
+            backdrop = getattr(tile.parentWidget(), 'paint_tile_backdrop', None)
+            if backdrop is not None:
+                corner.save()
+                corner.translate(-self.x(), -self.y())
+                backdrop(tile, corner, self.geometry())
+                corner.restore()
+            # Cut this image only. The resulting partial pixels blend the real
+            # backdrop with the video, independent of the Win32 region grid.
+            corner.setRenderHint(QPainter.Antialiasing)
+            corner.setCompositionMode(QPainter.CompositionMode_DestinationOut)
+            clip = QRectF(tile.video.geometry().translated(-self.x(), -self.y()))
+            corner.fillPath(continuous_path(clip, 9), Qt.black)
+        painter.drawImage(0, 0, image)
+
     def _render_badge(self, painter):
+        if self._fitted:
+            self._paint_fitted(painter)
+            return
         painter.setRenderHint(QPainter.Antialiasing)
         if self.right:
             painter.translate(self.width(), 0)

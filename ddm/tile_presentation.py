@@ -278,6 +278,7 @@ class TilePresentation:
                        host.controls, host.spinner, host.pause_overlay, host.volume_feedback, host.bottom):
             if widget.isVisible():
                 widget.update() if queued else widget.repaint()
+        self.refresh_fitted_corners()
         if host.video_caption is not None and host.video_caption.isVisible():
             host.video_caption.update()
         for widget in host.bottom.findChildren(QWidget):
@@ -481,6 +482,12 @@ class TilePresentation:
         host.stream_badge.setVisible(visible)
         return visible
 
+    def refresh_fitted_corners(self) -> None:
+        if self.host.property('videoAdapted'):
+            for corner in self.host.video_corners:
+                if corner.isVisible():
+                    corner.refresh_backdrop()
+
     def round_video(self) -> None:
         """视频窗口的圆角遮罩。
 
@@ -491,15 +498,26 @@ class TilePresentation:
         """
         host = self.host
         square_corners = bool(host.wall_seamless or host.property('fullscreen') or host.property('pictureInPicture'))
+        adapted = bool(host.property('videoAdapted'))
         host.video.square_corners = square_corners
         host.video_danmaku.set_quick_rounded(not square_corners)
-        for index, corner in enumerate(host.video_corners):
-            corner.move(host.video.x() if index == 0 else
-                        host.video.geometry().right() - corner.width() + 1, host.video.y())
-            corner.setVisible(not square_corners)
-        round_bottom = host.bottom.windowed_overlay
+        if adapted and not square_corners and len(host.video_corners) == 2:
+            from .video_surface import VideoCorner
+            host.video_corners += (VideoCorner(host, bottom=True),
+                                   VideoCorner(host, right=True, bottom=True))
+        area = host.video.geometry()
+        for corner in host.video_corners:
+            x = area.right() - corner.width() + 1 if corner.right else area.x()
+            y = area.bottom() - corner.height() + 1 if corner.bottom else area.y()
+            moved = corner.x() != x or corner.y() != y
+            corner.set_fitted(adapted)
+            corner.move(x, y)
+            corner.setVisible(not square_corners and (adapted or not corner.bottom))
+            if adapted and moved and corner.isVisible():
+                corner.refresh_backdrop()
+        round_bottom = adapted or host.bottom.windowed_overlay
         key = (host.video.width(), host.video.height(), host.devicePixelRatioF(),
-               square_corners, round_bottom, int(host.video.internalWinId()))
+               square_corners, round_bottom, adapted, int(host.video.internalWinId()))
         if key == host._video_mask_key and not host.video.mask().isEmpty():
             host._update_quick_danmaku_mask()
             return
@@ -514,14 +532,16 @@ class TilePresentation:
                 bottom = QPainterPath()
                 bottom.addRect(QRectF(0, max(0, host.video.height() - 9), host.video.width(), 9))
                 path = path.united(bottom)
-            # Leave one physical pixel under the alpha-blended corner edge.
-            stroke = QPainterPathStroker()
-            stroke.setWidth(2 / host.devicePixelRatioF())
-            bounds = QPainterPath()
-            bounds.addRect(rect)
-            path = path.united(stroke.createStroke(path)).intersected(bounds)
-        host.video.setMask(QRegion(path.toFillPolygon().toPolygon()))
-        host.video_danmaku.setMask(host.video.mask())
+            if not adapted:
+                # Leave one physical pixel under the existing corner rim.
+                stroke = QPainterPathStroker()
+                stroke.setWidth(2 / host.devicePixelRatioF())
+                bounds = QPainterPath()
+                bounds.addRect(rect)
+                path = path.united(stroke.createStroke(path)).intersected(bounds)
+        clip = QRegion(path.toFillPolygon().toPolygon())
+        host.video.setMask(QRegion(rect.toAlignedRect()) if adapted else clip)
+        host.video_danmaku.setMask(clip)
         for corner in host.video_corners:
             corner.update()
         host._update_quick_danmaku_mask()

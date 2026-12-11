@@ -151,6 +151,9 @@ class BackgroundLayer(QWidget):
                 self._awaiting_paint = self.isVisible() and self.video_enabled
                 self._preview_due = time.monotonic() + 1 / 30
                 self.update()
+                refresh = getattr(getattr(self._window, 'wall', None), 'refresh_fitted_video_corners', None)
+                if refresh is not None:
+                    refresh()
             self.frameReady.emit()
         if not self._awaiting_paint:
             self._convert_latest()
