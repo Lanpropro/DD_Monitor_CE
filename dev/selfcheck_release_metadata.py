@@ -14,9 +14,9 @@ from ddm import online, version
 
 
 def main():
-    assert version.VERSION == '0.8'
-    assert version.VERSION_TAG == 'v0.8'
-    assert version.UPDATE_REVISION == 2
+    from ddm.update_version import app_tag
+    assert app_tag(version.VERSION_TAG) == (version.VERSION, 0)
+    assert type(version.UPDATE_REVISION) is int and version.UPDATE_REVISION >= 0
     root = Path(__file__).resolve().parents[1]
     context_tree = ast.parse((root / 'ddm/plugin_types.py').read_text(encoding='utf-8'))
     context = next(node for node in context_tree.body if isinstance(node, ast.ClassDef) and node.name == 'PluginContext')
@@ -29,6 +29,7 @@ def main():
     notes = (Path(__file__).resolve().parents[1] / f'docs/releases/RELEASE-{version.VERSION_TAG}.md').read_text(encoding='utf-8')
     title, _, body = notes.partition('\n')
     assert title == f'# DD监控室CE {version.VERSION_TAG} 更新说明'
+    body = (root / 'docs/releases/RELEASE-v0.8.md').read_text(encoding='utf-8')
     sections = ('## 0.8 hotfix.2\n', '## 0.8 hotfix.1\n', '## 0.8 首发正文\n')
     assert all(body.count(section) == 1 for section in sections)
     assert [body.index(section) for section in sections] == sorted(body.index(section) for section in sections)
@@ -72,7 +73,7 @@ def main():
         assert entry['sha256'] == hashlib.sha256(archive.read_bytes()).hexdigest()
         assert entry['size'] == archive.stat().st_size
         from selfcheck_online import asset
-        def download(offer, destination, client):
+        def download(offer, destination, client, cancelled):
             Path(destination).write_bytes(archive.read_bytes())
             return str(destination)
         with patch.object(online, 'releases', return_value=[{

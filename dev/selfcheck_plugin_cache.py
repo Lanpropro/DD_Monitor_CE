@@ -62,6 +62,23 @@ def published(items, etag='first'):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_cancel_during_package_read_stops_before_next_offer_and_preserves_cache(self):
+        cancelled = False
+        def chunks():
+            nonlocal cancelled
+            cancelled = True
+            yield b'partial'
+
+        client = Client([published([release(), release('second')]), Response(chunks=chunks())])
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'catalog.json'
+            before = b'{}'
+            path.write_bytes(before)
+            with self.assertRaises(InterruptedError):
+                online.cached_plugin_catalog(client, '1.1', path, force=True, cancelled=lambda: cancelled)
+            self.assertEqual(len(client.calls), 2)
+            self.assertEqual(path.read_bytes(), before)
+
     def test_incremental_metadata_cache_and_upgrade(self):
         from ddm import plugin_delta, plugin_updates
         from ddm.plugins import PluginManager

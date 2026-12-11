@@ -375,10 +375,11 @@ class AppUpdatesTests(unittest.TestCase):
         with patch('ddm.app_updates.config_module.data_root', return_value='fixture-root'):
             host._check_startup_update()
         task = host._startup_plugin_task
+        cancelled = Mock()
         with patch('ddm.online.session'), patch('ddm.online.cached_plugin_catalog', return_value=[]) as catalog:
-            self.assertEqual(task.operation(Mock(), Mock()), [])
+            self.assertEqual(task.operation(cancelled, Mock()), [])
         self.assertEqual(catalog.call_args.args[-1], Path('fixture-root/cache/plugin-catalog-preview.json'))
-        self.assertEqual(catalog.call_args.kwargs, {'include_preview': True})
+        self.assertEqual(catalog.call_args.kwargs, {'include_preview': True, 'cancelled': cancelled})
 
     def test_closing_and_disabled_checks_do_not_start_tasks(self):
         host = self.host

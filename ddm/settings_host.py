@@ -199,6 +199,10 @@ class SettingsHost(QObject):
             _save_trace('host.validation.busy', started)
             self.sync()
             return
+        # Resume the whole host/worker handshake when pending edits are saved.
+        # Deferring only dialog._save() would lose the subsequent host-saved reply.
+        if self.dialog.auto_save.defer(lambda: self.save(changes)):
+            return
         self.dialog.setResult(SettingsDialog.Rejected)
         self.dialog._save()
         _save_trace('host.validation.finished', started)

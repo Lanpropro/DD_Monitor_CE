@@ -130,6 +130,60 @@ class SingleInstanceTests(unittest.TestCase):
         process.communicate(timeout=8)
         self.wait(lambda: restore.called)
 
+    def test_duplicate_during_restart_needs_no_gui_dispatch(self):
+        owner = self.instance()
+        self.assertTrue(owner.start())
+        owner.begin_restart()
+        duplicate = self.spawn()
+        output, errors = duplicate.communicate(timeout=4)  # Keep the owner's GUI loop blocked.
+        self.assertEqual(duplicate.returncode, 0, errors)
+        self.assertEqual(output.strip(), 'secondary')
+        owner.close()
+        self.assertTrue(self.instance().start())
+
+    def test_unresponsive_running_window_still_reports_timeout(self):
+        owner = self.instance()
+        self.assertTrue(owner.start())
+        owner.set_restore(Mock())
+        duplicate = self.spawn()
+        _, errors = duplicate.communicate(timeout=9)
+        self.assertNotEqual(duplicate.returncode, 0)
+        self.assertIn('已运行的软件暂时未响应', errors)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows release updater')
+    def test_staged_helper_owns_gap_until_its_result_or_exit(self):
+        import json
+        from ddm.app import _launch_update
+        from ddm import app as host
+        from ddm.restart_handoff import reserve_update
+        owner = self.instance()
+        self.assertTrue(owner.start())
+        helper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(15)'])
+        self.children.append(helper)
+        # A venv launcher may spawn the actual interpreter. The reservation is
+        # for the executable returned by the detached launch.
+        result = self.root / '.ddm-update-result.json'
+        stage = Path(sys.executable).parent
+        plan = self.root / 'plan.json'
+        plan.write_text(json.dumps({'root': str(self.root), 'stage': str(stage),
+                                    'new_exe': Path(sys.executable).name}), encoding='utf-8')
+        with patch.object(host.QProcess, 'startDetached', return_value=(True, helper.pid)) as launch:
+            self.assertTrue(_launch_update(str(plan), owner))
+            launch.assert_called_once_with(sys.executable, ['--apply-update', str(plan)], str(stage))
+        owner.close()
+        for previous in ({}, {'stage': str(stage), 'helper_pid': helper.pid + 1}):
+            result.write_text(json.dumps(previous))
+            self.assertFalse(self.instance().start())
+        result.write_text(json.dumps({'stage': str(stage), 'helper_pid': helper.pid, 'ok': True}))
+        resumed = self.instance()
+        self.assertTrue(resumed.start())
+        resumed.close()
+        reserve_update(self.root, helper.pid, sys.executable, result)
+        result.unlink()
+        helper.terminate()
+        helper.wait(5)
+        self.assertTrue(self.instance().start())
+
     def test_crashed_owner_does_not_block_next_launch(self):
         process = self.spawn()
         self.wait(lambda: (self.root / 'owners.txt').exists())

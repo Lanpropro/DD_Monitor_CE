@@ -228,9 +228,8 @@ class AppUpdates:
         path = plugin_catalog_path(config_module.data_root(), include_preview)
         def check(cancelled, progress):
             with online.session() as client:
-                if include_preview:
-                    return online.cached_plugin_catalog(client, version_module.VERSION, path, include_preview=True)
-                return online.cached_plugin_catalog(client, version_module.VERSION, path)
+                return online.cached_plugin_catalog(client, version_module.VERSION, path,
+                    include_preview=include_preview, cancelled=cancelled)
         task = OnlineTask(check, None, host)
         host._startup_plugin_task = task
         task.succeeded.connect(host._startup_plugins_ready)

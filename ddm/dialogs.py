@@ -358,7 +358,7 @@ class SettingsDialog(SettingsWindow):
         restart = (plugin is not None and plugin.needs_restart()) or getattr(data, 'target', None) is not None
         self.confirm_button.setText("迁移并重启" if getattr(data, 'target', None) is not None else "重启以应用")
         self.confirm_button.setVisible(restart and self.nav.currentRow() in (PAGE_INDEX['plugins'], PAGE_INDEX['storage']))
-        self.confirm_button.setEnabled(not (plugin is not None and plugin.store_page.jobs)
+        self.confirm_button.setEnabled(not (plugin is not None and plugin.store_page.downloads.jobs)
                                       and not (update is not None and update.jobs))
 
     def _save(self) -> None:
