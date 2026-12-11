@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut, QWindow
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QTextEdit, QWidget
 from . import window_fullscreen
-from .playback_controls import VolumeButton
+from .playback_controls import VolumeButton, VolumeSlider
 from .sidebar_hit_test import widget_at
 from .shortcut_actions import (
     DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
@@ -140,7 +140,7 @@ class AppShortcuts(QObject):
                     and floating.parentWidget() is self.host):
                 # Leave keys such as arrows to the floating widgets before Qt matches them.
                 floating.enable_playback_shortcuts(self._floating_shortcuts_target_tile())
-        if event_type != QEvent.Wheel:
+        if event_type != QEvent.Wheel or isinstance(watched, VolumeSlider):
             return False
         host = self.host
         window = watched.window() if hasattr(watched, 'window') else None
@@ -184,9 +184,7 @@ class AppShortcuts(QObject):
                 return False
             step = wheel_volume_step(host.settings.get('wheel_volume_step'))
         step *= max(1, abs(angle) // 120)
-        tile.set_volume(tile.volume + (step if delta > 0 else -step))
-        if in_pip:
-            pip_window.audio_feedback.display(tile)
+        tile.adjust_volume(tile.volume + (step if delta > 0 else -step))
         event.accept()
         return True
 
@@ -326,7 +324,7 @@ class AppShortcuts(QObject):
             if isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit)):
                 return False
             tile = host._fullscreen_tile
-            tile.set_volume(tile.volume + (10 if pressed == volume_up else -10))
+            tile.adjust_volume(tile.volume + (10 if pressed == volume_up else -10))
         elif pressed and pressed == shortcuts.get("focus"):
             if host._fullscreen_tile is not None:
                 host._exit_fullscreen()
@@ -403,6 +401,7 @@ class AppShortcuts(QObject):
         if target is None:
             return
         target.set_muted(not target.muted)
+        target.show_audio_feedback()
         print(f"[快捷键] {target.room.get('uname')} "
               f"{'已静音' if target.muted else '已取消静音'}",
               file=sys.stderr, flush=True)

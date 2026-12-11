@@ -156,6 +156,8 @@ class TilePresentation:
                        host.time_badge, host.spinner, host.pause_overlay, host.bottom):
             if not visible_only or widget.isVisible():
                 widget.raise_()
+        if host.volume_feedback.isVisible():
+            host.volume_feedback.raise_()
         host._update_quick_danmaku_mask()
         wall = host.parentWidget()
         quick_layer = getattr(wall, "_quick_danmaku_layer", None)
@@ -169,7 +171,7 @@ class TilePresentation:
 
     def update_quick_danmaku_mask(self) -> None:
         host = self.host
-        widgets = (host.spinner, host.pause_overlay)
+        widgets = (host.spinner, host.pause_overlay, host.volume_feedback)
         paths = [(badge, badge.badge_path) for badge in
                  (host.stream_badge, host.title_badge, host.time_badge) if badge.isVisible()]
         if host.controls.isVisible():
@@ -266,7 +268,7 @@ class TilePresentation:
         host._move_repaint_pending = host._interactive_resize
         queued = queued or host._interactive_resize
         for widget in (host.video_danmaku, host.stream_badge, host.title_badge, host.time_badge,
-                       host.controls, host.spinner, host.pause_overlay, host.bottom):
+                       host.controls, host.spinner, host.pause_overlay, host.volume_feedback, host.bottom):
             if widget.isVisible():
                 widget.update() if queued else widget.repaint()
         if host.video_caption is not None and host.video_caption.isVisible():
@@ -289,6 +291,8 @@ class TilePresentation:
         video_height = max(1, host.height() - reserved)
         host.video.setGeometry(inset, inset, max(1, host.width() - inset * 2),
                                max(1, video_height - inset))
+        if host.volume_feedback.isVisible():
+            host.volume_feedback.center_in(host.video.geometry())
         return inset, video_height
 
     def layout_areas(self, *, visible_overlays_only=False) -> None:
@@ -311,7 +315,10 @@ class TilePresentation:
             # windows out of the synchronous resize path while retaining video,
             # comments, SC, loading and pause presentation.
             host.bottom.hide()
+            host.volume_feedback.set_over_video(True)
             host.video.setGeometry(host.rect())
+            if host.volume_feedback.isVisible():
+                host.volume_feedback.center_in(host.video.geometry())
             host.video_danmaku.setGeometry(host.rect())
             host._round_video()
             host.spinner.move(max(0, (width - host.spinner.width()) // 2),
@@ -330,6 +337,7 @@ class TilePresentation:
         if not fullscreen and windowed_overlay != host.bottom.windowed_overlay:
             host.bottom.hide()
         host.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
+        host.volume_feedback.set_over_video(host.bottom.property('overVideo'))
         if not fullscreen:
             host._bar_clock.stop()
             host._bar_animation.stop()

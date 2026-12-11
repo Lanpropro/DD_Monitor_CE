@@ -46,6 +46,7 @@ class TileState:
         host = self.host
         self.pending_grid_aspect = None
         self.live_catchup_override = None
+        host.volume_feedback.hide()
         host.room = dict(room or {})
         volume = host.room.pop('_streamer_initial_volume', None)
         if volume is not None:
@@ -517,6 +518,7 @@ class TileState:
     def toggle_mute(self) -> None:
         host = self.host
         host.set_muted(not host.muted)
+        host.show_audio_feedback()
 
     def set_muted(self, muted: bool) -> None:
         host = self.host

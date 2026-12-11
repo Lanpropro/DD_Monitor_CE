@@ -1,10 +1,10 @@
 """Compact audio controls for the selected PiP panes."""
-from PySide6.QtCore import QPoint, QTimer, Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from . import theme
-from .ui import Avatar, SettingsSlider, VolumeButton
-from .playback_controls import VolumePopup
+from .ui import Avatar
+from .playback_controls import VolumeButton, VolumePopup, VolumeSlider
 
 
 class AudioRow(QWidget):
@@ -22,11 +22,11 @@ class AudioRow(QWidget):
         self.mute.setAccessibleName(name + '静音')
         self.mute.clicked.connect(lambda: change_mute(not self.mute.muted))
         self.mute.volumeChanged.connect(change_volume)
-        self.slider = SettingsSlider(self, fixed_width=False)
+        self.slider = VolumeSlider(self, fixed_width=False)
         self.slider.setRange(0, 100)
         self.slider.setMinimumWidth(60)
         self.slider.setAccessibleName(name + '音量')
-        self.slider.valueChanged.connect(change_volume)
+        self.slider.valueChanged.connect(lambda value: change_volume(value, from_slider=True))
         self.value = QLabel(self)
         self.value.setFixedWidth(34)
         self.value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -84,7 +84,9 @@ class PictureInPictureAudio(VolumePopup):
         self.rows = {}
         for index, tile in enumerate(self.controller.audio_tiles()):
             name = str(tile.room.get('uname') or tile.room.get('room_id'))
-            row = AudioRow(name, index, lambda value, tile=tile: self._tile_volume(tile, value),
+            row = AudioRow(name, index,
+                           lambda value, *, from_slider=False, tile=tile: self._tile_volume(
+                               tile, value, from_slider=from_slider),
                            lambda muted, tile=tile: self._tile_mute(tile, muted), content)
             self.rows[tile] = row
             layout.addWidget(row)
@@ -94,12 +96,16 @@ class PictureInPictureAudio(VolumePopup):
         self.scroll.setWidget(content)
         self.refresh()
 
-    def _tile_volume(self, tile, value):
-        tile.set_volume(value)
+    def _tile_volume(self, tile, value, *, from_slider=False):
+        if from_slider:
+            tile.set_volume_from_slider(value)
+        else:
+            tile.adjust_volume(value)
         self.refresh()
 
     def _tile_mute(self, tile, muted):
         tile.set_muted(muted)
+        tile.show_audio_feedback()
         self.refresh()
 
     def refresh(self):
@@ -148,28 +154,3 @@ class PictureInPictureAudio(VolumePopup):
             event.accept()
         else:
             super().keyPressEvent(event)
-
-
-class AudioFeedback(QLabel):
-    def __init__(self, owner):
-        flags = Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint | Qt.WindowDoesNotAcceptFocus
-        super().__init__(owner, flags)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAlignment(Qt.AlignCenter)
-        self.setStyleSheet('background: rgba(0,0,0,190); color: #fff; border-radius: 8px; padding: 8px;')
-        self.timer = QTimer(self)
-        self.timer.setSingleShot(True)
-        self.timer.timeout.connect(self.hide)
-
-    def display(self, tile):
-        owner = self.parentWidget()
-        text = '已静音' if tile.muted else str(tile.volume) + '%'
-        name = str(tile.room.get('uname') or tile.room.get('room_id'))
-        self.setText(name[:16] + '  ' + text)
-        self.adjustSize()
-        self.move(owner.mapToGlobal(QPoint((owner.width() - self.width()) // 2, max(0, owner.height() - self.height() - 12))))
-        self.show()
-        self.raise_()
-        self.timer.start(1200)

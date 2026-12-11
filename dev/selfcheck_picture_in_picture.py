@@ -226,8 +226,11 @@ def check_audio_controls(pip):
             panel.grab().save(str(output / 'audio-expanded.png'))
             floating.tools.grab().save(str(output / 'audio-toolbar.png'))
         row = panel.rows[tiles[0]]
+        tiles[0].adjust_volume(45)
+        assert tiles[0].volume_feedback.isVisible()
         row.slider.setValue(65)
         assert tiles[0].volume == 65 and not tiles[0].muted
+        assert tiles[0].volume_feedback.isHidden()
         row.mute.click()
         assert tiles[0].muted
         tiles[0].set_volume(40)
@@ -247,6 +250,7 @@ def check_audio_controls(pip):
                 panel.refresh()
                 wheel(pip_control, delta, modifiers)
                 assert tiles[0].volume == expected, (type(pip_control), delta, modifiers, expected, tiles[0].volume)
+                assert tiles[0].volume_feedback.isVisible() == (pip_control is row.mute)
         assert (other.volume, other.muted) == other_audio
         bounds, order = floating.geometry(), list(pip.selection)
         floating.tools.reorder.setChecked(True)
@@ -259,23 +263,25 @@ def check_audio_controls(pip):
         target = tiles[1]
         target.set_volume(50)
         target.set_muted(True)
-        feedback = floating.audio_feedback
+        feedback = target.volume_feedback
         with patch.dict(pip.host.settings, {'wheel_volume_step': 7}):
             wheel(target.video, 120, Qt.ShiftModifier)
             assert target.volume == 57 and not target.muted and tiles[0].volume == first_volume
-            assert feedback.isVisible() and feedback.text() == f"{target.room['uname']}  57%"
+            assert feedback.isVisible() and feedback.text == '57%'
+            assert (feedback.geometry().center() - target.video.geometry().center()).manhattanLength() <= 2
             assert feedback.timer.isActive()
             with patch.dict(pip.host.shortcuts, {'volume_down': 'Alt+WheelDown'}):
                 wheel(target.video, -120, Qt.ShiftModifier)
                 assert target.volume == 57
                 wheel(target.video, -240, Qt.AltModifier)
-                assert target.volume == 43 and feedback.text() == f"{target.room['uname']}  43%"
+                assert target.volume == 43 and feedback.text == '43%'
         feedback.hide()
         # Deliver shortcuts to a PiP video without moving the desktop pointer.
         with patch.object(floating, '_tile_at', return_value=tiles[0]), patch.object(floating, '_pointer_over', return_value=True):
             before = tiles[0].volume
             QTest.keyClick(tiles[0].video, Qt.Key_Up)
             assert tiles[0].volume == min(100, before + 5)
+            assert tiles[0].volume_feedback.text == f'{tiles[0].volume}%'
             from PySide6.QtGui import QKeySequence
             QTest.keySequence(tiles[0].video, QKeySequence(pip.host.shortcuts['pip_solo']))
             assert not tiles[0].muted and tiles[1].muted
@@ -304,8 +310,8 @@ def check_audio_controls(pip):
         assert (other.volume, other.muted) == other_audio, 'Solo must leave unselected rooms alone'
     finally:
         panel.hide()
-        floating.audio_feedback.hide()
         for tile, (volume, muted) in zip(tiles, original):
+            tile.volume_feedback.hide()
             tile.set_volume(volume)
             tile.set_muted(muted)
 

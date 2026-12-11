@@ -112,6 +112,8 @@ class TileControls:
         target = 1.0 if hidden and hide_bar and host.property("fullscreen") else 0.0
         if hidden == getattr(host, "_fullscreen_controls_hidden", False) and target == host._bar_target:
             return
+        if target == 0.0 and host._bar_target == 1.0:
+            host.volume_feedback.hide()
         host._bar_clock.stop()
         host._bar_animation.stop()
         host._fullscreen_controls_hidden = hidden
@@ -169,7 +171,11 @@ class TileControls:
         if visible and ready and host.bottom.windowed_overlay:
             # Windowed hover only reveals the existing bar and badges. Video,
             # covers and the native player keep their current geometry.
+            was_exposed = host.bottom.controls_exposed()
             host.bottom.sync_windowed_visibility()
+            if (not was_exposed and host.bottom.controls_exposed()
+                    and getattr(host.window(), 'settings', {}).get('windowed_auto_hide_controls', False)):
+                host.volume_feedback.hide()
             host.controls.show()
             host.presentation_control.layout_hover_badges()
             host.raise_overlays()

@@ -3,7 +3,7 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget, QWidgetAction
 from .streamer_defaults import source_quality_option
 from .tile_screenshot import TileScreenshot
-from .ui.slider import SettingsSlider
+from .playback_controls import VolumeSlider
 
 
 class TileContextMenu:
@@ -40,12 +40,12 @@ class TileContextMenu:
         volume_label = QLabel(f"音量 {host.volume}")
         volume_label.setObjectName("AppSubtitle")
         holder_layout.addWidget(volume_label)
-        slider = SettingsSlider(holder, fixed_width=False)
+        slider = VolumeSlider(holder, fixed_width=False)
         slider.setRange(0, 100)
         slider.setValue(host.volume)
         slider.setFixedWidth(170)
         slider.valueChanged.connect(lambda value: (
-            volume_label.setText(f"音量 {value}"), host.set_volume(value)))
+            volume_label.setText(f"音量 {value}"), host.set_volume_from_slider(value)))
         holder_layout.addWidget(slider)
         wrapper = QWidgetAction(menu)
         wrapper.setDefaultWidget(holder)
