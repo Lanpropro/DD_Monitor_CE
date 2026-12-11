@@ -71,6 +71,7 @@
 - `tools/diagnostics/README.md`
 - `tools/host_mcp/README.md`
 - `tools/host_mcp/server.py`
+- `tools/host_mcp/release_startup.py`
 - `tools/host_mcp/requirements.txt`
 - `tools/host_mcp/check_client.py`
 - `dev/build_diagnostics.ps1`
@@ -370,6 +371,7 @@
 - `dev/selfcheck_recording_plugin_settings.py`
 - `dev/selfcheck_recording_shutdown.py`
 - `dev/selfcheck_release_metadata.py`
+- `dev/selfcheck_release_startup_mcp.py`
 - `dev/selfcheck_hotfix_updates.py`
 - `dev/selfcheck_app_updates.py`
 - `dev/selfcheck_remove_follow_position.py`

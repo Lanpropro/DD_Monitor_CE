@@ -202,6 +202,7 @@
       "selfcheck_sidebar_diagnostics",
       "selfcheck_on_demand_diagnostics",
       "selfcheck_host_mcp",
+      "selfcheck_release_startup_mcp",
       "selfcheck_ui_components",
       "selfcheck_logging",
       "selfcheck_qt_log",
