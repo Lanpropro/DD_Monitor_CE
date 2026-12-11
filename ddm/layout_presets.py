@@ -144,13 +144,10 @@ class LayoutPresets:
         wall = self.host.wall
         return wall.layout_id, tuple(str(t.room.get('room_id') or '') for t in wall.tiles)
 
-    def apply_drawing(self, key, page, placement):
+    def _apply_drawing(self, key, page, placement):
         from .room_presets import validate
         host = self.host
-        current = {str(tile.room['room_id']): dict(room_id=str(tile.room['room_id']),
-                   label=tile.room.get('uname') or str(tile.room['room_id']), volume=int(tile.volume),
-                   audio_channel=int(tile.audio_channel), muted=bool(tile.muted))
-                   for tile in host.wall.tiles if tile.room.get('room_id')}
+        current = {s['room_id']: s for s in host.room_preset_snapshot()['slots'] if s['room_id']}
         empty = host.room_placement.prepare_room(dict(room_id='', label='空位', audio_channel=0))
         # First application can include a followed room that has never been on this wall.
         for rid in placement.values():
@@ -174,7 +171,7 @@ class LayoutPresets:
                 if host.picture_in_picture.moves_main_wall:
                     host.picture_in_picture.restore()
                 if original == self.wall_signature() and pair[key] == page:
-                    if not self.apply_drawing(key, page, placement):
+                    if not self._apply_drawing(key, page, placement):
                         return False
                     self.free.select(key, pair)
                     return True

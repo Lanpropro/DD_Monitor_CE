@@ -683,16 +683,6 @@ class PaneDanmaku:
         wall.layout_control.commit_free_page(page)
         return self.panels.get(len(page.panes) - 1)
 
-    def remap_free_panels(self, cells):
-        for panel, entry in tuple(self.floating.items()):
-            if entry.cell is not None:
-                if entry.cell not in cells:
-                    self.return_floating(panel, notify=False)
-                else:
-                    entry.cell = cells[entry.cell]
-                    entry.reserved = tuple(cells[cell] for cell in entry.reserved if cell in cells)
-        self.panels = {cells[cell]: panel for cell, panel in self.panels.items() if cell in cells}
-
     def shift_free_video_slots(self, count):
         self.panels = {cell + count: panel for cell, panel in self.panels.items()}
         for entry in self.floating.values():

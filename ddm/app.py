@@ -869,11 +869,6 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if self._tray.handle_close(event):
             return
-        workspace = getattr(self.plugins, '_workspace_pages', None)
-        if (workspace is not None and workspace.active is not None
-                and getattr(workspace.active[1], 'drawing_draft', False) and not workspace.close_active()):
-            event.ignore()
-            return
         self.picture_in_picture.restore()
         # 先隐藏界面，再逐路终止播放并等待后台任务收尾。
         t0 = time.perf_counter()

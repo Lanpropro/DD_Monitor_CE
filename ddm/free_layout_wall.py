@@ -6,8 +6,8 @@ import re
 from PySide6.QtCore import QIODevice, QRect, QRectF, QSaveFile
 
 from .data_paths import user_home
-from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, convert_video_to_chat, decode_panes, encode,
-                          layout_aspect, moved, problem, read_drawing)
+from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, decode_panes, encode,
+                          layout_aspect, moved, problem, read_drawing, remove)
 from .free_layout_adapt import adapt_collapsed, adapt_single_video
 
 PAGE_KEY = re.compile(r'free:([0-9a-f]{32}):(landscape|portrait)')
@@ -38,6 +38,8 @@ class FreePage:
         if not isinstance(state, dict) or not isinstance(state.get('name'), str) or not state['name'].strip():
             raise ValueError('自由布局名称无效')
         panes = decode_panes(state.get('panes'))
+        if not panes:
+            raise ValueError('自由布局为空')
         return cls.ordered(state['name'], panes, state.get('fitted', True), layout_aspect(state.get('aspect')),
                            CollapsedLayout.read(state.get('collapsed'), panes))
 
@@ -107,33 +109,14 @@ class FreePage:
 
         return [replace(p, box=(x(p.box[0]), y(p.box[1]), x(p.box[2]), y(p.box[3]))) for p in panes]
 
-    def resized(self, cell, edges, delta, area, portrait, proportional, *, clamp=False):
+    def resized(self, cell, edges, delta, area, portrait, proportional):
         board = self.board(area, portrait, self.aspect) if self.fitted else QRectF(area)
         if board.isEmpty():
             return None
         gesture = 'move' if edges == 'move' else ''.join(edge[0] for edge in edges)
-        dx = round(delta.x() * SIZE / board.width())
-        dy = round(delta.y() * SIZE / board.height())
-        panes = moved(self.panes, cell, gesture, dx, dy, proportional)
-        if not problem(panes):
-            return replace(self, panes=tuple(panes))
-        if not clamp:
-            return None
-
-        # Keep the last usable geometry when the cursor passes the wall or a neighbour.
-        steps = max(abs(dx), abs(dy))
-        low, high = 1, steps - 1
-        best = self.panes
-        while low <= high:
-            step = (low + high) // 2
-            candidate = moved(self.panes, cell, gesture, round(dx * step / steps),
-                              round(dy * step / steps), proportional)
-            if problem(candidate):
-                high = step - 1
-            else:
-                best = tuple(candidate)
-                low = step + 1
-        return replace(self, panes=best)
+        panes = moved(self.panes, cell, gesture,
+                      round(delta.x()*SIZE/board.width()), round(delta.y()*SIZE/board.height()), proportional)
+        return None if problem(panes) else replace(self, panes=tuple(panes))
 
     def video_as_chat(self, cell):
         video = self.panes[cell]
@@ -141,7 +124,7 @@ class FreePage:
             raise ValueError('请先解锁要切换的画面格')
         number = max((p.number for p in self.panes if p.kind == '弹幕'), default=0) + 1
         chat = replace(video, kind='弹幕', number=number)
-        panes = convert_video_to_chat(self.panes, video.number, number)
+        panes = [*remove(self.panes, cell), chat]
         candidate = replace(self, collapsed=None).with_panes(panes)
         if self.collapsed is None:
             return candidate
@@ -167,9 +150,10 @@ class FreePage:
             raise ValueError(reason)
         collapsed = self.collapsed
         if collapsed is not None:
-            old = {(kind, number): box for kind, number, box in collapsed.boxes}
-            boxes = tuple(sorted((p.kind, p.number, old.get((p.kind, p.number), p.box)) for p in panes))
-            collapsed = replace(collapsed, boxes=boxes)
+            known = {(kind, number) for kind, number, _ in collapsed.boxes}
+            added = ((p.kind, p.number, p.box) for p in panes if (p.kind, p.number) not in known)
+            boxes = (*collapsed.boxes, *added)
+            collapsed = replace(collapsed, boxes=tuple(sorted(boxes)))
             if collapsed.apply(panes) is None:
                 collapsed = None
         return self.ordered(self.name, panes, self.fitted, self.aspect, collapsed)
@@ -240,8 +224,8 @@ class FreeLayouts:
         """Write the current wall into its template, keeping the other orientation."""
         match = PAGE_KEY.fullmatch(key)
         page = self.applied.get(key)
-        if not match or page is None or not page.panes:
-            raise ValueError('当前没有可保存的格子')
+        if not match or page is None:
+            raise ValueError('当前没有可保存的自由布局')
         path = self.directory / (match[1] + '.json')
         try:
             name, pages, fitted, aspects, collapsed = read_drawing(path.read_text(encoding='utf-8-sig'))

@@ -96,12 +96,6 @@ def remove(panes, index):
             for i, p in enumerate(panes) if i != index]
 
 
-def convert_video_to_chat(panes, video_number, chat_number):
-    return [replace(p, kind='弹幕', number=chat_number)
-            if p.kind == '画面' and p.number == video_number
-            else replace(p, source=0) if p.source == video_number else p for p in panes]
-
-
 def members(panes, indices):
     groups = {panes[i].group for i in indices if panes[i].group}
     return set(indices) | {i for i, p in enumerate(panes) if p.group in groups}
@@ -364,12 +358,12 @@ def encode(name, pages, fitted=(), *, aspects=None, collapsed=None):
     return json.dumps(data, ensure_ascii=False)
 
 
-def decode_panes(rows, *, draft=False):
+def decode_panes(rows):
     if not isinstance(rows, list):
         raise ValueError('格子数据无效')
     try:
         panes = [replace(Pane(**row), box=tuple(row['box'])) for row in rows]
-        reason = problem(panes, draft=draft)
+        reason = problem(panes)
     except (KeyError, TypeError, ValueError) as error:
         raise ValueError('格子数据无效') from error
     if reason:

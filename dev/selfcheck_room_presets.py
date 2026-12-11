@@ -16,7 +16,6 @@ from PySide6.QtWidgets import QApplication, QDialog, QKeySequenceEdit, QMessageB
 from PySide6.QtTest import QTest
 from ddm import config, layouts, room_presets, theme
 from ddm.app import MainWindow
-from ddm.free_layout_draft import DRAFT_CARD
 from ddm.layout_picker import LayoutPicker
 from ddm.player import TilePlayer
 from ddm.room_presets_ui import thumbnail
@@ -319,7 +318,7 @@ def check_snap_grid_and_other_presets(app):
         picker = window.sidebar._picker
         picker.set_group(group)
         if group == '自定义布局':
-            assert picker.card_ids() == ['custom_grid9', 'custom_grid16', DRAFT_CARD]
+            assert picker.card_ids() == ['custom_grid9', 'custom_grid16']
             assert not any(layouts.snap_grid_size(card.property('layoutId')) for card in picker._cards['普通布局'])
             heading, = picker._sections[group]
             assert heading.text() == group and heading.isVisible()

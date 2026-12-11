@@ -4,15 +4,13 @@ from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLayout, QLineEdit, QScrollArea, QSizeGrip, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
-from . import theme
-from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, Pane, blank, collapsed_slots, convert_video_to_chat,
-                          decode, demo, duplicate, encode, encode_style, fit_style, grid_spec, paste_panes, problem, read_drawing, read_style, remove)
+from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, Pane, blank, collapsed_slots, decode, demo, duplicate, encode,
+                          encode_style, fit_style, grid_spec, paste_panes, problem, read_drawing, read_style, remove)
 from .free_layout_canvas import LayoutCanvas
-from .free_layout_draft import DrawingDraft
 from .free_layout_rooms import WallRoomCards
 from .free_layout_tools import DrawingDrawer, DrawingRatios, GridOptions, PaneGeometryFields
 from .motion import AnimatedDialog
@@ -65,35 +63,25 @@ def capture_wall(wall):
     return direction, result
 
 
-def thumbnail(panes, portrait=False, aspect=None, *, draft=False):
+def thumbnail(panes, portrait=False, aspect=None):
     pix = QPixmap(76, 42)
     pix.fill(Qt.transparent)
     painter = QPainter(pix)
     area = FreePage.board(pix.rect(), portrait, aspect)
-    video, chat = '#587f9b', '#64a995'
-    if draft:
-        video = theme.mix(theme.TEXT1, theme.ACCENT, .4)
-        chat = theme.mix(theme.TEXT1, theme.SUCCESS, .4)
-        painter.fillRect(area, theme.qcolor(theme.BG))
-        if not panes:
-            painter.setRenderHint(QPainter.Antialiasing)
-            painter.setPen(QPen(theme.qcolor(theme.TEXT1), 2))
-            painter.drawRoundedRect(QRectF(area).adjusted(3, 3, -3, -3), 5, 5)
-    else:
-        painter.fillRect(area, QColor('#171e25'))
+    painter.fillRect(area, QColor('#171e25'))
     for i in LayoutCanvas.order(panes):
         p = panes[i]
         x, y, r, b = p.box
         painter.fillRect(QRectF(area.x()+x*area.width()/SIZE, area.y()+y*area.height()/SIZE,
                                 (r-x)*area.width()/SIZE, (b-y)*area.height()/SIZE)
-                         .adjusted(.6, .6, -.6, -.6), QColor(chat if p.kind == '弹幕' else video))
+                         .adjusted(.6, .6, -.6, -.6), QColor('#64a995' if p.kind == '弹幕' else '#587f9b'))
     painter.end()
     return QIcon(pix)
 
 
 class FreeLayoutEditor(QDialog):
     @classmethod
-    def open_on_wall(cls, host, key=None, *, live=False, draft=False):
+    def open_on_wall(cls, host, key=None, *, live=False):
         from .workspace_pages import host_workspace
         if host._closing or host._fullscreen_tile is not None:
             return None
@@ -104,17 +92,7 @@ class FreeLayoutEditor(QDialog):
             return None
         if host.picture_in_picture.moves_main_wall:
             host.picture_in_picture.restore()
-        draft_state = draft_key = None
-        if draft:
-            try:
-                draft_state, draft_key = DrawingDraft.open(host)
-            except (OSError, ValueError) as error:
-                host._show_notice(f'无法打开绘制草稿 · {error}')
-                return None
-            if draft_state is None:
-                return None
-            live = True
-        editor = cls(host, on_wall=True, live=live, draft=draft_state, draft_key=draft_key)
+        editor = cls(host, on_wall=True, live=live)
         if live:
             workspace.show_page('自由布局', editor, manages_content=True)
             return editor
@@ -140,11 +118,9 @@ class FreeLayoutEditor(QDialog):
             editor.arm('画面')
         return editor
 
-    def __init__(self, host=None, directory=None, *, on_wall=False, live=False, draft=None, draft_key=None):
+    def __init__(self, host=None, directory=None, *, on_wall=False, live=False):
         super().__init__(host)
         self.on_wall = on_wall
-        self.drawing_draft = draft
-        self.draft_key = draft_key
         self.live = None
         self.placements = {d: {} for d in DIRECTIONS}
         self.original_placements = {d: {} for d in DIRECTIONS}
@@ -206,7 +182,6 @@ class FreeLayoutEditor(QDialog):
         create.addWidget(QLabel('绘制工具'))
         self.add_video = self.icon_button(create, '绘制画面格', 'filter_all', lambda: self.arm('画面'))
         self.add_chat = self.icon_button(create, '绘制弹幕格', 'danmaku', lambda: self.arm('弹幕'))
-        self.convert_video = self.icon_button(create, '将当前画面格切换为弹幕格', 'replace', self.convert_selected)
         if on_wall:
             create.addStretch()
         self.add_video.setCheckable(True)
@@ -260,13 +235,7 @@ class FreeLayoutEditor(QDialog):
             self._name_row.addLayout(tools)
             side.addLayout(self._name_row)
             side.addLayout(create)
-            if live:
-                self.drag_mode = SegmentedControl([('pointer', '指针'), ('pen', '笔')], 'pointer')
-                self.drag_mode.setAccessibleName('绘制工具模式')
-                self.drag_mode.buttons['pointer'].setToolTip('拖画面换位，拖「移动」按钮调整位置')
-                self.drag_mode.buttons['pen'].setToolTip('拖画面直接移动，在空白处绘制格子')
-                side.addWidget(self.drag_mode)
-            else:
+            if not live:
                 try:
                     _, original = capture_wall(host.wall)
                 except ValueError:
@@ -329,12 +298,7 @@ class FreeLayoutEditor(QDialog):
         side.addSpacing(6)
         side = self.tool_block()
         self.detail = QLabel(objectName='SettingsSectionTitle')
-        if live:
-            self.pane_actions = QHBoxLayout()
-            self.pane_actions.addWidget(self.detail, 1)
-            side.addLayout(self.pane_actions)
-        else:
-            side.addWidget(self.detail)
+        side.addWidget(self.detail)
         self.geometry_fields = PaneGeometryFields()
         self.geometry_fields.submitted.connect(self.apply_geometry)
         side.addWidget(self.geometry_fields)
@@ -343,10 +307,8 @@ class FreeLayoutEditor(QDialog):
         actions = self.drawer.commands if on_wall else QHBoxLayout()
         if not on_wall:
             side.addLayout(actions)
-        self.duplicate = self.icon_button(self.pane_actions if live else actions, '复制格子', 'copy',
-                                          self.duplicate_selected)
-        delete_label = '移除画面或格子' if live else '移除选中的格子'
-        self.delete = self.icon_button(actions, delete_label, 'clear', self.delete_selected)
+        self.duplicate = self.icon_button(actions, '复制格子', 'copy', self.duplicate_selected)
+        self.delete = self.icon_button(actions, '移除', 'clear', self.delete_selected)
         self.undo_button = self.icon_button(actions, '撤销', 'undo', self.undo)
         self.preview = self.icon_button(actions, '锁定预览', 'eye', self.lock)
         self.preview.setCheckable(True)
@@ -403,10 +365,8 @@ class FreeLayoutEditor(QDialog):
             footer = QHBoxLayout()
             outer.addLayout(footer)
             footer.addWidget(self.hint, 1)
-        exit_label = '退出绘制' if draft else '完成调整' if live else '取消编辑'
-        save_label = '另存为预设' if draft else '保存预设' if live else '保存布局'
-        self.button(footer, exit_label, self.cancel)
-        self.save_button = self.button(footer, save_label, self.save)
+        self.button(footer, '完成调整' if live else '取消编辑', self.cancel)
+        self.save_button = self.button(footer, '保存预设' if live else '保存布局', self.save)
         self.save_button.setObjectName('PrimaryButton')
         if not on_wall:
             footer.addWidget(QSizeGrip(self))
@@ -434,8 +394,8 @@ class FreeLayoutEditor(QDialog):
             from .free_layout_live import LiveWallEditing
             self.live = LiveWallEditing(self)
             self.views.hide()
-            self.name.setReadOnly(draft is None)
-            for button in (self.undo_button, self.preview):
+            self.name.setReadOnly(True)
+            for button in (self.delete, self.undo_button, self.preview):
                 button.hide()
         self.sync(0)
 
@@ -455,7 +415,7 @@ class FreeLayoutEditor(QDialog):
     def set_shortcuts(self, shortcuts):
         self.canvas.drawing_shortcuts = shortcuts
         for button, label, actions in (
-            (self.delete, self.delete.accessibleName(), ('drawing_delete', 'drawing_delete_alt')),
+            (self.delete, '移除选中的格子', ('drawing_delete', 'drawing_delete_alt')),
             (self.group_button, '组合格子', ('drawing_group',)),
             (self.ungroup, '解组', ('drawing_ungroup',)),
         ):
@@ -465,7 +425,7 @@ class FreeLayoutEditor(QDialog):
     def hideEvent(self, event):
         if self.on_wall:
             if self.live:
-                self.live.detach()
+                self.live.hidden()
             if self.cards is not None:
                 drag = self.host.sidebar.drag_session
                 if drag.source is self.cards.map:
@@ -738,7 +698,7 @@ class FreeLayoutEditor(QDialog):
                                         for h in self.history)
                                     and not self.canvas.locked)
         issue = problem(self.panes)
-        self.hint.setText(self.live.drag_hint() if self.live else
+        self.hint.setText('点击格子边框选中，拖动边角或移动手柄。' if self.live else
                           '再点眼睛图标可继续编辑' if self.canvas.locked else
                           f'保存前需调整 · {issue}' if issue else
                           'Ctrl 多选，Alt 横移或竖移，Shift 等比缩放。')
@@ -755,8 +715,7 @@ class FreeLayoutEditor(QDialog):
             return
         selected = self.canvas.indices
         multi = len(selected) > 1
-        primary = self.panes[index] if index >= 0 else None
-        p = primary if not multi else None
+        p = self.panes[index] if index >= 0 and not multi else None
         editable = not self.canvas.locked
         grouped = {self.panes[i].group for i in selected}
         single_group = multi and len(grouped) == 1 and 0 not in grouped
@@ -773,8 +732,6 @@ class FreeLayoutEditor(QDialog):
             self.geometry_hint.hide()
         self.duplicate.setEnabled(bool(selected) and editable)
         self.delete.setEnabled(bool(selected) and editable)
-        self.convert_video.setEnabled(editable and (not multi or single_group) and primary is not None
-                                      and primary.kind == '画面' and not primary.locked)
         self.group_button.setVisible(multi)
         self.group_button.setEnabled(editable and not single_group)
         self.ungroup.setVisible(bool(grouped - {0}))
@@ -883,7 +840,7 @@ class FreeLayoutEditor(QDialog):
             drafts = self.compact_pages if self.edit_collapsed else self.pages
             aspects = self.compact_aspects if self.edit_collapsed else self.aspects
             self.history.append((self.direction, self.edit_collapsed, drafts.get(self.direction),
-                                 c.index, set(c.indices), old, aspects.get(self.direction), None))
+                                 c.index, set(c.indices), old, aspects.get(self.direction)))
             drafts[self.direction] = panes
             frame = c.frame()
             if self.on_wall and not frame.isEmpty():
@@ -913,13 +870,10 @@ class FreeLayoutEditor(QDialog):
         if kind == '画面' and len(existing) >= 16:
             self.hint.setText('这一版已有 16 个画面格')
             return
-        if self.live:
-            self.drag_mode.setValue('pen')
         self.canvas.tool = replace(p, number=max(existing, default=0) + 1, group=0)
         self.add_video.setChecked(kind == '画面')
         self.add_chat.setChecked(kind == '弹幕')
-        self.hint.setText(f'在空白处绘制{kind}格，拖已有格子移动。' if self.live else
-                          f'在空白处连续绘制{kind}格，点已有格子可调整')
+        self.hint.setText(f'在空白处连续绘制{kind}格，点已有格子可调整')
         self.canvas.setCursor(Qt.CrossCursor)
         self.canvas.setFocus()
         if self.live and not self.live.arm_canvas():
@@ -1026,41 +980,8 @@ class FreeLayoutEditor(QDialog):
         else:
             super().mouseReleaseEvent(event)
 
-    def convert_selected(self):
-        index = self.canvas.index
-        if not self.convert_video.isEnabled() or index < 0:
-            return
-        if self.live:
-            try:
-                self.host.wall.pane_danmaku.convert_free_video(index)
-            except ValueError as error:
-                self.hint.setText(str(error))
-            else:
-                self.sync(len(self.host.wall.free_page.panes) - 1)
-            return
-        direction, collapsed = self.direction, self.edit_collapsed
-        video = self.panes[index]
-        expanded, compact = self.pages[direction], self.compact_pages.get(direction)
-        mapped = collapsed_slots(expanded, compact) if compact is not None else None
-        if collapsed and compact is not None and mapped is None:
-            self.hint.setText('请先让展开与收起排布中的画面格对应起来')
-            return
-        chat_number = max((p.number for p in (*expanded, *(compact or ())) if p.kind == '弹幕'), default=0) + 1
-        placements = self.placements[direction]
-        self.history.append((direction, collapsed, None, index, set(self.canvas.indices), placements, None,
-                             (expanded, compact)))
-        self.pages[direction] = convert_video_to_chat(expanded, video.number, chat_number)
-        if mapped is not None:
-            self.compact_pages[direction] = convert_video_to_chat(mapped, video.number, chat_number)
-        self.placements[direction] = {n: rid for n, rid in placements.items() if n != video.number}
-        self.configure_variant_canvas()
-        selected = next((i for i, pane in enumerate(self.panes)
-                         if pane.kind == '弹幕' and pane.number == chat_number), -1)
-        self.sync(selected)
-
     def delete_selected(self):
         if self.live:
-            self.live.delete_selected()
             return
         panes = self.panes
         for index in sorted(self.canvas.indices, reverse=True):
@@ -1155,18 +1076,7 @@ class FreeLayoutEditor(QDialog):
         steps = [i for i, h in enumerate(self.history)
                  if not self.on_wall or h[:2] == (self.direction, self.edit_collapsed)]
         if steps and not self.canvas.locked:
-            direction, collapsed, panes, index, indices, placed, aspect, conversion = self.history.pop(steps[-1])
-            if conversion is not None:
-                expanded, compact = conversion
-                self.pages[direction] = expanded
-                if compact is None:
-                    self.compact_pages.pop(direction, None)
-                else:
-                    self.compact_pages[direction] = compact
-                self.placements[direction] = placed
-                self.views.setValue(direction)
-                self.sync(index, indices)
-                return
+            direction, collapsed, panes, index, indices, placed, aspect = self.history.pop(steps[-1])
             drafts = self.compact_pages if collapsed else self.pages
             aspects = self.compact_aspects if collapsed else self.aspects
             if panes is None:
@@ -1258,8 +1168,7 @@ class FreeLayoutEditor(QDialog):
         self.saved_compact = self.compact_pages.copy()
         if self.on_wall:
             self.original_placements = {d: m.copy() for d, m in self.placements.items()}
-            if not self.close():
-                return
+            self.close()
             self.host.sidebar.open_layout_picker()
             self.host.sidebar._picker.offer_drawing(path, self.original_wall, self.placements, self.direction)
             return
@@ -1275,16 +1184,6 @@ class FreeLayoutEditor(QDialog):
     def closeEvent(self, event):
         if not self.on_wall:
             return super().closeEvent(event)
-        if self.drawing_draft:
-            try:
-                self.live.update_draft()
-                self.drawing_draft.save(self.directory)
-            except OSError as error:
-                self.show_save_error(f'绘制草稿保存失败 · {error}')
-                event.ignore()
-            else:
-                event.accept()
-            return
         event.setAccepted(bool(self.live) or self.host._closing or self.may_discard())
 
     def reject(self):

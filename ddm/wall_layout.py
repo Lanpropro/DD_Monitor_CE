@@ -237,51 +237,14 @@ class WallLayout:
                 wall.paneConfigurationChanged.emit()
         wall.layoutRatiosChanged.emit()
 
-    def delete_free_selection(self, cells):
-        wall = self.host
-        host = wall.window()
-        previous = wall.free_page
-        videos = {cell: wall.tiles[cell] for cell in sorted(cells) if cell < previous.video_count}
-        occupied = {cell: tile for cell, tile in videos.items() if tile.room.get('room_id') or tile in host.players}
-        if not host.room_preset_control.confirm_removed_recordings(occupied.values(), '移除画面'):
-            return False
-        for tile in occupied.values():
-            host._clear_tile_room(tile)
-        cells = cells - occupied.keys()
-        if not cells:
-            wall.paneConfigurationChanged.emit()
-            return True
-        removed = [tile for cell, tile in videos.items() if cell in cells]
-        keep = {cell: index for index, cell in enumerate(i for i in range(len(previous.panes))
-                                                        if i not in cells)}
-        sources = {previous.panes[i].number for i in cells if i < previous.video_count}
-        panes = [pane for index, pane in enumerate(previous.panes) if index in keep]
-        page = previous.with_panes([replace(pane, source=0) if pane.source in sources else pane for pane in panes])
-        wall._cancel_border_drag()
-        wall.pane_danmaku.remap_free_panels(keep)
-        wall.free_page = wall.free_layouts.applied[wall.layout_id] = page
-        wall.tiles[:] = [tile for tile in wall.tiles if tile not in removed]
-        for tile in removed:
-            host._clear_tile_room(tile)
-            if tile in host.recorder.sessions:
-                tile.hide()
-                host._preset_retired_tiles.add(tile)
-            else:
-                wall._drop_tile(tile)
-        wall.relayout(force=True)
-        wall.paneConfigurationChanged.emit()
-        wall.layoutRatiosChanged.emit()
-        return True
-
-    def relayout_free(self, apply_visibility=False, *, page=None):
+    def relayout_free(self, apply_visibility=False):
         host = self.host
         if host.picture_in_picture_tiles is not None or host._fullscreen_layout_pending:
             return
         area = host._corner_area()
         if area.isEmpty():
             return
-        if page is None:
-            page = self.free_presentation(area)
+        page = self.free_presentation(area)
         rects = page.geometry(area, layouts.is_portrait_layout(host.layout_id))
         panes = host.pane_danmaku
         panes.rectangles = rects
