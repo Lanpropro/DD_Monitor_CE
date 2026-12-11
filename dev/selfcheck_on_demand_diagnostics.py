@@ -242,6 +242,24 @@ class OnDemandTests(unittest.TestCase):
         self.assertEqual(self.reply(socket)['reason'], 'timeout')
         self.assertIs(QDrag.exec, original)
 
+    def test_drawing_drag_capture_reports_constraint_and_geometry_phases(self):
+        interaction = SimpleNamespace(move_capture=None)
+        self.window.wall = SimpleNamespace(_border_interaction=interaction)
+        socket = self.request('drag')
+        self.assertEqual(self.reply(socket)['status'], 'armed')
+        probe = interaction.move_capture
+        probe.free_move_started()
+        now = time.perf_counter()
+        probe.free_move_frame(now - .004, now - .002, now - .005, True)
+        probe.free_move_frame(now, now, now, False)
+        probe.free_move_ended('released', now)
+        result = self.reply(socket)
+        record = next(r for r in result['records'] if r['stage'] == 'free-move-summary')
+        self.assertEqual((record['frames'], record['applied_frames']), (2, 1))
+        self.assertAlmostEqual(record['constraint_ms']['max'], 2.0, places=2)
+        self.assertGreaterEqual(record['geometry_ms']['max'], 2.0)
+        self.assertIsNone(interaction.move_capture)
+
     def test_native_drag_result_is_preserved_and_capture_stops_after_one_attempt(self):
         with patch.object(QDrag, 'exec', return_value='fixture-ignore') as original:
             socket = self.request('drag')

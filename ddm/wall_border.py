@@ -1,5 +1,6 @@
 """Pane-border widgets and one wall's hover/drag session; layout models stay with the wall."""
 import sys
+from time import perf_counter
 
 from PySide6.QtCore import QObject, QRect, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPainterPathStroker, QRegion
@@ -238,6 +239,7 @@ class WallBorderInteraction(QObject):
         self.hover_edges = {}
         self.drag = None
         self.drawing = None
+        self.move_capture = None
         self.pending = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -305,6 +307,9 @@ class WallBorderInteraction(QObject):
         self.drag = dict(border=owner, edges=edges, origin=position, cell=cell, page=displayed,
                          collapsed=displayed is not wall.free_page, area=area, dividers=wall._divider_rects,
                          candidate=None, proportional=False, drawing=drawing, live_move=drawing and edges == 'move')
+        if self.drag['live_move'] and self.move_capture is not None:
+            self.drag['capture'] = self.move_capture
+            self.move_capture.free_move_started()
         owner.setFocus(Qt.MouseFocusReason)
 
     @property
@@ -320,6 +325,8 @@ class WallBorderInteraction(QObject):
         if self.drag is None:
             return
         self.pending = position
+        if self.drag.get('capture') is not None:
+            self.drag['input_at'] = perf_counter()
         if not self.timer.isActive():
             self.timer.start(16 if self.drag.get('live_move') else 32)
 
@@ -330,15 +337,23 @@ class WallBorderInteraction(QObject):
             return
         if page := state.get('page'):
             portrait = self.wall.layout_id.endswith(':portrait')
+            capture = state.get('capture')
+            if capture is not self.move_capture or not show_guides:
+                capture = None
+            started = perf_counter() if capture is not None else 0
             candidate = page.resized(state['cell'], state['edges'], position - state['origin'],
                                      state['area'], portrait, state['proportional'], clamp=state['drawing'])
             state['candidate'] = candidate
             if not show_guides:
                 return
             if state['live_move']:
-                if candidate and candidate != state.get('preview_page', page):
+                before_layout = perf_counter() if capture is not None else 0
+                changed = bool(candidate and candidate != state.get('preview_page', page))
+                if changed:
                     state['preview_page'] = candidate
                     self.wall.layout_control.relayout_free(page=candidate)
+                if capture is not None:
+                    capture.free_move_frame(started, before_layout, state['input_at'], changed)
             elif candidate and candidate != page:
                 rects = candidate.geometry(state['area'], portrait)
                 self.preview.show_guides(rects, candidate.borders(rects), state['dividers'])
@@ -374,11 +389,15 @@ class WallBorderInteraction(QObject):
         if 'page' in state:
             self.drag = None
             self.preview.clear()
+            capture = state.get('capture')
+            started = perf_counter() if capture is not None else 0
             page = state['candidate']
             if page and page != state['page']:
                 self.wall.layout_control.commit_free_geometry(page, collapsed=state['collapsed'])
             else:
                 self.restore_move(state)
+            if capture is not None and capture is self.move_capture:
+                capture.free_move_ended('released', started)
             return
         before = state["before"]
         self.drag = None
@@ -402,7 +421,11 @@ class WallBorderInteraction(QObject):
         self.preview.clear()
         state, self.drag = self.drag, None
         if state is not None:
+            capture = state.get('capture')
+            started = perf_counter() if capture is not None else 0
             self.restore_move(state)
+            if capture is not None and capture is self.move_capture:
+                capture.free_move_ended('cancelled', started)
             border = state["border"]
             if QWidget.mouseGrabber() is border:
                 border.releaseMouse()
