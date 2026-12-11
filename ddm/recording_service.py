@@ -73,6 +73,13 @@ class RecordingService:
 
     def select_backend(self, session_factory=None):
         """Select the native or a plugin session class while all captures are idle."""
+        self._select_backend(session_factory, keep_recording=False)
+
+    def select_backend_for_new_sessions(self, session_factory=None):
+        """Switch future capture routing without interrupting running recordings."""
+        self._select_backend(session_factory, keep_recording=True)
+
+    def _select_backend(self, session_factory, *, keep_recording):
         recorder = self._host().recorder
         if recorder.backend_owner is not self or self._session_factory is None:
             raise RuntimeError('录制后端未注册')
@@ -81,9 +88,14 @@ class RecordingService:
             raise TypeError('Recording backend must extend RecordingSession')
         if recorder.session_factory is factory:
             return
-        if recorder.sessions:
+        if recorder.sessions and not keep_recording:
             raise RuntimeError('请先停止当前录制和缓存，再切换录制方式或切片设置')
         recorder.session_factory = factory
+        if keep_recording:
+            # A replay cache can otherwise be promoted using the previous backend.
+            for tile, session in tuple(recorder.sessions.items()):
+                if not session.recording and type(session) is not factory:
+                    recorder.stop(tile)
 
     def record_danmaku(self, room_id, message):
         """Deliver captured chat to interested session backends in the GUI thread."""
@@ -115,10 +127,19 @@ class RecordingService:
             row = {'source_id': str(id(tile)), 'room': dict(tile.room),
                    'session_id': session.session_id if session else '',
                    'state': state, 'created_at': session.created_at if session else 0}
+            mode = 'normal' if type(session) is RecordingSession else getattr(session, 'recording_mode', None)
+            if mode is not None:
+                row['active_recording_mode'] = mode
             if isinstance(tile, BackgroundRecordingSource):
                 row['recording_mode'] = tile.recording_mode
             result.append(row)
         return result
+
+    def monitoring_status(self):
+        """Read the same monitoring snapshot as the host sidebar."""
+        return tuple({'room_id': row.room_id, 'name': row.name, 'platform': row.platform,
+                      'state': row.state, 'display_room_id': row.display_room_id, 'live': row.live}
+                     for row in self._host().capture_control.monitor_rows())
 
     def _tile(self, source_id):
         host = self._host()

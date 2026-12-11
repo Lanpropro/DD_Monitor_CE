@@ -1,5 +1,6 @@
 """Main window app notices; window remains the only state and Qt lifetime owner."""
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 from .streamer_defaults import monitored_streamers, room_defaults
 
@@ -9,6 +10,21 @@ class AppNotices:
         self.host = host
         self.official_announcement = None
         self._windows_live = {}
+        self._screenshot_bursts = {}
+
+    def screenshot_saved(self, room, path):
+        now = monotonic()
+        bursts = self._screenshot_bursts
+        for identity, (last, _key, _count) in tuple(bursts.items()):
+            if now - last > 3:
+                del bursts[identity]
+        identity = str(room.get('room_id') or ''), Path(path).parent
+        previous = bursts.get(identity)
+        key, count = (previous[1], previous[2] + 1) if previous else (('screenshot', uuid4().hex), 1)
+        bursts[identity] = now, key, count
+        message = f'已成功截图 {count} 张'
+        self.show_notice(message, rooms=(room,), kind='screenshot', file_path=path, notice_key=key)
+        return message
 
     def check_official_announcement(self):
         if self.host._closing or self.official_announcement is not None:
@@ -67,12 +83,17 @@ class AppNotices:
         if not room_defaults(host.settings, room['room_id']).get('windows_recording_notice'):
             return
         from .windows_recording_notifications import send_recording_notification
-        title = ('开播 · 已开启自动录制' if event == 'started' else '下播 · 已停止自动录制')
+        if event == 'stopped_schedule':
+            title = '时段已结束 · 已停止定时录制'
+        elif event == 'started' and room.get('scheduled_recording'):
+            title = '已开启定时录制'
+        else:
+            title = '开播 · 已开启自动录制' if event == 'started' else '下播 · 已停止自动录制'
         room_id = str(room['room_id'])
         name = str(room.get('uname') or room_id)
         _, live_tag = self._windows_live.get(room_id, (None, None))
         # Update the existing opening toast without popping it up a second time.
-        tag = live_tag if event == 'started' else None
+        tag = live_tag if event == 'started' and not room.get('scheduled_recording') else None
         send_recording_notification(title, name, room_id=room_id, room_title=room.get('title') or '',
                                     tag=tag, suppress_popup=tag is not None)
 
@@ -107,10 +128,11 @@ class AppNotices:
         from .online_ui import show_result
         by_id = {str(item.room.get('room_id')): item.room for item in host.sidebar._items}
         rooms = [{**by_id.get(str(room.get('room_id')), {}), **room} for room in rooms]
-        host._load_room_banners(rooms)
+        if kind != 'screenshot':
+            host._load_room_banners(rooms)
         pinned_live = kind == 'live' and any(
             str(room.get('room_id')) in host.sidebar.pinned for room in rooms)
-        category = 'pinned_live' if pinned_live else kind
+        category = 'pinned_live' if pinned_live else 'info' if kind == 'screenshot' else kind
         persistent = host.settings.get('notice_persist_' + category, pinned_live)
         if auto_room_link and on_click is None and rooms and not file_path:
             if kind == 'live':

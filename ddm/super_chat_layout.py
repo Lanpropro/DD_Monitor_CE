@@ -5,10 +5,17 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QTextCharFormat, QTextCursor, QTextDocument, QTextOption
 from .corner_geometry import continuous_path
 from . import theme
-from .super_chat_model import SC_CONTENT_COLOR, SC_BODY_PADDING
+from .super_chat_model import SC_CONTENT_COLOR, SC_BODY_PADDING, SC_USER_COLOR
 
 
 MIN_SC_SCALE = .9
+
+
+def sc_close_button_style(scale):
+    return (f'QPushButton {{background:transparent;color:{SC_USER_COLOR};border:0;padding:0;'
+            f'font-size:{round(18 * scale)}px;border-radius:{round(10 * scale)}px;}}'
+            'QPushButton:hover {background:rgba(0,0,0,32);color:#202124;}'
+            'QPushButton:pressed {background:rgba(0,0,0,120);color:white;}')
 
 
 def sc_compact_viewport(width, height):
@@ -140,7 +147,7 @@ def sc_stack_rects(width, height, count, card_height=100, scale=1.0, card_height
     return [QRectF(0, i * (card_height + 8 * scale), width, card_height) for i in range(count)]
 
 
-def paint_sc_background(painter, rect, background, header, header_height):
+def paint_sc_background(painter, rect, background, header, header_height, *, accent=None, border=None):
     painter.save()
     painter.setRenderHint(QPainter.Antialiasing)
     outline = QPainterPath()
@@ -149,7 +156,9 @@ def paint_sc_background(painter, rect, background, header, header_height):
     height = min(rect.height(), header_height)
     painter.fillRect(QRectF(rect.x(), rect.y(), rect.width(), height), QColor(header))
     painter.fillRect(QRectF(rect.x(), rect.y() + height, rect.width(), rect.height() - height), QColor(background))
-    painter.setPen(QPen(QColor(background), 1))
+    if accent is not None:
+        painter.fillRect(QRectF(rect.x(), rect.y(), 4, rect.height()), QColor(accent))
+    painter.setPen(QPen(QColor(border if border is not None else background), 1))
     painter.setBrush(Qt.NoBrush)
     painter.drawPath(outline)
     painter.restore()

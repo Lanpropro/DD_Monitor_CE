@@ -10,6 +10,8 @@ import os
 import shutil
 import sys
 
+from .data_paths import ensure_directory
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if getattr(sys, "frozen", False):
     # Resources stay beside the executable; initialize_paths selects user data separately.
@@ -27,8 +29,14 @@ def initialize_paths():
     global DATA_ROOT, CONFIG_PATH, DATA_MIGRATION_ERROR
     if os.environ.get('DDM_NO_SAVE'):
         return
-    from .data_paths import resolve
-    root, DATA_MIGRATION_ERROR = resolve(REPO)
+    from .data_paths import resolve, writable
+    root, migration_error = resolve(REPO)
+    directory = root / 'utils'
+    ensure_directory(directory)
+    if not writable(directory):
+        raise PermissionError(f'当前用户无法写入配置目录：{directory}。'
+                              '请检查 Windows 文件夹权限，确认当前登录用户可以写入后再启动。')
+    DATA_MIGRATION_ERROR = migration_error
     DATA_ROOT = str(root)
     CONFIG_PATH = os.path.join(DATA_ROOT, 'utils', 'config.json')
 
@@ -40,14 +48,18 @@ from .settings_material import DEFAULTS as MATERIAL_DEFAULTS
 from .appearance_preferences import DEFAULTS as APPEARANCE_DEFAULTS
 from .app_icon import DEFAULT_STYLE as DEFAULT_APP_ICON_STYLE
 from .shortcut_actions import DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_WHEEL_VOLUME_STEP
-from .super_chat_model import DEFAULT_COLLAPSE_DELAY
+from .super_chat_model import (
+    DEFAULT_COLLAPSE_DELAY, DEFAULT_DRAWER_COLUMNS, DEFAULT_DRAWER_COLUMN_WIDTH, DEFAULT_DRAWER_ENTRY_LIMIT,
+)
 
 DEFAULT_SETTINGS = {
     **MATERIAL_DEFAULTS,
     **APPEARANCE_DEFAULTS,
     "settings_wheel_speed": 1,
     "tile_context_menu": None,
+    "screenshot_dir": "",
     "tray_context_menu": None,
+    "tray_preview_audio": False,
     "native_crash_dump": False,
     "close_behavior": "ask",  # 首次关闭时选择，可记住隐藏到托盘或退出。
     "tray_pause_playback": True,
@@ -64,6 +76,7 @@ DEFAULT_SETTINGS = {
     "skin_mask_override": False,
     "skin_sidebar_override": False,
     "auto_update": False,     # 启动时检查本体新版，悬浮提醒后由用户选择安装
+    "plugin_preview_updates": False,
     "poll_minutes": 1,        # 关注列表直播状态轮询间隔（分钟）
     "auto_quality": True,     # 主画面自动原画、其余 720P
     "freeze_watch": True,     # 画面卡死检测（可能对静止画面误报）
@@ -72,20 +85,26 @@ DEFAULT_SETTINGS = {
     #: B 站直播流的编码方式。H.264 兼容性最好（默认）；HEVC 同画质码率约省一半；
     #: AV1 使用 HLS 通道，由 libmpv 原生播放。
     "bili_codec": "avc",
+    "bili_viewing_report": False,
+    "bili_viewing_scope": "main",
     "default_muted": True,    # 只用于新建格子；已有格子换主播沿用自己的静音状态
     "fullscreen_solo_audio": True,  # 全屏独占声音，退出恢复原静音状态
     "fullscreen_auto_hide_controls": True,  # 鼠标静止后向下收起全屏底栏
+    "fullscreen_close_action": "close_room",
     "windowed_transparent_controls": False,
     "windowed_auto_hide_controls": False,
     "wall_seamless": False,
+    "inherit_custom_grid_layout": False,
     "default_volume": DEFAULT_VOLUME,
     "streamer_defaults": {},
     "streamer_defaults_merge_identical": False,
     "audio_follows_room": False,
+    "danmaku_follows_room": False,
     "hover_wheel_volume": False,
     "hover_wheel_volume_step": DEFAULT_HOVER_WHEEL_VOLUME_STEP,
     "wheel_volume_step": DEFAULT_WHEEL_VOLUME_STEP,
     "volume_normalization": False,  # 播放时减小不同直播间与片段的音量差异。
+    "bili_live_catchup": False,
     "volume_normalization_curve": None,  # 缺省使用平缓时间响应；编辑后保存独立参数。
     "sidebar_card_mode": True,  # 关注列表用大封面卡片；关闭后恢复头像 + 文字列表
     "sidebar_auto_compact": True,  # 关注较多时自动切换为头像 + 文字列表
@@ -94,6 +113,7 @@ DEFAULT_SETTINGS = {
     "folder_collapse_mode": "all",  # 全部展开后再次点击时，收起全部或仅还原此前收起的文件夹。
     "preview_on_hover": True,   # 鼠标停在关注列表的直播上 0.5 秒，缩略图里播静音预览
     "sidebar_platform_logos": True,
+    "sidebar_bilibili_logo": True,
     "live_alert": True,         # 启动状态读取完成后的开播：顶部提示与关注栏动效
     "notifications_enabled": True,  # 浮动通知总开关；关闭后仍保留通知中心历史
     "notice_hide_fullscreen": False,
@@ -144,8 +164,14 @@ DEFAULT_SETTINGS = {
     "recording_replay_max_tiles": 3,
     "recording_min_free_mb": 2048,
     "recording_lock_quality": True,  # 录制期间锁定原画，结束后恢复画质
-    "danmaku_font": "",       # 弹幕字体（空 = 内置思源黑体）
+    "danmaku_font": "",       # 空 = 弹幕栏使用微软雅黑 UI，画面弹幕使用内置思源黑体
     "danmaku_font_size": 13,  # 弹幕字号（面板上也能拖滑块实时改）
+    "danmaku_font_slider_visible": False,
+    "danmaku_emoticon_scale": 100,
+    "danmaku_official_emoticon_scale": 100,
+    "danmaku_emoticon_scales_linked": True,
+    "danmaku_mix_show_avatar": True,
+    "danmaku_mix_color_names": True,
     "danmaku_float_reuse_cell": False,
     "danmaku_float_keep_video_slots": False,
     "danmaku_float_glass_enabled": False,
@@ -156,12 +182,19 @@ DEFAULT_SETTINGS = {
     "danmaku_retention_version": 1,  # 旧版默认 300 条的一次性升级标记
     "danmaku_block_words": [],  # 屏蔽词：弹幕里包含这些词就不显示
     "danmaku_blocked_users": [],  # 本体统一屏蔽：{platform, uid, uname}，无ID时按昵称匹配
+    "bili_danmaku_levels": {},
     "video_danmaku_size": 28,
     "video_danmaku_speed": 100,
     "video_danmaku_opacity": 80,
     "video_danmaku_color_mode": "original",
     "video_danmaku_color": "#ffffff",
     "super_chat_enabled": True,
+    "super_chat_drawer_enabled": True,
+    "super_chat_drawer_keep_expired_only_open": False,
+    "super_chat_drawer_columns": DEFAULT_DRAWER_COLUMNS,
+    "super_chat_drawer_column_width": DEFAULT_DRAWER_COLUMN_WIDTH,
+    "super_chat_drawer_entry_limit": DEFAULT_DRAWER_ENTRY_LIMIT,
+    "super_chat_duration_overrides": {},
     "super_chat_opacity": 80,
     "super_chat_collapse_delay": DEFAULT_COLLAPSE_DELAY,
     "super_chat_scale": 100,
@@ -181,6 +214,24 @@ DEFAULT_SETTINGS = {
 STATE_VERSION = 1
 
 FLOAT_GLASS_KEYS = {'danmaku_float_glass_enabled', 'danmaku_float_glass_opacity'}
+DANMAKU_EMOTICON_SCALE_KEYS = ('danmaku_emoticon_scale', 'danmaku_official_emoticon_scale')
+DANMAKU_EMOTICON_SCALE_RANGE = (25, 400)
+
+
+def danmaku_emoticon_scale_values(settings):
+    low, high = DANMAKU_EMOTICON_SCALE_RANGE
+    scales = []
+    for key in DANMAKU_EMOTICON_SCALE_KEYS:
+        value = settings.get(key)
+        scales.append(max(low, min(high, value)) if type(value) is int else DEFAULT_SETTINGS[key])
+    return tuple(scales)
+
+
+def danmaku_emoticon_scales(settings):
+    general, emoji = danmaku_emoticon_scale_values(settings)
+    if settings.get('danmaku_emoticon_scales_linked', True) is True:
+        emoji = general
+    return general, emoji
 
 
 def danmaku_float_material(settings):
@@ -244,7 +295,7 @@ def _read_json(path: str) -> dict:
         return {}
 
 
-from .room_configuration import (_unique, sync_platform_rooms, build_rooms)
+from .room_configuration import (_unique, sync_platform_rooms, build_rooms, room_danmaku_switches)
 
 
 def load() -> dict:
@@ -265,8 +316,8 @@ def load() -> dict:
 def save(state: dict, *, raise_errors=False) -> None:
     if os.environ.get("DDM_NO_SAVE"):   # 自检/预览脚本用这个开关，避免动到真实配置
         return
-    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
     try:
+        ensure_directory(os.path.dirname(CONFIG_PATH))
         if os.path.isfile(CONFIG_PATH):
             shutil.copyfile(CONFIG_PATH, CONFIG_PATH + ".bak")   # 先留一份上一次的配置
         with io.open(CONFIG_PATH, "w", encoding="utf-8", errors="ignore") as handle:

@@ -1,9 +1,16 @@
 """Fixed grid coordinates for editable nine- and sixteen-cell layouts."""
-from math import gcd
+from math import gcd, sqrt
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, QRectF
 
 from .layouts import even_cells
+
+
+def internal_swap_area(rect):
+    # Scale both axes by sqrt(1/2) to reserve half of the tile's area.
+    margin = (1 - sqrt(0.5)) / 2
+    x, y = rect.width() * margin, rect.height() * margin
+    return QRectF(rect).adjusted(x, y, -x, -y)
 
 
 def tiles_in(cell):
@@ -47,6 +54,34 @@ def with_occupied(cells, occupied):
                 break
             result[index], result[donor] = result[donor], None
     return result
+
+
+def entry_cells(size, occupied, source, source_order):
+    """Project source slots onto the target grid, then assign vacant units."""
+    defaults = even_cells(size, size)
+    cells = [None] * len(defaults)
+    used = set()
+    if source is not None:
+        rows, columns, slots = source
+        target_rows, target_columns = min(rows, size), min(columns, size)
+        for index, source_slot in enumerate(source_order):
+            if index not in occupied:
+                continue
+            row, column, height, width = slots[source_slot]
+            top, bottom = (round(edge * target_rows / rows) for edge in (row, row + height))
+            left, right = (round(edge * target_columns / columns) for edge in (column, column + width))
+            if top < bottom and left < right:
+                cells[index] = top, left, bottom - top, right - left
+                used.update(tiles_in(cells[index]))
+    vacant = [cell for cell in defaults if cell[:2] not in used]
+    if len(vacant) < sum(cells[index] is None for index in occupied):
+        # A larger source grid can leave some occupied slots without a projection.
+        return entry_cells(size, occupied, None, ())
+    indices = sorted((index for index, cell in enumerate(cells) if cell is None),
+                     key=lambda index: index not in occupied)
+    for index, cell in zip(indices, vacant):
+        cells[index] = cell
+    return cells
 
 
 def portrait_cell(size, cell, rows):

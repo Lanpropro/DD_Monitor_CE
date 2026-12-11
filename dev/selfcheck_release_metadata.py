@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,8 +14,8 @@ from ddm import online, version
 
 
 def main():
-    assert version.VERSION == '0.9.1'
-    assert version.VERSION_TAG == 'v0.9.1'
+    assert version.VERSION == '1.1.1'
+    assert version.VERSION_TAG == 'v1.1.1'
     assert version.UPDATE_REVISION == 1
     root = Path(__file__).resolve().parents[1]
     context_tree = ast.parse((root / 'ddm/plugin_types.py').read_text(encoding='utf-8'))
@@ -30,6 +30,13 @@ def main():
     title, _, body = notes.partition('\n')
     assert title == f'# DD监控室CE {version.VERSION_TAG} 更新说明'
     assert body.strip(), 'Current release notes must have a body'
+    client = MagicMock()
+    client.get.return_value.__enter__.return_value.json.return_value = {
+        'tag_name': version.VERSION_TAG, 'body': notes.replace('\n', '\r\n')}
+    assert online.release_notes(client, version.VERSION) == notes, 'Update page must return the full reviewed text'
+    for heading in ('混合弹幕', '自由布局', '弹幕与播放', '设置与插件'):
+        assert f'## {heading}\n' in body
+    body = (root / 'docs/releases/RELEASE-v0.9.1.md').read_text(encoding='utf-8')
     sections = ('## 0.9.1 hotfix.1\n', '## 0.9.1 首发正文\n')
     assert all(body.count(section) == 1 for section in sections)
     assert [body.index(section) for section in sections] == sorted(body.index(section) for section in sections)
@@ -79,7 +86,7 @@ def main():
         assert entry['sha256'] == hashlib.sha256(archive.read_bytes()).hexdigest()
         assert entry['size'] == archive.stat().st_size
         from selfcheck_online import asset
-        def download(offer, destination, client):
+        def download(offer, destination, client, cancelled):
             Path(destination).write_bytes(archive.read_bytes())
             return str(destination)
         with patch.object(online, 'releases', return_value=[{
@@ -106,8 +113,6 @@ def main():
     for dependency in ('tarfile', 'bz2'):
         assert f'--hidden-import {dependency}' in source, 'Frozen builds must support plugin model archive preparation'
     assert 'archive --format=zip --output=$snapshot HEAD' in source
-    for pattern in ('plugins_user/*', 'utils/*', 'videos/*', 'dev/*promo*'):
-        assert pattern in source
     assert 'Get-ChildItem (Join-Path $repo "plugins_user")' not in source
     assert 'Get-ChildItem (Join-Path $repo "utils")' not in source
     assert 'diff --quiet HEAD -- ddm blivedm assets main.py requirements.txt' in source
@@ -121,14 +126,19 @@ def main():
         archive = root / 'snapshot.zip'
         files = {'main.py': b'entry', 'ddm/new_feature.py': b'feature', 'AGENTS.md': b'local instructions',
                  'utils/config.json': b'private', 'plugins_user/local/data.bin': b'private',
-                 'videos/private.mp4': b'private'}
+                 'videos/private.mp4': b'private', 'mobile/lib/main.dart': b'flutter',
+                 'design/mock.png': b'design', '.github/workflows/test.yml': b'ci',
+                 'dev/selfcheck_app.py': b'test', 'tools/host_mcp/server.py': b'tool',
+                 'docs/releases/RELEASE-v1.1.1.md': b'notes', 'dev/startup_diagnostics.py': b'collector'}
         with zipfile.ZipFile(archive, 'w') as package:
             for name, data in files.items():
                 package.writestr(name, data)
-        with patch.object(sys, 'argv', ['export', str(archive), str(root / 'out')]):
+        with patch.object(sys, 'argv', ['export', str(archive), str(root / 'out'), 'v1.1.1', 'v1.1.1']):
             exec(compile(export, 'release-source-export', 'exec'), {})
         assert (root / 'out/ddm/new_feature.py').read_bytes() == b'feature'
         assert (root / 'out/main.py').read_bytes() == b'entry'
+        assert {p.relative_to(root / 'out').as_posix() for p in (root / 'out').rglob('*') if p.is_file()} == {
+            'main.py', 'ddm/new_feature.py', 'docs/releases/RELEASE-v1.1.1.md', 'dev/startup_diagnostics.py'}
         assert not (root / 'out/utils').exists()
         assert not (root / 'out/AGENTS.md').exists()
         assert not (root / 'out/plugins_user').exists()

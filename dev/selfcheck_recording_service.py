@@ -154,6 +154,13 @@ class RecordingServiceTests(unittest.TestCase):
         self.assertEqual(set(auto.watched_rooms()), {'1001', '1002'})
         self.assertEqual(auto.apply_status(live), {'1001': 'fixture-avatar'})
         self.assertEqual([row.live for row in CaptureControl(host).monitor_rows()], [True, True])
+        host.capture_control = CaptureControl(host)
+        service = RecordingService(SimpleNamespace(window=host, _active=True))
+        self.assertEqual({row['room_id']: row['live'] for row in service.monitoring_status()},
+                         {'1001': True, '1002': True})
+        auto.apply_status({'1002': {'live': False}})
+        self.assertEqual({row['room_id']: row['live'] for row in service.monitoring_status()},
+                         {'1001': True, '1002': False})
         recorder.start_background.assert_not_called()
         auto.apply_status({'1001': {'live': False, 'live_known': False}})
         self.assertTrue(auto.room_details['1001']['live'])
@@ -358,6 +365,35 @@ class RecordingServiceTests(unittest.TestCase):
         self.assertIs(recorder.session_factory, ClipSession)
         service.close()
         self.assertIs(recorder.session_factory, RecordingSession)
+
+    def test_switch_for_new_sessions_retires_only_incompatible_replay_caches(self):
+        class DualSession(RecordingSession):
+            recording_mode = 'both'
+
+        recorder = RecordingManager({})
+        recorder.timer.stop()
+        active_tile = Mock(room={'room_id': 'active'})
+        old_cache = Mock(room={'room_id': 'old-cache'})
+        native_cache = Mock(room={'room_id': 'native-cache'})
+        tiles = [active_tile, old_cache, native_cache]
+        host = SimpleNamespace(recorder=recorder, capture_control=Mock(), wall=SimpleNamespace(tiles=tiles))
+        service = RecordingService(SimpleNamespace(window=host, _active=True))
+        service.register_backend(DualSession)
+        active = DualSession(active_tile, {}, True, Path('unused'))
+        cache = RecordingSession(native_cache, {}, False, Path('unused'))
+        recorder.sessions.update({active_tile: active, old_cache: DualSession(old_cache, {}, False, Path('unused')),
+                                  native_cache: cache})
+        try:
+            service.select_backend_for_new_sessions()
+            self.assertIs(recorder.session_factory, RecordingSession)
+            self.assertEqual(recorder.sessions, {active_tile: active, native_cache: cache})
+            self.assertFalse(active.stopping)
+            self.assertFalse(cache.stopping)
+            modes = {row['room']['room_id']: row.get('active_recording_mode') for row in service.sources()}
+            self.assertEqual(modes, {'active': 'both', 'old-cache': None, 'native-cache': 'normal'})
+        finally:
+            recorder.sessions.clear()
+            service.close()
 
     def test_backend_snapshot_preserves_init_map_and_pins_both_files(self):
         with tempfile.TemporaryDirectory() as directory:

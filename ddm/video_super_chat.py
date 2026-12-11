@@ -3,11 +3,12 @@ import sys
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QPushButton
+from shiboken6 import isValid
 from . import motion
 from .badge_surface import BadgeSurface
 from .super_chat_avatar import SuperChatAvatar
 from .super_chat_animation import SuperChatPresentation
-from .super_chat_layout import sc_body_padding, sc_compact_viewport, sc_stack_layout
+from .super_chat_layout import sc_body_padding, sc_close_button_style, sc_compact_viewport, sc_stack_layout
 from .super_chat_model import SC_USER_COLOR, SC_CONTENT_COLOR, remaining_seconds, order_super_chats
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics
@@ -96,7 +97,8 @@ class SuperChatOverlay(BadgeSurface):
         window = parent.window()
         widgets = {parent, window}
         for widget in self._followed_widgets - widgets:
-            widget.removeEventFilter(self)
+            if isValid(widget):
+                widget.removeEventFilter(self)
         for widget in widgets - self._followed_widgets:
             widget.installEventFilter(self)
         self._followed_widgets = widgets
@@ -221,10 +223,8 @@ class SuperChatOverlay(BadgeSurface):
                 self._position_surface(owner, [self._stack_viewport])
             else:
                 self.sync(owner)
-            for chat, button in zip(self.chats, self.close_buttons):
-                colour = SC_USER_COLOR
-                style = ('QPushButton {background:transparent;border:0;'
-                         f'color:{colour};font-size:{round(18 * self._paint_scale)}px;padding:0;}}')
+            style = sc_close_button_style(self._paint_scale)
+            for button in self.close_buttons[:len(self.chats)]:
                 if style != button.styleSheet():
                     button.setStyleSheet(style)
         self.setVisible(visible and not self._surface_occluded)
@@ -485,7 +485,7 @@ class SuperChatOverlay(BadgeSurface):
                 tuple(avatar.pixmap.cacheKey() if avatar.pixmap is not None else None for avatar in self._avatars),
                 tuple(tuple(str(chat.get(key, '')) for key in fields)
                       + (remaining_seconds(chat.get('end_time')),)
-                      for chat in self.chats), tuple(button.isDown() for button in self.close_buttons))
+                      for chat in self.chats), tuple((button.underMouse(), button.isDown()) for button in self.close_buttons))
 
     def render_image(self):
         scale = self.devicePixelRatioF()

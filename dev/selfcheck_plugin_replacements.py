@@ -21,6 +21,24 @@ plugin=Bundle()
 
 
 class ReplacementTests(unittest.TestCase):
+    def test_unlisted_domestic_bundle_stays_installed_without_online_actions(self):
+        from ddm import plugin_updates
+        from ddm.plugin_downloads import PluginDownloads
+        from ddm.update_offers import plugin_update_offers
+
+        self.make('domestic_live', LEGACY)
+        manager = PluginManager(plugins_dir=str(self.root))
+        offer = dict(id='domestic_live', version='2.0', available=True)
+        self.assertIn('domestic_live', {entry['id'] for entry in manager.catalog()})
+        self.assertEqual(plugin_update_offers(manager, [offer]), [])
+        downloads = PluginDownloads(manager)
+        downloads.start(offer)
+        self.assertEqual(downloads.jobs, [])
+        self.assertEqual(downloads.offers, {})
+        with self.assertRaisesRegex(ValueError, '已从商店下架'):
+            plugin_updates.install(manager, 'unused.zip', offer)
+        self.assertTrue((self.root / 'domestic_live' / 'plugin.py').is_file())
+
     def test_unreadable_plugin_entry_does_not_abort_loading_other_plugins(self):
         from unittest.mock import patch
         self.make('unreadable', 'raise AssertionError("must not execute")')
@@ -65,7 +83,7 @@ class ReplacementTests(unittest.TestCase):
         self.assertEqual(manager.plugin_settings, {'bundle': {'logo': False}})
         self.assertEqual(manager.enabled, {'bundle'})
         self.assertEqual(saved_on, [])
-        with patch('ddm.online.load_plugin_cache', return_value=None), patch('ddm.online_ui.show_result'):
+        with patch('ddm.online.load_plugin_cache', return_value={}), patch('ddm.online_ui.show_result'):
             page = PluginStorePage(manager)
             try:
                 from types import SimpleNamespace

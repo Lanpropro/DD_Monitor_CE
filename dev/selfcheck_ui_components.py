@@ -191,6 +191,39 @@ assert not any(name in sys.modules for name in (
         finally:
             switch.deleteLater()
 
+    def test_wall_danmaku_switch_paints_confirmed_state_during_same_click(self):
+        from PySide6.QtCore import QAbstractAnimation
+        from ddm import motion
+        from ddm.wall_quick_settings import WallQuickSettingsMenu
+
+        menu = WallQuickSettingsMenu(None)
+        menu.setAttribute(Qt.WA_DontShowOnScreen)
+        menu.sync_danmaku([False, False])
+        menu.show()
+        self.app.processEvents()
+        switch = menu.danmaku
+        applied = []
+
+        def apply(enabled):
+            applied.append(enabled)
+            menu.sync_danmaku([enabled, enabled])
+
+        menu.danmakuChanged.connect(apply)
+        try:
+            with patch.object(motion, 'enabled', return_value=True):
+                for enabled in (True, False, True, False):
+                    before = switch.grab().toImage()
+                    QTest.mouseClick(switch, Qt.LeftButton)
+                    self.assertEqual(switch.isChecked(), enabled)
+                    self.assertEqual(switch._position, float(enabled))
+                    self.assertEqual(switch._transition.state(), QAbstractAnimation.Stopped)
+                    self.assertNotEqual(switch.grab().toImage(), before)
+            self.assertEqual(applied, [True, False, True, False])
+        finally:
+            menu.close()
+            menu.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
     def test_live_glass_text_contrast_is_local_and_follows_mode(self):
         from PySide6.QtWidgets import QLabel, QGraphicsDropShadowEffect
         from ddm.settings_window import SettingsWindow
@@ -631,8 +664,9 @@ for before, component, after in (
                     previous.setAttribute(Qt.WA_UnderMouse, hovered)
                     image = tabs.grab().toImage()
                     ratio = image.devicePixelRatio()
-                    return tuple(image.pixelColor(round(x * ratio), round((start.top() + 6) * ratio))
-                                 for x in (start.left() + start.width() / 4, start.right() - start.width() / 4))
+                    # Sample the empty padding on either side of the label.
+                    return tuple(image.pixelColor(round(x * ratio), round(start.center().y() * ratio))
+                                 for x in (start.left() + 6, start.right() - 6))
 
                 normal, selected = samples(False)
                 hover, overlap = samples(True)

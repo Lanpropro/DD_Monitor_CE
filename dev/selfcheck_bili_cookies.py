@@ -58,7 +58,7 @@ class CookieTests(unittest.TestCase):
 
     def test_invalid_browser_response_does_not_poison_cache(self):
         response = Mock(status_code=200)
-        for payload in ({"code": -352}, {"code": 0, "data": {"b_3": ""}},
+        for payload in ({"code": -1}, {"code": 0, "data": {"b_3": ""}},
                         {"code": 0, "data": {"b_3": 123}}, {"code": 0, "data": [123]}):
             response.json.return_value = payload
             with patch.object(bili.requests, "get", return_value=response), self.assertRaises(ValueError):

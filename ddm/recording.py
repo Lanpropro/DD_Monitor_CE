@@ -26,8 +26,10 @@ from .encoders import (
     segment_format,
 )
 
-from .recording_output import (SEGMENT_SECONDS, ffmpeg_path, safe_name, output_path, input_args, segment_extension_for, segment_args)
+from .recording_output import (SEGMENT_SECONDS, chzzk_recording_input_options, ffmpeg_path, safe_name,
+                               output_path, input_args, segment_extension_for, segment_args)
 CHECK_MS = 2000
+STOP_TIMEOUT_SECONDS = 5
 
 #: 纯缓存的会话多久裁一次分段。ffmpeg 每 SEGMENT_SECONDS 秒落一个文件，
 #: 30 秒能攒下 3 个，来得及；再密就是白扫目录（`_prune_cache` 要 glob 整个
@@ -48,6 +50,7 @@ RecordingSession = _Session
 class RecordingManager(QObject):
     """所有操作在 Qt 主线程发起；FFmpeg 子进程各自独立，轮询不阻塞界面。"""
 
+    retain_cache_at_eof = False
     notice = Signal(str)
     noticeWithRoom = Signal(str, dict)
     backgroundTransition = Signal(str, dict)
@@ -208,7 +211,8 @@ class RecordingManager(QObject):
         # 同一时刻不同格子/重启均不会共用文件名；文件名不含房间号。
         nonce = f"{time.time_ns()}_{session.chunk}"
         pattern = parts_dir / f"{safe_name(session.name)}_{nonce}_%05d.{session.extension}"
-        command = [ffmpeg_path(session.settings), "-y"] + input_args(url, headers)
+        command = [ffmpeg_path(session.settings), "-y", *chzzk_recording_input_options(session.room_id, url),
+                   *input_args(url, headers)]
         command += session.segment_options(pattern)
         log_path = parts_dir / f"{safe_name(session.name)}_{nonce}.log"
         session.log_path = log_path
@@ -250,6 +254,8 @@ class RecordingManager(QObject):
         if session is None or session.stopping:
             return
         session.stopping = True
+        if getattr(session, 'recording_mode', '') in ('clip', 'both'):
+            session.stop_deadline = time.monotonic() + STOP_TIMEOUT_SECONDS
         session.stopped_on_offline = confirmed_offline
         session.save_cache_on_stop = bool(save_cache)
         self._cancel_source(session)
@@ -308,6 +314,8 @@ class RecordingManager(QObject):
             discard(session.tile.stream_url)
             if session.stopped_on_offline and session.started_at:
                 self.backgroundTransition.emit('stopped_offline', session.room)
+            elif session.tile.schedule_completed and session.started_at:
+                self.backgroundTransition.emit('stopped_schedule', session.room)
         self.changed.emit(session.tile)
         if session.recording:
             parts = session.finished_parts()
@@ -415,6 +423,16 @@ class RecordingManager(QObject):
                 continue
             if process.poll() is None:
                 now = time.monotonic()
+                if session.stopping and session.stop_deadline is not None and now >= session.stop_deadline:
+                    # A network read can prevent FFmpeg from reaching the quit command.
+                    # The backend only needs segments that FFmpeg has already sealed.
+                    try:
+                        process.kill()
+                    except OSError as error:
+                        self._say(f"{session.name} 无法结束录制进程：{error}", session.room)
+                    else:
+                        self._say(f"{session.name} 停止录制超时，正在保存已写完的分段", session.room)
+                    session.stop_deadline = None
                 if now - session.started_at > 30:
                     session.retry_count = 0
                 if not session.stopping:
@@ -479,7 +497,7 @@ class RecordingManager(QObject):
                 except OSError as error:
                     self._say(f"{session.name} 续录失败：{error}", session.room)
                     self.stop(tile)
-            elif exit_code or isinstance(tile, BackgroundRecordingSource):
+            elif exit_code or isinstance(tile, BackgroundRecordingSource) or self.retain_cache_at_eof:
                 if exit_code and self._fallback_encoder(session):
                     try:
                         self._launch(session, tile.stream_url, dict(tile.stream_headers or {}))
@@ -584,7 +602,7 @@ class RecordingManager(QObject):
         for session in list(self.sessions.values()):
             if session.process:
                 try:
-                    session.process.wait(timeout=5)
+                    session.process.wait(timeout=STOP_TIMEOUT_SECONDS)
                 except subprocess.TimeoutExpired:
                     self._say(f"{session.name} 收尾超时；原始分段保留", session.room)
                     session.process.terminate()

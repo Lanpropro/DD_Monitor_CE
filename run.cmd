@@ -7,6 +7,9 @@ setlocal
 set "DDM_SETTINGS_PROCESS=1"
 set "DDM_QTQUICK_DANMAKU=1"
 set "PROJ=%~dp0"
+set "DDM_MATCH_QUICK_DANMAKU=1"
+set "DDM_MATCH_MONITOR=0"
+if exist "%PROJ%work\match-d3d11-prototype\presenter.exe" if exist "%PROJ%work\match-d3d11-prototype\mailbox.dll" set "DDM_MATCH_D3D11_DIR=%PROJ%work\match-d3d11-prototype"
 if /i "%~1"=="--mobile" goto mobile
 if exist "%PROJ%work\deps\PySide6\QtCore.pyd" set "PYTHONPATH=%PROJ%work\deps;%PYTHONPATH%"
 
@@ -22,6 +25,7 @@ if /i "%~1"=="--check-danmaku-color" goto danmakuColorCheck
 if /i "%~1"=="--check-danmaku-settings" goto danmakuSettingsCheck
 if /i "%~1"=="--check-settings-search" goto settingsSearchCheck
 if /i "%~1"=="--check-settings-controls" goto settingsControlsCheck
+if /i "%~1"=="--check-recording-schedule" goto recordingScheduleCheck
 if /i "%~1"=="--check-update-settings" goto updateSettingsCheck
 if /i "%~1"=="--check-background-switch" goto backgroundSwitchCheck
 if /i "%~1"=="--check-portrait-ui" goto portraitUiCheck
@@ -35,6 +39,7 @@ if /i "%~1"=="--check-douyu-source-recovery" goto douyuSourceRecoveryCheck
 if /i "%~1"=="--check-live-buffering" goto liveBufferingCheck
 if /i "%~1"=="--check-playback-feedback" goto playbackFeedbackCheck
 if /i "%~1"=="--check-playback-controls" goto playbackControlsCheck
+if /i "%~1"=="--check-tile-screenshot" goto tileScreenshotCheck
 if /i "%~1"=="--check-live-elapsed" goto liveElapsedCheck
 if /i "%~1"=="--check-functional-modules" goto functionalModulesCheck
 if /i "%~1"=="--check-widget-boundaries" goto widgetBoundariesCheck
@@ -47,6 +52,7 @@ if /i "%~1"=="--check-diagnostics" goto diagnosticsCheck
 if /i "%~1"=="--check-qt-log" goto qtLogCheck
 if /i "%~1"=="--check-native-memory" goto nativeMemoryCheck
 if /i "%~1"=="--check-picture-in-picture" goto pictureInPictureCheck
+if /i "%~1"=="--check-wall-replay" goto wallReplayCheck
 if /i "%~1"=="--check-audio-normalization" goto audioNormalizationCheck
 if /i "%~1"=="--check-wall-panes" goto wallPanesCheck
 if /i "%~1"=="--check-sidebar-navigation" goto sidebarNavigationCheck
@@ -57,6 +63,8 @@ if /i "%~1"=="--check-startup-announcements" goto startupAnnouncementsCheck
 if /i "%~1"=="--check-app-updates" goto appUpdatesCheck
 if /i "%~1"=="--check-update-progress" goto updateProgressCheck
 if /i "%~1"=="--preview-updates" goto updatePreview
+if /i "%~1"=="--preview-free-layout" goto freeLayoutPreview
+if /i "%~1"=="--check-free-layout" goto freeLayoutCheck
 if /i "%~1"=="--check-bili-profile" goto biliProfileCheck
 if /i "%~1"=="--check-bili-interaction" goto biliInteractionCheck
 if /i "%~1"=="--check-settings-control" goto settingsControlCheck
@@ -80,6 +88,7 @@ if /i "%~1"=="--check-image-cache" goto imageCacheCheck
 if /i "%~1"=="--check-fullscreen-layers" goto fullscreenLayersCheck
 if /i "%~1"=="--check-wall-replacement" goto wallReplacementCheck
 if /i "%~1"=="--check-sc-layers" goto scLayersCheck
+if /i "%~1"=="--check-match-dev" goto matchDevCheck
 if /i "%~1"=="--check-stream-info" goto streamInfoCheck
 if /i "%~1"=="--check-playback-capture" goto playbackCaptureCheck
 if /i "%~1"=="--check-notice-close" goto noticeCloseCheck
@@ -91,6 +100,15 @@ set "PYTHONPATH="
 if exist "%PROJ%work\deps\PySide6\QtCore.pyd" set "PYTHONPATH=%PROJ%work\deps"
 start "" "%PY%" "%PROJ%main.py"
 exit /b 0
+
+:freeLayoutPreview
+start "" "%PY%" "%PROJ%dev\free_layout_preview.py"
+exit /b %errorlevel%
+
+:freeLayoutCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_free_layout
+exit /b %errorlevel%
 
 :liveElapsedCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
@@ -157,6 +175,8 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_workspace_controls
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_workspace_pages
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_match_sync_host_release
 exit /b %errorlevel%
 
 :wallPanesCheck
@@ -178,6 +198,11 @@ if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_audio_audit.py"
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_audio_routing.py"
+exit /b %errorlevel%
+
+:wallReplayCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_wall_replay
 exit /b %errorlevel%
 
 :pictureInPictureCheck
@@ -263,6 +288,14 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_playback_controls
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_ui_components
+if errorlevel 1 exit /b %errorlevel%
+set "DDM_NO_SAVE=1"
+set "DDM_CHECK_MODE=offline"
+set "QT_QPA_PLATFORM=offscreen"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_fullscreen_volume.py"
+if errorlevel 1 exit /b %errorlevel%
+set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_playback_controls.py" PlaybackControlTests.test_user_volume_feedback_centers_updates_and_expires PlaybackControlTests.test_volume_feedback_follows_the_playback_bar_material
 exit /b %errorlevel%
 
 :sidebarDragCheck
@@ -364,6 +397,10 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_placement
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_stream_playback
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_bili_viewing
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_bili_catchup
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_codec_control
 if errorlevel 1 exit /b %errorlevel%
@@ -492,6 +529,8 @@ exit /b %errorlevel%
 :biliInteractionCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_bili_plugin_boundary
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_bili_builtin_recent
 exit /b %errorlevel%
 
 :appUpdatesCheck
@@ -521,7 +560,7 @@ exit /b %errorlevel%
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_preset_control
 if errorlevel 1 exit /b %errorlevel%
-"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_presets
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_presets --timeout 720
 exit /b %errorlevel%
 
 :widgetLifetimeCheck
@@ -569,6 +608,14 @@ if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_wall_card_replacement.py"
 exit /b %errorlevel%
 
+:matchDevCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+set "DDM_NO_SAVE=1"
+set "DDM_CHECK_MODE=offline"
+set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_match_dev_launch.py"
+exit /b %errorlevel%
+
 :scLayersCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 set "DDM_CHECK_MODE=offline"
@@ -596,8 +643,23 @@ if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_sc_simulator
 exit /b %errorlevel%
 
+:recordingScheduleCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_recording_schedule
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_settings_navigation -- SettingsNavigationTests.test_recording_plan_editor_uses_settings_controls_and_marks_only_overnight_rows SettingsNavigationTests.test_calendar_import_reviews_and_saves_selected_rows SettingsNavigationTests.test_calendar_accepts_image_drops_from_file_and_browser SettingsNavigationTests.test_recording_keywords_add_with_enter_and_save_pending_text SettingsNavigationTests.test_merged_card_edits_recording_conditions_for_group_or_selected_room
+exit /b %errorlevel%
+
 :settingsSearchCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_settings_navigation -- SettingsNavigationTests.test_search_lists_settings_and_keeps_categories_and_pages_lazy SettingsNavigationTests.test_search_scrolls_to_the_item_on_the_current_page
+if errorlevel 1 exit /b %errorlevel%
+set "QT_QPA_PLATFORM=windows"
+set "DDM_CHECK_MODE=offline"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_settings_process.py" --search-native
+if errorlevel 1 exit /b %errorlevel%
+set "QT_QPA_PLATFORM="
+set "DDM_CHECK_MODE="
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_pinyin_search
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_ui_components
@@ -612,7 +674,7 @@ exit /b %errorlevel%
 :trayMenuCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 set "TRAY_CHECK_FAILED="
-for %%T in (SystemTrayTests.test_window_icon_changes_update_the_tray SystemTrayTests.test_tray_preview_retains_pre_minimize_layout_and_restores_window SystemTrayTests.test_tray_picture_in_picture_resumes_only_selected_and_reholds_on_close TrayLayoutPreviewTests TrayMenuChoicesTests SystemTrayTests.test_default_hide_releases_watching_and_restore_reconnects SystemTrayTests.test_disabled_and_minimized_keep_playback SystemTrayTests.test_manual_pause_and_changed_room_are_not_resumed SystemTrayTests.test_recording_and_pending_capture_are_preserved) do (
+for %%T in (SystemTrayTests.test_close_question_is_the_window_heading SystemTrayTests.test_window_icon_changes_update_the_tray SystemTrayTests.test_tray_preview_retains_pre_minimize_layout_and_restores_window SystemTrayTests.test_preview_audio_selects_an_exact_pane_even_for_duplicate_rooms SystemTrayTests.test_layout_pip_action_keeps_wall_geometry_and_skips_empty_panes SystemTrayTests.test_tray_settings_save_cancel_and_reset SystemTrayTests.test_tray_picture_in_picture_resumes_only_selected_and_reholds_on_close TrayLayoutPreviewTests TrayMenuChoicesTests SystemTrayTests.test_default_hide_releases_watching_and_restore_reconnects SystemTrayTests.test_disabled_and_minimized_keep_playback SystemTrayTests.test_manual_pause_and_changed_room_are_not_resumed SystemTrayTests.test_recording_and_pending_capture_are_preserved) do (
     "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_system_tray -- %%T
     if errorlevel 1 set "TRAY_CHECK_FAILED=1"
 )
@@ -732,6 +794,14 @@ exit /b %errorlevel%
 :liveBufferingCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_player_lifetime -- LiveBufferingTests
+exit /b %errorlevel%
+
+:tileScreenshotCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+set "DDM_NO_SAVE=1"
+set "DDM_CHECK_MODE=offline"
+set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_tile_screenshot.py"
 exit /b %errorlevel%
 
 :playbackFeedbackCheck

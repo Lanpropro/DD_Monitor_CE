@@ -150,6 +150,9 @@ class CodecControlTests(unittest.TestCase):
         self.host.players[self.tile] = player
         self.tile.codec_overrides = {'bili_codec': 'av1'}
         self.assertIn('首选 AV1', status())
+        self.assertIn('实际：软件解码（CPU）', status())
+        self.assertNotIn('故障回退', status())
+        player.decode_mode = 'none'
         self.assertIn('故障回退', status())
         self.assertIn('1920×1080', status())
         self.host._closing = True

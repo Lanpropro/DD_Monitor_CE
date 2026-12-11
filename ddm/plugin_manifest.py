@@ -12,6 +12,7 @@ PLUGIN_INVENTORY = '.ddm-plugin-files.txt'
 
 
 RETIRED_BUNDLED_PLUGINS = frozenset({"danmaku_log", "bili_live"})
+UNLISTED_STORE_PLUGINS = RETIRED_BUNDLED_PLUGINS | {"domestic_live"}
 
 
 RENAMED_PLUGINS = {"huya_watch": "domestic_live"}

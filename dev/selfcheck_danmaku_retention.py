@@ -41,6 +41,9 @@ def main():
     assert abs(panel.body.cursorRect(now).y() - anchor_y) <= 1, "Reading anchor jumps vertically"
     assert not panel._follow_tail
     assert panel.bottom_button.isVisible()
+    assert panel.font_slider.isHidden() and panel.font_value.isHidden()
+    panel.set_font_slider_visible(True)
+    assert panel.font_slider.isVisible() and panel.font_value.isVisible()
     for width in (180, 237, 340):
         panel.resize(width, 400)
         app.processEvents()
@@ -67,6 +70,9 @@ def main():
     panel.font_slider.setValue(17)
     app.processEvents()
     assert panel._font_size() == 17 and panel.font_value.text() == '17'
+    assert panel.body.document().defaultFont().pixelSize() == 17
+    panel.set_font_slider_visible(False)
+    assert panel.font_slider.isHidden() and panel.font_value.isHidden() and panel._font_size() == 17
     panel.set_status('正在连接服务器，请稍候')
     app.processEvents()
     assert not panel.font_controls.geometry().intersects(panel.count.geometry())

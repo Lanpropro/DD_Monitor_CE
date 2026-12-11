@@ -14,7 +14,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Signal
 from .audio_output import audio_filters, linear_volume
 from .audio_normalization import LiveVolumeNormalizer, normalize_curve
 from .auto_quality import AutoQuality, OVERSEAS_PLATFORMS
-from .bili import APP_UA, UA, is_hls_profile
+from .bili import APP_UA, BILI_PROFILES, UA, is_hls_profile
 from .config import DEFAULT_VOLUME, DECODE_HWDEC as HWDEC
 from .config import DECODE_MODES as DECODE_MODES  # noqa: PLC0414
 from .live_buffering import BUFFERED_PROFILES, RefillWatch, cache_options
@@ -25,7 +25,14 @@ if sys.platform == "win32" and (_runtime / "libmpv-2.dll").is_file():
     os.environ["PATH"] = str(_runtime) + os.pathsep + os.environ.get("PATH", "")
     _dll_directory = os.add_dll_directory(str(_runtime))
 
-import mpv
+
+def __getattr__(name):
+    # Existing diagnostic clients explicitly import the backend from this module.
+    if name == 'mpv':
+        import mpv
+        return mpv
+    raise AttributeError(name)
+
 
 HW_DECODE_OFF_OPTION = "hwdec=no"
 EMBEDDED_OPTIONS = {"config": False, "load_scripts": False, "osc": False, "ytdl": False,
@@ -60,6 +67,7 @@ class TilePlayer(QObject):
     @classmethod
     def backend_version(cls) -> str:
         if cls._version == "?":
+            import mpv
             core = mpv.MPV(vo="null", ao="null", **EMBEDDED_OPTIONS)
             try:
                 cls._version = str(core.mpv_version)
@@ -73,6 +81,7 @@ class TilePlayer(QObject):
         self.silent = bool(silent)
         self._live_rewind = bool(live_rewind) and not self.silent
         self.muted = self.silent
+        self._replay_muted = False
         self.volume = 0 if self.silent else DEFAULT_VOLUME
         self.audio_channel = 0
         self.volume_normalization = False
@@ -94,6 +103,7 @@ class TilePlayer(QObject):
         self._bound = False
         self._bound_hwnd = 0
         self._media = None
+        self.caption_playback = None
         self._hls_proxy = None
         self.diagnostic_room = ""
         self.play_session = ""
@@ -118,6 +128,12 @@ class TilePlayer(QObject):
         self._startup_buffering = True
         self._picture_limit = self.FROZEN_TICKS
         self._buffer_limit = 6
+        self._live_catchup = False
+        self._live_catchup_enabled = True
+        self._catchup_speed = 1.0
+        self._catchup_watch = QTimer(self)
+        self._catchup_watch.setInterval(300)
+        self._catchup_watch.timeout.connect(self._check_live_catchup)
         self._watch = QTimer(self)
         self._watch.setInterval(1500)
         self._watch.timeout.connect(self._check)
@@ -140,7 +156,7 @@ class TilePlayer(QObject):
             setattr(self.player, name.replace("-", "_"), value)
 
     def request_video_frame(self):
-        if self.player is None or self._released or self.silent:
+        if self.player is None or self._released:
             return None
         session = self.play_session
 
@@ -162,13 +178,14 @@ class TilePlayer(QObject):
             status = re.search(r"HTTP(?:/\d(?:\.\d)?| error)?\s+([45]\d\d)", message, re.I)
             if status and not self.source_failure:
                 self.source_failure = "HTTP_" + status[1]
-        corrupt_input = (self.stream_profile == "douyu" and prefix == "ffmpeg/video" and
-                         any(text in message for text in (
-                             "mmco: unref short failure", "probably corrupt input", "Invalid NAL unit size",
-                             "missing picture in access unit", "Error splitting the input into NAL units")))
-        if (level in ("error", "fatal") and prefix.startswith(("vd", "ffmpeg/video"))
-                and not corrupt_input):
-            self._decoder_error = True
+        if level in ("error", "fatal") and prefix.startswith(("vd", "ffmpeg/video")):
+            # FFmpeg reports damaged input pictures at error level, even on CPU.
+            # Let mpv skip those pictures and negotiate its own hardware backends.
+            lower = message.lower()
+            if any(marker in lower for marker in (
+                    "decoder failed", "hardware decoding failed", "failed to initialize decoder",
+                    "failed to initialize a decoder", "dxgi_error_device_removed", "dxgi_error_device_hung")):
+                self._decoder_error = True
 
     def _transport_diagnostic(self, session, room, **event):
         if session == self.play_session and not event["local"] and not self.source_failure:
@@ -195,13 +212,14 @@ class TilePlayer(QObject):
         if self.player is not None and hwnd != self._bound_hwnd:
             self._destroy_core()
         if self.player is None:
+            import mpv
             self.player = mpv.MPV(
                 wid=str(hwnd), vo="gpu", gpu_api="d3d11", gpu_context="d3d11",
                 # Open GPU output on mpv's playback thread once media is ready.
                 force_window=False,
                 hwdec=HWDEC[self.decode_mode], vd_lavc_threads=2,
                 ao="null" if self.silent else "wasapi", audio="no" if self.silent else "auto",
-                audio_channels="stereo", volume=linear_volume(self.volume), mute=self.muted,
+                audio_channels="stereo", volume=linear_volume(self.volume), mute=self.muted or self._replay_muted,
                 **EMBEDDED_OPTIONS,
                 **(PREVIEW_STARTUP_OPTIONS if self.silent else {}),
                 input_default_bindings=False, input_vo_keyboard=False, input_cursor=False,
@@ -213,6 +231,11 @@ class TilePlayer(QObject):
                 **({"force_seekable": True, "demuxer_seekable_cache": True} if self._live_rewind else {}),
                 network_timeout=8, log_handler=self._log, loglevel="error",
             )
+            if TilePlayer._version == "?":
+                version = self._prop("mpv-version")
+                if isinstance(version, str):
+                    TilePlayer._version = version
+                    print(f"[播放器] libmpv {version}", file=sys.stderr, flush=True)
         self._bound_hwnd = hwnd
         self._bound = True
 
@@ -227,7 +250,7 @@ class TilePlayer(QObject):
         hwdec = next((item.split("=", 1)[1] for item in options if item.startswith("hwdec=")),
                       "auto")
         requested = next((mode for mode, value in HWDEC.items() if value == hwdec), "auto")
-        key = (self.stream_codec or profile, requested)
+        key = (self.stream_codec or profile, requested, self.diagnostic_room)
         if key != self._decode_key:
             self._decode_key = key
             self.decode_mode = "none" if self.silent else requested
@@ -238,12 +261,13 @@ class TilePlayer(QObject):
             self._startup_buffering = True
         self._play_media(url, profile, headers, options)
 
-    def _play_media(self, url, profile, headers, options) -> None:
-        self._stop_media()
+    def _play_media(self, url, profile, headers, options, *, caption_playback=None) -> None:
+        self._stop_media(url)
+        self.caption_playback = caption_playback
         self.bind()
         self.url = url
-        self.stream_profile = profile
-        self.play_session = uuid.uuid4().hex[:8]
+        self.stream_profile = self._play_request[1] if caption_playback is not None else profile
+        session_id = self.play_session = uuid.uuid4().hex[:8]
         self._reported_video_resolution = ''
         self.source_failure = ""
         self.paused = False
@@ -298,8 +322,14 @@ class TilePlayer(QObject):
         self._last_picture = self._last_time = None
         self._stall_ticks = self._frozen_ticks = 0
         self._set_state("connecting")
+        if self.play_session != session_id or self._media is None:
+            return  # A synchronous listener may have stopped or replaced this load.
         self._watch.start()
         self._picture_watch.start()
+        self._live_catchup = (not self.silent and profile in BILI_PROFILES
+                              and url.startswith(("http://", "https://")))
+        if self._live_catchup and (self._live_catchup_enabled or self._catchup_speed != 1.0):
+            self._catchup_watch.start()
         refresh_clip = getattr(self.video_widget, "refresh_clip", None)
         if callable(refresh_clip):
             refresh_clip()
@@ -309,7 +339,13 @@ class TilePlayer(QObject):
             self.player.command("loadfile", self._media, "replace")
             self._set("pause", self.paused)
 
-    def _stop_media(self):
+    def _stop_media(self, next_url=None):
+        lease, self.caption_playback = self.caption_playback, None
+        if lease is not None:
+            lease.detach(next_url)
+        self._catchup_watch.stop()
+        self._set_catchup_speed(1.0)
+        self._live_catchup = False
         self._normalizer.timer.stop()
         if self.player is not None:
             self.player.command("stop")
@@ -317,6 +353,11 @@ class TilePlayer(QObject):
             self._hls_proxy.stop()
             self._hls_proxy = None
         self._media = None
+
+    def request_stop(self) -> None:
+        """Let a retiring wall of decoders start stopping before release waits on each core."""
+        if self.player is not None and not self._released:
+            self.player.command_async("stop")
 
     def stop(self, *, keep_core: bool = False) -> None:
         if self._released:
@@ -354,7 +395,11 @@ class TilePlayer(QObject):
 
     def set_muted(self, muted: bool) -> None:
         self.muted = bool(muted) or self.silent
-        self._set("mute", self.muted)
+        self._set("mute", self.muted or self._replay_muted)
+
+    def set_replay_muted(self, muted: bool) -> None:
+        self._replay_muted = bool(muted)
+        self.set_muted(self.muted)
 
     def set_volume(self, volume: int) -> None:
         self.volume = max(0, min(100, int(volume)))
@@ -389,7 +434,8 @@ class TilePlayer(QObject):
             return
         if self.volume != volume or abs(self._prop("volume", linear_volume(volume)) - linear_volume(volume)) > 0.1:
             self.set_volume(volume)
-        if self.muted != muted or self._prop("mute", muted) != muted:
+        output_muted = muted or self._replay_muted
+        if self.muted != muted or self._prop("mute", output_muted) != output_muted:
             self.set_muted(muted)
         if self.audio_channel != channel:
             self.set_audio_channel(channel)
@@ -409,9 +455,53 @@ class TilePlayer(QObject):
         self._stall_ticks = self._frozen_ticks = 0
         if self.paused:
             self._picture_watch.stop()
+            self._set_catchup_speed(1.0)
         elif self._media is not None:
             self._watch.start()
             self._picture_watch.start()
+
+    def set_live_catchup_enabled(self, enabled: bool) -> None:
+        self._live_catchup_enabled = bool(enabled)
+        if not self._live_catchup:
+            return
+        if self._live_catchup_enabled:
+            self._catchup_watch.start()
+        else:
+            self._check_live_catchup()
+
+    def _set_catchup_speed(self, speed: float) -> None:
+        if speed == self._catchup_speed:
+            return
+        try:
+            self._set("speed", speed)
+        except (AttributeError, RuntimeError, ValueError):
+            return
+        self._catchup_speed = speed
+
+    def _check_live_catchup(self) -> None:
+        if self._released or not self._live_catchup:
+            return
+        if not self._live_catchup_enabled:
+            self._set_catchup_speed(1.0)
+            if self._catchup_speed == 1.0:
+                self._catchup_watch.stop()
+            return
+        speed = 1.0
+        if (self._media is not None and not self.paused and self.state == "playing"
+                and self._prop("vo-configured", False)
+                and not any(self._prop(flag, False) for flag in
+                            ("paused-for-cache", "seeking", "eof-reached", "idle-active"))):
+            cache = self._prop("demuxer-cache-state", {})
+            end = cache.get("cache-end") if isinstance(cache, dict) else None
+            position = self._prop("time-pos")
+            if all(isinstance(value, (int, float)) and not isinstance(value, bool)
+                   and math.isfinite(value) for value in (end, position)):
+                buffered = end - position
+                for threshold, rate in ((3.5, 1.3), (2.5, 1.2), (1.5, 1.1)):
+                    if buffered > threshold:
+                        speed = rate
+                        break
+        self._set_catchup_speed(speed)
 
     def playback_timing(self):
         """Return the current media position and, when available, its seekable duration."""
@@ -510,7 +600,8 @@ class TilePlayer(QObject):
         if (self.silent or self.paused or self._released or self._play_request is None
                 or self.decode_mode == "none" or self._source_read_error):
             return False
-        if self._hls_proxy is not None and self._hls_proxy.refresh_required.is_set():
+        if self._hls_proxy is not None and (self._hls_proxy.refresh_required.is_set()
+                                            or self._hls_proxy.live_ended.is_set()):
             return False
         cache_end = (self._prop("demuxer-cache-state", {}) or {}).get("cache-end", 0) or 0
         pts = self._prop("time-pos")
@@ -521,18 +612,24 @@ class TilePlayer(QObject):
         if not frozen:
             self._decode_snapshot = (cache_end, pts)
             self._decode_stall_ticks = self._decode_stall_ticks + 1 if blocked else 0
-        if (self._prop("hwdec-current") == "no" and pts is not None and pts > 0 and not blocked
-                and self._decode_stall_ticks == 0):
-            self._decoder_error = False
         if not (self._decoder_error or self._decode_stall_ticks >= 3
                 or frozen and blocked and self._decode_stall_ticks > 0):
             return False
-        mode = "none"
-        self.decode_mode = mode
-        self._decode_tried.add(mode)
-        url, profile, headers, options = self._play_request
-        self._play_media(url, profile, headers, options)
-        self.decoderFallback.emit(mode)
+        self._decoder_error = False
+        self._decode_snapshot = None
+        self._decode_stall_ticks = 0
+        if (self.source_failure or self._prop("hwdec-current") == "no"
+                or any(self._prop(flag, False) for flag in
+                       ("eof-reached", "idle-active", "seeking", "paused-for-cache"))):
+            return False
+        # Switching the active decoder preserves the live connection, including
+        # one-time plugin readers and caption relays.
+        self._set("hwdec", HWDEC["none"])
+        self.decode_mode = "none"
+        self._decode_tried.add("none")
+        self._stall_ticks = self._frozen_ticks = 0
+        self._set_state("connecting")
+        self.decoderFallback.emit("none")
         return True
 
     def _check_picture(self, playing: bool) -> bool:

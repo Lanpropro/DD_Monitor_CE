@@ -2,6 +2,7 @@
 import sys
 from PySide6.QtCore import QPoint, QRect, QRectF, QTimer, Qt, Signal
 from . import follow_folders, layouts, motion, theme, version as version_module
+from .room_artwork import room_platform
 from .sidebar_item import NavItem
 from .workspace_pages import workspace_room_action
 from .widget_support import BRAND_ASSETS_DIR, NAV_ITEM_GAP, _repolish
@@ -10,15 +11,15 @@ from .widget_support import BRAND_ASSETS_DIR, NAV_ITEM_GAP, _repolish
 class SidebarItems:
     def __init__(self, host):
         self.host = host
-        self._auto_record_rooms = set()
+        self._monitored_rooms = set()
         self._recording_rooms = set()
         self._recording_states = {}
 
-    def set_auto_record_rooms(self, room_ids) -> None:
+    def set_monitored_rooms(self, room_ids) -> None:
         enabled = set(room_ids)
-        if enabled == self._auto_record_rooms:
+        if enabled == self._monitored_rooms:
             return
-        self._auto_record_rooms = enabled
+        self._monitored_rooms = enabled
         self._sync_recording_states()
 
     def set_recording_rooms(self, room_ids) -> None:
@@ -29,8 +30,8 @@ class SidebarItems:
         self._sync_recording_states()
 
     def _sync_recording_states(self) -> None:
-        states = {room_id: 'recording' if room_id in self._recording_rooms else 'ready'
-                  for room_id in self._auto_record_rooms}
+        states = {room_id: 'recording' if room_id in self._recording_rooms else 'monitoring'
+                  for room_id in self._monitored_rooms}
         if states == self._recording_states:
             return
         self._recording_states = states
@@ -308,11 +309,11 @@ class SidebarItems:
 
     def sync_count(self) -> None:
         host = self.host
-        platforms = {str(item.room.get("room_id", "")).split(":", 1)[0]
-                     if ":" in str(item.room.get("room_id", "")) else "bilibili"
-                     for item in host._items}
+        platforms = {room_platform(item.room) for item in host._items}
         for item in host._items:
             show = (len(platforms) > 1 or item.has_station_badge) and getattr(host, "show_platform_logos", True)
+            if room_platform(item.room) == "bilibili":
+                show = show and getattr(host, "show_bilibili_logo", True)
             changed = item.platform_badge.property("showPlatform") != show
             if changed:
                 item.platform_badge.setProperty("showPlatform", show)

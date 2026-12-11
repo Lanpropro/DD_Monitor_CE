@@ -8,8 +8,9 @@ from PySide6.QtGui import (
     QPen, QPixmap, QTextBlockFormat, QTextCursor, QTextDocument, QTextOption
 )
 from . import motion, theme
-from .danmaku_content import content_html, content_runs
+from .danmaku_content import content_html, content_runs, scaled_emoticon_height, uses_emoji_scale
 from .danmaku_format import (_brightness, _medal_chip, _escape)
+from .image_workers import panel_emoticon_pool, queue_panel_emoticon
 
 
 class DanmakuDocument:
@@ -18,9 +19,17 @@ class DanmakuDocument:
 
     def __init__(self, host):
         self.host = host
+        self._font_selection = ""
+        self._emoticon_scales = (100, 100)
         self._medal_style = None
         self._loaded_emoticons = set()
         self._emoticon_blocks = {}
+        self._emoticon_pool = panel_emoticon_pool()
+        self._emoticon_downloads = {}
+        self._emoticon_results = QTimer(host)
+        self._emoticon_results.setInterval(40)
+        self._emoticon_results.timeout.connect(self._collect_emoticon_results)
+        host.destroyed.connect(self._cancel_emoticon_downloads)
         self._emoticon_refresh = QTimer(host)
         self._emoticon_refresh.setSingleShot(True)
         self._emoticon_refresh.setInterval(16)
@@ -46,14 +55,22 @@ class DanmakuDocument:
             "color": event.get("color") or host.KIND_COLORS.get(
                 event.get("kind") or "danmaku", theme.ACCENT),
             "medal": event.get("medal") or {},
+            "bili_room_id": event.get('bili_room_id'),
+            "bili_anchor_uid": event.get('bili_anchor_uid'),
+            "bili_fan_medal": event.get('bili_fan_medal'),
+            "bili_glory_level": event.get('bili_glory_level'),
             "emoticon": event.get("emoticon") or "",
             "dm_type": event.get("dm_type", 0),
             "emoticon_unique": event.get("emoticon_unique") or "",
             "emoticons": event.get("emoticons") or {},
+            "content_parts": event.get("content_parts") or (),
+            "bilibili_inline_emoji": event.get("bilibili_inline_emoji") is True,
             "self_sent": bool(event.get("self_sent")),
         }
     def add_events(self, events) -> None:
         host = self.host
+        timeline = getattr(host, 'match_gui_timeline', None)
+        prepared = timeline.begin() if timeline is not None else None
         entries, fragments = [], []
         for event in events:
             entry = host._event_entry(event)
@@ -65,15 +82,21 @@ class DanmakuDocument:
             fragments.append(host._block_html(entry))
         if not entries:
             return
+        if timeline is not None:
+            timeline.end('chat.sidebar_prepare', prepared, len(entries))
         previous = len(host._blocks)
         removed = max(0, previous + len(entries) - host.max_blocks)
+        scroll = timeline.begin() if timeline is not None else None
         scroll_state = host._scroll_state(min(removed, previous))
+        if timeline is not None:
+            timeline.end('chat.sidebar_scroll_state', scroll)
         if previous and removed >= previous:
             scroll_state = (scroll_state[0], 0, scroll_state[2])
         host._blocks.extend(entries)
         if removed:
             del host._blocks[:removed]
         markup = ''.join(fragments[-host.max_blocks:])
+        insertion = timeline.begin() if timeline is not None else None
         if host._has_content:
             host.body.append(markup)
         else:
@@ -81,18 +104,25 @@ class DanmakuDocument:
             for key, image in host._images.items():
                 host._register_image(key, image)
             host._has_content = True
+        if timeline is not None:
+            timeline.end('chat.sidebar_insert', insertion, len(entries))
+            scroll = timeline.begin()
         host._received += len(entries)
         host._refresh_count()
         host._restore_scroll_state(scroll_state)
+        if timeline is not None:
+            timeline.end('chat.sidebar_scroll_restore', scroll)
 
-    def apply_style(self, font_family: str, font_size: int) -> None:
-        """设置里的字体和字号（字号也能在底部滑块上实时拖）。"""
+    def apply_style(self, font_family: str, font_size: int, *, emoticon_scales=(100, 100)) -> None:
+        """应用弹幕样式，同步顶部滑块并重排现有消息。"""
         host = self.host
+        self._font_selection = font_family
         host._font_family = font_family or theme.danmaku_font_family()
         host._base_size = max(host.MIN_FONT_SIZE,
                               min(host.MAX_FONT_SIZE, int(font_size or host.BASE_FONT_SIZE)))
-        font = theme.danmaku_font(host._font_family, host._base_size)
-        host.body.setFont(font)          # 具体字号在 HTML 里，这里给个底
+        self._emoticon_scales = emoticon_scales
+        # Preserve the legacy panel text. The overlay and medal can still use the bundled default.
+        host.body.apply_danmaku_font(theme.danmaku_font(font_family or theme.FONT_DEFAULT, host._base_size))
         host.font_slider.blockSignals(True)
         host.font_slider.setValue(host._base_size)
         host.font_slider.blockSignals(False)
@@ -121,32 +151,35 @@ class DanmakuDocument:
     def on_font_slider(self, value: int) -> None:
         """面板上拖字号：立刻重排，并通知外面存进配置。"""
         host = self.host
-        host._base_size = int(value)
-        host.font_value.setText(str(host._base_size))
-        if host._blocks:
-            host._render_all()
+        self.apply_style(self._font_selection, value, emoticon_scales=self._emoticon_scales)
         host.fontSizeChanged.emit(host._base_size)
 
     def block_html(self, entry: dict) -> str:
         host = self.host
         size = host._font_size()
         color = "#202630" if theme.is_light() else "#e6e9ee"
-        name = (f'<span style="color:{entry["color"]}">{_escape(entry["uname"])}</span>')
+        picker = getattr(host, 'source_picker', None)
+        prefix, name_color = ('', entry['color']) if picker is None else picker.mix.format_name(
+            entry['room_id'], entry['color'], size)
+        name = f'<span style="color:{name_color}">{_escape(entry["uname"])}</span>'
         mark = (f'<span style="color:{theme.PINK};font-weight:700">▍</span> '
                 if entry.get("self_sent") else "")
         body = host._body_html(entry)
         line_height = self.EMOTICON_LINE_HEIGHT if '<img ' in body else 150
         return (f'<div style="font-size:{size}px;line-height:{line_height}%;margin:0 0 4px 0">'
-                f'{mark}{host._medal_html(entry["medal"])}{name}'
+                f'{mark}{prefix}{host._medal_html(entry["medal"])}{name}'
                 f'<span style="color:{color}">：{body}</span></div>')
 
     def body_html(self, entry: dict) -> str:
         host = self.host
-        height = host.EMOTICON_HEIGHT + 2 * (host._font_size() - host.BASE_FONT_SIZE)
-        return content_html(content_runs(entry), host._images, height, fit_line=True)
+        size = host._font_size()
+        general, emoji = self._emoticon_scales
+        height = scaled_emoticon_height(size, emoji if uses_emoji_scale(entry) else general)
+        return content_html(content_runs(entry), host._images, height, fit_line=True,
+                            emoji_pixels=scaled_emoticon_height(size, emoji))
 
     def medal_html(self, medal: dict) -> str:
-        """粉丝牌使用同尺寸圆角底图，缺少颜色时使用默认色。"""
+        """将粉丝牌渲染为随弹幕字号和 DPI 缩放的内嵌图片。"""
         host = self.host
         name = str(medal.get("name") or "")
         if not name:
@@ -162,9 +195,17 @@ class DanmakuDocument:
             for key in tuple(host._images):
                 if key.startswith('medal:'):
                     del host._images[key]
+        palette = medal.get("palette")
+        colors = (
+            tuple(str(palette.get(role) or "") for role in ("start", "end", "border", "text"))
+            if isinstance(palette, dict) else ()
+        )
         key = f"medal:{name}|{level}|{color}"
+        if colors:
+            key += "|" + "|".join(colors)
         if key not in host._images:
-            host._images[key] = _medal_chip(name, level, color, size, font_family=family, dpr=dpr)
+            host._images[key] = _medal_chip(name, level, color, size, font_family=family, dpr=dpr,
+                                            palette=colors)
         chip = host._images[key]
         host._register_image(key, chip)          # 不注册的话新到的弹幕会画成白块
         logical = chip.deviceIndependentSize()
@@ -192,27 +233,29 @@ class DanmakuDocument:
         host._has_content = bool(host._blocks)
         host._restore_scroll_state(scroll_state)
 
-    def ensure_emoticon(self, url: str, *, loader_type, thread_running) -> None:
-        host = self.host
-        AvatarLoader = loader_type
-        _is_running = thread_running
-        if url in host._images or url in host._loading_emoticons:
+    def ensure_emoticon(self, url: str) -> None:
+        if url in self.host._images or url in self._emoticon_downloads:
             return
-        host._loading_emoticons.add(url)
-        loader = AvatarLoader({url: url}, host, subdir="emoticons", diagnostic_source="panel-emoticon")
-        loader.loaded.connect(host._on_emoticon_loaded)
-        loader.finished.connect(lambda: host._loading_emoticons.discard(url))
-        loader.finished.connect(loader.deleteLater)
-        host._emoticon_loaders = [item for item in host._emoticon_loaders
-                                  if _is_running(item)]
-        host._emoticon_loaders.append(loader)
-        loader.start()
+        self._emoticon_downloads[url] = queue_panel_emoticon(self._emoticon_pool, url)
+        if not self._emoticon_results.isActive():
+            self._emoticon_results.start()
 
-    def on_emoticon_loaded(self, url: str, pixmap) -> None:
+    def _collect_emoticon_results(self) -> None:
+        for url, future in tuple(self._emoticon_downloads.items()):
+            if future.done():
+                del self._emoticon_downloads[url]
+                self.on_emoticon_loaded(url, future.result())
+        if not self._emoticon_downloads:
+            self._emoticon_results.stop()
+
+    def _cancel_emoticon_downloads(self) -> None:
+        for future in self._emoticon_downloads.values():
+            future.cancel()
+        self._emoticon_downloads.clear()
+
+    def on_emoticon_loaded(self, url: str, image) -> None:
         host = self.host
-        host._loading_emoticons.discard(url)
-        image = pixmap.toImage()
-        if image.isNull():
+        if image is None or image.isNull():
             return
         host._images[url] = image
         host._register_image(url, image)

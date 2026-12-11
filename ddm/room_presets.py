@@ -68,12 +68,22 @@ def validate(snapshot):
         raise ValueError("组合数据不完整")
     source = snapshot["layout"]
     identifier = source.get("id")
-    if not isinstance(identifier, str) or identifier not in layouts.BY_ID:
+    if not isinstance(identifier, str):
         raise ValueError("该组合使用的布局暂不支持")
-    count = layouts.capacity(identifier)
+    free_page = None
+    if identifier.startswith('free:'):
+        from .free_layout_wall import FreePage, PAGE_KEY
+        if not PAGE_KEY.fullmatch(identifier):
+            raise ValueError("自由布局标识无效")
+        free_page = FreePage.from_state(source.get('free'))
+    elif identifier not in layouts.BY_ID:
+        raise ValueError("该组合使用的布局暂不支持")
+    count = free_page.video_count if free_page else layouts.capacity(identifier)
     default_dm = layouts.danmaku_cell(identifier)
     panels = None
     if "panels" in source:
+        if free_page:
+            raise ValueError('自由布局的弹幕来源应保存在格子中')
         from .pane_danmaku import validate_panels
         panels = validate_panels(source["panels"], count)
         if any(item["source"] is not None and (item["source"] >= count or
@@ -88,7 +98,7 @@ def validate(snapshot):
     elif type(dm) is not int or not 0 <= dm < count or (
             layouts.is_portrait_layout(identifier) and dm != default_dm):
         raise ValueError("弹幕格位置无效")
-    ratios = validate_ratios(identifier, source.get("ratios"))
+    ratios = {} if free_page else validate_ratios(identifier, source.get("ratios"))
     slots = snapshot.get("slots")
     cells = set(range(count)) - {dm}
     if not isinstance(slots, list) or len(slots) != len(cells):
@@ -114,6 +124,8 @@ def validate(snapshot):
         result.append(dict(cell=cell, room_id=rid, volume=volume, muted=muted,
                            audio_channel=channel, label=label if isinstance(label, str) else rid))
     layout = dict(id=identifier, ratios=deepcopy(ratios), danmaku_cell=dm)
+    if free_page:
+        layout['free'] = free_page.state()
     if panels is not None:
         layout["panels"] = panels
     return {"layout": layout,
@@ -168,6 +180,9 @@ def thumbnail_geometry(snapshot, area):
     """Use the same partition geometry as playback; no screenshot or player is created."""
     from PySide6.QtCore import QSize
     identifier = snapshot["layout"]["id"]
+    if 'free' in snapshot['layout']:
+        from .free_layout_wall import FreePage
+        return FreePage.from_state(snapshot['layout']['free']).geometry(area, layouts.is_portrait_layout(identifier))
     if size := layouts.snap_grid_size(identifier):
         occupied = {slot['cell'] for slot in snapshot['slots'] if slot['room_id']}
         occupied.update(panel['cell'] for panel in snapshot['layout'].get('panels', ()))

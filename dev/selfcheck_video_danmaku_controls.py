@@ -260,6 +260,8 @@ def check_controls(app):
 
 def check_overlay_mask(app):
     tile = Tile({"room_id": "1", "uname": "Mask regression", "live": True})
+    tile.setAttribute(Qt.WA_ShowWithoutActivating)
+    tile.move(-10000, -10000)
     tile.resize(900, 540)
     tile.show()
     app.processEvents()
@@ -276,6 +278,17 @@ def check_overlay_mask(app):
         alpha = lambda image, point: image.pixelColor(round(point.x() * scale),
                                                      round(point.y() * scale)).alpha()
         assert alpha(image, button_point) == 0
+        for light in (False, True):
+            with patch.object(theme, 'is_light', return_value=light):
+                tile._update_quick_danmaku_mask()
+                image = layer.set_group_mask.call_args.args[1]
+                for widget in (tile.stream_badge, tile.title_badge, tile.reload_button):
+                    assert widget.isVisible()
+                    corner = overlay.mapFromGlobal(widget.mapToGlobal(QPoint(widget.width() - 2, 1)))
+                    center = overlay.mapFromGlobal(widget.mapToGlobal(widget.rect().center()))
+                    assert alpha(image, center) == 0
+                    assert alpha(image, corner) == 255, ("弹幕应能经过顶部浮标与按钮的透明圆角",
+                                                         type(widget).__name__, light)
         # Hiding controls does not change the cached video geometry.
         tile.set_controls_visible(False)
         hidden = layer.set_group_mask.call_args.args[1]
@@ -457,7 +470,8 @@ def check_recording_subscriptions():
                            danmaku_button=SimpleNamespace(isChecked=lambda: False))
     normal = SimpleNamespace(room=room, room_id='1001', recording=True, stopping=False)
     clip = SimpleNamespace(room=room, room_id='1001', wants_danmaku=True, recording=False, stopping=False)
-    host = SimpleNamespace(_closing=False, plugins=True, _danmaku_room='', _danmaku_clients={},
+    host = SimpleNamespace(_closing=False, plugins=True, settings=dict(config.DEFAULT_SETTINGS),
+        _danmaku_room='', _danmaku_clients={},
         wall=SimpleNamespace(tiles=[tile], pane_danmaku=panes, has_danmaku=False,
                              danmaku=object(), sync_sc_placement=MagicMock()),
         recorder=SimpleNamespace(sessions={'original': normal, 'clip': clip}))

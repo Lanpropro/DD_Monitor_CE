@@ -1,5 +1,6 @@
 """Discover official Release ZIPs, inspect their manifests and cache verified offers."""
 from pathlib import Path
+import math
 import re
 import json
 import tempfile
@@ -7,19 +8,21 @@ import time
 import zipfile
 from types import SimpleNamespace
 import requests
-from . import image_cache
+from . import image_cache, plugin_delta
 from .cache_cleanup import store_catalog
-from .update_version import version_key
-from .plugin_manifest import PLUGIN_ID, RETIRED_BUNDLED_PLUGINS, read_manifest
+from .update_version import PLUGIN_VERSION_PATTERN, plugin_version_key, version_key
+from .plugin_manifest import PLUGIN_ID, UNLISTED_STORE_PLUGINS, read_manifest
 from .plugin_icons import package_icon
 from .plugin_packages import PluginPackages
 from .file_ops import replace_directory
+from .release_repository import GitHubRateLimit
 
 
 CATALOG_CHECK_SECONDS = 15 * 60
 CATALOG_CACHE_VERSION = 2
-PLUGIN_ARCHIVE = re.compile(r'([a-z][a-z0-9_-]*)-v?(\d+(?:\.\d+){0,3})\.zip')
+PLUGIN_ARCHIVE = re.compile(r'([a-z][a-z0-9_-]*)-v?(' + PLUGIN_VERSION_PATTERN + r')\.zip')
 _PACKAGE_METADATA = ('name', 'description', 'min_app_version', 'author', 'icon_png')
+_retry_deadlines = {}
 
 
 def _package_metadata(path, plugin_id, plugin_version):
@@ -34,7 +37,7 @@ def _package_metadata(path, plugin_id, plugin_version):
         manifest = read_manifest(str(folder), installed)
         if manifest['version'] != plugin_version:
             raise ValueError('安装包版本与附件文件名不一致')
-        version_key(manifest['version'])
+        plugin_version_key(manifest['version'])
         minimum = manifest.get('min_app_version', '0.3')
         version_key(minimum)
         author = manifest.get('author', '')
@@ -45,18 +48,22 @@ def _package_metadata(path, plugin_id, plugin_version):
             'icon_png': package_icon(folder, manifest.get('icon'))}
 
 
-def plugin_catalog(client, current_version, cache=None):
+def plugin_catalog(client, current_version, cache=None, *, include_preview=False, cancelled=lambda: False):
     from . import online as api
     try:
-        published = api.releases(api.PLUGIN_REPOSITORY, client, cache=cache)
-    except requests.RequestException:
-        saved = (cache or {}).get('offers', [])
+        published = api.releases(api.PLUGIN_REPOSITORY, client, cache=cache,
+                                 include_preview=include_preview, cancelled=cancelled)
+    except requests.RequestException as error:
+        if isinstance(error, GitHubRateLimit) and cache is not None:
+            cache['retry_at'] = error.retry_at
+        saved = [offer for offer in (cache or {}).get('offers', []) if include_preview or not offer.get('prerelease')]
+        saved = _compatible_offers(saved, current_version)
         if not saved:
             raise
-        return [dict(offer, cached=True) for offer in _compatible_offers(saved, current_version)]
+        return [dict(offer, cached=True) for offer in saved]
     candidates = {}
     for release in published:
-        if release.get('draft') or release.get('prerelease'):
+        if release.get('draft') or (release.get('prerelease') and not include_preview):
             continue
         for asset in release.get('assets', []):
             match = PLUGIN_ARCHIVE.fullmatch(asset.get('name', ''))
@@ -64,46 +71,86 @@ def plugin_catalog(client, current_version, cache=None):
                 continue
             plugin_id, plugin_version = match.groups()
             plugin_id = plugin_id.replace('-', '_')
-            if plugin_id in RETIRED_BUNDLED_PLUGINS:
+            prerelease = bool(release.get('prerelease') or '-preview.' in plugin_version)
+            if prerelease and not include_preview:
                 continue
-            previous = candidates.get(plugin_id)
-            if previous is None or version_key(plugin_version) > version_key(previous[0]):
-                candidates[plugin_id] = (plugin_version, asset, release)
+            if plugin_id in UNLISTED_STORE_PLUGINS:
+                continue
+            channels = candidates.setdefault(plugin_id, {})
+            previous = channels.get(prerelease)
+            if previous is None or plugin_version_key(plugin_version) > plugin_version_key(previous[0]):
+                channels[prerelease] = (plugin_version, asset, release, prerelease)
     saved = {offer['id']: offer for offer in (cache or {}).get('offers', [])}
     offers = []
-    for plugin_id, (plugin_version, asset, release) in candidates.items():
-        offer = {'id': plugin_id, 'name': plugin_id, 'description': '',
-                 'version': plugin_version, 'min_app_version': '0.3',
-                 'notes': release.get('body') or '', 'author': '', 'icon_png': '',
-                 'release_url': release.get('html_url', ''), 'available': True, 'cached': False}
-        try:
-            info = api.asset_info(asset, api.PLUGIN_REPOSITORY)
-            previous = saved.get(plugin_id, {})
-            if (previous.get('version') == plugin_version and
-                    all(previous.get(key) == info[key] for key in ('url', 'sha256', 'size')) and
-                    all(key in previous for key in _PACKAGE_METADATA) and
-                    (previous.get('available') or previous.get('reason', '').startswith('请先更新本体至 '))):
-                offer.update({key: previous[key] for key in _PACKAGE_METADATA})
-            else:
-                with tempfile.TemporaryDirectory(prefix='ddm-catalog-') as temporary:
-                    path = api.download(info, Path(temporary) / 'plugin.zip', client)
-                    offer.update(_package_metadata(path, plugin_id, plugin_version))
-            # Asset names are filenames, not the plugin's display name.
-            offer.update({key: info[key] for key in ('url', 'sha256', 'size')})
-            if version_key(current_version) < version_key(offer['min_app_version']):
-                offer.update(available=False, reason='请先更新本体至 ' + offer['min_app_version'])
-        except (requests.RequestException, OSError, ValueError, zipfile.BadZipFile, KeyError, TypeError) as error:
-            offer.update(available=False, reason='插件包核验失败：' + str(error))
+    for plugin_id, channels in candidates.items():
+        if cancelled():
+            raise InterruptedError('插件目录查询已取消')
+        primary = max(channels.values(), key=lambda item: (plugin_version_key(item[0]), not item[3]))
+        offer = _verified_offer(client, current_version, plugin_id, primary, saved.get(plugin_id, {}), cancelled)
+        if offer['prerelease'] and not offer['available'] and False in channels:
+            stable = _verified_offer(client, current_version, plugin_id, channels[False], saved.get(plugin_id, {}), cancelled)
+            if stable['available']:
+                offer = stable
         offers.append(offer)
     if cache is not None:
         cache['source'] = 'releases'
     return offers
 
 
+def _verified_offer(client, current_version, plugin_id, candidate, previous, cancelled):
+    from . import online as api
+    plugin_version, asset, release, prerelease = candidate
+    offer = {'id': plugin_id, 'name': plugin_id, 'description': '',
+             'version': plugin_version, 'min_app_version': '0.3',
+             'notes': release.get('body') or '', 'author': '', 'icon_png': '',
+             'release_url': release.get('html_url', ''), 'available': True, 'cached': False,
+             'prerelease': prerelease}
+    try:
+        info = api.asset_info(asset, api.PLUGIN_REPOSITORY)
+        companions = plugin_delta.companion_assets(info, release)
+        if (previous.get('version') == plugin_version and
+                all(previous.get(key) == info[key] for key in ('url', 'sha256', 'size')) and
+                previous.get('companions', {}) == companions and
+                all(key in previous for key in _PACKAGE_METADATA) and
+                (previous.get('available') or previous.get('reason', '').startswith('请先更新本体至 '))):
+            offer.update({key: previous[key] for key in _PACKAGE_METADATA})
+            if companions:
+                offer['companions'] = companions
+                if previous.get('delta'):
+                    offer['delta'] = previous['delta']
+        else:
+            with tempfile.TemporaryDirectory(prefix='ddm-catalog-') as temporary:
+                details = None
+                if 'metadata' in companions:
+                    try:
+                        path = api.download(companions['metadata'], Path(temporary) / 'plugin.json', client, cancelled)
+                        data = json.loads(Path(path).read_bytes())
+                        details = plugin_delta.catalog_details(data, plugin_id, plugin_version, info, companions)
+                    except InterruptedError:
+                        raise
+                    except plugin_delta.COMPANION_ERRORS:
+                        pass
+                if details is None:
+                    path = api.download(info, Path(temporary) / 'plugin.zip', client, cancelled)
+                    details = _package_metadata(path, plugin_id, plugin_version)
+                else:
+                    offer['companions'] = companions
+                offer.update(details)
+        # Asset names are filenames, not the plugin's display name.
+        offer.update({key: info[key] for key in ('url', 'sha256', 'size')})
+        if version_key(current_version) < version_key(offer['min_app_version']):
+            offer.update(available=False, reason='请先更新本体至 ' + offer['min_app_version'])
+    except InterruptedError:
+        raise
+    except (requests.RequestException, OSError, ValueError, zipfile.BadZipFile, KeyError, TypeError) as error:
+        offer.update(available=False, reason='插件包核验失败：' + str(error))
+    return offer
+
+
 def _compatible_offers(offers, current_version):
     result = []
     for offer in offers:
-        if offer['id'] in RETIRED_BUNDLED_PLUGINS:
+        if offer['id'] in UNLISTED_STORE_PLUGINS:
             continue
         offer = dict(offer)
         minimum = offer.get('min_app_version', '0.3')
@@ -133,7 +180,7 @@ def load_plugin_cache(path):
                 return {}
             version_key(offer.get('min_app_version', '0.3'))
             if offer.get('version'):
-                version_key(offer['version'])
+                plugin_version_key(offer['version'])
             if offer.get('available') or offer.get('url'):
                 api.asset_info({'browser_download_url': offer['url'], 'digest': 'sha256:' + offer['sha256'],
                             'size': offer['size'], 'name': offer['name']}, api.PLUGIN_REPOSITORY)
@@ -146,19 +193,50 @@ def load_plugin_cache(path):
         return {}
 
 
-def cached_plugin_catalog(client, current_version, path, force=False):
+def plugin_catalog_path(root, include_preview=False):
+    filename = 'plugin-catalog-preview.json' if include_preview else 'plugin-catalog.json'
+    return Path(root) / 'cache' / filename
+
+
+def plugin_catalog_retry_at(path, cache):
+    saved = cache.get('retry_at', 0)
+    if not isinstance(saved, (int, float)) or not math.isfinite(saved):
+        saved = 0
+    return max(saved, _retry_deadlines.get(Path(path).absolute().parent, 0))
+
+
+def cached_plugin_catalog(client, current_version, path, force=False, *, include_preview=False, cancelled=lambda: False):
     from . import online as api
     stamp = image_cache.ticket()
     cache = api.load_plugin_cache(path)
     now = time.time()
-    if not force and cache and 0 <= now - cache['checked_at'] < api.CATALOG_CHECK_SECONDS:
+    retry_at = plugin_catalog_retry_at(path, cache)
+    if retry_at > now:
+        saved = [offer for offer in cache.get('offers', []) if include_preview or not offer.get('prerelease')]
+        saved = _compatible_offers(saved, current_version)
+        if not saved:
+            raise GitHubRateLimit(retry_at)
+        return [dict(offer, cached=True) for offer in saved]
+    if (not force and cache and not cache.get('retry_at') and cache.get('include_preview', False) == include_preview
+            and 0 <= now - cache['checked_at'] < api.CATALOG_CHECK_SECONDS):
         return api._compatible_offers(cache['offers'], current_version)
-    offers = api.plugin_catalog(client, current_version, cache=cache)
-    cache.update(repository=api.PLUGIN_REPOSITORY, catalog_version=CATALOG_CACHE_VERSION,
-                 offers=offers, checked_at=now)
-    path = Path(path)
+    cache.pop('retry_at', None)
+    offers = None
     try:
-        store_catalog(path, json.dumps(cache, ensure_ascii=False).encode('utf-8'), stamp)
-    except OSError:
-        pass
+        offers = api.plugin_catalog(client, current_version, cache=cache,
+                                    include_preview=include_preview, cancelled=cancelled)
+        if not cache.get('retry_at'):
+            cache.update(offers=offers, checked_at=now)
+    finally:
+        if not cancelled() and (cache.get('retry_at') or offers is not None):
+            if cache.get('retry_at'):
+                _retry_deadlines[Path(path).absolute().parent] = cache['retry_at']
+            cache.update(repository=api.PLUGIN_REPOSITORY, catalog_version=CATALOG_CACHE_VERSION,
+                         include_preview=include_preview)
+            cache.setdefault('checked_at', 0)
+            cache.setdefault('offers', [])
+            try:
+                store_catalog(path, json.dumps(cache, ensure_ascii=False).encode('utf-8'), stamp)
+            except OSError:
+                pass
     return offers

@@ -3,7 +3,9 @@ from pathlib import Path
 import tempfile
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
-from . import online, plugin_updates
+from . import online, plugin_delta, plugin_updates
+from .plugin_manifest import UNLISTED_STORE_PLUGINS
+from .plugin_packages import pending_removals
 from .update_errors import error_message
 from .online_tasks import (_retired_online_tasks, _release_online_task,
                            _wait_online_tasks_on_exit)
@@ -23,19 +25,22 @@ class PluginDownloads(QObject):
 
     def start(self, offer):
         plugin_id = offer['id']
-        if (self.stopping or not self.manager or not offer.get('available')
+        if (plugin_id in UNLISTED_STORE_PLUGINS or self.stopping or not self.manager or not offer.get('available')
                 or any(task.key == plugin_id for task in self.jobs)
+                or plugin_id in pending_removals(self.manager.plugins_dir)
                 or plugin_id in plugin_updates.pending_versions(self.manager)):
             return
         from .online_ui import OnlineTask
         offer = dict(offer)
         self.offers[plugin_id] = offer
-        self.states[plugin_id] = dict(received=0, total=offer.get('size', 0),
+        self.states[plugin_id] = dict(received=0, total=0 if offer.get('delta') else offer.get('size', 0),
                                       speed=0, percent=0, phase='downloading')
 
         def install(cancelled, progress):
             with tempfile.TemporaryDirectory(prefix='ddm-plugin-download-') as temporary, online.session() as client:
-                archive = online.download(offer, Path(temporary) / 'plugin.zip', client, cancelled, progress)
+                installed = next((entry for entry in self.manager.catalog() if entry['id'] == plugin_id), None)
+                archive = plugin_delta.download_package(offer, installed, Path(temporary), client, cancelled, progress,
+                                                        plugins_root=self.manager.plugins_dir)
                 if cancelled():
                     raise InterruptedError('安装已取消')
                 new = plugin_id not in {entry['id'] for entry in self.manager.catalog()}

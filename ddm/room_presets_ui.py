@@ -176,7 +176,9 @@ class RoomPresetsPage(QWidget):
                 suffix = " · 已调整" if active and not equal else (" · 当前" if active else "")
                 label.setText(name + suffix)
                 count = sum(bool(slot["room_id"]) for slot in snapshot["slots"])
-                text = f"{layouts.BY_ID[snapshot['layout']['id']]['name']} · {count} 个直播间"
+                layout = snapshot['layout']
+                title = layout['free']['name'] if 'free' in layout else layouts.BY_ID[layout['id']]['name']
+                text = f"{title} · {count} 个直播间"
                 card.setText(card.fontMetrics().elidedText(text, Qt.ElideRight, 210))
                 card.setChecked(active and equal)
                 lines = [name, "点击恢复保存时的布局、主播和声音"]
