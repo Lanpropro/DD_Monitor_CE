@@ -325,6 +325,20 @@ class StreamPlayback:
             if tile.state_control.live_catchup_override is None:
                 player.set_live_catchup_enabled(tile.state_control.live_catchup_enabled(self.host.settings))
 
+    def apply_video_fit_setting(self) -> None:
+        host = self.host
+        enabled = bool(host.settings.get('video_fit'))
+        for tile in host.wall.tiles:
+            player = host.players.get(tile)
+            if player is not None:
+                player.set_video_fit_tracking(enabled)
+
+    def on_video_fit_changed(self, player) -> None:
+        if not self.host._closing:
+            tile = self.host._tile_of_player(player)
+            if tile is not None:
+                tile.presentation_control.sync_video_fit()
+
     def play_on(self, tile, url: str, quality: int = 0, profile: str = "web",
                  options: list | None = None, headers: dict | None = None,
                  room_id: str = "", requested_quality: int = 0,
@@ -371,6 +385,7 @@ class StreamPlayback:
                 lambda p=player: host._on_picture_activity(host._tile_of_player(p)))
             player.videoResolutionChanged.connect(
                 lambda resolution, p=player: self.on_video_resolution(p, resolution))
+            player.videoFitChanged.connect(lambda p=player: self.on_video_fit_changed(p))
             player.autoQualityRequested.connect(lambda qn, p=player: host._on_auto_quality(p, qn))
             player.decoderFallback.connect(lambda mode, p=player: host._on_decoder_fallback(p, mode))
             host.players[tile] = player
@@ -414,6 +429,7 @@ class StreamPlayback:
             tile.set_status(str(error))
             tile.codec_probe_note = f"播放失败：{error}"
             return
+        player.set_video_fit_tracking(bool(host.settings.get('video_fit')) and tile in host.wall.tiles)
         independent = tile.property('pictureInPictureIndependent') is True
         if not independent:
             host.recorder.on_resolved(tile)
@@ -600,6 +616,8 @@ class StreamPlayback:
         player = host.players.pop(tile, None)
         if player is not None:
             player.release()
+            if tile.property('videoAdapted'):
+                tile.presentation_control.sync_video_fit()
         resolver = host._resolvers.pop(tile, None)
         self._refreshing(tile, False)
         if resolver is not None:

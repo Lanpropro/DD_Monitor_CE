@@ -47,6 +47,7 @@ class Player(QObject):
     stateChanged = Signal(str)
     pictureActivity = Signal()
     videoResolutionChanged = Signal(str)
+    videoFitChanged = Signal()
     autoQualityRequested = Signal(int)
     decoderFallback = Signal(str)
     PROFILE_HEADERS = {'web': {'Referer': 'fixture'}}
@@ -57,7 +58,8 @@ class Player(QObject):
         self.auto_quality, self._decode_key = None, None
         self.paused = False
         for name in ('set_volume_normalization', 'set_volume', 'set_audio_channel', 'set_muted',
-                     'set_paused', 'set_live_catchup_enabled', 'configure_auto_quality', 'play'):
+                     'set_paused', 'set_live_catchup_enabled', 'set_video_fit_tracking',
+                     'configure_auto_quality', 'play'):
             setattr(self, name, Mock())
 
 
@@ -76,6 +78,7 @@ class Tile(QObject):
         self.set_actual_quality, self.set_quality_options = Mock(), Mock()
         self.reload_button, self.quality_button = Mock(), Mock()
         self.state_control = Mock()
+        self.presentation_control = Mock()
         self._quality_text = Mock(return_value='自动 · 720p')
         self._layout_controls = Mock()
         self.isHidden = Mock(return_value=False)
@@ -147,6 +150,45 @@ class StreamPlaybackTests(unittest.TestCase):
         self.host.players.pop(self.tile)
         player.videoResolutionChanged.emit('1280×720')
         self.tile.state_control.set_source_resolution.assert_called_with('1920×1080')
+
+    def test_video_fit_setting_updates_only_current_wall_player_without_replay(self):
+        self.host._play_on(self.tile, 'fixture:live')
+        player = self.host.players[self.tile]
+        player.set_video_fit_tracking.assert_called_once_with(False)
+        other = Tile(self.host)
+        other_player = Player(other.video, self.host)
+        self.host.players[other] = other_player
+        self.host.settings['video_fit'] = True
+        self.host.stream_playback.apply_video_fit_setting()
+        player.set_video_fit_tracking.assert_called_with(True)
+        other_player.set_video_fit_tracking.assert_not_called()
+        player.play.assert_called_once()
+        player.videoFitChanged.emit()
+        self.tile.presentation_control.sync_video_fit.assert_called_once()
+        self.host.players.pop(self.tile)
+        player.videoFitChanged.emit()
+        self.tile.presentation_control.sync_video_fit.assert_called_once()
+
+    def test_video_fit_uses_display_aspect_even_for_paused_players(self):
+        from ddm.player import TilePlayer
+
+        player = TilePlayer(self.tile.video, silent=True)
+        self.addCleanup(player.release)
+        changes = []
+        player.videoFitChanged.connect(lambda: changes.append(player.video_fits_16_9))
+        player.state, player.paused, player._media = 'playing', True, 'fixture'
+        params = {'w': 1440, 'h': 1080, 'dw': 1920, 'dh': 1080}
+        with patch.object(player, '_prop', return_value=params):
+            player.set_video_fit_tracking(True)
+            player._update_video_fit()
+            params['rotate'] = 90
+            player._update_video_fit()
+            params.update(w=1280, h=720, dw=1280, dh=720, rotate=0)
+            player._update_video_fit()
+            player.set_video_fit_tracking(False)
+        self.assertEqual(changes, [True, False, True, False])
+        self.assertFalse(player.report_video_resolution)
+        player._media = None
 
     def test_bili_original_reports_one_resolution_for_each_play(self):
         self.tile.quality = 10000

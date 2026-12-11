@@ -176,6 +176,7 @@ class GeneralSettingsPage(QWidget):
         ("inherit_custom_grid_layout", "切入自定义网格时沿用原布局"),
         ("bili_live_catchup", "B 站直播默认开启自动追帧"),
         ("show_custom_grid_drag_dashes", "显示自定义网格拖动虚线"),
+        ("video_fit", "视频适应"),
     ]
 
     def __init__(self, settings: dict, parent=None):
@@ -250,6 +251,10 @@ class GeneralSettingsPage(QWidget):
                 box.setToolTip("开启时尽量沿用原布局的格子形状；关闭时按顺序填入单格。手动保存的目标预设优先。")
             if key == "show_custom_grid_drag_dashes":
                 tip = "关闭后，拖动时仍显示落点高亮和顶部提示。"
+                box.setToolTip(tip)
+                title.setToolTip(tip)
+            if key == "video_fit":
+                tip = "在格内完整显示 16:9 直播，原黑边处露出画面墙背景。"
                 box.setToolTip(tip)
                 title.setToolTip(tip)
             self._checks[key] = box
@@ -332,10 +337,10 @@ class GeneralSettingsPage(QWidget):
         viewing_row = grid.rowCount()
         self._add_bili_viewing_controls(grid, viewing_row, settings)
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (*range(viewing_row, viewing_row + 3), 1, 17, 2, 3, 4, 15, 6, 7, 13, 14, 16), False),
+            ('playback', '播放与声音', (*range(viewing_row, viewing_row + 3), 1, 18, 2, 3, 4, 15, 6, 7, 13, 17, 14, 16), False),
             ('entry_quality', '直播起播画质', quality_rows, False),
             ('following', '关注与预览', (0, 8, 9, 10, 11), False),
-            ('codecs', '编解码', (18,), False),
+            ('codecs', '编解码', (19,), False),
             ('normalization', '音量均衡', (5, row), True),
         ), anchor=self._checks['sidebar_platform_logos'])
         playback = self.sections.section('playback').grid

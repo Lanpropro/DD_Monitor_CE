@@ -225,6 +225,7 @@ class TileState:
     def set_video_active(self, active: bool) -> None:
         host = self.host
         host._player_active = active
+        host.presentation_control.sync_video_fit()
         host.video_danmaku.set_active(active or self._showing_replay())
         host.cover.setVisible(not active)
         host._layout_cover()

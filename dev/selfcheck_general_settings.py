@@ -605,6 +605,17 @@ def main():
         return
     check_entry_quality(app)
     check_custom_grid_drag_dashes()
+    assert config.DEFAULT_SETTINGS['video_fit'] is False
+    fit_page = GeneralSettingsPage({})
+    fit = fit_page._checks['video_fit']
+    assert fit_page.sections.section('playback').isAncestorOf(fit)
+    assert fit_page.values()['video_fit'] is False
+    fit.click()
+    assert fit_page.values()['video_fit'] is True
+    reopened_fit_page = GeneralSettingsPage(fit_page.values())
+    assert reopened_fit_page._checks['video_fit'].isChecked()
+    fit_page.reset()
+    assert fit_page.values()['video_fit'] is False
     assert config.DEFAULT_VOLUME == config.DEFAULT_SETTINGS['default_volume'] == 40
     assert GeneralSettingsPage({}).values()['default_volume'] == 40
     assert config.DEFAULT_SETTINGS['volume_normalization'] is False

@@ -1,6 +1,6 @@
 """Tile presentation; mutable state and Qt ownership stay with Tile."""
 import sys
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QPainterPath, QPainterPathStroker, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
 from . import layouts, theme
@@ -290,14 +290,32 @@ class TilePresentation:
         return bool(not host.property('pictureInPicture')
                     and getattr(host.window(), 'settings', {}).get('windowed_transparent_controls', False))
 
+    def video_fit_active(self) -> bool:
+        host = self.host
+        if (not host._player_active or host.property('fullscreen') or host.property('pictureInPicture')
+                or host.state_control._showing_replay()):
+            return False
+        player = getattr(host.window(), 'players', {}).get(host)
+        return bool(getattr(player, 'video_fits_16_9', False))
+
+    def sync_video_fit(self) -> None:
+        if bool(self.host.property('videoAdapted')) != self.video_fit_active():
+            self.host._layout_areas()
+
     def layout_video_area(self) -> tuple[int, int]:
         host = self.host
         fullscreen = bool(host.property('fullscreen'))
         inset = 0 if fullscreen or (host.wall_seamless and not host.property('dropActive')) else 1
         reserved = inset if fullscreen or self.windowed_bar_over_video() else TILE_BAR_HEIGHT
         video_height = max(1, host.height() - reserved)
-        host.video.setGeometry(inset, inset, max(1, host.width() - inset * 2),
-                               max(1, video_height - inset))
+        area = QRect(inset, inset, max(1, host.width() - inset * 2), max(1, video_height - inset))
+        if host.property('videoAdapted'):
+            width, height = area.width(), area.height()
+            fit_width = min(width, max(1, round(height * 16 / 9)))
+            fit_height = min(height, max(1, round(width * 9 / 16)))
+            area = QRect(inset + (width - fit_width) // 2, inset + (height - fit_height) // 2,
+                         fit_width, fit_height)
+        host.video.setGeometry(area)
         if host.volume_feedback.isVisible():
             host.volume_feedback.center_in(host.video.geometry())
         return inset, video_height
@@ -308,6 +326,10 @@ class TilePresentation:
         if getattr(host, '_presentation_changing', False):
             return
         width, height = host.width(), host.height()
+        adapted = self.video_fit_active()
+        if bool(host.property('videoAdapted')) != adapted:
+            host.setProperty('videoAdapted', adapted)
+            _repolish(host)
         scale = 1.0
         if host._status_detail or host.spinner.ad_waiting:
             natural = host.spinner.natural_size()
@@ -352,11 +374,17 @@ class TilePresentation:
         inset, video_height = self.layout_video_area()
         host._round_video()
         self.layout_hover_badges()
-        host.spinner.move(max(0, (host.video.width() - host.spinner.width()) // 2),
-                          max(8, (video_height - host.spinner.height()) // 2))
-        host.pause_overlay.move(
-            max(0, (host.video.width() - host.pause_overlay.width()) // 2),
-            max(8, (video_height - host.pause_overlay.height()) // 2))
+        if adapted:
+            area = host.video.geometry()
+            for overlay in (host.spinner, host.pause_overlay):
+                overlay.move(area.x() + max(0, (area.width() - overlay.width()) // 2),
+                             area.y() + max(0, (area.height() - overlay.height()) // 2))
+        else:
+            host.spinner.move(max(0, (host.video.width() - host.spinner.width()) // 2),
+                              max(8, (video_height - host.spinner.height()) // 2))
+            host.pause_overlay.move(
+                max(0, (host.video.width() - host.pause_overlay.width()) // 2),
+                max(8, (video_height - host.pause_overlay.height()) // 2))
         if fullscreen or windowed_overlay:
             bar_y = height - TILE_BAR_HEIGHT - inset + round(TILE_BAR_HEIGHT * host._bar_progress)
             bar_height = TILE_BAR_HEIGHT
@@ -390,7 +418,8 @@ class TilePresentation:
 
     def layout_hover_badges(self) -> None:
         host = self.host
-        host.stream_badge.move(10, 8)
+        origin = host.video.pos() if host.property('videoAdapted') else host.rect().topLeft()
+        host.stream_badge.move(origin.x() + 10, origin.y() + 8)
         host._layout_controls()
         self.layout_status_badges()
         host.time_badge.setVisible(host._elapsed_visible())
@@ -408,22 +437,23 @@ class TilePresentation:
         host._sync_stream_badge()
         # 标题浮标紧跟在 LIVE 右边，剩下的宽度让给控制条那一行
         controls_left = (video_right - 10
-                         if host.controls.y() > 20 else host.controls.x())
+                         if host.controls.y() - host.stream_badge.y() > 12 else host.controls.x())
         title_left = host.stream_badge.x() + host.stream_badge.width() + 6
         room = max(0, controls_left - title_left - 8)
         show_title = (bool(host.room.get("uname")) and room >= 110 and host._overlay_visible
                       and not host.property("pictureInPicture"))
         if show_title:
             host.title_badge.set_max_width(room)
-            host.title_badge.move(title_left, 8)
+            host.title_badge.move(title_left, host.stream_badge.y())
         host.title_badge.setVisible(show_title)
 
     def layout_time_badge(self) -> None:
         host = self.host
         video_right = host.video.geometry().right() + 1
         bottom = min(host.video.geometry().bottom() + 1, host.bottom.layout_top)
-        host.time_badge.move(max(10, video_right - host.time_badge.width() - 10),
-                             max(8, bottom - host.time_badge.height() - 10))
+        origin = host.video.pos() if host.property('videoAdapted') else host.rect().topLeft()
+        host.time_badge.move(max(origin.x() + 10, video_right - host.time_badge.width() - 10),
+                             max(origin.y() + 8, bottom - host.time_badge.height() - 10))
 
     def sync_stream_badge(self) -> bool:
         """收窄 / 显隐 LIVE 浮标，让它和右上角的控制条在同一行站得下。
@@ -443,7 +473,8 @@ class TilePresentation:
         一直保持默认的可见。
         """
         host = self.host
-        room = host.width() - 10 - host.controls.width() - 12 - 10
+        width = host.video.width() if host.property('videoAdapted') else host.width()
+        room = width - 10 - host.controls.width() - 12 - 10
         host.stream_badge.set_compact(host.stream_badge.full_width() > room)
         visible = (not host.property('pictureInPicture') and host._overlay_visible and bool(host.room.get("room_id"))
                    and host.stream_badge.width() <= room)
@@ -526,8 +557,8 @@ class TilePresentation:
             x += button.width() + 6
         width = x - 6
         host.controls.resize(width, theme.TILE_CONTROL_HEIGHT)
-        video_right = host.video.width() + 1
-        host.controls.move(max(10, video_right - width - 10), 8)
+        origin = host.video.pos() if host.property('videoAdapted') else host.rect().topLeft()
+        host.controls.move(origin.x() + max(10, host.video.width() + 1 - width - 10), origin.y() + 8)
         host._update_controls_mask()
 
     def refresh_overlay_masks(self) -> None:

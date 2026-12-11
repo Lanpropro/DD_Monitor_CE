@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, QPointF, QTimer, Qt
+from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, QPointF, QRect, QTimer, Qt
 from PySide6.QtGui import QContextMenuEvent, QImage, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
@@ -67,6 +67,68 @@ assert not any(name in sys.modules for name in (
         QTest.mouseClick(button, Qt.LeftButton)
         self.assertEqual(clicked, [True, True])
         self.assertIs(button.parentWidget(), self.owner)
+
+    def test_video_fit_uses_playback_area_and_exposes_wall_background(self):
+        from ddm.wall_widgets import WallGrid
+        from ddm.widget_support import TILE_BAR_HEIGHT
+
+        self.addCleanup(theme.apply, theme.mode())
+        theme.apply('dark')
+        room = {'room_id': '10', 'uname': 'fixture', 'live': True}
+        wall = WallGrid([room], parent=self.owner)
+        self.owner.layout().addWidget(wall)
+        self.owner.resize(1100, 820)
+        self.owner.show()
+        self.owner.settings = {}
+        tile = wall.tiles[0]
+        player = SimpleNamespace(video_fits_16_9=False)
+        self.owner.players = {tile: player}
+        tile.set_video_active(True)
+        app = QApplication.instance()
+        app.processEvents()
+        for width, height in ((760, 360), (480, 730)):
+            with self.subTest(size=(width, height)):
+                player.video_fits_16_9 = False
+                tile.presentation_control.sync_video_fit()
+                cell = QRect(20, 20, width, height)
+                tile.setGeometry(cell)
+                full = QRect(1, 1, width - 2, height - TILE_BAR_HEIGHT - 1)
+                self.assertEqual(tile.video.geometry(), full)
+                player.video_fits_16_9 = True
+                tile.presentation_control.sync_video_fit()
+                fitted = tile.video.geometry()
+                self.assertEqual(tile.geometry(), cell)
+                self.assertEqual(tile.video_danmaku.geometry(), fitted)
+                self.assertIs(self.owner.players[tile], player)
+                self.assertEqual((fitted.width() == full.width(), fitted.height() == full.height()),
+                                 (width < height, width > height))
+                self.assertAlmostEqual(fitted.width() / fitted.height(), 16 / 9, delta=.005)
+                self.assertLessEqual((fitted.center() - full.center()).manhattanLength(), 1)
+                self.assertEqual(tile.bottom.layout_top, height - TILE_BAR_HEIGHT)
+                for mode in ('dark', 'light'):
+                    theme.apply(mode)
+                    image = tile.grab().toImage()
+                    sample = image.pixelColor(round(8 * image.devicePixelRatio()),
+                                              round(8 * image.devicePixelRatio()))
+                    wall_image = wall.grab().toImage()
+                    dpr = wall_image.devicePixelRatio()
+                    self.assertEqual(sample, wall_image.pixelColor(round(8 * dpr), round(8 * dpr)))
+                tile._replay_view = SimpleNamespace(in_history=True, sync_surface=lambda: None)
+                try:
+                    tile._layout_areas()
+                    self.assertEqual(tile.video.geometry(), full)
+                finally:
+                    tile._replay_view = None
+                tile._layout_areas()
+                self.assertEqual(tile.video.geometry(), fitted)
+                tile.set_video_active(False)
+                self.assertEqual(tile.video.geometry(), full)
+                tile.set_video_active(True)
+                self.assertEqual(tile.video.geometry(), fitted)
+                player.video_fits_16_9 = False
+                tile.presentation_control.sync_video_fit()
+                self.assertEqual(tile.video.geometry(), full)
+                self.assertFalse(tile.property('videoAdapted'))
 
     def test_zero_volume_draws_mute_icon_without_changing_explicit_mute(self):
         from ddm.tile_widgets import Tile

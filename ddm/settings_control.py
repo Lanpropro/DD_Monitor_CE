@@ -279,7 +279,7 @@ class SettingsControl:
             | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu',
                                        'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
-                                       'keep_screen_awake', 'show_custom_grid_drag_dashes'})
+                                       'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit'})
         host.settings.update(updated_settings)
         if changed_keys & {'bili_viewing_report', 'bili_viewing_scope'}:
             host.bili_viewing.configure(host.settings['bili_viewing_report'], host.settings['bili_viewing_scope'])
@@ -287,6 +287,8 @@ class SettingsControl:
             host.screen_awake.set_enabled(host.settings['keep_screen_awake'])
         if 'bili_live_catchup' in changed_keys:
             host.stream_playback.apply_live_catchup_default()
+        if 'video_fit' in changed_keys:
+            host.stream_playback.apply_video_fit_setting()
         if 'fullscreen_close_action' in changed_keys and host._fullscreen_tile is not None:
             host._fullscreen_tile.controls_control.sync_close_button_tooltip()
         if changed_keys & config_module.FLOAT_GLASS_KEYS:

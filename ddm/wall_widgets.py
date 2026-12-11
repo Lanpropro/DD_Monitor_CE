@@ -662,6 +662,12 @@ class WallGrid(QWidget):
     def paint_tile_backdrop(self, tile, painter, exposed):
         controller = getattr(self.window(), 'skin_controller', None)
         if controller is None or not controller.layer.isVisible():
+            if tile.property('videoAdapted'):
+                offset = tile.mapTo(self, QPoint())
+                painter.save()
+                painter.translate(-offset)
+                self.paint_backdrop(painter, exposed.translated(offset), area=self.rect())
+                painter.restore()
             return
         layer = controller.layer
         offset = layer.mapFromGlobal(tile.mapToGlobal(QPoint()))

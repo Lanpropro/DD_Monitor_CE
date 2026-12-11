@@ -45,6 +45,7 @@ class TilePlayer(QObject):
     stateChanged = Signal(str)
     pictureActivity = Signal()
     videoResolutionChanged = Signal(str)
+    videoFitChanged = Signal()
     autoQualityRequested = Signal(int)
     decoderFallback = Signal(str)
 
@@ -103,6 +104,8 @@ class TilePlayer(QObject):
         self.state_generation = 0
         self.player = None
         self.report_video_resolution = False
+        self._track_video_fit = False
+        self.video_fits_16_9 = False
         self._reported_video_resolution = ''
         self.decode_mode = "none" if self.silent else "auto"
         self._decode_key = None
@@ -255,6 +258,7 @@ class TilePlayer(QObject):
         self.stream_profile = self._play_request[1] if caption_playback is not None else profile
         session_id = self.play_session = uuid.uuid4().hex[:8]
         self._reported_video_resolution = ''
+        self._set_video_fit(False)
         self.source_failure = ""
         start = next((option for option in options if option.startswith("start=")), None)
         # A positioned load stays paused until replay has synchronized to the first frame.
@@ -680,6 +684,23 @@ class TilePlayer(QObject):
             self.state = state
             self.stateChanged.emit(state)
 
+    def set_video_fit_tracking(self, enabled: bool) -> None:
+        self._track_video_fit = enabled
+        if enabled and self._media is not None and self.state in ('playing', 'frozen'):
+            self._update_video_fit()
+        else:
+            self._set_video_fit(False)
+
+    def _set_video_fit(self, fits: bool) -> None:
+        if self.video_fits_16_9 != fits:
+            self.video_fits_16_9 = fits
+            self.videoFitChanged.emit()
+
+    def _update_video_fit(self) -> None:
+        from .pip_geometry import video_aspect
+        aspect = video_aspect(self)
+        self._set_video_fit(aspect is not None and math.isclose(aspect, 16 / 9, rel_tol=.001))
+
     def _check(self) -> None:
         if self.paused or self._released or self._media is None:
             return
@@ -707,6 +728,8 @@ class TilePlayer(QObject):
             self._stall_ticks = 0
             if self.state != "frozen":
                 self._set_state("playing")
+            if self._track_video_fit:
+                self._update_video_fit()
             if self.report_video_resolution:
                 params = self._prop('video-params') or {}
                 width, height = params.get('w'), params.get('h')

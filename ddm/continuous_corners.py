@@ -437,9 +437,10 @@ class SurfaceFilter(QObject):
                 self.cache.pop(widget, None)
         elif kind == QEvent.Paint and not widget.property('customControlSurface'):
             values = self.values(widget)
-            if not widget.property('tileButton') and any(key.endswith('radius') for key in values):
+            adapted = widget.objectName() == 'Tile' and widget.property('videoAdapted')
+            if adapted or (not widget.property('tileButton') and any(key.endswith('radius') for key in values)):
                 with QPainter(widget) as painter:
-                    if widget.objectName() == 'Tile' and widget.property('skinBackground'):
+                    if widget.objectName() == 'Tile' and (adapted or widget.property('skinBackground')):
                         backdrop = getattr(widget.parentWidget(), 'paint_tile_backdrop', None)
                         if backdrop is not None:
                             # A native tile can repaint over its previous tinted pixels.
