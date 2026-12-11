@@ -275,7 +275,7 @@ class SidebarNavigation(QObject):
         self.bottom = QVBoxLayout()
         self.bottom.setSpacing(6)
         rail_box.addLayout(self.bottom)
-        self.monitor_button = NavigationButton('监控', 'monitor', self.rail)
+        self.monitor_button = NavigationButton('主播监控', 'monitor', self.rail)
         self.monitor_button.setProperty('dockRail', True)
         from .sidebar_monitor_menu import StreamerMonitorMenu
         self.monitor_menu = StreamerMonitorMenu(self.monitor_button)
@@ -585,13 +585,9 @@ class SidebarNavigation(QObject):
             button.set_navigation_mode(True)
             button.show()
         for button in (sidebar.notification_button, sidebar.appearance_button):
-            motion_kind = 'notification' if button is sidebar.notification_button else 'appearance'
-            style_changed = (button.property('dockMotion') != motion_kind
-                             or button.property('dockRail') is not True
+            style_changed = (button.property('dockRail') is not True
                              or button.objectName() != 'NavigationButton'
                              or button.property('sidebarCompact') is not False)
-            attach(button)
-            button.setProperty('dockMotion', motion_kind)
             button.setProperty('dockRail', True)
             button.setObjectName('NavigationButton')
             button.setProperty('sidebarCompact', False)
