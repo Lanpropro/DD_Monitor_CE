@@ -42,7 +42,7 @@ class RecoveryTests(unittest.TestCase):
         self.recovery.schedule_retry(self.tile)
         detail = self.recovery.feedback_detail(self.tile)
         self.assertIn('网络', detail)
-        self.tile.set_status.assert_called_with('断流，10 秒后重连（第 2 次）', detail=detail)
+        self.tile.set_status.assert_called_with('断流，5 秒后重连（第 2 次）', detail=detail)
         self.recovery.cancel_retry(self.tile)
         self.assertEqual(self.recovery.feedback_detail(self.tile), detail)
         self.recovery.record_failure(self.tile, reason='unknown failure')
@@ -75,17 +75,26 @@ class RecoveryTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.output.stop()
 
-    def test_backoff_and_success_reset(self):
-        for delay in (5000, 10000, 20000, 40000, 60000, 60000):
+    def test_bilibili_backoff_and_success_reset(self):
+        delays = (1000, 5000, 10000, 20000, 40000, 60000, 60000)
+        for delay in delays:
             self.recovery.schedule_retry(self.tile)
             timer = self.recovery.retry_timers[self.tile]
             self.assertIs(timer.parent(), self.recovery)
             self.assertEqual(timer.interval(), delay)
             timer.timeout.emit()
-        self.assertEqual(self.host.start_tile.call_count, 6)
+        self.assertEqual(self.host.start_tile.call_count, len(delays))
         self.recovery.reset_retry_after_playing(self.tile)
         self.recovery.schedule_retry(self.tile)
-        self.assertEqual(self.recovery.retry_timers[self.tile].interval(), 5000)
+        self.assertEqual(self.recovery.retry_timers[self.tile].interval(), 1000)
+
+    def test_other_platforms_keep_existing_backoff(self):
+        self.tile.room['room_id'] = 'youtube:fixture'
+        for delay in (5000, 10000, 20000, 40000, 60000, 60000):
+            self.recovery.schedule_retry(self.tile)
+            timer = self.recovery.retry_timers[self.tile]
+            self.assertEqual(timer.interval(), delay)
+            timer.timeout.emit()
 
     def test_huya_eof_and_stable_playback_generation(self):
         self.tile.room['room_id'] = 'huya:fixture'
@@ -180,6 +189,7 @@ class RecoveryTests(unittest.TestCase):
             tile = window.wall.tiles[0]
             window._schedule_retry(tile)
             timer = window._retry_timers[tile]
+            self.assertEqual(timer.interval(), 1000)
             player = Mock()
             window.players[tile] = player
             with patch.object(window.plugins, 'emit') as emit:

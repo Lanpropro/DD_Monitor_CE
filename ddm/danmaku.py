@@ -4,16 +4,20 @@ blivedm 是异步库，这里把它放进 QThread 里跑一个独立的事件循
 收到的消息通过 Qt 信号回到界面线程（跨线程发信号本身是安全的）。
 """
 import asyncio
+from contextlib import AsyncExitStack, asynccontextmanager
 import http.cookies
 import json
 import logging
+import random
 import sys
 import threading
+import time
 
 from PySide6.QtCore import QThread, Signal
 
 from . import bili
 from . import config as config_module
+from .bili_request_policy import RequestPaused, policy
 from .super_chat_model import normalize as normalize_super_chat
 
 # blivedm 在原仓库根目录，独立版也放在项目根目录
@@ -136,12 +140,60 @@ class _Client(_ClientBase):
         self._authenticated = False
         self._auth_failed = False
         self._stopping = False
+        self._authenticated_at = None
+        self._consecutive_retries = 0
+        self._paused_until = 0.0
+        self.set_reconnect_policy(self._reconnect_delay)
+
+    def _reconnect_delay(self, _attempt, _total):
+        self._consecutive_retries += 1
+        remaining = self._paused_until - time.monotonic()
+        if remaining > 0:
+            return remaining + random.uniform(0, 1)
+        if self._consecutive_retries == 1:
+            return 1.0
+        delay = 2 ** min(self._consecutive_retries - 1, 5)
+        return delay + random.uniform(0, delay / 2)
+
+    def _pause_connection(self, error):
+        self._auth_failed = True
+        self._need_init_room = True
+        if not error.verification:
+            self._paused_until = time.monotonic() + error.remaining
+        if self._on_status is not None:
+            self._on_status(str(error))
+        return aiohttp.ClientConnectionError(str(error))
+
+    @asynccontextmanager
+    async def _uid_request(self):
+        async with policy.async_slot("account"):
+            async with super()._uid_request() as response:
+                yield response
+
+    def _inspect_uid_response(self, response, payload=None):
+        policy.inspect("account", response.status, response.headers, payload)
+
+    @asynccontextmanager
+    async def _open_websocket(self, retry_count):
+        async with AsyncExitStack() as connection:
+            try:
+                async with policy.async_slot("danmaku"):
+                    try:
+                        websocket = await connection.enter_async_context(super()._open_websocket(retry_count))
+                    except aiohttp.WSServerHandshakeError as error:
+                        policy.inspect("danmaku", error.status, error.headers)
+                        raise
+            except RequestPaused as error:
+                raise self._pause_connection(error) from error
+            yield websocket
 
     async def init_room(self) -> bool:
         """UID、设备 Cookie、token 和 WebSocket 来自同一个会话快照。"""
         if self._uid is None:
             try:
                 ready = await self._init_uid()
+            except RequestPaused as error:
+                raise self._pause_connection(error) from error
             except (aiohttp.ClientError, OSError, ValueError, KeyError, TypeError) as error:
                 raise aiohttp.ClientConnectionError("Unable to initialize danmaku user") from error
             if not ready:
@@ -154,6 +206,8 @@ class _Client(_ClientBase):
             real_id, token, hosts = await asyncio.to_thread(
                 bili.danmaku_conf, str(self._tmp_room_id), cookies=cookies,
                 user_agent=self._session.headers.get("User-Agent", bili.UA))
+        except RequestPaused as error:
+            raise self._pause_connection(error) from error
         except (OSError, ValueError) as error:
             raise aiohttp.ClientConnectionError("Unable to load danmaku servers") from error
         if not hosts:
@@ -168,6 +222,8 @@ class _Client(_ClientBase):
     async def _init_buvid(self):
         try:
             value = await asyncio.to_thread(bili.ensure_buvid3)
+        except RequestPaused as error:
+            raise self._pause_connection(error) from error
         except (OSError, ValueError) as error:
             raise aiohttp.ClientConnectionError("Unable to initialize browser identity") from error
         cookies = http.cookies.SimpleCookie()
@@ -185,20 +241,29 @@ class _Client(_ClientBase):
 
     async def _parse_business_message(self, header, body):
         """必须等服务端鉴权响应成功，才能向界面报告“已连接”。"""
+        auth_reply = header.operation == blivedm_ws_base.Operation.AUTH_REPLY
         try:
+            if auth_reply:
+                policy.inspect("danmaku", payload=json.loads(body))
             await super()._parse_business_message(header, body)
+        except RequestPaused as error:
+            raise self._pause_connection(error) from error
         except blivedm_ws_base.AuthError:
             self._auth_failed = True
             if self._on_status is not None:
                 self._on_status("弹幕鉴权失败，准备切换服务器…")
             raise
-        if header.operation == blivedm_ws_base.Operation.AUTH_REPLY:
+        if auth_reply:
             self._authenticated = True
+            self._authenticated_at = time.monotonic()
             if self._on_status is not None:
                 self._on_status("已连接")
 
     async def _on_ws_close(self):
         was_authenticated = self._authenticated
+        if self._authenticated_at is not None and time.monotonic() - self._authenticated_at >= 15:
+            self._consecutive_retries = 0
+        self._authenticated_at = None
         await super()._on_ws_close()
         self._authenticated = False
         if self._stopping or self._on_status is None or self._auth_failed:
@@ -214,6 +279,10 @@ class _Client(_ClientBase):
 
     async def _on_before_ws_connect(self, retry_count):
         self._authenticated = False
+        try:
+            policy.check("danmaku")
+        except RequestPaused as error:
+            raise self._pause_connection(error) from error
         if retry_count:
             self._need_init_room = True  # 普通断线也刷新凭据，不等到鉴权拒绝后才换 token。
         if self._on_status is not None:
