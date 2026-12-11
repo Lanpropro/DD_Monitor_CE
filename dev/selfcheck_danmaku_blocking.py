@@ -18,6 +18,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from ddm import app as app_module, config, danmaku_actions, plugins, theme
 from ddm.danmaku_filter import event_blocked, manual_user_error, normalize_users, user_identity
+from ddm.danmaku_level_filter import SETTING as BILI_LEVEL_SETTING
 from ddm.settings_danmaku_blocking import BlockedUsersEditor
 from ddm.settings_focus import SettingsInputFocus
 from ddm.settings_danmaku import DanmakuSettingsPage
@@ -33,6 +34,56 @@ class FilterTests(unittest.TestCase):
         _Handler(events.append)._on_danmaku(SimpleNamespace(uid=0),
             SimpleNamespace(uid=1234567890123, uname='User', msg='text', dm_type=0))
         self.assertEqual(events[0]['uid'], '1234567890123')
+
+    def test_bilibili_level_adapter_distinguishes_zero_missing_and_legacy_fields(self):
+        from blivedm.models.web import DanmakuMessage
+        from ddm.danmaku import _Handler
+
+        events = []
+        handler = _Handler(events.append)
+        client = SimpleNamespace(room_id=1001, room_owner_uid=4321)
+        medal = [9, '测试牌', '主播', 0, 0, '', 0, 0, 0, 0, 0, 0, 4321]
+        info = [[0] * 16, '测试弹幕', [0] * 8, medal, [55, 0, 0, 0], [], [], 0]
+        message = DanmakuMessage.from_command(info)
+        handler._on_danmaku(client, message)
+        self.assertEqual(events[-1]['bili_fan_medal'], {'owner_uid': '4321', 'room_id': '', 'level': 9})
+        self.assertIsNone(events[-1]['bili_glory_level'])
+        message.mode_info = {'user': {'medal': {'ruid': 4321, 'level': 10, 'is_light': 1},
+                                      'wealth': {'level': 0}}, 'extra': '{"wealth_level":7}'}
+        handler._on_danmaku(client, message)
+        self.assertEqual(events[-1]['bili_fan_medal'], {'owner_uid': '4321', 'level': 10})
+        self.assertEqual(events[-1]['bili_room_id'], '1001')
+        self.assertEqual(events[-1]['bili_anchor_uid'], '4321')
+        self.assertEqual(events[-1]['bili_glory_level'], 0)
+        message.mode_info['user'] = {'medal': None, 'wealth': None}
+        handler._on_danmaku(client, message)
+        self.assertEqual(events[-1]['bili_fan_medal'], {'worn': False})
+        self.assertEqual(events[-1]['bili_glory_level'], 7)
+
+    def test_level_thresholds_use_the_source_rooms_medal_and_independent_overrides(self):
+        event = {'uid': '42', 'bili_anchor_uid': '5', 'bili_fan_medal': {'owner_uid': '5', 'level': 9}}
+        rules = {'global': {'medal': {'minimum': 10}, 'glory': 5},
+                 'rooms': {'1002': {'medal': {'minimum': 0}}, '1003': {'glory': 0}}}
+        settings = {BILI_LEVEL_SETTING: rules}
+        self.assertTrue(event_blocked(event, '1001', settings))
+        self.assertFalse(event_blocked(event, '1002', settings))
+        self.assertFalse(event_blocked(event, 'twitch:1001', settings))
+        self.assertFalse(event_blocked(dict(event, kind='gift'), '1001', settings))
+        self.assertFalse(event_blocked(dict(event, bili_room_id='1002'), '12', settings))
+        at_limit = dict(event, bili_fan_medal={'owner_uid': '5', 'level': 10}, bili_glory_level=5)
+        self.assertFalse(event_blocked(at_limit, '1001', settings))
+        self.assertTrue(event_blocked(dict(at_limit, bili_glory_level=0), '1002', settings))
+        self.assertFalse(event_blocked(dict(at_limit, bili_glory_level=0), '1003', settings))
+        self.assertTrue(event_blocked(dict(event, bili_anchor_uid='', bili_fan_medal={'room_id': 12, 'level': 9},
+                                           bili_room_id='1001'), '12', settings))
+        other_medal = dict(event, bili_anchor_uid='6')
+        self.assertFalse(event_blocked(other_medal, '1001', settings))
+        rules['global']['medal'] = {'minimum': 0, 'hide_unworn': True}
+        self.assertFalse(event_blocked(event, '1001', settings))
+        self.assertTrue(event_blocked(other_medal, '1001', settings))
+        self.assertTrue(event_blocked(dict(event, bili_fan_medal={'worn': False}), '1001', settings))
+        self.assertFalse(event_blocked(dict(event, bili_fan_medal={'level': 3}), '1001', settings))
+        self.assertFalse(event_blocked(dict(event, bili_fan_medal=None), '1001', settings))
 
     def test_platform_ids_are_independent_and_uid_survives_rename(self):
         settings = {'danmaku_blocked_users': [{'platform': 'douyin', 'uid': '42', 'uname': '旧名字'}]}
@@ -311,6 +362,21 @@ class BlockingTests(unittest.TestCase):
                 self.assertEqual(panel._blocks[-1]['platform'], platform)
                 self.assertEqual(self.emitted.call_count, 1)
 
+    def test_level_changes_refilter_mixed_danmaku_by_original_room(self):
+        panel = self.window.wall.danmaku
+        panel._linked_room_id = '1001'
+        panel.source_picker.mix.active = ('1002',)
+        first, second = object(), object()
+        self.window._danmaku_clients = {'1001': first, '1002': second}
+        event = {'uid': '42', 'bili_glory_level': 2}
+        self.window._on_danmaku_message(first, dict(event, text='主房'))
+        self.window._on_danmaku_message(second, dict(event, text='混合来源'))
+        self.assertEqual([entry['room_id'] for entry in panel._blocks], ['1001', '1002'])
+        self.window.settings[BILI_LEVEL_SETTING] = {'rooms': {'1002': {'glory': 10}}}
+        self.window.danmaku_blocking.apply()
+        self.window._on_danmaku_message(second, dict(event, text='混合来源后续弹幕'))
+        self.assertEqual([entry['text'] for entry in panel._blocks], ['主房'])
+
     def test_left_click_user_block_retains_identity_and_removes_existing_messages(self):
         self.route('douyin:one', {'uid': '42', 'uname': '用户', 'text': 'first'})
         self.quick_action(3)
@@ -460,6 +526,59 @@ class BlockingTests(unittest.TestCase):
             page.reset()
             dialog.auto_save.flush()
             self.assertEqual(self.window.settings['danmaku_block_words'], [])
+        finally:
+            dialog.auto_save.stop()
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_level_settings_scope_autosave_reopen_reset_and_fit(self):
+        rooms = {'1001': {'name': '测试主播'}, 'twitch:test': {'name': '其他平台'}}
+        with patch.object(self.window.settings_control, 'streamer_rooms', return_value=rooms):
+            dialog = self.window._create_settings_dialog()
+        try:
+            dialog.show()
+            dialog.nav.setCurrentRow(2)
+            APP.processEvents()
+            page = dialog._loaded_pages[2]
+            editor = page.bili_levels
+            self.assertEqual(editor.scope.count(), 2)
+            self.assertEqual(editor.medal_mode.currentData(), 'off')
+            self.assertEqual(editor.glory_mode.currentData(), 'off')
+            editor.medal_mode.setCurrentIndex(editor.medal_mode.findData('on'))
+            editor.medal_minimum.setValue(10)
+            editor.scope.setCurrentIndex(editor.scope.findData('1001'))
+            self.assertEqual(editor.medal_mode.currentData(), 'inherit')
+            self.assertEqual(editor.glory_mode.currentData(), 'inherit')
+            editor.medal_mode.setCurrentIndex(editor.medal_mode.findData('off'))
+            editor.glory_mode.setCurrentIndex(editor.glory_mode.findData('on'))
+            editor.glory_minimum.setValue(8)
+            dialog.auto_save.flush()
+            expected = {'global': {'medal': {'minimum': 10}},
+                        'rooms': {'1001': {'medal': {'minimum': 0}, 'glory': 8}}}
+            self.assertEqual(self.window.settings[BILI_LEVEL_SETTING], expected)
+            with patch.dict(os.environ):
+                os.environ.pop('DDM_NO_SAVE', None)
+                config.save(self.window.current_state(), raise_errors=True)
+                saved = config.load()['settings']
+            reopened = DanmakuSettingsPage(saved)
+            try:
+                self.assertEqual(reopened.values()[BILI_LEVEL_SETTING], expected)
+                other = reopened.bili_levels
+                other.scope.setCurrentIndex(other.scope.findData('1001'))
+                self.assertEqual(other.glory_minimum.value(), 8)
+                self.assertEqual(other.medal_mode.currentData(), 'off')
+                reopened.show()
+                for width in (420, 1050):
+                    reopened.resize(width, 750)
+                    APP.processEvents()
+                    self.assertEqual(reopened.scroll.horizontalScrollBar().maximum(), 0)
+                    self.assertLess(other.medal_mode.geometry().right(), other.width())
+            finally:
+                reopened.close()
+                reopened.deleteLater()
+            page.reset()
+            dialog.auto_save.flush()
+            self.assertEqual(self.window.settings[BILI_LEVEL_SETTING], {})
         finally:
             dialog.auto_save.stop()
             dialog.close()

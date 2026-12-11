@@ -14,6 +14,7 @@ from PySide6.QtCore import QThread, Signal
 
 from . import bili
 from . import config as config_module
+from .danmaku_level_filter import identity, level_number
 from .super_chat_model import normalize as normalize_super_chat
 
 # blivedm 在原仓库根目录，独立版也放在项目根目录
@@ -151,9 +152,9 @@ class _Client(_ClientBase):
         cookies = {name: cookie.value for name, cookie in
                    self._session.cookie_jar.filter_cookies(yarl.URL(blivedm.clients.web.UID_INIT_URL)).items()}
         try:
-            real_id, token, hosts = await asyncio.to_thread(
+            real_id, token, hosts, owner = await asyncio.to_thread(
                 bili.danmaku_conf, str(self._tmp_room_id), cookies=cookies,
-                user_agent=self._session.headers.get("User-Agent", bili.UA))
+                user_agent=self._session.headers.get("User-Agent", bili.UA), include_owner=True)
         except (OSError, ValueError) as error:
             raise aiohttp.ClientConnectionError("Unable to load danmaku servers") from error
         if not hosts:
@@ -161,6 +162,7 @@ class _Client(_ClientBase):
                 self._on_status("拿不到弹幕服务器，准备重试…（网络或风控问题）")
             raise aiohttp.ClientConnectionError("No danmaku servers available")
         self._room_id = real_id or self._tmp_room_id
+        self._room_owner_uid = owner
         self._host_server_list = list(hosts)
         self._host_server_token = token or None
         return True
@@ -242,6 +244,8 @@ class _Handler(_HandlerBase):
         emotes = emotes if isinstance(emotes, dict) else {}
         inline_emoji = {text: item["url"] for text, item in emotes.items()
                         if isinstance(item, dict) and isinstance(item.get("url"), str)}
+        user = mode_info.get('user') if isinstance(mode_info, dict) else None
+        user = user if isinstance(user, dict) else {}
         self._emit({
             "kind": "danmaku",
             "uid": str(getattr(message, 'uid', '') or ''),
@@ -252,6 +256,10 @@ class _Handler(_HandlerBase):
             "self_sent": bool(getattr(client, "uid", 0)) and str(client.uid) == str(
                 getattr(message, "uid", "")),
             "medal": _medal_info(message),
+            "bili_room_id": identity(getattr(client, 'room_id', None)),
+            "bili_anchor_uid": identity(getattr(client, 'room_owner_uid', None)),
+            "bili_fan_medal": _filter_medal(message, user),
+            "bili_glory_level": _glory_level(user, extra),
             "emoticon": emoticon.get("url", "") if isinstance(emoticon, dict) else "",
             "emoticons": inline_emoji,
             "bilibili_inline_emoji": bool(inline_emoji),
@@ -304,6 +312,30 @@ class _Handler(_HandlerBase):
             "kind": "super_chat_delete",
             "ids": [str(chat_id) for chat_id in (ids or [])],
         })
+
+
+def _filter_medal(message, user):
+    if 'medal' in user:
+        medal = user['medal']
+        if medal is None or (isinstance(medal, dict) and medal.get('is_light') in (0, '0')):
+            return {'worn': False}
+        if isinstance(medal, dict):
+            return {'owner_uid': identity(medal.get('ruid')), 'level': level_number(medal.get('level'))}
+        return None
+    if not hasattr(message, 'medal_name'):
+        return None
+    if not message.medal_name:
+        return {'worn': False}
+    return {'owner_uid': identity(getattr(message, 'medal_owner_uid', None)),
+            'room_id': identity(getattr(message, 'medal_room_id', None)),
+            'level': level_number(getattr(message, 'medal_level', None))}
+
+
+def _glory_level(user, extra):
+    wealth = user.get('wealth')
+    if isinstance(wealth, dict) and (level := level_number(wealth.get('level'))) is not None:
+        return level
+    return level_number(extra.get('wealth_level')) if isinstance(extra, dict) else None
 
 
 def _medal_info(message) -> dict:

@@ -106,7 +106,7 @@ class SettingsDialog(SettingsWindow):
             PAGE_INDEX['diagnostics']: lambda: DiagnosticsPage(settings, self),
             PAGE_INDEX['streamer_defaults']: lambda: StreamerDefaultsPage(settings, streamer_rooms or {}),
             1: lambda: AppearanceSettingsPage(settings, skin_controller=getattr(parent, 'skin_controller', None)),
-            2: lambda: DanmakuSettingsPage(settings),
+            2: lambda: DanmakuSettingsPage(settings, streamer_rooms=streamer_rooms),
             3: lambda: self._recording_settings_page(settings),
             4: lambda: NotificationSettingsPage(settings),
             5: lambda: ShortcutSettingsPage(self._initial_shortcuts, settings=settings),
