@@ -1849,6 +1849,57 @@ class PaneDanmakuTests(unittest.TestCase):
                 self.assertIs(panes.target(panel), video)
                 self.assertEqual(wall.layout_ratios()[layout]['grid'], grid.cells())
 
+    def test_custom_grid16_exchanges_a_large_video_with_four_small_videos(self):
+        from ddm import snap_grid, snap_grid_moves
+
+        rooms = [dict(room_id=str(1001 + i), uname=f'主播 {i + 1}', live=i < 2) for i in range(6)]
+        window = self.window(rooms, offscreen=True, layout_id='custom_grid16')
+        wall, session = window.wall, window.sidebar.drag_session
+        grid, video = wall.snap_grid, wall.tiles[0]
+        small = {1: (2, 0, 1, 1), 2: (2, 1, 1, 1), 3: (3, 0, 1, 1), 4: (3, 1, 1, 1)}
+        source, target = (0, 0, 2, 2), (2, 0, 2, 2)
+        before = snap_grid_moves.apply(4, grid.cells(), {0: source, **small, 5: (1, 3, 1, 1)}, grid.occupied())
+        self.assertIsNotNone(before)
+        grid._commit(before)
+        units = grid.drag_units()
+        tiles = tuple(wall.tiles[:6])
+        room_ids = [tile.room['room_id'] for tile in tiles]
+        saved = QSignalSpy(wall.layoutRatiosChanged)
+        mime = QMimeData()
+        mime.setData(TILE_MIME, video.room['room_id'].encode())
+        press = video.mapFrom(wall, units[0].center())
+        self.assertTrue(grid.mark_drag(mime, video, press))
+
+        with patch('ddm.sidebar_drag.widget_at', return_value=video) as hit:
+            try:
+                self.assertTrue(session.start(video, mime, QPixmap(), QPoint(), video.mapToGlobal(press)))
+                session.position = wall.mapToGlobal(units[4].center())
+                session._update_target()
+                self.assertEqual(grid.guide.action, 'avoid')
+                self.assertEqual(len(grid.guide.secondary), 2)
+
+                hit.return_value = tiles[1].video
+                for point in (units[8].topLeft() + QPoint(4, 4), units[8].center()):
+                    session.position = wall.mapToGlobal(point)
+                    session._update_target()
+                    self.assertEqual(grid.guide.action, 'swap')
+                    self.assertEqual(grid.guide.target, units[8].united(units[13]))
+                    self.assertEqual(grid.guide.secondary, (units[0].united(units[5]),))
+                    self.assertEqual(grid.cells(), before)
+                self.assertTrue(session.finish())
+            finally:
+                session.cancel()
+
+        expected = list(before)
+        expected[0] = target
+        for index, (row, col, height, width) in small.items():
+            expected[index] = (row - 2, col, height, width)
+        self.assertEqual(grid.cells(), expected)
+        self.assertEqual(snap_grid.validate(4, expected), expected)
+        self.assertEqual(saved.count(), 1)
+        self.assertEqual(tuple(wall.tiles[:6]), tiles)
+        self.assertEqual([tile.room['room_id'] for tile in tiles], room_ids)
+
     def test_video_drop_in_legacy_layout_can_relink_or_swap_without_relinking(self):
         window = self.wall_window()
         wall, panes = window.wall, window.wall.pane_danmaku

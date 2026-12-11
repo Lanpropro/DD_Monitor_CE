@@ -483,6 +483,17 @@ class WallSnapGrid:
         immovable = {panes.cells_for(i) for panel in panes.floating if (i := panes.panel_cell(panel)) is not None}
         if members in immovable:
             return None
+        footprint = snap_grid.tiles_in(target)
+        hits = {group: rect for group, rect in others.items() if footprint & snap_grid.tiles_in(rect)}
+        if (source[2:] == (2, 2) and index not in bindings and len(hits) == 4
+                and all(rect[2:] == (1, 1) and group[0] not in bindings for group, rect in hits.items())):
+            # The four videos fill the target exactly, so move them together into the old footprint.
+            small_tiles = [group[0] for group in hits]
+            changes = snap_grid_moves.translate(cells, small_tiles, target, source)
+            changes[index] = target
+            if (result := snap_grid_moves.apply(self.size, cells, changes, occupied)) is not None:
+                return _BlockMove(source, target, result, 'swap', (source,))
+
         wall = self.wall
         for group, rect in others.items():
             pixel = snap_grid.geometry(self.size, [rect], wall._corner_area(), wall.grid.spacing())[0]
@@ -501,8 +512,6 @@ class WallSnapGrid:
                         return _BlockMove(source, first, result, 'swap', (second,))
             return _BlockMove(source, rect, None, 'blocked')
 
-        footprint = snap_grid.tiles_in(target)
-        hits = {group: rect for group, rect in others.items() if footprint & snap_grid.tiles_in(rect)}
         if immovable.intersection(hits):
             return _BlockMove(source, target, None, 'blocked')
         changes = snap_grid_moves.translate(cells, members, source, target)

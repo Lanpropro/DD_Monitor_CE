@@ -61,7 +61,10 @@ class SnapGridGuide(QWidget):
                     painter.drawRect(QRectF(rect).adjusted(2, 2, -2, -2))
             accent = theme.qcolor(theme.ACCENT)
             painter.setPen(QPen(accent, 2, Qt.DashLine))
-            for rect in (*self.secondary, self.block_source):
+            outlines = self.secondary
+            if self.block_source is not None and self.block_source not in outlines:
+                outlines = (*outlines, self.block_source)
+            for rect in outlines:
                 if rect is not None:
                     painter.drawRoundedRect(QRectF(rect).adjusted(4, 4, -4, -4), 7, 7)
             if self.action == 'blocked':
