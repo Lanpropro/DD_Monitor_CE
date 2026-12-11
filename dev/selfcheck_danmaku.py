@@ -3,6 +3,7 @@ import asyncio
 import os
 import sys
 import time
+from concurrent.futures import Future
 from unittest.mock import patch
 
 import aiohttp
@@ -17,7 +18,7 @@ os.environ.setdefault("DDM_NO_SAVE", "1")
 
 from ddm import bili, theme  # noqa: E402
 from ddm import app as app_module  # noqa: E402
-from ddm import danmaku_widgets as widgets_module  # noqa: E402
+from ddm import danmaku_document  # noqa: E402
 from ddm.app import MainWindow  # noqa: E402
 from ddm.danmaku import _Client, blivedm_ws_base  # noqa: E402
 
@@ -51,17 +52,11 @@ class FakeDanmakuClient(QThread):
         self._stop = True
 
 
-class FakeImageLoader(QThread):
-    """顶掉表情下载：不联网，测试里手动把图塞进去。"""
-
-    loaded = Signal(str, QPixmap)
-
-    def __init__(self, items, parent=None, subdir="avatars"):
-        super().__init__(parent)
-        self.items = dict(items)
-
-    def run(self) -> None:
-        return
+def skip_emoticon_download(_pool, _url):
+    """测试里手动把图塞进去。"""
+    future = Future()
+    future.set_result(None)
+    return future
 
 
 class FakeSuperChatSnapshot(QThread):
@@ -177,7 +172,7 @@ def main() -> None:
     app_module.SuperChatSnapshot = FakeSuperChatSnapshot
     MainWindow.refresh_status = lambda self: None
     MainWindow.refresh_stats = lambda self: None
-    widgets_module.AvatarLoader = FakeImageLoader      # 表情图不真的去下
+    danmaku_document.queue_panel_emoticon = skip_emoticon_download
     FakeDanmakuClient.instances = []
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.qss())

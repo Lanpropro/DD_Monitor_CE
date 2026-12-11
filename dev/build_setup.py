@@ -12,12 +12,13 @@ from ddm.update_install import MANIFEST, PROTECTED, relative_path
 from ddm.legacy_cleanup import INVENTORY
 from ddm.data_paths import INSTALL_MARKER
 from ddm.version import DISPLAY_NAME, VERSION
+from ddm.windows_exe_icons import HELPER_NAME
 
 APP_ID = 'DDMonitorCE'
 PROGRAM_DIRS = {'_internal', 'assets', 'ffmpeg-license', 'mpv-license'}
 PROGRAM_FILES = {f'{DISPLAY_NAME}.exe', 'ffmpeg.exe', 'ddm-build.json', 'LICENSE',
                  'NOTICE.md', f'RELEASE-v{VERSION}.md', '运行说明.txt', INVENTORY,
-                 'DDMonitorDiagnostics.exe', '诊断工具说明.md'}
+                 'DDMonitorDiagnostics.exe', '诊断工具说明.md', HELPER_NAME}
 PORTABLE_ONLY = {'运行说明.txt'}
 # Only files written by config.py / AccountStore for the bundled platforms.
 PERSONAL_FILES = ['utils/config.json', 'utils/config.json.bak'] + [
@@ -99,7 +100,8 @@ def write_script(payload, work, output):
                        f"Check: ProgramFileChanged('{name}', '{hashes[name]}')")
     # Install this early-stored file before the payload to avoid a second seek.
     entries.insert(2, f'Source: {quote(helper)}; DestDir: "{{app}}"; '
-                   'DestName: "DDMonitorUninstall.exe"; Flags: ignoreversion')
+                   'DestName: "DDMonitorUninstall.exe"; Flags: ignoreversion; '
+                   'BeforeInstall: RecheckProgramFileLocks')
     entries.append(f'Source: {quote(inventory)}; DestDir: "{{app}}"; Flags: ignoreversion')
     entries.append(f'Source: {quote(marker)}; DestDir: "{{app}}"; Flags: ignoreversion')
     entries.append(f'Source: {quote(ROOT / "dev/installer/ChineseSimplified-LICENSE.txt")}; '
@@ -141,9 +143,10 @@ WizardImageBackColor=#202225
 WizardSmallImageBackColor=#202225
 DisableWelcomePage=no
 WizardSizePercent=110
-Compression=lzma2/fast
+Compression=lzma2/normal
 SolidCompression=yes
-CloseApplications=no
+CloseApplications=yes
+CloseApplicationsFilter=*
 RestartApplications=no
 SetupLogging=no
 
@@ -162,17 +165,20 @@ Name: desktopicon; Description: "创建桌面快捷方式"; Flags: unchecked
 {chr(10).join(entries)}
 
 [Icons]
-Name: "{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Check: CanCreateShortcut('{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}.lnk')
-Name: "{{autodesktop}}\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Tasks: desktopicon; Check: CanCreateShortcut('{{autodesktop}}\\{DISPLAY_NAME}.lnk')
+Name: "{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; IconFilename: "{{app}}\\assets\\favicon.ico"; Check: CanCreateShortcut('{{autoprograms}}\\DDMonitorCE\\{DISPLAY_NAME}.lnk')
+Name: "{{autodesktop}}\\{DISPLAY_NAME}"; Filename: "{{app}}\\{DISPLAY_NAME}.exe"; IconFilename: "{{app}}\\assets\\favicon.ico"; Tasks: desktopicon; Check: CanCreateShortcut('{{autodesktop}}\\{DISPLAY_NAME}.lnk')
 Name: "{{autoprograms}}\\DDMonitorCE\\卸载 {DISPLAY_NAME}"; Filename: "{{uninstallexe}}"; Check: CanCreateShortcut('{{autoprograms}}\\DDMonitorCE\\卸载 {DISPLAY_NAME}.lnk')
 
 [Run]
+Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Parameters: "--refresh-shortcut-icons common"; Flags: runhidden; Check: IsAdminInstallMode
+Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Parameters: "--refresh-shortcut-icons"; Flags: runhidden runasoriginaluser
 Filename: "{{app}}\\{DISPLAY_NAME}.exe"; Description: "启动 {DISPLAY_NAME}"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
 var
   RemovePersonalData, CleanupFailed: Boolean;
   PersonalDataDir: String;
+  LockedProgramFiles: TArrayOfString;
 
 function QuoteProcessPath(Value: String): String;
 var
@@ -311,14 +317,36 @@ begin
   end;
 end;
 
+function OpenProgramFileError(Name: String): LongWord;
+var
+  Handle: THandle;
+begin
+  // Ask for write/delete access without changing or truncating the file.
+  Handle := OpenProgramFile(Name, $40010000, 7, 0, 3, $80, 0);
+  if Handle = THandle(-1) then
+    Result := DLLGetLastError
+  else begin
+    Result := 0;
+    CloseProgramFile(Handle);
+  end;
+end;
+
+function ProgramFileAccessMessage(Name: String; ErrorCode: LongWord): String;
+begin
+  Result := '无法覆盖程序文件：' + Name + #13#10 +
+    'Windows 错误 ' + IntToStr(ErrorCode) + '。' + #13#10 +
+    '请完全退出 DD监控室CE（包括托盘和设置进程）后重试。' + #13#10 +
+    '若仍失败，请检查该文件的访问权限和安全软件拦截记录。';
+end;
+
 function ProgramFilesError: String;
 var
   Names: TArrayOfString;
-  Index: Integer;
+  Index, LockIndex: Integer;
   Name, RelativeName, ExpectedHash: String;
-  Handle: THandle;
   Attr, ErrorCode: LongWord;
 begin
+  SetArrayLength(LockedProgramFiles, 0);
   Result := '无法读取安装文件检查清单，安装未执行。';
   if not LoadStringsFromFile(ExpandConstant('{{tmp}}\\program-files.txt'), Names) then Exit;
   Result := '安装文件检查清单无效，安装未执行。';
@@ -336,21 +364,41 @@ begin
       Result := '程序文件设置了只读属性，无法覆盖：' + Name + #13#10 +
         '请检查该文件的只读属性后重试，无需删除原安装目录。';
       if (Attr and 1) <> 0 then Exit;
-      // Open existing files for write/delete without changing or truncating them.
-      Handle := OpenProgramFile(Name, $40010000, 7, 0, 3, $80, 0);
-      if Handle = THandle(-1) then begin
-        ErrorCode := DLLGetLastError;
-        Result := '无法覆盖程序文件：' + Name + #13#10 +
-          'Windows 错误 ' + IntToStr(ErrorCode) + '。' + #13#10 +
-          '请完全退出 DD监控室CE（包括托盘和设置进程）后重试。' + #13#10 +
-          '若仍失败，请检查该文件的访问权限和安全软件拦截记录；安装尚未开始。';
+      ErrorCode := OpenProgramFileError(Name);
+      // Restart Manager runs after PrepareToInstall and before the first file copy.
+      if (ErrorCode = 32) or (ErrorCode = 33) then begin
+        LockIndex := GetArrayLength(LockedProgramFiles);
+        SetArrayLength(LockedProgramFiles, LockIndex + 1);
+        LockedProgramFiles[LockIndex] := Name;
+      end else if ErrorCode <> 0 then begin
+        Result := ProgramFileAccessMessage(Name, ErrorCode);
         Log(Result);
         Exit;
       end;
-      CloseProgramFile(Handle);
     end;
   end;
   Result := '';
+end;
+
+procedure RecheckProgramFileLocks;
+var
+  Index: Integer;
+  Name, Error: String;
+  ErrorCode: LongWord;
+begin
+  for Index := 0 to GetArrayLength(LockedProgramFiles) - 1 do begin
+    Name := LockedProgramFiles[Index];
+    if not SafePath(Name) then
+      Error := '程序文件包含链接，安装未执行：' + Name
+    else begin
+      ErrorCode := OpenProgramFileError(Name);
+      if ErrorCode = 0 then Continue;
+      Error := ProgramFileAccessMessage(Name, ErrorCode);
+    end;
+    Log(Error);
+    SuppressibleMsgBox(Error, mbError, MB_OK, IDOK);
+    Abort;
+  end;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;

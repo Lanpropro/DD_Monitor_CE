@@ -119,15 +119,14 @@ class BLiveClient(ws_base.WebSocketClientBase):
             return True
 
         try:
-            async with self._session.get(
-                UID_INIT_URL,
-                headers={'User-Agent': utils.USER_AGENT},
-            ) as res:
+            async with self._uid_request() as res:
+                self._inspect_uid_response(res)
                 if res.status != 200:
                     logger.warning('room=%d _init_uid() failed, status=%d, reason=%s', self._tmp_room_id,
                                    res.status, res.reason)
                     return False
                 data = await res.json()
+                self._inspect_uid_response(res, data)
                 if data['code'] != 0:
                     if data['code'] == -101:
                         # 未登录
@@ -147,6 +146,14 @@ class BLiveClient(ws_base.WebSocketClientBase):
         except (aiohttp.ClientConnectionError, asyncio.TimeoutError):
             logger.exception('room=%d _init_uid() failed:', self._tmp_room_id)
             return False
+
+    def _uid_request(self):
+        return self._session.get(
+            UID_INIT_URL, headers={'User-Agent': utils.USER_AGENT}, timeout=aiohttp.ClientTimeout(total=10),
+        )
+
+    def _inspect_uid_response(self, response, payload=None):
+        """Optional protocol response handling for subclasses."""
 
     def _get_buvid(self):
         cookies = self._session.cookie_jar.filter_cookies(yarl.URL(BUVID_INIT_URL))

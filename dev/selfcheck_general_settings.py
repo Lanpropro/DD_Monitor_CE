@@ -24,6 +24,86 @@ def close_window(window):
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
+def check_bilibili_logo():
+    from ddm.settings_autosave_apply import apply_changes
+
+    page = GeneralSettingsPage({'sidebar_bilibili_logo': False})
+    assert page.sections.section('extensions').isAncestorOf(page.bilibili_logo)
+    assert page.plugin_controls() == {}
+    assert not page.bilibili_logo.isChecked()
+    page.reset()
+    assert page.values()['sidebar_bilibili_logo'] is True
+
+    rooms = [{'room_id': '1001', 'uname': 'B站'},
+             {'room_id': 'douyu:2002', 'uname': '斗鱼'}]
+    with patch.object(app_module.QTimer, 'singleShot'):
+        window = app_module.MainWindow(rooms[:1], [], state={
+            'plugins_enabled': [], 'settings': {'close_behavior': 'exit', 'sidebar_bilibili_logo': False}})
+    try:
+        assert window.sidebar.add_room(rooms[1])
+        bili, douyu = window.sidebar.items()
+        assert bili.platform_badge.property('showPlatform') is False
+        assert douyu.platform_badge.property('showPlatform') is True
+        apply_changes(window, {'settings': {'sidebar_bilibili_logo': True}})
+        assert bili.platform_badge.property('showPlatform') is True
+        apply_changes(window, {'settings': {'sidebar_bilibili_logo': False}})
+        assert bili.platform_badge.property('showPlatform') is False
+        assert douyu.platform_badge.property('showPlatform') is True
+        assert window.current_state()['settings']['sidebar_bilibili_logo'] is False
+    finally:
+        close_window(window)
+        page.deleteLater()
+
+
+def check_bili_viewing_report(app):
+    key = 'bili_viewing_report'
+    scope_key = 'bili_viewing_scope'
+    dialog = SettingsDialog({}, {}, preview=True)
+    try:
+        page = dialog.general_page
+        toggle = page.bili_viewing_report
+        section = page.sections.section('playback')
+        assert section.isAncestorOf(toggle)
+        assert section.grid.getItemPosition(section.grid.indexOf(toggle))[0] == 0
+        assert section.grid.getItemPosition(section.grid.indexOf(page.bili_viewing_scope))[0] == 1
+        assert toggle.accessibleName() == 'B 站观看时长上报'
+        assert page.values()[key] is False
+        assert page.values()[scope_key] == 'main'
+        requests = []
+        dialog.auto_save.requested.connect(requests.append)
+        dialog.auto_save.start()
+        page.bili_viewing_scope.buttons['all'].click()
+        toggle.click()
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == {key: True, scope_key: 'all'}
+        page.reset()
+        assert page.values()[key] is False
+        assert page.values()[scope_key] == 'main'
+    finally:
+        dialog.auto_save.stop()
+        dialog.close()
+        dialog.deleteLater()
+
+    with tempfile.TemporaryDirectory(prefix='ddm-bili-viewing-') as directory, \
+            patch.object(config, 'CONFIG_PATH', str(Path(directory) / 'config.json')), \
+            patch.dict(os.environ, {'DDM_NO_SAVE': ''}), \
+            patch.object(app_module.QTimer, 'singleShot'):
+        state = {'version': config.STATE_VERSION, 'plugins_enabled': [],
+                 'settings': {'close_behavior': 'exit', key: True, scope_key: 'all'}}
+        config.save(state, raise_errors=True)
+        window = app_module.MainWindow([], [], layout_id='1x1', state=config.load())
+        try:
+            assert window.bili_viewing.timer.isActive()
+            assert window.bili_viewing.scope == 'all'
+            window._remote_settings_saved({'settings': {key: False, scope_key: 'main'}})
+            assert not window.bili_viewing.timer.isActive()
+            assert config.load()['settings'][key] is False
+            assert config.load()['settings'][scope_key] == 'main'
+        finally:
+            close_window(window)
+            app.processEvents()
+
+
 def check_folder_collapse_mode(app):
     from ddm.ui import SegmentedControl
     from ddm.settings_autosave_apply import apply_changes
@@ -43,12 +123,17 @@ def check_folder_collapse_mode(app):
         assert grid.getItemPosition(grid.indexOf(label))[0] == grid.getItemPosition(grid.indexOf(combo))[0]
         assert [button.text() for button in combo.buttons.values()] == ['全部收起', '恢复原状']
         assert page.values()['folder_collapse_mode'] == expected
+        assert page.folder_collapse_hint.isHidden() == (expected != 'previous')
         combo.buttons['previous'].click()
         assert page.values()['folder_collapse_mode'] == 'previous'
-        assert any('仅收起本次全部展开前已收起的文件夹' in label.text()
-                   for label in page.findChildren(QLabel))
+        assert not page.folder_collapse_hint.isHidden()
+        assert '仅收起本次全部展开前已收起的文件夹' in page.folder_collapse_hint.text()
+        combo.buttons['all'].click()
+        assert page.folder_collapse_hint.isHidden()
+        combo.buttons['previous'].click()
         page.reset()
         assert page.values()['folder_collapse_mode'] == 'all'
+        assert page.folder_collapse_hint.isHidden()
         page.deleteLater()
     # The generic settings delta includes the segment buttons without worker-specific state.
     dialog = SettingsDialog({'folder_collapse_mode': 'all'}, {}, preview=True)
@@ -345,10 +430,16 @@ def main():
     app = QApplication([])
     if '--folder-mode-only' in sys.argv:
         check_folder_collapse_mode(app)
+        check_bili_viewing_report(app)
         return
     assert config.DEFAULT_VOLUME == config.DEFAULT_SETTINGS['default_volume'] == 40
     assert GeneralSettingsPage({}).values()['default_volume'] == 40
     assert config.DEFAULT_SETTINGS['volume_normalization'] is False
+    assert GeneralSettingsPage({}).values()['bili_live_catchup'] is False
+    catchup_page = GeneralSettingsPage({'bili_live_catchup': True})
+    assert catchup_page.values()['bili_live_catchup'] is True
+    catchup_page.reset()
+    assert catchup_page.values()['bili_live_catchup'] is False
     assert GeneralSettingsPage({}).values()['volume_normalization'] is False
     normalization_page = GeneralSettingsPage({'volume_normalization': True})
     assert normalization_page.values()['volume_normalization'] is True
@@ -368,12 +459,13 @@ def main():
     assert grid.indexOf(anchor) >= 0, 'Keep the released plugin insertion anchor'
     assert page.codec_editor.accessibleName() == '编解码设置'
     assert set([
-        "关注列表刷新间隔", "新建格子初始静音", "全屏只播放该路声音",
+        "关注列表刷新间隔", "新建格子初始静音", "全屏独享", "交换时声音跟随",
         "音量均衡（减小直播间音量差异）",
-        "全屏时自动收起底部控制条",
+        "全屏时自动收起控制栏",
         "自动切换紧凑列表", "自动切换数量", "紧凑关注卡片显示背景图（Banner／封面）",
         "关注栏直播预览", "显示关注栏平台 Logo",
-        "新建格子的初始音量"]).issubset(labels)
+        "格子初始音量"]).issubset(labels)
+    assert page.layout().itemAt(0).layout().count() == 1
     assert {"auto_quality", "freeze_watch", "sidebar_card_mode"}.isdisjoint(page._checks)
     values = page.values()
     assert values["auto_quality"] is False and values["sidebar_card_mode"] is False
@@ -436,6 +528,7 @@ def main():
     check_volume_normalization(app)
     check_settings_lifetime(app)
     check_codecs(app)
+    check_bilibili_logo()
     print("PASS: unified codec settings, per-window overrides, general settings and default volumes")
 
 

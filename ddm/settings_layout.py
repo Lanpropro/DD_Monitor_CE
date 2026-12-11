@@ -1,5 +1,5 @@
 """Responsive settings sections; pages keep ownership of controls and values."""
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 from .ui import SettingsSurface
 
@@ -34,6 +34,7 @@ class SettingsSection(SettingsSurface):
 class SettingsColumns(QWidget):
     """Use two columns when both cards have useful space, otherwise stack them."""
     BREAKPOINT = 760
+    columnCountChanged = Signal()
 
     def __init__(self, parent=None, *, respect_preference=True):
         super().__init__(parent)
@@ -90,6 +91,7 @@ class SettingsColumns(QWidget):
             self._arrange()
 
     def _arrange(self):
+        previous_columns = self.columns
         self.columns = self._column_count()
         while self.grid.count():
             self.grid.takeAt(0)
@@ -105,6 +107,8 @@ class SettingsColumns(QWidget):
         self.grid.setColumnStretch(0, 1)
         self.grid.setColumnStretch(1, 1 if self.columns == 2 else 0)
         self.updateGeometry()
+        if self.columns != previous_columns:
+            self.columnCountChanged.emit()
 
     def _column_count(self):
         from . import theme

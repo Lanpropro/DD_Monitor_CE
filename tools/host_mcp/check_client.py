@@ -38,7 +38,8 @@ async def check(pid):
     with tempfile.TemporaryDirectory(prefix='ddm-mcp-client-') as temporary:
         root = Path(temporary)
         checkout = Path(__file__).resolve().parents[2]
-        for name in ('tools/host_mcp/server.py', 'ddm/__init__.py', 'ddm/diagnostic_startup_request.py'):
+        for name in ('tools/host_mcp/server.py', 'tools/host_mcp/release_startup.py', 'ddm/__init__.py',
+                     'ddm/data_paths.py', 'ddm/update_version.py', 'ddm/version.py', 'ddm/diagnostic_startup_request.py'):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(checkout / name, path)
@@ -53,8 +54,9 @@ async def check_tools(pid, root):
         await session.initialize()
         tools = await session.list_tools()
         assert {'list_settings_pages', 'get_settings_state', 'open_settings_page', 'close_settings',
-                'measure_sidebar_interactions', 'capture_diagnostics',
-                'list_startup_diagnostics', 'prepare_startup_diagnostics'} <= {
+                'measure_sidebar_interactions', 'capture_diagnostics', 'capture_wall_buffers',
+                'remove_wall_slots', 'undo_wall_removal',
+                'list_startup_diagnostics', 'prepare_startup_diagnostics', 'measure_release_startup'} <= {
             tool.name for tool in tools.tools}
 
         async def call(name, **arguments):
@@ -63,6 +65,8 @@ async def check_tools(pid, root):
             return json.loads(result.content[0].text)
 
         assert pid in (await call('list_instances'))['pids']
+        invalid_build = await session.call_tool('measure_release_startup', {'build': '../outside'})
+        assert invalid_build.isError and 'directory name' in invalid_build.content[0].text
         modes = (await call('list_startup_diagnostics'))['modes']
         assert {'window-resize', 'settings-scroll', 'douyu-deep'} <= set(modes)
         assert (await session.call_tool('prepare_startup_diagnostics', {'mode': 'unknown'})).isError
@@ -102,7 +106,7 @@ async def check_tools(pid, root):
                         return
                     await asyncio.sleep(.05)
 
-        for entry, window, page in (('monitor', 'local', 'streamer_defaults'), ('sidebar', 'worker', 'general')):
+        for entry, window, page in (('monitor', 'worker', 'streamer_defaults'), ('sidebar', 'worker', 'general')):
             try:
                 assert (await call('open_settings_page', pid=pid, page=page, entry=entry))['accepted']
                 await wait_for(window, page)

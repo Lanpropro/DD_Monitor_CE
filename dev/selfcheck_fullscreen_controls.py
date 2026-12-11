@@ -15,6 +15,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QPushButton, QWidget
 from ddm import app as app_module, skin_parts, theme
 from ddm.dialogs import GeneralSettingsPage
+from ddm.settings_appearance import AppearanceSettingsPage
 from ddm.widgets import TimeBadge
 from dev.selfcheck_tile_fullscreen import SilentPoller
 
@@ -119,12 +120,9 @@ def check_transparent_bar(app, tile):
             tile.bottom.render(painter, QPoint(), QRegion(), QWidget.DrawWindowBackground | QWidget.DrawChildren)
             painter.end()
             assert editor.paints > 0, 'Transparent composition must include the live editor'
-            background = QImage(tile.bottom.size(), QImage.Format_ARGB32_Premultiplied)
-            background.fill(Qt.transparent)
-            painter = QPainter(background)
-            tile.bottom.render(painter, QPoint(), QRegion(), QWidget.DrawWindowBackground)
-            painter.end()
-            check_gradient(background, background.width() // 2)
+            # Sample the outer margin, clear of both editors and their backplates.
+            sample_x = image.width() - 2
+            check_gradient(image, sample_x)
             assert _icon_color(tile.pause_button).name() == '#ffffff', 'Icons must stay white in both themes'
             clicked = []
             tile.pause_button.clicked.connect(lambda: clicked.append(True))
@@ -236,6 +234,9 @@ def check_control_contrast(app, tile):
             bar = tile.bottom
             alpha = render(bar, 'transparent', QWidget.DrawWindowBackground)
             check_gradient(alpha, bar.width() // 2)
+            for button in (tile.pause_button, tile.fullscreen_button):
+                button.setAttribute(Qt.WA_UnderMouse, False)
+                app.sendEvent(button, QEvent(QEvent.Leave))
             white = render(bar, '#ffffff')
             dark = render(bar, '#101010')
             for widget in (tile.pause_button, tile.fullscreen_button):
@@ -308,6 +309,40 @@ def check_control_contrast(app, tile):
         composer.deleteLater()
 
 
+def check_native_child_panel_occludes_bar(app, window, tile):
+    bar = tile.bottom
+    panel = QWidget(window)
+    # The translation plugin uses a native child of the main window.
+    panel.setAttribute(Qt.WA_DontCreateNativeAncestors)
+    panel.setAttribute(Qt.WA_NativeWindow)
+    panel.setAttribute(Qt.WA_ShowWithoutActivating)
+    panel.resize(80, 90)
+    y = bar.height() // 2
+    left, right = QPoint(45, y), QPoint(155, y)
+
+    def place(point):
+        panel.move(window.mapFromGlobal(bar.mapToGlobal(point)) - QPoint(35, 40))
+
+    try:
+        assert bar.mask().contains(left) and bar.mask().contains(right)
+        place(left)
+        panel.show()
+        QTest.qWait(30)
+        assert not bar.mask().contains(left) and bar.mask().contains(right)
+        tile.raise_overlays()
+        assert not bar.mask().contains(left)
+        place(right)
+        QTest.qWait(30)
+        assert bar.mask().contains(left) and not bar.mask().contains(right)
+        panel.hide()
+        QTest.qWait(30)
+        assert bar.mask().contains(left) and bar.mask().contains(right)
+    finally:
+        panel.hide()
+        panel.deleteLater()
+    print('PASS: windowed native control bar clears the plugin child panel hit region')
+
+
 def check_windowed_overlay(app):
     from ddm.playback_controls import _icon_color
     from ddm.settings_autosave_apply import apply_changes
@@ -323,7 +358,9 @@ def check_windowed_overlay(app):
     window.move(-10000, -10000)
     window.resize(1280, 800)
     window.show()
-    page = GeneralSettingsPage(window.settings)
+    page = AppearanceSettingsPage(window.settings)
+    transparent_switch = page.windowed_transparent_controls
+    auto_hide_switch = page.windowed_auto_hide_controls
     first, second, empty = window.wall.tiles[:3]
     original_video = QRect(first.video.geometry())
     video_handles = [tile.video.winId() for tile in (first, second)]
@@ -334,7 +371,7 @@ def check_windowed_overlay(app):
 
     def check_bar(tile):
         bar = tile.bottom
-        assert bar.windowed_overlay and bar.isVisible()
+        assert bar.windowed_overlay and bar.controls_exposed()
         assert not bar.property('fullscreen') and not tile.property('fullscreen')
         assert bar.tile_y() == tile.height() - TILE_BAR_HEIGHT - 1
         assert tile.video.geometry().contains(QRect(1, bar.tile_y(), bar.width(), bar.height()))
@@ -347,10 +384,10 @@ def check_windowed_overlay(app):
     try:
         assert original_video.bottom() < first.bottom.tile_y()
         assert not page.values()[key]
-        assert page.sections.section('playback').isAncestorOf(page._checks[key])
-        assert not page.values()[auto_hide] and not page._checks[auto_hide].isEnabled()
-        page._checks[key].click()
-        assert page._checks[auto_hide].isEnabled()
+        assert page.sections.section('controls').isAncestorOf(transparent_switch)
+        assert not page.values()[auto_hide] and not auto_hide_switch.isEnabled()
+        transparent_switch.click()
+        assert auto_hide_switch.isEnabled()
         with patch.object(window, '_restart_codec_tile') as restart:
             apply_changes(window, {'settings': {key: page.values()[key]}})
             app.processEvents()
@@ -358,6 +395,8 @@ def check_windowed_overlay(app):
         assert window.current_state()['settings'][key]
         for tile in (first, second, empty):
             check_bar(tile)
+        if app.platformName() == 'windows':
+            check_native_child_panel_occludes_bar(app, window, first)
         with patch.object(window.room_placement, 'open_add_room') as add_room:
             assert empty.add_room_button.isVisible()
             assert (empty.add_room_button.geometry().center() - empty.video.rect().center()).manhattanLength() <= 2
@@ -459,9 +498,9 @@ def check_windowed_overlay(app):
 
             with patch.dict(window.settings, {auto_hide: True}):
                 first.set_controls_visible(False)
-                assert bar.isHidden()
+                assert not bar.controls_exposed()
                 first.set_controls_visible(True)
-                assert bar.isVisible() and not bar.mask().contains(covered)
+                assert bar.controls_exposed() and not bar.mask().contains(covered)
 
             overlap.setWidth(8)
             settings._set_occlusion(overlap)
@@ -471,7 +510,7 @@ def check_windowed_overlay(app):
             first.move(position + QPoint(12, 0))
             assert bar.mask().contains(edge)
             first.move(position)
-            assert bar.isVisible() and not bar.mask().contains(edge)
+            assert bar.controls_exposed() and not bar.mask().contains(edge)
             settings._set_occlusion(QRect(second.bottom.geometry()))
             assert first.bottom.isVisible() and second.bottom.isHidden()
             assert bar.mask().contains(covered)
@@ -480,7 +519,7 @@ def check_windowed_overlay(app):
                 settings.visible = False
                 settings.window_hwnd = 0
                 settings._set_occlusion(QRect())
-                assert second.bottom.isHidden(), 'Closing settings still respects auto-hide'
+                assert not second.bottom.controls_exposed(), 'Closing settings still respects auto-hide'
             settings._set_occlusion(QRect(), force=True)
             check_bar(first)
             check_bar(second)
@@ -495,7 +534,7 @@ def check_windowed_overlay(app):
                 dialog.move(bar.mapToGlobal(QPoint(bar.width() // 2, -100)))
                 dialog.show()
                 app.processEvents()
-                assert bar.isVisible() and not bar.mask().contains(covered), 'Local settings must clip the native bar'
+                assert bar.controls_exposed() and not bar.mask().contains(covered), 'Local settings must clip the native bar'
                 assert bar.mask().contains(exposed), 'Uncovered controls must remain available'
                 first.raise_overlays()
                 assert not bar.mask().contains(covered), 'Raising controls must keep settings clear'
@@ -523,7 +562,7 @@ def check_windowed_overlay(app):
             check_bar(second)
 
         geometry = QRect(first.video.geometry())
-        page._checks[auto_hide].click()
+        auto_hide_switch.click()
         apply_changes(window, {'settings': {auto_hide: page.values()[auto_hide]}})
         assert window.current_state()['settings'][auto_hide]
         with patch('ddm.tile_controls.QCursor.pos') as pointer, \
@@ -539,32 +578,32 @@ def check_windowed_overlay(app):
 
             point = first.video.mapToGlobal(first.video.rect().center())
             poll(second.video.mapToGlobal(second.video.rect().center()))
-            assert second.bottom.isVisible() and first.bottom.isHidden()
+            assert second.bottom.controls_exposed() and not first.bottom.controls_exposed()
             poll(point)
             check_bar(first)
-            assert second.bottom.isHidden()
+            assert not second.bottom.controls_exposed()
             clock.monotonic.return_value += first.CONTROL_IDLE_SECONDS - .1
             poll(point)
-            assert first.bottom.isVisible()
+            assert first.bottom.controls_exposed()
             with patch.object(first, 'plugin_interaction_active', return_value=True):
                 clock.monotonic.return_value += first.CONTROL_IDLE_SECONDS
                 poll(point)
-                assert first.bottom.isVisible()
+                assert first.bottom.controls_exposed()
             with patch.object(first.volume_menu, 'isVisible', return_value=True):
                 clock.monotonic.return_value += first.CONTROL_IDLE_SECONDS
                 poll(point)
-                assert first.bottom.isVisible()
+                assert first.bottom.controls_exposed()
             clock.monotonic.return_value += first.CONTROL_IDLE_SECONDS + .1
             poll(point)
-            assert first.bottom.isHidden() and second.bottom.isHidden()
-            assert empty.bottom.isHidden()
+            assert not first.bottom.controls_exposed() and not second.bottom.controls_exposed()
+            assert not empty.bottom.controls_exposed()
             empty_point = empty.video.mapToGlobal(empty.video.rect().center())
             poll(empty_point)
             check_bar(empty)
-            assert first.bottom.isHidden() and second.bottom.isHidden()
+            assert not first.bottom.controls_exposed() and not second.bottom.controls_exposed()
             clock.monotonic.return_value += empty.CONTROL_IDLE_SECONDS + .1
             poll(empty_point)
-            assert empty.bottom.isHidden() and empty.add_room_button.isVisible()
+            assert not empty.bottom.controls_exposed() and empty.add_room_button.isVisible()
             assert first.video.geometry() == geometry
             with patch.object(first._plugin_controls, 'focus_input') as focus, \
                     patch.object(first.bottom, 'activateWindow'):
@@ -577,12 +616,12 @@ def check_windowed_overlay(app):
             with patch.object(window, 'isActiveWindow', return_value=True):
                 window._wall_control_hover.sync()
             check_bar(first)
-            assert second.bottom.isHidden()
+            assert not second.bottom.controls_exposed()
 
             if app.platformName() == 'windows':
                 clock.monotonic.return_value += first.CONTROL_IDLE_SECONDS + .1
                 poll(point + QPoint(5, 0))
-                assert first.bottom.isHidden()
+                assert not first.bottom.controls_exposed()
                 with patch.object(window, '_upgrade_fullscreen_quality'), \
                         patch.object(window._fullscreen_presentation, 'enter',
                                      side_effect=lambda tile: enter(tile, QRect(-12000, -12000, 1000, 700))):
@@ -591,7 +630,7 @@ def check_windowed_overlay(app):
                 window._exit_fullscreen()
                 assert first.bottom.windowed_overlay
 
-        page._checks[auto_hide].click()
+        auto_hide_switch.click()
         apply_changes(window, {'settings': {auto_hide: page.values()[auto_hide]}})
         first.set_controls_visible(False)
         check_bar(first)
@@ -613,11 +652,119 @@ def check_windowed_overlay(app):
     print('PASS: windowed video overlay, settings, per-tile idle, controls, fullscreen and cleanup')
 
 
+def check_windowed_overlay_after_grid_redrop(app):
+    from PySide6.QtCore import QMimeData, QPointF
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+    from ddm import layouts, snap_grid
+    from ddm.sidebar_drag import ROOM_MIME
+    from ddm.widget_support import TILE_BAR_HEIGHT
+
+    room = dict(room_id='55001', uname='Fixture', live=False)
+    layout = 'custom_grid16'
+    cells = snap_grid.place(4, layouts.even_cells(4, 4), 0, (0, 3, 3, 1), {0})
+    with patch('ddm.app.QTimer.singleShot'):
+        window = app_module.MainWindow([room], [room], layout_id=layout, state={
+            'plugins_enabled': [],
+            'settings': {'windowed_transparent_controls': True, 'close_behavior': 'exit'},
+            'ui': {'layout_ratios': {layout: {'grid': cells}}}})
+    window.setAttribute(Qt.WA_ShowWithoutActivating)
+    window.setGeometry(-10000, -10000, 1600, 1050)
+    window.show()
+    app.processEvents()
+    try:
+        wall = window.wall
+        tile = window._tile_of(room['room_id'])
+        assert wall.layout_control.cell_of(tile) == (0, 3, 3, 1)
+        target = tile.geometry().center()
+        window.room_placement.on_close_tile(room)
+        mime = QMimeData()
+        mime.setData(ROOM_MIME, room['room_id'].encode())
+        enter = QDragEnterEvent(target, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        drop = QDropEvent(QPointF(target), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        with patch.object(window, '_room_dict', return_value=room):
+            app.sendEvent(wall, enter)
+            app.sendEvent(wall, drop)
+        assert enter.isAccepted() and drop.isAccepted()
+        assert window._tile_of(room['room_id']) is tile
+        assert wall.layout_control.cell_of(tile) == (1, 3, 1, 1)
+        assert tile.bottom.isVisible()
+        assert tile.bottom.tile_y() == tile.height() - TILE_BAR_HEIGHT - 1
+
+        if app.platformName() == 'windows':
+            user32 = ctypes.windll.user32
+            user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+            bar, video = wintypes.RECT(), wintypes.RECT()
+            assert user32.GetWindowRect(int(tile.bottom.winId()), ctypes.byref(bar))
+            assert user32.GetWindowRect(int(tile.video.winId()), ctypes.byref(video))
+            assert video.top < bar.top and abs(video.bottom - bar.bottom) <= 2, (bar.bottom, video.bottom)
+    finally:
+        window.close()
+        app.processEvents()
+    print('PASS: windowed overlay follows the native video after restoring and refilling the tall grid slot')
+
+
+def check_fullscreen_close_action(app, window, tile):
+    room = dict(tile.room)
+    enter = window._fullscreen_presentation.enter
+    with patch.object(window, '_upgrade_fullscreen_quality'), \
+            patch.object(window._fullscreen_presentation, 'enter',
+                         side_effect=lambda target: enter(target, QRect(-20000, -20000, 1100, 800))):
+        window._on_fullscreen(tile)
+        assert window._fullscreen_tile is tile
+        tile.set_offline()
+        assert tile.room['room_id'] == room['room_id'] and not tile.room['live']
+        assert tile.close_button.toolTip() == '关闭直播格并退出全屏'
+        tile.close_button.click()
+        assert window._fullscreen_tile is None and window.wall.fullscreen_tile is None
+        assert not tile.room.get('room_id') and tile in window.wall.tiles
+
+        page = GeneralSettingsPage(window.settings)
+        assert page.values()['fullscreen_close_action'] == 'close_room'
+        action = page.fullscreen_close_action
+        action.setCurrentIndex(action.findData('exit_fullscreen'))
+        saved = page.values()['fullscreen_close_action']
+        assert GeneralSettingsPage({'fullscreen_close_action': saved}).values()['fullscreen_close_action'] == 'exit_fullscreen'
+        tile.set_room(room)
+        window._on_fullscreen(tile)
+        dialog = Mock(restart_requested=False)
+        dialog.settings.return_value = {'fullscreen_close_action': saved}
+        dialog.shortcuts.return_value = window.shortcuts
+        dialog.enabled_plugins.return_value = []
+        dialog._loaded_pages = {}
+        plugins = window.plugins
+        before = (plugins.enabled, plugins._platform_owner, plugins._removed)
+        with patch('ddm.config.save') as save:
+            assert window._apply_settings_dialog(dialog, before)
+            assert save.call_args.args[0]['settings']['fullscreen_close_action'] == 'exit_fullscreen'
+        assert window.current_state()['settings']['fullscreen_close_action'] == 'exit_fullscreen'
+        assert tile.close_button.toolTip() == '退出全屏'
+        tile.close_button.click()
+        assert window._fullscreen_tile is None and tile.room['room_id'] == room['room_id']
+        assert tile.close_button.toolTip() == '关闭这一路'
+        tile.close_button.click()
+        assert not tile.room.get('room_id'), 'Windowed close must still clear the slot'
+
+        tile.set_room(room)
+        window._on_fullscreen(tile)
+        tile.set_room(None)
+        tile.fullscreen_button.click()
+        assert window._fullscreen_tile is None and window.wall.fullscreen_tile is None
+        tile.fullscreen_button.click()
+        assert window._fullscreen_tile is None, 'An empty windowed slot cannot enter fullscreen'
+        page.reset()
+        window.settings['fullscreen_close_action'] = page.values()['fullscreen_close_action']
+        assert window.settings['fullscreen_close_action'] == 'close_room'
+        page.deleteLater()
+        tile.set_room(room)
+        app.processEvents()
+
+
 def main():
     app = QApplication([])
     if '--windowed' in sys.argv:
         app_module.StatusPoller = app_module.StatsPoller = SilentPoller
         check_windowed_overlay(app)
+        check_windowed_overlay_after_grid_redrop(app)
         return
     badge = TimeBadge()
     refreshed = []
@@ -641,6 +788,11 @@ def main():
     tile = window.wall.tiles[0]
     cursor = window._fullscreen_cursor
     try:
+        if '--close-action' in sys.argv or app.platformName() == 'windows':
+            check_fullscreen_close_action(app, window, tile)
+        if '--close-action' in sys.argv:
+            print('PASS: fullscreen close action, empty-slot exit and settings round trip')
+            return
         for mode in ('dark', 'light'):
             theme.apply(mode)
             app.processEvents()

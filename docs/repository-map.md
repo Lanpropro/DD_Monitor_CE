@@ -47,6 +47,15 @@
 
 ### 应用图标图稿
 
+- `design/character-concepts/粉发助手-DD星夜贴纸-B站小电视-v1.png`
+- `design/character-concepts/蓝灰发助手-DD休闲装Q版小人-v2.png`
+- `design/character-concepts/蓝灰发助手-DD休闲装比耶场景-v2.png`
+- `design/character-concepts/蓝灰发助手-DD全身Q版小人-v1.png`
+- `design/character-concepts/蓝灰发助手-DD星夜图标-B站小电视-v1.png`
+- `design/character-concepts/蓝灰发助手-DD比耶场景替换-v1.png`
+- `design/character-concepts/蓝灰发助手-DD简洁手绘图标-v2.png`
+- `design/icon-concepts/倒三角-Monitoring拼接图标-v1.png`
+
 - `design/icon-concepts/app-icon-badge.png`
 - `design/icon-concepts/app-icon-character.png`
 
@@ -60,8 +69,11 @@
 - `tools/diagnostics/OnDemand.cs`
 - `tools/diagnostics/Program.cs`
 - `tools/diagnostics/README.md`
+- `tools/diagnostics/DDMonitorCE-check.cmd`
+- `dev/selfcheck_playback_install_report.py`
 - `tools/host_mcp/README.md`
 - `tools/host_mcp/server.py`
+- `tools/host_mcp/release_startup.py`
 - `tools/host_mcp/requirements.txt`
 - `tools/host_mcp/check_client.py`
 - `dev/build_diagnostics.ps1`
@@ -86,6 +98,10 @@
 
 ### 专项检查脚本
 
+- `dev/selfcheck_match_dev_launch.py`
+- `dev/selfcheck_quick_child_occlusion.py`
+- `dev/selfcheck_wall_replay.py`
+
 - `dev/selfcheck_image_cache.py`
 - `dev/selfcheck_picture_in_picture.py`
 - `dev/selfcheck_pip_picker.py`
@@ -104,6 +120,7 @@
 - `dev/selfcheck_data_paths.py`
 - `dev/build_setup.py`
 - `dev/build_program_inventory.py`
+- `dev/build_update_delta.py`
 - `dev/selfcheck_legacy_cleanup.py`
 - `dev/installer/ChineseSimplified.isl`
 - `dev/installer/ChineseSimplified-LICENSE.txt`
@@ -135,9 +152,13 @@
 - `dev/selfcheck_auto_quality_switch_live.py`
 - `dev/selfcheck_bili_2k_live.py`
 - `dev/selfcheck_bili_codec.py`
+- `dev/selfcheck_bili_catchup.py`
 - `dev/selfcheck_bili_cookies.py`
+- `dev/selfcheck_bili_builtin_recent.py`
 - `dev/selfcheck_bili_plugin_boundary.py`
 - `dev/selfcheck_bili_quality.py`
+- `dev/selfcheck_bili_request_policy.py`
+- `dev/selfcheck_bili_viewing.py`
 - `dev/selfcheck_brand_assets.py`
 - `dev/selfcheck_button_feedback.py`
 - `dev/selfcheck_button_focus.py`
@@ -348,9 +369,11 @@
 - `dev/selfcheck_readme.py`
 - `dev/selfcheck_recording.py`
 - `dev/selfcheck_recording_service.py`
+- `dev/selfcheck_recording_schedule.py`
 - `dev/selfcheck_recording_plugin_settings.py`
 - `dev/selfcheck_recording_shutdown.py`
 - `dev/selfcheck_release_metadata.py`
+- `dev/selfcheck_release_startup_mcp.py`
 - `dev/selfcheck_hotfix_updates.py`
 - `dev/selfcheck_app_updates.py`
 - `dev/selfcheck_remove_follow_position.py`
@@ -395,6 +418,7 @@
 - `dev/selfcheck_tile_bottom_order.py`
 - `dev/selfcheck_tile_fullscreen.py`
 - `dev/selfcheck_tile_overlay.py`
+- `dev/selfcheck_tile_screenshot.py`
 - `dev/selfcheck_tile_ui.py`
 - `dev/selfcheck_ui3.py`
 - `dev/selfcheck_ui_motion.py`
@@ -406,11 +430,14 @@
 - `dev/selfcheck_update_preview.py`
 - `dev/folder_stress_preview.py`
 - `dev/update_preview.py`
+- `dev/free_layout_preview.py`
+- `dev/selfcheck_free_layout.py`
 - `dev/update_preview_server.py`
 - `dev/selfcheck_user_notice.py`
 - `dev/accept_live_translate.py`
 - `dev/selfcheck_live_translate_acceptance.py`
 - `dev/selfcheck_video_caption.py`
+- `dev/selfcheck_caption_playback.py`
 - `dev/selfcheck_video_danmaku.py`
 - `dev/selfcheck_danmaku_color.py`
 - `dev/selfcheck_video_danmaku_controls.py`
@@ -487,7 +514,11 @@
 
 ### 构建、维护与复现工具
 
+- `dev/match_gui_dispatch.py`
+- `dev/match_quick_trial.py`
+
 - `dev/benchmark_match_sync_ocr.ps1`
+- `dev/build_exe_icons.py`
 - `dev/build_release.ps1`
 - `dev/build_windows_version.py`
 - `dev/fetch_mpv.py`
@@ -521,6 +552,11 @@
 - `dev/selfcheck_documents.py`
 
 ### 版本说明
+
+- `docs/releases/RELEASE-v1.1.md`
+- `docs/releases/RELEASE-v1.1.1.md`
+- `docs/releases/RELEASE-v1.0.1.md`
+- `docs/releases/RELEASE-v1.0.md`
 
 - `docs/releases/README.md`
 - `docs/releases/RELEASE-v0.1.md`
@@ -558,6 +594,8 @@
 - `docs/README.md`
 - `docs/features/README.md`
 - `docs/references/README.md`
+- `docs/references/bililive-danmaku.md`
+- `docs/references/bililive-recorder.md`
 - `docs/references/biliup-recording.md`
 - `docs/references/ui-control-coverage.md`
 - `docs/references/ui-control-icon-data.js`

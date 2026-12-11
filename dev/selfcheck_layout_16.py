@@ -12,6 +12,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 from ddm import layouts
 from ddm.widgets import LayoutPicker, WallGrid
+from selfcheck_corner_resize import border_for, drag
 
 
 def resize_picker(picker, local, delta):
@@ -43,6 +44,44 @@ def check_picker_dismissal():
     QTest.keyClick(picker, Qt.Key_Escape)
     assert not picker.isVisible()
     host.close()
+
+
+def check_divider_reset(app, wall):
+    wall.resize(1361, 823)
+    app.processEvents()
+    original = dict(wall._divider_rects)
+    widgets = tuple(wall.tiles)
+    for group, direction in (('root/3', QPoint(1, 0)), ('root', QPoint(0, 1))):
+        first, middle, last = ((group, index) for index in range(3))
+        for key in (middle, last):
+            border, point = border_for(wall, key)
+            drag(app, border, direction * 30, pos=point)
+            assert wall._divider_rects[key] != original[key]
+        shifted = wall._divider_rects[last]
+        border, point = border_for(wall, middle)
+        QTest.mouseDClick(border, Qt.LeftButton, pos=point)
+        assert wall._divider_rects[middle] == original[middle], group
+        assert wall._divider_rects[first] == original[first]
+        assert wall._divider_rects[last] == shifted
+        border, point = border_for(wall, last)
+        QTest.mouseDClick(border, Qt.LeftButton, pos=point)
+        assert wall._divider_rects == original
+        assert group not in wall.layout_ratios().get('4x4', {})
+    middle = ('root/3', 1)
+    for neighbor, sign in ((('root/3', 0), 1), (('root/3', 2), -1)):
+        for key, delta in ((middle, 100), (neighbor, 240)):
+            border, point = border_for(wall, key)
+            drag(app, border, QPoint(sign * delta, 0), pos=point)
+        shifted = wall._divider_rects[neighbor]
+        border, point = border_for(wall, middle)
+        QTest.mouseDClick(border, Qt.LeftButton, pos=point)
+        assert wall._divider_rects[middle] == original[middle]
+        assert wall._divider_rects[neighbor] != shifted
+        assert all(tile.width() >= tile.minimumWidth() for tile in wall.tiles)
+        border, point = border_for(wall, neighbor)
+        QTest.mouseDClick(border, Qt.LeftButton, pos=point)
+        assert wall._divider_rects == original
+    assert tuple(wall.tiles) == widgets
 
 
 def main():
@@ -101,6 +140,7 @@ def main():
     assert len({rect.x() for rect in rects}) == 4
     assert len({rect.y() for rect in rects}) == 4
     assert all(not a.intersects(b) for i, a in enumerate(rects) for b in rects[i + 1:])
+    check_divider_reset(app, wall)
     wall.close()
     picker.close()
 
@@ -127,7 +167,7 @@ def main():
     finally:
         occupied_wall.close()
     check_picker_dismissal()
-    print("PASS: sixteen-way geometry, existing rooms and empty-slot add buttons across layout switches")
+    print("PASS: sixteen-way geometry, divider double-click reset, existing rooms and empty-slot add buttons")
 
 
 if __name__ == "__main__":

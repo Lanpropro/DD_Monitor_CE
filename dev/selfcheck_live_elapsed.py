@@ -21,6 +21,27 @@ class LiveElapsedTests(unittest.TestCase):
         window._on_status_updated({'7001': dict(live=live, title='Fixture', uname='Fixture',
             viewers='', face='', cover_url='', live_start_ts=start)})
 
+    def test_badge_stays_above_the_bar_when_a_tile_moves_and_grows_tall(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import QPoint
+        from ddm.widget_support import TILE_BAR_HEIGHT
+
+        window, tile = self.live_window()
+        window.settings['windowed_transparent_controls'] = True
+        self.status(window, start=int(time.time()) - 600)
+        tile.setGeometry(10, 10, 360, 215)
+        tile.set_controls_visible(True)
+        self.assertFalse(tile.time_badge.isHidden())
+        # Mirror the transient old HWND origin during a combined move/resize.
+        old_origin = tile.bottom.mapToGlobal(QPoint())
+        with patch.object(tile.bottom, 'mapToGlobal', return_value=old_origin):
+            tile.setGeometry(420, 230, 360, 640)
+
+        bar_top = tile.height() - TILE_BAR_HEIGHT - 1
+        self.assertEqual(tile.bottom.tile_y(), bar_top)
+        self.assertEqual(bar_top - tile.time_badge.geometry().bottom() - 1, 10)
+        self.assertEqual(tile.video.geometry().right() - tile.time_badge.geometry().right(), 10)
+
     def test_late_start_time_starts_visible_clock_without_another_playing_event(self):
         window, tile = self.live_window()
         window._on_player_state(tile, 'playing')

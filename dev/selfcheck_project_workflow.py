@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -109,12 +111,67 @@ class ProjectWorkflowTests(unittest.TestCase):
             self.assertIn(text, source)
         self.assertFalse((ROOT / 'dev/restart-client.ps1').exists())
 
+    def test_development_integration_precedes_user_acceptance_and_packaging(self):
+        agents = (ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+        contributing = (ROOT / 'CONTRIBUTING.md').read_text(encoding='utf-8')
+        release = (ROOT / 'docs/releases/README.md').read_text(encoding='utf-8')
+        template = (ROOT / '.github/PULL_REQUEST_TEMPLATE.md').read_text(encoding='utf-8')
+
+        for source in (agents, contributing):
+            with self.subTest(guide=source.splitlines()[0]):
+                self.assertIn('先集成到日常开发版', source)
+                self.assertIn('待集成', source)
+                self.assertIn('根目录 `run.cmd`', source)
+        self.assertNotIn('人工验收通过后，将对应改动纳入日常开发版', contributing)
+        self.assertIn('开发版提交 SHA', template)
+        self.assertIn('冻结候选源码前', release)
+        self.assertIn('本轮遗漏核对', release)
+        self.assertIn('集成提交 SHA', release)
+        self.assertIn('按实际文件差异核对', release)
+
     def test_results_keep_only_final_deliverables(self):
         source = (ROOT / 'docs/development/workspace-maintenance.md').read_text(encoding='utf-8')
         for text in ('同一版本号只保留最终修订', '一个可直接运行的解压入口',
                      '每个插件 ID 最新正式版本的 ZIP', '宣传片最终成片',
-                     '除此之外', 'ZIP 外的运行配置和日志', 'results/archive/'):
+                     '除此之外', 'ZIP 外的运行配置和日志',
+                     '正式 ZIP 直接平铺在 `results/archive/` 顶层',
+                     '解压副本归入 `work/release-archives/`'):
             self.assertIn(text, source)
+
+    def test_release_build_rejects_results_as_staging_output(self):
+        build = ROOT / 'dev/build_release.ps1'
+        self.assertIn('Join-Path $repo "work\\release-builds"', build.read_text(encoding='utf-8-sig'))
+        package_check = (ROOT / 'dev/check_release_package.py').read_text(encoding='utf-8')
+        self.assertIn('default=repo / "work" / "release-builds"', package_check)
+
+        shell = shutil.which('powershell.exe') or shutil.which('pwsh')
+        if os.name != 'nt' or not shell:
+            self.skipTest('PowerShell on Windows is needed for the staging guard')
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = root / 'dev' / build.name
+            script.parent.mkdir()
+            shutil.copyfile(build, script)
+            for output in (root / 'results', root / 'RESULTS' / 'candidate'):
+                with self.subTest(output=output):
+                    result = subprocess.run(
+                        [shell, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script),
+                         '-OutDir', str(output), '-SourceOnly'],
+                        cwd=root, capture_output=True, timeout=40,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b'work\\release-builds', result.stdout + result.stderr)
+            self.assertFalse((root / 'results').exists())
+
+    def test_release_completion_documents_version_and_artifact_checks(self):
+        release = (ROOT / 'docs/releases/README.md').read_text(encoding='utf-8')
+        maintenance = (ROOT / 'docs/development/workspace-maintenance.md').read_text(encoding='utf-8')
+        for field in ('`VERSION`', '`UPDATE_REVISION`', '`origin/develop`', '`origin/main`',
+                      '`ddm-build.json`', '`run.cmd`', '尚未同步'):
+            self.assertIn(field, release)
+        for location in ('`work/release-builds/`', '`results/release-v<版本>/attachments/`',
+                         '`results/plugins/`', '原路径、现路径及校验结果'):
+            self.assertIn(location, maintenance)
 
     def test_release_requires_human_review_of_changes_and_notes(self):
         release = (ROOT / 'docs/releases/README.md').read_text(encoding='utf-8')
@@ -124,6 +181,16 @@ class ProjectWorkflowTests(unittest.TestCase):
             self.assertIn(text, release)
         self.assertIn('人工验收前不得发布', release)
         self.assertIn('才可创建版本标签和 GitHub Release', contributing)
+
+    def test_diagnostics_release_archives_the_previous_release_before_deleting_it(self):
+        release = (ROOT / 'docs/releases/README.md').read_text(encoding='utf-8')
+        diagnostics = release.split('### 独立诊断工具发布\n', 1)[1]
+        archive = diagnostics.index('results/archive/diagnostics-v<旧版本>/')
+        verify = diagnostics.index('从公开下载地址核对新版附件')
+        delete = diagnostics.index('删除上一版 GitHub Release')
+        self.assertLess(archive, verify)
+        self.assertLess(verify, delete)
+        self.assertIn('保留旧版 Git 标签', diagnostics)
 
     def test_cleanup_rules_require_usage_and_replacement_review(self):
         source = (ROOT / 'docs/standards/documentation.md').read_text(encoding='utf-8')

@@ -18,8 +18,11 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `close_settings` | 通过设置窗口原有的关闭流程收起窗口。 |
 | `get_state` | 读取布局、横竖屏、画中画和从 1 开始的墙内格位。playing 统计墙内播放器状态为 playing 且未暂停的路数。 |
 | `capture_diagnostics` | 在指定 PID 的运行中本体采集斗鱼取流、全屏、通知关闭、播放、文件夹、拖放或功能栏高亮。 |
+| `capture_wall_buffers` | 从指定格号（1 起算）起，异步观察最多 4 格。播放样本的 slot 为 0 起算，properties 中的 cache-forward-bytes、cache-total-bytes 分别为 libmpv 的前向及总封包缓存字节数。属性缺失表示未取得数据。 |
+| `remove_wall_slots`、`undo_wall_removal` | 将所选格位作为一次操作移除，画面墙仍匹配时可撤回至原位。目标中包含录制格或空格时整批拒绝。 |
 | `list_startup_diagnostics` | 列出当前源码目录可用的启动专项。 |
 | `prepare_startup_diagnostics` | 为当前源码目录登记一次启动采集。 |
+| `measure_release_startup` | 按 `build` 选择主工作区 `work/release-builds/<build>/DD监控室CE` 下的 Windows 发布版，启动一次并关闭本次实例。 |
 | `measure_sidebar_interactions` | 指定 PID，在 1–60 秒内观察关注栏卡片拖动、放下或取消，以及横向或纵向滚动。默认采集 30 秒。 |
 | `set_pip_picker_visible` | 通过侧栏按钮打开组合画中画面板，或收起面板。返回实际可见状态和同步处理耗时。 |
 | `list_layouts` | 列出内置和已保存的布局 ID。 |
@@ -43,6 +46,12 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `dock-hover` | 将鼠标划过功能栏，在最长 60 秒内记录指针和高亮状态。 |
 
 斗鱼、全屏和通知默认 30 秒，与播放模式都支持 1–60 秒。在结果的 `specialty-start` 中可以找到日志名和会话标识；通用播放的记录在结果里，也可按会话查 `logs/on-demand.jsonl`。
+
+## 发布版主窗口启动时间
+
+工具支持 0.6 起的发布版。更早的便携 EXE 直接从程序目录读取用户配置，因此工具会在启动进程之前拒绝采样。
+
+调用 `measure_release_startup(build="v1.1.1-hotfix.1")`。工具直接启动包内 EXE，每次使用新的测试数据目录，其中已确认用户须知，房间和用户插件为空。`launch_to_window_ms` 从请求创建进程计至首次观察到同一 PID 的可见主窗口，轮询间隔 20 毫秒。`log_phases` 来自本次应用日志，其中 `launch_to_main_estimate_ms` 按应用记录的累计时间倒推。主窗口出现后工具关闭本次实例。首次提示、进程提前退出和超时分别返回相应状态。比较两个构建时使用相同的重复启动次数，并单列首轮。
 
 ## 需要从启动开始的采集
 

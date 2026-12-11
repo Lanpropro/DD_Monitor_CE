@@ -23,6 +23,7 @@ from ddm.wall_quality import WallQualityRequest, allows_wall_quality, wall_quali
 class Resolver(QObject):
     resolved = Signal(str, str, int, str, list)
     failed = Signal(str, str)
+    ad_wait_changed = Signal(bool)
     finished = Signal()
 
     def __init__(self, room_id, quality, parent, **options):
@@ -54,7 +55,7 @@ class Player(QObject):
         self.auto_quality, self._decode_key = None, None
         self.paused = False
         for name in ('set_volume_normalization', 'set_volume', 'set_audio_channel', 'set_muted',
-                     'set_paused', 'configure_auto_quality', 'play'):
+                     'set_paused', 'set_live_catchup_enabled', 'configure_auto_quality', 'play'):
             setattr(self, name, Mock())
 
 
@@ -95,6 +96,8 @@ class Host(QObject):
         self._accounts, self._match_sync_saved = {}, {}
         self.settings = {'bili_codec': 'avc', 'decode_mode': 'auto', 'auto_quality': True}
         self._closing, self._fullscreen_tile = False, None
+        self._audio_devices = None
+        self._audio_device_timer = Mock()
         self.plugins = SimpleNamespace(platform_for=Mock(return_value=None), emit=Mock())
         self.playback_recovery, self.recorder = Mock(), Mock()
         self._save_timer, self._stats_refresh_timer = Mock(), Mock()
@@ -267,6 +270,24 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(vars(self.host.stream_playback), {'host': self.host})
 
+    def test_idle_host_import_defers_media_libraries(self):
+        result = subprocess.run([sys.executable, '-c', "import sys; import ddm.app; "
+            "assert 'mpv' not in sys.modules and 'PySide6.QtMultimedia' not in sys.modules; "
+            "from ddm.player import mpv; assert mpv is sys.modules['mpv']"],
+            cwd=ROOT, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_audio_monitor_starts_once_at_first_accepted_stream(self):
+        self.host._play_on(self.tile, 'fixture:stale', room_id='different')
+        self.assertIsNone(self.host._audio_devices)
+        self.host._play_on(self.tile, 'fixture:first')
+        monitor = self.host._audio_devices
+        self.assertIsNotNone(monitor)
+        self.assertIs(monitor.parent(), self.host)
+        self.host._play_on(self.tile, 'fixture:second')
+        self.assertIs(self.host._audio_devices, monitor)
+        self.host._audio_device_timer.start.assert_called_once_with()
+
     def test_request_gates_and_platform_offline_handling(self):
         for state in ('closing', 'empty', 'offline', 'missing-plugin', 'tray', 'sync'):
             with self.subTest(state=state):
@@ -409,6 +430,51 @@ class StreamPlaybackTests(unittest.TestCase):
                 pending.failed.emit('1001', 'fixture failure')
         self.host._play_on.assert_not_called()
         self.host.refresh_status.assert_not_called()
+
+    def test_indicator_updates_only_for_the_current_resolver(self):
+        from threading import Thread
+
+        self.host.start_tile(self.tile)
+        first = self.host._resolvers[self.tile]
+        worker = Thread(target=lambda: first.ad_wait_changed.emit(True))
+        worker.start()
+        worker.join()
+        self.tile.state_control.set_ad_waiting.assert_called_once_with(False)
+        self.app.processEvents()
+        self.tile.state_control.set_ad_waiting.assert_called_with(True)
+
+        self.host.start_tile(self.tile)
+        second = self.host._resolvers[self.tile]
+        first.ad_wait_changed.emit(True)
+        second.ad_wait_changed.emit(True)
+        second.ad_wait_changed.emit(False)
+        self.tile.state_control.set_ad_waiting.reset_mock()
+        self.app.processEvents()
+        self.assertEqual([call.args for call in self.tile.state_control.set_ad_waiting.call_args_list],
+                         [(True,), (False,)])
+
+        second.ad_wait_changed.emit(True)
+        self.app.processEvents()
+        second.finished.emit()
+        self.tile.state_control.set_ad_waiting.assert_called_with(False)
+
+    def test_platform_ad_callback_reaches_the_worker_signal(self):
+        from ddm.plugins import Platform
+
+        class GuestPlatform(Platform):
+            def play_url(self, room_id, quality, *, cancelled, on_ad_wait):
+                self.cancelled = cancelled()
+                on_ad_wait(True)
+                on_ad_wait(False)
+                return "fixture:stream", 0, "guest"
+
+        platform = GuestPlatform()
+        resolver = StreamResolver("guest:1", platform=platform, codec="hevc")
+        states = []
+        resolver.ad_wait_changed.connect(states.append)
+        self.assertEqual(resolver._platform_play_url(), ("fixture:stream", 0, "guest", {}))
+        self.assertFalse(platform.cancelled)
+        self.assertEqual(states, [True, False])
 
     def test_resolving_feedback_stays_until_current_request_finishes(self):
         self.host._play_on = Mock()

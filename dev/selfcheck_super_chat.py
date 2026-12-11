@@ -2,14 +2,17 @@
 import os
 import sys
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtCore import QRect, QThread, Qt, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QThread, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QFrame, QPushButton, QWidget
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("DDM_NO_SAVE", "1")
@@ -50,8 +53,11 @@ def check_store():
     assert list(store.items) == ["2"], "删除要立即生效"
     store.upsert(chat("1", message="删除后的旧快照"))
     assert "1" not in store.items, "删除后迟到的快照不能把 SC 加回来"
-    store.upsert({**chat("2"), "source": "snapshot"})
+    store.upsert(chat("2", source="snapshot", face="//example.invalid/face.png"))
     assert store.items["2"]["message"] == "醒目留言内容", "快照不能覆盖较新的实时内容"
+    assert store.items["2"]["face"] == "https://example.invalid/face.png"
+    store.upsert(chat("2", source="snapshot", face="https://example.invalid/different.png"))
+    assert store.items["2"]["face"] == "https://example.invalid/face.png"
     snapshot_first = super_chat.SuperChatStore()
     snapshot_first.upsert({**chat("4"), "message": "快照先到",
                            "source": "snapshot"})
@@ -63,6 +69,340 @@ def check_store():
     assert "3" not in store.items, "已经过期的 SC 不应进入活动集合"
     assert store.expire(now=time.time() + 1000)
     assert not store.active()
+
+
+def check_display_durations():
+    from ddm.super_chat_model import SC_DURATION_DEFAULTS, sc_duration_overrides
+
+    now = int(time.time())
+    expected = {2: 5, 30: 60, 50: 120, 100: 300, 500: 1800, 1000: 3600, 2000: 7200}
+    assert SC_DURATION_DEFAULTS == expected
+    for price, duration in expected.items():
+        normalized = super_chat.normalize(chat(str(price), price=price, start_time=now, end_time=0))
+        assert normalized['end_time'] == now + duration
+    platform = super_chat.normalize(chat('official', price=100, start_time=now - 20, end_time=now + 15))
+    assert platform['end_time'] == now + 15
+    snapshot = super_chat.normalize(chat('snapshot-only', price=50, start_time=0, end_time=now + 70))
+    assert snapshot['start_time'] == now - 50 and snapshot['end_time'] == now + 70
+    assert sc_duration_overrides({'30': 95, '50': 120, '100': -1, '500': True, '2000': '75'}) == {'30': 95}
+
+    default = super_chat.SuperChatStore()
+    default.upsert(platform)
+    assert default.active(now)[0]['end_time'] == now + 15
+    default.upsert(chat('two-yuan', price=2, start_time=now, end_time=0))
+    assert default.expire(now + 5)
+    assert default.history['two-yuan']['end_time'] == now + 5
+    custom_low_price = super_chat.SuperChatStore(duration_overrides={'2': 15, '30': 75})
+    custom_low_price.upsert(chat('two-yuan', price=2, start_time=now, end_time=now + 5))
+    custom_low_price.upsert(chat('other-low-price', price=10, start_time=now, end_time=0))
+    assert {item['price']: item['end_time'] for item in custom_low_price.active(now)} == {
+        2: now + 15, 10: now + 75,
+    }
+    custom = super_chat.SuperChatStore(duration_overrides={'100': 70})
+    custom.upsert(platform)
+    assert custom.active(now + 40)[0]['end_time'] == now + 50
+    custom.upsert(dict(platform, source='snapshot'))
+    assert custom.active(now + 40)[0]['end_time'] == now + 50
+    assert custom.items['official']['end_time'] == now + 15
+    custom.duration_overrides = {'100': 30}
+    assert custom.expire(now=now + 12)
+    assert custom.timeline([])[0]['end_time'] == now + 10
+    custom.duration_overrides = {}
+    assert not custom.active(now + 12), '恢复默认不应重新显示已归档的 SC'
+    custom.duration_overrides = {'50': 180}
+    custom.upsert(chat('between-tiers', price=80, start_time=now, end_time=now + 15))
+    assert custom.active(now)[0]['end_time'] == now + 180
+
+
+def check_drawer_store():
+    from ddm.super_chat_model import SC_HISTORY_LIMIT
+
+    store = super_chat.SuperChatStore()
+    now = int(time.time())
+    for index in range(SC_HISTORY_LIMIT + 3):
+        store.upsert(chat(str(index), start_time=now - SC_HISTORY_LIMIT - 10 + index, end_time=now - 1))
+    assert len(store.history) == SC_HISTORY_LIMIT
+    assert set(store.history).isdisjoint({'0', '1', '2'})
+    store.upsert(chat('10', start_time=now, end_time=now + 120, source='snapshot'))
+    assert '10' not in store.items, '迟到快照不能让已归档的 SC 重新展示'
+
+    store.upsert(chat('live', start_time=now, end_time=now + 3))
+    store.upsert(chat('other', start_time=now + 1, end_time=now + 4))
+    store.upsert(chat('live', start_time=now, end_time=now + 3, source='snapshot'))
+    active = {item['id']: item for item in store.active(now=now)}
+    assert active['live']['end_time'] == now + 3 and active['other']['end_time'] == now + 4
+    assert not store.expire(now=now + 2)
+    assert store.expire(now=now + 3)
+    assert list(item['id'] for item in store.active(now=now + 3)) == ['other']
+    assert store.expire(now=now + 4)
+    assert [item['id'] for item in store.timeline([])[-2:]] == ['live', 'other']
+    assert len(store.history) == SC_HISTORY_LIMIT
+    store.remove(['live'])
+    assert 'live' not in store.history
+    store.dismiss('other')
+    assert not store.active(now=now + 1)
+    store.upsert(chat('received-first', start_time=now, price=30, end_time=now + 9))
+    store.upsert(chat('received-second', start_time=now, price=100, end_time=now + 8))
+    for moment in (now, now + 8):
+        store.expire(now=moment)
+        same_second = [entry['id'] for entry in store.timeline(store.active(now=moment))
+                       if entry['id'].startswith('received-')]
+        assert same_second == ['received-first', 'received-second']
+
+
+def check_drawer_widget(app):
+    panel = DanmakuPanel()
+    panel.setAttribute(Qt.WA_DontShowOnScreen)
+    panel.resize(600, 530)
+    drawer = panel.super_chat_drawer
+    drawer.set_room('123')
+    panel.show()
+    try:
+        now = int(time.time())
+        expired = super_chat.normalize(chat('older', start_time=now - 90, end_time=now - 1))
+        current = super_chat.normalize(chat('current', start_time=now, price=100))
+        panel.add_events([dict(kind='danmaku', uname='观众', text=str(index)) for index in range(40)])
+        panel.set_super_chats([current])
+        history = [super_chat.normalize(chat(f'history-{index}', start_time=now - 300 + index, end_time=now - 1))
+                   for index in range(123)]
+        drawer.set_entries([*history, expired, current])
+        assert len(drawer.entries) == 120 and drawer.entries[0]['id'] == 'history-5'
+        drawer.set_entries([expired, current])
+        QTest.qWait(20)
+        assert drawer.trigger.isVisible() and drawer.trigger.text() == 'SC'
+        assert drawer.trigger.width() == drawer.trigger.height() == 24
+        assert panel.header.layout().indexOf(drawer.trigger) == panel.header.layout().indexOf(panel.font_controls) + 1
+        assert drawer.trigger.x() > panel.font_controls.geometry().right()
+        assert '显示 2/120 条，已过期 1 条' in drawer.trigger.toolTip()
+        assert not drawer.opened and panel.super_chats.isVisible()
+        QTest.mousePress(drawer.trigger, Qt.LeftButton, pos=drawer.trigger.rect().center())
+        QTest.mouseMove(drawer.trigger, drawer.trigger.rect().center() + QPoint(0, 250))
+        QTest.mouseRelease(drawer.trigger, Qt.LeftButton, pos=drawer.trigger.rect().center() + QPoint(0, 250))
+        QTest.qWait(30)
+        assert drawer.opened and drawer.height() == 250, drawer.height()
+        assert not panel.super_chats.isVisible() and panel.body.height() >= 76
+        grip = drawer.handle.geometry()
+        assert grip.left() > 0 and grip.right() < drawer.rect().right()
+        assert grip.bottom() < drawer.rect().bottom()
+        assert panel._at_scroll_tail()
+        assert drawer._placement[0] == 2
+        panel.apply_super_chat_settings({'super_chat_drawer_entry_limit': 1})
+        assert [entry['id'] for entry in drawer.entries] == ['current']
+        assert set(drawer.cards) == {'current'}
+        panel.apply_super_chat_settings({'super_chat_drawer_entry_limit': 2})
+        assert [entry['id'] for entry in drawer.entries] == ['older', 'current']
+        panel.apply_super_chat_settings({})
+        assert drawer.cards['older'].findChild(QPushButton) is None
+        assert drawer.cards['current'].findChild(QPushButton) is None
+        past = drawer.cards['older']
+        assert past.status.text() == '已过期' and past.status.clock_ink is not None
+        card = drawer.cards['current']
+        assert card.status.text().startswith('剩余') and card.status.clock_ink is None
+        painted = past.grab().toImage()
+        scale = painted.devicePixelRatio()
+        assert painted.pixelColor(round(2 * scale), round(past.height() * scale / 2)) == QColor(
+            super_chat.super_chat_palette(30)['background_bottom_color'])
+        assert painted.pixelColor(round(past.width() * scale / 2), round(3 * scale)) == theme.qcolor(theme.CONTENT_HOVER)
+        palette = super_chat.super_chat_palette(100)
+        painted = card.grab().toImage()
+        scale = painted.devicePixelRatio()
+        probe_x = round(card.width() * scale / 2)
+        assert painted.pixelColor(probe_x, round(3 * scale)) == QColor(palette['background_color'])
+        assert painted.pixelColor(probe_x, round((card.header.height() + 2) * scale)) == QColor(palette['background_bottom_color'])
+        with patch('ddm.super_chat_model.time.time', return_value=now + 121):
+            card.tick()
+            assert card.status.text() == '已过期' and card.status.clock_ink is not None
+        card.tick()
+
+        recent = [super_chat.normalize(chat(str(index), start_time=now + index)) for index in range(1, 22)]
+        drawer.set_entries([expired, current, *recent])
+        QTest.qWait(30)
+        assert drawer._placement[1][-1] == '21'
+        scroll = drawer.scroll.verticalScrollBar()
+        assert scroll.maximum() > 0 and scroll.value() == scroll.maximum(), (scroll.value(), scroll.maximum())
+        scroll.setValue(0)
+        drawer.set_entries([expired, current, *recent, super_chat.normalize(chat('latest', start_time=now + 22))])
+        QTest.qWait(30)
+        assert scroll.value() == 0, '正在翻阅历史时不能被新 SC 拉回底部'
+        panel.resize(320, 530)
+        QTest.qWait(20)
+        assert drawer._placement[0] == 1
+        assert drawer.cards['current'].x() == drawer.cards['older'].x()
+        assert drawer.cards['current'].width() > 250
+        panel.resize(780, 530)
+        panel.apply_super_chat_settings({'super_chat_drawer_columns': 3})
+        QTest.qWait(20)
+        assert drawer._placement[0] == 3
+        assert drawer.cards['1'].x() > drawer.cards['current'].x() > drawer.cards['older'].x()
+        panel.apply_super_chat_settings({'super_chat_drawer_columns': 3, 'super_chat_drawer_column_width': 300})
+        assert drawer._placement[0] == 2
+        panel.apply_super_chat_settings({'super_chat_drawer_columns': 3, 'super_chat_drawer_column_width': 450})
+        assert drawer._placement[0] == 1
+        panel.apply_super_chat_settings({'super_chat_drawer_columns': 1, 'super_chat_drawer_column_width': 160})
+        assert drawer._placement[0] == 1
+        origin = drawer.handle.rect().center()
+        target = origin - QPoint(0, drawer.height() - drawer._snap_height())
+        QTest.mousePress(drawer.handle, Qt.LeftButton, pos=origin)
+        QTest.mouseMove(drawer.handle, target)
+        assert drawer.opened and drawer.handle.text() == '松开收回'
+        assert drawer.handle.geometry().bottom() < drawer.rect().bottom()
+        QTest.mouseRelease(drawer.handle, Qt.LeftButton, pos=drawer.handle.rect().center())
+        QTest.qWait(250)
+        assert not drawer.opened and panel.super_chats.isVisible()
+        drawer.trigger.setFocus()
+        QTest.keyClick(drawer.trigger, Qt.Key_Space)
+        assert drawer.opened
+        QTest.mouseClick(drawer.handle, Qt.LeftButton)
+        assert drawer.opened
+        QTest.mouseDClick(drawer.handle, Qt.LeftButton)
+        QTest.qWait(20)
+        assert not drawer.opened and panel.super_chats.isVisible()
+        drawer.trigger.click()
+        assert drawer.opened
+        QTest.keyClick(drawer.handle, Qt.Key_Home)
+        assert not drawer.opened
+        drawer.trigger.click()
+        drawer.set_room('987')
+        assert not drawer.entries and not drawer.cards
+        panel.apply_super_chat_settings({'super_chat_drawer_enabled': False})
+        assert not drawer.opened and drawer.trigger.isHidden()
+        assert panel.super_chats.isVisible()
+    finally:
+        panel.close()
+
+
+def check_floating_drawer(app):
+    from ddm.danmaku_float_window import DanmakuFloatWindow
+    from ddm.wall_widgets import WallGrid
+
+    owner = WallGrid([], layout_id='1x1')
+    panel = owner.danmaku
+    owner.pane_danmaku._install_panel_menu(panel)
+    floating = DanmakuFloatWindow(owner, owner.pane_danmaku, QRect(40, 40, 450, 560))
+    floating.setAttribute(Qt.WA_ShowWithoutActivating)
+    floating.setAttribute(Qt.WA_DontShowOnScreen)
+    floating.attach_panel(panel)
+    floating.show()
+    drawer = panel.super_chat_drawer
+    drawer.set_room('123')
+    try:
+        drawer.trigger.click()
+        app.processEvents()
+        handle = drawer.handle
+        press = handle.mapToGlobal(handle.rect().center())
+        top = press - QPoint(0, drawer.height() + 1)
+        QTest.mousePress(handle, Qt.LeftButton, pos=handle.mapFromGlobal(press))
+        QTest.mouseMove(handle, handle.mapFromGlobal(press - QPoint(0, 40)))
+        assert drawer.opened
+        QTest.mouseMove(handle, handle.mapFromGlobal(top))
+        assert not drawer.opened, 'Dragging the handle all the way to the top must collapse the drawer'
+        QTest.mouseRelease(handle, Qt.LeftButton, pos=handle.mapFromGlobal(top))
+        app.processEvents()
+        assert not drawer.opened
+
+        drawer.trigger.click()
+        app.processEvents()
+        press = handle.mapToGlobal(handle.rect().center())
+        top = press - QPoint(0, drawer.height())
+        QTest.mousePress(handle, Qt.LeftButton, pos=handle.mapFromGlobal(press))
+        QTest.mouseMove(handle, handle.mapFromGlobal(press - QPoint(0, 40)))
+        QTest.mouseRelease(handle, Qt.LeftButton, pos=handle.mapFromGlobal(top))
+        assert not drawer.opened, 'The release position must be honored if the last move stops short'
+
+        drawer.trigger.click()
+        app.processEvents()
+        point = drawer.mapTo(floating, QPoint(3, 38))
+
+        def alpha():
+            app.processEvents()
+            image = floating.grab().toImage()
+            return image.pixelColor(point * image.devicePixelRatio()).alpha()
+
+        assert alpha() == 255
+        floating.set_material({'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 60})
+        empty_alpha = alpha()
+        assert abs(empty_alpha - 183) <= 1, empty_alpha
+        drawer.set_entries([super_chat.normalize(chat('glass'))])
+        assert drawer.scroll.isVisible() and abs(alpha() - empty_alpha) <= 1
+        drawer.toggle()
+        assert abs(alpha() - empty_alpha) <= 1
+        drawer.toggle()
+        floating.set_material({'danmaku_float_glass_enabled': False})
+        assert alpha() == 255
+    finally:
+        floating.hide()
+        owner.deleteLater()
+    print('PASS: floating SC drawer collapses at the top and shares the chat glass background')
+
+
+def check_drawer_avatar_download():
+    from ddm import images
+
+    avatar_color = QColor('#1eb980')
+    avatar = QImage(24, 24, QImage.Format_RGB32)
+    avatar.fill(avatar_color)
+    image_buffer = QBuffer()
+    image_buffer.open(QIODevice.WriteOnly)
+    assert avatar.save(image_buffer, 'PNG')
+    payload = bytes(image_buffer.data())
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    def wait_for_avatar(card):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            QApplication.processEvents()
+            if card.avatar_image.pixmap is not None:
+                assert card.avatar_image.pixmap.toImage().pixelColor(12, 12) == avatar_color
+                painted = card.avatar.grab().toImage()
+                assert painted.pixelColor(painted.width() // 2, painted.height() // 2) == avatar_color
+                return
+            time.sleep(.01)
+        raise AssertionError(f"{card.entry['id']} 没有在头像下载完成后更新")
+
+    with TemporaryDirectory(prefix='ddm-sc-drawer-') as directory, \
+            patch.object(images, 'REPO', directory), ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        panel = DanmakuPanel()
+        panel.setAttribute(Qt.WA_DontShowOnScreen)
+        panel.resize(320, 365)
+        drawer = panel.super_chat_drawer
+        drawer.set_room('123')
+        try:
+            url = f'http://127.0.0.1:{server.server_port}'
+            now = int(time.time())
+            entries = [super_chat.normalize(chat(str(index), face=f'{url}/{index}.png',
+                     start_time=now - 100 + index, end_time=now - 1 if index < 11 else now + 100))
+                       for index in range(12)]
+            drawer.set_entries(entries)
+            panel.show()
+            QTest.qWait(80)
+            assert not requests
+            drawer.trigger.click()
+            wait_for_avatar(drawer.cards['11'])
+            assert '/0.png' not in requests, requests
+            assert images.load_cached_image(f'{url}/11.png', 'sc-avatars') is not None
+            drawer.scroll.verticalScrollBar().setValue(0)
+            wait_for_avatar(drawer.cards['0'])
+            drawer.scroll.verticalScrollBar().setValue(drawer.scroll.verticalScrollBar().maximum())
+            QTest.qWait(80)
+            assert requests.count('/11.png') == 1 and requests.count('/0.png') == 1
+        finally:
+            panel.close()
+            server.shutdown()
+            thread.join()
 
 
 def check_text_contrast():
@@ -103,8 +443,13 @@ def check_snapshot():
         assert request.call_args.kwargs["params"] == {"room_id": "456"}
 
     class Failing:
+        status_code = 503
+
         def raise_for_status(self):
             raise RuntimeError("network")
+
+        def json(self):
+            raise ValueError("Service unavailable response is HTML")
 
     with patch.object(super_chat.requests, "get", return_value=Failing()):
         try:
@@ -235,6 +580,99 @@ def check_room_lifecycle():
             assert "closing" not in window._super_chats["123"].items
         finally:
             window.close()
+
+
+def check_drawer_room_lifecycle():
+    from selfcheck_video_danmaku import Client
+
+    with patch.object(MainWindow, "refresh_status"), patch.object(MainWindow, "refresh_stats"):
+        window = MainWindow([], [], layout_id="1x1", state={"plugins_enabled": []})
+        try:
+            lifecycle = window.danmaku_lifecycle
+            panel = window.wall.danmaku
+            panel._linked_room_id = '123'
+            drawer = panel.super_chat_drawer
+            drawer.set_room('123')
+            client = window._danmaku_clients['123'] = Client('123')
+            foreign = window._danmaku_clients['456'] = Client('456')
+            now = int(time.time())
+            with patch.object(lifecycle, 'panels', return_value=[panel]):
+                window._on_danmaku_message(client, dict(chat('open', end_time=now + 10), kind='super_chat'))
+                window._on_danmaku_message(foreign, dict(chat('foreign'), kind='super_chat'))
+                assert [entry['id'] for entry in drawer.entries] == ['open']
+                assert drawer.entries[0]['end_time'] == now + 10
+                window._on_video_danmaku_settings_changed({'super_chat_duration_overrides': {'30': 25}})
+                assert drawer.entries[0]['end_time'] == now + 25
+                assert panel.super_chats._events[0]['end_time'] == now + 25
+                window._on_video_danmaku_settings_changed({'super_chat_duration_overrides': {}})
+                assert drawer.entries[0]['end_time'] == now + 10
+                window._stop_danmaku_client('123')
+                assert not drawer.entries and 'open' in window._super_chats['123'].items
+                with patch('ddm.super_chat_model.time.time', return_value=now + 13):
+                    window._tick_super_chats()
+                    assert [entry['id'] for entry in drawer.entries] == ['open']
+                    assert 'open' in window._super_chats['123'].history
+                    window._danmaku_clients['123'] = client
+                    window._publish_super_chats('123')
+                    assert [entry['id'] for entry in drawer.entries] == ['open']
+                    window._on_danmaku_message(client, {'kind': 'super_chat_delete', 'ids': ['open']})
+                    assert not drawer.entries
+        finally:
+            window.close()
+
+
+def check_drawer_open_only_history():
+    from selfcheck_video_danmaku import Client
+
+    with patch.object(MainWindow, 'refresh_status'), patch.object(MainWindow, 'refresh_stats'):
+        window = MainWindow([], [], layout_id='1x1', state={'plugins_enabled': []})
+        second_panel = DanmakuPanel()
+        try:
+            lifecycle = window.danmaku_lifecycle
+            first_panel = window.wall.danmaku
+            lifecycle.connect_danmaku_panel(second_panel)
+            first, second = (panel.super_chat_drawer for panel in (first_panel, second_panel))
+            for panel in (first_panel, second_panel):
+                panel.resize(620, 520)
+                panel._linked_room_id = '123'
+                panel.super_chat_drawer.set_room('123')
+            client = window._danmaku_clients['123'] = Client('123')
+            foreign = window._danmaku_clients['456'] = Client('456')
+            now = int(time.time())
+            with patch.object(lifecycle, 'panels', return_value=[first_panel, second_panel]), \
+                    patch('ddm.super_chat_model.time.time', return_value=now) as clock:
+                window._on_danmaku_message(client, chat(
+                    'legacy', kind='super_chat', start_time=now - 10, end_time=now - 1))
+                store = window._super_chats['123']
+                assert 'legacy' in store.history
+                window._on_video_danmaku_settings_changed({'super_chat_drawer_keep_expired_only_open': True})
+                assert not store.history and not first.entries
+
+                window._on_danmaku_message(client, chat('closed', kind='super_chat', end_time=now + 1))
+                clock.return_value = now + 2
+                first.toggle()
+                assert first.opened and not first.entries and not store.history and not store.items
+                window._on_super_chat_snapshot('123', [chat('snapshot', start_time=now, end_time=now + 1)])
+                assert not first.entries and not store.history
+
+                second.toggle()
+                assert second.opened
+                window._on_danmaku_message(client, chat('keep', kind='super_chat', end_time=now + 3))
+                window._on_danmaku_message(client, chat('active', kind='super_chat', end_time=now + 20))
+                window._on_danmaku_message(foreign, chat('other-room', kind='super_chat', end_time=now + 3))
+                clock.return_value = now + 4
+                window._tick_super_chats()
+                assert set(store.history) == {'keep'}
+                assert not window._super_chats['456'].history
+                first.toggle()
+                assert not first.opened and second.opened and set(store.history) == {'keep'}
+                second.toggle()
+                assert not second.opened and not store.history and set(store.items) == {'active'}
+                first.toggle()
+                assert [entry['id'] for entry in first.entries] == ['active']
+        finally:
+            window.close()
+            second_panel.close()
 
 
 def check_widgets(app):
@@ -511,10 +949,18 @@ def check_adaptive_content(app):
 
 
 def check_settings_persistence():
+    from ddm.settings_danmaku import DanmakuSettingsPage
+    from ddm.super_chat_model import SC_DURATION_DEFAULTS
+
     expected = {'super_chat_scale': 140, 'super_chat_collapse_delay': 9,
                 'super_chat_scale_with_video': True,
                 'super_chat_position': [.2, .7], 'super_chat_panel_position': [.9, .1],
-                'super_chat_position_sync': False}
+                'super_chat_position_sync': False,
+                'super_chat_drawer_enabled': False, 'super_chat_drawer_columns': 3,
+                'super_chat_drawer_keep_expired_only_open': True,
+                'super_chat_drawer_column_width': 280,
+                'super_chat_drawer_entry_limit': 200,
+                'super_chat_duration_overrides': {'2': 12, '30': 90, '2000': 7205}}
     with patch.object(MainWindow, 'refresh_status'), patch.object(MainWindow, 'refresh_stats'):
         window = MainWindow([], [], state={'plugins_enabled': []})
         try:
@@ -533,6 +979,64 @@ def check_settings_persistence():
         try:
             for key, value in expected.items():
                 assert restored.settings[key] == value, (key, restored.settings[key])
+            page = DanmakuSettingsPage(restored.settings)
+            page.setAttribute(Qt.WA_DontShowOnScreen)
+            try:
+                assert page.values()['super_chat_drawer_enabled'] is False
+                assert page.values()['super_chat_drawer_keep_expired_only_open'] is True
+                assert not page.sc_drawer_keep_expired_only_open.isEnabled()
+                assert page.values()['super_chat_drawer_columns'] == 3
+                assert not page.sc_drawer_columns.isEnabled()
+                assert page.values()['super_chat_drawer_column_width'] == 280
+                assert not page.sc_drawer_column_width.isEnabled()
+                assert page.values()['super_chat_drawer_entry_limit'] == 200
+                assert not page.sc_drawer_entry_limit.isEnabled()
+                assert page.values()['super_chat_duration_overrides'] == expected['super_chat_duration_overrides']
+                assert page.sc_duration_spins[2].value() == 12
+                assert page.sc_duration_spins[30].value() == 90
+                assert page.sc_duration_spins[50].value() == 120
+                page.resize(880, 590)
+                page.show()
+                QApplication.processEvents()
+                swatches = page.sections.section('sc_duration').findChildren(QFrame, 'SCDurationSwatch')
+                assert len(swatches) == len(SC_DURATION_DEFAULTS)
+                for price, swatch in zip(SC_DURATION_DEFAULTS, swatches):
+                    palette = super_chat.super_chat_palette(price)
+                    pixels = swatch.grab().toImage()
+                    assert pixels.pixelColor(pixels.width() // 2, pixels.height() // 4) == QColor(palette['background_color'])
+                    assert pixels.pixelColor(pixels.width() // 2, pixels.height() * 3 // 4) == QColor(palette['background_bottom_color'])
+                for width in (880, 410):
+                    page.resize(width, 590)
+                    QApplication.processEvents()
+                    drawer_box = page.sections.section('sc_drawer').geometry()
+                    duration_box = page.sections.section('sc_duration').geometry()
+                    if width == 880:
+                        assert drawer_box.top() == duration_box.top() and drawer_box.right() < duration_box.left()
+                    else:
+                        assert drawer_box.left() == duration_box.left() and drawer_box.bottom() < duration_box.top()
+                    previous_bottom = 0
+                    for spin in page.sc_duration_spins.values():
+                        stepper_box = spin.parentWidget().geometry()
+                        assert stepper_box.top() > previous_bottom and stepper_box.bottom() < duration_box.height()
+                        previous_bottom = stepper_box.bottom()
+                    selector = page.sc_drawer_columns
+                    for index in range(selector.count()):
+                        selector.setCurrentIndex(index)
+                        # The shared selector reserves 46px for padding and the arrow.
+                        assert selector.fontMetrics().horizontalAdvance(selector.currentText()) <= selector.width() - 46
+                page.reset()
+                assert page.values()['super_chat_drawer_enabled'] is True
+                assert page.values()['super_chat_drawer_keep_expired_only_open'] is False
+                assert page.sc_drawer_keep_expired_only_open.isEnabled()
+                assert page.values()['super_chat_drawer_columns'] == 2
+                assert page.values()['super_chat_drawer_column_width'] == 208
+                assert page.sc_drawer_column_width.isEnabled()
+                assert page.values()['super_chat_drawer_entry_limit'] == 120
+                assert page.sc_drawer_entry_limit.isEnabled()
+                assert page.values()['super_chat_duration_overrides'] == {}
+                assert [spin.value() for spin in page.sc_duration_spins.values()] == [5, 60, 120, 300, 1800, 3600, 7200]
+            finally:
+                page.close()
         finally:
             restored.close()
 
@@ -632,6 +1136,17 @@ def check_theme_stability(app):
 def main():
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.qss())
+    if sys.argv[1:] == ['--drawer-only']:
+        check_display_durations()
+        check_drawer_store()
+        check_drawer_widget(app)
+        check_floating_drawer(app)
+        check_drawer_avatar_download()
+        check_drawer_room_lifecycle()
+        check_drawer_open_only_history()
+        check_settings_persistence()
+        print('PASS: SC 抽屉拖拽、列数、历史上限、直播间隔离、头像与设置持久化')
+        return
     if sys.argv[1:] == ['--theme-only']:
         check_theme_stability(app)
         return
@@ -646,11 +1161,18 @@ def main():
     check_official_palette(app)
     check_adaptive_content(app)
     check_store()
+    check_display_durations()
+    check_drawer_store()
+    check_drawer_widget(app)
+    check_floating_drawer(app)
+    check_drawer_avatar_download()
     check_text_contrast()
     check_snapshot()
     check_snapshot_retirement(app)
     check_websocket_adapter()
     check_room_lifecycle()
+    check_drawer_room_lifecycle()
+    check_drawer_open_only_history()
     check_settings_persistence()
     with patch('ddm.super_chat.motion.enabled', return_value=False):
         check_widgets(app)
@@ -662,4 +1184,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with patch.object(MainWindow, "_check_startup_update"), \
+            patch.object(MainWindow, "_check_startup_plugins"):
+        main()
