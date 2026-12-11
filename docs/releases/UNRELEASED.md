@@ -22,6 +22,8 @@
 - 根 `run.cmd --check-free-layout`（85 项）、`--check-sidebar-drag`、`--check-playback-controls` 和 `--check-room-presets` 通过。Windows 150% 缩放下用本地录屏和原生窗口消息复验了拖动、边缘缩放、两次删除和抽屉高度。现有弹幕控件销毁日志也出现在基线，自由布局检查通过。在线直播和实际鼠标操作待人工验收。
 - 选中画面格后，拖「移动」把手时，画面随鼠标移动，松手写入位置。拖画面本身到另一格可交换两格的播放内容，两个格位保留原位置和尺寸。边缘和角落继续用于缩放。交互修复提交 `22b36412`，原生播放器浮层修正提交 `82cfd9cb`。
 - 根 `run.cmd --check-free-layout`（86 项）、`--check-sidebar-drag` 和 `--check-playback-controls` 通过。Windows 150% 缩放下用两路本地录屏及原生窗口消息复验了松手前画面移动、换位后两个原播放器的进度连续。在线直播与实际鼠标操作待人工验收。
+- 绘制工具可切换「指针」和「笔」，默认指针。指针模式将「移动」放在画质左侧，拖画面可换位。笔模式直接拖画面移动，结束后继续绘制。日常功能提交 `dbdeaf74`。根 `run.cmd --check-free-layout`（87 项）、`--check-sidebar-drag`、`--check-playback-controls` 和 `--check-playback-capture` 通过。Windows 150% 原生本地播放复验通过。
+- MCP `capture_diagnostics` 的 `drag` 模式可记录一次自由布局移动的输入等待、约束计算、几何更新、帧间隔和松手提交耗时，采集提交 `98cdf552`。旧进程的 45 秒播放采样没有记录到被观测播放器的缓冲暂停或丢帧，拖动分段数据需要在加载诊断的新进程中人工复现。性能优化与复测待现场采样。
 
 ## 视频适应（待人工验收）
 
