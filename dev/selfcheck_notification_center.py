@@ -170,10 +170,18 @@ class NotificationTests(unittest.TestCase):
             room_artwork.style_room_notice(card, card.artwork)
         for card in (notice, row):
             self.assertTrue(card.property('roomBackdrop'))
-        with patch.object(room_artwork, 'paint_room_background', wraps=room_artwork.paint_room_background) as paint:
+        paint_background = room_artwork.paint_room_background
+        paint_count = 0
+
+        def count_paints(*args, **kwargs):
+            nonlocal paint_count
+            paint_count += 1
+            return paint_background(*args, **kwargs)
+
+        with patch.object(room_artwork, 'paint_room_background', count_paints):
             notice.grab()
             row.grab()
-            self.assertGreaterEqual(paint.call_count, 2)
+        self.assertGreaterEqual(paint_count, 2)
 
     def test_banner_blur_settings_roundtrip_and_reset(self):
         dialog = SettingsDialog({'notice_banner_blur': 30}, {}, preview=True)

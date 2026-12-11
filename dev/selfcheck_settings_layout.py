@@ -146,12 +146,10 @@ class SettingsLayoutTests(unittest.TestCase):
             APP.removeEventFilter(hook)
 
     def test_settings_sliders_use_one_compact_width(self):
-        from PySide6.QtWidgets import QSlider
+        from ddm.ui import SettingsSlider
         for index in (0, 1, 2, 4):
             page = self.page(index)
-            sliders = page.findChildren(QSlider)
-            if index == 2:
-                sliders.remove(page.emoticon_preview.font_slider)
+            sliders = page.findChildren(SettingsSlider)
             self.assertTrue(sliders, index)
             for slider in sliders:
                 self.assertEqual(slider.minimumWidth(), theme.SETTINGS_SLIDER_WIDTH)
@@ -1260,7 +1258,7 @@ class SettingsLayoutTests(unittest.TestCase):
     def test_shortcut_wheel_and_pip_groups_are_separate_and_match_edit_style(self):
         page = self.page(5)
         self.assertEqual([key for key, _widget, _wide in page.sections.entries],
-                         ['home', 'general', 'fullscreen', 'wheel', 'pip', 'custom_layout'])
+                         ['home', 'general', 'fullscreen', 'wheel', 'pip', 'custom_layout', 'drawing'])
         for key in ('volume_up', 'volume_down'):
             edit = page._edits[key]
             self.assertIsInstance(edit, QLineEdit)
