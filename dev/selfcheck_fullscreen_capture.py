@@ -128,6 +128,31 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(all(row['phase'] == 'fullscreen-key' and row['queue_ms'] == 160 for row in rows))
         self.assertNotIn('private-text', self.path.read_text(encoding='utf-8'))
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Win32 message metadata')
+    def test_posted_cursor_requires_the_matching_native_message(self):
+        with patch.object(diag.ctypes.windll.user32, 'GetMessageTime', return_value=-1), \
+                patch.object(diag.ctypes.windll.user32, 'GetMessagePos',
+                             return_value=(200 << 16) | (-300 & 0xffff)) as posted:
+            self.assertEqual(diag._key_cursor_positions(0xffffffff)['cursor_at_post_px'], [-300, 200])
+            self.assertIsNone(diag._key_cursor_positions(1234)['cursor_at_post_px'])
+            posted.assert_called_once_with()
+
+    def test_close_shortcut_captures_native_coordinates_and_queue_age(self):
+        self.window.shortcuts = {'focus': 'F', 'restore': 'Esc', 'close_tile': 'Ctrl+W'}
+        self.window.winId()
+        self.capture.native_windows = True
+        event = QKeyEvent(QEvent.ShortcutOverride, Qt.Key_W, Qt.ControlModifier)
+        event.setTimestamp(1234)
+        positions = dict(cursor_at_post_px=[-300, 200], cursor_at_dispatch_px=[100, 200])
+        with patch.object(diag, '_key_queue_ms', return_value=160), \
+                patch.object(diag, '_key_cursor_positions', return_value=positions) as read:
+            self.assertFalse(self.capture.eventFilter(self.window.windowHandle(), event))
+            read.assert_called_once_with(1234)
+        row, = self.rows()
+        self.assertEqual(row['action'], 'close_tile')
+        self.assertEqual(row['queue_ms'], 160)
+        self.assertEqual({key: row[key] for key in positions}, positions)
+
     def test_bar_and_sidebar_first_paint_are_part_of_handoff_evidence(self):
         tile = self.window.wall.tiles[0]
         tile.bottom = QWidget(self.window)

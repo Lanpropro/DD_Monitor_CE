@@ -12,6 +12,6 @@
 | [直播间组合预设](room-presets-design.md) | 当前行为、实现边界及验证入口 |
 | [窗口缩放性能](resize-performance.md) | 当前行为、实现边界及验证入口 |
 | [头像与封面缓存](image-cache.md) | 当前行为、实现边界及验证入口 |
-| [自由布局编辑器计划](customization-plan.md) | 尚未实现的布局编辑范围与待定规则 |
+| [自由布局编辑器与播放墙](customization-plan.md) | 开发版布局编辑、预设应用和弹幕来源 |
 
 返回[文档中心](../README.md)。

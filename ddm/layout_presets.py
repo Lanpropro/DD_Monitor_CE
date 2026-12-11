@@ -4,6 +4,7 @@ from copy import deepcopy
 from PySide6.QtGui import QKeySequence
 
 from . import layouts
+from .free_layout_wall import FreeLayouts
 from .room_presets import validate_ratios
 from .shortcut_actions import WHEEL_SHORTCUTS
 
@@ -14,8 +15,9 @@ def _shortcut(text):
 
 
 class LayoutPresets:
-    def __init__(self, host, saved, overrides=None):
+    def __init__(self, host, saved, overrides=None, free_pages=None):
         self.host = host
+        self.free = FreeLayouts(free_pages)
         self.overrides = {}
         for base, record in (overrides.items() if isinstance(overrides, dict) else ()):
             if base not in layouts.BY_ID or not isinstance(record, dict):
@@ -24,6 +26,11 @@ class LayoutPresets:
                 self.overrides[base] = dict(shortcut=_shortcut(record.get('shortcut')))
                 if 'ratios' in record:
                     self.overrides[base]['ratios'] = validate_ratios(base, record['ratios'])
+                if layouts.snap_grid_size(base):
+                    if 'ratios' in record:
+                        self.overrides[base]['grid_edited'] = True
+                    elif isinstance(record.get('grid_edited'), bool):
+                        self.overrides[base]['grid_edited'] = record['grid_edited']
             except ValueError:
                 self.overrides.pop(base, None)
         self.items = {}
@@ -45,7 +52,11 @@ class LayoutPresets:
         return deepcopy(list(self.items.values()))
 
     def override_state(self):
-        return deepcopy(self.overrides)
+        state = deepcopy(self.overrides)
+        for base, ratios in self.host.wall.layout_ratios().items():
+            if layouts.snap_grid_size(base) and 'grid' in ratios:
+                state.setdefault(base, {'shortcut': ''}).setdefault('grid_edited', False)
+        return state
 
     def restore_wall_ratios(self, saved):
         ratios = dict(saved) if isinstance(saved, dict) else {}
@@ -53,6 +64,10 @@ class LayoutPresets:
             if layouts.snap_grid_size(base) and 'ratios' in record:
                 old = record.pop('ratios')
                 ratios.setdefault(base, old)
+        for base, record in ratios.items():
+            if layouts.snap_grid_size(base) and isinstance(record, dict) and 'grid' in record:
+                # Older saves cannot distinguish editor changes from runtime geometry.
+                self.overrides.setdefault(base, {'shortcut': ''}).setdefault('grid_edited', True)
         return ratios
 
     def save_override(self, base, ratios):
@@ -61,6 +76,7 @@ class LayoutPresets:
             wall = self.host.wall
             wall.snap_grid.cancel_aspect_requests(base)
             wall.layout_control.set_preset_ratios(base, ratios)
+            self.overrides.setdefault(base, {'shortcut': ''})['grid_edited'] = bool(ratios)
         else:
             self.overrides.setdefault(base, {'shortcut': ''})['ratios'] = ratios
         if base == self.host.wall.layout_id:
@@ -124,10 +140,45 @@ class LayoutPresets:
         self.host._refresh_shortcuts()
         self.host._save_timer.start()
 
-    def apply(self, key):
+    def wall_signature(self):
+        wall = self.host.wall
+        return wall.layout_id, tuple(str(t.room.get('room_id') or '') for t in wall.tiles)
+
+    def _apply_drawing(self, key, page, placement):
+        from .room_presets import validate
+        host = self.host
+        current = {s['room_id']: s for s in host.room_preset_snapshot()['slots'] if s['room_id']}
+        empty = host.room_placement.prepare_room(dict(room_id='', label='空位', audio_channel=0))
+        # First application can include a followed room that has never been on this wall.
+        for rid in placement.values():
+            if rid not in current:
+                current[rid] = dict(empty, room_id=rid, label=rid)
+        slots = [dict(current.get(placement.get(p.number), empty), cell=i)
+                 for i, p in enumerate(page.panes[:page.video_count])]
+        snapshot = validate(dict(layout=dict(id=key, free=page.state()), slots=slots))
+        return host.room_preset_control.apply_snapshot(snapshot)
+
+    def apply(self, key, *, drawing=None):
         host = self.host
         if host._fullscreen_tile is not None or host._closing:
             return False
+        if key.startswith('free:'):
+            pair = self.free.read_pair(key)
+            if key not in pair:
+                return False
+            if drawing is not None:
+                original, page, placement = drawing
+                if host.picture_in_picture.moves_main_wall:
+                    host.picture_in_picture.restore()
+                if original == self.wall_signature() and pair[key] == page:
+                    if not self._apply_drawing(key, page, placement):
+                        return False
+                    self.free.select(key, pair)
+                    return True
+            self.free.select(key, pair)
+            host.window_layout.on_layout_changed(key)
+            host._save_timer.start()
+            return True
         item = self.overrides.get(key, {}) if key in layouts.BY_ID else self.items[key]
         if host.picture_in_picture.moves_main_wall:
             host.picture_in_picture.restore()
@@ -135,6 +186,6 @@ class LayoutPresets:
         base = item.get('base', key)
         if 'ratios' in item:
             host.wall.layout_control.set_preset_ratios(base, item['ratios'])
-        host.window_layout.on_layout_changed(base, preserve_rooms=True)
+        host.window_layout.on_layout_changed(base, preserve_rooms=True, preserve_grid='ratios' in item)
         host._save_timer.start()
         return True

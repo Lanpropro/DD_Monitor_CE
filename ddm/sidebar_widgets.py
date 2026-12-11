@@ -85,6 +85,7 @@ class Sidebar(QFrame):
     openBrowserRequested = Signal(str)
     deleteRequested = Signal(list)
     collapsedChanged = Signal(bool)
+    sideChanged = Signal(str)
     collapseAnimationChanged = Signal(bool)
     logoutRequested = Signal()
     platformLogoutRequested = Signal(str)
@@ -99,6 +100,7 @@ class Sidebar(QFrame):
     layoutChosen = Signal(str)
     wallSettingsRequested = Signal()
     pictureInPictureRequested = Signal()
+    replayRequested = Signal()
     clearWallRequested = Signal()
     settingsRequested = Signal()
     pluginSettingsRequested = Signal()
@@ -261,6 +263,10 @@ class Sidebar(QFrame):
         self.refresh_button.setFocusPolicy(Qt.TabFocus)
         attach(self.refresh_button)
         self.appearance_button = AppearanceButton(self)
+        for button, motion_kind in ((self.notification_button, 'notification'),
+                                    (self.appearance_button, 'appearance')):
+            button.setProperty('dockMotion', motion_kind)
+            attach(button)
         self.appearance_button.clicked.connect(lambda: self.appearanceChanged.emit(
             "dark" if theme.is_light() else "light"))
         self.refresh_button.clicked.connect(self.refreshRequested.emit)
@@ -287,7 +293,6 @@ class Sidebar(QFrame):
         self.drag_session = SidebarDrag(self)
         for room in rooms:
             self._append_item(room)
-        holder.relayout(animate=False)
         scroll.setWidget(holder)
         for bar in (scroll.verticalScrollBar(), scroll.horizontalScrollBar()):
             bar.valueChanged.connect(lambda _value: QTimer.singleShot(0, self._refresh_visible_covers))
@@ -346,6 +351,9 @@ class Sidebar(QFrame):
         self.picture_in_picture_button.setObjectName('IconButton')
         self.picture_in_picture_button.setToolTip('选择多路画面，组合为置顶小窗')
         self.picture_in_picture_button.clicked.connect(self.pictureInPictureRequested.emit)
+        self.replay_button = NavigationButton('直播回放', 'replay')
+        self.replay_button.setToolTip('选择要回看的直播和缓存时长')
+        self.replay_button.clicked.connect(self.replayRequested.emit)
         self.settings_button = NavigationButton('设置', 'settings')
         self.settings_button.setFocusPolicy(Qt.TabFocus)
         self.settings_button.setObjectName("IconButton")
@@ -354,6 +362,7 @@ class Sidebar(QFrame):
         self.settings_button.clicked.connect(self.settingsRequested.emit)
         tool_box.addWidget(self.layout_button, 1)
         tool_box.addWidget(self.wall_settings_button)
+        tool_box.addWidget(self.replay_button)
         tool_box.addWidget(self.picture_in_picture_button)
         tool_box.addWidget(self.settings_button, 0)
         layout.addWidget(self.tool_row)
@@ -390,12 +399,15 @@ class Sidebar(QFrame):
             self.layout_button: self.layout_button.sizePolicy(),
             self.wall_settings_button: self.wall_settings_button.sizePolicy(),
             self.picture_in_picture_button: self.picture_in_picture_button.sizePolicy(),
+            self.replay_button: self.replay_button.sizePolicy(),
             self.settings_button: self.settings_button.sizePolicy(),
         }
         self._account_policy = self.account_row.sizePolicy()
         self._bar_row: QWidget | None = None
         self._bar_row_box: QHBoxLayout | None = None
         self._bar_in_use = False
+        self._portrait_follow_row = None
+        self._drawing_drawer = None
         self.navigation = SidebarNavigation(self, self._outer_layout)
         self._hover_sync_timer.timeout.connect(self.navigation.sync_pointer_hover)
         from .sidebar_pages import SidebarPages
@@ -475,7 +487,7 @@ class Sidebar(QFrame):
 
     def contextMenuEvent(self, event) -> None:
         child = self.childAt(event.pos())
-        if child is None or child in (self._head_strip, self._head_scroll.viewport(), self.scroll.viewport()):
+        if child is None or child in (self._column, self._head_strip, self._head_scroll.viewport(), self.scroll.viewport()):
             self._folder_create_menu().exec_context(event)
             event.accept()
         else:
@@ -591,7 +603,10 @@ class Sidebar(QFrame):
         竖屏下侧栏变成一条顶部横栏：宽度撑满、搜索框变宽、列表只留一行头像
         （收起时只剩头像，展开时多一行按钮），逻辑和横屏的收起/展开一致。
         """
-        return self.presentation_control.set_side(side)
+        previous = self.side
+        self.presentation_control.set_side(side)
+        if self.side != previous:
+            self.sideChanged.emit(self.side)
 
     def _restore_toggle_to_header(self) -> None:
         """把「收起/展开」按钮放回标题行（竖屏时它是摘出来放在横栏右上角的）。"""

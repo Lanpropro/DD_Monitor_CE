@@ -38,6 +38,7 @@ import tempfile
 import traceback
 import zipfile
 import weakref
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -111,6 +112,7 @@ class PluginManager:
         self._contexts = weakref.WeakSet()
         self._caption_owners = weakref.WeakKeyDictionary()
         self._workspace_pages = None
+        self._recording_settings_access = None
         self._unloaded = False
         self._notices = None
         if window is not None:
@@ -142,9 +144,18 @@ class PluginManager:
             yield self._bili_interaction
         yield from self.plugins
 
+    @property
+    def recording_settings_access(self):
+        from PySide6.QtCore import QObject
+        if self._recording_settings_access is None and isinstance(self.window, QObject):
+            from .recording_preferences import RecordingSettingsAccess
+            self._recording_settings_access = RecordingSettingsAccess(self.window)
+        return self._recording_settings_access
+
     def load(self) -> None:
         if not os.path.isdir(self.plugins_dir):
             return
+        removing = self.package_control.finish_pending_removals()
         from .plugin_updates import apply_pending
         apply_pending(self)
         for old, new in RENAMED_PLUGINS.items():
@@ -157,7 +168,7 @@ class PluginManager:
                 previous = self.plugin_settings.pop(old)
                 self.plugin_settings[new] = {**previous, **self.plugin_settings.get(new, {})}
         from .plugin_replacements import prepare
-        for entry in prepare(self, read_manifest):
+        for entry in prepare(self, read_manifest, removing=removing):
             if entry in self._replaced_plugins:
                 continue
             if entry.startswith((".", "_")) or entry in RETIRED_BUNDLED_PLUGINS:
@@ -253,6 +264,8 @@ class PluginManager:
         for context in tuple(self._contexts):
             context._clear_workspace_controls()
             context._clear_tile_captions()
+            if self._recording_settings_access is not None:
+                self._recording_settings_access.set_managed(context, False)
             if context._recording is not None:
                 context._recording.close()
 
@@ -266,15 +279,16 @@ class PluginManager:
             for tile in tuple(self._tiles):
                 self.attach_tile(tile)
 
-    def attach_tile(self, tile):
+    def attach_tile(self, tile, *, startup=False):
         self._tiles.add(tile)
         controls = getattr(tile, '_plugin_controls', None)
         if controls is None or controls._disposed:
             controls = tile._plugin_controls = TileControls(tile, on_shutdown=self._tiles.discard)
             tile.destroyed.connect(controls.shutdown)
-        for (owner, key), (factory, priority, order) in self._tile_providers.items():
-            if self._loading_owner != owner:
-                controls.add(owner, key, factory, priority, order)
+        with controls.batch_bottom_layout() if startup else nullcontext():
+            for (owner, key), (factory, priority, order) in self._tile_providers.items():
+                if self._loading_owner != owner:
+                    controls.add(owner, key, factory, priority, order)
 
     def detach_tile(self, tile):
         self._tiles.discard(tile)
@@ -313,8 +327,8 @@ class PluginManager:
         """安装单插件 ZIP；本次进程不执行新插件代码。"""
         return self.package_control.install_zip(archive, manifest_reader=read_manifest, directory_replace=replace_directory)
 
-    def remove_plugin(self, plugin_id: str) -> None:
-        """删除插件目录；已装载的实例在本次进程结束前仍然运行。"""
+    def remove_plugin(self, plugin_id: str) -> bool:
+        """删除插件目录；返回 False 表示将在下次启动时继续卸载。"""
         return self.package_control.remove_plugin(plugin_id)
 
     def catalog(self) -> list[dict]:

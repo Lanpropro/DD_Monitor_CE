@@ -54,7 +54,7 @@
 | [直播间组合预设](features/room-presets-design.md) | 保存范围、恢复规则与旧配置兼容 |
 | [窗口缩放性能](features/resize-performance.md) | 交互阶段、几何更新与验收口径 |
 | [头像与封面缓存](features/image-cache.md) | 占用统计、清理规则与新旧图替换 |
-| [自由布局编辑器计划](features/customization-plan.md) | 尚未实现的布局结构编辑范围与待定规则 |
+| [自由布局编辑器与播放墙](features/customization-plan.md) | 开发版布局编辑、预设应用和弹幕来源 |
 
 ### 参考
 

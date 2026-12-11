@@ -4,18 +4,25 @@ from copy import deepcopy
 
 from PySide6.QtCore import QRectF, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QRegion
-from PySide6.QtWidgets import (QDialog, QLabel,
+from PySide6.QtWidgets import (QDialog, QFileDialog, QLabel,
                               QPushButton, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import bili, theme
 from .bili import FollowLoader
+from .legacy_follow_preview import LegacyFollowPreview
+from .room_configuration import read_legacy_follows
 from .room_dialogs import FollowImportDialog
 from .account_widgets import AccountRow
+from .settings_backdrop import apply_frame
 from .corner_geometry import continuous_path
+from .ui.basics import ActionButton
 
 
 from .account_workers import (FollowAccountResolver)
 from .follow_import_ui import AccountImportBar, paint_import_surface
+
+
+_LEGACY_SOURCE = "legacy_config"
 
 
 class AccountPlatformDialog(QDialog):
@@ -24,6 +31,7 @@ class AccountPlatformDialog(QDialog):
         self.owner = owner
         self.providers = {p.kind: p for p in providers.values()}
         self.import_follows = import_follows
+        self._native_corners = False
         self._opaque_login = sys.platform == "win32" and not import_follows
         self.setWindowFlag(Qt.FramelessWindowHint, True)
         if not self._opaque_login:
@@ -35,9 +43,6 @@ class AccountPlatformDialog(QDialog):
         self.rooms = []
         self._account_resolver = None
         self.folder_id = ""
-        self.folder_changed = False
-        self.folder_room_ids = []
-        self.removed_ids = []
         self.pending_count = 0
         self.kind = ""
         self.page = None
@@ -54,6 +59,8 @@ class AccountPlatformDialog(QDialog):
         self.layout_box.setSpacing(8)
         labels = [("bilibili", "哔哩哔哩" if import_follows else "B站")]
         labels.extend((p.kind, p.label) for p in self.providers.values() if p.kind != "bilibili")
+        if import_follows:
+            labels.append((_LEGACY_SOURCE, "从旧版配置导入"))
         self.account_bar = AccountImportBar(labels, self, login_only=not import_follows)
         self.account_bar.platform.selectionRequested.connect(self.select_platform)
         self.layout_box.addWidget(self.account_bar)
@@ -74,8 +81,12 @@ class AccountPlatformDialog(QDialog):
         if self.import_follows:
             account = self.owner._accounts.get(self.kind, {})
             logged = bool(bili.SESSION_DATA) if self.kind == "bilibili" else bool(account) and not account.get("_login_expired")
-            self.import_bar.set_account((account or {"uname": "已登录"}) if logged else {}, self.kind)
-            self.import_bar.refresh.setEnabled(isinstance(self.page, FollowImportDialog)
+            local_file = self.kind == _LEGACY_SOURCE
+            self.import_bar.account.setVisible(not local_file)
+            self.import_bar.refresh.setVisible(not local_file)
+            if not local_file:
+                self.import_bar.set_account((account or {"uname": "已登录"}) if logged else {}, self.kind)
+            self.import_bar.refresh.setEnabled(not local_file and isinstance(self.page, FollowImportDialog)
                                                and not self.page.property("loading"))
             return
         for kind, button in self.platform_buttons.items():
@@ -95,7 +106,8 @@ class AccountPlatformDialog(QDialog):
         can_switch = page is not None and page._interactive_read and self._closing_result is None
         self.account_bar.platform.setEnabled(not busy or can_switch)
         if self.import_follows:
-            self.import_bar.refresh.setEnabled(not busy and isinstance(self.page, FollowImportDialog)
+            self.import_bar.refresh.setEnabled(not busy and self.kind != _LEGACY_SOURCE
+                                               and isinstance(self.page, FollowImportDialog)
                                                and not self.page.property("loading"))
         if not busy and self._pending_platform and self._closing_result is None:
             kind, self._pending_platform = self._pending_platform, ""
@@ -107,6 +119,8 @@ class AccountPlatformDialog(QDialog):
             browser_page = old in self._platform_pages.values()
             retained = browser_page or old in self._follow_pages.values()
             if not retained:
+                if isinstance(old, LegacyFollowPreview):
+                    old.stop_lookup()
                 old.blockSignals(True)
                 if isinstance(old, QDialog):
                     old.reject()
@@ -171,17 +185,21 @@ class AccountPlatformDialog(QDialog):
         super().mousePressEvent(event)
 
     def paintEvent(self, event):
-        paint_import_surface(self)
+        paint_import_surface(self, native_corners=self._native_corners)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self._opaque_login:
+        if self._opaque_login and not self._native_corners:
             # A layered Windows dialog can let native WebEngine clicks hit the window behind it.
             outline = continuous_path(QRectF(self.rect()), 22)
             self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self._opaque_login:
+            self._native_corners = apply_frame(self, theme.is_light())
+            if self._native_corners and not self.mask().isEmpty():
+                self.clearMask()
         self._center_on_owner()
 
     def _select_platform_control(self, kind):
@@ -240,6 +258,9 @@ class AccountPlatformDialog(QDialog):
             return
         if self.import_follows and not reread and kind in self._follow_pages:
             self._set_page(self._follow_pages[kind])
+            return
+        if self.import_follows and kind == _LEGACY_SOURCE:
+            self._show_legacy_source()
             return
         if self.import_follows and kind == "douyin" and not reread:
             cache = getattr(self.owner, "_douyin_follow_cache", None)
@@ -328,18 +349,24 @@ class AccountPlatformDialog(QDialog):
             return
         page = page if page is not None else self.page
         if isinstance(page, FollowImportDialog):
-            selected = page.selected()
-            self.rooms = [room for room in selected if room.get("room_id")]
+            selected = page.import_rooms() if isinstance(page, LegacyFollowPreview) else page.selected()
+            self.rooms = [dict(room) for room in selected if room.get("room_id")]
+            if page.folder_changed:
+                for room in self.rooms:
+                    room.pop("pending_folder_id", None)
             if self.kind == "douyin" and callable(getattr(self.owner, "_cache_douyin_follows", None)):
-                pending = [dict(room, pending_folder_id=(page.folder_id if page.folder_changed else
-                                room.get("pending_folder_id", page.folder_id)))
-                           for room in selected if not room.get("room_id")]
-                self.pending_count = len(pending)
-                self.owner._cache_douyin_follows(page.rooms, pending=pending)
+                cache = getattr(self.owner, "_douyin_follow_cache", None) or {}
+                uid = str(self.owner._accounts.get("douyin", {}).get("uid") or "")
+                pending = {room.get("anchor_uid"): room for room in cache.get("pending", [])} if cache.get("uid") == uid else {}
+                for room in selected:
+                    anchor = room.get("anchor_uid")
+                    if room.get("room_id"):
+                        pending.pop(anchor, None)
+                    else:
+                        pending[anchor] = dict(room, pending_folder_id=page.folder_id)
+                        self.pending_count += 1
+                self.owner._cache_douyin_follows(page.rooms, pending=list(pending.values()))
             self.folder_id = page.folder_id
-            self.folder_changed = page.folder_changed
-            self.folder_room_ids = page.folder_room_ids()
-            self.removed_ids = page.deselected_existing()
             self.accept()
             return
         if self.kind != "bilibili" and page.account:
@@ -414,6 +441,41 @@ class AccountPlatformDialog(QDialog):
         if self._pending_rooms is not None:
             self._show_rooms(self._pending_rooms)
 
+    def _legacy_file_button(self, message):
+        button = ActionButton("选择旧版配置文件…")
+        button.setAutoDefault(False)
+        button.clicked.connect(lambda: self._choose_legacy_file(message))
+        return button
+
+    def _show_legacy_source(self):
+        page = QWidget()
+        page.resize(660, 620)
+        layout = QVBoxLayout(page)
+        layout.addStretch(1)
+        message = QLabel("选择原版 DD 监控室导出的 JSON 文件，然后勾选要添加的主播。")
+        message.setObjectName("SettingsHint")
+        message.setWordWrap(True)
+        message.setAlignment(Qt.AlignCenter)
+        layout.addWidget(message)
+        layout.addWidget(self._legacy_file_button(message), 0, Qt.AlignHCenter)
+        layout.addStretch(1)
+        self._set_page(page)
+
+    def _choose_legacy_file(self, message):
+        path, _ = QFileDialog.getOpenFileName(self, "选择旧版配置", "", "JSON 文件 (*.json)")
+        if not path:
+            return
+        try:
+            entries = read_legacy_follows(path)
+        except (OSError, ValueError, RecursionError):
+            message.setText("无法读取旧版关注列表。请选择原版 DD 监控室导出的 JSON 文件。")
+            return
+        if not entries:
+            message.setText("这份配置里没有有效的关注房间号。")
+            return
+        self._follow_pages.pop(_LEGACY_SOURCE, None)
+        self._show_rooms(entries)
+
     def _show_rooms(self, rooms):
         sidebar = self.owner.sidebar
         existing = {str(room.get("room_id")) for room in sidebar.rooms()}
@@ -444,9 +506,15 @@ class AccountPlatformDialog(QDialog):
                 rooms = converted
         sidebar_avatars = {str(item.room['room_id']): (item.thumb.face_pixmap(), item.room.get('face'))
                            for item in getattr(sidebar, 'items', tuple)()}
-        page = FollowImportDialog(rooms, existing, self.owner, folders=sidebar.folder_state(),
-                                  folder_creator=sidebar.create_folder, room_menu=self.kind == "douyin",
-                                  sidebar_avatars=sidebar_avatars)
+        if self.kind == _LEGACY_SOURCE:
+            page = LegacyFollowPreview(rooms, self.owner, sidebar_avatars)
+            page.secondary_actions.addWidget(self._legacy_file_button(page.status))
+            page.secondary_actions.addWidget(page.status, 1)
+            page.secondary_actions.addWidget(page.retry)
+        else:
+            page = FollowImportDialog(rooms, existing, self.owner, folders=sidebar.folder_state(),
+                                      folder_creator=sidebar.create_folder, room_menu=self.kind == "douyin",
+                                      sidebar_avatars=sidebar_avatars)
         if self.kind in ("douyin", "youtube", "twitch"):
             page.reread_button = self.import_bar.refresh
         if self.kind == "douyin":
@@ -474,15 +542,15 @@ class AccountPlatformDialog(QDialog):
             page.resolve_status.setWordWrap(True)
             page.layout().insertWidget(2, page.resolve_status)
             page.resolve_status.setVisible(not callable(getattr(self.providers["douyin"], "follow_account_reference", None)))
-            page.resolve_button = QPushButton("补充识别", page)
-            page.resolve_button.setObjectName("IconButton")
-            page.resolve_button.setCursor(Qt.PointingHandCursor)
+            page.resolve_button = ActionButton("补充识别", page)
             page.resolve_button.setAutoDefault(False)
             page.resolve_button.clicked.connect(lambda: self._resolve_accounts(page))
             page.secondary_actions.addWidget(page.resolve_button)
             page.secondary_actions.addStretch(1)
         self._set_page(page)
         page.request_visible_avatars()
+        if isinstance(page, LegacyFollowPreview):
+            page.start_lookup()
         # 打开磁盘缓存不触发网络；新读取的列表才自动补充。
         if hasattr(page, "resolve_button") and "douyin" in self._platform_pages:
             self._resolve_accounts(page)
@@ -539,6 +607,9 @@ class AccountPlatformDialog(QDialog):
         if self._closing_result is not None:
             return
         self._closing_result = result
+        legacy = self._follow_pages.get(_LEGACY_SOURCE)
+        if legacy is not None:
+            legacy.stop_lookup()
         if self._account_resolver is not None:
             self._account_resolver.requestInterruption()
             self._account_resolver = None

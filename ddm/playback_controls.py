@@ -1,14 +1,17 @@
 """Playback buttons and popup; playback state and native surfaces stay with the host."""
 import math
 
-from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QPointF, QRectF, Qt, Signal, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QPushButton, QStyle, QStyleOption, QStyleOptionButton
 
 from .corner_geometry import continuous_path
 from . import motion, theme
 from .config import DEFAULT_VOLUME
 from .dock_feedback import icon_color as navigation_icon_color
+from .ui.slider import SettingsSlider
+from .widget_support import REPLAY_ICON_PATH
 
 
 class TileButton(QPushButton):
@@ -56,6 +59,9 @@ class TileButton(QPushButton):
             painter.translate(center)
             painter.scale(self._press_scale, self._press_scale)
             painter.translate(-center)
+
+    def icon_color(self):
+        return _icon_color(self)
 
     def set_popup_open(self, open_):
         if self.property('playbackPopupOpen') == open_:
@@ -249,6 +255,25 @@ class VolumeButton(TileButton):
 
 
 
+class VolumeSlider(SettingsSlider):
+    """Give direct volume slider input priority over playback shortcuts."""
+
+    def event(self, event):
+        if (event.type() == QEvent.ShortcutOverride
+                and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier)
+                and event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down,
+                                    Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home, Qt.Key_End)):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def wheelEvent(self, event):
+        super().wheelEvent(event)
+        if event.angleDelta().y() or event.pixelDelta().y():
+            # Keep wheel input on the slider even at its minimum or maximum.
+            event.accept()
+
+
 class VolumePopup(QFrame):
     visibilityChanged = Signal(bool)
 
@@ -339,12 +364,61 @@ class SidebarToggleButton(QPushButton):
         pen.setJoinStyle(Qt.RoundJoin)
         painter.setPen(pen)
         painter.translate(QRectF(self.rect()).center())
+        if hasattr(self, '_dock_feedback'):
+            self._dock_feedback.transform(painter)
         if self.portrait:
             painter.rotate(90)
         painter.drawRoundedRect(QRectF(-6.75, -6.75, 13.5, 13.5), 2.25, 2.25)
         painter.drawLine(QPointF(-2.25, -6.75), QPointF(-2.25, 6.75))
         tail, tip = (0.75, 3.0) if self.collapsed else (3.0, 0.75)
         painter.drawPolyline(QPolygonF([QPointF(tail, -2.25), QPointF(tip, 0), QPointF(tail, 2.25)]))
+
+
+class ReplayButton(TileButton):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName('TileCtrl')
+        self.setFixedSize(26, 26)
+        self.setCheckable(True)
+        self.setToolTip('回看这路直播')
+        self.setAccessibleName(self.toolTip())
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        self._scale_press(painter)
+        center = QRectF(self.rect()).center()
+        color = _icon_color(self)
+        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+               f'stroke="{color.name()}" stroke-opacity="{color.alphaF()}" stroke-width="1.9" '
+               f'stroke-linecap="round" stroke-linejoin="round"><path d="{REPLAY_ICON_PATH}"/></svg>')
+        QSvgRenderer(QByteArray(svg.encode())).render(painter, QRectF(center.x() - 9, center.y() - 9, 18, 18))
+        if self.isChecked():
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(theme.qcolor(theme.ACCENT))
+            painter.drawEllipse(QPointF(center.x() + 8, center.y() + 8), 1.6, 1.6)
+
+
+class ReplayLatestButton(TileButton):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName('TileCtrl')
+        self.setProperty('tileButton', True)
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip('回到最新时间')
+        self.setAccessibleName(self.toolTip())
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        self._scale_press(painter)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.translate(QRectF(self.rect()).center())
+        painter.setPen(QPen(_icon_color(self), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPolygon(QPolygonF([QPointF(-6, -5), QPointF(2, 0), QPointF(-6, 5)]))
+        painter.drawLine(QPointF(5.5, -5), QPointF(5.5, 5))
 
 
 class DanmakuSettingsButton(TileButton):
@@ -470,6 +544,8 @@ class RefreshButton(TileButton):
         painter.setRenderHint(QPainter.Antialiasing, True)
         center = QPointF(self.width() / 2, self.height() / 2)
         painter.translate(center)
+        if hasattr(self, '_dock_feedback'):
+            self._dock_feedback.transform(painter)
         painter.rotate(self._angle)
         painter.translate(-center)
         navigation = self.objectName() == 'NavigationButton'

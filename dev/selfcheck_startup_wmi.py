@@ -7,13 +7,18 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BOOTSTRAP = """
+WMI_TRAP = """
 import sys, types, runpy
 fake_wmi = types.ModuleType('_wmi')
+wmi_calls = []
 def query(*args):
+    wmi_calls.append(args)
     raise AssertionError('Startup called WMI')
 fake_wmi.exec_query = query
 sys.modules['_wmi'] = fake_wmi
+"""
+
+BOOTSTRAP = WMI_TRAP + """
 runpy.run_path('main.py', run_name='startup_check')
 import platform
 assert platform.system() == 'Windows'
@@ -37,6 +42,19 @@ class StartupWmiTests(unittest.TestCase):
     def test_dependency_import_uses_native_windows_metadata(self):
         self.run_child(BOOTSTRAP)
 
+    def test_frozen_hook_precedes_setuptools_windows_metadata_queries(self):
+        self.run_child(WMI_TRAP + """
+from pathlib import Path
+from importlib.util import find_spec
+hooks = Path(find_spec('PyInstaller').origin).parent / 'hooks' / 'rthooks'
+sys.frozen = True
+runpy.run_path('dev/pyi_rth_pyside6_paths.py')
+runpy.run_path(str(hooks / 'pyi_rth_setuptools.py'))
+import platform
+assert platform.win32_ver()[1]
+assert not wmi_calls, wmi_calls
+""")
+
     def test_preimported_platform_uses_native_windows_metadata(self):
         self.run_child(BOOTSTRAP.replace("runpy.run_path", "import platform\nrunpy.run_path", 1))
 
@@ -59,7 +77,7 @@ with ExitStack() as stack:
                    'load_cached_covers', 'load_cached_avatars'):
         stack.enter_context(patch.object(MainWindow, method))
     window = MainWindow([], [], layout_id='1x1',
-                        state={'settings': {'auto_update': False}, 'plugins_enabled': []})
+                        state={'settings': {'auto_update': False, 'close_behavior': 'exit'}, 'plugins_enabled': []})
     window.show()
     app.processEvents()
     assert window.isVisible()

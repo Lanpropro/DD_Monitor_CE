@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QInputMethodEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QKeySequenceEdit, QMessageBox, QPushButton
 from PySide6.QtTest import QTest
@@ -86,6 +86,7 @@ def check_portrait_preset_cards():
 
 def check_layout_only_presets(app, directory):
     from ddm.layout_preset_editor import LayoutPresetEditor
+    from ddm.free_layout_editor import FreeLayoutEditor
     from ddm.layout_presets_ui import edit_shortcut
 
     rooms = [dict(room_id=str(n), uname=str(n), live=False) for n in range(20, 26)]
@@ -101,6 +102,21 @@ def check_layout_only_presets(app, directory):
         before = [(tile, tile.room['room_id'], tile.volume, tile.muted, tile.audio_channel,
                    int(tile.video.winId())) for tile in wall.tiles]
         before_geometry = [tile.geometry() for tile in wall.tiles]
+
+        window.sidebar.open_layout_picker()
+        picker = window.sidebar._picker
+        picker.set_group(layouts.CUSTOM_GRID_GROUP)
+        QTest.mouseClick(picker.free_layout, Qt.LeftButton)
+        app.processEvents()
+        draft = next(d for d in window.findChildren(FreeLayoutEditor) if d.isVisible())
+        draft.cards.setFocus(Qt.TabFocusReason)
+        QTest.mouseClick(draft.copy_wall, Qt.LeftButton)
+        assert draft.cards.isAncestorOf(draft.copy_wall) and draft.copy_wall.accessibleName() == '沿用原墙排布'
+        assert len(draft.panes) == 6 and draft.canvas.placements == {
+            i: row[1] for i, row in enumerate(before, 1)}, draft.canvas.placements
+        draft.undo()
+        draft.close()
+        assert [tile.geometry() for tile in wall.tiles] == before_geometry
 
         def button(editor, label):
             return next(item for item in editor.actions.findChildren(QPushButton) if item.text() == label)
@@ -210,10 +226,14 @@ def check_layout_only_presets(app, directory):
         app.processEvents()
         QTest.keySequence(window, QKeySequence('Ctrl+2'))
         assert wall.layout_id == '1x1' and len(wall.visible_tiles()) == 1
+        assert wall.tiles == [before[0][0]]
         QTest.keySequence(window, QKeySequence('Ctrl+1'))
         assert wall.layout_id == 'corner' and wall.corner_ratios() == saved
-        assert [(tile, tile.room['room_id'], tile.volume, tile.muted, tile.audio_channel,
-                 int(tile.video.winId())) for tile in wall.tiles] == before
+        kept = wall.tiles[0]
+        assert (kept, kept.room['room_id'], kept.volume, kept.muted, kept.audio_channel,
+                int(kept.video.winId())) == before[0]
+        assert len(wall.tiles) == 6 and all(not tile.room.get('room_id') for tile in wall.tiles[1:])
+        assert {room['room_id'] for room in window.sidebar.rooms()} == {entry[1] for entry in before}
         window.sidebar.search.setFocus()
         app.processEvents()
         assert not window._handle_shortcut('Ctrl+2')
@@ -364,6 +384,7 @@ def check_snap_grid_and_other_presets(app):
         presets.select_builtin('dm_pair')
         app.processEvents()
         video, chat = wall._preset_widgets().values()
+        assert wall.tiles == [tiles[0]]
         assert abs(video.width() / (video.width() + chat.width()) - .8) < .005
         editor = presets.edit('dm_pair')
         assert editor.preview.base == 'dm_pair'
@@ -372,6 +393,11 @@ def check_snap_grid_and_other_presets(app):
         for base, count in (('custom_grid9', 3), ('custom_grid16', 4)):
             presets.select_builtin(base)
             app.processEvents()
+            if count == 3:
+                assert wall.visible_tiles() == tiles[:1]
+                window.add_to_wall(rooms[1])
+                tiles[1] = window._tile_of('702')
+                handles[1] = int(tiles[1].video.winId())
             assert wall.acceptDrops() and wall.visible_tiles() == tiles
             units = snap_grid.geometry(count, layouts.even_cells(count, count),
                                        wall._corner_area(), wall.grid.spacing())
@@ -414,7 +440,8 @@ def check_snap_grid_and_other_presets(app):
             assert snapshot['layout']['ratios']['grid'][0] == (0, 0, 2, 2)
             assert set(room_presets.thumbnail_geometry(snapshot, wall.rect())) == {0, 1}
 
-        assert drop_room(TILE_MIME, '701', units[3].center()) == (False, False)
+        outside = QPoint(wall.rect().right() + 1, units[3].center().y())
+        assert drop_room(TILE_MIME, '701', outside) == (False, False)
         assert wall.snap_grid.cells()[0] == (0, 0, 2, 2), 'Moving a large tile cannot cross the grid edge'
 
         assert wheel(first.video, first.video.rect().center(), -120)
@@ -424,7 +451,7 @@ def check_snap_grid_and_other_presets(app):
                    first if first.geometry().contains(wall.mapFromGlobal(point)) else wall):
             begin_wall_drag(units[5].center())
             guide = wall.snap_grid.guide
-            assert guide.target == first.geometry()
+            assert guide.target is None and guide.block_source == first.geometry()
             session.position = wall.mapToGlobal(units[6].center())
             session._update_target()
             assert guide.target == units[1].united(units[6])
@@ -433,6 +460,10 @@ def check_snap_grid_and_other_presets(app):
 
             begin_wall_drag(units[6].center())
             session.position = wall.mapToGlobal(units[12].center())
+            session._update_target()
+            assert guide.target == units[8].united(units[13]) and guide.action == 'outside'
+            outside = QPoint(units[12].center().x(), wall.rect().bottom() + 1)
+            session.position = wall.mapToGlobal(outside)
             session._update_target()
             assert guide.target is None and guide.isVisible()
             session.cancel()
@@ -459,7 +490,8 @@ def check_snap_grid_and_other_presets(app):
                 assert not any(marker.isVisible() for marker in guide.swap_markers)
                 session.position = wall.mapToGlobal(second_rect.center())
                 session._update_target()
-                assert guide.isVisible() and (guide.swap_source, guide.target) == (first_rect, second_rect)
+                assert guide.isVisible() and guide.action == 'inside'
+                assert (guide.swap_source, guide.target) == (first_rect, second_rect)
                 for marker, rect in zip(guide.swap_markers, (first_rect, second_rect), strict=True):
                     assert type(marker) is type(first.replace_room_button)
                     assert marker.kind == first.replace_room_button.kind == 'replace'
@@ -468,7 +500,8 @@ def check_snap_grid_and_other_presets(app):
                     assert marker.focusPolicy() == Qt.NoFocus and marker.testAttribute(Qt.WA_TransparentForMouseEvents)
                 session.position = wall.mapToGlobal(units[0].center())
                 session._update_target()
-                assert guide.target == first_rect and not any(marker.isVisible() for marker in guide.swap_markers)
+                assert guide.target is None and guide.block_source == first_rect
+                assert not any(marker.isVisible() for marker in guide.swap_markers)
                 session.position = wall.mapToGlobal(second_rect.center())
                 assert first.geometry() == first_rect and second.geometry() == second_rect
                 assert session.finish() and not guide.isVisible()
@@ -562,8 +595,11 @@ def check_snap_grid_and_other_presets(app):
             hit.return_value = first.video
             session.position = first.video.mapToGlobal(first.video.rect().center())
             session._update_target()
-            assert session.active and guide.isVisible() and guide.target is None
-            assert session.target in (None, wall), 'The video tile cannot take over the drag'
+            assert session.active and guide.isVisible() and guide.action == 'blocked'
+            assert not guide.secondary and session.target in (None, wall)
+            before = wall.snap_grid.cells()
+            assert not wall.snap_grid.drop(session.mime, wall.mapFromGlobal(session.position))
+            assert wall.snap_grid.cells() == before
             hit.return_value = wall
             destination = units[8].center()
             QTest.mouseRelease(wall, Qt.LeftButton, pos=destination)
@@ -626,6 +662,172 @@ def check_snap_grid_and_other_presets(app):
         app.processEvents()
 
 
+def check_custom_grid_entry_and_double_click_order(app):
+    from ddm import snap_grid
+
+    rooms = [dict(room_id=str(i), uname=str(i), live=False) for i in range(881, 888)]
+    layout = 'custom_grid16'
+    defaults = layouts.even_cells(4, 4)
+    state = {'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}}
+
+    window = MainWindow(rooms, [rooms[0], {}, rooms[1], {}, rooms[2], rooms[3]],
+                        layout_id='corner', state=deepcopy(state))
+    window.setAttribute(Qt.WA_ShowWithoutActivating)
+    window.move(-10000, -10000)
+    window.show()
+    app.processEvents()
+    try:
+        original = window.wall.tiles[:6]
+        handles = [int(tile.video.winId()) for tile in original if tile.room.get('room_id')]
+        window.layout_presets.select_builtin(layout)
+        tiles = [window._tile_of(room['room_id']) for room in rooms[:4]]
+        assert [window.wall.layout_control.cell_of(tile) for tile in tiles] == defaults[:4]
+        assert window.wall.tiles[:6] == original
+        assert [int(tile.video.winId()) for tile in tiles] == handles
+        assert len(window.wall.visible_tiles()) == 4
+        window.layout_presets.select_builtin('corner')
+        window.room_placement.on_close_tile(tiles[0].room)
+        window.layout_presets.select_builtin(layout)
+        assert window.wall.layout_control.cell_of(tiles[1]) == defaults[0]
+    finally:
+        window.close()
+        app.processEvents()
+
+    window = MainWindow(rooms, rooms[:3], layout_id='corner', state=deepcopy(state))
+    window.setAttribute(Qt.WA_ShowWithoutActivating)
+    window.move(-10000, -10000)
+    window.show()
+    app.processEvents()
+    try:
+        saved = list(defaults)
+        saved[0], saved[10] = saved[10], saved[0]
+        saved = snap_grid.place(4, saved, 0, (2, 2, 2, 1), {0, 1, 2})
+        window.layout_presets.save_override(layout, {'grid': saved})
+        window.layout_presets.select_builtin(layout)
+        wall = window.wall
+        assert wall.snap_grid.cells() == saved
+        removed = window._tile_of(rooms[0]['room_id'])
+        assert wall.layout_control.cell_of(removed) == (2, 2, 2, 1)
+        window.room_placement.on_close_tile(removed.room)
+        for room, expected in zip(rooms[3:6], ((0, 0, 1, 1), (0, 3, 1, 1), (1, 0, 1, 1))):
+            card = next(item for item in window.sidebar.items() if item.room['room_id'] == room['room_id'])
+            QTest.mouseDClick(card, Qt.LeftButton)
+            tile = window._tile_of(room['room_id'])
+            assert tile is not None
+            assert wall.layout_control.cell_of(tile) == expected
+        assert not removed.room.get('room_id')
+        assert wall.snap_grid.cells() == saved
+    finally:
+        window.close()
+        app.processEvents()
+    print('PASS: first custom 4x4 entry, saved grid geometry and visual double-click order')
+
+
+def check_custom_grid_inheritance(app):
+    from ddm.settings_general import GeneralSettingsPage
+    from ddm.settings_autosave_apply import apply_changes
+
+    from ddm import snap_grid
+
+    key = 'inherit_custom_grid_layout'
+    source = layouts.BY_ID['corner']['spec']
+    # Screenshot: the two right-hand small slots are empty.
+    occupied = {0, 3, 4}
+    for size in (3, 4):
+        cells = snap_grid.entry_cells(size, occupied, source, range(6))
+        assert [cells[index] for index in sorted(occupied)] == [
+            (0, 0, 2, 2), (2, 0, 1, 1), (2, 1, 1, 1)]
+        assert snap_grid.validate(size, cells) == cells
+    rooms = [dict(room_id=str(i), uname=str(i), live=False) for i in range(881, 887)]
+    for base, size in (('custom_grid9', 3), ('custom_grid16', 4)):
+        state = {'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}}
+        window = MainWindow(rooms, deepcopy(rooms), layout_id='corner', state=state)
+        window.setAttribute(Qt.WA_ShowWithoutActivating)
+        window.move(-10000, -10000)
+        window.show()
+        app.processEvents()
+        page = GeneralSettingsPage(window.settings)
+        toggle = page._checks[key]
+        presets, wall = window.layout_presets, window.wall
+        try:
+            assert not toggle.isChecked()
+            toggle.click()
+            apply_changes(window, {'settings': {key: page.values()[key]}})
+            presets.select_builtin(base)
+            cells = wall.snap_grid.cells()
+            assert cells[:6] == source[2]
+            assert len(wall.visible_tiles()) == 6
+            assert len(wall.snap_grid.occupied()) == 6
+            assert window.layout_presets.override_state()[base]['grid_edited'] is False
+
+            automatic = deepcopy(window.current_state())
+            toggle.click()
+            apply_changes(window, {'settings': {key: page.values()[key]}})
+            presets.select_builtin('corner')
+            presets.select_builtin(base)
+            assert wall.snap_grid.cells() == layouts.even_cells(size, size)
+            assert not GeneralSettingsPage(window.current_state()['settings']).values()[key]
+            presets.select_builtin('corner')
+            presets.save_override(base, {'grid': cells})
+            # Go through the same serialization path used on restart.
+            import json
+            saved = json.loads(json.dumps(window.current_state()))
+            assert saved['ui']['layout_preset_overrides'][base]['grid_edited'] is True
+        finally:
+            page.close()
+            window.close()
+            app.processEvents()
+        reopened_states = [(saved, cells)]
+        automatic['settings'][key] = False
+        reopened_states.append((automatic, layouts.even_cells(size, size)))
+        legacy = deepcopy(automatic)
+        legacy['ui']['layout_preset_overrides'].pop(base)
+        reopened_states.append((legacy, cells))
+        for restored_state, expected in reopened_states:
+            restored = MainWindow(rooms, deepcopy(rooms), layout_id='corner', state=restored_state)
+            restored.setAttribute(Qt.WA_ShowWithoutActivating)
+            restored.move(-10000, -10000)
+            restored.show()
+            app.processEvents()
+            try:
+                restored.layout_presets.select_builtin(base)
+                assert restored.wall.snap_grid.cells() == expected
+                assert len(restored.wall.visible_tiles()) == 6
+                if restored_state is legacy:
+                    editor = restored.layout_presets.edit(base)
+                    editor.preview.reset_to_default()
+                    editor.accept()
+                    assert not restored.layout_presets.override_state()[base]['grid_edited']
+                    restored.settings[key] = True
+                    restored.layout_presets.select_builtin('corner')
+                    restored.layout_presets.select_builtin(base)
+                    assert restored.wall.snap_grid.cells()[:6] == source[2]
+            finally:
+                restored.close()
+                app.processEvents()
+    print('PASS: inherited geometry, compact reset, setting persistence and editor precedence for custom grids')
+
+
+def check_snap_grid_collision_geometry():
+    from ddm import snap_grid, snap_grid_moves
+
+    tile = QRect(17, 39, 373, 207)
+    inside = snap_grid.internal_swap_area(tile)
+    assert abs(inside.width() * inside.height() - tile.width() * tile.height() / 2) < 1e-6
+    assert inside.center() == tile.toRectF().center()
+
+    source = (0, 0, 2, 2)
+    target = (0, 1, 2, 2)
+    obstacles = ((0, 2, 1, 1), (1, 2, 2, 1))
+    fixed = [(3, 2, 1, 2), (2, 0, 2, 1), (0, 3, 3, 1), (2, 1, 2, 1)]
+    assert snap_grid_moves.avoid(4, source, target, obstacles, fixed) == ((2, 2, 1, 1), (0, 0, 2, 1))
+    assert snap_grid_moves.avoid(4, source, target, obstacles, [*fixed, (2, 2, 1, 1)]) is None
+    assert snap_grid_moves.small_tile_exchange_areas(source, target, ((0, 2, 1, 1), (1, 2, 1, 1))) == (
+        (0, 2, 2, 1), (0, 0, 2, 1))
+    diagonal = ((1, 2, 1, 1), (2, 1, 1, 1), (2, 2, 1, 1))
+    assert snap_grid_moves.small_tile_exchange_areas(source, (1, 1, 2, 2), diagonal) is None
+
+
 def check_full_snap_grid_swaps(app):
     from PySide6.QtCore import QMimeData, QPointF
     from PySide6.QtGui import QDragEnterEvent, QDropEvent
@@ -666,6 +868,60 @@ def check_full_snap_grid_swaps(app):
         finally:
             window.close()
             app.processEvents()
+
+
+def check_auto_portrait_owner_on_layout_switch(app):
+    import json
+
+    for layout, size in (('custom_grid9', 3), ('custom_grid16', 4)):
+        rooms = [dict(room_id=str(i), uname=str(i), live=False) for i in range(801, 804)]
+        window = MainWindow(rooms, [], layout_id=layout, state={
+            'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
+        window.setAttribute(Qt.WA_ShowWithoutActivating)
+        window.move(-10000, -10000)
+        window.show()
+        app.processEvents()
+        try:
+            wall, grid = window.wall, window.wall.snap_grid
+            window.add_to_wall(rooms[0])
+            window.add_to_wall(rooms[1])
+            first, second = window._tile_of('801'), window._tile_of('802')
+            first.danmaku_button.setChecked(False)
+            grid.apply_video_aspect(first, 9 / 16)
+            grid.resize_tile(second, 1, height_only=True)
+            assert wall.layout_control.cell_of(first) == (0, 0, size - 1, 1)
+            assert wall.layout_control.cell_of(second) == (0, 1, 2, 1)
+            window.layout_presets.select_builtin('corner')
+            window.room_placement.drop_room(first, '803', room=rooms[2])
+            saved = json.loads(json.dumps(window.current_state()))
+            assert saved['ui']['snap_grid_auto_portraits'] == {layout: {'0': '801'}}
+            assert saved['room_danmaku_switches']['801'] is False
+        finally:
+            window.close()
+            app.processEvents()
+
+        for legacy in (False, True):
+            state = deepcopy(saved)
+            if legacy:
+                state['ui'].pop('snap_grid_auto_portraits')
+            _, wall_rooms = config.build_rooms(state)
+            restored = MainWindow(rooms, wall_rooms, layout_id=layout, state=state)
+            restored.setAttribute(Qt.WA_ShowWithoutActivating)
+            restored.move(-10000, -10000)
+            restored.show()
+            app.processEvents()
+            try:
+                wall = restored.wall
+                first, second = restored._tile_of('803'), restored._tile_of('802')
+                assert wall.layout_control.cell_of(first) == (0, 0, size - 1 if legacy else 1, 1)
+                assert wall.layout_control.cell_of(second) == (0, 1, 2, 1)
+                assert not wall.snap_grid.auto_portrait_state()
+                assert first.danmaku_button.isChecked()
+                assert wall.room_danmaku_switches['801'] is False
+            finally:
+                restored.close()
+                app.processEvents()
+    print('PASS: automatic tall cells follow their owners; manual and legacy sizes survive layout changes')
 
 
 def check_portrait_live_defaults(app):
@@ -768,8 +1024,10 @@ def check_portrait_live_defaults(app):
                 index = next(i for i in range(size * size) if i not in grid.occupied())
                 enlarged = snap_grid.place(size, grid.cells(), index, (2, 2, 2, 2), grid.occupied())
                 grid._commit(enlarged)
-                window.add_to_wall(dict(room_id='807', uname='竖屏直播', live=False))
-                tile = window._tile_of('807')
+                tile = wall.pane_danmaku.cell_tiles()[index]
+                window.room_placement.drop_room(
+                    tile, '807', room=dict(room_id='807', uname='竖屏直播', live=False))
+                assert window._tile_of('807') is tile
                 assert wall.layout_control.cell_of(tile) == (2, 2, 2, 2)
                 first_frame(tile, portrait)
                 assert wall.layout_control.cell_of(tile) == (2, 2, 2, 1)
@@ -925,6 +1183,8 @@ def main():
                     muted=i % 2 == 0, audio_channel=(0, 3, 4)[i % 3]) for i in range(6)]
     with tempfile.TemporaryDirectory(prefix='ddm-combinations-') as temporary, ExitStack() as stack:
         stack.enter_context(patch.object(config, 'CONFIG_PATH', str(Path(temporary) / 'state.json')))
+        stack.enter_context(patch('ddm.free_layout_wall.default_directory',
+                                  return_value=Path(temporary) / 'free-layouts'))
         stack.enter_context(patch('ddm.plugins.DEFAULT_PLUGINS_DIR', str(Path(temporary) / 'plugins')))
         for method in ('start_tile', 'refresh_status', 'refresh_stats', 'refresh_account', 'sync_danmaku',
                        'load_avatars_for', 'load_room_avatars', 'load_cached_covers', 'load_cached_avatars',
@@ -932,8 +1192,12 @@ def main():
             stack.enter_context(patch.object(MainWindow, method))
         check_layout_only_presets(app, Path(temporary))
         check_snap_grid_and_other_presets(app)
+        check_custom_grid_entry_and_double_click_order(app)
+        check_custom_grid_inheritance(app)
+        check_snap_grid_collision_geometry()
         check_full_snap_grid_swaps(app)
         check_portrait_live_defaults(app)
+        check_auto_portrait_owner_on_layout_switch(app)
         window = MainWindow(deepcopy(fixture), deepcopy(fixture), layout_id='corner',
                             state={'plugins_enabled': [], 'settings': {'auto_update': False,
                                    'preview_on_hover': False, 'recording_replay_enabled': False}})

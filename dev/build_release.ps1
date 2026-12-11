@@ -1,10 +1,10 @@
 ﻿# 打出 DD 监控室 的发布包（Windows / PowerShell 5.1+）
 #
-#   powershell -File dev\build_release.ps1                 # 默认输出到仓库里的 results\
+#   powershell -File dev\build_release.ps1                 # 在 work\release-builds\ 暂存
 #   powershell -File dev\build_release.ps1 -OutDir D:\xx   # 换输出目录
 #   powershell -File dev\build_release.ps1 -SourceOnly     # 只要源码包，不冻 exe
 #
-# 默认产出（都落在 <OutDir>，默认就是仓库里的 results\）：
+# 默认产出（都落在 <OutDir>，默认是仓库里的 work\release-builds\）：
 #   DD监控室-v<版本>-exe\   **免装 Python 的 exe 便携版**（双击 exe 即用）
 #   DD监控室-v<版本>\       源码便携包（要 Python；-SourceOnly 时只出这个）
 #   DD监控室-v<版本>.zip    源码包的压缩包
@@ -19,23 +19,33 @@ param(
     [ValidateRange(0, 2147483647)]
     [int]$UpdateRevision = 0,
     [string]$ReleaseTag = "",
+    [string]$PreviousExeZip = "",
     [switch]$SkipZip,
     [switch]$SourceOnly
 )
 
 $ErrorActionPreference = "Stop"
+if ($PreviousExeZip) {
+    if ($SkipZip -or $SourceOnly) { throw "-PreviousExeZip 需要生成完整 EXE ZIP" }
+    $PreviousExeZip = (Resolve-Path -LiteralPath $PreviousExeZip).Path
+}
 # 使用当前 PowerShell 的内置模块，避免继承的 PS7 模块路径覆盖 WinPS 5.1。
 Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1") -Force
 $env:PYTHONIOENCODING = "utf-8"
 $repo = Split-Path -Parent $PSScriptRoot
+if (-not $OutDir) { $OutDir = Join-Path $repo "work\release-builds" }
+$OutDir = [IO.Path]::GetFullPath($OutDir)
+$resultsRoot = Join-Path $repo "results"
+if ($OutDir.Equals($resultsRoot, [StringComparison]::OrdinalIgnoreCase) -or
+    $OutDir.StartsWith($resultsRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "暂存构建不能写入 results。请选用 work\release-builds 或其他暂存目录。"
+}
+
 $py = Join-Path $repo ".venv\Scripts\python.exe"
 if (-not (Test-Path $py)) {
     $py = "F:\CodexAppManager\Code\DD_Monitor-venv\Scripts\python.exe"
 }
 if (-not (Test-Path $py)) { throw "没找到 Python 解释器（.venv 或 DD_Monitor-venv）" }
-
-if (-not $OutDir) { $OutDir = Join-Path $repo "results" }
-$OutDir = [System.IO.Path]::GetFullPath($OutDir)
 
 $sourceIdentity = (& $py -c "import json,sys; sys.path.insert(0,sys.argv[1]); from ddm import version; print(json.dumps(dict(tag=version.VERSION_TAG, revision=version.UPDATE_REVISION)))" $repo) | ConvertFrom-Json
 $version = $sourceIdentity.tag
@@ -103,15 +113,17 @@ $snapshot = Join-Path $OutDir "source-snapshot.zip"
 & git -C $repo archive --format=zip --output=$snapshot HEAD
 if ($LASTEXITCODE -ne 0) { throw "无法导出当前开发提交" }
 $extractSource = @'
-import fnmatch, sys, zipfile
-excluded = ('AGENTS.md', 'plugins/*', 'plugins_user/*', 'utils/*', 'videos/*', 'dev/*promo*',
-            'dev/*highlight*', 'dev/*videotogether*', 'docs/*VIDEO*', 'docs/*PROMO*', 'HANDOFF-*')
+import sys, zipfile
+files = {'main.py', 'requirements.txt', 'run.cmd', 'run-console.cmd', 'favicon.ico', 'LICENSE',
+         'docs/NOTICE.md', 'docs/plugins.md', f'docs/releases/RELEASE-{sys.argv[3]}.md',
+         f'docs/releases/RELEASE-{sys.argv[4]}.md', 'dev/startup_diagnostics.py',
+         'dev/match_gui_dispatch.py', 'dev/match_quick_trial.py', 'dev/watch_development_hang.py'}
 with zipfile.ZipFile(sys.argv[1]) as archive:
     for item in archive.infolist():
-        if not any(fnmatch.fnmatchcase(item.filename, pattern) for pattern in excluded):
+        if item.filename in files or item.filename.startswith(('ddm/', 'blivedm/', 'assets/', 'dev/diagnose_')):
             archive.extract(item, sys.argv[2])
 '@
-& $py -c $extractSource $snapshot $app
+& $py -c $extractSource $snapshot $app $version $ReleaseTag
 if ($LASTEXITCODE -ne 0) { throw "开发源码导出失败" }
 Remove-Item -LiteralPath $snapshot -Force
 Copy-Item -LiteralPath $FFmpegExe -Destination (Join-Path $app "ffmpeg.exe") -Force
@@ -154,13 +166,13 @@ DD 监控室 $version（源码便携包）
 main.py                     入口
 ddm\                        程序本体
 blivedm\                    弹幕库（B 站直播弹幕，随包提供）
-dev\                        自检脚本与预览工具（改代码时用，运行程序不需要）
+dev\                        源码运行时可调用的诊断采集器。开发测试和预览工具请使用桌面源码仓库。
 libmpv-2.dll                libmpv 播放内核（必需，别删）
 ffmpeg.exe                  录制与即时回放所用的 FFmpeg（自动发现，无需设置路径）
 ffmpeg-license\             FFmpeg 的许可与来源说明
 plugins_user\               插件目录（新插件含 plugin.json 和 plugin.py）
 utils\                      配置目录（首次运行会生成 config.json）
-docs\                       文档与截图
+docs\                       插件说明、许可声明和本版更新说明
 LICENSE / docs\NOTICE.md    许可与第三方声明
 docs\releases\RELEASE-$ReleaseTag.md 这一版改了什么
 
@@ -171,12 +183,12 @@ docs\releases\RELEASE-$ReleaseTag.md 这一版改了什么
 "@
 Set-Content -Path (Join-Path $app "运行说明.txt") -Value $readme -Encoding UTF8
 
-# 从本次 HEAD 的源码快照构建独立诊断工具，源码包和 EXE 包使用同一份产物。
-& (Join-Path $app "dev\build_diagnostics.ps1") -OutDir $app -NoZip
+# 构建输入已通过上方的 HEAD 检查，两个包共用编译后的诊断工具。
+& (Join-Path $repo "dev\build_diagnostics.ps1") -OutDir $app -NoZip
 if ($LASTEXITCODE -ne 0) { throw "独立诊断工具构建失败" }
 
 $nativeBuild = Join-Path $repo "work\native-diagnostics-release"
-& (Join-Path $app "dev\build_native_diagnostics.cmd") $nativeBuild
+& (Join-Path $repo "dev\build_native_diagnostics.cmd") $nativeBuild
 if ($LASTEXITCODE -ne 0) { throw "原生诊断组件构建失败" }
 New-Item -ItemType Directory -Force (Join-Path $app "native-diagnostics") | Out-Null
 foreach ($nativeFile in @("DDMonitorNativeCapture.dll", "DDMonitorCrashWatcher.exe")) {
@@ -264,6 +276,9 @@ if (-not $SourceOnly) {
         Copy-Item -Destination $mpvLicenseDir -Force
     # 运行时侧栏会从 exe 同级 assets\logo.png 读取品牌图；favicon 也供 Qt 设置窗口图标。
     robocopy (Join-Path $repo "assets") (Join-Path $exeDir "assets") /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "EXE assets 复制失败（robocopy exit $LASTEXITCODE）" }
+    & $py (Join-Path $repo "dev\build_exe_icons.py") (Join-Path $exeDir "$display.exe")
+    if ($LASTEXITCODE -ne 0) { throw "EXE 图标变体构建失败" }
     # 用户插件目录：和源码便携包一样，独立发布的直播平台扩展不内置。
     # 用户自己的数据（plugins_user\_danmaku_log）照旧不带。
     New-Item -ItemType Directory -Force -Path (Join-Path $exeDir "plugins_user") | Out-Null
@@ -349,12 +364,17 @@ DDMonitorDiagnostics.exe 是独立诊断工具，软件无法启动时也可双�
         Compress-Archive -Path $exeDir -DestinationPath $exeZip -CompressionLevel Optimal
         $updateNotes = if (Test-Path -LiteralPath $releaseNotes) { Get-Content -LiteralPath $releaseNotes -Raw -Encoding UTF8 } else { "" }
         $remoteExeName = "DDMonitorCE-$version-exe.zip"
+        $updateManifest = Join-Path $OutDir "app-update.json"
         @{ version = $version.TrimStart('v'); revision = $UpdateRevision; release_tag = $ReleaseTag; asset_name = $remoteExeName;
            url = "https://github.com/Lanpropro/DD_Monitor_CE/releases/download/$ReleaseTag/$remoteExeName";
            sha256 = (Get-FileHash -LiteralPath $exeZip -Algorithm SHA256).Hash.ToLower();
            size = (Get-Item -LiteralPath $exeZip).Length; notes = [string]$updateNotes;
            release_url = "https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/$ReleaseTag" } |
-            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $OutDir "app-update.json") -Encoding UTF8
+            ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $updateManifest -Encoding UTF8
+        if ($PreviousExeZip) {
+            & $py (Join-Path $repo "dev\build_update_delta.py") $PreviousExeZip $exeZip $updateManifest
+            if ($LASTEXITCODE -ne 0) { throw "生成增量更新包失败" }
+        }
         Write-Output ("  {0:N0} MB" -f ((Get-Item $exeZip).Length / 1MB))
     }
     $exeFiles = Get-ChildItem $exeDir -Recurse -File

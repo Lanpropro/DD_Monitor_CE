@@ -1,5 +1,6 @@
 """Window orientation and layout coordination; geometry and session state belong to the host."""
 import sys
+import time
 
 from PySide6.QtWidgets import QApplication, QBoxLayout
 
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
 class WindowLayout:
     def __init__(self, host):
         self.host = host
+        host.last_layout_change = None
 
     def build_arrangement(self, orientation: str) -> None:
         """按方向重新摆放侧栏和画面墙。
@@ -31,6 +33,8 @@ class WindowLayout:
         )
         if layout.indexOf(host.sidebar) < 0:
             layout.addWidget(host.sidebar)
+            if (wall := getattr(host, 'wall', None)) is not None:
+                host.sidebar.collapsedChanged.connect(wall.layout_control.sidebar_collapse_changed)
         if layout.indexOf(host._content) < 0:
             layout.addWidget(host._content, 1)
         layout.setStretch(layout.indexOf(host.sidebar), 0)
@@ -53,7 +57,7 @@ class WindowLayout:
                     else layouts.PORTRAIT_AUTO)
         # 老配置里的 "auto"（以及任何已经删掉的布局 id）折算成兜底布局：
         # 「自动」已经按用户要求从菜单里去掉了
-        if saved not in layouts.BY_ID:
+        if saved not in layouts.BY_ID and saved not in host.layout_presets.free.applied:
             return layouts.DEFAULT_LAYOUT
         return saved
 
@@ -105,7 +109,11 @@ class WindowLayout:
                 # 「主画面 + 5 小环绕」和「六分」都是 6 路，只按容量折算的话，从竖屏
                 # 切回来会被换成六分 —— 用户报的「布局被改了」就是这个。
                 remembered = host._layout_by_orientation.get(orientation, "")
-                if remembered and host._layout_fits(remembered, portrait):
+                paired = host.wall.layout_id.rsplit(':', 1)[0] + ':' + orientation if host.wall.free_page else ''
+                if paired in host.layout_presets.free.applied:
+                    layout_id = paired
+                elif remembered and host._layout_fits(remembered, portrait) and (
+                        remembered in layouts.BY_ID or remembered in host.layout_presets.free.applied):
                     layout_id = remembered
                 else:
                     # 本次会话第一次进这个方向：跟着当前这套找最相似的那套
@@ -120,10 +128,13 @@ class WindowLayout:
                     else:
                         layout_id = layouts.PORTRAIT_AUTO if portrait else layouts.DEFAULT_LAYOUT
             if layout_id != host.wall.layout_id:
-                if not first and not layouts.snap_grid_size(host.wall.layout_id):
-                    host._clear_expanded_slots(layout_id)
+                if not first and hasattr(host, 'plugins'):
+                    self.clear_layout_overflow()
                 host.wall.set_layout(layout_id, relayout=False)
                 host.sidebar.set_layout_name(layout_id)
+            if host.wall.free_page:
+                host.state.setdefault('ui', {})[f'layout_{orientation}'] = layout_id
+            self.clear_layout_overflow()
             # 换了排布/换了布局，画面墙的尺寸和格子可见性都要重算一次
             if host._settling_resize:
                 host.wall.set_interactive_resize(True)
@@ -138,24 +149,44 @@ class WindowLayout:
         print(f"[方向] {'竖屏' if portrait else '横屏'}　布局={layout_id}",
               file=sys.stderr, flush=True)
 
-    def clear_expanded_slots(self, layout_id: str) -> None:
+    def clear_layout_overflow(self) -> None:
         host = self.host
-        current = host.wall._capacity() or len(host.wall.tiles)
-        target = (layouts.capacity(layout_id)
-                  - int(layouts.danmaku_cell(layout_id) is not None and
-                        layout_id not in host.wall.pane_danmaku.settings)) or len(host.wall.tiles)
-        if target <= current:
+        wall = host.wall
+        capacity = wall._capacity()
+        if (not capacity and not wall.free_page) or len(wall.tiles) <= capacity:
             return
-        # 扩大布局只补空位，先前隐藏的房间不能自动回到画面墙。
-        for tile in host.wall.tiles[current:]:
-            if tile.room.get("room_id"):
+        if host._fullscreen_tile in wall.tiles[capacity:]:
+            host._exit_fullscreen()
+        # 录制结束回调仍需要格子；从画面墙移出，等回调负责销毁。
+        playback_ready = hasattr(host, 'plugins')
+        overflow = wall.tiles[capacity:]
+        stagger = wall.free_page is not None and len(overflow) > 1
+        if stagger and playback_ready:
+            for tile in overflow:
+                player = host.players.get(tile)
+                if player is not None and tile not in host.recorder.sessions and tile not in host._pending_capture:
+                    player.request_stop()
+        for tile in overflow:
+            if playback_ready and tile.room.get("room_id"):
+                if stagger and tile not in host.recorder.sessions and tile not in host._pending_capture:
+                    tile.hide()
                 host._clear_tile_room(tile)
+            if tile in host.recorder.sessions:
+                tile.hide()
+                wall.tiles.remove(tile)
+                host._preset_retired_tiles.add(tile)
+            else:
+                wall._drop_tile(tile, stagger=stagger)
+        if playback_ready:
+            host._save_timer.start()
 
     def prioritize_live_tiles(self, layout_id: str) -> None:
         """缩小布局时，用后面的开播格子填前面的未开播位置。"""
         host = self.host
         capacity = layouts.capacity(layout_id) - int(layouts.danmaku_cell(layout_id) is not None and
                         layout_id not in host.wall.pane_danmaku.settings)
+        if page := host.layout_presets.free.applied.get(layout_id):
+            capacity = page.video_count
         tiles = host.wall.tiles
         if (capacity <= 0 or capacity >= len(tiles)
                 or capacity >= (host.wall._capacity() or len(tiles))):
@@ -185,19 +216,34 @@ class WindowLayout:
                     player.set_audio_channel(int(tile.audio_channel))
                     player.reapply_audio_channel()
 
-    def on_layout_changed(self, layout_id: str, *, preserve_rooms: bool = False) -> None:
+    def on_layout_changed(self, layout_id: str, *, preserve_rooms=False, preserve_grid=False) -> None:
+        previous = self.host.wall.layout_id
+        started = time.perf_counter()
+        self._change_layout(layout_id, preserve_rooms=preserve_rooms, preserve_grid=preserve_grid)
+        self.host.last_layout_change = dict(previous=previous, layout=self.host.wall.layout_id,
+                                            finished_at=time.time(),
+                                            sync_ms=round((time.perf_counter() - started) * 1000, 3))
+
+    def _change_layout(self, layout_id: str, *, preserve_rooms, preserve_grid) -> None:
         host = self.host
         preserve_rooms = preserve_rooms or bool(layouts.snap_grid_size(host.wall.layout_id)
                                                 or layouts.snap_grid_size(layout_id))
         if host.picture_in_picture.moves_main_wall:
             host.picture_in_picture.restore()
         host._cancel_interactive_resize()
-        panes_reset = not preserve_rooms and host.wall.pane_danmaku.reset_preset(layout_id)
+        edited_grid = host.layout_presets.overrides.get(layout_id, {}).get('grid_edited')
+        if (layouts.snap_grid_size(layout_id) and not host.wall.snap_grid.size
+                and not (preserve_grid or edited_grid)):
+            host.wall.snap_grid.prepare_entry(layout_id, inherit=host.settings.get('inherit_custom_grid_layout', False))
+        page = host.layout_presets.free.applied.get(layout_id)
+        switching_free = page is not None or host.wall.free_page is not None
+        panes_reset = not page and not preserve_rooms and host.wall.pane_danmaku.reset_preset(layout_id)
         want_portrait = layouts.is_portrait_layout(layout_id)
         reshape = (want_portrait != (host.orientation == "portrait")
                    or want_portrait != (host._resize_orientation() == "portrait"))
-        if layout_id == host.wall.layout_id and not reshape:
-            if preserve_rooms:
+        if layout_id == host.wall.layout_id and not reshape and host.wall.free_page is page:
+            self.clear_layout_overflow()
+            if page or preserve_rooms:
                 host.wall.relayout(force=True)
                 if layouts.snap_grid_size(layout_id):
                     host._sync_tile_playback(start_visible=True)
@@ -210,9 +256,9 @@ class WindowLayout:
                 host._refresh_meta()
                 host._save_timer.start()
             return
+        self.clear_layout_overflow()
         if not preserve_rooms:
             host._prioritize_live_tiles(layout_id)
-            host._clear_expanded_slots(layout_id)
         # 换画面墙摆放方式；**选了另一个方向的布局就把窗口也改成那个形状** ——
         # 用户要的是「切成竖屏后，alt+tab 里的窗口预览也是竖的」，
         # 而不是把一个竖屏排布塞在横屏窗口里（那样 alt+tab 就是一张拉伸的横屏）。
@@ -226,14 +272,26 @@ class WindowLayout:
             previous_orientation, previous_layout = host.orientation, host.wall.layout_id
             # resize 时必须按目标预设计算最小尺寸，避免旧的密集网格挡住转方向。
             host.wall.set_layout(layout_id, relayout=False)
-            host._reshape_window(want_portrait)
-            host._resize_idle_timer.stop()
-            host._resize_dirty = False
-            host._apply_orientation("portrait" if want_portrait else "landscape")
+            if page:
+                # A preset turn moves the sidebar before Qt settles the window size.
+                # Coalesce those resize events until apply_orientation lays out the wall.
+                host.wall.set_interactive_resize(True)
+            try:
+                host._reshape_window(want_portrait)
+                host._resize_idle_timer.stop()
+                host._resize_dirty = False
+                host._apply_orientation("portrait" if want_portrait else "landscape")
+            finally:
+                if page:
+                    host.wall.set_interactive_resize(False)
             if previous_orientation:
                 host._layout_by_orientation[previous_orientation] = previous_layout
-        host.wall.set_layout(layout_id)
-        host.wall.relayout(force=True)
+        host.wall.set_layout(layout_id, relayout=False)
+        self.clear_layout_overflow()
+        if switching_free and not reshape:
+            host.wall.layout_control.relayout_live_switch()
+        else:
+            host.wall.relayout(force=True)
         host.sidebar.set_layout_name(host.wall.layout_id)
         # 记在**当前方向**名下：横屏选的布局不该被竖屏覆盖，反之亦然
         key = f"layout_{host.orientation or 'landscape'}"

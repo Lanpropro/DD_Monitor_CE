@@ -108,7 +108,7 @@ class CodecControl:
         actual = player.actual_decoder
         decoder = "软件解码（CPU）" if actual == "no" else actual
         decoder = f"{labels.get(mode, mode)}；实际：{decoder}"
-        if mode != requested["decode_mode"] or actual == "no" and mode != "none":
+        if mode == "none" and mode != requested["decode_mode"]:
             decoder += "（故障回退）"
         note = getattr(tile, "codec_probe_note", "")
         params = player._prop("video-params") or {}

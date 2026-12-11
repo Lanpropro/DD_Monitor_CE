@@ -1,5 +1,7 @@
 """Bounded fullscreen evidence; never poll mpv properties on the GUI thread."""
 import cProfile
+import ctypes
+from ctypes import wintypes
 import functools
 import sys
 import threading
@@ -19,6 +21,17 @@ def _key_queue_ms(timestamp):
     return window_fullscreen.key_message_age_ms(timestamp, window_fullscreen.keyboard_tick_ms())
 
 
+def _key_cursor_positions(timestamp):
+    if sys.platform != 'win32':
+        return {}
+    user32 = ctypes.windll.user32
+    point = wintypes.POINT()
+    dispatch = [point.x, point.y] if user32.GetCursorPos(ctypes.byref(point)) else None
+    posted = window_fullscreen.posted_key_cursor_px(timestamp)
+    return {'cursor_at_post_px': list(posted) if posted is not None else None,
+            'cursor_at_dispatch_px': dispatch}
+
+
 class FullscreenCapture(QObject):
     PROPERTIES = ('time-pos', 'audio-pts', 'pause', 'paused-for-cache',
                   'vo-configured', 'frame-drop-count')
@@ -35,12 +48,12 @@ class FullscreenCapture(QObject):
         self.observers = []
         self.players = []
         self.geometry_widgets = {}
-        self.timer = QTimer(window)
+        self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(16)
         self.timer.timeout.connect(self.frame)
         self.idle_samples = []
-        self.idle_timer = QTimer(window)
+        self.idle_timer = QTimer(self)
         self.idle_timer.setInterval(125)
         self.idle_timer.timeout.connect(self.idle_frame)
 
@@ -188,7 +201,7 @@ class FullscreenCapture(QObject):
                 or isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit))):
             return
         host = self.window
-        for action in ('focus', 'restore'):
+        for action in ('focus', 'restore', 'close_tile'):
             shortcut = QKeySequence(host.shortcuts.get(action, ''))
             if shortcut.count() == 1 and shortcut[0] == event.keyCombination():
                 break
@@ -199,9 +212,11 @@ class FullscreenCapture(QObject):
                 for tile in host.wall.tiles):
             return
         edge = 'press' if event.type() == QEvent.ShortcutOverride else 'release'
+        timestamp = event.timestamp()
+        positions = _key_cursor_positions(timestamp) if action == 'close_tile' and edge == 'press' else {}
         self.key_samples += 1
-        self.probe.write('fullscreen-key', action=action, edge=edge, input_tick=event.timestamp(),
-                         queue_ms=_key_queue_ms(event.timestamp()))
+        self.probe.write('fullscreen-key', action=action, edge=edge, input_tick=timestamp,
+                         queue_ms=_key_queue_ms(timestamp), **positions)
 
     def stage(self, name, started):
         record = self.record
@@ -265,7 +280,7 @@ class FullscreenCapture(QObject):
                          duration_ms=round((time.perf_counter()-self.started)*1000, 3), **record)
 
 
-def install(path, *, profile_calls=False, native_windows=False):
+def install(path, *, profile_calls=False, native_windows=False, window=None, cleanup=None):
     from PySide6.QtWidgets import QApplication
     from .app import MainWindow
     from .fullscreen_bar import FullscreenBar
@@ -274,23 +289,47 @@ def install(path, *, profile_calls=False, native_windows=False):
     from .wall_widgets import WallGrid
     from .video_danmaku import VideoDanmaku
     from . import window_fullscreen
+    from .live_diagnostics import replace_hook
 
     probe = Probe(path)
+    if cleanup is not None:
+        cleanup.callback(probe.stop)
     original_init = MainWindow.__init__
 
-    @functools.wraps(original_init)
-    def initialize(window, *args, **kwargs):
-        original_init(window, *args, **kwargs)
+    def attach(window):
         capture = window._fullscreen_probe = FullscreenCapture(
             probe, window, profile_calls=profile_calls, native_windows=native_windows)
         application = QApplication.instance()
         if native_windows:
             application.installEventFilter(capture)
-        application.aboutToQuit.connect(capture.finish)
-        application.aboutToQuit.connect(capture.finish_idle)
-        application.aboutToQuit.connect(probe.stop)
+        if cleanup is None:
+            application.aboutToQuit.connect(capture.finish)
+            application.aboutToQuit.connect(capture.finish_idle)
+            application.aboutToQuit.connect(probe.stop)
+        else:
+            def detach():
+                try:
+                    capture.finish('capture-ended')
+                    capture.finish_idle('capture-ended')
+                finally:
+                    if native_windows:
+                        application.removeEventFilter(capture)
+                    del window._fullscreen_probe
+                    capture.deleteLater()
+            cleanup.callback(detach)
+            if window._fullscreen_tile is not None:
+                capture.start_idle(window._fullscreen_tile)
 
-    MainWindow.__init__ = initialize
+    if window is None:
+        @functools.wraps(original_init)
+        def initialize(window, *args, **kwargs):
+            original_init(window, *args, **kwargs)
+            attach(window)
+        MainWindow.__init__ = initialize
+    else:
+        if getattr(window, '_fullscreen_probe', None) is not None:
+            raise ValueError('fullscreen-capture-active')
+        attach(window)
 
     def operation(method, action):
         @functools.wraps(method)
@@ -330,8 +369,31 @@ def install(path, *, profile_calls=False, native_windows=False):
                     capture.start_idle(tile)
         return wrapped
 
-    MainWindow._on_fullscreen = operation(MainWindow._on_fullscreen, 'toggle')
-    MainWindow._exit_fullscreen = operation(MainWindow._exit_fullscreen, 'exit')
+    replace_hook(cleanup, MainWindow, '_on_fullscreen', operation(MainWindow._on_fullscreen, 'toggle'))
+    replace_hook(cleanup, MainWindow, '_exit_fullscreen', operation(MainWindow._exit_fullscreen, 'exit'))
+
+    if native_windows:
+        from .room_placement import RoomPlacement
+        original_close = RoomPlacement.on_close_tile
+
+        @functools.wraps(original_close)
+        def close_tile(placement, room):
+            host = placement.host
+            capture = getattr(host, '_fullscreen_probe', None)
+            if capture is None or capture.probe.stopped.is_set():
+                return original_close(placement, room)
+            tile = host._sender_tile() or host._tile_of(str(room.get('room_id')))
+            tiles = host.wall.tiles
+            slot = tiles.index(tile) + 1 if tile in tiles else None
+            started = time.perf_counter()
+            capture.probe.write('close-tile', edge='begin', slot=slot)
+            try:
+                return original_close(placement, room)
+            finally:
+                capture.probe.write('close-tile', edge='end', slot=slot,
+                                    duration_ms=round((time.perf_counter() - started) * 1000, 3))
+
+        replace_hook(cleanup, RoomPlacement, 'on_close_tile', close_tile)
 
     def stage(method, label):
         @functools.wraps(method)
@@ -359,9 +421,10 @@ def install(path, *, profile_calls=False, native_windows=False):
             (Tile, ('_layout_areas',)),
             (VideoDanmaku, ('_resize_comments', '_queue_comment_raster', '_apply_comment_rasters'))):
         for name in names:
-            setattr(owner, name, stage(getattr(owner, name), owner.__name__+'.'+name))
+            replace_hook(cleanup, owner, name, stage(getattr(owner, name), owner.__name__+'.'+name))
     for name in ('enter', 'exit'):
-        setattr(window_fullscreen, name, stage(getattr(window_fullscreen, name), 'window_fullscreen.'+name))
+        replace_hook(cleanup, window_fullscreen, name,
+                     stage(getattr(window_fullscreen, name), 'window_fullscreen.'+name))
     probe.write('start', mode='fullscreen-only', profile_calls=profile_calls,
                 frame_limit=80, observer_sample_limit=120, duration_limit_ms=8000)
     return probe

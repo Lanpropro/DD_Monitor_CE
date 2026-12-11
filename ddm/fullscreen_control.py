@@ -59,10 +59,10 @@ class FullscreenControl:
         host = self.host
         if host.picture_in_picture.moves_main_wall:
             host.picture_in_picture.restore()
-        if tile not in host.wall.tiles or not tile.room.get("room_id"):
+        if tile not in host.wall.tiles or (host._fullscreen_tile is not tile and not tile.room.get("room_id")):
             return
         host._cancel_interactive_resize()
-        if host._fullscreen_tile is None and host.wall.layout_id in layouts.BY_ID:
+        if host._fullscreen_tile is None and (host.wall.free_page or host.wall.layout_id in layouts.BY_ID):
             host._room_preset_fullscreen_layout = deepcopy(host.room_preset_snapshot()["layout"])
         if host._fullscreen_tile is tile:
             host._exit_fullscreen()
@@ -82,6 +82,7 @@ class FullscreenControl:
         host._sync_fullscreen_audio()
         host._fullscreen_presentation.enter(tile)
         tile.fullscreen_button.setToolTip("退出全屏（F / Esc）")
+        tile.controls_control.sync_close_button_tooltip()
         host._refresh_shortcuts()
         host.sync_danmaku()
         finished = time.perf_counter()
@@ -109,6 +110,7 @@ class FullscreenControl:
         host.sync_danmaku()
         laid_out = time.perf_counter()
         tile.fullscreen_button.setToolTip("全屏查看这一路（F）")
+        tile.controls_control.sync_close_button_tooltip()
         host._report_fullscreen_cost("退出全屏", started, covered, switched, laid_out)
 
         def refresh_restored_wall():

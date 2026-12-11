@@ -46,7 +46,7 @@ DD监控室CE 是 Windows 桌面应用，核心能力是同一面画面墙里播
 
 | 进程 | 启动方式 | 职责 | 退出 |
 | --- | --- | --- | --- |
-| 主界面进程 | 源码版 `run.cmd` 当前经 `dev/diagnose_drag_windows.py` 启动 `main.py`；打包版使用 `DD监控室CE.exe` | Qt 主窗口、播放器、弹幕、录制、插件、更新 | 关闭窗口或托盘退出 |
+| 主界面进程 | 源码版 `run.cmd` 直接启动 `main.py`；打包版使用 `DD监控室CE.exe` | Qt 主窗口、播放器、弹幕、录制、插件、更新 | 关闭窗口或托盘退出 |
 | 独立设置进程 | `main.py --settings-worker`（`DDM_SETTINGS_PROCESS=1` 时预热/打开） | 承载常规、弹幕、录制、通知、快捷键页面 | 设置窗口关闭或主程序退出 |
 | 插件工作进程 | `main.py --plugin-worker <目录> <模块>` | 插件自己的后台任务，不构造宿主界面 | 插件自行管理 |
 | 更新助手 | `main.py --apply-update <计划>` / `--apply-update-elevated` | 等待主程序退出、替换文件、必要时请求 UAC | 完成或失败后退出 |
@@ -189,6 +189,7 @@ Super Chat 单独存储与展示。发送能力由插件实现，本体只调用
 `ddm/layout_presets.py` 按内置预设 ID 保存分隔线比例和快捷键，兼容此前已保存的自定义条目。`ddm/layout_preset_editor.py` 在画面墙上预览和编辑临时比例，确认后经现有布局流程应用。当前直播间及格子顺序由画面墙保管。
 
 `ddm/snap_grid.py` 校验自定义网格占位并计算吸附后的矩形。`ddm/snap_grid_editor.py` 在蒙版上编辑占位，播放墙复用同一几何，配置用空占位表示被跨格画面覆盖的底格。
+`ddm/snap_grid_moves.py` 计算整块换位、多个阻挡格联合避让和弹幕高度变化。`ddm/wall_snap_grid.py` 将播放墙的拖放与滚轮操作转换为这些几何变更，并同步弹幕绑定与布局保存。
 
 更新协调由 `ddm/app_updates.py` 的 `AppUpdates` 管理：启动软件/插件检查、结果回填、已读筛选、红点及通知；在线协议、任务和页面仍在 `online`/`online_ui`。主窗口唯一持有任务、检查标志、候选版本、启动定时器和通知，任务Qt父对象及连接的旧回调不变，关闭时仍由主窗口中断和等待。旧方法保留薄委托，控制器仅引用宿主。
 
@@ -208,7 +209,7 @@ Windows主窗口构造时启用Qt原生同级控件按需创建策略；视频�
 
 画面墙沿用Windows的Qt默认原生祖先策略，布局根／内容容器与画面墙保留原生父子边界，视频及浮层仍归各自原控件。坐标统一使用Qt映射，原生命中回归同时核对实际原生父窗口与物理相对位置，继续沿用原屏幕／DPI通知及交互收尾。
 
-设置页实现按职责由 `settings_general`、`settings_notifications`、`settings_shortcuts`、`settings_danmaku`、`settings_recording`、`settings_plugins`、`settings_appearance` 维护；`shortcut_actions` 唯一定义快捷键契约。`dialogs.py` 保留设置窗口协调与旧导出，按原顺序装入同一Qt类；旧编解码编辑工厂使用一次按需兼容导入，旧插件页工厂仍由设置窗口解析，不复制控件状态。
+设置页实现按职责由 `settings_general`、`settings_notifications`、`settings_shortcuts`、`settings_danmaku`、`settings_recording`、`settings_plugins`、`settings_appearance` 维护；`shortcut_actions` 唯一定义快捷键契约。`ddm/app_icon.py` 读取打包图标并应用到各进程的 Qt 窗口；主窗口设置保存后同步独立设置进程，托盘随主窗口图标更新。`dialogs.py` 保留设置窗口协调与旧导出，按原顺序装入同一Qt类；旧编解码编辑工厂使用一次按需兼容导入，旧插件页工厂仍由设置窗口解析，不复制控件状态。
 
 添加房间、关注导入及共享文件夹选择逻辑由 `ddm/room_dialogs.py` 维护，账号窗口/主窗口直接依赖该模块，旧 `ddm.dialogs` 仍导出相同类和辅助函数。设置进程从 `shortcut_actions` 读取同一份快捷键契约。
 
@@ -304,7 +305,7 @@ SelectControl由组合框继续持有唯一模型和选中值，关闭时仅绘�
 
 开播提醒在可见画面墙满员时，通过 `ddm/wall_replacement.py` 选择替换目标；选择、取消和鼠标事件属于 UI 层，实际换房复用 `ddm/room_placement.py` 的播放与录制协调。
 
-未决问题的显式专项入口由 `ddm/diagnostic_session.py` 统一安装；通知、弹幕数值运动和原生拖放采集分别位于 `notice_diagnostics.py`、`danmaku_diagnostics.py`、`drag_diagnostics.py`，原 `dev/diagnose_*` 保留兼容入口。独立诊断工具只在点击专项启动按钮后启动主软件，生成包时仅收集白名单已有日志，不自动采集或上传。
+开发诊断从本体 MCP 发起。运行中采集由本地管道按 PID 调度。启动专项由 `ddm/diagnostic_startup_request.py` 保存一次性请求，源码版 `main.py` 领取后交给 `dev/startup_diagnostics.py` 安装对应采集器。用户仍可从设置或独立工具导出已有诊断日志。
 
 直播状态和人数轮询的请求协调、完成回调及状态落地集中在 `ddm/room_status.py`；主窗口保留原入口，按调用时的构造器创建轮询线程，并继续持有 Qt 线程引用和关闭流程，兼容既有平台与检查替身。
 

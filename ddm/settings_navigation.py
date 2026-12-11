@@ -4,13 +4,13 @@ import weakref
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QFont, QPainter, QPen
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget,
                               QListWidgetItem, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from . import motion, theme
 from .corner_geometry import continuous_path
-from .search import matches_text
 from .settings_pages import PAGE_INDEX, SETTINGS_PAGES
+from .settings_search import SettingsSearch
 from .sidebar_navigation import NavigationButton, PATHS
 
 
@@ -20,7 +20,7 @@ GROUPS = ((0, PAGE_INDEX['danmaku'], '基础偏好'),
 ICONS = {
     'general': PATHS['settings'],
     'appearance': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
-    'danmaku': '<path d="M4 4h16v14h-8l-5 3v-3H4ZM8 9h8M8 13h5"/>',
+    'danmaku': PATHS['danmaku'],
     'recording': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>',
     'streamer_defaults': '<circle cx="12" cy="8" r="3"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/>',
     'notifications': '<path d="M6 9a6 6 0 0 1 12 0v6l2 3H4l2-3ZM10 21h4M12 2v1"/>',
@@ -127,13 +127,7 @@ class SettingsNavigation(QWidget):
         row.addWidget(self.title, 1)
         row.addWidget(self.rail_button)
         box.addLayout(row)
-        self.search = QLineEdit(self)
-        self.search.setObjectName('Search')
-        self.search.setPlaceholderText('搜索设置分类')
-        self.search.setAccessibleName('搜索设置分类')
-        self.search.setClearButtonEnabled(True)
-        self.search.textChanged.connect(self._filter)
-        box.addWidget(self.search)
+        self.search = SettingsSearch(self)
         self.nav = QListWidget(self)
         self.nav.setObjectName('SettingsNav')
         self.nav.setProperty('customItemSurface', True)
@@ -147,10 +141,6 @@ class SettingsNavigation(QWidget):
             item.setData(Qt.UserRole, key)
             item.setToolTip(label)
         box.addWidget(self.nav, 1)
-        self.empty_hint = QLabel('没有匹配的设置分类')
-        self.empty_hint.setObjectName('SettingsHint')
-        self.empty_hint.hide()
-        box.addWidget(self.empty_hint)
         self.footer = QLabel('DD监控室CE')
         self.footer.setObjectName('SectionLabel')
         box.addWidget(self.footer)
@@ -162,15 +152,7 @@ class SettingsNavigation(QWidget):
     def heading(self, row):
         for start, end, name in GROUPS:
             if start <= row < end:
-                first = next((i for i in range(start, end) if not self.nav.isRowHidden(i)), None)
-                return name if first == row else None
-
-    def _filter(self, query):
-        for row in range(self.nav.count()):
-            item = self.nav.item(row)
-            item.setHidden(not all(matches_text(item.text(), word) for word in query.split()))
-        self.empty_hint.setVisible(all(self.nav.isRowHidden(i) for i in range(self.nav.count())))
-        self.nav.doItemsLayout()
+                return name if start == row else None
 
     def _set_width(self, width):
         self.setFixedWidth(round(width))
@@ -188,10 +170,7 @@ class SettingsNavigation(QWidget):
                 return
         self.animation.stop()
         self.collapsed = collapsed
-        if collapsed:
-            self.search.clear()
         self.title.setVisible(not collapsed)
-        self.search.setVisible(bool(self.search.property('inSettingsHeader')) or not collapsed)
         self.footer.setVisible(not collapsed)
         action = '展开设置分类' if collapsed else '收起设置分类'
         self.rail_button.kind = 'expand' if collapsed else 'collapse'

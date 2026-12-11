@@ -13,6 +13,7 @@ class StreamResolver(QThread):
 
     resolved = Signal(str, str, int, str, list)   # room_id, url, 实际画质, 通道, 可选档位
     failed = Signal(str, str)       # room_id, 原因
+    ad_wait_changed = Signal(bool)
 
     def __init__(self, room_id: str, quality: int = 250, parent=None,
                  *, source_offset: int = 0, platform=None, preview: bool = False,
@@ -74,8 +75,11 @@ class StreamResolver(QThread):
                 raise api.Cancelled()
             try:
                 if callable(hook):
-                    arguments = ({'cancelled': self.is_cancelled} if
-                                 'cancelled' in inspect.signature(hook).parameters else {})
+                    parameters = inspect.signature(hook).parameters
+                    arguments = {name: callback for name, callback in
+                                 (('cancelled', self.is_cancelled),
+                                  ('on_ad_wait', self.ad_wait_changed.emit))
+                                 if name in parameters}
                     result = hook(self.room_id, self.quality, codec=codec, **arguments)
                     if not isinstance(result, (tuple, list)) or len(result) != 5:
                         raise ValueError("平台编码接口必须返回五项取流结果")
@@ -147,11 +151,17 @@ class StreamResolver(QThread):
                 from .media_sources import discard
                 discard(url)
                 return
-            options = ([] if self.preview else
-                       self.platform.room_quality_options(self.room_id) if self.platform
-                       else api.room_quality_options(
-                           self.room_id, api.codec_from_profile(profile) or self.codec, profile=profile))
-            if (self.platform is None and not self.preview
+            quality_paused = False
+            try:
+                options = ([] if self.preview else
+                           self.platform.room_quality_options(self.room_id) if self.platform
+                           else api.room_quality_options(
+                               self.room_id, api.codec_from_profile(profile) or self.codec, profile=profile))
+            except api.RequestPaused:
+                # The stream was already resolved. A paused optional lookup must not discard it.
+                options = None
+                quality_paused = True
+            if (self.platform is None and not self.preview and not quality_paused
                     and (self.strict_codec or api.codec_from_profile(profile) in api.HLS_ONLY_CODECS)
                     and not any(int(option["qn"]) >= 10000 for option in options)):
                 name = {"avc": "H.264", "hevc": "HEVC", "av1": "AV1"}[self.codec]
@@ -166,7 +176,10 @@ class StreamResolver(QThread):
                     source_offset=self.source_offset, codec="avc")
                 if self._cancelled:
                     return
-                options = api.room_quality_options(self.room_id, "avc", profile=profile)
+                try:
+                    options = api.room_quality_options(self.room_id, "avc", profile=profile)
+                except api.RequestPaused:
+                    options = []
             options = options or []
             if not isinstance(options, list):
                 raise TypeError("平台画质档位必须为列表")
@@ -175,8 +188,11 @@ class StreamResolver(QThread):
                 url, current, profile, headers = self._prefer_streamer_resolution(
                     (url, current, profile, headers), options)
                 if self.platform is None and not self.preview and profile != previous_profile:
-                    options = api.room_quality_options(
-                        self.room_id, api.codec_from_profile(profile) or self.codec, profile=profile)
+                    try:
+                        options = api.room_quality_options(
+                            self.room_id, api.codec_from_profile(profile) or self.codec, profile=profile)
+                    except api.RequestPaused:
+                        options = []
             if options:
                 print(f"[画质档位] {self.room_id}: "
                       + " / ".join(f"{item['desc']}({item['qn']})" for item in options),
@@ -240,6 +256,8 @@ class StreamResolver(QThread):
                     return url, target, channel, headers
             except api.Cancelled:
                 raise
+            except api.RequestPaused:
+                return fallback
             except Exception:  # A rejected preferred tier can fall back to the already valid source.
                 pass
             finally:
@@ -322,6 +340,8 @@ class InfoResolver(QThread):
             message = getattr(error, "user_message", "")
             if isinstance(message, str) and message.strip():
                 self.error_message = message[:600]
+            elif isinstance(error, api.RequestPaused):
+                self.error_message = str(error)
             elif isinstance(error, requests.Timeout):
                 self.error_message = "房间资料请求超时，请稍后重试"
             elif isinstance(error, requests.HTTPError):

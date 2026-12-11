@@ -21,10 +21,10 @@ def run_worker():
     os.environ['DDM_NO_SAVE'] = '1'
     import tempfile
     import threading
-    from PySide6.QtCore import QEvent, Qt
-    from PySide6.QtGui import QIcon, QWindow
+    from PySide6.QtCore import QEvent, QPoint, Qt
+    from PySide6.QtGui import QWindow
     from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QVBoxLayout, QWidget
-    from . import config, theme
+    from . import app_icon, config, theme
     from .dialogs import SettingsDialog
     from .shortcut_actions import SHORTCUT_ACTIONS
 
@@ -34,10 +34,7 @@ def run_worker():
     performance = install('worker')
     from .localization import install_chinese_translations
     install_chinese_translations(app)
-    for icon_path in (Path(config.REPO) / 'assets/favicon.ico', Path(config.REPO) / 'favicon.ico'):
-        if icon_path.is_file():
-            app.setWindowIcon(QIcon(str(icon_path)))
-            break
+    app_icon.apply_icon(app_icon.DEFAULT_STYLE)
 
     def send(message):
         print(host_api.PREFIX + json.dumps(message), flush=True)
@@ -149,6 +146,21 @@ def run_worker():
         def settings(self):
             return {**super().settings(), **self.host_values}
 
+        def _publish_host_screen(self):
+            if self.host_container is None:
+                return
+            container = self.host_container
+            origin = container.mapTo(self, QPoint())
+            send({'kind': 'host-screen', 'screen_origin': self.screen().geometry().topLeft().toTuple(),
+                  'geometry': [origin.x(), origin.y(), container.width(), container.height()]})
+
+        def _open_search_result(self, index, section, label):
+            if index in host_api.HOST_PAGES:
+                self.nav.setCurrentRow(index)
+                send({'kind': 'host-find-setting', 'index': index, 'section': section, 'label': label})
+            else:
+                super()._open_search_result(index, section, label)
+
         def _on_page_changed(self, index):
             if index not in host_api.HOST_PAGES:
                 super()._on_page_changed(index)
@@ -157,7 +169,12 @@ def run_worker():
                 if self.host_requested:
                     send({'kind': 'host-hidden'})
                 return
-            self.host_requested = True
+            if not self.host_requested:
+                self.winId()
+                if app.platformName() == 'windows':
+                    self.windowHandle().screenChanged.connect(
+                        lambda _screen: QTimer.singleShot(0, self, self._publish_host_screen))
+                self.host_requested = True
             self.stack.finish_transition()
             if self.host_container is None:
                 placeholder = self.stack.widget(index)
@@ -175,6 +192,7 @@ def run_worker():
             self.reset_button.setText('恢复本页默认')
             send({'kind': 'host-page', 'index': index,
                   'parent_hwnd': int(self.winId()),
+                  'screen_origin': self.screen().geometry().topLeft().toTuple(),
                   'settings': self.settings(), 'shortcuts': self.shortcuts()})
 
         def embed_host(self, hwnd):
@@ -196,6 +214,8 @@ def run_worker():
                 self.stack.layout().activate()
             if attached:
                 send({'kind': 'host-attached', 'size': [self.host_container.width(), self.host_container.height()]})
+                if app.platformName() == 'windows':
+                    self._publish_host_screen()
 
         def _reset_current(self):
             if self.nav.currentRow() in host_api.HOST_PAGES:
@@ -307,6 +327,8 @@ def run_worker():
                 theme.apply(message['mode'])
             elif kind == 'host-settings' and self.dialog is not None:
                 values = message.get('values') or {}
+                if 'app_icon_style' in values:
+                    app_icon.apply_icon(values['app_icon_style'], self.dialog)
                 self.dialog.host_values.update(values)
                 self.dialog.initial_settings.update(values)
                 self.dialog.auto_save.adopt('settings', values)
@@ -338,6 +360,7 @@ def run_worker():
                 dialog.select_page(message.get('page'))
                 QTimer.singleShot(0, dialog, lambda: self.activate(dialog))
             elif kind == 'open' and self.dialog is None:
+                app_icon.apply_icon(message['settings'].get('app_icon_style'))
                 mode = theme.normalize_mode(message['settings'].get('appearance_mode'))
                 theme.configure_appearance(message['settings'])
                 theme.apply(mode)
@@ -345,7 +368,13 @@ def run_worker():
                 self.dialog = dialog
                 dialog.finished.connect(self.finished)
                 send({'kind': 'window', 'hwnd': int(dialog.winId())})
+                from .settings_pages import SETTINGS_PAGES
+                def publish_page(index):
+                    if 0 <= index < len(SETTINGS_PAGES):
+                        send({'kind': 'selected-page', 'page': SETTINGS_PAGES[index][0]})
                 dialog.select_page(message.get('page'))
+                publish_page(dialog.nav.currentRow())
+                dialog.nav.currentRowChanged.connect(publish_page)
                 QTimer.singleShot(0, dialog, lambda: self.activate(dialog))
 
         def finished(self, accepted):

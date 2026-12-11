@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 from ddm import danmaku_actions, plugins, theme
+from ddm.fullscreen_cursor import FullscreenCursor
 from ddm.widgets import WallGrid
 from dev.selfcheck_video_danmaku import wait_comment_raster
 
@@ -400,6 +401,65 @@ class ActionsTests(unittest.TestCase):
             video._set_hover(first)
             video.clear()
             self.assertIsNone(video._hovered)
+
+    def test_fullscreen_idle_cursor_releases_hover_when_playback_bar_hides(self):
+        from ddm.video_danmaku import _Comment
+
+        tile = self.wall.tiles[0]
+        tile.setProperty('fullscreen', True)
+        self.wall._fullscreen_tile = tile
+        self.wall.settings = {'fullscreen_auto_hide_controls': False}
+        cursor = FullscreenCursor(self.wall)
+        video = tile.video_danmaku
+        video.set_native_video(False)
+        video.set_enabled(True)
+        video.set_active(True)
+        with patch.object(self.wall, 'isActiveWindow', return_value=True), \
+                patch('ddm.fullscreen_cursor.QCursor.pos') as pointer, \
+                patch('ddm.fullscreen_cursor.time.monotonic', return_value=100.0) as clock, \
+                patch('ddm.tile_controls.motion.enabled', return_value=False):
+            pointer.return_value = video.mapToGlobal(video.rect().center())
+            try:
+                cursor.start()
+                center = video.rect().center()
+                lane = center.y() // video.lane_height()
+                point = QPoint(center.x(), lane * video.lane_height() + 8)
+                pointer.return_value = video.mapToGlobal(point)
+                cursor.update_cursor()
+                image = QPixmap(80, 18)
+                image.fill(QColor('red'))
+                comment = _Comment(image, point.x() - 20, lane, 100, 'hovered', QColor('red'), [])
+                video.comments = [comment]
+
+                video._poll_hover()
+                self.assertIs(video._hovered, comment)
+                clock.return_value += cursor.IDLE_SECONDS + 0.1
+                cursor.update_cursor()
+                self.assertTrue(cursor.hidden)
+                self.assertTrue(tile.bottom.isVisible())
+                video._poll_hover()
+                self.assertTrue(comment.held)
+
+                self.wall.settings['fullscreen_auto_hide_controls'] = True
+                cursor.update_cursor()
+                self.assertTrue(tile.bottom.isHidden())
+                video._poll_hover()
+                self.assertFalse(comment.held)
+                x = comment.x
+                video._last_tick = 100
+                with patch('ddm.video_danmaku.perf_counter', return_value=100.1):
+                    video._tick()
+                self.assertLess(comment.x, x)
+                self.assertIsNone(video._hovered, 'A hidden stationary cursor must not hold the comment again')
+
+                pointer.return_value = pointer.return_value + QPoint(1, 0)
+                cursor.update_cursor()
+                self.assertFalse(cursor.hidden)
+                self.assertTrue(tile.bottom.isVisible())
+                video._poll_hover()
+                self.assertIs(video._hovered, comment)
+            finally:
+                cursor.stop()
 
     def test_same_lane_comment_passes_under_hover_and_survives_raster_results(self):
         from ddm.video_danmaku import _Comment

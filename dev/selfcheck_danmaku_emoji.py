@@ -35,6 +35,13 @@ def event_for(message):
 
 def main():
     app = QApplication(sys.argv)
+
+    def wait_panel_downloads(panel):
+        deadline = time.monotonic() + 5
+        while panel.document_control._emoticon_downloads:
+            assert time.monotonic() < deadline
+            QTest.qWait(20)
+
     def wait_raster(overlay):
         deadline = time.monotonic() + 5
         while overlay._comment_raster_job is not None or overlay._comment_resize_timer.isActive():
@@ -47,6 +54,7 @@ def main():
         message = DanmakuMessage(msg=text, uname="测试", mode_info={"extra": encoded})
         event = event_for(message)
         assert event["emoticons"] == {"[emoji]": URL}
+        assert event["bilibili_inline_emoji"]
         assert content_runs(event) == [("前面", ""), ("[emoji]", URL), ("中间", ""),
                                        ("[emoji]", URL), ("后面 👨‍👩‍👧‍👦👍🏽 & <tag>", "")]
     info = [[0, 1, 25, 0xffffff, 0, 0, 0, "", 0, 0, 0, 0, 0, {}, {},
@@ -56,6 +64,7 @@ def main():
     for malformed in (None, [], "{", "null", '{"emots": []}'):
         event_bad = event_for(DanmakuMessage(msg=text, mode_info={"extra": malformed}))
         assert event_bad["text"] == text and not event_bad["emoticons"]
+        assert not event_bad["bilibili_inline_emoji"]
     for encoded in ({"url": URL, "emoticon_unique": "official_13"},
                     json.dumps({"url": URL, "emoticon_unique": "official_13"})):
         single = event_for(DanmakuMessage(msg="[emoji]", dm_type=1, emoticon_options=encoded))
@@ -150,8 +159,9 @@ def main():
             assert comment.image.width() > comment.image.height()
             assert any(comment.image.toImage().pixelColor(x, y).name() == "#fc2387"
                        for x in range(comment.image.width()) for y in range(comment.image.height()))
+            loaded_size = comment.image.size()
             overlay.apply_settings(dict(overlay.settings, video_danmaku_size=40))
-            assert overlay.comments and overlay.comments[0].image.height() > before.height()
+            assert comment.image.width() > loaded_size.width()
             overlay.clear()
             assert overlay.add_event(event)
             wait_comment_raster(QApplication.instance(), overlay)
@@ -176,7 +186,79 @@ def main():
             output = Path(__file__).resolve().parent.parent / "work" / "emoji-preview.png"
             output.parent.mkdir(exist_ok=True)
             assert host.grab().save(str(output))
-        # Exercise real QThread completion without network, including retry after failure.
+
+            overlay.clear()
+            inline = {"text": "[emoji]", "emoticons": {"[emoji]": URL}}
+            sticker = {"text": "[emoji]", "emoticon": URL}
+            dog = event_for(DanmakuMessage(msg="[dog]", mode_info={"extra": {"emots": {"[dog]": {"url": URL}}}}))
+            panel.clear()
+            panel.add_events((sticker, inline, dog))
+            panel.apply_style("", 20, emoticon_scales=(50, 150))
+            assert panel.body.toHtml().count('width="20"') == 2
+            assert panel.body.toHtml().count('width="60"') == 1
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scales_linked=False))
+            assert overlay.add_event(inline) and overlay.add_event(dog)
+            wait_comment_raster(app, overlay)
+            inline_comment, dog_comment = overlay.comments
+            default_size = inline_comment.image.size()
+            image = overlay._comment_renderer()._render_content(sticker["text"], QColor("white"),
+                                                                 content_runs(sticker))
+            assert dog_comment.image.size() == image.size() == default_size
+            sticker_rows = sum(any(image.pixelColor(x, y).name() == "#fc2387"
+                                   for x in range(image.width())) for y in range(image.height()))
+            assert abs(sticker_rows / image.devicePixelRatio() - overlay.font_pixels()) <= 1
+            lane_height = overlay.lane_height()
+            overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=150))
+            larger_size = dog_comment.image.size()
+            assert larger_size.width() > default_size.width()
+            assert inline_comment.image.size() == default_size
+            assert overlay.lane_height() > lane_height
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scale=50))
+            assert inline_comment.image.width() < default_size.width()
+            image = overlay._comment_renderer()._render_content(sticker["text"], QColor("white"),
+                                                                 content_runs(sticker))
+            assert image.size() == inline_comment.image.size()
+            assert dog_comment.image.size() == larger_size
+            overlay.clear()
+            assert overlay.add_event(single)
+            overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=100))
+            wait_comment_raster(app, overlay)
+            assert overlay.comments[0].image.size() == default_size
+
+            unicode_text = "A😀👍🏽👨‍👩‍👧‍👦🇭🇰1️⃣☀️☀︎B"
+            unicode_runs = content_runs({"text": unicode_text})
+            markup = content_html(unicode_runs, {}, 24, emoji_pixels=36)
+            assert markup.count('font-size:36px') == 1
+            assert '>😀👍🏽👨‍👩‍👧‍👦🇭🇰1️⃣☀️</span>☀︎B' in markup
+            overlay.clear()
+            assert overlay.add_event({"text": unicode_text})
+            wait_comment_raster(app, overlay)
+            unicode_comment = overlay.comments[0]
+            original_size = unicode_comment.image.size()
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scale=80))
+            assert unicode_comment.image.size() == original_size
+            overlay.apply_settings(dict(overlay.settings, danmaku_official_emoticon_scale=175))
+            assert unicode_comment.image.width() > original_size.width()
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scale=200,
+                                        danmaku_official_emoticon_scale=200))
+            mixed_text = "A[emoji]😀"
+            mixed_runs = content_runs({"text": mixed_text, "emoticons": {"[emoji]": URL}})
+            mixed_image = overlay._comment_renderer()._render_content(mixed_text, QColor("white"), mixed_runs)
+            assert mixed_image.height() / mixed_image.devicePixelRatio() <= overlay.lane_height()
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scale=400,
+                                        danmaku_official_emoticon_scale=75, danmaku_emoticon_scales_linked=True))
+            renderer = overlay._comment_renderer()
+            assert renderer._image_heights == (112, 112)
+            assert overlay.settings["danmaku_official_emoticon_scale"] == 75
+            overlay.apply_settings(dict(overlay.settings, danmaku_emoticon_scales_linked=False))
+            assert overlay._comment_renderer()._image_heights == (112, 21)
+            overlay.apply_settings(dict(overlay.settings, video_danmaku_area=40,
+                                        danmaku_emoticon_scales_linked=True))
+            renderer = overlay._comment_renderer()
+            assert overlay.lane_count() >= 1
+            assert overlay.lane_height() <= overlay.height() * 40 // 100
+            assert renderer._image_heights[0] == renderer._image_heights[1] < 112
+        # Exercise both real worker paths without network, including retry after failure.
         failed = "https://example.invalid/retry.png"
         with patch("ddm.images.load_pixmap", return_value=None):
             overlay._ensure_emoticon(failed)
@@ -185,14 +267,16 @@ def main():
             QTest.qWait(30)
             assert failed not in overlay._emoticon_loaders
             panel._ensure_emoticon(failed)
-            assert panel._emoticon_loaders[-1].wait(2000)
-            QTest.qWait(30)
-            assert failed not in panel._loading_emoticons
+            wait_panel_downloads(panel)
+            assert failed not in panel._images
         with patch("ddm.images.load_pixmap", return_value=pixmap):
             overlay._ensure_emoticon(failed)
             assert overlay._emoticon_loaders[failed].wait(2000)
             QTest.qWait(30)
             assert failed in overlay._images
+            panel._ensure_emoticon(failed)
+            wait_panel_downloads(panel)
+            assert failed in panel._images
     finally:
         host.close()
     print("PASS: parser, Unicode, inline/single emotes, fallback, HTML escaping, both views, resize and clear")
