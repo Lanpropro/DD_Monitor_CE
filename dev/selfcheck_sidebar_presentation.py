@@ -436,7 +436,7 @@ print('30 native reparent cycles completed', flush=True)
         presenter = self.sidebar.presentation_control
         self.assertEqual(set(vars(presenter)), {'host', 'orientation', 'collapse', 'layout_picker'})
         self.assertIs(presenter.host, self.sidebar)
-        self.assertEqual(vars(presenter.collapse), {'host': self.sidebar})
+        self.assertEqual(vars(presenter.collapse), {'host': self.sidebar, '_portrait_extents': {}})
         self.assertIs(presenter.layout_picker.host, self.sidebar)
         self.assertIs(presenter.layout_picker.parent(), self.sidebar)
         portrait = presenter.orientation.portrait

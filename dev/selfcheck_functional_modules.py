@@ -87,7 +87,8 @@ class FunctionalModulesTests(unittest.TestCase):
             'host': tile, '_settings': None, '_room_navigation': None, 'screenshot': None,
         })
         self.assertEqual(vars(tile.state_control), {
-            'host': tile, 'source_resolution': '', 'pending_grid_aspect': None,
+            'host': tile, 'ad_preview': None, 'source_resolution': '', 'pending_grid_aspect': None,
+            'live_catchup_override': None,
         })
         changes = []
         tile.volumeChanged.connect(lambda room, value: changes.append(value))
@@ -113,6 +114,7 @@ class FunctionalModulesTests(unittest.TestCase):
 
     def test_window_domains_import_independently_and_keep_one_host(self):
         import importlib
+        from weakref import WeakSet
         host = QObject()
         for module, name in (('app_accounts', 'AppAccounts'), ('app_shortcuts', 'AppShortcuts'),
                 ('fullscreen_control', 'FullscreenControl'), ('app_notices', 'AppNotices')):
@@ -124,9 +126,9 @@ class FunctionalModulesTests(unittest.TestCase):
                      if key not in ('destroyed', 'objectNameChanged')}
             expected = {'host': host}
             if module == 'app_accounts':
-                expected.update(_bili_profile_generation=None)
+                expected.update(_bili_profile_generation=None, _display_backends=WeakSet())
             if module == 'app_shortcuts':
-                expected.update(_fullscreen_toggle_finished=None, _queued_fullscreen_toggle=False,
+                expected.update(bindingsChanged=controller.bindingsChanged, _fullscreen_toggle_finished=None, _queued_fullscreen_toggle=False,
                                 _close_key=None, _shortcut_fullscreen_tile=None, _close_layout_changed=None)
             if module == 'app_notices':
                 expected.update(official_announcement=None, _windows_live={}, _screenshot_bursts={})
@@ -465,7 +467,7 @@ class FunctionalModulesTests(unittest.TestCase):
                 self.assertIs(control.host, sidebar)
                 self.assertIs(control.parent(), sidebar)
             else:
-                self.assertEqual(vars(control), {'host': sidebar})
+                self.assertEqual(vars(control), {'host': sidebar, '_portrait_extents': {}})
         original = sidebar.account_row
         sidebar.set_side('top')
         self.assertIs(sidebar.account_row, original)
