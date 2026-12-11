@@ -6,7 +6,8 @@ import re
 from PySide6.QtCore import QIODevice, QRect, QRectF, QSaveFile
 
 from .data_paths import user_home
-from .free_layout import CollapsedLayout, DIRECTIONS, SIZE, decode_panes, encode, layout_aspect, moved, problem, read_drawing
+from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, decode_panes, encode,
+                          layout_aspect, moved, problem, read_drawing, remove)
 from .free_layout_adapt import adapt_collapsed, adapt_single_video
 
 PAGE_KEY = re.compile(r'free:([0-9a-f]{32}):(landscape|portrait)')
@@ -116,6 +117,23 @@ class FreePage:
         panes = moved(self.panes, cell, gesture,
                       round(delta.x()*SIZE/board.width()), round(delta.y()*SIZE/board.height()), proportional)
         return None if problem(panes) else replace(self, panes=tuple(panes))
+
+    def video_as_chat(self, cell):
+        video = self.panes[cell]
+        if video.locked:
+            raise ValueError('请先解锁要切换的画面格')
+        number = max((p.number for p in self.panes if p.kind == '弹幕'), default=0) + 1
+        chat = replace(video, kind='弹幕', number=number)
+        panes = [*remove(self.panes, cell), chat]
+        candidate = replace(self, collapsed=None).with_panes(panes)
+        if self.collapsed is None:
+            return candidate
+        boxes = tuple((chat.kind, chat.number, box) if (kind, n) == (video.kind, video.number)
+                      else (kind, n, box) for kind, n, box in self.collapsed.boxes)
+        collapsed = replace(self.collapsed, boxes=tuple(sorted(boxes)))
+        if collapsed.apply(candidate.panes) is None:
+            raise ValueError('收起排布中的弹幕格会重叠，请先调整排布')
+        return replace(candidate, collapsed=collapsed)
 
     def exchanged(self, chat, video):
         if chat not in self.sources or not 0 <= video < self.video_count:

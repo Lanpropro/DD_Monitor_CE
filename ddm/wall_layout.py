@@ -223,11 +223,11 @@ class WallLayout:
                 tile = wall._make_tile({})
             wall.tiles.remove(tile)
             wall.tiles.insert(index, tile)
-        added_videos = page.video_count - previous.video_count
-        if added_videos:
-            wall.pane_danmaku.shift_free_video_slots(added_videos)
+        video_delta = page.video_count - previous.video_count
+        if video_delta:
+            wall.pane_danmaku.shift_free_video_slots(video_delta)
         wall.free_page = wall.free_layouts.applied[wall.layout_id] = page
-        if len(page.panes) != len(previous.panes):
+        if video_delta or len(page.panes) != len(previous.panes):
             wall.relayout(force=True)
             wall.paneConfigurationChanged.emit()
         else:

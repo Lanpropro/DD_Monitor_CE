@@ -2532,6 +2532,60 @@ class PlaybackWallTests(unittest.TestCase):
         w.start_tile.assert_called_once_with(added)
         on_vod.assert_called_once_with(added, b'fixture-vod')
 
+    def test_free_layout_right_click_converts_video_in_place(self):
+        w = self.host(2, '2x2')
+        design = [Pane('画面', 1, (0, 0, 390, 700)), Pane('画面', 2, (410, 0, 690, 620)),
+                  Pane('弹幕', 1, (710, 0, 990, 450), source=2),
+                  Pane('弹幕', 2, (710, 470, 990, 810), source=1)]
+        key, _, path = self.save_design(w, design)
+        self.assertTrue(w.layout_presets.apply(key))
+        wall = w.wall
+        panes = wall.pane_danmaku
+        first, second = wall.tiles
+        first_box, second_box = QRect(first.geometry()), QRect(second.geometry())
+        compact = [replace(p, box=(p.box[0] + 5, p.box[1], p.box[2] + 5, p.box[3])) for p in design]
+        collapsed = CollapsedLayout.from_panes(1.7, compact)
+        wall.layout_control.commit_free_page(replace(wall.free_page, collapsed=collapsed))
+        first_source, second_source = (panes.panels[cell] for cell in (2, 3))
+        player = w.players[second] = Mock()
+        retired = w.players[first] = Mock()
+        menu = first.build_menu()
+        self.addCleanup(menu.deleteLater)
+        convert = next(action for action in menu.actions() if action.data() == 'switch_danmaku')
+
+        with patch.object(w, '_show_notice') as notice:
+            with patch.dict(w._pending_capture, {first: True}):
+                convert.trigger()
+                self.assertEqual(wall.free_page.video_count, 2)
+                self.assertIn('录制', notice.call_args.args[0])
+            notice.reset_mock()
+            convert.trigger()
+            notice.assert_not_called()
+
+        APP.processEvents()
+        page = wall.free_page
+        self.assertEqual(page.video_count, 1)
+        self.assertEqual([p.box for p in page.panes], [design[i].box for i in (1, 2, 3, 0)])
+        self.assertEqual([p.box for p in page.collapsed.apply(page.panes)],
+                         [compact[i].box for i in (1, 2, 3, 0)])
+        self.assertIs(wall.tiles[0], second)
+        self.assertTrue(first.isHidden())
+        retired.release.assert_called_once_with()
+        self.assertIs(w.players[second], player)
+        self.assertEqual(second.geometry(), second_box)
+        self.assertIs(panes.panels[1], first_source)
+        self.assertIs(panes.target(first_source), second)
+        self.assertIs(panes.panels[2], second_source)
+        self.assertIsNone(panes.target(second_source))
+        converted = panes.panels[3]
+        self.assertEqual(converted.geometry(), first_box)
+        self.assertTrue(converted.isVisible())
+        self.assertTrue(converted.source_picker.expanded)
+        self.assertIsNone(panes.target(converted))
+        QTest.mouseClick(converted.source_picker.buttons[second], Qt.LeftButton)
+        self.assertIs(panes.target(converted), second)
+        self.assertEqual(read_drawing(path.read_text(encoding='utf-8'))[1]['横屏'], design)
+
     def test_live_explicit_swap_keeps_video_player_and_chat_source(self):
         from ddm.widget_support import TILE_MIME
         w = self.host(2, '2x2')

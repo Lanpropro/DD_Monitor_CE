@@ -670,6 +670,17 @@ class PaneDanmaku:
                 elif tile is second:
                     bindings[cell] = first
 
+    def convert_free_video(self, cell):
+        wall = self.wall
+        page = wall.free_page.video_as_chat(cell)
+        wall._cancel_border_drag()
+        # Keep the backing tile behind active video slots, as in a smaller free layout.
+        tile = wall.tiles.pop(cell)
+        wall.tiles.insert(page.video_count, tile)
+        tile.hide()
+        wall.layout_control.commit_free_page(page)
+        return self.panels.get(len(page.panes) - 1)
+
     def shift_free_video_slots(self, count):
         self.panels = {cell + count: panel for cell, panel in self.panels.items()}
         for entry in self.floating.values():
