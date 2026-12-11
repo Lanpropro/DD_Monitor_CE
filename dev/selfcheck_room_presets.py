@@ -460,6 +460,10 @@ def check_snap_grid_and_other_presets(app):
             begin_wall_drag(units[6].center())
             session.position = wall.mapToGlobal(units[12].center())
             session._update_target()
+            assert guide.target == units[8].united(units[13]) and guide.action == 'move'
+            outside = QPoint(units[12].center().x(), wall.rect().bottom() + 1)
+            session.position = wall.mapToGlobal(outside)
+            session._update_target()
             assert guide.target is None and guide.isVisible()
             session.cancel()
             assert not guide.isVisible()

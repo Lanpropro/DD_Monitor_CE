@@ -1791,28 +1791,34 @@ class PaneDanmakuTests(unittest.TestCase):
                 leader = panes.panel_cell(panel)
                 self.assertEqual(panes.cells_for(leader), tuple(sorted(members)))
                 units = grid.drag_units()
-                checks = ((units[2].center().x(), 'swap', 0), (units[2].left() + 4, 'avoid', 0 if size == 3 else 3))
-                for x, action, chat_column in checks:
+                checks = []
+                if size == 4:
+                    checks.append((0, wall.rect().right(), 'avoid', 2, 1))
+                checks.extend(((1, units[2].center().x(), 'swap', 1, 0),
+                               (1, units[2].left() + 4, 'avoid', 1, 0 if size == 3 else 3)))
+                for grab_column, x, action, video_column, chat_column in checks:
                     grid._commit(base)
                     mime = QMimeData()
                     mime.setData(TILE_MIME, b'1001')
-                    press = video.mapFrom(wall, units[1].center())
+                    press = video.mapFrom(wall, units[grab_column].center())
                     self.assertTrue(grid.mark_drag(mime, video, press))
                     target = QPoint(x, units[2].bottom() - 4)
                     session = window.sidebar.drag_session
                     with patch('ddm.sidebar_drag.widget_at', return_value=video) as hit:
                         try:
                             self.assertTrue(session.start(video, mime, QPixmap(), QPoint(), video.mapToGlobal(press)))
-                            hit.return_value = panel.body.viewport()
+                            hit.return_value = panel.body.viewport() if panel.geometry().contains(target) else wall
                             session.position = wall.mapToGlobal(target)
                             session._update_target()
                             self.assertEqual(grid.guide.action, action)
-                            self.assertEqual(len(grid.guide.secondary), 1)
+                            self.assertEqual(grid.guide.target, units[video_column].united(units[size + video_column + 1]))
+                            self.assertEqual(grid.guide.secondary, (units[chat_column].united(units[size + chat_column]),))
+                            self.assertEqual(grid.cells(), base)
                             self.assertTrue(session.finish())
                         finally:
                             session.cancel()
                     cells = grid.cells()
-                    self.assertEqual(cells[0], (0, 1, 2, 2))
+                    self.assertEqual(cells[0], (0, video_column, 2, 2))
                     self.assertEqual([cells[i] for i in members], [(0, chat_column, 1, 1), (1, chat_column, 1, 1)])
                     self.assertEqual(snap_grid.validate(size, cells), cells)
                     self.assertIs(panes.panels[leader], panel)

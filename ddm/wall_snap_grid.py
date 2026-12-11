@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from time import monotonic
 
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QMenu, QWidget
 
 from . import layouts, snap_grid, snap_grid_moves
@@ -282,13 +283,16 @@ class WallSnapGrid:
             return True
         return False
 
-    def _unit_at(self, point):
+    def _unit_at(self, point, *, include_wall_margin=False):
         if not self.interactive():
             return None
         wall = self.wall
         area = wall._corner_area()
         if not area.contains(point):
-            return None
+            if not include_wall_margin or not wall.rect().contains(point) or area.isEmpty():
+                return None
+            point = QPoint(max(area.left(), min(point.x(), area.right())),
+                           max(area.top(), min(point.y(), area.bottom())))
         gap = wall.grid.spacing()
         defaults = wall._cells()
         units = snap_grid.geometry(self.size, defaults, area, gap)
@@ -400,7 +404,8 @@ class WallSnapGrid:
         return plan is not None and (not isinstance(plan, _BlockMove) or plan.cells is not None)
 
     def _placement(self, mime, point):
-        unit = self._unit_at(point)
+        grid_drag = mime.hasFormat(GRID_GRAB_MIME) or mime.hasFormat(DANMAKU_CELL_MIME)
+        unit = self._unit_at(point, include_wall_margin=grid_drag)
         if unit is None:
             return None
         wall = self.wall
@@ -462,9 +467,13 @@ class WallSnapGrid:
         bindings = panes.bindings()
         members = panes.cells_for(index) if index in bindings else (index,)
         source = snap_grid_moves.bounds([cells[i] for i in members])
-        if dy >= source[2] or dx >= source[3]:
+        _, _, height, width = source
+        if dy >= height or dx >= width:
             return None
-        target = unit[0] - dy, unit[1] - dx, *source[2:]
+        # Keep the whole block inside the grid before looking for collisions.
+        row = max(0, min(unit[0] - dy, self.size - height))
+        column = max(0, min(unit[1] - dx, self.size - width))
+        target = row, column, height, width
         if target == source:
             return _BlockMove(source, target, cells, '')
 
@@ -492,8 +501,6 @@ class WallSnapGrid:
                         return _BlockMove(source, first, result, 'swap', (second,))
             return _BlockMove(source, rect, None, 'blocked')
 
-        if not snap_grid_moves.contains(self.size, target):
-            return None
         footprint = snap_grid.tiles_in(target)
         hits = {group: rect for group, rect in others.items() if footprint & snap_grid.tiles_in(rect)}
         if immovable.intersection(hits):
