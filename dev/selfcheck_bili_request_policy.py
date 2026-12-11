@@ -97,7 +97,7 @@ class RequestPolicyTests(unittest.TestCase):
         def fetch(*args):
             preparing.set()
             self.assertTrue(release.wait(3))
-            return (123, "fixture-token", [])
+            return (123, "fixture-token", [], 456)
 
         with patch.object(bili, "_lookup_danmaku_conf", side_effect=fetch) as lookup, \
                 ThreadPoolExecutor(2) as pool:
@@ -183,7 +183,7 @@ class RequestPolicyTests(unittest.TestCase):
         def fetch(*args):
             fetching.set()
             self.assertTrue(release.wait(3))
-            return (123, "fixture-token", [])
+            return (123, "fixture-token", [], 456)
 
         def wait_for_shared(future, *args, **kwargs):
             joined.set()
@@ -195,12 +195,13 @@ class RequestPolicyTests(unittest.TestCase):
             first = pool.submit(bili.danmaku_conf, "123", cookies=cookies)
             try:
                 self.assertTrue(fetching.wait(2))
-                second = pool.submit(bili.danmaku_conf, "123", cookies=cookies)
+                second = pool.submit(bili.danmaku_conf, "123", cookies=cookies, include_owner=True)
                 self.assertTrue(joined.wait(2))
                 self.assertEqual(lookup.call_count, 1)
             finally:
                 release.set()
-            self.assertEqual(first.result(timeout=2), second.result(timeout=2))
+            self.assertEqual(first.result(timeout=2), (123, "fixture-token", []))
+            self.assertEqual(second.result(timeout=2), (123, "fixture-token", [], 456))
             bili.danmaku_conf("123", cookies=cookies)
             self.assertEqual(lookup.call_count, 2)
 

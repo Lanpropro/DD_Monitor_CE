@@ -219,18 +219,20 @@ def my_account() -> dict | None:
 
 def _resolve_room_id(room_id: str, *, timeout=10) -> str:
     """短号（如 213）先换成真实房间号，getRoomBaseInfo 不认短号。"""
+    return _resolve_room_identity(room_id, timeout=timeout)[0]
+
+
+def _resolve_room_identity(room_id: str, *, timeout=10):
     room_id = str(room_id).strip()
     if not room_id.isdigit():
-        return room_id
+        return room_id, 0
     try:
-        real_id = _room_init(room_id, timeout=timeout).get("room_id")
-        if real_id:
-            return str(real_id)
+        room = _room_init(room_id, timeout=timeout)
+        return str(room.get('room_id') or room_id), room.get('uid') or 0
     except RequestPaused:
         raise
     except Exception:  # noqa: BLE001
-        pass
-    return room_id
+        return room_id, 0
 
 
 def _room_init(room_id: str, *, timeout=10) -> dict:
@@ -325,9 +327,10 @@ def profile_banner(uid: int) -> str:
         return ''
 
 
-def danmaku_conf(room_id: str, *, cookies: dict | None = None, user_agent: str = UA) -> tuple[int, str, list]:
+def danmaku_conf(room_id: str, *, cookies: dict | None = None, user_agent: str = UA, include_owner=False):
     """弹幕连接要用的东西：(真实房间号, token, 服务器列表)。
 
+    include_owner 开启时在末尾附加主播 UID，未取得时为 0。
     同一房间、会话和请求头只并行查询一次，接口拒绝时保留冷却。
     """
     cookies = dict(_cookies() if cookies is None else cookies)
@@ -337,11 +340,12 @@ def danmaku_conf(room_id: str, *, cookies: dict | None = None, user_agent: str =
         with policy.prepare("danmaku"):
             return _lookup_danmaku_conf(room_id, cookies, user_agent)
 
-    return policy.share(key, lookup)
+    configuration = policy.share(key, lookup)
+    return configuration if include_owner else configuration[:3]
 
 
 def _lookup_danmaku_conf(room_id, cookies, user_agent):
-    real_id = _resolve_room_id(room_id)
+    real_id, owner = _resolve_room_identity(room_id)
     if not cookies.get("buvid3"):
         cookies["buvid3"] = ensure_buvid3()
     headers = {**HEADERS, "User-Agent": user_agent}
@@ -369,7 +373,7 @@ def _lookup_danmaku_conf(room_id, cookies, user_agent):
         except RequestPaused:
             raise
         except Exception:  # noqa: BLE001
-            return int(real_id) if str(real_id).isdigit() else 0, "", []
+            data = {}
     hosts = []
     seen_hosts = set()
     for host in data.get("host_list") or data.get("host_server_list") or []:
@@ -379,7 +383,7 @@ def _lookup_danmaku_conf(room_id, cookies, user_agent):
         seen_hosts.add(key)
         hosts.append(host)
     real = data.get("room_id") or real_id
-    return (int(real) if str(real).isdigit() else 0), (data.get("token") or ""), hosts
+    return int(real) if str(real).isdigit() else 0, data.get('token') or '', hosts, owner
 
 
 def _fetchable(url: str, headers: dict) -> bool:

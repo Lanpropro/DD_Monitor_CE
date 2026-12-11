@@ -1,6 +1,8 @@
 """Platform-scoped user identities and shared incoming-comment filtering."""
 import re
 
+from .danmaku_level_filter import SETTING as BILI_LEVEL_SETTING, bili_levels_blocked
+
 
 def _text(value):
     return str(value).strip() if isinstance(value, (str, int)) and not isinstance(value, bool) else ''
@@ -87,4 +89,6 @@ def event_blocked(event, room_id, settings):
         return False
     return (user_blocked(event, room_id, settings.get('danmaku_blocked_users')) or
             ((event.get('kind') or 'danmaku') == 'danmaku' and
-             text_blocked(event.get('text'), settings.get('danmaku_block_words'))))
+             (text_blocked(event.get('text'), settings.get('danmaku_block_words'))
+              or (platform_name(room_id) == 'bilibili'
+                  and bili_levels_blocked(event, room_id, settings.get(BILI_LEVEL_SETTING))))))
