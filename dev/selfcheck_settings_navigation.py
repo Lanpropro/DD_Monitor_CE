@@ -129,7 +129,10 @@ class SettingsNavigationTests(unittest.TestCase):
         page_index = PAGE_INDEX['streamer_defaults']
         self.assertEqual(page_index, PAGE_INDEX['shortcuts'] + 1)
         self.assertEqual(dialog.nav.item(page_index).text(), '主播监控')
-        self.assertEqual(dialog.navigation.heading(page_index), '观看与互动')
+        self.assertEqual(dialog.navigation.heading(PAGE_INDEX['danmaku']), '观看与互动')
+        self.assertLess(PAGE_INDEX['danmaku'], page_index)
+        self.assertLess(page_index, PAGE_INDEX['tray'])
+        self.assertIsNone(dialog.navigation.heading(page_index))
         dialog.nav.setCurrentRow(page_index)
         page = dialog.stack.currentWidget()
         self.assertFalse(page.cards)
