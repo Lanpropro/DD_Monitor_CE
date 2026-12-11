@@ -1,5 +1,6 @@
-"""Count eligible live playback and drive one Bilibili viewing session."""
+"""Count eligible live playback and drive one Bilibili viewing session per room."""
 
+from dataclasses import dataclass
 from itertools import count
 import logging
 from threading import Condition, Event, Thread
@@ -12,12 +13,29 @@ from . import bili
 from .bili_viewing import ViewingClient, ViewingError
 
 
-SETTING = 'bili_viewing_report'
+def primary_tile(host):
+    if host._fullscreen_tile is not None:
+        return host._fullscreen_tile
+    pip = host.picture_in_picture
+    if pip.moves_main_wall:
+        wall = pip.display_wall
+        tiles = wall.picture_in_picture_tiles
+        return tiles[wall.picture_in_picture_primary] if tiles else None
+    wall = host.wall
+    index = wall.main_index()
+    if index is not None and index < len(wall.tiles):
+        return wall.tiles[index]
+    return next((tile for tile in wall.tiles
+                 if tile.isVisible() and tile.room.get('room_id')), None)
 
 
-def viewing_rooms(host):
+def viewing_rooms(host, scope):
     rooms = {}
-    for tile, player in host.players.items():
+    tiles = host.players if scope == 'all' else (primary_tile(host),)
+    for tile in tiles:
+        player = host.players.get(tile)
+        if player is None:
+            continue
         rid = str(tile.room.get('room_id') or '')
         if (not tile.room.get('live') or tile.paused or player.paused
                 or player.state not in ('playing', 'buffering', 'frozen')
@@ -69,60 +87,77 @@ def report_session(room_id, cookies, clock):
         client.http.close()
 
 
+@dataclass
+class RoomSession:
+    clock: PlaybackClock
+    worker: Thread
+    last_picture: float | None
+
+    def sample(self, advance, now):
+        if not advance:
+            self.last_picture = None
+            return
+        if self.last_picture is not None and 0 < now - self.last_picture <= 2:
+            self.clock.advance(now - self.last_picture)
+        self.last_picture = now
+
+
 class BiliViewingPlayback:
     def __init__(self, host):
         self.host = host
-        self.room_id = None
         self.credentials = None
-        self.last_picture = None
-        self.clock = None
-        self.worker = None
+        self.scope = 'main'
+        self.sessions: dict[str, RoomSession] = {}
+        self.retiring: dict[str, Thread] = {}
         self.timer = QTimer(host)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.tick)
 
-    def set_enabled(self, enabled):
+    def configure(self, enabled, scope='main'):
+        self.scope = 'all' if scope == 'all' else 'main'
         if enabled is True:
-            self.timer.start()
+            if self.timer.isActive():
+                self.tick()
+            else:
+                self.timer.start()
         else:
             self.timer.stop()
-            self.stop_session()
+            self.stop_sessions()
 
-    def stop_session(self):
-        if self.clock is not None:
-            self.clock.stop()
-        self.room_id = self.credentials = self.last_picture = self.clock = None
+    def stop_session(self, room_id):
+        session = self.sessions.pop(room_id)
+        session.clock.stop()
+        if session.worker.is_alive():
+            self.retiring[room_id] = session.worker
+
+    def stop_sessions(self):
+        for room_id in tuple(self.sessions):
+            self.stop_session(room_id)
 
     def tick(self):
         if not self.timer.isActive():
             return
+        self.retiring = {room_id: worker for room_id, worker in self.retiring.items()
+                         if worker.is_alive()}
         cookies = bili._cookies()
         credentials = (cookies.get('SESSDATA'), cookies.get('bili_jct'))
-        if not all(credentials):
-            self.stop_session()
-            return
-
-        rooms = viewing_rooms(self.host)
-        if self.credentials != credentials or self.room_id not in rooms:
-            self.stop_session()
-
-        now = monotonic()
-        if self.room_id is not None:
-            if not rooms[self.room_id]:
-                self.last_picture = None
+        if self.credentials != credentials:
+            self.stop_sessions()
+            if self.retiring:
                 return
-            # 不补计缓冲或系统休眠造成的采样间隔。
-            if self.last_picture is not None and 0 < now - self.last_picture <= 2:
-                self.clock.advance(now - self.last_picture)
-            self.last_picture = now
+            self.credentials = credentials
+        if not all(credentials):
             return
-
-        room_id = next((rid for rid, playing in rooms.items() if playing), None)
-        if room_id is None or (self.worker is not None and self.worker.is_alive()):
-            return
-        self.room_id = room_id
-        self.credentials = credentials
-        self.last_picture = now
-        self.clock = PlaybackClock()
-        self.worker = Thread(target=report_session, args=(room_id, cookies, self.clock), daemon=True)
-        self.worker.start()
+        rooms = viewing_rooms(self.host, self.scope)
+        for room_id in self.sessions.keys() - rooms.keys():
+            self.stop_session(room_id)
+        now = monotonic()
+        for room_id, playing in rooms.items():
+            if (session := self.sessions.get(room_id)) is not None:
+                session.sample(playing, now)
+            elif (playing and room_id not in self.retiring
+                  and (self.scope == 'all' or not self.retiring)):
+                clock = PlaybackClock()
+                worker = Thread(target=report_session, args=(room_id, cookies, clock), daemon=True)
+                self.sessions[room_id] = RoomSession(clock, worker, now)
+                worker.start()

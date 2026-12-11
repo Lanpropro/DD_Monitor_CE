@@ -301,10 +301,18 @@ class GeneralSettingsPage(QWidget):
         viewing_label.setBuddy(self.bili_viewing_report)
         playback.addWidget(viewing_label, close_row + 1, 0)
         playback.addWidget(self.bili_viewing_report, close_row + 1, 1, Qt.AlignRight)
-        viewing_hint = QLabel('登录后向 B 站上报实际播放时长。多画面时只计一个房间，亲密度由 B 站结算。')
+        scope_label = QLabel('观看时长上报范围')
+        scope_label.setWordWrap(True)
+        scope = 'all' if settings.get('bili_viewing_scope') == 'all' else 'main'
+        self.bili_viewing_scope = SegmentedControl([('main', '主画面'), ('all', '全部')], scope)
+        self.bili_viewing_scope.setAccessibleName(scope_label.text())
+        scope_label.setBuddy(self.bili_viewing_scope.buttons['main'])
+        playback.addWidget(scope_label, close_row + 2, 0)
+        playback.addWidget(self.bili_viewing_scope, close_row + 2, 1, Qt.AlignRight)
+        viewing_hint = QLabel('登录后向 B 站上报实际播放时长。同一房间只计一次，亲密度由 B 站结算。')
         viewing_hint.setObjectName('SettingsHint')
         viewing_hint.setWordWrap(True)
-        playback.addWidget(viewing_hint, close_row + 2, 0, 1, 2)
+        playback.addWidget(viewing_hint, close_row + 3, 0, 1, 2)
 
         following = self.sections.section('following').grid
         collapse_label = QLabel('全部展开后的收起方式')
@@ -389,6 +397,7 @@ class GeneralSettingsPage(QWidget):
         self.fullscreen_close_action.setCurrentIndex(self.fullscreen_close_action.findData(
             config_module.DEFAULT_SETTINGS["fullscreen_close_action"]))
         self.bili_viewing_report.setChecked(config_module.DEFAULT_SETTINGS['bili_viewing_report'])
+        self.bili_viewing_scope.setValue(config_module.DEFAULT_SETTINGS['bili_viewing_scope'])
         self.folder_collapse_mode.setValue(config_module.DEFAULT_SETTINGS['folder_collapse_mode'])
         self.bilibili_logo.setChecked(config_module.DEFAULT_SETTINGS["sidebar_bilibili_logo"])
         self.codec_editor.set_values(codec_settings(config_module.DEFAULT_SETTINGS))
@@ -402,6 +411,7 @@ class GeneralSettingsPage(QWidget):
             "default_volume": int(self.volume_slider.value()),
             "fullscreen_close_action": self.fullscreen_close_action.currentData(),
             "bili_viewing_report": self.bili_viewing_report.isChecked(),
+            "bili_viewing_scope": self.bili_viewing_scope.value(),
             "volume_normalization_curve": self.normalization_editor.values(),
             "sidebar_compact_threshold": int(self.compact_threshold_spin.value()),
             "folder_collapse_mode": self.folder_collapse_mode.value(),

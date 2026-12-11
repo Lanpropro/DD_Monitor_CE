@@ -86,6 +86,7 @@ DEFAULT_SETTINGS = {
     #: AV1 使用 HLS 通道，由 libmpv 原生播放。
     "bili_codec": "avc",
     "bili_viewing_report": False,
+    "bili_viewing_scope": "main",
     "default_muted": True,    # 只用于新建格子；已有格子换主播沿用自己的静音状态
     "fullscreen_solo_audio": True,  # 全屏独占声音，退出恢复原静音状态
     "fullscreen_auto_hide_controls": True,  # 鼠标静止后向下收起全屏底栏

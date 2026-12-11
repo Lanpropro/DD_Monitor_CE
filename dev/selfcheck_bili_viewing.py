@@ -99,9 +99,12 @@ class ViewingPlaybackTests(unittest.TestCase):
     def setUp(self):
         self.host = QObject()
         self.host.players = {}
+        self.host.wall = SimpleNamespace(tiles=[], main_index=lambda: None)
+        self.host._fullscreen_tile = None
+        self.host.picture_in_picture = SimpleNamespace(moves_main_wall=False)
         self.host._is_bili_tile = lambda tile: tile.room['room_id'].isdigit()
         self.viewing = playback.BiliViewingPlayback(self.host)
-        self.addCleanup(self.viewing.set_enabled, False)
+        self.addCleanup(self.viewing.configure, False)
         self.thread = self.enterContext(patch.object(playback, 'Thread'))
         self.thread.return_value.is_alive.return_value = False
         self.cookies = self.enterContext(patch.object(playback.bili, '_cookies', return_value=COOKIES))
@@ -113,6 +116,7 @@ class ViewingPlaybackTests(unittest.TestCase):
         player = Mock(state=state, paused=False)
         player._prop.return_value = False
         self.host.players[tile] = player
+        self.host.wall.tiles.append(tile)
         return tile, player
 
     def test_requires_opt_in_login_and_native_picture(self):
@@ -121,7 +125,7 @@ class ViewingPlaybackTests(unittest.TestCase):
         self.assertFalse(self.viewing.timer.isActive())
         self.viewing.tick()
         self.cookies.assert_not_called()
-        self.viewing.set_enabled(True)
+        self.viewing.configure(True, 'all')
         self.assertTrue(self.viewing.timer.isActive())
         self.viewing.tick()
         self.thread.assert_not_called()
@@ -131,20 +135,21 @@ class ViewingPlaybackTests(unittest.TestCase):
         self.thread.assert_not_called()
         self.cookies.return_value = COOKIES
         self.viewing.tick()
-        self.assertEqual(self.viewing.room_id, '102')
+        self.assertEqual(set(self.viewing.sessions), {'102'})
         self.thread.assert_called_once()
-        clock = self.viewing.clock
-        self.viewing.set_enabled(False)
+        clock = self.viewing.sessions['102'].clock
+        self.viewing.configure(False)
         self.assertFalse(self.viewing.timer.isActive())
         self.assertTrue(clock.stopped.is_set())
 
     def test_buffers_count_no_time_and_other_tiles_do_not_duplicate_the_session(self):
-        self.viewing.set_enabled(True)
+        self.viewing.configure(True, 'all')
         tile, player = self.tile()
         self.tile('102')
         with patch.object(playback, 'monotonic', side_effect=[1, 2, 3, 4, 5, 6, 15, 16]):
             self.viewing.tick()
-            clock = self.viewing.clock
+            clock = self.viewing.sessions['101'].clock
+            other_clock = self.viewing.sessions['102'].clock
             self.viewing.tick()
             player._prop.return_value = True
             self.viewing.tick()
@@ -156,20 +161,70 @@ class ViewingPlaybackTests(unittest.TestCase):
             self.viewing.tick()
             self.viewing.tick()
             self.viewing.tick()
-        self.thread.assert_called_once()
-        self.assertEqual(self.viewing.room_id, '101')
+        self.assertEqual(self.thread.call_count, 2)
+        self.assertEqual(set(self.viewing.sessions), {'101', '102'})
         self.assertEqual(clock.seconds, 4)
+        self.assertEqual(other_clock.seconds, 6)
+
+    def test_main_follows_layout_fullscreen_and_moved_pip(self):
+        first, _ = self.tile()
+        main, _ = self.tile('102')
+        self.host.wall.main_index = lambda: 1
+        self.viewing.configure(True)
+        self.viewing.tick()
+        self.assertEqual(set(self.viewing.sessions), {'102'})
+        self.host._fullscreen_tile = first
+        self.viewing.tick()
+        self.assertEqual(set(self.viewing.sessions), {'101'})
+        self.host._fullscreen_tile = None
+        self.host.wall.main_index = lambda: None
+        self.assertIs(playback.primary_tile(self.host), first)
+        self.host.picture_in_picture = SimpleNamespace(moves_main_wall=True, display_wall=SimpleNamespace(
+            picture_in_picture_tiles=[first, main], picture_in_picture_primary=1))
+        self.viewing.tick()
+        self.assertEqual(set(self.viewing.sessions), {'102'})
+        main.paused = True
+        self.viewing.tick()
+        self.assertFalse(self.viewing.sessions)
+
+    def test_switching_scope_keeps_the_main_session_and_stops_others(self):
+        self.tile()
+        self.tile('102')
+        self.viewing.configure(True, 'all')
+        self.viewing.tick()
+        main = self.viewing.sessions['101']
+        secondary = self.viewing.sessions['102']
+        self.viewing.configure(True, 'main')
+        self.assertEqual(self.viewing.sessions, {'101': main})
+        self.assertFalse(main.clock.stopped.is_set())
+        self.assertTrue(secondary.clock.stopped.is_set())
+
+    def test_duplicate_cannot_restart_until_its_previous_worker_returns(self):
+        tile, _ = self.tile()
+        self.viewing.configure(True, 'all')
+        self.viewing.tick()
+        session = self.viewing.sessions['101']
+        session.worker.is_alive.return_value = True
+        self.host.players.pop(tile)
+        self.viewing.tick()
+        self.tile()
+        self.viewing.tick()
+        self.thread.assert_called_once()
+        self.assertTrue(session.clock.stopped.is_set())
+        session.worker.is_alive.return_value = False
+        self.viewing.tick()
+        self.assertEqual(self.thread.call_count, 2)
 
     def test_pause_hide_minimize_replay_and_offline_end_selected_session(self):
-        self.viewing.set_enabled(True)
+        self.viewing.configure(True, 'all')
         for reason in ('pause', 'hide', 'minimize', 'replay', 'offline', 'close', 'switch', 'logout'):
             with self.subTest(reason=reason):
-                self.viewing.stop_session()
+                self.viewing.stop_sessions()
                 self.cookies.return_value = COOKIES
                 self.host.players.clear()
                 tile, player = self.tile()
                 self.viewing.tick()
-                clock = self.viewing.clock
+                clock = self.viewing.sessions['101'].clock
                 if reason == 'pause':
                     player.paused = True
                 elif reason == 'hide':
@@ -188,19 +243,19 @@ class ViewingPlaybackTests(unittest.TestCase):
                     self.cookies.return_value = {}
                 self.viewing.tick()
                 self.assertTrue(clock.stopped.is_set())
-                self.assertEqual(self.viewing.room_id, '102' if reason == 'switch' else None)
+                self.assertEqual(set(self.viewing.sessions), {'102'} if reason == 'switch' else set())
 
     def test_switching_accounts_waits_until_the_old_request_finishes(self):
-        self.viewing.set_enabled(True)
+        self.viewing.configure(True)
         self.tile()
         self.viewing.tick()
-        clock = self.viewing.clock
+        clock = self.viewing.sessions['101'].clock
         self.thread.return_value.is_alive.return_value = True
         self.cookies.return_value = dict(COOKIES, SESSDATA='other')
         self.viewing.tick()
         self.thread.assert_called_once()
         self.assertTrue(clock.stopped.is_set())
-        self.assertIsNone(self.viewing.room_id)
+        self.assertFalse(self.viewing.sessions)
         self.thread.return_value.is_alive.return_value = False
         self.viewing.tick()
         self.assertEqual(self.thread.call_count, 2)

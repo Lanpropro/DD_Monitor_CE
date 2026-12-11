@@ -57,6 +57,7 @@ def check_bilibili_logo():
 
 def check_bili_viewing_report(app):
     key = 'bili_viewing_report'
+    scope_key = 'bili_viewing_scope'
     dialog = SettingsDialog({}, {}, preview=True)
     try:
         page = dialog.general_page
@@ -64,14 +65,17 @@ def check_bili_viewing_report(app):
         assert page.sections.section('playback').isAncestorOf(toggle)
         assert toggle.accessibleName() == 'B 站观看时长上报'
         assert page.values()[key] is False
+        assert page.values()[scope_key] == 'main'
         requests = []
         dialog.auto_save.requested.connect(requests.append)
         dialog.auto_save.start()
+        page.bili_viewing_scope.buttons['all'].click()
         toggle.click()
         dialog.auto_save.flush()
-        assert requests[-1]['settings'] == {key: True}
+        assert requests[-1]['settings'] == {key: True, scope_key: 'all'}
         page.reset()
         assert page.values()[key] is False
+        assert page.values()[scope_key] == 'main'
     finally:
         dialog.auto_save.stop()
         dialog.close()
@@ -82,14 +86,16 @@ def check_bili_viewing_report(app):
             patch.dict(os.environ, {'DDM_NO_SAVE': ''}), \
             patch.object(app_module.QTimer, 'singleShot'):
         state = {'version': config.STATE_VERSION, 'plugins_enabled': [],
-                 'settings': {'close_behavior': 'exit', key: True}}
+                 'settings': {'close_behavior': 'exit', key: True, scope_key: 'all'}}
         config.save(state, raise_errors=True)
         window = app_module.MainWindow([], [], layout_id='1x1', state=config.load())
         try:
             assert window.bili_viewing.timer.isActive()
-            window._remote_settings_saved({'settings': {key: False}})
+            assert window.bili_viewing.scope == 'all'
+            window._remote_settings_saved({'settings': {key: False, scope_key: 'main'}})
             assert not window.bili_viewing.timer.isActive()
             assert config.load()['settings'][key] is False
+            assert config.load()['settings'][scope_key] == 'main'
         finally:
             close_window(window)
             app.processEvents()
