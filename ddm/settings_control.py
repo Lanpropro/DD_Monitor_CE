@@ -283,6 +283,8 @@ class SettingsControl:
         host.settings.update(updated_settings)
         if 'bili_live_catchup' in changed_keys:
             host.stream_playback.apply_live_catchup_default()
+        if changed_keys & {'bili_viewing_report', 'bili_viewing_scope'}:
+            host.bili_viewing.configure(host.settings['bili_viewing_report'], host.settings['bili_viewing_scope'])
         if 'fullscreen_close_action' in changed_keys and host._fullscreen_tile is not None:
             host._fullscreen_tile.controls_control.sync_close_button_tooltip()
         if changed_keys & config_module.FLOAT_GLASS_KEYS:
