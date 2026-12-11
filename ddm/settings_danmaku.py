@@ -401,7 +401,7 @@ class DanmakuSettingsPage(QWidget):
         self.video_columns.columnCountChanged.connect(self._refresh_video_curve_layout, Qt.QueuedConnection)
         self.sections.add_section('danmaku_drag', drag)
         self.sections.add_section('blocking', blocking, wide=True)
-        self.bili_levels.layoutChanged.connect(lambda: self.sections.refresh_section('blocking'))
+        self.bili_levels.layoutChanged.connect(self._refresh_level_layout, Qt.QueuedConnection)
         self.bili_levels.profileAdded.connect(
             lambda card: QTimer.singleShot(0, card, lambda: self.scroll.ensureWidgetVisible(card, 0, 12)))
         self.sections.add_section('sc_placement', placement, wide=True)
@@ -520,6 +520,12 @@ class DanmakuSettingsPage(QWidget):
     def _reset_sc_durations(self):
         for price, spin in self.sc_duration_spins.items():
             spin.setValue(SC_DURATION_DEFAULTS[price])
+
+    def _refresh_level_layout(self):
+        # The editor's height constraint must settle before its enclosing grid is measured.
+        self.bili_levels.layout().activate()
+        self.sections.section('blocking').grid.invalidate()
+        self.sections.refresh_section('blocking')
 
     def _refresh_blocking_layout(self):
         self.blocking_details_title.setVisible(bool(self.blocked_users.list.selectedItems()))
