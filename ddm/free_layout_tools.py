@@ -391,7 +391,7 @@ class DrawingDrawer(QFrame):
         sb.collapsedChanged.connect(self.sidebar_collapsed)
         sb.sideChanged.connect(self.sync_orientation)
         self.sync_orientation(sb.side)
-        self.sync(animate=True)
+        self.sync()
         sb.installEventFilter(self)
         self.show()
         return True
@@ -429,15 +429,17 @@ class DrawingDrawer(QFrame):
                         (self.fully_open or self.target_extent >= self.full_extent()))
         self.fully_open = not already_full
         self.toggle.setChecked(self.fully_open)
-        self.apply_toggle()
+        self.apply_toggle(animate=False)
 
-    def apply_toggle(self):
+    def apply_toggle(self, *, animate=True):
         if self.sidebar.collapsed:
             mode = self.editor.layout_variant.value()
             self.toggle.setChecked(True)
             self.sidebar.set_collapsed(False, animate=False)
             self.editor.layout_variant.setValue(mode)
-        self.sync(animate=True)
+        if not animate:
+            self.target_extent = -1
+        self.sync(animate=animate)
 
     def sync_orientation(self, side):
         portrait = side == 'top'

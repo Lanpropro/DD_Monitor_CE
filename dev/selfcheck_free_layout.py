@@ -1959,9 +1959,11 @@ class PlaybackWallTests(unittest.TestCase):
         panes = [Pane('画面', 1, (0, 0, 660, 660)), Pane('画面', 2, (670, 0, 1000, 660))]
         key, _, _ = self.save_design(w, panes)
         w.sidebar.open_layout_picker()
-        w.sidebar._picker._open_free_layout(key=key)
+        with patch('ddm.motion.enabled', return_value=True):
+            w.sidebar._picker._open_free_layout(key=key)
         editor = w.plugins._workspace_pages.active[1]
         drawer, handle = editor.drawer, editor.drawer.toggle
+        self.assertEqual(drawer.extent(), drawer.open_extent())
         window = w.windowHandle()
         QTest.qWait(20)
         selected = editor.canvas.tile_rect(panes[0].box).center().toPoint()
@@ -1972,10 +1974,11 @@ class PlaybackWallTests(unittest.TestCase):
         for expanded in (True, False, True):
             first = handle.rect().center()
             second = first + QPoint(APP.styleHints().mouseDoubleClickDistance() + 2, 0)
-            for point in (first, second):
-                pos = handle.mapTo(w, point)
-                self.assertIs(w.childAt(pos), handle)
-                QTest.mouseClick(window, Qt.LeftButton, pos=pos)
+            with patch('ddm.motion.enabled', return_value=True):
+                for point in (first, second):
+                    pos = handle.mapTo(w, point)
+                    self.assertIs(w.childAt(pos), handle)
+                    QTest.mouseClick(window, Qt.LeftButton, pos=pos)
             self.assertFalse(handle.single_click.isActive())
             self.assertEqual(drawer.body.isVisible(), expanded)
             if expanded:
