@@ -28,6 +28,7 @@ class TileContextMenu:
         QMenu = menu_type
         """右键菜单：音量滑条 + 画质 + 声道 + 常规操作。"""
         host = self.host
+        settings = host._video_danmaku_global_settings if self._settings is None else self._settings
         independent = host.property('pictureInPictureIndependent')
         menu = QMenu(host)
 
@@ -68,10 +69,11 @@ class TileContextMenu:
                 action.triggered.connect(lambda _checked=False, v=value: host.set_quality(v))
 
         if str(host.room.get('room_id') or '').isdigit():
-            catchup = menu.addAction('自动追帧')
+            catchup = menu.addAction('自动追帧（本场直播）')
             catchup.setData('live_catchup')
             catchup.setCheckable(True)
-            catchup.setChecked(bool(host.room.get('live_catchup_enabled', True)))
+            catchup.setChecked(host.state_control.live_catchup_enabled(settings))
+            catchup.setEnabled(bool(host.room.get('live')))
             catchup.triggered.connect(lambda checked: host.liveCatchupToggled.emit(checked))
 
         menu.addAction("当前窗口编解码设置…", host.codecSettingsRequested.emit).setData('codec')
@@ -117,7 +119,6 @@ class TileContextMenu:
                 menu.addAction("切换为弹幕", host.paneEditRequested.emit).setData('switch_danmaku')
             menu.addAction("关闭这一路", lambda: host.closeRequested.emit(host.room)).setData('close')
         from .tile_menu import OPEN_ROOM_BROWSER, arrange_menu, menu_choices
-        settings = host._video_danmaku_global_settings if self._settings is None else self._settings
         choices = settings.get('tile_context_menu')
         navigation = self._room_navigation
         if navigation is not None and any(entry['enabled'] and entry['id'] == OPEN_ROOM_BROWSER

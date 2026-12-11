@@ -88,6 +88,7 @@ class FunctionalModulesTests(unittest.TestCase):
         })
         self.assertEqual(vars(tile.state_control), {
             'host': tile, 'source_resolution': '', 'pending_grid_aspect': None,
+            'live_catchup_override': None,
         })
         changes = []
         tile.volumeChanged.connect(lambda room, value: changes.append(value))
