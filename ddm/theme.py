@@ -561,6 +561,14 @@ class ThemeSignals(QObject):
         kind = event.type()
         if kind not in _THEME_EVENTS:
             return False
+        if (kind in (QEvent.Polish, QEvent.ParentChange) and isinstance(widget, QWidget)
+                and widget.isWindow() and (kind == QEvent.Polish or widget.testAttribute(Qt.WA_WState_Polished))):
+            from .window_chrome import install_window_chrome
+            install_window_chrome(widget)
+        if kind == QEvent.MouseButtonPress and isinstance(widget, QWidget) and event.button() == Qt.LeftButton:
+            from .window_chrome import start_edge_resize
+            if start_edge_resize(widget, event):
+                return True
         if kind in (QEvent.Enter, QEvent.Leave, QEvent.HoverEnter, QEvent.HoverLeave) and isinstance(widget, (QPushButton, QToolButton)):
             hovered = kind in (QEvent.Enter, QEvent.HoverEnter)
             if widget.property('hovered') != hovered:

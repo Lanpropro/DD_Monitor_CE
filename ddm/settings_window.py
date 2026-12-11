@@ -39,7 +39,7 @@ class SettingsCloseButton(QAbstractButton):
 
 
 class SettingsTitleBar(QWidget):
-    def __init__(self, window):
+    def __init__(self, window, *, close_action=None):
         super().__init__(window)
         self.setMinimumHeight(52)
         self.row = QHBoxLayout(self)
@@ -51,7 +51,7 @@ class SettingsTitleBar(QWidget):
         self.row.addWidget(self.breadcrumb)
         self.row.addStretch(1)
         self.close_button = SettingsCloseButton(self)
-        self.close_button.clicked.connect(window.reject)
+        self.close_button.clicked.connect(close_action if close_action is not None else window.reject)
         self.row.addWidget(self.close_button)
 
     def set_search(self, search):

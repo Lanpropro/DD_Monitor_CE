@@ -27,6 +27,77 @@ APP = QApplication.instance() or QApplication([])
 
 
 class UiPolishTests(unittest.TestCase):
+    def test_modal_chrome_and_file_chooser(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+        from ddm.window_chrome import WindowTitleBar
+
+        theme.apply(theme.mode())
+        observations = []
+
+        def cancel():
+            dialog = APP.activeModalWidget()
+            bar = dialog.findChild(WindowTitleBar, 'WindowTitleBar', Qt.FindDirectChildrenOnly)
+            observations.append((bool(dialog.windowFlags() & Qt.FramelessWindowHint),
+                                 bar.breadcrumb.text() if bar and bar.isVisible() else '',
+                                 dialog.contentsRect().top() >= bar.height() if bar else False))
+            if bar:
+                QTest.mouseClick(bar.close_button, Qt.LeftButton)
+            else:
+                dialog.reject()
+
+        QTimer.singleShot(0, cancel)
+        _, accepted = QInputDialog.getText(None, '重命名文件夹', '文件夹名称')
+        self.assertFalse(accepted)
+        QTimer.singleShot(0, cancel)
+        result = QMessageBox.question(None, '删除布局', '删除示例？', QMessageBox.Yes | QMessageBox.No)
+        self.assertEqual(result, QMessageBox.No)
+        self.assertEqual(observations, [(True, '重命名文件夹', True), (True, '删除布局', True)])
+        for dialog in (QFileDialog(), QDialog(None, Qt.Dialog | Qt.FramelessWindowHint)):
+            self.addCleanup(dialog.deleteLater)
+            flags = dialog.windowFlags()
+            dialog.ensurePolished()
+            self.assertEqual(dialog.windowFlags(), flags)
+            self.assertIsNone(dialog.findChild(WindowTitleBar))
+            if isinstance(dialog, QFileDialog):
+                self.assertFalse(dialog.testOption(QFileDialog.DontUseNativeDialog))
+
+    def test_workspace_detach_embed_and_reopen_title_bar(self):
+        from ddm.window_chrome import WindowTitleBar
+        theme.apply(theme.mode())
+        host = QWidget()
+        page = QWidget(host)
+        page.setWindowTitle('独立工作区')
+        host.show()
+        self.addCleanup(host.close)
+        self.addCleanup(page.close)
+        page.show()
+        for _ in range(2):
+            page.setParent(None, Qt.Window)
+            page.show()
+            APP.processEvents()
+            bars = page.findChildren(WindowTitleBar, options=Qt.FindDirectChildrenOnly)
+            self.assertEqual(len(bars), 1)
+            bar = bars[0]
+            self.assertTrue(page.windowFlags() & Qt.FramelessWindowHint)
+            self.assertTrue(bar.isVisible())
+            self.assertEqual(bar.width(), page.width())
+            self.assertEqual(page.contentsMargins().top(), bar.height())
+            handle = page.windowHandle()
+            with patch.object(handle, 'startSystemMove', return_value=True) as move:
+                QTest.mouseClick(bar, Qt.LeftButton, pos=QPoint(24, bar.height() // 2))
+                move.assert_called_once_with()
+            with patch.object(handle, 'startSystemResize', return_value=True) as resize:
+                QTest.mouseClick(page, Qt.LeftButton, pos=page.rect().bottomRight())
+                resize.assert_called_once_with(Qt.BottomEdge | Qt.RightEdge)
+            page.setWindowTitle('工作区')
+            self.assertEqual(bar.breadcrumb.text(), page.windowTitle())
+            page.setParent(host, Qt.Widget)
+            page.show()
+            APP.processEvents()
+            self.assertFalse(bar.isVisible())
+            self.assertEqual(page.contentsMargins().top(), 0)
+
     def assert_pointer_feedback(self, button):
         window = button.window()
         window.show()

@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, Qt, Signal
-from PySide6.QtWidgets import QApplication, QDialog, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QSystemTrayIcon
 from ddm import config, system_tray
 from ddm.app import MainWindow
 from ddm.dialogs import GeneralSettingsPage, SettingsDialog, TraySettingsPage
@@ -136,6 +136,30 @@ class SystemTrayTests(unittest.TestCase):
         page.reset()
         self.assertEqual(page.values()['close_behavior'], 'ask')
         page.deleteLater()
+
+    def test_close_question_is_the_window_heading(self):
+        from ddm import theme
+        from ddm.window_chrome import WindowTitleBar
+
+        self.addCleanup(theme.apply, theme.mode())
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            dialog = system_tray.CloseWindowDialog()
+            dialog.show()
+            self.app.processEvents()
+            bar = dialog.findChild(WindowTitleBar)
+            question = '关闭窗口后，你希望程序如何运行？'
+            self.assertEqual([label for label in dialog.findChildren(QLabel) if label.text() == question],
+                             [bar.breadcrumb])
+            detail = dialog.findChild(QLabel, 'NavSub')
+            self.assertGreater(bar.breadcrumb.fontMetrics().height(), detail.fontMetrics().height())
+            self.assertGreaterEqual(bar.breadcrumb.width(), bar.breadcrumb.fontMetrics().horizontalAdvance(question))
+            self.assertEqual(bar.breadcrumb.x(), detail.x())
+            self.assertLessEqual(detail.y() - bar.geometry().bottom(), 8)
+            bar.close_button.click()
+            self.assertEqual(dialog.choice, '')
+            self.assertEqual(dialog.result(), QDialog.Rejected)
+            dialog.deleteLater()
 
     def test_tray_settings_save_cancel_and_reset(self):
         self.assertTrue(config.DEFAULT_SETTINGS['tray_pause_playback'])
