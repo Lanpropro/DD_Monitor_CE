@@ -276,8 +276,10 @@ class GeneralSettingsPage(QWidget):
         from .audio_normalization_ui import AudioNormalizationEditor
         self.normalization_editor = AudioNormalizationEditor(settings.get('volume_normalization_curve'))
         grid.addWidget(self.normalization_editor, row, 0, 1, 2)
+        viewing_row = grid.rowCount()
+        self._add_bili_viewing_controls(grid, viewing_row, settings)
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (1, 14, 2, 3, 4, 6, 12, 13), False),
+            ('playback', '播放与声音', (*range(viewing_row, viewing_row + 3), 1, 14, 2, 3, 4, 6, 12, 13), False),
             ('following', '关注与预览', (0, 7, 8, 9, 10), False),
             ('codecs', '编解码', (15,), False),
             ('normalization', '音量均衡', (5, row), True),
@@ -295,24 +297,6 @@ class GeneralSettingsPage(QWidget):
         close_row = playback.rowCount()
         playback.addWidget(close_label, close_row, 0)
         playback.addWidget(self.fullscreen_close_action, close_row, 1, Qt.AlignRight)
-        viewing_label = QLabel('B 站观看时长上报')
-        self.bili_viewing_report = ToggleSwitch(viewing_label.text())
-        self.bili_viewing_report.setChecked(settings.get('bili_viewing_report') is True)
-        viewing_label.setBuddy(self.bili_viewing_report)
-        playback.addWidget(viewing_label, close_row + 1, 0)
-        playback.addWidget(self.bili_viewing_report, close_row + 1, 1, Qt.AlignRight)
-        scope_label = QLabel('观看时长上报范围')
-        scope_label.setWordWrap(True)
-        scope = 'all' if settings.get('bili_viewing_scope') == 'all' else 'main'
-        self.bili_viewing_scope = SegmentedControl([('main', '主画面'), ('all', '全部')], scope)
-        self.bili_viewing_scope.setAccessibleName(scope_label.text())
-        scope_label.setBuddy(self.bili_viewing_scope.buttons['main'])
-        playback.addWidget(scope_label, close_row + 2, 0)
-        playback.addWidget(self.bili_viewing_scope, close_row + 2, 1, Qt.AlignRight)
-        viewing_hint = QLabel('登录后向 B 站上报实际播放时长。同一房间只计一次，亲密度由 B 站结算。')
-        viewing_hint.setObjectName('SettingsHint')
-        viewing_hint.setWordWrap(True)
-        playback.addWidget(viewing_hint, close_row + 3, 0, 1, 2)
 
         following = self.sections.section('following').grid
         collapse_label = QLabel('全部展开后的收起方式')
@@ -368,6 +352,28 @@ class GeneralSettingsPage(QWidget):
         self.contributions = GeneralContributions(self, grid)
         grid.addWidget(self.bilibili_logo, grid.rowCount(), 0, 1, 2)
         self.contributions.collect()
+
+    def _add_bili_viewing_controls(self, grid, row, settings):
+        viewing_label = QLabel('B 站观看时长上报')
+        self.bili_viewing_report = ToggleSwitch(viewing_label.text())
+        self.bili_viewing_report.setChecked(settings.get('bili_viewing_report') is True)
+        viewing_label.setBuddy(self.bili_viewing_report)
+        grid.addWidget(viewing_label, row, 0)
+        grid.addWidget(self.bili_viewing_report, row, 1, Qt.AlignRight)
+
+        scope_label = QLabel('观看时长上报范围')
+        scope_label.setWordWrap(True)
+        scope = 'all' if settings.get('bili_viewing_scope') == 'all' else 'main'
+        self.bili_viewing_scope = SegmentedControl([('main', '主画面'), ('all', '全部')], scope)
+        self.bili_viewing_scope.setAccessibleName(scope_label.text())
+        scope_label.setBuddy(self.bili_viewing_scope.buttons['main'])
+        grid.addWidget(scope_label, row + 1, 0)
+        grid.addWidget(self.bili_viewing_scope, row + 1, 1, Qt.AlignRight)
+
+        hint = QLabel('登录后向 B 站上报实际播放时长。同一房间只计一次，亲密度由 B 站结算。')
+        hint.setObjectName('SettingsHint')
+        hint.setWordWrap(True)
+        grid.addWidget(hint, row + 2, 0, 1, 2)
 
     def _show_folder_collapse_hint(self, mode):
         self.folder_collapse_hint.setVisible(mode == 'previous')

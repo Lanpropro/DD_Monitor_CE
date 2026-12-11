@@ -62,7 +62,10 @@ def check_bili_viewing_report(app):
     try:
         page = dialog.general_page
         toggle = page.bili_viewing_report
-        assert page.sections.section('playback').isAncestorOf(toggle)
+        section = page.sections.section('playback')
+        assert section.isAncestorOf(toggle)
+        assert section.grid.getItemPosition(section.grid.indexOf(toggle))[0] == 0
+        assert section.grid.getItemPosition(section.grid.indexOf(page.bili_viewing_scope))[0] == 1
         assert toggle.accessibleName() == 'B 站观看时长上报'
         assert page.values()[key] is False
         assert page.values()[scope_key] == 'main'
