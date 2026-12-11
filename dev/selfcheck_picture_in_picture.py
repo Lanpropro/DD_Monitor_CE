@@ -1408,6 +1408,9 @@ def check_resize_handoff(floating):
         floating._flush_geometry()
         live = floating._live_resize
         assert live is not None and live.preview.isVisible() and live.thumbnails
+        assert int(floating.winId()) in live.thumbnails, "The native preview includes the PiP window"
+        controls = (floating.tools, floating.audio_tools, floating.audio_panel)
+        assert all(int(widget.winId()) not in live.thumbnails for widget in controls), "Exclude PiP controls"
         QTest.qWait(60)
         assert floating.size() == bounds.size()
         apply = floating.setGeometry
