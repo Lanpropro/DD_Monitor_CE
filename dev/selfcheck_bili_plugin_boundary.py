@@ -277,6 +277,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             return image
 
         fill = QPoint(button.width() // 2, 3)
+        edge = QPoint(button.width() // 2, 1)
         glyph = QPoint(button.width() // 2, 5)
         for fullscreen, windowed in ((True, False), (False, True)):
             with self.subTest(fullscreen=fullscreen):
@@ -290,10 +291,16 @@ class BiliPluginBoundaryTests(unittest.TestCase):
                     self.assertEqual(image.pixelColor(0, 0), QColor(backdrop))
                     self.assertEqual(image.pixelColor(fill), QColor('#303944'))
                     self.assertGreater(image.pixelColor(glyph).lightness(), 200)
+                    if backdrop == '#101010':
+                        self.assertLessEqual(image.pixelColor(edge).lightness(),
+                                             image.pixelColor(fill).lightness())
                 button.setProperty('hovered', True)
-                self.assertEqual(render('#101010').pixelColor(fill), QColor('#e7ebf0'))
-                button.setDown(True)
-                self.assertEqual(render('#101010').pixelColor(fill), QColor('#cbd2da'))
+                for pressed, backing in ((False, '#e7ebf0'), (True, '#cbd2da')):
+                    button.setDown(pressed)
+                    image = render('#101010')
+                    self.assertEqual(image.pixelColor(fill), QColor(backing))
+                    self.assertLessEqual(image.pixelColor(edge).lightness(),
+                                         image.pixelColor(fill).lightness())
                 button.setDown(False)
         tile.bottom.set_fullscreen(False)
 
