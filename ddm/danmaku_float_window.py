@@ -287,7 +287,7 @@ class DanmakuFloatWindow(QWidget):
             panel.scroll_control.restore_scroll_state(scroll)
         panel.source_picker.refresh()
         self.tabs.refresh_source(panel)
-        self.tabs.refresh_close_button()
+        self.tabs.refresh_labels()
         self.more.setVisible(self.tabs.count() > 1)
         self.update()
 
