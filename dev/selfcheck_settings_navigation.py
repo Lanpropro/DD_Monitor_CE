@@ -62,6 +62,9 @@ class SettingsNavigationTests(unittest.TestCase):
         search.setText('防')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['general'], '播放与声音', '防熄屏'))
+        search.setText('视频适应')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['general'], '播放与声音', '视频适应'))
         search.setText('B 站观看时长上报')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['general'], '播放与声音', 'B 站观看时长上报'))

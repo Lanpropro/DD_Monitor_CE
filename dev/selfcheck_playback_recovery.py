@@ -32,7 +32,7 @@ class RecoveryTests(unittest.TestCase):
                     stream_profile='m3u' if case == 'ordinary-m3u' else 'm3u_cctv_clear',
                     silent=case == 'preview', _source_read_error=case == 'read-error',
                     source_failure='HTTP_403' if case == 'http-error' else '',
-                    report_video_resolution=False, state='buffering')
+                    report_video_resolution=False, _track_video_fit=False, state='buffering')
                 for _ in range(ticks - 1):
                     TilePlayer._check(player)
                 self.assertNotIn(('error',), [call.args for call in player._set_state.call_args_list])
