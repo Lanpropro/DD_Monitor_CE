@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QInputMethodEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QKeySequenceEdit, QMessageBox, QPushButton
 from PySide6.QtTest import QTest
@@ -440,7 +440,8 @@ def check_snap_grid_and_other_presets(app):
             assert snapshot['layout']['ratios']['grid'][0] == (0, 0, 2, 2)
             assert set(room_presets.thumbnail_geometry(snapshot, wall.rect())) == {0, 1}
 
-        assert drop_room(TILE_MIME, '701', units[3].center()) == (False, False)
+        outside = QPoint(wall.rect().right() + 1, units[3].center().y())
+        assert drop_room(TILE_MIME, '701', outside) == (False, False)
         assert wall.snap_grid.cells()[0] == (0, 0, 2, 2), 'Moving a large tile cannot cross the grid edge'
 
         assert wheel(first.video, first.video.rect().center(), -120)
@@ -460,7 +461,7 @@ def check_snap_grid_and_other_presets(app):
             begin_wall_drag(units[6].center())
             session.position = wall.mapToGlobal(units[12].center())
             session._update_target()
-            assert guide.target == units[8].united(units[13]) and guide.action == 'move'
+            assert guide.target == units[8].united(units[13]) and guide.action == 'outside'
             outside = QPoint(units[12].center().x(), wall.rect().bottom() + 1)
             session.position = wall.mapToGlobal(outside)
             session._update_target()
@@ -489,7 +490,8 @@ def check_snap_grid_and_other_presets(app):
                 assert not any(marker.isVisible() for marker in guide.swap_markers)
                 session.position = wall.mapToGlobal(second_rect.center())
                 session._update_target()
-                assert guide.isVisible() and (guide.swap_source, guide.target) == (first_rect, second_rect)
+                assert guide.isVisible() and guide.action == 'inside'
+                assert (guide.swap_source, guide.target) == (first_rect, second_rect)
                 for marker, rect in zip(guide.swap_markers, (first_rect, second_rect), strict=True):
                     assert type(marker) is type(first.replace_room_button)
                     assert marker.kind == first.replace_room_button.kind == 'replace'
@@ -807,7 +809,12 @@ def check_custom_grid_inheritance(app):
 
 
 def check_snap_grid_collision_geometry():
-    from ddm import snap_grid_moves
+    from ddm import snap_grid, snap_grid_moves
+
+    tile = QRect(17, 39, 373, 207)
+    inside = snap_grid.internal_swap_area(tile)
+    assert abs(inside.width() * inside.height() - tile.width() * tile.height() / 2) < 1e-6
+    assert inside.center() == tile.toRectF().center()
 
     source = (0, 0, 2, 2)
     target = (0, 1, 2, 2)

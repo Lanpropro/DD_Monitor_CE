@@ -186,7 +186,8 @@ class SidebarDrag(QObject):
         if grid is not None:
             wall = grid.wall
             if widget is not None and (widget is wall or wall.isAncestorOf(widget)):
-                grid_drag = grid.interactive() and (self.mime.hasFormat(GRID_GRAB_MIME)
+                grid_drag = grid.interactive() and (self.mime.hasFormat(TILE_MIME)
+                                                    or self.mime.hasFormat(GRID_GRAB_MIME)
                                                     or self.mime.hasFormat(DANMAKU_CELL_MIME))
                 if grid_drag:
                     widget = wall

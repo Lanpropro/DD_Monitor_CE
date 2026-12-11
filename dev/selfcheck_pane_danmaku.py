@@ -1793,15 +1793,16 @@ class PaneDanmakuTests(unittest.TestCase):
                 units = grid.drag_units()
                 checks = []
                 if size == 4:
-                    checks.append((0, wall.rect().right(), 'avoid', 2, 1))
-                checks.extend(((1, units[2].center().x(), 'swap', 1, 0),
-                               (1, units[2].left() + 4, 'avoid', 1, 0 if size == 3 else 3)))
-                for grab_column, x, action, video_column, chat_column in checks:
+                    checks.append((0, wall.rect().right(), 2, 1))
+                checks.extend(((1, units[2].center().x(), 1, 0),
+                               (1, units[2].left() + 4, 1, 0 if size == 3 else 3)))
+                for grab_column, x, video_column, chat_column in checks:
                     grid._commit(base)
                     mime = QMimeData()
                     mime.setData(TILE_MIME, b'1001')
                     press = video.mapFrom(wall, units[grab_column].center())
                     self.assertTrue(grid.mark_drag(mime, video, press))
+                    # Near the first row's lower edge, still inside the merged chat's center.
                     target = QPoint(x, units[2].bottom() - 4)
                     session = window.sidebar.drag_session
                     with patch('ddm.sidebar_drag.widget_at', return_value=video) as hit:
@@ -1810,7 +1811,7 @@ class PaneDanmakuTests(unittest.TestCase):
                             hit.return_value = panel.body.viewport() if panel.geometry().contains(target) else wall
                             session.position = wall.mapToGlobal(target)
                             session._update_target()
-                            self.assertEqual(grid.guide.action, action)
+                            self.assertEqual(grid.guide.action, 'outside')
                             self.assertEqual(grid.guide.target, units[video_column].united(units[size + video_column + 1]))
                             self.assertEqual(grid.guide.secondary, (units[chat_column].united(units[size + chat_column]),))
                             self.assertEqual(grid.cells(), base)
@@ -1862,40 +1863,63 @@ class PaneDanmakuTests(unittest.TestCase):
         units = grid.drag_units()
         tiles = tuple(wall.tiles[:6])
         room_ids = [tile.room['room_id'] for tile in tiles]
-        for rows in (1, 2):
-            with self.subTest(rows=rows):
+        for rows, marked in ((1, True), (2, True), (2, False)):
+            with self.subTest(rows=rows, marked=marked):
                 grid._commit(before)
                 saved = QSignalSpy(wall.layoutRatiosChanged)
                 mime = QMimeData()
                 mime.setData(TILE_MIME, video.room['room_id'].encode())
                 press = video.mapFrom(wall, units[(2 - rows) * 4].center())
-                self.assertTrue(grid.mark_drag(mime, video, press))
+                if marked:
+                    self.assertTrue(grid.mark_drag(mime, video, press))
 
                 with patch('ddm.sidebar_drag.widget_at', return_value=video) as hit:
                     try:
                         self.assertTrue(session.start(video, mime, QPixmap(), QPoint(), video.mapToGlobal(press)))
                         hit.return_value = tiles[1].video
-                        edge = units[8].topLeft() + QPoint(4, 4)
+                        small_rect = units[8]
+                        center = small_rect.center()
+                        inset_x, inset_y = small_rect.width() // 5, small_rect.height() // 5
+                        edge = small_rect.topLeft()
                         if rows == 1:
                             session.position = wall.mapToGlobal(edge)
                             with patch.dict(tiles[2].room, room_id=''):
                                 session._update_target()
-                                self.assertEqual(grid.guide.action, 'avoid')
+                                self.assertEqual(grid.guide.action, 'outside')
                                 self.assertEqual(len(grid.guide.secondary), 1)
 
-                        session.position = wall.mapToGlobal(units[8].center())
-                        session._update_target()
-                        self.assertEqual(grid.guide.swap_source, video.geometry())
-                        self.assertEqual(grid.guide.target, units[8])
-                        self.assertEqual(grid.guide.secondary, ())
-                        self.assertEqual(grid.cells(), before)
+                        inside_points = (center, QPoint(small_rect.left() + inset_x, center.y()),
+                                         QPoint(small_rect.right() - inset_x, center.y()),
+                                         QPoint(center.x(), small_rect.top() + inset_y),
+                                         QPoint(center.x(), small_rect.bottom() - inset_y))
+                        for point in inside_points:
+                            session.position = wall.mapToGlobal(point)
+                            session._update_target()
+                            self.assertEqual(grid.guide.target, small_rect)
+                            self.assertEqual(grid.guide.action, 'inside')
+                            self.assertEqual(grid.guide.accessibleName(), '内部交换')
+                            self.assertEqual(grid.guide.secondary, ())
+                            self.assertEqual(grid.cells(), before)
 
-                        session.position = wall.mapToGlobal(edge)
+                        gap = (small_rect.right() + units[9].left()) // 2
+                        hit.return_value = wall
+                        session.position = wall.mapToGlobal(QPoint(gap, center.y()))
                         session._update_target()
-                        self.assertEqual(grid.guide.action, 'swap')
-                        self.assertEqual(grid.guide.target, units[rows * 4].united(units[rows * 4 + 5]))
-                        self.assertEqual(grid.guide.secondary, (units[0].united(units[(rows - 1) * 4 + 1]),))
-                        self.assertEqual(grid.cells(), before)
+                        self.assertEqual(grid.guide.action, 'outside')
+
+                        hit.return_value = tiles[1].video
+                        outside_points = (QPoint(small_rect.left(), center.y()), QPoint(small_rect.right(), center.y()),
+                                          QPoint(center.x(), small_rect.top()), QPoint(center.x(), small_rect.bottom()),
+                                          small_rect.topRight(), small_rect.bottomRight(), small_rect.bottomLeft(), edge)
+                        for point in outside_points:
+                            session.position = wall.mapToGlobal(point)
+                            session._update_target()
+                            self.assertIs(session.target, wall)
+                            self.assertEqual(grid.guide.action, 'outside')
+                            self.assertEqual(grid.guide.accessibleName(), '外部换位')
+                            self.assertEqual(grid.guide.target, units[rows * 4].united(units[rows * 4 + 5]))
+                            self.assertEqual(grid.guide.secondary, (units[0].united(units[(rows - 1) * 4 + 1]),))
+                            self.assertEqual(grid.cells(), before)
                         self.assertTrue(session.finish())
                     finally:
                         session.cancel()

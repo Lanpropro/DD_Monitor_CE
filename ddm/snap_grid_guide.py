@@ -7,7 +7,7 @@ from . import theme
 from .sidebar_navigation import NavigationButton
 
 
-BLOCK_LABELS = {'swap': '交换位置', 'avoid': '让位', 'blocked': '空间不足', 'move': '移到这里'}
+BLOCK_LABELS = {'inside': '内部交换', 'outside': '外部换位', 'blocked': '空间不足'}
 
 
 class SnapGridGuide(QWidget):

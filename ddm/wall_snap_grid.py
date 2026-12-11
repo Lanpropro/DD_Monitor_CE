@@ -376,7 +376,8 @@ class WallSnapGrid:
         units = self.drag_units()
         plan = self._placement(mime, point)
         if isinstance(plan, _TileSwap):
-            self.present_drag_guide(units, plan.destination.geometry(), swap_source=plan.source.geometry())
+            self.present_drag_guide(units, plan.destination.geometry(),
+                                    swap_source=plan.source.geometry(), action='inside')
             return
         if isinstance(plan, _BlockMove):
             geometry = snap_grid.geometry(self.size, [plan.source, plan.target, *plan.secondary], area, gap)
@@ -386,7 +387,7 @@ class WallSnapGrid:
             return
         target = (snap_grid.geometry(self.size, [plan.target], area, gap)[0]
                   if plan and plan.new_room not in self._orientation_checks else None)
-        self.present_drag_guide(units, target)
+        self.present_drag_guide(units, target, action='outside' if target is not None else '')
 
     def present_drag_guide(self, units, target, *, swap_source=None, block_source=None, action='', secondary=()):
         if self.guide is None:
@@ -404,7 +405,8 @@ class WallSnapGrid:
         return plan is not None and (not isinstance(plan, _BlockMove) or plan.cells is not None)
 
     def _placement(self, mime, point):
-        grid_drag = mime.hasFormat(GRID_GRAB_MIME) or mime.hasFormat(DANMAKU_CELL_MIME)
+        dragging_tile = mime.hasFormat(TILE_MIME)
+        grid_drag = dragging_tile or mime.hasFormat(GRID_GRAB_MIME) or mime.hasFormat(DANMAKU_CELL_MIME)
         unit = self._unit_at(point, include_wall_margin=grid_drag)
         if unit is None:
             return None
@@ -425,8 +427,8 @@ class WallSnapGrid:
                 return None
             if grab is not None and grab[0] != index:
                 return None
-        elif mime.hasFormat(TILE_MIME) or mime.hasFormat(ROOM_MIME):
-            kind = TILE_MIME if mime.hasFormat(TILE_MIME) else ROOM_MIME
+        elif dragging_tile or mime.hasFormat(ROOM_MIME):
+            kind = TILE_MIME if dragging_tile else ROOM_MIME
             room_id = bytes(mime.data(kind)).decode('utf-8', 'ignore')
             if not room_id:
                 return None
@@ -439,20 +441,16 @@ class WallSnapGrid:
             else:
                 index = next((i for i, tile in tiles.items() if not tile.isHidden()
                               and str(tile.room.get('room_id') or '') == room_id), None)
-            if grab is None and kind == TILE_MIME and index is not None and (swap := self._swap_at(tiles, index, point)):
-                return swap
         else:
             return None
         row, column, height, width = unit
         if index is None:
             return self._new_room_placement(room_id, unit, cells, occupied)
-        if dragging_chat or grab is not None:
-            return self._block_placement(index, unit, point, cells, occupied, dy, dx)
-        elif cells[index] is not None:
-            height, width = cells[index][2:]
-            row, column = row - dy, column - dx
-        else:
+        if cells[index] is None:
             return None
+        if dragging_chat or dragging_tile or grab is not None:
+            return self._block_placement(index, unit, point, cells, occupied, dy, dx)
+        height, width = cells[index][2:]
         if not (0 <= row <= self.size - height and 0 <= column <= self.size - width):
             return None
         target = row, column, height, width
@@ -486,9 +484,7 @@ class WallSnapGrid:
         wall = self.wall
         for group, rect in others.items():
             pixel = snap_grid.geometry(self.size, [rect], wall._corner_area(), wall.grid.spacing())[0]
-            # The center half of each axis is reserved for an intentional exchange.
-            mx, my = pixel.width() // 4, pixel.height() // 4
-            if not pixel.adjusted(mx, my, -mx, -my).contains(point):
+            if not snap_grid.internal_swap_area(pixel).contains(point):
                 continue
             if group not in immovable:
                 if index not in bindings and group[0] not in bindings:
@@ -498,7 +494,7 @@ class WallSnapGrid:
                     changes = snap_grid_moves.translate(cells, members, source, first)
                     changes.update(snap_grid_moves.translate(cells, group, rect, second))
                     if (result := snap_grid_moves.apply(self.size, cells, changes, occupied)) is not None:
-                        return _BlockMove(source, first, result, 'swap', (second,))
+                        return _BlockMove(source, first, result, 'outside', (second,))
             return _BlockMove(source, rect, None, 'blocked')
 
         footprint = snap_grid.tiles_in(target)
@@ -511,7 +507,7 @@ class WallSnapGrid:
                 changes = snap_grid_moves.translate(cells, small_tiles, incoming, destination)
                 changes[index] = target
                 if (result := snap_grid_moves.apply(self.size, cells, changes, occupied)) is not None:
-                    return _BlockMove(source, target, result, 'swap', (destination,))
+                    return _BlockMove(source, target, result, 'outside', (destination,))
 
         if immovable.intersection(hits):
             return _BlockMove(source, target, None, 'blocked')
@@ -522,17 +518,8 @@ class WallSnapGrid:
             for (group, rect), position in zip(hits.items(), positions):
                 changes.update(snap_grid_moves.translate(cells, group, rect, position))
             if (result := snap_grid_moves.apply(self.size, cells, changes, occupied)) is not None:
-                return _BlockMove(source, target, result, 'avoid' if hits else 'move', positions)
+                return _BlockMove(source, target, result, 'outside', positions)
         return _BlockMove(source, target, None, 'blocked')
-
-    def _swap_at(self, tiles, source_index, point):
-        chat_cells = self.wall.pane_danmaku.bindings()
-        if source_index not in chat_cells:
-            for index, tile in tiles.items():
-                if (index != source_index and index not in chat_cells and not tile.isHidden()
-                        and tile.room.get('room_id') and tile.geometry().contains(point)):
-                    return _TileSwap(tiles[source_index], tile)
-        return None
 
     def _new_room_placement(self, room_id, unit, cells, occupied):
         index = next((i for i in range(len(cells)) if i not in occupied), None)
