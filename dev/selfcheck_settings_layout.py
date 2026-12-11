@@ -1274,7 +1274,7 @@ class SettingsLayoutTests(unittest.TestCase):
     def test_tray_retains_menu_order_and_visibility(self):
         page = self.page(self.dialog.PAGE_INDEX['tray'])
         header = page.layout().itemAt(0).layout()
-        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['托盘行为'])
+        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['菜单管理'])
         close_card = page.sections.section('close')
         self.assertEqual(close_card.grid.itemAtPosition(1, 0).widget().text(), '右键打开托盘菜单，双击显示或隐藏窗口。')
         self.assertIsNone(close_card.grid.itemAtPosition(3, 0))

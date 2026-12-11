@@ -154,6 +154,8 @@
 - `dev/selfcheck_bili_builtin_recent.py`
 - `dev/selfcheck_bili_plugin_boundary.py`
 - `dev/selfcheck_bili_quality.py`
+- `dev/selfcheck_bili_request_policy.py`
+- `dev/selfcheck_bili_viewing.py`
 - `dev/selfcheck_brand_assets.py`
 - `dev/selfcheck_button_feedback.py`
 - `dev/selfcheck_button_focus.py`

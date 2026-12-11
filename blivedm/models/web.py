@@ -108,6 +108,9 @@ class DanmakuMessage:
     privilege_type: int = 0
     """舰队类型，0非舰队，1总督，2提督，3舰长"""
 
+    medal_owner_uid: int = 0
+    """勋章所属主播 UID"""
+
     @classmethod
     def from_command(cls, info: list):
         if len(info[3]) != 0:
@@ -163,6 +166,7 @@ class DanmakuMessage:
             medal_room_id=room_id,
             mcolor=mcolor,
             special_medal=special_medal,
+            medal_owner_uid=info[3][12] if len(info[3]) > 12 else 0,
 
             user_level=info[4][0],
             ulevel_color=info[4][2],
