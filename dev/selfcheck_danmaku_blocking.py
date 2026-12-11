@@ -557,7 +557,7 @@ class BlockingTests(unittest.TestCase):
             editor.global_rules.minimum['medal'].setValue(10)
             editor.scope.buttons['room'].click()
             self.assertFalse(editor.room_section.isHidden())
-            self.assertTrue(editor.global_rules.isHidden())
+            self.assertFalse(editor.global_rules.isHidden())
             self.assertEqual(results(editor.picker), ['1001', '1002'])
             APP.processEvents()
             self.assertLess(editor.picker.scroll.geometry().bottom(), editor.picker.height())
@@ -571,7 +571,7 @@ class BlockingTests(unittest.TestCase):
             editor.picker.search.setText('328')
             QTest.keyClick(editor.picker.search, Qt.Key_Return)
             self.assertEqual(results(editor.picker), [])
-            first = editor.cards['1001']
+            first = editor.cards[('1001',)]
             rule = first.controls
             self.assertTrue(rule.follow['medal'].isChecked())
             self.assertTrue(rule.follow['glory'].isChecked())
@@ -598,14 +598,17 @@ class BlockingTests(unittest.TestCase):
             self.assertTrue(rule.isHidden())
             editor.picker.search.setText('其他主播')
             QTest.keyClick(editor.picker.search, Qt.Key_Return)
-            second = editor.cards['1002'].controls
+            second = editor.cards[('1002',)].controls
             self.assertTrue(second.follow['medal'].isChecked())
             self.assertTrue(second.follow['glory'].isChecked())
+
+            editor.global_rules.minimum['medal'].setValue(11)
+            self.assertEqual(second.minimum['medal'].value(), 11)
+            self.assertFalse(rule.enabled['medal'].isChecked())
 
             editor.scope.buttons['global'].click()
             self.assertTrue(editor.room_section.isHidden())
             self.assertFalse(editor.global_rules.isHidden())
-            editor.global_rules.minimum['medal'].setValue(11)
             editor.scope.buttons['room'].click()
             self.assertEqual(second.minimum['medal'].value(), 11)
             self.assertFalse(rule.enabled['medal'].isChecked())
@@ -623,10 +626,10 @@ class BlockingTests(unittest.TestCase):
                 other = reopened.bili_levels
                 reopened.show()
                 other.scope.setValue('room')
-                self.assertEqual(list(other.cards), ['1001', '1002'])
-                self.assertIsNone(other.cards['1001'].controls)
-                other.cards['1001'].toggle.click()
-                reopened_rule = other.cards['1001'].controls
+                self.assertEqual(list(other.cards), [('1001',), ('1002',)])
+                self.assertIsNone(other.cards[('1001',)].controls)
+                other.cards[('1001',)].toggle.click()
+                reopened_rule = other.cards[('1001',)].controls
                 self.assertEqual(reopened_rule.minimum['glory'].value(), 8)
                 self.assertFalse(reopened_rule.enabled['medal'].isChecked())
                 self.assertFalse(reopened_rule.follow['medal'].isChecked())
@@ -681,9 +684,23 @@ class BlockingTests(unittest.TestCase):
                     editor.scope.buttons['room'].click()
                     collapsed_height, collapsed_scroll = check_height()
                     self.assertGreater(collapsed_height, initial_height)
-                    profile = editor.cards['2001']
+                    profile = editor.cards[('2001',)]
+                    self.assertFalse(profile.toggle.isCheckable())
+                    page.scroll.ensureWidgetVisible(profile.toggle, 0, 12)
+                    viewport = page.scroll.viewport()
+                    header_y = profile.toggle.mapTo(viewport, QPoint()).y()
+                    ranges = []
+                    bar = page.scroll.verticalScrollBar()
+
+                    def watch_range(_minimum, _maximum):
+                        ranges.append(page.scroll.updatesEnabled())
+
+                    bar.rangeChanged.connect(watch_range)
                     profile.toggle.click()
                     expanded_height, expanded_scroll = check_height()
+                    bar.rangeChanged.disconnect(watch_range)
+                    self.assertLessEqual(sum(ranges), 1)
+                    self.assertEqual(profile.toggle.mapTo(viewport, QPoint()).y(), header_y)
                     self.assertGreater(expanded_height, collapsed_height)
                     self.assertGreater(expanded_scroll, collapsed_scroll)
                     page.scroll.ensureWidgetVisible(profile, 0, 12)
@@ -700,6 +717,52 @@ class BlockingTests(unittest.TestCase):
             dialog.auto_save.stop()
             dialog.close()
             dialog.deleteLater()
+
+    def test_merge_level_profiles_edits_whole_group_or_a_selected_room(self):
+        medal = {'minimum': 10}
+        rooms = {'1001': {'medal': medal}, '1002': {'medal': medal}, '1003': {'medal': medal, 'glory': 0}}
+        page = DanmakuSettingsPage({BILI_LEVEL_SETTING: {'rooms': rooms}})
+        try:
+            page.show()
+            editor = page.bili_levels
+            editor.scope.setValue('room')
+            self.assertEqual(len(editor.cards), 3)
+            editor.merge.click()
+            group = ('1001', '1002')
+            self.assertEqual(set(editor.cards), {group, ('1003',)})
+            card = editor.cards[group]
+            self.assertEqual(editor._profiles.indexOf(card), 0)
+            card.toggle.click()
+            card.controls.minimum['medal'].setValue(12)
+            QTest.qWait(30)
+            self.assertIs(editor.cards[group], card)
+            self.assertEqual(editor.values()['rooms']['1001'], {'medal': {'minimum': 12}})
+            self.assertEqual(editor.values()['rooms']['1002'], {'medal': {'minimum': 12}})
+            card.avatars['1002'].click()
+            card.controls.minimum['medal'].setValue(15)
+            QTest.qWait(30)
+            self.assertEqual(set(editor.cards), {('1001',), ('1002',), ('1003',)})
+            saved = editor.values()
+            self.assertEqual(saved['rooms']['1001'], {'medal': {'minimum': 12}})
+            self.assertEqual(saved['rooms']['1002'], {'medal': {'minimum': 15}})
+            self.assertTrue(saved['merge_identical'])
+            editor.cards[('1002',)].controls.minimum['medal'].setValue(12)
+            QTest.qWait(30)
+            self.assertEqual(editor.cards[group].selected, '1002')
+            editor.cards[group].remove.click()
+            self.assertNotIn('1002', editor.values()['rooms'])
+            self.assertIn('1001', editor.values()['rooms'])
+            self.assertIn('1003', editor.values()['rooms'])
+            reopened = DanmakuSettingsPage({BILI_LEVEL_SETTING: saved})
+            try:
+                reopened.bili_levels.scope.setValue('room')
+                self.assertTrue(reopened.bili_levels.merge.isChecked())
+                self.assertEqual(reopened.bili_levels.values(), saved)
+            finally:
+                reopened.deleteLater()
+        finally:
+            page.close()
+            page.deleteLater()
 
     def test_menu_updates_loaded_and_lazy_settings_without_restoring_old_rules(self):
         dialog = self.window._create_settings_dialog()
