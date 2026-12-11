@@ -174,6 +174,8 @@ class LayoutCanvas(QWidget):
     selected = Signal(int)
     groupRequested = Signal(bool)
     deleteRequested = Signal()
+    copyRequested = Signal()
+    pasteRequested = Signal()
     escapeRequested = Signal()
     viewportChanged = Signal()
     message = Signal(str)
@@ -614,6 +616,11 @@ class LayoutCanvas(QWidget):
         if action in ('drawing_delete', 'drawing_delete_alt'):
             if self.indices and not self.locked and not self.drag and not event.isAutoRepeat():
                 self.deleteRequested.emit()
+            event.accept()
+        elif action in ('drawing_copy', 'drawing_paste'):
+            if not self.locked and not self.drag and not self.marquee and not event.isAutoRepeat():
+                signal = self.copyRequested if action == 'drawing_copy' else self.pasteRequested
+                signal.emit()
             event.accept()
         elif action == 'drawing_cancel':
             self.escapeRequested.emit()

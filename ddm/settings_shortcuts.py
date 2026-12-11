@@ -29,6 +29,7 @@ _SHORTCUT_TITLES = {
     'layout_grow': '等比放大直播格', 'layout_shrink': '等比缩小直播格',
     'layout_portrait_tall': '增加直播格高度', 'layout_portrait_short': '减少直播格高度',
     'drawing_delete': '删除选中格子', 'drawing_delete_alt': '删除选中格子（备用）',
+    'drawing_copy': '复制选中格子', 'drawing_paste': '粘贴格子',
     'drawing_group': '组合格子', 'drawing_ungroup': '解组', 'drawing_cancel': '取消当前操作',
 }
 

@@ -168,7 +168,7 @@ class DrawingRatios(QWidget):
         for index, label in enumerate(self.ratios):
             button = QToolButton(objectName='LayoutCard')
             button.setText(label)
-            button.setAccessibleName('自由绘制' if label == '自由' else f'按 {label} 绘制')
+            button.setAccessibleName('自由绘制' if label == '自由' else f'按 {label} 绘制或调整选中格子')
             button.setToolTip(button.accessibleName())
             button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             button.setIconSize(QSize(25, 20))
