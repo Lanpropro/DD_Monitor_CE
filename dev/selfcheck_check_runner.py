@@ -24,11 +24,11 @@ class CheckRunnerTests(unittest.TestCase):
     def test_native_pip_lifecycle_checks_are_not_run_with_offscreen_backend(self):
         suites = runner.load_suites()
         workflow = (runner.ROOT / '.github/workflows/repository-checks.yml').read_text(encoding='utf-8')
-        for name in ('selfcheck_picture_in_picture', 'selfcheck_pip_picker'):
+        for name, timeout in (('selfcheck_picture_in_picture', 180), ('selfcheck_pip_picker', 240)):
             self.assertIn(name, suites['native']['scripts'])
             self.assertNotIn(name, suites['smoke']['scripts'])
             self.assertNotIn(name, suites['offline']['scripts'])
-            self.assertIn('--script '+name+' --timeout 180', workflow)
+            self.assertIn(f'--script {name} --timeout {timeout}', workflow)
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows CMD exit status')
     def test_memory_entry_preserves_negative_native_exit_status(self):
@@ -266,7 +266,7 @@ if __name__ == '__main__':
         workflow = (runner.ROOT / '.github/workflows/repository-checks.yml').read_text(encoding='utf-8')
         for text in ('name: Functional smoke', 'python -m pip install -r requirements.txt',
                      'libmpv-SOURCE.json', '$source.sha256', '$source.dll_sha256',
-                     'python dev/run_checks.py --suite smoke --timeout 180'):
+                     'python dev/run_checks.py --suite smoke --timeout 300'):
             self.assertIn(text, workflow)
 
     def test_shared_scripts_require_the_same_isolation_mode(self):
