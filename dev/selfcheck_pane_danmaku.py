@@ -1702,6 +1702,65 @@ class PaneDanmakuTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '录制'):
             window.configure_wall_panes({panes.cell_for_tile(second): None})
 
+    def test_custom_grid16_video_swap_keeps_danmaku_panes_bound_to_rooms(self):
+        for hot_swap in (True, False):
+            for follows_room in (True, False):
+                with self.subTest(hot_swap=hot_swap, follows_room=follows_room):
+                    window = self.wall_window()
+                    window._on_layout_changed('custom_grid16')
+                    window.settings['danmaku_follows_room'] = follows_room
+                    wall = window.wall
+                    first, second = wall.tiles[:2]
+                    first.set_room(first.room, danmaku_enabled=True)
+                    second.set_room(second.room, danmaku_enabled=False)
+                    first.video_danmaku_overrides = {'video_danmaku_size': 44}
+                    second.video_danmaku_overrides = {'video_danmaku_size': 25}
+                    window.configure_wall_panes({9: first, 12: second})
+                    panes = wall.pane_danmaku
+                    positions = {cell: QRect(pane.geometry()) for cell, pane in panes.panels.items()}
+                    video_positions = [QRect(tile.geometry()) for tile in (first, second)]
+                    first_chat, second_chat = (panes.panels[cell] for cell in (9, 12))
+                    clients = [window._danmaku_clients[room] for room in ('1001', '1002')]
+                    clients[0].message.emit(dict(kind='danmaku', text='before swap'))
+                    self.assertEqual(first_chat._blocks[-1]['text'], 'before swap')
+
+                    mime = QMimeData()
+                    mime.setData(TILE_MIME, b'1001')
+                    self.assertTrue(wall.snap_grid.mark_drag(mime, first, first.rect().center()))
+                    session = window.sidebar.drag_session
+                    players = {first: Mock(), second: Mock()} if hot_swap else {}
+                    with patch.dict(window.players, players), patch(
+                            'ddm.sidebar_drag.widget_at', return_value=first.video) as hit:
+                        start = first.mapToGlobal(first.rect().center())
+                        self.assertTrue(session.start(first, mime, QPixmap(), QPoint(), start))
+                        hit.return_value = second.video
+                        session.position = second.mapToGlobal(second.rect().center())
+                        self.assertTrue(session.finish())
+                        self.app.processEvents()
+                        self.assertEqual(window._tile_of('1001').geometry(), video_positions[1])
+                        self.assertEqual(window._tile_of('1002').geometry(), video_positions[0])
+                        self.assertEqual(first_chat._blocks[-1]['text'], 'before swap')
+                        for cell, pane, room, client in zip((9, 12), (first_chat, second_chat),
+                                                            ('1001', '1002'), clients):
+                            self.assertIs(panes.panels[cell], pane)
+                            self.assertEqual(pane.geometry(), positions[cell])
+                            self.assertIs(panes.target(pane), window._tile_of(room))
+                            self.assertEqual(pane._linked_room_id, room)
+                            self.assertIs(window._danmaku_clients[room], client)
+                            self.assertFalse(client.stopped)
+                            client.message.emit(dict(kind='danmaku', text=room))
+                        self.assertEqual(first_chat._blocks[-1]['text'], '1001')
+                        self.assertEqual(second_chat._blocks[-1]['text'], '1002')
+
+                        current = window._tile_of('1001')
+                        self.assertEqual(current.danmaku_button.isChecked(), follows_room)
+                        self.assertEqual(current.video_danmaku_overrides['video_danmaku_size'],
+                                         44 if follows_room else 25)
+                        saved = window.current_state()
+                        bindings = saved['ui']['pane_layouts']['custom_grid16']
+                        self.assertEqual({entry['cell']: saved['wall'][entry['source']]['room_id']
+                                          for entry in bindings}, {9: '1001', 12: '1002'})
+
     def test_docked_danmaku_drag_has_wall_guides_and_moves_the_panel(self):
         for layout, action in (('dm_main2', 'swap'), ('custom_grid9', 'move')):
             with self.subTest(layout=layout):
