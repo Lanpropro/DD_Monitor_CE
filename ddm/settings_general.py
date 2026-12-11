@@ -8,6 +8,7 @@ from .config import DEFAULT_SETTINGS, DEFAULT_VOLUME, DECODE_HINTS, DECODE_MODES
 from .motion import AnimatedDialog
 from .ui import ActionButton, SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
 from .settings_layout import SettingsColumns, SettingsSection, section_grid
+from .settings_pages import MENU_MANAGEMENT_PAGE_TITLE
 from .bili import BILI_CODECS
 
 
@@ -276,8 +277,10 @@ class GeneralSettingsPage(QWidget):
         from .audio_normalization_ui import AudioNormalizationEditor
         self.normalization_editor = AudioNormalizationEditor(settings.get('volume_normalization_curve'))
         grid.addWidget(self.normalization_editor, row, 0, 1, 2)
+        viewing_row = grid.rowCount()
+        self._add_bili_viewing_controls(grid, viewing_row, settings)
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (1, 14, 2, 3, 4, 6, 12, 13), False),
+            ('playback', '播放与声音', (*range(viewing_row, viewing_row + 3), 1, 14, 2, 3, 4, 6, 12, 13), False),
             ('following', '关注与预览', (0, 7, 8, 9, 10), False),
             ('codecs', '编解码', (15,), False),
             ('normalization', '音量均衡', (5, row), True),
@@ -351,6 +354,28 @@ class GeneralSettingsPage(QWidget):
         grid.addWidget(self.bilibili_logo, grid.rowCount(), 0, 1, 2)
         self.contributions.collect()
 
+    def _add_bili_viewing_controls(self, grid, row, settings):
+        viewing_label = QLabel('B 站观看时长上报')
+        self.bili_viewing_report = ToggleSwitch(viewing_label.text())
+        self.bili_viewing_report.setChecked(settings.get('bili_viewing_report') is True)
+        viewing_label.setBuddy(self.bili_viewing_report)
+        grid.addWidget(viewing_label, row, 0)
+        grid.addWidget(self.bili_viewing_report, row, 1, Qt.AlignRight)
+
+        scope_label = QLabel('观看时长上报范围')
+        scope_label.setWordWrap(True)
+        scope = 'all' if settings.get('bili_viewing_scope') == 'all' else 'main'
+        self.bili_viewing_scope = SegmentedControl([('main', '主画面'), ('all', '全部')], scope)
+        self.bili_viewing_scope.setAccessibleName(scope_label.text())
+        scope_label.setBuddy(self.bili_viewing_scope.buttons['main'])
+        grid.addWidget(scope_label, row + 1, 0)
+        grid.addWidget(self.bili_viewing_scope, row + 1, 1, Qt.AlignRight)
+
+        hint = QLabel('登录后向 B 站上报实际播放时长。同一房间只计一次，亲密度由 B 站结算。')
+        hint.setObjectName('SettingsHint')
+        hint.setWordWrap(True)
+        grid.addWidget(hint, row + 2, 0, 1, 2)
+
     def _show_folder_collapse_hint(self, mode):
         self.folder_collapse_hint.setVisible(mode == 'previous')
 
@@ -378,6 +403,8 @@ class GeneralSettingsPage(QWidget):
             config_module.DEFAULT_SETTINGS["sidebar_compact_threshold"])
         self.fullscreen_close_action.setCurrentIndex(self.fullscreen_close_action.findData(
             config_module.DEFAULT_SETTINGS["fullscreen_close_action"]))
+        self.bili_viewing_report.setChecked(config_module.DEFAULT_SETTINGS['bili_viewing_report'])
+        self.bili_viewing_scope.setValue(config_module.DEFAULT_SETTINGS['bili_viewing_scope'])
         self.folder_collapse_mode.setValue(config_module.DEFAULT_SETTINGS['folder_collapse_mode'])
         self.bilibili_logo.setChecked(config_module.DEFAULT_SETTINGS["sidebar_bilibili_logo"])
         self.codec_editor.set_values(codec_settings(config_module.DEFAULT_SETTINGS))
@@ -390,6 +417,8 @@ class GeneralSettingsPage(QWidget):
             "poll_minutes": int(self.poll_spin.value()),
             "default_volume": int(self.volume_slider.value()),
             "fullscreen_close_action": self.fullscreen_close_action.currentData(),
+            "bili_viewing_report": self.bili_viewing_report.isChecked(),
+            "bili_viewing_scope": self.bili_viewing_scope.value(),
             "volume_normalization_curve": self.normalization_editor.values(),
             "sidebar_compact_threshold": int(self.compact_threshold_spin.value()),
             "folder_collapse_mode": self.folder_collapse_mode.value(),
@@ -409,7 +438,7 @@ class TraySettingsPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(14)
-        outer.addLayout(_page_head("托盘行为", ""))
+        outer.addLayout(_page_head(MENU_MANAGEMENT_PAGE_TITLE, ""))
         self.scroll = QScrollArea(self)
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)

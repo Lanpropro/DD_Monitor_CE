@@ -274,12 +274,7 @@ class WebSocketClientBase:
                 await self._on_before_ws_connect(retry_count)
 
                 # 连接
-                async with self._session.ws_connect(
-                    self._get_ws_url(retry_count),
-                    # The token signs the UA; honor the same UA used by the caller's session.
-                    headers={'User-Agent': self._session.headers.get('User-Agent', utils.USER_AGENT)},
-                    receive_timeout=self._heartbeat_interval + 5,
-                ) as websocket:
+                async with self._open_websocket(retry_count) as websocket:
                     self._websocket = websocket
                     await self._on_ws_connect()
 
@@ -309,6 +304,14 @@ class WebSocketClientBase:
                 self.room_id, retry_count, total_retry_count
             )
             await asyncio.sleep(self._get_reconnect_interval(retry_count, total_retry_count))
+
+    def _open_websocket(self, retry_count):
+        # The token signs the UA; honor the same UA used by the caller's session.
+        return self._session.ws_connect(
+            self._get_ws_url(retry_count),
+            headers={'User-Agent': self._session.headers.get('User-Agent', utils.USER_AGENT)},
+            receive_timeout=self._heartbeat_interval + 5,
+        )
 
     async def _on_before_ws_connect(self, retry_count):
         """
