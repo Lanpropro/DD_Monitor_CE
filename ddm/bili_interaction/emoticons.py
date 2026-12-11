@@ -61,11 +61,11 @@ class EmoticonButton(QPushButton):
         if over_video:
             if enabled and (hovered or self.hasFocus() or self.isDown()):
                 fill = '#cbd2da' if self.isDown() else '#e7ebf0'
-                border, color = '#f5f7fa', '#202630'
+                color = '#202630'
             else:
-                fill, border = '#303944', '#738091'
+                fill = '#303944'
                 color = '#f1f4f8' if enabled else '#aab4c2'
-            painter.setPen(QPen(theme.qcolor(border), 1))
+            painter.setPen(Qt.NoPen)
             painter.setBrush(theme.qcolor(fill))
             painter.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
         else:
