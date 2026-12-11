@@ -14,6 +14,7 @@ class LiveElapsedTests(unittest.TestCase):
     def live_window(self):
         window = self.window([dict(room_id='7001', uname='Fixture', live=True)], offscreen=True)
         tile = window.wall.tiles[0]
+        tile.resize(620, 340)
         tile.set_controls_visible(True)
         return window, tile
 
@@ -21,26 +22,84 @@ class LiveElapsedTests(unittest.TestCase):
         window._on_status_updated({'7001': dict(live=live, title='Fixture', uname='Fixture',
             viewers='', face='', cover_url='', live_start_ts=start)})
 
-    def test_badge_stays_above_the_bar_when_a_tile_moves_and_grows_tall(self):
+    def assert_time_beside_title(self, tile):
+        self.assertFalse(tile.title_badge.isHidden())
+        self.assertFalse(tile.time_badge.isHidden())
+        self.assertEqual(tile.time_badge.y(), tile.title_badge.y())
+        self.assertEqual(tile.time_badge.x() - tile.title_badge.geometry().right() - 1, 6)
+        self.assertLess(tile.time_badge.geometry().right(), tile.controls.layout_rect.left())
+        self.assertTrue(tile.video.geometry().contains(tile.time_badge.geometry()))
+
+    def test_badge_follows_title_when_a_tile_moves_and_grows_tall(self):
+        from types import SimpleNamespace
         from unittest.mock import patch
-        from PySide6.QtCore import QPoint
-        from ddm.widget_support import TILE_BAR_HEIGHT
 
         window, tile = self.live_window()
         window.settings['windowed_transparent_controls'] = True
-        self.status(window, start=int(time.time()) - 600)
-        tile.setGeometry(10, 10, 360, 215)
+        window.players[tile] = SimpleNamespace(video_fits_16_9=True)
+        self.addCleanup(window.players.pop, tile, None)
+        tile.set_video_active(True)
+        start = int(time.time()) - 600
+        self.status(window, start=start)
+        tile.setGeometry(10, 10, 620, 340)
         tile.set_controls_visible(True)
-        self.assertFalse(tile.time_badge.isHidden())
-        # Mirror the transient old HWND origin during a combined move/resize.
-        old_origin = tile.bottom.mapToGlobal(QPoint())
-        with patch.object(tile.bottom, 'mapToGlobal', return_value=old_origin):
-            tile.setGeometry(420, 230, 360, 640)
+        self.assert_time_beside_title(tile)
 
-        bar_top = tile.height() - TILE_BAR_HEIGHT - 1
-        self.assertEqual(tile.bottom.tile_y(), bar_top)
-        self.assertEqual(bar_top - tile.time_badge.geometry().bottom() - 1, 10)
-        self.assertEqual(tile.video.geometry().right() - tile.time_badge.geometry().right(), 10)
+        tile.setGeometry(420, 230, 620, 640)
+        self.assert_time_beside_title(tile)
+        tile.set_uname_title('Fixture', 'The new stream title')
+        self.assert_time_beside_title(tile)
+        with patch('ddm.tile_state.time.time', return_value=start + 100 * 3600):
+            tile._refresh_elapsed()
+        self.assertEqual(tile.time_badge.text, '100:00:00')
+        self.assert_time_beside_title(tile)
+
+    def test_long_title_shortens_and_timer_leaves_room_for_controls(self):
+        window, tile = self.live_window()
+        self.status(window, start=int(time.time()) - 600)
+        tile.set_uname_title('Fixture', '直播间标题' * 40)
+        tile.resize(850, 440)
+        tile.set_controls_visible(True)
+        self.assert_time_beside_title(tile)
+        wide_title = tile.title_badge.width()
+        fixed_width = (tile.width() - tile.controls.layout_rect.left() + 8
+                       + tile.title_badge.x())
+
+        tile.resize(fixed_width + 120 + 6 + tile.time_badge.width(), 440)
+        self.assert_time_beside_title(tile)
+        self.assertLess(tile.title_badge.width(), wide_title)
+
+        tile.resize(fixed_width + 120, 440)
+        self.assertFalse(tile.title_badge.isHidden())
+        self.assertTrue(tile.time_badge.isHidden())
+        self.assertTrue(tile._elapsed_timer.isActive())
+        tile.resize(850, 440)
+        self.assert_time_beside_title(tile)
+        tile.quality_button.setText('Quality' * 9)
+        tile._layout_controls()
+        for badge in (tile.title_badge, tile.time_badge):
+            if not badge.isHidden():
+                self.assertLess(badge.geometry().right(), tile.controls.layout_rect.left())
+
+    def test_time_badge_shares_the_top_overlay_material(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QImage, QPainter
+        from ddm import theme
+
+        window, tile = self.live_window()
+        self.status(window, start=int(time.time()) - 600)
+        tile.resize(620, 340)
+        badge = tile.time_badge
+        for transparent, alpha in ((True, theme.VIDEO_CONTROL_BACKING[3]), (False, 255)):
+            window.settings['windowed_transparent_controls'] = transparent
+            tile._layout_areas()
+            self.assert_time_beside_title(tile)
+            self.assertEqual(badge.property('transparentPlaybackBadge'), transparent)
+            image = QImage(badge.size(), QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            with QPainter(image) as painter:
+                badge._render_badge(painter)
+            self.assertEqual(image.pixelColor(6, badge.height() // 2).alpha(), alpha)
 
     def test_late_start_time_starts_visible_clock_without_another_playing_event(self):
         window, tile = self.live_window()
@@ -77,6 +136,7 @@ class LiveElapsedTests(unittest.TestCase):
         self.assertIs(window._tile_of('7001'), tile)
         self.assertEqual(tile.room['live_start_ts'], start)
         self.assertTrue(tile._elapsed_timer.isActive())
+        tile.resize(620, 340)
         tile.set_controls_visible(True)
         self.assertFalse(tile.time_badge.isHidden())
 

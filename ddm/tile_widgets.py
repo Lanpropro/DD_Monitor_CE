@@ -193,7 +193,7 @@ class Tile(QFrame):
         # 左上角第二块浮标：主播名 + 直播间标题（跟在 LIVE 右边）
         self.title_badge = TitleBadge(self)
         self.title_badge.set_text(room.get("uname", ""), room.get("title", ""))
-        # 右下角浮标：直播时长
+        # 标题右侧浮标：直播时长
         self.time_badge = TimeBadge(self)
         self.time_badge.setVisible(False)
         self._elapsed_timer = QTimer(self)
@@ -710,9 +710,6 @@ class Tile(QFrame):
         """统一摆放：视频区、浮标、控制条、信息条。"""
         return self.presentation_control.layout_areas()
 
-    def _layout_time_badge(self) -> None:
-        return self.presentation_control.layout_time_badge()
-
     def _sync_stream_badge(self) -> bool:
         """收窄 / 显隐 LIVE 浮标，让它和右上角的控制条在同一行站得下。
 
@@ -874,8 +871,7 @@ class Tile(QFrame):
     def _elapsed_visible(self) -> bool:
         """直播时长浮标该不该露出来。
 
-        用户要求：它和 LIVE 浮标、标题、控制条一样**自动隐藏** —— 鼠标在格子上
-        才露，移开就跟着一起收（以前是只要在播就一直挂在右下角）。
+        和顶部的 LIVE 浮标、标题、控制条一起自动隐藏。
         """
         return self.state_control.elapsed_visible()
 

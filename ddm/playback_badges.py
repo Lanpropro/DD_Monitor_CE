@@ -136,7 +136,7 @@ class StreamBadge(BadgeSurface):
                              int(Qt.AlignVCenter | Qt.AlignLeft), self.viewers)
 
 class TimeBadge(BadgeSurface):
-    """画面右下角的直播时长浮标（和 LIVE 浮标同款样式）。"""
+    """直播间标题旁的时长浮标。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -164,8 +164,8 @@ class TimeBadge(BadgeSurface):
 
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(self.badge_path, theme.overlay_color("#15171c", "#F7F9FC"))
-        painter.setPen(theme.overlay_color("#d7dbe2", "#4A5565"))
+        painter.fillPath(self.badge_path, _top_badge_backing(self))
+        painter.setPen(_top_badge_color(self, "#eef1f5", "#4A5565"))
         painter.setFont(_badge_font())
         painter.drawText(self.rect(), int(Qt.AlignCenter), self.text)
 

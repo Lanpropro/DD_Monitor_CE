@@ -156,7 +156,6 @@ class TileControls:
         if host.bottom.qt_composited:
             host.bottom.setWindowOpacity(1.0 - host._bar_progress)
         host.bottom.setVisible(host._bar_progress < 1.0 or host._bar_target == 0.0)
-        host._layout_time_badge()
         if host.video_caption is not None:
             host.video_caption.sync_geometry()
         host.bottom.raise_()
@@ -186,8 +185,7 @@ class TileControls:
             host._layout_areas()
         else:
             host.bottom.sync_windowed_visibility()
-            host._sync_stream_badge()
-            host.time_badge.setVisible(host._elapsed_visible())
+            host.presentation_control.layout_status_badges()
             if visible:
                 host._layout_controls()
                 host.raise_overlays()
@@ -200,7 +198,6 @@ class TileControls:
             if host.property("fullscreen") or not host._normal_hover_active:
                 host._control_hover_timer.stop()
             host._set_control_hover(None)
-            host.title_badge.setVisible(False)   # 收起时标题一起收
             host._round_video()                  # 收起来就把视频遮罩补回圆角
 
     def set_control_hover(self, hovered: QPushButton | None) -> None:

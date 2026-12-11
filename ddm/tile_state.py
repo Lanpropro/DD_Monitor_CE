@@ -350,7 +350,7 @@ class TileState:
             host.room["viewers"] = viewers
         if not live:
             host.room.pop("online", None)      # 下播后旧的在线人数不能再留着显
-            host.stop_elapsed_timer()          # 右下角的时长浮标也立刻收掉
+            host.stop_elapsed_timer()
         host._refresh_badge()
         if previous_live != live:
             host._layout_cover()
@@ -592,8 +592,7 @@ class TileState:
     def elapsed_visible(self) -> bool:
         """直播时长浮标该不该露出来。
 
-        用户要求：它和 LIVE 浮标、标题、控制条一样**自动隐藏** —— 鼠标在格子上
-        才露，移开就跟着一起收（以前是只要在播就一直挂在右下角）。
+        和顶部的 LIVE 浮标、标题、控制条一起自动隐藏。
         """
         host = self.host
         return bool(not host.property('pictureInPicture') and host._overlay_visible
@@ -606,15 +605,17 @@ class TileState:
         host = self.host
         start = int(host.room.get("live_start_ts") or 0)
         if not start or not host.room.get("live"):
-            host.time_badge.setVisible(False)
-            host._elapsed_timer.stop()
+            self.stop_elapsed_timer()
             return
         seconds = max(0, int(time.time()) - start)
         hours, rest = divmod(seconds, 3600)
         minutes, secs = divmod(rest, 60)
         text = f"{hours}:{minutes:02d}:{secs:02d}"
+        previous_width = host.time_badge.width()
         host.time_badge.set_text(text)
-        host.time_badge.setVisible(host._elapsed_visible())
+        if host._overlay_visible and (host.time_badge.isHidden() or host.time_badge.width() != previous_width):
+            host.presentation_control.layout_status_badges()
+            host._update_quick_danmaku_mask()
 
     def start_elapsed_timer(self) -> None:
         host = self.host
@@ -625,4 +626,6 @@ class TileState:
     def stop_elapsed_timer(self) -> None:
         host = self.host
         host._elapsed_timer.stop()
-        host.time_badge.setVisible(False)
+        if not host.time_badge.isHidden():
+            host.presentation_control.layout_status_badges()
+            host._update_quick_danmaku_mask()

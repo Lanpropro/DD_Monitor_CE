@@ -371,7 +371,7 @@ class TilePresentation:
         host.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
         host.controls.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
         overlay = fullscreen or windowed_overlay
-        for badge in (host.stream_badge, host.title_badge):
+        for badge in (host.stream_badge, host.title_badge, host.time_badge):
             if bool(badge.property('transparentPlaybackBadge')) != overlay:
                 badge.setProperty('transparentPlaybackBadge', overlay)
                 badge.refresh_theme()
@@ -406,7 +406,6 @@ class TilePresentation:
         else:
             bar_y, bar_height = video_height, max(1, height - video_height - inset)
         host.bottom.set_tile_geometry(bar_x, bar_y, bar_width, bar_height)
-        host._layout_time_badge()
         host.video_danmaku.setGeometry(host.video.geometry())
         if host.video_caption is not None:
             host.video_caption.sync_geometry()
@@ -437,7 +436,6 @@ class TilePresentation:
         host.stream_badge.move(origin.x() + 10, origin.y() + 8)
         host._layout_controls()
         self.layout_status_badges()
-        host.time_badge.setVisible(host._elapsed_visible())
 
     def layout_status_badges(self) -> None:
         host = self.host
@@ -449,26 +447,28 @@ class TilePresentation:
         # 浮标的宽度和显隐只由 _sync_stream_badge() 决定 —— 别在这里再写一套
         # 「if overlay: setVisible(...)」，那样 overlay 收起来时它就不受控了
         # （放不下的浮标会一直露着，压住右上角控制条）。
-        host._sync_stream_badge()
-        # 标题浮标紧跟在 LIVE 右边，剩下的宽度让给控制条那一行
+        show_stream = host._sync_stream_badge()
+        gap = 6
+        row_y = host.stream_badge.y()
         controls = host.controls.layout_rect
-        controls_left = video_right - 10 if controls.y() - host.stream_badge.y() > 12 else controls.x()
-        title_left = host.stream_badge.x() + host.stream_badge.width() + 6
-        room = max(0, controls_left - title_left - 8)
-        show_title = (bool(host.room.get("uname")) and room >= 110 and host._overlay_visible
-                      and not host.property("pictureInPicture"))
+        controls_left = video_right - 10 if controls.y() - row_y > 12 else controls.x()
+        limit = controls_left - 8
+        x = host.stream_badge.x() + (host.stream_badge.width() + gap if show_stream else 0)
+        room = limit - x
+        min_title_width = 110
+        elapsed = host._elapsed_visible()
+        show_title = (bool(host.room.get('uname')) and room >= min_title_width
+                      and host._overlay_visible and not host.property('pictureInPicture'))
         if show_title:
-            host.title_badge.set_max_width(room)
-            host.title_badge.move(title_left, host.stream_badge.y())
+            alongside_time = room - host.time_badge.width() - gap
+            host.title_badge.set_max_width(alongside_time if elapsed and alongside_time >= min_title_width else room)
+            host.title_badge.move(x, row_y)
+            x += host.title_badge.width() + gap
         host.title_badge.setVisible(show_title)
-
-    def layout_time_badge(self) -> None:
-        host = self.host
-        video_right = host.video.geometry().right() + 1
-        bottom = min(host.video.geometry().bottom() + 1, host.bottom.layout_top)
-        origin = host.video.pos() if host.property('videoAdapted') else host.rect().topLeft()
-        host.time_badge.move(max(origin.x() + 10, video_right - host.time_badge.width() - 10),
-                             max(origin.y() + 8, bottom - host.time_badge.height() - 10))
+        show_time = elapsed and x + host.time_badge.width() <= limit
+        if show_time:
+            host.time_badge.move(x, row_y)
+        host.time_badge.setVisible(show_time)
 
     def sync_stream_badge(self) -> bool:
         """收窄 / 显隐 LIVE 浮标，让它和右上角的控制条在同一行站得下。
@@ -585,10 +585,15 @@ class TilePresentation:
             x += button.width() + 6
         width = x - 6
         origin = host.video.pos() if host.property('videoAdapted') else host.rect().topLeft()
-        host.controls.set_tile_geometry(origin.x() + max(10, host.video.width() + 1 - width - 10),
-                                        origin.y() + 8, width, theme.TILE_CONTROL_HEIGHT)
+        rect = QRect(origin.x() + max(10, host.video.width() + 1 - width - 10), origin.y() + 8,
+                     width, theme.TILE_CONTROL_HEIGHT)
+        moved = rect != host.controls.layout_rect
+        host.controls.set_tile_geometry(*rect.getRect())
         host._update_controls_mask()
         host.controls.sync_windowed_visibility()
+        if moved and host._overlay_visible:
+            self.layout_status_badges()
+            host._update_quick_danmaku_mask()
 
     def refresh_overlay_masks(self) -> None:
         """所有原生浮层都要重新换算遮罩，文字不变时 Qt 不会自动更新它。"""
