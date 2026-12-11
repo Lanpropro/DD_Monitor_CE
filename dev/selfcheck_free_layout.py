@@ -2617,6 +2617,98 @@ class PlaybackWallTests(unittest.TestCase):
         w.window_layout.on_layout_changed('2x2')
         self.assertTrue(tools.isHidden())
 
+    def test_drawing_draft_moves_the_video_surface_and_resizes_its_visible_edge(self):
+        host = self.host(2, '2x2')
+        first = Pane('画面', 1, (100, 100, 580, 600))
+        second = Pane('画面', 2, (760, 600, 960, 940))
+        key, _, _ = self.save_design(host, [first, second])
+        self.assertTrue(host.layout_presets.apply(key))
+        tiles = list(host.wall.tiles)
+        tile = tiles[0]
+        player = host.players[tile] = Mock(video_fits_16_9=True)
+        editor = self.open_drawing_draft(host)
+        interaction = host.wall._border_interaction
+
+        def drag(receiver, start, offset, *, cancel=False):
+            end = start + offset
+            QTest.mousePress(receiver, Qt.LeftButton, pos=start)
+            move = QMouseEvent(QEvent.MouseMove, QPointF(end), QPointF(receiver.mapToGlobal(end)),
+                               Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
+            QApplication.sendEvent(receiver, move)
+            interaction.flush()
+            if cancel:
+                QTest.keyClick(receiver, Qt.Key_Escape)
+                self.assertIsNone(interaction.drag)
+            QTest.mouseRelease(receiver, Qt.LeftButton, pos=end)
+            APP.processEvents()
+
+        with patch.object(host.sidebar.drag_session, 'start') as swap:
+            drag(tile.video, tile.video.rect().center(), QPoint(38, 22))
+        swap.assert_not_called()
+        moved_pane = host.wall.free_page.panes[0]
+        self.assertGreater(moved_pane.box[0], first.box[0])
+        self.assertGreater(moved_pane.box[1], first.box[1])
+        self.assertEqual(moved_pane.box[2] - moved_pane.box[0], first.box[2] - first.box[0])
+        self.assertEqual(moved_pane.box[3] - moved_pane.box[1], first.box[3] - first.box[1])
+        self.assertEqual(host.wall.tiles, tiles)
+        self.assertIs(host.players[tile], player)
+
+        self.assertEqual(editor.pane_actions.indexOf(editor.live.lock),
+                         editor.pane_actions.indexOf(editor.duplicate) + 1)
+        self.assertEqual(editor.live.lock.text(), '')
+        self.assertEqual(editor.live.lock.toolTip(), '锁定格子')
+        editor.live.lock.click()
+        self.assertEqual(editor.live.lock.toolTip(), '解锁格子')
+        drag(tile.video, tile.video.rect().center(), QPoint(27, -12))
+        self.assertEqual(host.wall.free_page.panes[0].box, moved_pane.box)
+        editor.live.lock.click()
+
+        editor.set_drawing_ratio(4 / 3)
+        editor.aspect_lock.setChecked(True)
+        host.settings['video_fit'] = True
+        tile.set_video_active(True)
+        tile.presentation_control.sync_video_fit()
+        APP.processEvents()
+        self.assertTrue(tile.property('videoAdapted'))
+        previous = tile.geometry()
+        old_video = tile.video.geometry()
+        self.assertGreater(old_video.y(), 0)
+        point = QPoint(tile.video.width() // 2, tile.video.height() - 7)
+        drag(tile.video, point, QPoint(0, 38))
+        scaled = tile.geometry()
+        self.assertGreater(scaled.height(), previous.height() + 20)
+        self.assertGreater(scaled.width(), previous.width())
+        self.assertAlmostEqual(scaled.width() / scaled.height(), previous.width() / previous.height(), delta=.015)
+
+        editor.aspect_lock.setChecked(False)
+        right = QPoint(tile.video.width() - 7, tile.video.height() // 2)
+        drag(tile.video, right, QPoint(24, 0))
+        self.assertGreater(tile.width(), scaled.width())
+        self.assertEqual(tile.height(), scaled.height())
+        right = QPoint(tile.width() - 2, tile.height() // 2)
+        drag(host.wall._pane_borders[tile], right, QPoint(2000, 0))
+        self.assertGreater(tile.width(), scaled.width() + 24)
+        self.assertLessEqual(tile.geometry().right(), host.wall._corner_area().right())
+        self.assertEqual(host.wall.free_page.panes[1], second)
+        self.assertEqual(host.wall.tiles, tiles)
+        self.assertIs(host.players[tile], player)
+
+        editor.drawer.toggle.click()
+        self.assertTrue(interaction.drawing_active)
+        before = host.wall.free_page.panes
+        drag(tile.video, tile.video.rect().center(), QPoint(0, -22), cancel=True)
+        self.assertEqual(host.wall.free_page.panes, before)
+        drag(tile.video, tile.video.rect().center(), QPoint(0, -22))
+        self.assertLess(host.wall.free_page.panes[0].box[1], before[0].box[1])
+        editor.cancel()
+        self.assertFalse(interaction.drawing_active)
+        if APP.platformName() != 'windows':
+            before = host.wall.free_page.panes
+            with patch.object(host.sidebar.drag_session, 'start') as swap:
+                drag(tile.video, tile.video.rect().center(), QPoint(0, -22))
+            swap.assert_called_once()
+            self.assertEqual(host.wall.free_page.panes, before)
+
     def test_live_tools_convert_selected_video_without_moving_the_other_room(self):
         host = self.host(2, '2x2')
         left = Pane('画面', 1, (0, 0, 600, 1000))

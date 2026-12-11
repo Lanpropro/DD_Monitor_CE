@@ -115,9 +115,9 @@ class LiveWallEditing(QObject):
         self.handle = MoveHandle(wall)
         self.target = None
         self.draft_tiles = ()
-        row = editor.drawer.commands
-        self.lock = editor.button(row, '锁定格子', self.toggle_lock)
-        self.exchange = editor.button(row, '与画面格换位', self.open_exchange_menu)
+        self.lock = editor.icon_button(editor.pane_actions, '锁定格子', 'unlock', self.toggle_lock)
+        self.lock.setCheckable(True)
+        self.exchange = editor.button(editor.drawer.commands, '与画面格换位', self.open_exchange_menu)
         editor.pick.setText('点选画面格边框')
         editor.drawer.toggle.toggled.connect(self.drawer_toggled)
         editor.destroyed.connect(self.canvas.deleteLater)
@@ -133,11 +133,13 @@ class LiveWallEditing(QObject):
     def presentation(self):
         return self.wall.layout_control.free_presentation(self.wall._corner_area())
 
-    def being_shown(self):
-        return (self.editor.isVisible() and self.editor.drawer.isVisible()
-                and self.editor.drawer.toggle.isChecked() and self.wall.isVisible()
-                and not self.editor.host.sidebar.collapsed and self.wall.fullscreen_tile is None
+    def editing_wall(self):
+        return (self.editor.isVisible() and self.wall.isVisible() and self.wall.fullscreen_tile is None
                 and self.wall.picture_in_picture_tiles is None)
+
+    def being_shown(self):
+        return (self.editing_wall() and self.editor.drawer.isVisible()
+                and self.editor.drawer.toggle.isChecked() and not self.editor.host.sidebar.collapsed)
 
     def configure_canvas(self):
         editor, canvas, wall = self.editor, self.canvas, self.wall
@@ -152,9 +154,15 @@ class LiveWallEditing(QObject):
         editor.add_video.setEnabled(page.video_count < 16)
 
     def shown(self):
+        self.wall._border_interaction.drawing = self
         draft = self.editor.drawing_draft
         self.editor.name.setText(draft.name if draft else self.wall.free_page.name)
         self.refresh()
+
+    def detach(self):
+        if self.wall._border_interaction.drawing is self:
+            self.wall._border_interaction.drawing = None
+        self.hidden()
 
     def hidden(self):
         self.wall._cancel_border_drag()
@@ -206,8 +214,14 @@ class LiveWallEditing(QObject):
         self.editor.sync(index, selection)
 
     def selection_changed(self, index, pane):
+        locked = bool(pane and pane.locked)
+        label = '解锁格子' if locked else '锁定格子'
         self.lock.setEnabled(pane is not None)
-        self.lock.setText('解锁格子' if pane and pane.locked else '锁定格子')
+        self.lock.kind = 'lock' if locked else 'unlock'
+        self.lock.setChecked(locked)
+        self.lock.setToolTip(label)
+        self.lock.setAccessibleName(label)
+        self.lock.update()
         chat = pane is not None and pane.kind == '弹幕'
         self.exchange.setVisible(chat)
         self.exchange.setEnabled(chat and not pane.locked)

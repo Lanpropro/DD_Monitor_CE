@@ -109,14 +109,33 @@ class FreePage:
 
         return [replace(p, box=(x(p.box[0]), y(p.box[1]), x(p.box[2]), y(p.box[3]))) for p in panes]
 
-    def resized(self, cell, edges, delta, area, portrait, proportional):
+    def resized(self, cell, edges, delta, area, portrait, proportional, *, clamp=False):
         board = self.board(area, portrait, self.aspect) if self.fitted else QRectF(area)
         if board.isEmpty():
             return None
         gesture = 'move' if edges == 'move' else ''.join(edge[0] for edge in edges)
-        panes = moved(self.panes, cell, gesture,
-                      round(delta.x()*SIZE/board.width()), round(delta.y()*SIZE/board.height()), proportional)
-        return None if problem(panes) else replace(self, panes=tuple(panes))
+        dx = round(delta.x() * SIZE / board.width())
+        dy = round(delta.y() * SIZE / board.height())
+        panes = moved(self.panes, cell, gesture, dx, dy, proportional)
+        if not problem(panes):
+            return replace(self, panes=tuple(panes))
+        if not clamp:
+            return None
+
+        # Keep the last usable geometry when the cursor passes the wall or a neighbour.
+        steps = max(abs(dx), abs(dy))
+        low, high = 1, steps - 1
+        best = self.panes
+        while low <= high:
+            step = (low + high) // 2
+            candidate = moved(self.panes, cell, gesture, round(dx * step / steps),
+                              round(dy * step / steps), proportional)
+            if problem(candidate):
+                high = step - 1
+            else:
+                best = tuple(candidate)
+                low = step + 1
+        return replace(self, panes=best)
 
     def video_as_chat(self, cell):
         video = self.panes[cell]

@@ -323,7 +323,12 @@ class FreeLayoutEditor(QDialog):
         side.addSpacing(6)
         side = self.tool_block()
         self.detail = QLabel(objectName='SettingsSectionTitle')
-        side.addWidget(self.detail)
+        if live:
+            self.pane_actions = QHBoxLayout()
+            self.pane_actions.addWidget(self.detail, 1)
+            side.addLayout(self.pane_actions)
+        else:
+            side.addWidget(self.detail)
         self.geometry_fields = PaneGeometryFields()
         self.geometry_fields.submitted.connect(self.apply_geometry)
         side.addWidget(self.geometry_fields)
@@ -332,7 +337,8 @@ class FreeLayoutEditor(QDialog):
         actions = self.drawer.commands if on_wall else QHBoxLayout()
         if not on_wall:
             side.addLayout(actions)
-        self.duplicate = self.icon_button(actions, '复制格子', 'copy', self.duplicate_selected)
+        self.duplicate = self.icon_button(self.pane_actions if live else actions, '复制格子', 'copy',
+                                          self.duplicate_selected)
         self.delete = self.icon_button(actions, '移除', 'clear', self.delete_selected)
         self.undo_button = self.icon_button(actions, '撤销', 'undo', self.undo)
         self.preview = self.icon_button(actions, '锁定预览', 'eye', self.lock)
@@ -452,7 +458,7 @@ class FreeLayoutEditor(QDialog):
     def hideEvent(self, event):
         if self.on_wall:
             if self.live:
-                self.live.hidden()
+                self.live.detach()
             if self.cards is not None:
                 drag = self.host.sidebar.drag_session
                 if drag.source is self.cards.map:
@@ -725,7 +731,7 @@ class FreeLayoutEditor(QDialog):
                                         for h in self.history)
                                     and not self.canvas.locked)
         issue = problem(self.panes)
-        self.hint.setText('点击格子边框选中，拖动边角或移动手柄。' if self.live else
+        self.hint.setText('拖动画面移动，拖边缘或角落缩放。' if self.live else
                           '再点眼睛图标可继续编辑' if self.canvas.locked else
                           f'保存前需调整 · {issue}' if issue else
                           'Ctrl 多选，Alt 横移或竖移，Shift 等比缩放。')

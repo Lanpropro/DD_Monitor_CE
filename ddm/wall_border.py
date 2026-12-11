@@ -70,12 +70,18 @@ class WallPaneBorder(BadgeSurface):
                 "top": QRect(0, 0, width, self.RADIUS),
                 "bottom": QRect(0, height - self.RADIUS, width, self.RADIUS)}[edge]
 
-    def edges_at(self, point):
-        horizontal = "left" if point.x() < self.CORNER else (
-            "right" if point.x() >= self.width() - self.CORNER else None)
-        vertical = "top" if point.y() < self.CORNER else (
-            "bottom" if point.y() >= self.height() - self.CORNER else None)
-        return {edge: self.targets[edge] for edge in (horizontal, vertical) if edge in self.targets}
+    def edges_at(self, point, *, area=None, margin=None):
+        area = self.rect() if area is None else area
+        if not area.contains(point):
+            return {}
+        limit = self.CORNER if margin is None else margin
+        horizontal = min(limit, area.width() // 2)
+        vertical = min(limit, area.height() // 2)
+        side = "left" if point.x() - area.left() < horizontal else (
+            "right" if area.right() - point.x() < horizontal else None)
+        end = "top" if point.y() - area.top() < vertical else (
+            "bottom" if area.bottom() - point.y() < vertical else None)
+        return {edge: self.targets[edge] for edge in (side, end) if edge in self.targets}
 
     def set_highlights(self, rectangles):
         if self.highlights != rectangles:
@@ -84,7 +90,7 @@ class WallPaneBorder(BadgeSurface):
 
     def mouseMoveEvent(self, event):
         if self.wall._border_drag is not None and self.wall._border_drag["border"] is self:
-            self.wall._border_drag['proportional'] = bool(event.modifiers() & Qt.ShiftModifier)
+            self.wall._border_interaction.set_resize_modifiers(event.modifiers())
             self.wall._move_border_drag(event.globalPosition().toPoint())
         else:
             self.hover_edges = self.edges_at(event.position().toPoint())
@@ -109,7 +115,7 @@ class WallPaneBorder(BadgeSurface):
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton:
             if self.wall._border_drag:
-                self.wall._border_drag['proportional'] = bool(event.modifiers() & Qt.ShiftModifier)
+                self.wall._border_interaction.set_resize_modifiers(event.modifiers())
             self.wall._finish_border_drag(self, event.globalPosition().toPoint())
             event.accept()
         else:
@@ -231,6 +237,7 @@ class WallBorderInteraction(QObject):
         self.hover_border = None
         self.hover_edges = {}
         self.drag = None
+        self.drawing = None
         self.pending = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -258,8 +265,9 @@ class WallBorderInteraction(QObject):
             return
         if self.wall.free_page:
             widgets = self.wall._preset_widgets()
-            cell = next(i for i, w in widgets.items() if w is border.parentWidget())
-            self.begin_free(border, cell, edges, position)
+            cell = next((i for i, w in widgets.items() if w is border.parentWidget()), None)
+            if cell is not None:
+                self.begin_free(border, cell, edges, position)
             return
         self.cancel()
         tree, weights, widgets, minimum, defaults = self.wall._border_model()
@@ -296,8 +304,45 @@ class WallBorderInteraction(QObject):
             return
         self.drag = dict(border=owner, edges=edges, origin=position, cell=cell, page=displayed,
                          collapsed=displayed is not wall.free_page, area=area, dividers=wall._divider_rects,
-                         candidate=None, proportional=False)
+                         candidate=None, proportional=False, drawing=self.drawing_active)
         owner.setFocus(Qt.MouseFocusReason)
+
+    @property
+    def drawing_active(self):
+        return self.drawing is not None and self.drawing.editing_wall()
+
+    def set_resize_modifiers(self, modifiers):
+        if self.drag is not None and 'page' in self.drag:
+            self.drag['proportional'] = bool(modifiers & Qt.ShiftModifier or
+                                             self.drawing_active and self.drawing.canvas.aspect_locked)
+
+    def move_tile(self, tile, receiver, start, event):
+        if not self.drawing_active or not event.buttons() & Qt.LeftButton:
+            return False
+        position = event.globalPosition().toPoint()
+        if not self.dragging_tile(tile):
+            if start is None or (tile.mapFromGlobal(position) - start).manhattanLength() < QApplication.startDragDistance():
+                return False
+            cell = self.wall.pane_danmaku.cell_for_tile(tile)
+            if cell is None:
+                return False
+            border = self.wall._pane_borders.get(tile)
+            area = tile.video.geometry() if receiver is tile.video and tile.video.isVisible() else tile.rect()
+            edges = border.edges_at(start, area=area, margin=9) if border else {}
+            self.begin_free(receiver, cell, edges or 'move', tile.mapToGlobal(start))
+        self.set_resize_modifiers(event.modifiers())
+        self.move(position)
+        return True
+
+    def dragging_tile(self, tile):
+        return self.drag is not None and self.drag['border'] in (tile, tile.video)
+
+    def finish_tile(self, tile, event):
+        if not self.dragging_tile(tile):
+            return False
+        self.set_resize_modifiers(event.modifiers())
+        self.finish(self.drag['border'], event.globalPosition().toPoint())
+        return True
 
     def move(self, position):
         if self.drag is None:
@@ -314,7 +359,7 @@ class WallBorderInteraction(QObject):
         if page := state.get('page'):
             portrait = self.wall.layout_id.endswith(':portrait')
             candidate = page.resized(state['cell'], state['edges'], position - state['origin'],
-                                     state['area'], portrait, state['proportional'])
+                                     state['area'], portrait, state['proportional'], clamp=state['drawing'])
             state['candidate'] = candidate
             if not show_guides:
                 return
