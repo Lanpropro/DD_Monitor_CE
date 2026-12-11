@@ -300,7 +300,12 @@ class DrawerHandle(QAbstractButton):
             # Keep the handle under the pointer during the double-click interval.
             self.setDown(False)
             self.press_at = None
-            self.single_click.start(QApplication.doubleClickInterval())
+            if self.single_click.isActive():
+                # Two rapid clicks can hit the handle outside Qt's double-click distance.
+                self.single_click.stop()
+                self.drawer.toggle_full_extent()
+            else:
+                self.single_click.start(QApplication.doubleClickInterval())
             event.accept()
             return
         self.press_at = None

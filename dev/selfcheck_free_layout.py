@@ -1953,6 +1953,40 @@ class PlaybackWallTests(unittest.TestCase):
                             self.assertEqual(drawer.extent(), 0)
                     editor.cancel()
 
+    def test_two_clicks_on_the_drawer_handle_expand_and_collapse_while_editing_a_pane(self):
+        w = self.host(0, '2x2')
+        w.resize(1500, 1000)
+        panes = [Pane('画面', 1, (0, 0, 660, 660)), Pane('画面', 2, (670, 0, 1000, 660))]
+        key, _, _ = self.save_design(w, panes)
+        w.sidebar.open_layout_picker()
+        w.sidebar._picker._open_free_layout(key=key)
+        editor = w.plugins._workspace_pages.active[1]
+        drawer, handle = editor.drawer, editor.drawer.toggle
+        window = w.windowHandle()
+        QTest.qWait(20)
+        selected = editor.canvas.tile_rect(panes[0].box).center().toPoint()
+        QTest.mouseClick(window, Qt.LeftButton, pos=editor.canvas.mapTo(w, selected))
+        self.assertEqual(editor.canvas.indices, {0})
+        standard = drawer.extent()
+
+        for expanded in (True, False, True):
+            first = handle.rect().center()
+            second = first + QPoint(APP.styleHints().mouseDoubleClickDistance() + 2, 0)
+            for point in (first, second):
+                pos = handle.mapTo(w, point)
+                self.assertIs(w.childAt(pos), handle)
+                QTest.mouseClick(window, Qt.LeftButton, pos=pos)
+            self.assertFalse(handle.single_click.isActive())
+            self.assertEqual(drawer.body.isVisible(), expanded)
+            if expanded:
+                self.assertGreater(drawer.extent(), standard)
+                self.assertEqual(drawer.extent(), drawer.full_extent())
+            else:
+                self.assertEqual(drawer.extent(), 0)
+            APP.processEvents()
+            self.assertEqual(editor.canvas.indices, {0})
+        editor.cancel()
+
     def test_drawer_slide_reverses_without_jumping(self):
         w = self.host(0, '2x2')
         with patch('ddm.motion.enabled', return_value=True):
