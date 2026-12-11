@@ -100,6 +100,8 @@
 
 [![DD监控室CE 贡献者](https://contrib.rocks/image?repo=Lanpropro/DD_Monitor_CE)](https://github.com/Lanpropro/DD_Monitor_CE/graphs/contributors)
 
+感谢 [Ding3L](https://github.com/Ding3L) 提出防熄屏需求并提供原始插件方案，功能已纳入软件本体。 [#327](https://github.com/Lanpropro/DD_Monitor_CE/issues/327)
+
 欢迎通过 [Issue](https://github.com/Lanpropro/DD_Monitor_CE/issues) 反馈问题，或提交 Pull Request 参与改进。
 
 ## 致谢与许可
