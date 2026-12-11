@@ -5,8 +5,10 @@ from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLab
                                QPushButton, QScrollArea, QSizePolicy, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from .danmaku_level_filter import MAX_LEVEL, identity, normalize_row, normalize_rules
+from .room_artwork import platform_icon
 from .settings_layout import SettingsSection
 from .settings_streamer_picker import StreamerPicker
+from .settings_streamer_undo import StreamerRemovalNotice
 from .ui import Avatar, ElidedLabel, NavigationButton, SegmentedControl, StepperControl, ToggleSwitch
 
 
@@ -125,13 +127,14 @@ class _RoomLevelCard(QFrame):
         self.avatars = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 9, 12, 9)
+        layout.setSpacing(8)
         header = QHBoxLayout()
         layout.addLayout(header)
         self.toggle = QToolButton(autoRaise=True, arrowType=Qt.RightArrow)
         header.addWidget(self.toggle)
         avatars = QWidget()
-        width = 32 + 23 * (len(members) - 1)
-        avatars.setFixedSize(width, 32)
+        width = 34 + 23 * (len(members) - 1)
+        avatars.setFixedSize(width, 34)
         for index, rid in enumerate(members):
             room = rooms.get(rid, {})
             name = room.get('name') or rid
@@ -143,18 +146,25 @@ class _RoomLevelCard(QFrame):
                 header.addWidget(avatar)
                 break
             button = self.avatars[rid] = QPushButton(avatars, objectName='StreamerStackAvatar')
-            button.setFixedSize(32, 32)
+            button.setFixedSize(34, 34)
             button.setCheckable(True)
             button.setAutoDefault(False)
             button.setAccessibleName(label)
             button.setToolTip(label)
-            button.setStyleSheet('QPushButton {border: 1px solid palette(mid); border-radius: 16px; '
+            button.setStyleSheet('QPushButton {border: 1px solid palette(mid); border-radius: 17px; '
                                  'background: palette(window);} QPushButton:checked, QPushButton:focus '
                                  '{border: 2px solid palette(highlight);}')
             button.move(index * 23, 0)
             avatar.setParent(button)
             avatar.setAttribute(Qt.WA_TransparentForMouseEvents)
-            avatar.move(3, 3)
+            avatar.move(4, 4)
+            logo = QLabel(button, objectName='StreamerAvatarPlatform')
+            logo.setAttribute(Qt.WA_TransparentForMouseEvents)
+            logo.setFixedSize(14, 14)
+            logo.setAlignment(Qt.AlignCenter)
+            logo.setStyleSheet('background: palette(window); border-radius: 7px;')
+            logo.setPixmap(platform_icon('bilibili').pixmap(12, 12))
+            logo.move(20, 20)
             button.clicked.connect(lambda _checked, room_id=rid: self.memberSelected.emit(room_id))
         if len(members) > 1:
             if width > 124:
@@ -172,8 +182,19 @@ class _RoomLevelCard(QFrame):
         self.remove = NavigationButton('移除方案', 'clear', self)
         self.remove.setAutoDefault(False)
         header.addWidget(self.remove)
-        self.summary = QLabel(objectName='SettingsHint')
-        self.summary.setWordWrap(True)
+        self.summary = QWidget()
+        summary = QHBoxLayout(self.summary)
+        summary.setContentsMargins(0, 0, 0, 0)
+        summary.setSpacing(14)
+        self.summary_values = {}
+        for key, label in (('medal', '粉丝牌'), ('glory', '直播荣耀')):
+            metric = QHBoxLayout()
+            metric.setSpacing(6)
+            metric.addWidget(QLabel(label, objectName='SettingsHint'))
+            value = self.summary_values[key] = ElidedLabel('')
+            value.setTextFormat(Qt.PlainText)
+            metric.addWidget(value, 1)
+            summary.addLayout(metric, 1)
         layout.addWidget(self.summary)
         self.controls = None
         self.show_selection(None)
@@ -195,20 +216,18 @@ class _RoomLevelCard(QFrame):
         self.toggle.setAccessibleName(f'展开或收起 {title} 的过滤方案')
         self.remove.setToolTip('移除整组主播方案' if whole_group else '移除该主播方案')
 
-    def show_summary(self, row):
-        medal = row.get('medal')
-        if medal is None:
-            medal_text = '跟随全局'
-        else:
-            parts = []
-            if medal['minimum']:
-                parts.append(f"{medal['minimum']} 级起")
-            if medal.get('hide_unworn'):
-                parts.append('隐藏未佩戴')
-            medal_text = '，'.join(parts) or '本房关闭'
-        glory = row.get('glory')
-        glory_text = '跟随全局' if glory is None else f'{glory} 级起' if glory else '本房关闭'
-        self.summary.setText(f'粉丝牌 {medal_text}　·　直播荣耀 {glory_text}')
+    def show_summary(self, row, defaults):
+        medal = row.get('medal', defaults.get('medal')) or {}
+        minimum = medal.get('minimum', 0)
+        medal_parts = [f'{minimum} 级起'] if minimum else []
+        if medal.get('hide_unworn'):
+            medal_parts.append('隐藏未佩戴')
+        glory = row.get('glory', defaults.get('glory', 0))
+        for key, state in (('medal', ' · '.join(medal_parts) or '关闭'),
+                           ('glory', f'{glory} 级起' if glory else '关闭')):
+            value = state if key in row else f'继承 · {state}'
+            self.summary_values[key].setText(value)
+            self.summary_values[key].setToolTip(value)
 
 
 class DanmakuLevelsEditor(QWidget):
@@ -216,12 +235,19 @@ class DanmakuLevelsEditor(QWidget):
     layoutChanged = Signal()
     profileAdded = Signal(QWidget)
 
-    def __init__(self, rules, streamer_rooms):
+    def __init__(self, rules, streamer_rooms, *, scroll):
         super().__init__()
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         self._rooms = {rid: room for key, room in (streamer_rooms or {}).items() if (rid := identity(key))}
         self.cards = {}
         self.room_section = None
+        self._removed = {}
+        self._removal_order = ()
+        self.undo_notice = StreamerRemovalNotice(scroll.parentWidget(), scroll)
+        scroll.parentWidget().installEventFilter(self.undo_notice)
+        self.undo_notice.undo_requested.connect(self._undo_removal)
+        self.undo_notice.entry_undo_requested.connect(self._undo_removal)
+        self.undo_notice.expired.connect(self._clear_removal)
         self.scope = SegmentedControl((('global', '全局'), ('room', '单独调整')), 'global')
         self.scope.setAccessibleName('应用范围')
         self._layout = QVBoxLayout(self)
@@ -258,12 +284,18 @@ class DanmakuLevelsEditor(QWidget):
         self.global_rules.load(self._rules.get('global', {}))
         if self.room_section is not None:
             with QSignalBlocker(self.merge):
-                self.merge.setChecked(self._rules.get('merge_identical', False))
+                self.merge.setChecked(self._rules.get('merge_identical', True))
             self._sync_cards(reload=True)
         self.layoutChanged.emit()
 
     def values(self):
         return normalize_rules(self._rules)
+
+    def reset(self):
+        self._clear_removal()
+        self.undo_notice.confirm(0)
+        self.set_rules({})
+        self.changed.emit()
 
     def _create_room_section(self):
         self.room_section = QWidget()
@@ -284,7 +316,7 @@ class DanmakuLevelsEditor(QWidget):
         heading.addWidget(QLabel('已配置的主播', objectName='SettingsSectionTitle'), 1)
         merge_label = QLabel('合并相同配置')
         self.merge = ToggleSwitch(merge_label.text())
-        self.merge.setChecked(self._rules.get('merge_identical', False))
+        self.merge.setChecked(self._rules.get('merge_identical', True))
         merge_label.setBuddy(self.merge)
         heading.addWidget(merge_label)
         heading.addWidget(self.merge)
@@ -306,6 +338,7 @@ class DanmakuLevelsEditor(QWidget):
             self.room_section.setVisible(room)
             if room:
                 self._sync_cards()
+        self.undo_notice.setVisible(room and self.undo_notice.timer.isActive())
         self.layoutChanged.emit()
 
     def _groups(self, rooms):
@@ -321,10 +354,10 @@ class DanmakuLevelsEditor(QWidget):
     def _card_for(self, rid):
         return next(card for group, card in self.cards.items() if rid in group)
 
-    def _sync_cards(self, *, reload=False):
+    def _sync_cards(self, *, reload=False, restore_expanded=()):
         rooms = self._rules.get('rooms', {})
         groups = self._groups(rooms)
-        expanded = set()
+        expanded = set(restore_expanded)
         selected = set()
         for group in tuple(self.cards):
             if group not in groups:
@@ -349,7 +382,7 @@ class DanmakuLevelsEditor(QWidget):
             if self._profiles.indexOf(card) != index:
                 self._profiles.insertWidget(index, card)
             row = rooms[card.targets[0]]
-            card.show_summary(row)
+            card.show_summary(row, self._rules.get('global', {}))
             if reload and card.controls is not None:
                 card.controls.load(row, self._rules.get('global', {}))
         self.empty.setVisible(not rooms)
@@ -362,12 +395,13 @@ class DanmakuLevelsEditor(QWidget):
         rooms[rid] = {}
         self._sync_cards()
         card = self._card_for(rid)
-        if len(card.members) > 1:
-            self._select_member(card, rid)
-        else:
-            self._expand(card, True)
+        self._expand(card, True)
         self.changed.emit()
         self.profileAdded.emit(card)
+        if rid in self._removed:
+            self._removed.pop(rid)
+            self._removal_order = tuple(key for key in self._removal_order if key != rid)
+            self._show_removal_notice()
 
     def _expand(self, card, expanded, *, refresh=True):
         card.expanded = expanded
@@ -389,18 +423,52 @@ class DanmakuLevelsEditor(QWidget):
             card.controls.load(self._rules['rooms'][card.targets[0]], self._rules.get('global', {}))
         self._expand(card, True)
 
-    def _remove_rooms(self, rooms):
-        for rid in rooms:
-            self._rules['rooms'].pop(rid)
+    def _remove_rooms(self, room_ids):
+        rooms = self._rules['rooms']
+        self._removal_order = tuple(dict.fromkeys((*self._removal_order, *rooms)))
+        for rid in room_ids:
+            self._removed[rid] = rooms.pop(rid), self._card_for(rid).expanded
         self._sync_cards()
         self.changed.emit()
         self.layoutChanged.emit()
+        self._show_removal_notice()
+
+    def _undo_removal(self, room_id=None):
+        targets = tuple(self._removed) if room_id is None else (room_id,)
+        if not targets or any(rid not in self._removed for rid in targets):
+            return
+        rooms = self._rules.setdefault('rooms', {})
+        expanded = set()
+        for rid in targets:
+            row, was_expanded = self._removed.pop(rid)
+            rooms[rid] = row
+            if was_expanded:
+                expanded.add(rid)
+        order = dict.fromkeys((*self._removal_order, *rooms))
+        self._rules['rooms'] = {rid: rooms[rid] for rid in order if rid in rooms}
+        self._sync_cards(restore_expanded=expanded)
+        self.changed.emit()
+        self.layoutChanged.emit()
+        self._show_removal_notice(len(targets))
+
+    def _show_removal_notice(self, restored=0):
+        if self._removed:
+            rooms = {rid: {**self._rooms.get(rid, {}), 'name': self._rooms.get(rid, {}).get('name') or rid}
+                     for rid in self._removed}
+            self.undo_notice.present(rooms)
+        else:
+            self._clear_removal()
+            self.undo_notice.confirm(restored)
+
+    def _clear_removal(self):
+        self._removed.clear()
+        self._removal_order = ()
 
     def _edit_rooms(self, card, row):
         row = normalize_row(row)
         for rid in card.targets:
             self._rules['rooms'][rid] = row
-        card.show_summary(row)
+        card.show_summary(row, self._rules.get('global', {}))
         if self.merge.isChecked():
             self._regroup_timer.start(0)
         self.changed.emit()
@@ -408,8 +476,10 @@ class DanmakuLevelsEditor(QWidget):
     def _edit_global(self, row):
         self._rules['global'] = row
         for card in self.cards.values():
+            room = self._rules['rooms'][card.targets[0]]
+            card.show_summary(room, row)
             if card.controls is not None:
-                card.controls.load(self._rules['rooms'][card.targets[0]], row)
+                card.controls.load(room, row)
         self.changed.emit()
 
     def _merge_changed(self, checked):

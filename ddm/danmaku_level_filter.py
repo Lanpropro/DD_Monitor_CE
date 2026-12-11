@@ -43,8 +43,8 @@ def normalize_rules(value):
     if not isinstance(value, dict):
         return {}
     result = {}
-    if value.get('merge_identical') is True:
-        result['merge_identical'] = True
+    if isinstance(value.get('merge_identical'), bool):
+        result['merge_identical'] = value['merge_identical']
     defaults = normalize_row(value.get('global'))
     medal = defaults.get('medal', {})
     if medal and not (medal['minimum'] or medal.get('hide_unworn')):

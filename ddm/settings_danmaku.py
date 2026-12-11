@@ -263,7 +263,7 @@ class DanmakuSettingsPage(QWidget):
         self.blocking_columns.add_section('words', word_panel)
         self.blocking_columns.add_section('users', user_panel)
         blocking.grid.addWidget(self.blocking_columns, 0, 0, 1, 2)
-        self.bili_levels = DanmakuLevelsEditor(settings.get(BILI_LEVEL_SETTING), streamer_rooms)
+        self.bili_levels = DanmakuLevelsEditor(settings.get(BILI_LEVEL_SETTING), streamer_rooms, scroll=self.scroll)
         blocking.grid.addWidget(self.bili_levels, 1, 0, 1, 2)
 
         display = QWidget()
@@ -620,8 +620,7 @@ class DanmakuSettingsPage(QWidget):
         self.block_edit.setPlainText("")
         self.blocked_users.set_users([])
         self.blocked_users.changed.emit()
-        self.bili_levels.set_rules(config_module.DEFAULT_SETTINGS[BILI_LEVEL_SETTING])
-        self.bili_levels.changed.emit()
+        self.bili_levels.reset()
 
     def _selected_font_family(self) -> str:
         return self.font_box.currentText() if self.font_box.currentIndex() > 0 else ''

@@ -15,7 +15,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 from ddm import app as app_module, config, danmaku_actions, plugins, theme
 from ddm.danmaku_filter import event_blocked, manual_user_error, normalize_users, user_identity
 from ddm.danmaku_level_filter import SETTING as BILI_LEVEL_SETTING
@@ -593,8 +593,8 @@ class BlockingTests(unittest.TestCase):
             rule.minimum['glory'].setValue(8)
             first.toggle.click()
             self.assertFalse(first.summary.isHidden())
-            self.assertIn('粉丝牌 本房关闭', first.summary.text())
-            self.assertIn('直播荣耀 8 级起', first.summary.text())
+            self.assertEqual(first.summary_values['medal'].toolTip(), '关闭')
+            self.assertEqual(first.summary_values['glory'].toolTip(), '8 级起')
             self.assertTrue(rule.isHidden())
             editor.picker.search.setText('其他主播')
             QTest.keyClick(editor.picker.search, Qt.Key_Return)
@@ -604,6 +604,7 @@ class BlockingTests(unittest.TestCase):
 
             editor.global_rules.minimum['medal'].setValue(11)
             self.assertEqual(second.minimum['medal'].value(), 11)
+            self.assertEqual(editor.cards[('1002',)].summary_values['medal'].toolTip(), '继承 · 11 级起')
             self.assertFalse(rule.enabled['medal'].isChecked())
 
             editor.scope.buttons['global'].click()
@@ -726,12 +727,28 @@ class BlockingTests(unittest.TestCase):
             page.show()
             editor = page.bili_levels
             editor.scope.setValue('room')
-            self.assertEqual(len(editor.cards), 3)
-            editor.merge.click()
             group = ('1001', '1002')
+            self.assertTrue(editor.merge.isChecked())
+            self.assertEqual(set(editor.cards), {group, ('1003',)})
+            editor.merge.click()
+            self.assertEqual(len(editor.cards), 3)
+            disabled = editor.values()
+            self.assertIs(disabled['merge_identical'], False)
+            unmerged = DanmakuSettingsPage({BILI_LEVEL_SETTING: disabled})
+            try:
+                unmerged.bili_levels.scope.setValue('room')
+                self.assertFalse(unmerged.bili_levels.merge.isChecked())
+                self.assertEqual(len(unmerged.bili_levels.cards), 3)
+            finally:
+                unmerged.deleteLater()
+            editor.merge.click()
             self.assertEqual(set(editor.cards), {group, ('1003',)})
             card = editor.cards[group]
             self.assertEqual(editor._profiles.indexOf(card), 0)
+            APP.processEvents()
+            self.assertEqual(card.summary_values['medal'].toolTip(), '10 级起')
+            self.assertEqual(card.summary_values['glory'].toolTip(), '继承 · 关闭')
+            self.assertLess(card.summary_values['medal'].x(), card.summary_values['glory'].x())
             card.toggle.click()
             card.controls.minimum['medal'].setValue(12)
             QTest.qWait(30)
@@ -753,6 +770,25 @@ class BlockingTests(unittest.TestCase):
             self.assertNotIn('1002', editor.values()['rooms'])
             self.assertIn('1001', editor.values()['rooms'])
             self.assertIn('1003', editor.values()['rooms'])
+            notice = editor.undo_notice
+            self.assertEqual(notice.undo_button.text(), '撤回')
+            notice.undo_button.click()
+            self.assertEqual(list(editor.values()['rooms']), ['1001', '1002', '1003'])
+            card = editor.cards[group]
+            self.assertTrue(card.expanded)
+            if card.selected is not None:
+                card.avatars[card.selected].click()
+            card.remove.click()
+            self.assertEqual(set(editor.values()['rooms']), {'1003'})
+            self.assertEqual(notice.undo_button.text(), '全部撤回')
+            notice.expand_button.click()
+            notice.detail_rows['1001'].findChild(QPushButton).click()
+            self.assertEqual(set(editor.values()['rooms']), {'1001', '1003'})
+            self.assertEqual(notice.undo_button.text(), '撤回')
+            notice.undo_button.click()
+            self.assertEqual(list(editor.values()['rooms']), ['1001', '1002', '1003'])
+            self.assertEqual(editor.values()['rooms']['1002'], {'medal': {'minimum': 12}})
+            self.assertIn(group, editor.cards)
             reopened = DanmakuSettingsPage({BILI_LEVEL_SETTING: saved})
             try:
                 reopened.bili_levels.scope.setValue('room')
