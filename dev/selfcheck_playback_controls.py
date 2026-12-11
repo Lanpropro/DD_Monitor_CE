@@ -104,7 +104,8 @@ assert not any(name in sys.modules for name in (
                                  (width < height, width > height))
                 self.assertAlmostEqual(fitted.width() / fitted.height(), 16 / 9, delta=.005)
                 self.assertLessEqual((fitted.center() - full.center()).manhattanLength(), 1)
-                self.assertEqual(tile.bottom.layout_top, height - TILE_BAR_HEIGHT)
+                self.assertEqual(tile.bottom.layout_top, fitted.bottom() + 1)
+                self.assertEqual(tile.bottom.layout_rect.width(), fitted.width())
                 self.assertEqual(tile.video.mask().boundingRect(), tile.video.rect())
                 self.assertFalse(tile.video_danmaku.mask().contains(QPoint()))
                 self.assertEqual([c.isVisible() for c in tile.video_corners], [True] * 4)
@@ -142,6 +143,59 @@ assert not any(name in sys.modules for name in (
                 self.assertEqual(tile.video.geometry(), full)
                 self.assertFalse(tile.property('videoAdapted'))
                 self.assertEqual([c.isVisible() for c in tile.video_corners], [True, True, False, False])
+
+    def test_fitted_transparent_bars_share_material_and_stay_inside_video(self):
+        from ddm.tile_widgets import Tile
+        from ddm.widget_support import TILE_BAR_HEIGHT
+
+        tile = Tile({'room_id': '10', 'uname': 'fixture', 'live': True}, self.owner)
+        self.owner.layout().addWidget(tile)
+        self.owner.settings = {'windowed_transparent_controls': True, 'windowed_auto_hide_controls': True}
+        self.owner.players = {tile: SimpleNamespace(video_fits_16_9=True)}
+        self.owner.show()
+        tile.set_video_active(True)
+        tile.set_controls_visible(True)
+        for width, height in ((820, 380), (510, 715)):
+            self.owner.resize(width, height)
+            QApplication.processEvents()
+            frame = tile.video.geometry()
+            self.assertTrue(tile.controls.windowed_overlay and tile.bottom.windowed_overlay)
+            self.assertTrue(frame.contains(tile.controls.layout_rect))
+            self.assertEqual(tile.bottom.layout_rect,
+                             QRect(frame.x(), frame.bottom() + 1 - TILE_BAR_HEIGHT,
+                                   frame.width(), TILE_BAR_HEIGHT))
+            self.assertTrue(frame.contains(tile.bottom.layout_rect))
+            self.assertTrue(tile.stream_badge.property('transparentPlaybackBadge'))
+            self.assertTrue(tile.title_badge.property('transparentPlaybackBadge'))
+            self.assertTrue(all(button.property('overVideo') for button in
+                                (tile.quality_button, tile.reload_button, tile.close_button)))
+
+            surface = QImage(tile.controls.size(), QImage.Format_ARGB32_Premultiplied)
+            surface.fill(Qt.transparent)
+            with QPainter(surface) as painter:
+                tile.controls._render_badge(painter)
+            first, second = tile.quality_button.geometry(), tile.reload_button.geometry()
+            self.assertEqual(surface.pixelColor(first.center()).alpha(), theme.VIDEO_CONTROL_BACKING[3])
+            self.assertEqual(surface.pixelColor(first.right()+2, second.center().y()).alpha(), 0)
+            self.assertTrue(tile.controls.mask().contains(second.center()))
+            self.assertFalse(tile.controls.mask().contains(QPoint(first.right()+2, second.center().y())))
+            with patch('ddm.tile_controls.QCursor.pos', return_value=tile.mapToGlobal(frame.center())):
+                tile.set_controls_visible(False)
+                self.assertFalse(tile.controls.isVisible())
+                self.assertFalse(tile.bottom.controls_exposed())
+                self.assertEqual(tile.video.geometry(), frame)
+                tile.set_controls_visible(True)
+                self.assertTrue(tile.controls.isVisible())
+                self.assertTrue(tile.bottom.controls_exposed())
+
+        self.owner.settings['windowed_transparent_controls'] = False
+        tile._layout_areas()
+        frame = tile.video.geometry()
+        self.assertFalse(tile.controls.windowed_overlay or tile.bottom.windowed_overlay)
+        self.assertFalse(tile.quality_button.property('overVideo'))
+        self.assertFalse(tile.stream_badge.property('transparentPlaybackBadge'))
+        self.assertEqual(tile.bottom.layout_rect.topLeft(), QPoint(frame.x(), frame.bottom() + 1))
+        self.assertEqual(tile.bottom.layout_rect.width(), frame.width())
 
     def test_zero_volume_draws_mute_icon_without_changing_explicit_mute(self):
         from ddm.tile_widgets import Tile
@@ -614,9 +668,10 @@ assert not any(name in sys.modules for name in (
                     pressed = surfaces.values(button, overrides={'hover': True, 'pressed': True})
                     if button.parentWidget() is tile.controls:
                         disabled = surfaces.values(button, overrides={'disabled': True})
-                        self.assertEqual(idle['background'], '#15171c')
-                        self.assertEqual(hover['background'], '#282c33')
-                        self.assertEqual(pressed['background'], '#1d2026')
+                        colors = ('#F0F3F8', '#E7EFF7', '#CFE4F2') if mode == 'light' else (
+                            '#15171c', '#282c33', '#1d2026')
+                        self.assertEqual(tuple(style['background'] for style in (idle, hover, pressed)), colors)
+                        self.assertEqual(button.icon_color().name(), '#202630' if mode == 'light' else '#e7ebf0')
                         self.assertEqual(disabled['background'], idle['background'])
                         for style in (idle, hover, pressed, disabled):
                             self.assertEqual(style['border'], 'none')

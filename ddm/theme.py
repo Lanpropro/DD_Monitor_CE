@@ -457,9 +457,9 @@ def _conditional_light_style(style):
 def _tile_button_style(selector, overlay, light):
     ink = '#202630' if light else '#e7ebf0'
     rgb = '32, 38, 48' if light else '231, 235, 240'
-    idle = '#15171c' if overlay else 'transparent'
-    hover = '#282c33' if overlay else f'rgba({rgb}, 0.15)'
-    pressed = '#1d2026' if overlay else f'rgba({rgb}, 0.27)'
+    idle = ('#F0F3F8' if light else '#15171c') if overlay else 'transparent'
+    hover = ('#E7EFF7' if light else '#282c33') if overlay else f'rgba({rgb}, 0.15)'
+    pressed = ('#CFE4F2' if light else '#1d2026') if overlay else f'rgba({rgb}, 0.27)'
     return f'''
         {selector}, {selector}:checked {{background: {idle}; color: {ink}; border: none;}}
         {selector}:!disabled:hover, {selector}[hovered="true"]:!disabled,
@@ -467,7 +467,7 @@ def _tile_button_style(selector, overlay, light):
             background: {hover}; color: {ink};
         }}
         {selector}:!disabled:pressed {{background: {pressed}; color: {ink};}}
-        {selector}[overVideo="true"] {{color: #ffffff;}}
+        {selector}[overVideo="true"] {{background: transparent; color: #ffffff;}}
         {selector}[overVideo="true"]:!disabled:hover, {selector}[overVideo="true"][hovered="true"]:!disabled,
         {selector}[overVideo="true"][playbackPopupOpen="true"]:!disabled {{
             background: rgba(231, 235, 240, 0.15); color: #ffffff;
@@ -479,6 +479,7 @@ def _tile_button_style(selector, overlay, light):
         {selector}[overVideo="true"][recording="true"]:!disabled {{color: #fb7299;}}
         {selector}:disabled {{background: {idle}; color: palette(placeholder-text);}}
         {selector}[refreshing="true"]:disabled {{background: {idle if overlay else hover};}}
+        {selector}[overVideo="true"]:disabled {{background: transparent;}}
     '''
 
 
@@ -488,7 +489,8 @@ def _light_style(widget):
         selector = f'#{name}[tileButton="true"]'
         parent = widget.parentWidget()
         if parent is not None and parent.objectName() == 'TileControls':
-            return _tile_button_style(selector, True, False)
+            return (_tile_button_style(selector + '[appearanceLight="false"]', True, False) +
+                    _tile_button_style(selector + '[appearanceLight="true"]', True, True))
         return (_tile_button_style(selector + '[appearanceLight="false"]', False, False) +
                 _tile_button_style(selector + '[appearanceLight="true"]', False, True))
     if name == 'TileToggle':

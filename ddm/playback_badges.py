@@ -30,6 +30,16 @@ def _badge_font() -> QFont:
     font.setPixelSize(theme.FONT_CONTROL)
     return font
 
+def _top_badge_color(badge, dark, light):
+    return QColor(dark) if badge.property('transparentPlaybackBadge') else theme.overlay_color(dark, light)
+
+
+def _top_badge_backing(badge):
+    if badge.property('transparentPlaybackBadge'):
+        return QColor(*theme.VIDEO_CONTROL_BACKING)
+    return theme.overlay_color('#15171c', '#F7F9FC')
+
+
 class StreamBadge(BadgeSurface):
     """画面左上角的浮标：左侧同心圆环，右边是 LIVE 和直播间人数。"""
 
@@ -103,25 +113,25 @@ class StreamBadge(BadgeSurface):
 
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(self.badge_path, theme.overlay_color("#15171c", "#F7F9FC"))
+        painter.fillPath(self.badge_path, _top_badge_backing(self))
         dot = HOLE_MARGIN + HOLE_SIZE / 2
         center = QPointF(dot, BADGE_HEIGHT / 2)
         painter.setPen(QPen(QColor("#7b828c"), 2))
         painter.setBrush(Qt.NoBrush)
         painter.drawEllipse(center, HOLE_SIZE / 2 - 1, HOLE_SIZE / 2 - 1)
-        painter.setBrush(theme.overlay_color("#fb7299", "#B93665") if self.live else QColor("#7b828c"))
+        painter.setBrush(_top_badge_color(self, "#fb7299", "#B93665") if self.live else QColor("#7b828c"))
         painter.setPen(Qt.NoPen)
         painter.drawEllipse(center, 4.5, 4.5)
         font = _badge_font()
         painter.setFont(font)
         metrics = QFontMetrics(font)
         x = float(HOLE_MARGIN * 2 + HOLE_SIZE + 6)
-        painter.setPen(theme.overlay_color("#fb7299", "#B93665"))
+        painter.setPen(_top_badge_color(self, "#fb7299", "#B93665"))
         painter.drawText(QRectF(x, 0, 120, BADGE_HEIGHT),
                          int(Qt.AlignVCenter | Qt.AlignLeft), self._text())
         if self.live and self.viewers:
             x += metrics.horizontalAdvance(self._text()) + 8
-            painter.setPen(theme.overlay_color("#e6e9ef", "#202630"))
+            painter.setPen(_top_badge_color(self, "#e6e9ef", "#202630"))
             painter.drawText(QRectF(x, 0, 120, BADGE_HEIGHT),
                              int(Qt.AlignVCenter | Qt.AlignLeft), self.viewers)
 
@@ -451,15 +461,15 @@ class TitleBadge(BadgeSurface):
 
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(self.badge_path, theme.overlay_color("#15171c", "#F7F9FC"))
+        painter.fillPath(self.badge_path, _top_badge_backing(self))
         metrics = self.fontMetrics()
         x = 10
-        painter.setPen(theme.overlay_color("#eef1f5", "#202630"))
+        painter.setPen(_top_badge_color(self, "#eef1f5", "#202630"))
         painter.drawText(QRectF(x, 0, self.width(), BADGE_HEIGHT),
                          int(Qt.AlignVCenter | Qt.AlignLeft), self._name_text)
         if self._title_text:
             x += metrics.horizontalAdvance(self._name_text)
-            painter.setPen(theme.overlay_color("#98a0ab", "#4A5565"))
+            painter.setPen(_top_badge_color(self, "#98a0ab", "#4A5565"))
             painter.drawText(QRectF(x, 0, self.width() - x, BADGE_HEIGHT),
                              int(Qt.AlignVCenter | Qt.AlignLeft),
                              " · " + self._title_text)

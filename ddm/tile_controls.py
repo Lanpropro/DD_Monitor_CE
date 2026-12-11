@@ -167,6 +167,10 @@ class TileControls:
                    and not getattr(host, "_fullscreen_controls_hidden", False))
         visible = bool(visible)
         host._overlay_visible = visible
+        if host.controls.windowed_overlay:
+            host.controls.sync_windowed_visibility()
+        else:
+            host.controls.setVisible(visible)
         ready = getattr(host, "_overlay_ready", False)
         if visible and ready and host.bottom.windowed_overlay:
             # Windowed hover only reveals the existing bar and badges. Video,
@@ -176,14 +180,11 @@ class TileControls:
             if (not was_exposed and host.bottom.controls_exposed()
                     and getattr(host.window(), 'settings', {}).get('windowed_auto_hide_controls', False)):
                 host.volume_feedback.hide()
-            host.controls.show()
             host.presentation_control.layout_hover_badges()
             host.raise_overlays()
         elif visible and ready:
-            host.controls.show()
             host._layout_areas()
         else:
-            host.controls.setVisible(visible)
             host.bottom.sync_windowed_visibility()
             host._sync_stream_badge()
             host.time_badge.setVisible(host._elapsed_visible())

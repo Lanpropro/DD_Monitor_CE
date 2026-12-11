@@ -302,8 +302,8 @@ class Tile(QFrame):
              self.recording_time, self.fullscreen_button),
         )
 
-        # 悬停时才出现的单窗口控制：与浮标同款样式，浮在画面右上角
-        self.controls = QWidget(self)
+        # 悬停时出现在画面右上角，透明模式与底栏共用原生合成。
+        self.controls = FullscreenBar(self, top=True)
         self.controls.setObjectName("TileControls")
         self.controls.setAttribute(Qt.WA_StyledBackground, False)
         self.quality_button = self._make_control(self._quality_text(), "选择这一路的画质")
@@ -317,6 +317,7 @@ class Tile(QFrame):
         self.close_button.clicked.connect(self.controls_control.close_from_button)
         for button in (self.quality_button, self.reload_button, self.close_button):
             button.setParent(self.controls)
+        self.controls.contrast_groups = ((self.quality_button,), (self.reload_button,), (self.close_button,))
         for button in (self.quality_button, self.reload_button, self.close_button,
                        self.pause_button, self.volume_button, self.fullscreen_button,
                        self.replay_button, self.danmaku_button, self.danmaku_settings_button, self.recording_button):
@@ -690,6 +691,8 @@ class Tile(QFrame):
         super().moveEvent(event)
         if self.bottom.windowed_overlay:
             self.bottom.sync_owner_position()
+        if self.controls.qt_composited:
+            self.controls.sync_owner_position()
         self._move_repaint_timer.start(0)
         parent = self.parentWidget()
         if parent is not None:

@@ -345,6 +345,8 @@ class TilePresentation:
             # windows out of the synchronous resize path while retaining video,
             # comments, SC, loading and pause presentation.
             host.bottom.hide()
+            host.controls.hide()
+            host.controls.set_fullscreen(False)
             host.volume_feedback.set_over_video(True)
             host.video.setGeometry(host.rect())
             if host.volume_feedback.isVisible():
@@ -367,6 +369,12 @@ class TilePresentation:
         if not fullscreen and windowed_overlay != host.bottom.windowed_overlay:
             host.bottom.hide()
         host.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
+        host.controls.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
+        overlay = fullscreen or windowed_overlay
+        for badge in (host.stream_badge, host.title_badge):
+            if bool(badge.property('transparentPlaybackBadge')) != overlay:
+                badge.setProperty('transparentPlaybackBadge', overlay)
+                badge.refresh_theme()
         host.volume_feedback.set_over_video(host.bottom.property('overVideo'))
         if not fullscreen:
             host._bar_clock.stop()
@@ -386,12 +394,18 @@ class TilePresentation:
             host.pause_overlay.move(
                 max(0, (host.video.width() - host.pause_overlay.width()) // 2),
                 max(8, (video_height - host.pause_overlay.height()) // 2))
-        if fullscreen or windowed_overlay:
+        bar_x, bar_width = inset, max(1, width - inset * 2)
+        if adapted:
+            bar_x, bar_width = area.x(), area.width()
+            bottom = area.bottom() + 1
+            bar_y = max(area.y(), bottom - TILE_BAR_HEIGHT) if windowed_overlay else bottom
+            bar_height = min(TILE_BAR_HEIGHT, area.height()) if windowed_overlay else max(1, height - video_height - inset)
+        elif fullscreen or windowed_overlay:
             bar_y = height - TILE_BAR_HEIGHT - inset + round(TILE_BAR_HEIGHT * host._bar_progress)
             bar_height = TILE_BAR_HEIGHT
         else:
             bar_y, bar_height = video_height, max(1, height - video_height - inset)
-        host.bottom.set_tile_geometry(inset, bar_y, max(1, width - inset * 2), bar_height)
+        host.bottom.set_tile_geometry(bar_x, bar_y, bar_width, bar_height)
         host._layout_time_badge()
         host.video_danmaku.setGeometry(host.video.geometry())
         if host.video_caption is not None:
@@ -437,8 +451,8 @@ class TilePresentation:
         # （放不下的浮标会一直露着，压住右上角控制条）。
         host._sync_stream_badge()
         # 标题浮标紧跟在 LIVE 右边，剩下的宽度让给控制条那一行
-        controls_left = (video_right - 10
-                         if host.controls.y() - host.stream_badge.y() > 12 else host.controls.x())
+        controls = host.controls.layout_rect
+        controls_left = video_right - 10 if controls.y() - host.stream_badge.y() > 12 else controls.x()
         title_left = host.stream_badge.x() + host.stream_badge.width() + 6
         room = max(0, controls_left - title_left - 8)
         show_title = (bool(host.room.get("uname")) and room >= 110 and host._overlay_visible
@@ -576,10 +590,11 @@ class TilePresentation:
             button.move(x, 0)
             x += button.width() + 6
         width = x - 6
-        host.controls.resize(width, theme.TILE_CONTROL_HEIGHT)
         origin = host.video.pos() if host.property('videoAdapted') else host.rect().topLeft()
-        host.controls.move(origin.x() + max(10, host.video.width() + 1 - width - 10), origin.y() + 8)
+        host.controls.set_tile_geometry(origin.x() + max(10, host.video.width() + 1 - width - 10),
+                                        origin.y() + 8, width, theme.TILE_CONTROL_HEIGHT)
         host._update_controls_mask()
+        host.controls.sync_windowed_visibility()
 
     def refresh_overlay_masks(self) -> None:
         """所有原生浮层都要重新换算遮罩，文字不变时 Qt 不会自动更新它。"""
@@ -597,8 +612,12 @@ class TilePresentation:
         host = self.host
         for button in (host.quality_button, host.reload_button, host.close_button):
             rect = QRectF(button.geometry())
-            radius = min(rect.height() / 2, theme.TILE_CONTROL_HEIGHT / 2)
-            yield continuous_path(rect, radius)
+            if host.controls.property('overVideo'):
+                path = QPainterPath()
+                path.addRoundedRect(rect, theme.VIDEO_CONTROL_RADIUS, theme.VIDEO_CONTROL_RADIUS)
+                yield path
+            else:
+                yield continuous_path(rect, rect.height() / 2)
 
     def update_controls_mask(self) -> None:
         """裁掉原生控制窗口的矩形底，只留下三个圆角按钮的轮廓。"""
@@ -606,7 +625,7 @@ class TilePresentation:
         scale = host.controls.devicePixelRatioF()
         key = (tuple(button.geometry().getRect() for button in
                      (host.quality_button, host.reload_button, host.close_button)), scale,
-               int(host.controls.internalWinId()))
+               int(host.controls.internalWinId()), host.controls.property('overVideo'))
         if key == host._controls_mask_key and not host.controls.mask().isEmpty():
             return
         host._controls_mask_key = key
@@ -618,6 +637,14 @@ class TilePresentation:
         for path in self.top_control_paths():
             # 原生底色只能按整数区域裁切；扩张轮廓会露出圆角外的黑色底层。
             region = region.united(QRegion(path.toFillPolygon().toPolygon()))
+        if host.controls.property('overVideo'):
+            if host.controls.qt_composited:
+                # Qt's alpha surface supplies the smooth edge inside each button.
+                region = QRegion()
+                for button in (host.quality_button, host.reload_button, host.close_button):
+                    region |= QRegion(button.geometry())
+            host.controls.set_button_region(region)
+            return
         if (sys.platform == "win32" and QApplication.platformName() == "windows"
                 and host.controls.internalWinId()):
             # Let Qt paint the complete antialiased edge; clip the native backing

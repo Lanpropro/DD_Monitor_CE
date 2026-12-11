@@ -306,8 +306,8 @@ class FullscreenPresentation(QObject):
             wall.pane_danmaku.set_floating_fullscreen_owner(None)
         wall.fullscreen_tile = None
         for peer in self._covered_tiles:
-            if peer.bottom.windowed_overlay:
-                peer.bottom.sync_windowed_visibility()
+            peer.bottom.sync_windowed_visibility()
+            peer.controls.sync_windowed_visibility()
         wall._sync_danmaku_controls()
         tile._layout_areas()
         tile.bottom.setUpdatesEnabled(True)

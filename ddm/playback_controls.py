@@ -337,9 +337,7 @@ def _overlay_hovered(button: QPushButton) -> bool:
 def _icon_color(button: QPushButton, hover_dark: bool = True) -> QColor:
     """图标颜色：平时浅色；悬停时按钮底变成主题色，图标要反过来用深色。"""
     if button.property('tileButton'):
-        parent = button.parentWidget()
-        on_video = button.property('overVideo') or (parent is not None and parent.objectName() == 'TileControls')
-        ink = '#ffffff' if button.property('overVideo') else ('#202630' if theme.is_light() and not on_video else '#e7ebf0')
+        ink = '#ffffff' if button.property('overVideo') else ('#202630' if theme.is_light() else '#e7ebf0')
         color = QColor(ink)
         if not button.isEnabled():
             color.setAlpha(105)

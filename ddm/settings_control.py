@@ -78,6 +78,7 @@ class SettingsControl:
             return
         for tile in host.wall.tiles:
             tile.bottom.sync_windowed_visibility()
+            tile.controls.sync_windowed_visibility()
         if host.wall._quick_danmaku_layer is not None:
             host.wall._quick_danmaku_layer.show()
 
