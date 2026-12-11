@@ -98,6 +98,7 @@
 - `dev/selfcheck_pending_room_follow.py`
 - `dev/selfcheck_playback_account_ui.py`
 - `dev/selfcheck_bili_builtin_recent.py`
+- `dev/selfcheck_bili_request_policy.py`
 - `dev/selfcheck_match_dev_launch.py`
 - `dev/selfcheck_quick_child_occlusion.py`
 - `dev/selfcheck_tile_screenshot.py`

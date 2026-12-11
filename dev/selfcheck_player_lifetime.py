@@ -312,7 +312,8 @@ class PlayerLifetimeTests(unittest.TestCase):
         self.assertNotIn(tile, recovery.retry_count)
 
     def test_all_platforms_keep_pending_recovery_without_restarting_it(self):
-        for room_id in ('1001', 'huya:123', 'youtube:fixture', 'douyu:123'):
+        cases = (('1001', 1000), ('huya:123', 5000), ('youtube:fixture', 5000), ('douyu:123', 5000))
+        for room_id, first_delay_ms in cases:
             with self.subTest(room_id=room_id):
                 tile = Mock(room={'room_id': room_id}, paused=False)
                 host = QObject()
@@ -329,7 +330,7 @@ class PlayerLifetimeTests(unittest.TestCase):
                     recovery.schedule_retry(tile)
                     recovery.picture_frozen(tile)
                     create.assert_called_once_with(recovery)
-                    create.return_value.start.assert_called_once_with(5000)
+                    create.return_value.start.assert_called_once_with(first_delay_ms)
                     self.assertEqual(recovery.retry_count[tile], 1)
                     host.start_tile.assert_not_called()
 
