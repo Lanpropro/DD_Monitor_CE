@@ -651,6 +651,56 @@ class BlockingTests(unittest.TestCase):
             dialog.close()
             dialog.deleteLater()
 
+    def test_level_scope_and_profile_resize_enclosing_card_and_scroll_area(self):
+        self.window.settings[BILI_LEVEL_SETTING] = {'rooms': {'2001': {'glory': 8}}}
+        rooms = {str(room): {'name': f'测试主播 {room}'} for room in range(2001, 2030)}
+        with patch.object(self.window.settings_control, 'streamer_rooms', return_value=rooms):
+            dialog = self.window._create_settings_dialog()
+        try:
+            dialog.show()
+            dialog.nav.setCurrentRow(2)
+            APP.processEvents()
+            page = dialog._loaded_pages[2]
+            editor = page.bili_levels
+            blocking = page.sections.section('blocking')
+            following = page.sections.section('sc_placement')
+
+            def check_height():
+                QTest.qWait(45)
+                editor_bottom = editor.mapTo(blocking, QPoint(0, editor.height())).y()
+                self.assertEqual(blocking.height() - editor_bottom,
+                                 blocking.layout().contentsMargins().bottom())
+                self.assertEqual(following.y() - blocking.geometry().bottom() - 1,
+                                 page.sections.grid.verticalSpacing())
+                return blocking.height(), page.scroll.verticalScrollBar().maximum()
+
+            for width, height in ((1240, 805), (760, 890)):
+                with self.subTest(width=width):
+                    dialog.resize(width, height)
+                    initial_height, initial_scroll = check_height()
+                    editor.scope.buttons['room'].click()
+                    collapsed_height, collapsed_scroll = check_height()
+                    self.assertGreater(collapsed_height, initial_height)
+                    profile = editor.cards['2001']
+                    profile.toggle.click()
+                    expanded_height, expanded_scroll = check_height()
+                    self.assertGreater(expanded_height, collapsed_height)
+                    self.assertGreater(expanded_scroll, collapsed_scroll)
+                    page.scroll.ensureWidgetVisible(profile, 0, 12)
+                    self.assertLess(profile.mapTo(blocking, QPoint(0, profile.height())).y(), blocking.height())
+                    editor.scope.buttons['global'].click()
+                    self.assertEqual(check_height(), (initial_height, initial_scroll))
+                    editor.scope.buttons['room'].click()
+                    self.assertEqual(check_height(), (expanded_height, expanded_scroll))
+                    profile.toggle.click()
+                    self.assertEqual(check_height(), (collapsed_height, collapsed_scroll))
+                    editor.scope.buttons['global'].click()
+                    self.assertEqual(check_height(), (initial_height, initial_scroll))
+        finally:
+            dialog.auto_save.stop()
+            dialog.close()
+            dialog.deleteLater()
+
     def test_menu_updates_loaded_and_lazy_settings_without_restoring_old_rules(self):
         dialog = self.window._create_settings_dialog()
         try:
