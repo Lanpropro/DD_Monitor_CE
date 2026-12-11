@@ -135,6 +135,9 @@ class StreamBadge(BadgeSurface):
             painter.drawText(QRectF(x, 0, 120, BADGE_HEIGHT),
                              int(Qt.AlignVCenter | Qt.AlignLeft), self.viewers)
 
+    def danmaku_mask_key(self):
+        return self._text(), self.viewers, theme.FONT_DEFAULT, theme.FONT_CONTROL
+
 class TimeBadge(BadgeSurface):
     """直播间标题旁的时长浮标。"""
 
@@ -168,6 +171,9 @@ class TimeBadge(BadgeSurface):
         painter.setPen(_top_badge_color(self, "#eef1f5", "#4A5565"))
         painter.setFont(_badge_font())
         painter.drawText(self.rect(), int(Qt.AlignCenter), self.text)
+
+    def danmaku_mask_key(self):
+        return self.text, theme.FONT_DEFAULT, theme.FONT_CONTROL
 
 class PauseIndicator(BadgeSurface):
     """Static pause glyph above the native video, with no visible status text."""
@@ -473,3 +479,6 @@ class TitleBadge(BadgeSurface):
             painter.drawText(QRectF(x, 0, self.width() - x, BADGE_HEIGHT),
                              int(Qt.AlignVCenter | Qt.AlignLeft),
                              " · " + self._title_text)
+
+    def danmaku_mask_key(self):
+        return self._name_text, self._title_text, self.font().key()

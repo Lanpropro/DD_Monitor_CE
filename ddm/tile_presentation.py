@@ -177,15 +177,21 @@ class TilePresentation:
     def update_quick_danmaku_mask(self) -> None:
         host = self.host
         widgets = (host.spinner, host.pause_overlay, host.volume_feedback)
-        paths = [(badge, badge.badge_path) for badge in
-                 (host.stream_badge, host.title_badge, host.time_badge) if badge.isVisible()]
-        if host.controls.isVisible():
+        paths, translucent_badges = [], []
+        for badge in (host.stream_badge, host.title_badge, host.time_badge):
+            if badge.isVisible():
+                if badge.property('transparentPlaybackBadge'):
+                    translucent_badges.append(badge)
+                else:
+                    paths.append((badge, badge.badge_path))
+        # Qt-composited top buttons sit above the Quick window in native z-order.
+        if host.controls.isVisible() and not host.controls.qt_composited:
             paths.extend((host.controls, path) for path in self.top_control_paths())
         if host.state_control.ad_preview is not None:
             widgets += (host.state_control.ad_preview.button,)
         if host.bottom.controls_exposed():
             widgets += (host.bottom,)
-        host.video_danmaku.update_quick_mask(widgets, paths=paths)
+        host.video_danmaku.update_quick_mask(widgets, paths=paths, translucent_badges=translucent_badges)
 
     def set_cover(self, pixmap: QPixmap | None) -> None:
         host = self.host

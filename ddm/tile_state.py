@@ -613,8 +613,9 @@ class TileState:
         text = f"{hours}:{minutes:02d}:{secs:02d}"
         previous_width = host.time_badge.width()
         host.time_badge.set_text(text)
-        if host._overlay_visible and (host.time_badge.isHidden() or host.time_badge.width() != previous_width):
-            host.presentation_control.layout_status_badges()
+        if host._overlay_visible:
+            if host.time_badge.isHidden() or host.time_badge.width() != previous_width:
+                host.presentation_control.layout_status_badges()
             host._update_quick_danmaku_mask()
 
     def start_elapsed_timer(self) -> None:

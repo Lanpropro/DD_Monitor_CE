@@ -28,7 +28,7 @@ def _owned_by(widget, owner):
 
 
 def _native_occluder(layer, widget):
-    return widget.property('floatingDanmaku') or (
+    return widget.property('topPlaybackControls') or widget.property('floatingDanmaku') or (
         widget.property('settingsGlassWindow') and layer.property('matchWindowedDanmaku'))
 
 
@@ -45,6 +45,10 @@ def _stack_below(window, anchors):
     user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int,
                                    ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT)
     overlay = int(window.winId())
+    # The hovered top controls are usually the only anchor. Once the windows
+    # are adjacent, new comments need no desktop z-order walk.
+    if len(anchors) == 1 and user32.GetWindow(overlay, 3) == anchors[0]:  # GW_HWNDPREV
+        return True
     hwnd = user32.GetTopWindow(None)
     above_anchor = False
     remaining = set(anchors)
@@ -131,6 +135,9 @@ Item {
         visible: true
         source: contents
         maskEnabled: true
+        // Preserve intermediate mask alpha instead of treating it as a hole or full coverage.
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
         maskSource: root.maskImage.toString().length > 0 ? bitmapMask : shapeMask
         Image {
             id: bitmapMask

@@ -71,6 +71,8 @@ class FullscreenBar(QWidget):
     def __init__(self, parent, *, top=False):
         super().__init__(parent)
         self._top = top
+        if top:
+            self.setProperty('topPlaybackControls', True)
         self._button_region = QRegion()
         if not top and sys.platform == 'win32' and QApplication.platformName() == 'windows':
             # The bar overlaps native video in fullscreen; its Qt children

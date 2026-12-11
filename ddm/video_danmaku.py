@@ -783,8 +783,8 @@ class VideoDanmaku(BadgeSurface):
     def set_quick_rounded(self, rounded: bool) -> None:
         return self.surface_control.set_quick_rounded(rounded)
 
-    def update_quick_mask(self, widgets, *, paths=()) -> None:
-        return self.surface_control.update_quick_mask(widgets, paths=paths)
+    def update_quick_mask(self, widgets, *, paths=(), translucent_badges=()) -> None:
+        return self.surface_control.update_quick_mask(widgets, paths=paths, translucent_badges=translucent_badges)
 
     def _set_quick_active(self) -> None:
         return self.surface_control.set_quick_active()
