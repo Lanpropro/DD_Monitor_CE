@@ -1,6 +1,6 @@
 """Tab strip and pointer interaction shared by floating danmaku windows."""
 from PySide6.QtCore import QEvent, QPoint, QSize, Qt
-from PySide6.QtGui import QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QSizePolicy, QTabBar
 from shiboken6 import isValid
 
@@ -11,6 +11,11 @@ from .sidebar_navigation import NavigationButton
 
 
 class DanmakuFloatTabs(QTabBar):
+    AVATAR_WIDTH = 30
+    MAX_TAB_WIDTH = 126
+    CLOSE_BUTTON_WIDTH = 18
+    CLOSE_BUTTON_SPACE = CLOSE_BUTTON_WIDTH + 4  # QTabBar includes spacing beside the button.
+
     def __init__(self, window):
         super().__init__(window)
         self.floating = window
@@ -20,11 +25,10 @@ class DanmakuFloatTabs(QTabBar):
         self._target = None
         self._insertion = None
         self._sources = {}
-        self._avatar_only = False
         self.setAccessibleName('弹幕直播间标签')
         self.setFocusPolicy(Qt.StrongFocus)
         self.setIconSize(QSize(16, 16))
-        self.setElideMode(Qt.ElideRight)
+        self.setElideMode(Qt.ElideNone)
         self.setUsesScrollButtons(True)
         self.setExpanding(False)
         self.setDrawBase(False)
@@ -33,12 +37,10 @@ class DanmakuFloatTabs(QTabBar):
         theme.signals().changed.connect(self._theme_changed)
 
     def refresh_theme(self):
-        width = 'min-width: 16px; max-width: 16px;' if self._avatar_only else 'min-width: 35px; max-width: 112px;'
-        background = theme.ELEVATED if self._avatar_only else 'transparent'
         self.setStyleSheet(f'''
-            QTabBar::tab {{ color: {theme.TEXT2}; background: {background}; padding: 4px 6px;
-                {width} margin-right: 2px; border-radius: 6px;
-                font-size: {theme.FONT_CAPTION}px; }}
+            QTabBar {{ font-size: {theme.FONT_CAPTION}px; }}
+            QTabBar::tab {{ color: {theme.TEXT2}; background: transparent; padding: 4px 6px;
+                margin-right: 2px; border-radius: 6px; }}
             QTabBar::tab:hover {{ background: {theme.CONTENT_HOVER}; }}
             QTabBar::tab:selected {{ color: {theme.TEXT1}; background: {theme.ACCENT_SOFT}; }}
             QTabBar QToolButton {{ color: {theme.TEXT2}; background: {theme.CONTENT};
@@ -48,38 +50,62 @@ class DanmakuFloatTabs(QTabBar):
 
     def _theme_changed(self):
         self.refresh_theme()
-        self._refresh_density()
+        self.refresh_labels()
 
-    def _refresh_density(self):
-        font = self.font()
-        font.setPixelSize(theme.FONT_CAPTION)
-        metrics = QFontMetrics(font)
-        width = 16 + sum(max(68, min(116, metrics.horizontalAdvance(self.tabToolTip(index)) + 38))
-                         for index in range(self.count()))
-        avatar_only = self.count() > 1 and width > self.width()
-        if avatar_only == self._avatar_only:
+    def tabSizeHint(self, index):
+        size = super().tabSizeHint(index)
+        if not self.tabText(index) and not self.tabIcon(index).isNull():
+            size.setWidth(self.AVATAR_WIDTH)
+        return size
+
+    def refresh_labels(self):
+        if not self.count():
             return
-        self._avatar_only = avatar_only
-        self.refresh_theme()
-        for index in range(self.count()):
-            self._set_tab_label(index)
-        self.refresh_close_button()
+        metrics = self.fontMetrics()
+        flags = Qt.TextShowMnemonic.value
 
-    def _set_tab_label(self, index):
-        name = self.tabToolTip(index)
-        self.setTabText(index, '' if self._avatar_only else name.replace('&', '&&'))
-        self.setAccessibleTabName(index, name)
+        def text_width(text):
+            return metrics.size(flags, text).width()
+
+        natural_size = super().tabSizeHint
+        indices = range(self.count())
+        base_widths = [natural_size(index).width() - text_width(self.tabText(index))
+                       - (self.CLOSE_BUTTON_SPACE if self.tabButton(index, QTabBar.RightSide) else 0)
+                       for index in indices]
+        names = [self.tabToolTip(index).replace('&', '&&') for index in indices]
+        labels = [metrics.elidedText(name, Qt.ElideRight, self.MAX_TAB_WIDTH - base, flags)
+                  for name, base in zip(names, base_widths)]
+        preferred_widths = [base + text_width(label) for base, label in zip(base_widths, labels)]
+        preferred_total = sum(preferred_widths)
+        close = self.count() > 1 and preferred_total + self.CLOSE_BUTTON_SPACE <= self.width()
+        if preferred_total > self.width():
+            # Reserve a click target for every avatar before budgeting for names.
+            remaining = self.width() - self.count() * self.AVATAR_WIDTH
+            current = self.currentIndex()
+            order = sorted(indices, key=lambda index: index != current)
+            for index in order:
+                width = min(preferred_widths[index], self.AVATAR_WIDTH + remaining)
+                base = base_widths[index]
+                label = metrics.elidedText(names[index], Qt.ElideRight, max(0, width - base), flags)
+                labels[index] = label if label != '…' else ''
+                if labels[index]:
+                    remaining -= base + text_width(label) - self.AVATAR_WIDTH
+
+        for index, label in enumerate(labels):
+            if self.tabText(index) != label:
+                self.setTabText(index, label)
+        self._refresh_close_button(close)
 
     def panels(self):
         return [self.tabData(index) for index in range(self.count())]
 
-    def refresh_close_button(self):
+    def _refresh_close_button(self, visible):
         for index in range(self.count()):
             button = self.tabButton(index, QTabBar.RightSide)
-            if not self._avatar_only and self.count() > 1 and index == self.currentIndex():
+            if visible and index == self.currentIndex():
                 if button is None:
                     button = NavigationButton('关闭当前标签', 'close', self)
-                    button.setFixedSize(18, 18)
+                    button.setFixedSize(self.CLOSE_BUTTON_WIDTH, self.CLOSE_BUTTON_WIDTH)
                     button.clicked.connect(lambda: self.tabCloseRequested.emit(self.currentIndex()))
                     self.setTabButton(index, QTabBar.RightSide, button)
             elif button is not None:
@@ -96,7 +122,7 @@ class DanmakuFloatTabs(QTabBar):
             return
         self._sources[panel] = source
         self.setTabToolTip(index, name)
-        self._set_tab_label(index)
+        self.setAccessibleTabName(index, name)
         if anchor.face_key is not None:
             icon = QIcon(anchor.avatar.pixmap())
         else:
@@ -113,16 +139,16 @@ class DanmakuFloatTabs(QTabBar):
             painter.end()
             icon = QIcon(image)
         self.setTabIcon(index, icon)
-        self._refresh_density()
+        self.refresh_labels()
 
     def tabRemoved(self, index):
         self._sources = {panel: self._sources[panel] for panel in self.panels() if panel in self._sources}
         super().tabRemoved(index)
-        self._refresh_density()
+        self.refresh_labels()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._refresh_density()
+        self.refresh_labels()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
