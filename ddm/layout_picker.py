@@ -336,7 +336,7 @@ class LayoutPicker(QFrame):
                     page = draft.pages[direction] if draft else []
                     if draft and draft.collapsed:
                         page = draft.compact_pages.get(direction, page)
-                    card.setIcon(thumbnail(page, direction == '竖屏'))
+                    card.setIcon(thumbnail(page, direction == '竖屏', draft=True))
                     continue
                 if key in self._free_pages:
                     from .free_layout_editor import thumbnail

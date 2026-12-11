@@ -4,10 +4,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel,
                                QLayout, QLineEdit, QScrollArea, QSizeGrip, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
+from . import theme
 from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, Pane, blank, collapsed_slots, convert_video_to_chat,
                           decode, demo, duplicate, encode, encode_style, fit_style, grid_spec, paste_panes, problem, read_drawing, read_style, remove)
 from .free_layout_canvas import LayoutCanvas
@@ -64,18 +65,28 @@ def capture_wall(wall):
     return direction, result
 
 
-def thumbnail(panes, portrait=False, aspect=None):
+def thumbnail(panes, portrait=False, aspect=None, *, draft=False):
     pix = QPixmap(76, 42)
     pix.fill(Qt.transparent)
     painter = QPainter(pix)
     area = FreePage.board(pix.rect(), portrait, aspect)
-    painter.fillRect(area, QColor('#171e25'))
+    video, chat = '#587f9b', '#64a995'
+    if draft:
+        video = theme.mix(theme.TEXT1, theme.ACCENT, .4)
+        chat = theme.mix(theme.TEXT1, theme.SUCCESS, .4)
+        painter.fillRect(area, theme.qcolor(theme.BG))
+        if not panes:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(theme.qcolor(theme.TEXT1), 2))
+            painter.drawRoundedRect(QRectF(area).adjusted(3, 3, -3, -3), 5, 5)
+    else:
+        painter.fillRect(area, QColor('#171e25'))
     for i in LayoutCanvas.order(panes):
         p = panes[i]
         x, y, r, b = p.box
         painter.fillRect(QRectF(area.x()+x*area.width()/SIZE, area.y()+y*area.height()/SIZE,
                                 (r-x)*area.width()/SIZE, (b-y)*area.height()/SIZE)
-                         .adjusted(.6, .6, -.6, -.6), QColor('#64a995' if p.kind == '弹幕' else '#587f9b'))
+                         .adjusted(.6, .6, -.6, -.6), QColor(chat if p.kind == '弹幕' else video))
     painter.end()
     return QIcon(pix)
 
