@@ -1,112 +1,56 @@
-"""Room-scoped Bilibili danmaku level controls."""
+"""Global and per-streamer Bilibili danmaku level settings."""
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
+                               QSizePolicy, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from .danmaku_level_filter import MAX_LEVEL, identity, normalize_rules
-from .search import matches_query
-from .ui import ActionButton, SegmentedControl, StepperControl, ToggleSwitch
+from .settings_layout import SettingsSection
+from .settings_streamer_picker import StreamerPicker
+from .ui import Avatar, ElidedLabel, NavigationButton, SegmentedControl, StepperControl, ToggleSwitch
 
 
-class DanmakuLevelsEditor(QWidget):
-    changed = Signal()
-    layoutChanged = Signal()
+class _LevelRuleControls(QWidget):
+    edited = Signal(dict)
 
-    def __init__(self, rules, streamer_rooms):
+    def __init__(self, *, room=False):
         super().__init__()
-        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        self._rooms = {rid: room for key, room in (streamer_rooms or {}).items() if (rid := identity(key))}
-        self._room_id = ''
+        self._defaults = {}
         self._loading = False
-        self.scope = SegmentedControl((('global', '全局'), ('room', '单个直播间')), 'global')
-        self.scope.setAccessibleName('应用范围')
-        self.room_name = QLabel('尚未选择直播间')
-        self.room_name.setWordWrap(True)
-        self.choose_room = ActionButton('选择直播间')
-        self.choose_room.setAutoDefault(False)
-        self.room_row = QWidget()
-        room_row = QHBoxLayout(self.room_row)
-        room_row.setContentsMargins(0, 0, 0, 0)
-        room_row.addWidget(self.room_name, 1)
-        room_row.addWidget(self.choose_room)
-        self.room_picker = QWidget()
-        self.room_picker.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
-        picker = QVBoxLayout(self.room_picker)
-        picker.setContentsMargins(0, 0, 0, 0)
-        picker.setSpacing(8)
-        self.room_search = QLineEdit(objectName='Search')
-        self.room_search.setPlaceholderText('搜索主播名、拼音或房间号')
-        self.room_search.setAccessibleName(self.room_search.placeholderText())
-        self.room_search.setClearButtonEnabled(True)
-        self.room_list = QListWidget(objectName='FollowList')
-        self.room_list.setAccessibleName('可选的 B 站直播间')
-        self.room_list.setUniformItemSizes(True)
-        self.room_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.room_list.setFixedHeight(156)
-        picker.addWidget(self.room_search)
-        picker.addWidget(self.room_list)
-        self.room_picker.hide()
-
         grid = QGridLayout(self)
-        grid.setContentsMargins(0, 8, 0, 0)
+        grid.setContentsMargins(0, 0, 0, 0)
         grid.setSpacing(12)
-        grid.setAlignment(Qt.AlignTop)
         grid.setColumnStretch(0, 1)
-        grid.addWidget(QLabel('B 站等级过滤', objectName='SettingsSectionTitle'), 0, 0, 1, 2)
-        scope_label = QLabel('应用范围')
-        scope_label.setBuddy(self.scope)
-        grid.addWidget(scope_label, 1, 0)
-        grid.addWidget(self.scope, 1, 1, Qt.AlignRight)
-        grid.addWidget(self.room_row, 2, 0, 1, 2)
-        grid.addWidget(self.room_picker, 3, 0, 1, 2)
-
-        self.rule_panel = QWidget()
-        rule_grid = QGridLayout(self.rule_panel)
-        rule_grid.setContentsMargins(0, 0, 0, 0)
-        rule_grid.setSpacing(12)
-        rule_grid.setColumnStretch(0, 1)
         self.enabled, self.follow, self.minimum, self.steppers = {}, {}, {}, {}
         for row, key, title, minimum_label in (
                 (0, 'medal', '本房粉丝牌过滤', '最低本房粉丝牌等级'),
                 (3, 'glory', '直播荣耀过滤', '最低直播荣耀等级')):
             switch = self.enabled[key] = ToggleSwitch(title)
-            follow = self.follow[key] = QCheckBox('跟随全局')
-            follow.setAccessibleName(f'{title}跟随全局')
             switches = QHBoxLayout()
             switches.setSpacing(12)
-            switches.addWidget(follow)
+            if room:
+                follow = self.follow[key] = QCheckBox('跟随全局')
+                follow.setAccessibleName(f'{title}跟随全局')
+                switches.addWidget(follow)
+                follow.toggled.connect(lambda _checked, group=key: self._changed(group))
             switches.addWidget(switch)
-            self._label(rule_grid, row, title, switch)
-            rule_grid.addLayout(switches, row, 1, Qt.AlignRight)
+            self._label(grid, row, title, switch)
+            grid.addLayout(switches, row, 1, Qt.AlignRight)
             spin = self.minimum[key] = QSpinBox()
             spin.setAccessibleName(minimum_label)
             spin.setRange(0 if key == 'medal' else 1, MAX_LEVEL)
             spin.setSuffix(' 级')
             if key == 'medal':
                 spin.setSpecialValueText('不限')
-            self._label(rule_grid, row + 1, minimum_label, spin)
+            self._label(grid, row + 1, minimum_label, spin)
             self.steppers[key] = StepperControl(spin)
-            rule_grid.addWidget(self.steppers[key], row + 1, 1, Qt.AlignRight)
-            switch.toggled.connect(lambda _checked, group=key: self._save_rule(group))
-            spin.valueChanged.connect(lambda _value, group=key: self._save_rule(group))
-            follow.toggled.connect(lambda _checked, group=key: self._save_rule(group))
+            grid.addWidget(self.steppers[key], row + 1, 1, Qt.AlignRight)
+            switch.toggled.connect(lambda _checked, group=key: self._changed(group))
+            spin.valueChanged.connect(lambda _value, group=key: self._changed(group))
         self.hide_unworn = ToggleSwitch('隐藏未佩戴本房粉丝牌')
-        self._label(rule_grid, 2, '隐藏未佩戴本房粉丝牌', self.hide_unworn)
-        rule_grid.addWidget(self.hide_unworn, 2, 1, Qt.AlignRight)
-        hint = QLabel('低于所设等级的普通弹幕会隐藏。缺少等级或无法确认粉丝牌归属时仍会显示。',
-                      objectName='SettingsHint')
-        hint.setWordWrap(True)
-        rule_grid.addWidget(hint, 5, 0, 1, 2)
-        grid.addWidget(self.rule_panel, 4, 0, 1, 2)
-
-        self.hide_unworn.toggled.connect(lambda: self._save_rule('medal'))
-        self.scope.valueChanged.connect(self._change_scope)
-        self.choose_room.clicked.connect(self._toggle_picker)
-        self.room_search.textChanged.connect(self._search_rooms)
-        self.room_search.returnPressed.connect(lambda: self._choose_item(self.room_list.currentItem()))
-        self.room_list.itemClicked.connect(self._choose_item)
-        self.room_list.itemActivated.connect(self._choose_item)
-        self.set_rules(rules)
+        self._label(grid, 2, '隐藏未佩戴本房粉丝牌', self.hide_unworn)
+        grid.addWidget(self.hide_unworn, 2, 1, Qt.AlignRight)
+        self.hide_unworn.toggled.connect(lambda: self._changed('medal'))
 
     @staticmethod
     def _label(grid, row, name, buddy):
@@ -115,81 +59,25 @@ class DanmakuLevelsEditor(QWidget):
         label.setBuddy(buddy)
         grid.addWidget(label, row, 0)
 
-    def set_rules(self, rules):
-        self._rules = normalize_rules(rules)
-        if self._room_id not in self._rooms and self._room_id not in self._rules.get('rooms', {}):
-            self._room_id = ''
-        self._change_scope()
-
-    def values(self):
-        return normalize_rules(self._rules)
-
-    def _room_label(self, rid):
-        name = self._rooms.get(rid, {}).get('name') or rid
-        return f'{name}（{rid}）' if name != rid else rid
-
-    def _toggle_picker(self):
-        self._show_picker(self.room_picker.isHidden())
-        self.layoutChanged.emit()
-
-    def _show_picker(self, visible):
-        opening = visible and self.room_picker.isHidden()
-        self.room_picker.setVisible(visible)
-        self.choose_room.setText('收起选择' if visible else '更换直播间' if self._room_id else '选择直播间')
-        if visible:
-            if opening:
-                with QSignalBlocker(self.room_search):
-                    self.room_search.clear()
-            self._search_rooms(self.room_search.text())
-            self.room_search.setFocus()
-
-    def _search_rooms(self, query):
-        self.room_list.clear()
-        for rid in dict.fromkeys([*self._rules.get('rooms', {}), *self._rooms]):
-            label = self._room_label(rid)
-            short_id = self._rooms.get(rid, {}).get('display_room_id') or ''
-            if matches_query(f'{label} {short_id}', query):
-                item = QListWidgetItem(label, self.room_list)
-                item.setData(Qt.UserRole, rid)
-        if self.room_list.count():
-            self.room_list.setCurrentRow(0)
-        else:
-            text = '没有匹配的直播间' if query.strip() else '可在关注列表添加 B 站直播间。'
-            QListWidgetItem(text, self.room_list).setFlags(Qt.NoItemFlags)
-
-    def _choose_item(self, item):
-        if item is not None and not self.room_picker.isHidden() and (rid := item.data(Qt.UserRole)):
-            self._room_id = rid
-            self._change_scope()
-            self.choose_room.setFocus()
-
-    def _change_scope(self):
-        room_view = self.scope.value() == 'room'
-        self.room_row.setVisible(room_view)
-        self._show_picker(room_view and not self._room_id)
-        self.room_name.setText(self._room_label(self._room_id) if self._room_id else '尚未选择直播间')
-        self.rule_panel.setVisible(not room_view or bool(self._room_id))
+    def load(self, row, defaults=None):
+        self._defaults = defaults or {}
         for key in self.enabled:
-            self.follow[key].setVisible(room_view)
-            self._load_rule(key)
-        self.layoutChanged.emit()
+            inherited = key in self.follow and key not in row
+            if key in self.follow:
+                with QSignalBlocker(self.follow[key]):
+                    self.follow[key].setChecked(inherited)
+            self._show_rule(key, self._defaults.get(key) if inherited else row.get(key), inherited)
 
-    def _load_rule(self, key):
-        room_view = self.scope.value() == 'room'
-        defaults = self._rules.get('global', {})
-        room_rules = self._rules.get('rooms', {}).get(self._room_id, {})
-        inherited = room_view and key not in room_rules
-        rule = (room_rules if room_view and not inherited else defaults).get(key)
-        minimum, hide_unworn = 0, False
+    def _show_rule(self, key, rule, inherited):
+        hide_unworn = False
         if key == 'medal':
-            if rule:
-                minimum, hide_unworn = rule['minimum'], rule.get('hide_unworn', False)
+            medal = rule or {}
+            minimum, hide_unworn = medal.get('minimum', 0), medal.get('hide_unworn', False)
             with QSignalBlocker(self.hide_unworn):
                 self.hide_unworn.setChecked(hide_unworn)
         else:
             minimum = rule or 0
-        with QSignalBlocker(self.follow[key]), QSignalBlocker(self.enabled[key]):
-            self.follow[key].setChecked(inherited)
+        with QSignalBlocker(self.enabled[key]):
             self.enabled[key].setChecked(bool(minimum or hide_unworn))
         self._loading = True
         self.minimum[key].setValue(minimum if minimum or hide_unworn else 1)
@@ -203,26 +91,209 @@ class DanmakuLevelsEditor(QWidget):
         if key == 'medal':
             self.hide_unworn.setEnabled(editable)
 
-    def _save_rule(self, key):
+    def _inherits(self, key):
+        return key in self.follow and self.follow[key].isChecked()
+
+    def _changed(self, key):
         if self._loading:
             return
-        if self.scope.value() == 'room':
-            if not self._room_id:
-                return
-            rooms = self._rules.setdefault('rooms', {})
-            row = rooms.setdefault(self._room_id, {})
-            if self.follow[key].isChecked():
-                row.pop(key, None)
-                if not row:
-                    rooms.pop(self._room_id)
-                self._load_rule(key)
-                self.changed.emit()
-                return
+        if self._inherits(key):
+            self._show_rule(key, self._defaults.get(key), True)
         else:
-            row = self._rules.setdefault('global', {})
-        enabled = self.enabled[key].isChecked()
-        minimum = self.minimum[key].value() if enabled else 0
-        row[key] = ({'minimum': minimum, 'hide_unworn': enabled and self.hide_unworn.isChecked()}
-                    if key == 'medal' else minimum)
-        self._update_controls(key, False)
+            self._update_controls(key, False)
+        row = {}
+        for group, switch in self.enabled.items():
+            if not self._inherits(group):
+                enabled = switch.isChecked()
+                minimum = self.minimum[group].value() if enabled else 0
+                row[group] = ({'minimum': minimum, 'hide_unworn': enabled and self.hide_unworn.isChecked()}
+                              if group == 'medal' else minimum)
+        self.edited.emit(row)
+
+
+class _RoomLevelCard(QFrame):
+    def __init__(self, room_id, room):
+        super().__init__(objectName='PluginCard')
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 9, 12, 9)
+        header = QHBoxLayout()
+        layout.addLayout(header)
+        name = room.get('name') or room_id
+        label = f'{name}（{room_id}）' if name != room_id else room_id
+        self.toggle = QToolButton(checkable=True, autoRaise=True, arrowType=Qt.RightArrow)
+        self.toggle.setAccessibleName(f'展开或收起 {label} 的过滤方案')
+        header.addWidget(self.toggle)
+        avatar = Avatar(name, 0, size=26)
+        if room.get('avatar'):
+            avatar.set_pixmap_image(QPixmap(room['avatar']))
+        header.addWidget(avatar)
+        title = ElidedLabel(label)
+        title.setTextFormat(Qt.PlainText)
+        title.setToolTip(label)
+        header.addWidget(title, 1)
+        self.remove = NavigationButton('移除方案', 'clear', self)
+        self.remove.setAutoDefault(False)
+        header.addWidget(self.remove)
+        self.summary = QLabel(objectName='SettingsHint')
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        self.controls = None
+
+    def show_summary(self, row):
+        medal = row.get('medal')
+        if medal is None:
+            medal_text = '跟随全局'
+        else:
+            parts = []
+            if medal['minimum']:
+                parts.append(f"{medal['minimum']} 级起")
+            if medal.get('hide_unworn'):
+                parts.append('隐藏未佩戴')
+            medal_text = '，'.join(parts) or '本房关闭'
+        glory = row.get('glory')
+        glory_text = '跟随全局' if glory is None else f'{glory} 级起' if glory else '本房关闭'
+        self.summary.setText(f'粉丝牌 {medal_text}　·　直播荣耀 {glory_text}')
+
+
+class DanmakuLevelsEditor(QWidget):
+    changed = Signal()
+    layoutChanged = Signal()
+    profileAdded = Signal(QWidget)
+
+    def __init__(self, rules, streamer_rooms):
+        super().__init__()
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self._rooms = {rid: room for key, room in (streamer_rooms or {}).items() if (rid := identity(key))}
+        self.cards = {}
+        self.room_section = None
+        self.scope = SegmentedControl((('global', '全局'), ('room', '单个直播间')), 'global')
+        self.scope.setAccessibleName('应用范围')
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(0, 8, 0, 0)
+        self._layout.setSpacing(12)
+        self._layout.setAlignment(Qt.AlignTop)
+        # Keep added or expanded plans from being clipped by the enclosing card's cached height.
+        self._layout.setSizeConstraints(QLayout.SetDefaultConstraint, QLayout.SetFixedSize)
+        self._layout.addWidget(QLabel('B 站等级过滤', objectName='SettingsSectionTitle'))
+        scope_row = QHBoxLayout()
+        label = QLabel('应用范围')
+        label.setBuddy(self.scope)
+        scope_row.addWidget(label, 1)
+        scope_row.addWidget(self.scope)
+        self._layout.addLayout(scope_row)
+        self.global_rules = _LevelRuleControls()
+        self._layout.addWidget(self.global_rules)
+        hint = QLabel('低于所设等级的普通弹幕会隐藏。缺少等级或无法确认粉丝牌归属时仍会显示。',
+                      objectName='SettingsHint')
+        hint.setWordWrap(True)
+        self._layout.addWidget(hint)
+
+        self.global_rules.edited.connect(self._edit_global)
+        self.scope.valueChanged.connect(self._change_scope)
+        self.set_rules(rules)
+
+    def set_rules(self, rules):
+        self._rules = normalize_rules(rules)
+        self.global_rules.load(self._rules.get('global', {}))
+        if self.room_section is not None:
+            self._sync_cards()
+        self.layoutChanged.emit()
+
+    def values(self):
+        return normalize_rules(self._rules)
+
+    def _create_room_section(self):
+        self.room_section = QWidget()
+        layout = QVBoxLayout(self.room_section)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        add = SettingsSection('添加主播')
+        self.picker = StreamerPicker({rid: {**room, 'name': room.get('name') or rid, 'platform': 'B 站',
+                                          'followed': room.get('followed', True)}
+                                      for rid, room in self._rooms.items()})
+        self.picker.selected.connect(self._add_room)
+        self.picker.search.returnPressed.connect(self.picker.select_first)
+        self.picker.search.textChanged.connect(self.layoutChanged)
+        self.picker.live_only.toggled.connect(self.layoutChanged)
+        add.grid.addWidget(self.picker, 0, 0, 1, 2)
+        layout.addWidget(add)
+        layout.addWidget(QLabel('已配置的主播', objectName='SettingsSectionTitle'))
+        self.empty = QLabel('尚未添加主播', objectName='SettingsHint')
+        layout.addWidget(self.empty)
+        self._profiles = QVBoxLayout()
+        self._profiles.setSpacing(8)
+        layout.addLayout(self._profiles)
+        self._layout.insertWidget(self._layout.indexOf(self.global_rules) + 1, self.room_section)
+
+    def _change_scope(self, scope):
+        room = scope == 'room'
+        self.global_rules.setVisible(not room)
+        if room and self.room_section is None:
+            self._create_room_section()
+        if self.room_section is not None:
+            self.room_section.setVisible(room)
+            if room:
+                self._sync_cards()
+        self.layoutChanged.emit()
+
+    def _sync_cards(self):
+        rooms = self._rules.get('rooms', {})
+        for rid in tuple(self.cards):
+            if rid not in rooms:
+                card = self.cards.pop(rid)
+                self._profiles.removeWidget(card)
+                card.hide()
+                card.deleteLater()
+        for index, (rid, row) in enumerate(rooms.items()):
+            card = self.cards.get(rid)
+            if card is None:
+                card = self.cards[rid] = _RoomLevelCard(rid, self._rooms.get(rid, {}))
+                card.toggle.toggled.connect(lambda expanded, room_id=rid: self._expand(room_id, expanded))
+                card.remove.clicked.connect(lambda _checked=False, room_id=rid: self._remove_room(room_id))
+            if self._profiles.indexOf(card) != index:
+                self._profiles.insertWidget(index, card)
+            card.show_summary(row)
+            if card.controls is not None:
+                card.controls.load(row, self._rules.get('global', {}))
+        self.empty.setVisible(not rooms)
+        self.picker.set_occupied(rooms)
+
+    def _add_room(self, rid):
+        rooms = self._rules.setdefault('rooms', {})
+        if rid in rooms:
+            return
+        rooms[rid] = {}
+        self._sync_cards()
+        card = self.cards[rid]
+        card.toggle.setChecked(True)
+        card.toggle.setFocus()
+        self.changed.emit()
+        self.profileAdded.emit(card)
+
+    def _expand(self, rid, expanded):
+        card = self.cards[rid]
+        card.toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        card.summary.setVisible(not expanded)
+        if expanded and card.controls is None:
+            card.controls = _LevelRuleControls(room=True)
+            card.controls.load(self._rules['rooms'][rid], self._rules.get('global', {}))
+            card.controls.edited.connect(lambda row: self._edit_room(rid, row))
+            card.layout().addWidget(card.controls)
+        if card.controls is not None:
+            card.controls.setVisible(expanded)
+        self.layoutChanged.emit()
+
+    def _remove_room(self, rid):
+        self._rules['rooms'].pop(rid)
+        self._sync_cards()
+        self.changed.emit()
+        self.layoutChanged.emit()
+
+    def _edit_room(self, rid, row):
+        self._rules['rooms'][rid] = row
+        self.cards[rid].show_summary(row)
+        self.changed.emit()
+
+    def _edit_global(self, row):
+        self._rules['global'] = row
         self.changed.emit()
