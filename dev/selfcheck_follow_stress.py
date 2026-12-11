@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QApplication
-from ddm import bili, theme
+from ddm import bili, bili_request_policy, theme
 from ddm.app import MainWindow
 from ddm.account_dialog import AccountPlatformDialog
 from ddm.dialogs import FollowImportDialog
@@ -46,13 +46,15 @@ def check_follow_responses():
     blocked = Response()
     blocked.status_code = 412
     blocked._content = b'<html>blocked</html>'
-    with patch.object(bili.requests, 'get', return_value=blocked) as get:
-        try:
-            bili.following(123)
-        except RuntimeError as error:
-            assert '第 1 页' in str(error) and 'HTTP 412' in str(error)
-        else:
-            raise AssertionError('HTTP errors must surface their status')
+    with patch.object(bili_request_policy, 'policy', bili_request_policy.RequestPolicy()), \
+            patch.object(bili.requests, 'get', return_value=blocked) as get:
+        for _ in range(2):
+            try:
+                bili.following(123)
+            except bili_request_policy.RequestPaused as error:
+                assert '第 1 页' in str(error) and 'HTTP 412' in str(error)
+            else:
+                raise AssertionError('A rejected follow request must start the shared cooldown')
         get.assert_called_once()
 
 

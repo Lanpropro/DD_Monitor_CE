@@ -171,6 +171,7 @@
       "selfcheck_platform_logo_background",
       "selfcheck_platform_offline_tiles",
       "selfcheck_room_status",
+      "selfcheck_bili_request_policy",
       "selfcheck_room_status_controller",
       "selfcheck_live_elapsed",
       "selfcheck_room_images",

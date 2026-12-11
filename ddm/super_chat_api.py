@@ -3,6 +3,7 @@ from __future__ import annotations
 import requests
 from PySide6.QtCore import QThread, Signal
 from . import bili
+from .bili_request_policy import policy, request_json
 from .super_chat_model import _text, normalize
 from .super_chat_model import _text, normalize
 
@@ -15,19 +16,18 @@ def snapshot_events(room_id: str, *, timeout: float = 4.0) -> list[dict]:
     room_id = _text(room_id)
     if not room_id.isdigit():
         return []
+    policy.check("super-chat-history")
     # 页面配置里常见短号，SC 接口只认真实房间号。
     room_id = _text(bili._resolve_room_id(room_id))
     if not room_id.isdigit():
         return []
-    response = requests.get(
+    payload = request_json("super-chat-history", requests.get,
         SUPER_CHAT_API,
         params={"room_id": room_id},
         headers=bili.HEADERS,
         cookies=bili._cookies(),
         timeout=timeout,
     )
-    response.raise_for_status()
-    payload = response.json()
     if not isinstance(payload, dict) or payload.get("code") != 0:
         return []
     data = payload.get("data") or {}
