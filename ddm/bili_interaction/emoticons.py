@@ -54,20 +54,13 @@ class EmoticonButton(QPushButton):
         over_video = self.property('overVideo') is True
         enabled = self.isEnabled()
         hovered = self.underMouse() or self.property('hovered') is True
-        if not over_video:
-            super().paintEvent(event)
+        super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         if over_video:
-            if enabled and (hovered or self.hasFocus() or self.isDown()):
-                fill = '#cbd2da' if self.isDown() else '#e7ebf0'
+            color = '#f1f4f8' if enabled else '#aab4c2'
+            if enabled and (hovered or self.isDown()):
                 color = '#202630'
-            else:
-                fill = '#303944'
-                color = '#f1f4f8' if enabled else '#aab4c2'
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(theme.qcolor(fill))
-            painter.drawEllipse(QRectF(self.rect()).adjusted(1, 1, -1, -1))
         else:
             color = theme.TEXT2 if enabled else theme.TEXT4
             if enabled and hovered:

@@ -347,47 +347,52 @@ class BiliPluginBoundaryTests(unittest.TestCase):
                 edit.deselect()
                 self.assertTrue(edit._caret_visible)
 
-    def test_emoticon_trigger_has_a_readable_resting_surface_over_video(self):
+    def test_video_emoticon_uses_the_gift_button_surface(self):
+        from ddm import theme
         tile = self.window.wall.tiles[0]
         composer, = tile.bottom.findChildren(DanmakuComposer)
-        button = composer.emote_button
         self.window.show()
-        APP.processEvents()
+        self.addCleanup(theme.apply, theme.mode())
 
-        def render(backdrop):
+        def render(button, backdrop, state):
+            button.setEnabled(state != 'disabled')
+            button.setAttribute(Qt.WA_UnderMouse, False)
+            button.setProperty('hovered', state in ('hover', 'pressed'))
+            button.setDown(state == 'pressed')
+            if state == 'focus':
+                button.setFocus()
+            else:
+                button.clearFocus()
+            button.style().unpolish(button)
+            button.style().polish(button)
             image = QImage(button.size(), QImage.Format_ARGB32_Premultiplied)
-            image.fill(QColor(backdrop))
+            image.fill(backdrop)
             painter = QPainter(image)
             button.render(painter, QPoint())
             painter.end()
             return image
 
-        fill = QPoint(button.width() // 2, 3)
-        edge = QPoint(button.width() // 2, 1)
-        glyph = QPoint(button.width() // 2, 5)
-        for fullscreen, windowed in ((True, False), (False, True)):
-            with self.subTest(fullscreen=fullscreen):
-                tile.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed)
-                self.assertIs(button.property('overVideo'), True)
-                button.clearFocus()
-                button.setAttribute(Qt.WA_UnderMouse, False)
-                button.setProperty('hovered', False)
-                for backdrop in ('#ffffff', '#101010'):
-                    image = render(backdrop)
-                    self.assertEqual(image.pixelColor(0, 0), QColor(backdrop))
-                    self.assertEqual(image.pixelColor(fill), QColor('#303944'))
-                    self.assertGreater(image.pixelColor(glyph).lightness(), 200)
-                    if backdrop == '#101010':
-                        self.assertLessEqual(image.pixelColor(edge).lightness(),
-                                             image.pixelColor(fill).lightness())
-                button.setProperty('hovered', True)
-                for pressed, backing in ((False, '#e7ebf0'), (True, '#cbd2da')):
-                    button.setDown(pressed)
-                    image = render('#101010')
-                    self.assertEqual(image.pixelColor(fill), QColor(backing))
-                    self.assertLessEqual(image.pixelColor(edge).lightness(),
-                                         image.pixelColor(fill).lightness())
-                button.setDown(False)
+        edge = QPoint(composer.emote_button.width() // 2, 2)
+        glyph = QPoint(edge.x(), 5)
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            for fullscreen in (True, False):
+                tile.bottom.set_fullscreen(fullscreen, windowed_overlay=not fullscreen)
+                APP.processEvents()
+                self.assertIs(composer.emote_button.property('overVideo'), True)
+                for state in ('idle', 'disabled', 'focus', 'hover', 'pressed'):
+                    for backdrop in (QColor('#ffffff'), QColor('#101010')):
+                        with self.subTest(theme=mode, fullscreen=fullscreen, state=state, bg=backdrop.name()):
+                            gift = render(composer.gift_button, backdrop, state)
+                            face = render(composer.emote_button, backdrop, state)
+                            self.assertEqual(face.pixelColor(edge), gift.pixelColor(edge))
+                            if state in ('idle', 'disabled', 'focus'):
+                                self.assertEqual(face.pixelColor(edge), backdrop)
+                                self.assertEqual(face.pixelColor(12, 12), backdrop)
+                            else:
+                                self.assertNotEqual(face.pixelColor(edge), backdrop)
+                            if state == 'idle':
+                                self.assertGreater(face.pixelColor(glyph).lightness(), 200)
         tile.bottom.set_fullscreen(False)
 
     def test_super_chat_from_gift_picker_requires_explicit_confirmation(self):
