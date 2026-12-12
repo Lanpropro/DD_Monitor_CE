@@ -128,6 +128,9 @@ class DanmakuFloatWindow(QWidget):
             shortcut_control.refresh_floating_shortcuts(self)
         self.grip = QSizeGrip(self)
         self.grip.setToolTip('拖动调整大小')
+        if QApplication.platformName() == 'windows':
+            from .danmaku_float_resize import FloatResize
+            self._resize = FloatResize(self)
         anchor = area.topLeft() if position is None else position
         screen_point = area.center() if position is None else position
         screen = QApplication.screenAt(screen_point) or owner.screen()
@@ -202,6 +205,7 @@ class DanmakuFloatWindow(QWidget):
         if self._glass_suspended:
             if self._native_glass:
                 self._native_glass = apply_blur(self, False)
+                self._sync_glass_clip()
             return
         enabled = self.property('danmakuFloatGlass')
         self._native_glass = apply_blur(self, enabled) if enabled or self._native_glass else False
@@ -538,7 +542,7 @@ class DanmakuFloatWindow(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         color = theme.qcolor(theme.CONTENT)
-        glass = self.property('danmakuFloatGlass') and not self._glass_suspended
+        glass = self.property('danmakuFloatGlass')
         if glass:
             color.setAlpha(max(1, round(255 * self._glass_opacity / 100)))
         outline = continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self.CORNER_RADIUS)

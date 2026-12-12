@@ -597,6 +597,74 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertEqual(panel.geometry(), unit_rect)
         self.assertIsNotNone(wall.snap_grid.vacant_unit_at(wall.snap_grid.drag_units()[1].center()))
 
+    def test_float_resize_coalesces_edges_and_grip_and_commits_the_release(self):
+        host = self.wall_window()
+        panes = host.wall.pane_danmaku
+        with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
+            panes.open_for_tile(host.wall.tiles[0])
+        floating, = panes.floating_windows()
+        floating.resize(360, 260)
+        self.app.processEvents()
+        if QApplication.platformName() != 'windows':
+            from ddm.danmaku_float_resize import FloatResize
+            floating._resize = FloatResize(floating)
+
+        def pointer(target, kind, delta):
+            point = start + delta
+            button = Qt.NoButton if kind == QEvent.MouseMove else Qt.LeftButton
+            buttons = Qt.NoButton if kind == QEvent.MouseButtonRelease else Qt.LeftButton
+            self.app.sendEvent(target, QMouseEvent(kind, QPointF(target.mapFromGlobal(point)),
+                                                     QPointF(point), button, buttons, Qt.NoModifier))
+
+        floating.set_material({'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 60})
+        native = floating._native_glass
+        with patch.object(floating, 'grabMouse'), patch.object(
+                floating, '_suspend_drag_glass', wraps=floating._suspend_drag_glass) as suspend:
+            for grip, delta in ((False, QPoint(36, 0)), (False, QPoint(0, 30)), (True, QPoint(36, 30))):
+                original = floating.geometry()
+                target = floating.grip if grip else floating
+                pos = (target.rect().center() if grip else
+                       QPoint(target.width() - 2, 60) if delta.x() else QPoint(50, target.height() - 2))
+                start = target.mapToGlobal(pos)
+                suspend.reset_mock()
+                pointer(target, QEvent.MouseButtonPress, QPoint())
+                for step in range(1, 5):
+                    pointer(target, QEvent.MouseMove, delta * step)
+                self.assertEqual(floating.geometry(), original)
+                suspend.assert_called_once_with(True)
+                self.assertFalse(floating._native_glass)
+                self.assertIsNone(floating._glass_clip)
+                QTest.qWait(45)
+                self.assertEqual(floating.geometry(), original.adjusted(0, 0, delta.x() * 4, delta.y() * 4))
+                pointer(target, QEvent.MouseMove, delta * 2)
+                pointer(target, QEvent.MouseButtonRelease, delta)
+                QTest.qWait(30)
+                self.assertEqual(floating.geometry(), original.adjusted(0, 0, delta.x(), delta.y()))
+                self.assertEqual([entry.args for entry in suspend.call_args_list], [(True,), (False,)])
+                self.assertEqual(floating._native_glass, native)
+                if native:
+                    self.assertEqual(floating._glass_clip[1], floating.size())
+
+            original = floating.geometry()
+            start = floating.mapToGlobal(QPoint(2, 2))
+            pointer(floating, QEvent.MouseButtonPress, QPoint())
+            pointer(floating, QEvent.MouseMove, QPoint(500, 500))
+            QTest.qWait(45)
+            self.assertEqual(floating.geometry().bottomRight(), original.bottomRight())
+            self.assertEqual(floating.size(), floating.minimumSize())
+            QTest.keyClick(floating, Qt.Key_Escape)
+            self.assertEqual(floating.geometry(), original)
+            self.assertIsNot(QWidget.mouseGrabber(), floating)
+            suspend.assert_called_with(False)
+
+            pointer(floating, QEvent.MouseButtonPress, QPoint())
+            pointer(floating, QEvent.MouseMove, QPoint(32, 15))
+            self.app.sendEvent(floating, QEvent(QEvent.WindowDeactivate))
+            QTest.qWait(30)
+            self.assertEqual(floating.geometry(), original)
+            self.assertIsNot(QWidget.mouseGrabber(), floating)
+            suspend.assert_called_with(False)
+
     def test_floating_window_starts_drag_only_from_its_own_controls(self):
         host = self.wall_window()
         tile = host.wall.tiles[0]
@@ -854,7 +922,7 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertTrue(host._handle_shortcut('Ctrl+K'))
         self.assertFalse(panes.floating)
 
-    def test_float_uses_solid_fill_during_native_move_resize_and_restores_current_material(self):
+    def test_float_stays_translucent_during_native_move_and_resize(self):
         if QApplication.platformName() != 'windows':
             self.skipTest('requires native Windows move/resize messages')
         import ctypes
@@ -878,7 +946,8 @@ class PaneDanmakuTests(unittest.TestCase):
             message(0x0231)
             floating.resize(floating.width(), floating.height() + 30)
             message(0x0231)
-            self.assertEqual(alpha(), 255)
+            self.assertEqual(alpha(), 153)
+            self.assertIsNone(floating._glass_clip, 'The old native region must not crop the resized float')
             blur.assert_called_once_with(floating, False)
             message(0x0232)
             self.assertEqual(alpha(), 153)
