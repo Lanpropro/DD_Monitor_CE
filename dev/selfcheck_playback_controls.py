@@ -203,6 +203,34 @@ assert not any(name in sys.modules for name in (
                                 self.assertEqual(image.pixelColor(QPoint()).alpha(), 0)
 
 
+    def test_offline_grid_tile_hides_both_transparent_bars_when_replaced_by_chat(self):
+        from ddm.wall_widgets import WallGrid
+
+        self.owner.settings = {'windowed_transparent_controls': True, 'windowed_auto_hide_controls': True}
+        room = {'room_id': '10', 'uname': 'fixture', 'live': False}
+        wall = WallGrid([room], layout_id='custom_grid16', parent=self.owner)
+        self.owner.layout().addWidget(wall)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.setGeometry(-10000, -10000, 1680, 1040)
+        self.owner.show()
+        QApplication.processEvents()
+        tile = wall.tiles[0]
+        panes = wall.pane_danmaku
+        cell = panes.cell_for_tile(tile)
+        wall.paneApplyRequested.connect(panes.apply)
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.controls.isVisible() and tile.bottom.controls_exposed())
+        panes.request(cell, -1)
+        self.assertTrue(panes.panels[cell].isVisible())
+        self.assertFalse(tile.isVisible())
+        self.assertTrue(tile.controls.isHidden())
+        self.assertTrue(tile.bottom.isHidden())
+        QApplication.processEvents()
+        self.assertFalse(tile.controls.isVisible() or tile.bottom.isVisible())
+        panes.request(cell, video=True)
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.controls.isVisible() and tile.bottom.controls_exposed())
+
     def test_fitted_transparent_bars_share_material_and_stay_inside_video(self):
         from ddm.tile_widgets import Tile
         from ddm.widget_support import TILE_BAR_HEIGHT
@@ -211,6 +239,8 @@ assert not any(name in sys.modules for name in (
         self.owner.layout().addWidget(tile)
         self.owner.settings = {'windowed_transparent_controls': True, 'windowed_auto_hide_controls': True}
         self.owner.players = {tile: SimpleNamespace(video_fits_16_9=True)}
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-10000, -10000)
         self.owner.show()
         tile.set_video_active(True)
         tile.set_controls_visible(True)
@@ -246,6 +276,18 @@ assert not any(name in sys.modules for name in (
                 tile.set_controls_visible(True)
                 self.assertTrue(tile.controls.isVisible())
                 self.assertTrue(tile.bottom.controls_exposed())
+                mask = tile.bottom.mask()
+                self.assertFalse(mask.contains(tile.bottom.rect().bottomLeft()))
+                self.assertFalse(mask.contains(tile.bottom.rect().bottomRight()))
+                self.assertTrue(mask.contains(QPoint(tile.bottom.width() // 2, tile.bottom.height() - 1)))
+
+        self.owner.setProperty('seamless', True)
+        tile._layout_areas()
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.bottom.mask().contains(tile.bottom.rect().bottomLeft()))
+        self.assertTrue(tile.bottom.mask().contains(tile.bottom.rect().bottomRight()))
+        self.owner.setProperty('seamless', False)
+        tile._layout_areas()
 
         self.owner.settings['windowed_transparent_controls'] = False
         tile._layout_areas()

@@ -269,12 +269,11 @@ class FullscreenBar(QWidget):
         if visible:
             if composited and self.isHidden():
                 self.set_tile_geometry(*self._tile_rect.getRect())
-            if tile.property('videoAdapted'):
-                region = QRegion(tile.video.geometry())
-            elif tile.wall_seamless:
-                region = QRegion(tile.rect())
+            if tile.wall_seamless:
+                region = QRegion(tile.video.geometry() if tile.property('videoAdapted') else tile.rect())
             else:
-                outline = continuous_path(tile.rect().adjusted(1, 1, -1, -1), 9)
+                # Fitted video can be inset on either axis. Follow its own rounded edges.
+                outline = continuous_path(tile.video.geometry(), 9)
                 region = QRegion(outline.toFillPolygon().toPolygon())
             region &= self._tile_rect
             region.translate(-self._tile_rect.topLeft())
