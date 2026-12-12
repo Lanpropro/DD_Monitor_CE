@@ -71,6 +71,9 @@ class SettingsNavigationTests(unittest.TestCase):
         search.setText('观看时长上报范围')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['general'], 'B 站观看时长', '观看时长上报范围'))
+        search.setText('发送栏')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['danmaku'], '弹幕浮窗', '浮窗弹幕发送栏'))
         search.setText('最低直播荣耀等级')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['danmaku'], '屏蔽管理', '最低直播荣耀等级'))

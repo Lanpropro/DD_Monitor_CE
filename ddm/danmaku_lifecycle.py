@@ -80,7 +80,8 @@ class DanmakuLifecycle:
             if picker.mix.send_room_id and picker.mix.send_room_id not in (room_id, *picker.mix.active):
                 picker.mix.send_room_id = ''
                 send_target_removed = True
-        if send_target_removed:
+        # A deselected secondary source may still own a hidden floating draft.
+        if send_target_removed or panes.floating:
             wall._sync_danmaku_controls()
         wanted.update(self.recording_rooms)
         replay = getattr(host, 'wall_replay', None)
@@ -349,6 +350,9 @@ class DanmakuLifecycle:
     def apply_danmaku_settings(self) -> None:
         """把设置里的弹幕字体、字号、保留条数交给弹幕格。"""
         host = self.host
+        if host.wall.pane_danmaku.floating:
+            host.wall._sync_danmaku_controls()
+            host.wall.pane_danmaku.refresh_sources()
         scales = config_module.danmaku_emoticon_scales(host.settings)
         show_font_slider = host.settings.get('danmaku_font_slider_visible') is True
         for panel in self.panels():
