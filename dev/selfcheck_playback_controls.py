@@ -298,6 +298,14 @@ assert not any(name in sys.modules for name in (
         self.assertEqual(tile.bottom.layout_rect.topLeft(), QPoint(frame.x(), frame.bottom() + 1))
         self.assertEqual(tile.bottom.layout_rect.width(), frame.width())
 
+        self.owner.players[tile].video_fits_16_9 = False
+        tile.presentation_control.sync_video_fit()
+        tile.bottom.set_fullscreen(False, windowed_overlay=True)
+        tile.set_controls_visible(False)
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.bottom.controls_exposed())
+        self.assertTrue(tile.bottom.mask().contains(tile.bottom.rect().center()))
+
     def test_zero_volume_draws_mute_icon_without_changing_explicit_mute(self):
         from ddm.tile_widgets import Tile
         tile = Tile({'room_id': 'fixture', 'volume': 40, 'muted': False}, self.owner)
