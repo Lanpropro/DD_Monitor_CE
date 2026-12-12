@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ['DDM_NO_SAVE'] = '1'
-from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QMimeData, QPoint, QPointF, QUrl, Qt
+from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QDeadlineTimer, QEvent, QMimeData, QPoint, QPointF, QUrl, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QCursor, QDragEnterEvent, QDropEvent, QImage, QPainter, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QWidget
@@ -127,12 +127,20 @@ class SettingsNavigationTests(unittest.TestCase):
         with patch('ddm.cache_settings.CacheUsagePanel.refresh'):
             QTest.mouseClick(popup.viewport(), Qt.LeftButton,
                              pos=popup.visualRect(popup.model().index(0, 0)).center())
-            QTest.qWait(80)
-        self.assertEqual(self.dialog.nav.currentRow(), PAGE_INDEX['storage'])
-        page = self.dialog.data_page
-        directory = page.screenshot_directory
-        viewport = page.scroll.viewport()
-        self.assertTrue(viewport.rect().contains(directory.mapTo(viewport, directory.rect().center())))
+            deadline = QDeadlineTimer(1500)
+            while self.dialog.nav.currentRow() != PAGE_INDEX['storage'] and not deadline.hasExpired():
+                QTest.qWait(20)
+            self.assertEqual(self.dialog.nav.currentRow(), PAGE_INDEX['storage'])
+            page = self.dialog.data_page
+            directory = page.screenshot_directory
+            viewport = page.scroll.viewport()
+
+            def directory_visible():
+                return viewport.rect().contains(directory.mapTo(viewport, directory.rect().center()))
+
+            while not directory_visible() and not deadline.hasExpired():
+                QTest.qWait(20)
+        self.assertTrue(directory_visible())
         self.assertFalse(page.scroll.horizontalScrollBar().isVisible())
         self.assertEqual(list(self.dialog._loaded_pages), [PAGE_INDEX['storage']])
 
