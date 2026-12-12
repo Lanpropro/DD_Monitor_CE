@@ -354,9 +354,18 @@ class PaneDanmakuTests(unittest.TestCase):
         with patch.object(handle, 'startSystemMove', return_value=True) as move, \
                 patch.object(handle, 'startSystemResize', return_value=True) as resize:
             QTest.mouseClick(panel.title, Qt.LeftButton)
-            QTest.mouseClick(floated.window, Qt.LeftButton, pos=QPoint(floated.window.width() - 2, 40))
             move.assert_called_once_with()
-            resize.assert_called_once_with(Qt.RightEdge)
+            edge = QPoint(floated.window.width() - 2, 40)
+            if QApplication.platformName() == 'windows':
+                with patch.object(floated.window, 'grabMouse'):
+                    QTest.mousePress(floated.window, Qt.LeftButton, pos=edge)
+                    self.assertEqual(floated.window._resize.press[2], Qt.RightEdge)
+                    QTest.mouseRelease(floated.window, Qt.LeftButton, pos=edge)
+                self.assertIsNone(floated.window._resize.press)
+                resize.assert_not_called()
+            else:
+                QTest.mouseClick(floated.window, Qt.LeftButton, pos=edge)
+                resize.assert_called_once_with(Qt.RightEdge)
         floated.window.resize(original_size + QSize(10, 30))
         self.assertEqual(floated.window.size(), original_size + QSize(10, 30))
         floated.slot.findChild(QPushButton).click()
