@@ -116,6 +116,8 @@ EMPTY_HINT = ("还没有直播间\n\n"
 
 
 class MainWindow(QMainWindow):
+    use_native_title_bar = True
+
     @qt_lifecycle.construction
     def __init__(self, rooms: list[dict], wall_rooms: list[dict] | None = None,
                  layout_id: str = "", state: dict | None = None):

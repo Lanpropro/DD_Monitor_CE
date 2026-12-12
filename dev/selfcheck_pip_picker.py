@@ -19,6 +19,16 @@ class PipPickerTests(unittest.TestCase):
     window = fixtures.MainNoticesTests.window
     close_window = fixtures.MainNoticesTests.close_window
 
+    def test_main_window_keeps_its_native_caption_when_theme_is_applied(self):
+        from ddm import theme
+        from ddm.window_chrome import WindowTitleBar
+
+        theme.apply(theme.mode())
+        window = self.window([], offscreen=True)
+        self.assertFalse(window.windowFlags() & Qt.FramelessWindowHint)
+        self.assertIsNone(window.findChild(WindowTitleBar, options=Qt.FindDirectChildrenOnly))
+        self.assertFalse(window.property('appWindowChrome'))
+
     def test_identical_automatic_and_custom_arrangements_fill_the_same_preview(self):
         from ddm.pip_composition import FREE_LAYOUT
 
