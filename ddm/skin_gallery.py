@@ -98,6 +98,7 @@ class _GalleryDelegate(QStyledItemDelegate):
 class SkinGallery(QListWidget):
     selected = Signal(str)
     _thumbnailReady = Signal(int, str, QImage)
+    ROW_HEIGHT = 85
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -109,6 +110,8 @@ class SkinGallery(QListWidget):
         self.setMovement(QListView.Static)
         self.setSpacing(0)
         self.setMouseTracking(True)
+        # Keep the enclosing settings card's height stable across column changes.
+        self.setFixedHeight(self.ROW_HEIGHT * 2)
         self._update_metrics()
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.itemClicked.connect(self._activate)
@@ -207,7 +210,6 @@ class SkinGallery(QListWidget):
         columns = max(1, round(self.width() / 144))
         available = self.width() - self.verticalScrollBar().sizeHint().width() - 1
         width = max(1, available // columns)
-        size = QSize(width, round((width - 8) * 9 / 16) + 8)
+        size = QSize(width, self.ROW_HEIGHT)
         if size != self.gridSize():
             self.setGridSize(size)
-            self.setFixedHeight(size.height() * 2 + 14)

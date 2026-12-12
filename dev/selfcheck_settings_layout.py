@@ -1661,6 +1661,10 @@ class AppearanceEditorTests(unittest.TestCase):
                             self.assertEqual(reset.width(), 180)
                             self.assertEqual(background.clear.isVisible(), part == 'background')
                             self.assertEqual(editor.builtin_button.isVisible(), part != 'background')
+                            if part == 'background':
+                                self.assertLess(background.gallery.geometry().bottom(), background.mask_toggle.y())
+                                self.assertLess(background.mask_toggle.geometry().bottom(), background.mask_slider.y())
+                                self.assertTrue(background.rect().contains(background.video_row.geometry()))
                         editor._select_part('buttons.settings')
                         self.assertEqual(editor.scenes.value(), 'main')
                 editor._select_part('background')
