@@ -103,7 +103,7 @@ class SettingsDialog(SettingsWindow):
             interface = self.general_page.interface
             interface.wheel_speed.currentIndexChanged.connect(
                 lambda: self.input_focus.set_wheel_speed(interface.wheel_speed.currentData()))
-            interface.card_layout.currentIndexChanged.connect(lambda: self.set_material(self.settings()))
+            interface.card_layout.valueChanged.connect(lambda: self.set_material(self.settings()))
         # Build the expensive controls only when their page is first requested.
         # Keep the public page properties so callers and settings validation
         # still use the same controls and value normalization.

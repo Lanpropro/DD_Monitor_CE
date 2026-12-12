@@ -93,12 +93,12 @@ class SettingsCardLayoutTests(unittest.TestCase):
         self.assertEqual(normalize({'settings_card_layout': 'invalid'})['settings_card_layout'], 'auto')
         editor = InterfacePreferences({'settings_card_layout': 'vertical'})
         self.addCleanup(dispose, editor)
-        self.assertEqual([editor.card_layout.itemData(n) for n in range(editor.card_layout.count())],
+        self.assertEqual(list(editor.card_layout.buttons),
                          ['auto', 'vertical', 'horizontal'])
-        self.assertEqual([editor.card_layout.itemText(n) for n in range(editor.card_layout.count())],
+        self.assertEqual([button.text() for button in editor.card_layout.buttons.values()],
                          ['自动', '单列', '双列'])
         self.assertEqual(editor.values()['settings_card_layout'], 'vertical')
-        editor.card_layout.setCurrentIndex(2)
+        editor.card_layout.buttons['horizontal'].click()
         self.assertEqual(editor.values()['settings_card_layout'], 'horizontal')
         editor.reset()
         self.assertEqual(editor.values()['settings_card_layout'], 'auto')
@@ -320,7 +320,7 @@ class SettingsCardLayoutTests(unittest.TestCase):
             dialog.nav.setCurrentRow(1)
             settle()
             editor = dialog.general_page.interface
-            editor.card_layout.setCurrentIndex(editor.card_layout.findData('horizontal'))
+            editor.card_layout.buttons['horizontal'].click()
             settle()
             dialog.auto_save.flush()
             self.assertEqual(changes[-1]['settings']['settings_card_layout'], 'horizontal')
@@ -337,7 +337,7 @@ class SettingsCardLayoutTests(unittest.TestCase):
             try:
                 self.assertEqual(reopened.property('settings_card_layout'), 'horizontal')
                 reopened.appearance_page.material_editor.set_values(saved)
-                self.assertEqual(reopened.general_page.interface.card_layout.currentData(), 'horizontal')
+                self.assertEqual(reopened.general_page.interface.card_layout.value(), 'horizontal')
                 reopened.set_material({'settings_card_layout': 'vertical'})
                 self.assertEqual(reopened.property('settings_card_layout'), 'vertical')
                 reopened.general_page.interface.reset()

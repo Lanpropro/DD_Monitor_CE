@@ -37,13 +37,14 @@ class AppearanceSettingsPage(QWidget):
         colors.grid.addWidget(QLabel('界面主题'), 0, 0)
         self.mode_control = SegmentedControl(
             (("dark", "深色"), ("light", "浅色"), ("system", "跟随系统")))
-        self.mode_control.setFixedWidth(260)
+        self.mode_control.setMinimumWidth(260)
         self.buttons = self.mode_control.buttons
         self.group = self.mode_control.group
         self.mode_control.valueChanged.connect(self._choose)
         colors.grid.addWidget(self.mode_control, 0, 1, Qt.AlignRight)
         icon_label = QLabel('应用图标')
         self.app_icon_control = QComboBox(colors)
+        self.app_icon_control.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         self.app_icon_control.setAccessibleName(icon_label.text())
         self.app_icon_control.setIconSize(QSize(22, 22))
         for style, label in (('d', 'A · DD娘1'), ('b', 'B · DD娘2'), ('f', 'C · 经典DDCE')):

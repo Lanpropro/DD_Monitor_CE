@@ -129,7 +129,7 @@ class SystemTrayTests(unittest.TestCase):
         page = general.window_options
         self.assertEqual(page.values()['close_behavior'], 'ask')
         for action in ('tray', 'exit'):
-            page.close_behavior_combo.setCurrentIndex(page.close_behavior_combo.findData(action))
+            page.close_behavior.buttons[action].click()
             self.assertEqual(page.values()['close_behavior'], action)
         page.reset()
         self.assertEqual(page.values()['close_behavior'], 'ask')

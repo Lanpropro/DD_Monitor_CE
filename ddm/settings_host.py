@@ -118,7 +118,10 @@ class SettingsHost(QObject):
             self.stack_input_focus.set_wheel_speed(message['settings'].get('settings_wheel_speed'))
             self.dialog.nav.setCurrentRow(message['index'])
             self.stack.finish_transition()
-            self.client._send({'kind': 'host-ready', 'hwnd': int(self.stack.winId())})
+            self.stack.layout().activate()
+            self.stack.repaint()
+            self.client._send({'kind': 'host-ready', 'hwnd': int(self.stack.winId()),
+                               'index': message['index'], 'request': message['request']})
             self.sync()
         elif kind == 'host-find-setting':
             target = (message['index'], message['section'], message['label'])

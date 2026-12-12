@@ -81,6 +81,20 @@ class SettingsLayoutTests(unittest.TestCase):
             self.dialog.resize(1200, 800)
             settle()
 
+    def test_segmented_window_actions_and_compact_widths(self):
+        page = self.dialog.general_page
+        options, interface = page.window_options, page.interface
+        self.assertEqual(options.close_behavior.width(), interface.card_layout.width())
+        self.assertEqual(interface.wheel_speed.width(), theme.SETTINGS_STEPPER_WIDTH)
+        options.close_behavior.buttons['exit'].click()
+        self.assertEqual(page.values()['close_behavior'], 'exit')
+        self.page('wall')
+        page.fullscreen_close_action.buttons['exit_fullscreen'].click()
+        self.assertEqual(page.values()['fullscreen_close_action'], 'exit_fullscreen')
+        page.reset('wall')
+        self.assertEqual(page.values()['fullscreen_close_action'], config.DEFAULT_SETTINGS['fullscreen_close_action'])
+        self.assertEqual(page.values()['close_behavior'], 'exit')
+
     def test_general_reset_and_released_plugin_insertion_anchor(self):
         page = self.page(0)
         grid = page.layout().itemAt(1).layout()
@@ -700,7 +714,7 @@ class SettingsLayoutTests(unittest.TestCase):
             self.dialog.resize(width, 800)
             settle()
             self.assertEqual(page.sc_columns.columns, columns)
-            self.assertEqual(page.video_columns.columns, 1)
+            self.assertEqual(page.video_columns.columns, columns)
             self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
             self.assertTrue(page.sc_preview.isAncestorOf(page.super_chat_placement))
             self.assertTrue(page.sc_parameters.isAncestorOf(page.super_chat_scale_curve))
@@ -809,6 +823,30 @@ class SettingsLayoutTests(unittest.TestCase):
         finally:
             theme.configure_appearance({'appearance_font_size': 13})
             theme.apply('dark')
+
+    def test_danmaku_short_cards_pack_beside_preview_and_keep_single_column_order(self):
+        page = self.page('danmaku')
+        font, mix, curve, floating, drag, blocking = [w for _, w, _ in page.sections.entries[:6]]
+        page.emoticon_scales_linked.setChecked(False)
+        before = page.values()
+        for width in (1200, 760, 1200):
+            self.dialog.resize(width, 800)
+            self.page('general')
+            self.page('danmaku')
+            self.assertEqual(before, page.values())
+            if page.sections.columns == 2:
+                self.assertLess(mix.height(), font.height() / 2)
+                self.assertEqual(mix.x(), floating.x())
+                self.assertEqual(mix.x(), drag.x())
+                self.assertLess(floating.y(), font.geometry().bottom())
+                self.assertLess(font.geometry().bottom(), curve.y())
+                self.assertEqual(curve.width(), page.sections.width())
+                cards = [mix, floating, drag, curve, blocking]
+            else:
+                cards = [font, mix, curve, floating, drag, blocking]
+            for first, second in zip(cards, cards[1:]):
+                self.assertLess(first.geometry().bottom(), second.y())
+            self.assertEqual(page.bili_levels.scope.width(), page.keep_stepper.width())
 
     def test_mixed_danmaku_appearance_saves_independently_and_resets(self):
         from ddm.settings_danmaku import DanmakuSettingsPage
@@ -1307,7 +1345,7 @@ class SettingsLayoutTests(unittest.TestCase):
         header = page.layout().itemAt(0).layout()
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['菜单管理'])
         close_card = self.dialog.general_page.window_options
-        self.assertEqual(close_card.grid.itemAtPosition(1, 0).widget().text(), '右键打开托盘菜单，双击显示或隐藏窗口。')
+        self.assertEqual(close_card.close_behavior.buttons['tray'].toolTip(), '右键打开托盘菜单，双击显示或隐藏窗口。')
         self.assertTrue(close_card.isAncestorOf(self.dialog.general_page._checks['keep_screen_awake']))
         pause_hint = '仅隐藏到托盘时暂停播放。恢复窗口后继续播放，录制不受影响。'
         self.assertEqual(close_card.pause_playback.toolTip(), pause_hint)
@@ -1333,7 +1371,7 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_tray_cards_and_menu_controls_fit_narrow_wide_and_large_fonts(self):
         from ddm.dialogs import TraySettingsPage
-        from ddm.ui import SelectControl, ToggleSwitch
+        from ddm.ui import SegmentedControl, ToggleSwitch
         previous = dict(theme._preferences)
         self.addCleanup(theme.configure_appearance, previous)
         for font_size in (13, 20):
@@ -1341,7 +1379,7 @@ class SettingsLayoutTests(unittest.TestCase):
             page = TraySettingsPage({})
             page.setStyleSheet(theme.qss())
             try:
-                self.assertIsInstance(self.dialog.general_page.window_options.close_behavior_combo, SelectControl)
+                self.assertIsInstance(self.dialog.general_page.window_options.close_behavior, SegmentedControl)
                 self.assertIsInstance(self.dialog.general_page.window_options.pause_playback, ToggleSwitch)
                 self.assertTrue(all(isinstance(check, ToggleSwitch) for check in page.tile_menu.checks.values()))
                 changed = []
@@ -1390,7 +1428,7 @@ class SettingsLayoutTests(unittest.TestCase):
         requested = []
         self.dialog.auto_save.requested.connect(requested.append)
         options = self.dialog.general_page.window_options
-        options.close_behavior_combo.setCurrentIndex(options.close_behavior_combo.findData('tray'))
+        options.close_behavior.buttons['tray'].click()
         options.pause_playback.setChecked(False)
         editor = page.tile_menu
         rows = dict(editor.items.rows())
@@ -1552,7 +1590,7 @@ class AppearanceEditorTests(unittest.TestCase):
         from PySide6.QtWidgets import QWidget
         from ddm.dialogs import AppearanceSettingsPage
         from ddm.skin_preview import SkinPreview
-        from ddm.ui import SelectControl, SettingsSlider, SettingsSurface, SettingsValueLabel, ToggleSwitch
+        from ddm.ui import SegmentedControl, SettingsSlider, SettingsSurface, SettingsValueLabel, ToggleSwitch
 
         class Layer(QObject):
             frameReady = Signal()
@@ -1589,7 +1627,7 @@ class AppearanceEditorTests(unittest.TestCase):
                 self.assertEqual(editor.findChildren(SettingsSurface), [editor.editor_card])
                 self.assertTrue(editor.editor_card.isAncestorOf(editor.preview))
                 self.assertTrue(editor.editor_card.isAncestorOf(background.choose))
-                self.assertIsInstance(editor.scenes, SelectControl)
+                self.assertIsInstance(editor.scenes, SegmentedControl)
                 self.assertIsInstance(background.video_toggle, ToggleSwitch)
                 self.assertIsInstance(background.mask_slider, SettingsSlider)
                 self.assertIsInstance(background.mask_label, SettingsValueLabel)
@@ -1608,21 +1646,27 @@ class AppearanceEditorTests(unittest.TestCase):
                         else:
                             self.assertLess(preview.geometry().bottom(), controls.y())
                         for index, part in enumerate(('background', 'settings', 'layout_menu')):
-                            editor.scenes.setCurrentIndex((index + 1) % 3)
-                            editor.scenes.setCurrentIndex(index)
+                            scenes = tuple(editor.scenes.buttons.values())
+                            scenes[(index + 1) % 3].click()
+                            scenes[index].click()
                             settle()
                             self.assertEqual(editor.part.currentData(), part)
                             self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
                             reset = background.clear if part == 'background' else editor.builtin_button
                             self.assertTrue(reset.isVisible())
-                            self.assertTrue(editor.scenes.parentWidget() is reset.parentWidget())
-                            self.assertLess(reset.geometry().right(), editor.scenes.x())
-                            self.assertEqual(reset.geometry().center().y(), editor.scenes.geometry().center().y())
+                            self.assertTrue(preview.isAncestorOf(editor.scenes))
+                            self.assertTrue(controls.isAncestorOf(reset))
+                            self.assertLess(editor.selection_title.geometry().right(), reset.x())
+                            self.assertLess(editor.scenes.geometry().bottom(), editor.preview.y())
                             self.assertEqual(reset.width(), 180)
                             self.assertEqual(background.clear.isVisible(), part == 'background')
                             self.assertEqual(editor.builtin_button.isVisible(), part != 'background')
+                            if part == 'background':
+                                self.assertLess(background.gallery.geometry().bottom(), background.mask_toggle.y())
+                                self.assertLess(background.mask_toggle.geometry().bottom(), background.mask_slider.y())
+                                self.assertTrue(background.rect().contains(background.video_row.geometry()))
                         editor._select_part('buttons.settings')
-                        self.assertEqual(editor.scenes.currentIndex(), 0)
+                        self.assertEqual(editor.scenes.value(), 'main')
                 editor._select_part('background')
                 self.assertTrue(background.video_toggle.isVisible())
                 background.video_toggle.click()

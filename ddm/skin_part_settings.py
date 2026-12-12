@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTabBar, QVBoxLayout, QWidget
 from .settings_layout import SettingsColumns, SettingsSection
 from .skin_controls import _background_name, SkinAssetDropArea
-from .ui import SelectControl
+from .ui import SegmentedControl
 from .settings_performance import measure
 
 
@@ -35,20 +35,21 @@ class PartSettings(QDialog):
         preview_panel = QWidget(self)
         preview_column = QVBoxLayout(preview_panel)
         preview_column.setContentsMargins(0, 0, 0, 0)
-        self.scenes = SelectControl() if embedded else QTabBar()
+        scenes = ('主界面', '设置页面', '菜单与提示' if professional else '布局预设')
         if embedded:
-            self.scenes.setFixedWidth(180)
+            self.scenes = SegmentedControl(tuple(zip(('main', 'settings', 'popups'), scenes)))
+            self.scenes.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             self.scenes.setAccessibleName('预览场景')
         else:
+            self.scenes = QTabBar()
             self.scenes.setDrawBase(False)
             self.scenes.setStyleSheet('QTabBar {background: transparent;}'
                 'QTabBar::tab {background: palette(base); color: palette(text);'
                 'padding: 8px 12px; margin-right: 4px; border: 1px solid palette(mid); border-radius: 8px;}'
                 'QTabBar::tab:selected {background: palette(light); border-color: palette(highlight);}')
-        for text in ('主界面', '设置页面', '菜单与提示' if professional else '布局预设'):
-            self.scenes.addItem(text) if embedded else self.scenes.addTab(text)
-        if not embedded:
-            preview_column.addWidget(self.scenes)
+            for text in scenes:
+                self.scenes.addTab(text)
+        preview_column.addWidget(self.scenes)
         self.preview = measure('parts.preview', SkinPreview, self,
                                editable_parts=None if professional else BASIC_PARTS)
         if embedded:
@@ -82,7 +83,12 @@ class PartSettings(QDialog):
                                   '点击左侧预览图中可修改部分 在下方自定义修改')
         self.introduction.setObjectName('SettingsHint')
         self.introduction.setWordWrap(True)
-        right.addWidget(self.introduction)
+        if embedded:
+            self.introduction.hide()
+            self.preview.setToolTip(self.introduction.text())
+            self.preview.setAccessibleDescription(self.introduction.text())
+        else:
+            right.addWidget(self.introduction)
         if embedded:
             self.editor_card = SettingsSection('界面预览与分区样式', self)
             self.editor_card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
@@ -90,7 +96,7 @@ class PartSettings(QDialog):
             for key, panel in (('preview', preview_panel), ('controls', right_panel)):
                 panel.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
                 self.sections.add_section(key, panel)
-            self.editor_card.grid.addWidget(self.sections, 1, 0, 1, 2)
+            self.editor_card.grid.addWidget(self.sections, 0, 0, 1, 2)
             outer.addWidget(self.editor_card)
         else:
             outer.addLayout(right, 2)
@@ -109,7 +115,13 @@ class PartSettings(QDialog):
             layout.setContentsMargins(0, 0, 0, 0)
         self.selection_title = QLabel()
         self.selection_title.setObjectName('SettingsSectionTitle' if embedded else 'SettingsTitle')
-        layout.addWidget(self.selection_title)
+        if embedded:
+            selection = QHBoxLayout()
+            selection.addWidget(self.selection_title, 1)
+            self.selection_title.setWordWrap(True)
+            layout.addLayout(selection)
+        else:
+            layout.addWidget(self.selection_title)
         self.part = QComboBox(self)
         self.part.addItem('软件整体背景', 'background')
         for key, label in PARTS.items():
@@ -206,18 +218,16 @@ class PartSettings(QDialog):
         if embedded:
             self.apply_button.hide()
             close.hide()
-            self.preview_toolbar = QHBoxLayout()
-            self.preview_toolbar.addStretch(1)
-            self.preview_toolbar.addWidget(self.background_controls.clear)
-            self.preview_toolbar.addWidget(self.builtin_button)
-            self.preview_toolbar.addWidget(self.scenes)
-            self.editor_card.grid.addLayout(self.preview_toolbar, 0, 0, 1, 2)
+            selection.addWidget(self.background_controls.clear)
+            selection.addWidget(self.builtin_button)
         else:
             layout.addStretch(1)
         self.part.currentIndexChanged.connect(self.load_part)
         self.variant.currentIndexChanged.connect(self.load_part)
-        scene_changed = self.scenes.currentIndexChanged if embedded else self.scenes.currentChanged
-        scene_changed.connect(self._select_scene)
+        if embedded:
+            self.scenes.valueChanged.connect(lambda scene: self._select_scene(('main', 'settings', 'popups').index(scene)))
+        else:
+            self.scenes.currentChanged.connect(self._select_scene)
         self.preview.partSelected.connect(self._select_part)
         owner.skin_controller.changed.connect(self._update_background)
         owner.skin_controller.layer.frameReady.connect(self._update_background)
@@ -329,7 +339,10 @@ class PartSettings(QDialog):
         background = part == 'background'
         self.preview.select_part(part)
         blocked = self.scenes.blockSignals(True)
-        self.scenes.setCurrentIndex(('main', 'settings', 'popups').index(self.preview.scene))
+        if self.embedded:
+            self.scenes.setValue(self.preview.scene)
+        else:
+            self.scenes.setCurrentIndex(('main', 'settings', 'popups').index(self.preview.scene))
         self.scenes.blockSignals(blocked)
         self.selection_title.setText(self.part.currentText())
         self.background_controls.setVisible(background)

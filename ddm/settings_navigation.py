@@ -65,6 +65,7 @@ def add_setting_links(key, page, requested):
         action = '管理菜单' if target == 'tray' else '前往' + SETTINGS_PAGES[PAGE_INDEX[target]][1]
         button = ActionButton(action, card)
         button.setObjectName('SettingsRelatedAction')
+        button.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         button.setAccessibleName(f'{text}，{action}')
         caption.setBuddy(button)
         button.clicked.connect(lambda _checked=False, args=(target, section, label): requested.emit(*args))

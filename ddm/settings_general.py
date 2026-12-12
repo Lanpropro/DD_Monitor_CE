@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 )
+from . import theme
 from .config import DEFAULT_SETTINGS, DEFAULT_VOLUME, DECODE_HINTS, DECODE_MODES, codec_settings
 from .motion import AnimatedDialog
 from .ui import ActionButton, SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
@@ -319,6 +320,7 @@ class GeneralSettingsPage(QWidget):
             label = QLabel(title)
             label.setWordWrap(True)
             combo = SelectControl()
+            combo.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
             combo.setAccessibleName(title)
             for value, text in entry_quality_choices(key):
                 combo.addItem(text, value)
@@ -370,12 +372,12 @@ class GeneralSettingsPage(QWidget):
         playback = self.wall.sections.section('fullscreen').grid
         close_label = QLabel("点击全屏右上角 × 时")
         close_label.setWordWrap(True)
-        self.fullscreen_close_action = SelectControl()
+        self.fullscreen_close_action = SegmentedControl(
+            [('close_room', '关闭直播格'), ('exit_fullscreen', '仅退出全屏')],
+            'exit_fullscreen' if settings.get('fullscreen_close_action') == 'exit_fullscreen' else 'close_room')
+        self.fullscreen_close_action.buttons['close_room'].setToolTip('关闭直播格并退出全屏')
+        self.fullscreen_close_action.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         self.fullscreen_close_action.setAccessibleName(close_label.text())
-        for title, action in (("关闭直播格并退出全屏", "close_room"), ("仅退出全屏", "exit_fullscreen")):
-            self.fullscreen_close_action.addItem(title, action)
-        self.fullscreen_close_action.setCurrentIndex(max(0, self.fullscreen_close_action.findData(
-            settings.get("fullscreen_close_action", DEFAULT_SETTINGS["fullscreen_close_action"]))))
         close_label.setBuddy(self.fullscreen_close_action)
         close_row = playback.rowCount()
         playback.addWidget(close_label, close_row, 0)
@@ -389,6 +391,7 @@ class GeneralSettingsPage(QWidget):
             [('all', '全部收起'), ('previous', '恢复原状')],
             collapse_value if collapse_value in ('all', 'previous') else 'all')
         self.folder_collapse_mode.setAccessibleName(collapse_label.text())
+        self.folder_collapse_mode.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         self.folder_collapse_mode.buttons['all'].setToolTip('收起全部文件夹')
         self.folder_collapse_mode.buttons['previous'].setToolTip(
             '仅恢复本次全部展开前已收起的文件夹；没有可恢复记录时收起全部，切换选项保留本次记录')
@@ -429,6 +432,7 @@ class GeneralSettingsPage(QWidget):
         scope = 'all' if settings.get('bili_viewing_scope') == 'all' else 'main'
         self.bili_viewing_scope = SegmentedControl([('main', '主画面'), ('all', '全部')], scope)
         self.bili_viewing_scope.setAccessibleName(scope_label.text())
+        self.bili_viewing_scope.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         scope_label.setBuddy(self.bili_viewing_scope.buttons['main'])
         grid.addWidget(scope_label, row + 1, 0)
         grid.addWidget(self.bili_viewing_scope, row + 1, 1, Qt.AlignRight)
@@ -470,8 +474,7 @@ class GeneralSettingsPage(QWidget):
         if category in (None, 'wall'):
             reset_checks('wall_seamless', 'video_fit', 'audio_follows_room', 'danmaku_follows_room',
                          'inherit_custom_grid_layout', 'show_custom_grid_drag_dashes')
-            self.fullscreen_close_action.setCurrentIndex(self.fullscreen_close_action.findData(
-                defaults["fullscreen_close_action"]))
+            self.fullscreen_close_action.setValue(defaults["fullscreen_close_action"])
         if category in (None, 'streamer_defaults'):
             reset_checks('sidebar_auto_compact', 'sidebar_compact_background', 'preview_on_hover',
                          'sidebar_platform_logos')
@@ -490,7 +493,7 @@ class GeneralSettingsPage(QWidget):
             'auto_quality': self.split_entry_quality.isChecked(),
             "poll_minutes": int(self.poll_spin.value()),
             "default_volume": int(self.volume_slider.value()),
-            "fullscreen_close_action": self.fullscreen_close_action.currentData(),
+            "fullscreen_close_action": self.fullscreen_close_action.value(),
             "bili_viewing_report": self.bili_viewing_report.isChecked(),
             "bili_viewing_scope": self.bili_viewing_scope.value(),
             "volume_normalization_curve": self.normalization_editor.values(),

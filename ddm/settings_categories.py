@@ -2,12 +2,13 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 
+from . import theme
 from .config import DEFAULT_SETTINGS
 from .settings_focus import WHEEL_SPEEDS, normalize_wheel_speed
 from .settings_layout import SettingsColumns, SettingsSection
 from .settings_material import normalize
 from .shortcut_actions import DEFAULT_HOVER_WHEEL_VOLUME_STEP, wheel_volume_step
-from .ui import SelectControl, StepperControl, ToggleSwitch, page_header
+from .ui import SegmentedControl, SelectControl, StepperControl, ToggleSwitch, page_header
 
 
 class CategoryPage(QScrollArea):
@@ -35,20 +36,17 @@ class WindowPreferences(SettingsSection):
     def __init__(self, settings):
         super().__init__('窗口与托盘')
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
-        self.close_behavior_combo = SelectControl()
-        self.close_behavior_combo.setAccessibleName("关闭窗口时")
-        for label, value in (("每次询问", "ask"), ("隐藏到托盘", "tray"), ("退出程序", "exit")):
-            self.close_behavior_combo.addItem(label, value)
-        self.close_behavior_combo.setCurrentIndex(max(
-            0, self.close_behavior_combo.findData(settings.get("close_behavior", "ask"))))
+        behavior = settings.get('close_behavior')
+        self.close_behavior = SegmentedControl(
+            [('ask', '每次询问'), ('tray', '隐藏到托盘'), ('exit', '退出程序')],
+            behavior if behavior in ('ask', 'tray', 'exit') else 'ask', item_padding=6)
+        self.close_behavior.setMinimumWidth(260)
+        self.close_behavior.setAccessibleName('关闭窗口时')
         label = QLabel('关闭窗口时')
-        label.setBuddy(self.close_behavior_combo)
+        label.setBuddy(self.close_behavior)
         self.grid.addWidget(label, 0, 0)
-        self.grid.addWidget(self.close_behavior_combo, 0, 1, Qt.AlignRight)
-        close_hint = QLabel('右键打开托盘菜单，双击显示或隐藏窗口。')
-        close_hint.setObjectName('SettingsHint')
-        close_hint.setWordWrap(True)
-        self.grid.addWidget(close_hint, 1, 0, 1, 2)
+        self.grid.addWidget(self.close_behavior, 0, 1, Qt.AlignRight)
+        self.close_behavior.buttons['tray'].setToolTip('右键打开托盘菜单，双击显示或隐藏窗口。')
         self.pause_playback = ToggleSwitch("隐藏到托盘后暂停播放")
         self.pause_playback.setChecked(bool(settings.get("tray_pause_playback", True)))
         self.pause_playback.setToolTip('仅隐藏到托盘时暂停播放。恢复窗口后继续播放，录制不受影响。')
@@ -62,26 +60,24 @@ class WindowPreferences(SettingsSection):
         self.grid.addWidget(self.pause_playback, 2, 1, Qt.AlignRight)
 
     def values(self):
-        return {'close_behavior': self.close_behavior_combo.currentData(),
+        return {'close_behavior': self.close_behavior.value(),
                 'tray_pause_playback': self.pause_playback.isChecked()}
 
     def reset(self):
         self.pause_playback.setChecked(DEFAULT_SETTINGS['tray_pause_playback'])
-        self.close_behavior_combo.setCurrentIndex(self.close_behavior_combo.findData(DEFAULT_SETTINGS['close_behavior']))
+        self.close_behavior.setValue(DEFAULT_SETTINGS['close_behavior'])
 
 
 class InterfacePreferences(SettingsSection):
     def __init__(self, settings):
         super().__init__('设置界面')
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
-        self.card_layout = SelectControl()
-        self.card_layout.setFixedWidth(180)
+        self.card_layout = SegmentedControl(
+            [('auto', '自动'), ('vertical', '单列'), ('horizontal', '双列')],
+            normalize(settings)['settings_card_layout'])
+        self.card_layout.setMinimumWidth(260)
         self.card_layout.setAccessibleName('设置卡片布局')
-        self.card_layout.addItem('自动', 'auto')
-        self.card_layout.addItem('单列', 'vertical')
-        self.card_layout.addItem('双列', 'horizontal')
         self.card_layout.setToolTip('自动模式在竖向设置窗口优先单列；双列在空间不足时仍会切换为单列，避免内容裁切')
-        self.card_layout.setCurrentIndex(self.card_layout.findData(normalize(settings)['settings_card_layout']))
         self.grid.setColumnStretch(0, 1)
         self.grid.setColumnStretch(1, 0)
         layout_label = QLabel('设置卡片布局')
@@ -91,7 +87,7 @@ class InterfacePreferences(SettingsSection):
         label = QLabel('设置页滚轮灵敏度')
         label.setWordWrap(True)
         self.wheel_speed = SelectControl()
-        self.wheel_speed.setFixedWidth(88)
+        self.wheel_speed.setFixedWidth(theme.SETTINGS_STEPPER_WIDTH)
         self.wheel_speed.setAccessibleName(label.text())
         self.wheel_speed.setAccessibleDescription('调节设置页每格滚轮的移动距离，默认 1×。')
         label.setBuddy(self.wheel_speed)
@@ -103,11 +99,11 @@ class InterfacePreferences(SettingsSection):
         self.grid.addWidget(self.wheel_speed, 1, 1, Qt.AlignRight)
 
     def values(self):
-        return {'settings_card_layout': self.card_layout.currentData(),
+        return {'settings_card_layout': self.card_layout.value(),
                 'settings_wheel_speed': self.wheel_speed.currentData()}
 
     def reset(self):
-        self.card_layout.setCurrentIndex(0)
+        self.card_layout.setValue('auto')
         self.wheel_speed.setCurrentIndex(0)
 
 

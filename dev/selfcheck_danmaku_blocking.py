@@ -132,6 +132,33 @@ class FilterTests(unittest.TestCase):
 
 
 class BlockingEditorTests(unittest.TestCase):
+    def test_step_down_from_one_disables_only_the_level_threshold(self):
+        from ddm.settings_danmaku_levels import _LevelRuleControls
+        for room in (False, True):
+            controls = _LevelRuleControls(room=room)
+            changes = []
+            controls.edited.connect(changes.append)
+            controls.load({'medal': {'minimum': 1, 'hide_unworn': True}, 'glory': 1})
+            for key in ('medal', 'glory'):
+                stepper = controls.steppers[key]
+                self.assertTrue(stepper.minus.isEnabled())
+                stepper.minus.click()
+                self.assertEqual(stepper.spin.text(), '关闭')
+                self.assertFalse(stepper.minus.isEnabled())
+                self.assertEqual(controls.enabled[key].isChecked(), key == 'medal')
+                self.assertEqual(changes[-1][key], {'minimum': 0, 'hide_unworn': True} if key == 'medal' else 0)
+                stepper.plus.click()
+                self.assertEqual(stepper.spin.value(), 1)
+                self.assertTrue(controls.enabled[key].isChecked())
+            controls.hide_unworn.click()
+            controls.steppers['medal'].minus.click()
+            self.assertFalse(controls.enabled['medal'].isChecked())
+            if room:
+                controls.follow['medal'].click()
+                self.assertFalse(controls.steppers['medal'].isEnabled())
+                self.assertNotIn('medal', changes[-1])
+            controls.deleteLater()
+
     def setUp(self):
         self.editor = BlockedUsersEditor([])
         self.editor.resize(850, 560)

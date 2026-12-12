@@ -23,7 +23,7 @@ from ddm import config, settings_process
 
 def embedded_page_indices(action):
     sequences = {
-        'embed-footer': ('plugins', 'general', 'plugins'),
+        'embed-footer': ('plugins', 'recording', 'tray', 'plugins'),
         'embed-shutdown': ('appearance',),
         'embed-scroll': ('appearance', 'shortcuts', 'updates', 'appearance', 'updates'),
         'embed-coordinates': ('appearance', 'general', 'recording', 'updates', 'general', 'plugins',
@@ -199,7 +199,7 @@ def child(action):
             if action.startswith('tray-'):
                 self.nav.setCurrentRow(self.PAGE_INDEX['tray'])
                 options = self.general_page.window_options
-                options.close_behavior_combo.setCurrentIndex(options.close_behavior_combo.findData('tray'))
+                options.close_behavior.buttons['tray'].click()
                 options.pause_playback.setChecked(False)
             if 'sidebar_platform_logos' in self.general_page._checks:
                 self.general_page._checks['sidebar_platform_logos'].setChecked(False)
@@ -227,12 +227,19 @@ def child(action):
                 else:
                     self.reject()
                 return
+            previous = self.nav.currentRow()
             if action == 'embed-search':
                 self._open_search_result(index, '控制栏', '非全屏时自动收起控制栏')
             elif action == 'embed-storage' and index == PAGE_INDEX['storage']:
                 self._open_search_result(index, '直播快照', '截图保存目录')
             else:
                 self.nav.setCurrentRow(index)
+            if action == 'embed-footer' and index in settings_process.HOST_PAGES and index != previous:
+                assert self.stack.currentIndex() == index
+                if self.host_container is not None:
+                    assert not self.host_container.isVisible(), 'Previous host page leaked before ready'
+                    self.embed_host(int(self.foreign.winId()), index, self.host_request - 1)
+                    assert not self.host_container.isVisible(), 'Stale host reply exposed a previous page'
             if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
                 control = self.general_page.interface.wheel_speed
                 control.setCurrentIndex(control.findData(3))
@@ -247,7 +254,8 @@ def child(action):
                 self.move(self.x() + 9, self.y() + 7)
                 self.resize(self.width() + 8, self.height() + 4)
             def observed():
-                if self.host_container is None or not self.host_surface_ready:
+                if (self.host_container is None or not self.host_surface_ready or
+                        (index in settings_process.HOST_PAGES and not self.host_container.isVisible())):
                     QTimer.singleShot(25, self, observed)
                     return
                 assert int(self.winId()) == self.shell_hwnd and self.isVisible() and self.isEnabled()
@@ -800,7 +808,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
         stack.enter_context(patch.object(online, 'app_release', return_value=None))
         if action != 'embed-update-retry':
             stack.enter_context(patch.object(online_ui.OnlinePage, 'start'))
-        for name in ('start_all', 'refresh_account', 'refresh_status', 'refresh_stats',
+        for name in ('start_all', 'refresh_account', 'refresh_status', 'refresh_stats', '_check_startup_update',
                      'load_cached_covers', 'load_cached_avatars', 'load_room_avatars'):
             stack.enter_context(patch.object(host.MainWindow, name))
         with patch.object(host.QTimer, 'singleShot'):
