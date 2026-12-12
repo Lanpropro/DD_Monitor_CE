@@ -41,6 +41,8 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 
 排查拖动卡顿时，调用 `measure_danmaku_float_interactions(pid, seconds=30)`，在采集期间分别移动浮窗、拖右边、拖下边和斜拉右下角。采集覆盖已打开和中途打开的浮窗，不记录弹幕内容。返回的 `motion` 按 `move`、`horizontal`、`vertical`、`both` 分类。每个窗口连续同类几何变化的间隔以毫秒计，达到 100 毫秒的间隔单列为 `idle_breaks`。这些间隔反映 Qt 处理几何变化的节奏，不能据此推算屏幕帧率。`phases` 记录浮窗、正文视口、标题布局和毛玻璃等阶段耗时，嵌套调用的耗时不能相加。
 
+`heartbeat_ms` 记录主线程 16 毫秒定时器的实际间隔，`over_50_ms` 统计达到 50 毫秒的次数。`phases.resize-commit` 只计 Windows 鼠标缩放手势提交几何的同步耗时。用 MCP 直接设置一次窗口大小可以验证尺寸，不会经过鼠标手势的合并逻辑。
+
 使用 `capture_diagnostics(pid, mode, seconds)` 时，在调用等待期间按平时的方式操作软件。每个进程同一时间接受一次采集，超时或客户端断开后停止采集。
 
 | 模式 | 现场操作与记录 |

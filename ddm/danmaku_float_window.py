@@ -205,7 +205,6 @@ class DanmakuFloatWindow(QWidget):
         if self._glass_suspended:
             if self._native_glass:
                 self._native_glass = apply_blur(self, False)
-                self._sync_glass_clip()
             return
         enabled = self.property('danmakuFloatGlass')
         self._native_glass = apply_blur(self, enabled) if enabled or self._native_glass else False
@@ -233,6 +232,10 @@ class DanmakuFloatWindow(QWidget):
         if self.property('danmakuFloatGlass'):
             if self.isVisible():
                 self._sync_glass()
+            # A region left on the HWND would crop every larger frame until release.
+            if suspended and self._glass_clip is not None:
+                set_blur_clip(self, None)
+                self._glass_clip = None
             self.update()
 
     def attach_panel(self, panel, index=-1):
