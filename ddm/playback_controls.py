@@ -112,6 +112,9 @@ class TileButton(QPushButton):
     def _paint_button(self, painter, option):
         focused = self.hasFocus() and getattr(self, '_keyboard_focus', False)
         option.state &= ~QStyle.State_HasFocus
+        parent = self.parentWidget()
+        top_overlay = (self.property('overVideo') and parent is not None
+                       and parent.property('topPlaybackControls'))
         frame = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         radius = frame.height() / 2
         self._scale_press(painter)
@@ -121,7 +124,17 @@ class TileButton(QPushButton):
         from . import continuous_corners
         surfaces = continuous_corners._filter
         if surfaces is not None:
-            continuous_corners._paint(painter, self.rect(), surfaces.values(self), self.palette())
+            values = surfaces.values(self)
+            if top_overlay:
+                # FullscreenBar uses this same rounded rectangle for the backplate.
+                fill = values.get('background-color', values.get('background', 'transparent'))
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(continuous_corners._color(fill, self.palette()))
+                painter.drawRoundedRect(QRectF(self.rect()), theme.VIDEO_CONTROL_RADIUS,
+                                        theme.VIDEO_CONTROL_RADIUS)
+            else:
+                continuous_corners._paint(painter, self.rect(), values, self.palette())
         else:
             self.style().drawPrimitive(QStyle.PE_Widget, option, painter, self)
         painter.restore()

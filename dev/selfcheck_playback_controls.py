@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, QPointF, QRect, QTimer, Qt
-from PySide6.QtGui import QContextMenuEvent, QImage, QPainter, QWheelEvent
+from PySide6.QtGui import QContextMenuEvent, QImage, QPainter, QRegion, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
 from shiboken6 import isValid
@@ -143,6 +143,65 @@ assert not any(name in sys.modules for name in (
                 self.assertEqual(tile.video.geometry(), full)
                 self.assertFalse(tile.property('videoAdapted'))
                 self.assertEqual([c.isVisible() for c in tile.video_corners], [True, True, False, False])
+
+    def test_top_overlay_highlight_matches_the_button_backing(self):
+        from ddm.tile_widgets import Tile
+
+        def render(widget, scale, paint):
+            image = QImage(round(widget.width() * scale), round(widget.height() * scale),
+                           QImage.Format_ARGB32_Premultiplied)
+            image.setDevicePixelRatio(scale)
+            image.fill(Qt.transparent)
+            with QPainter(image) as painter:
+                paint(painter)
+            return image
+
+        self.addCleanup(theme.apply, theme.mode())
+        tile = Tile({'room_id': '10', 'uname': 'fixture', 'live': True}, self.owner)
+        self.owner.settings = {'windowed_transparent_controls': True}
+        tile.set_video_active(True)
+        tile.quality_button.setText('1080P')
+        tile._layout_controls()
+        bar = tile.controls
+        buttons = (tile.quality_button, tile.reload_button, tile.close_button)
+        for fullscreen in (False, True):
+            tile.setProperty('fullscreen', fullscreen)
+            tile._layout_areas()
+            for mode in ('dark', 'light'):
+                theme.apply(mode)
+                for scale in (1, 1.5):
+                    backing = render(bar, scale, bar._render_badge)
+                    # This pixel is inside the top backplate and outside a capsule.
+                    sample = QPoint(round(5 * scale), round(scale))
+                    for button in buttons:
+                        with self.subTest(fullscreen=fullscreen, mode=mode, scale=scale,
+                                          button=button.toolTip()):
+                            button.setAttribute(Qt.WA_UnderMouse, False)
+                            tile._set_control_hover(None)
+                            base = backing.pixelColor(sample + QPoint(round(button.x() * scale), 0))
+                            self.assertGreater(base.alpha(), 90)
+
+                            def paint(painter):
+                                button.render(painter, QPoint(), QRegion(), QWidget.DrawChildren)
+
+                            idle = render(button, scale, paint)
+                            self.assertEqual(idle.pixelColor(sample).alpha(), 0)
+                            tile._sync_control_hover(button.mapToGlobal(button.rect().center()))
+                            hovered = render(button, scale, paint)
+                            button.setDown(True)
+                            pressed = render(button, scale, paint)
+                            button.setDown(False)
+                            tile._set_control_hover(None)
+                            states = [(hovered, .15), (pressed, .27)]
+                            if button is tile.quality_button:
+                                button.set_popup_open(True)
+                                states.append((render(button, scale, paint), .15))
+                                button.set_popup_open(False)
+                            for image, opacity in states:
+                                expected = base.alpha() * 255 * opacity / theme.VIDEO_CONTROL_BACKING[3]
+                                self.assertAlmostEqual(image.pixelColor(sample).alpha(), expected, delta=2)
+                                self.assertEqual(image.pixelColor(QPoint()).alpha(), 0)
+
 
     def test_fitted_transparent_bars_share_material_and_stay_inside_video(self):
         from ddm.tile_widgets import Tile
