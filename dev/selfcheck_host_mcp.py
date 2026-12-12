@@ -16,6 +16,7 @@ from ddm.bili import StreamResolver
 from ddm.on_demand_diagnostics import DiagnosticEndpoint
 from ddm.online_ui import UpdateNotice, show_result
 from ddm.player import TilePlayer
+from ddm.settings_pages import SETTINGS_PAGES
 
 
 def main():
@@ -115,7 +116,7 @@ def main():
                 report = next(row for row in response(socket)['records'] if row['stage'] == 'sidebar-performance')
                 assert len(report['picker_first_paint_ms']) == 1 and report['phases']['picker-choice']['calls'] > 0
                 assert not call('pip_picker', visible=False)['result']['visible']
-                assert len(pages) == 11 and any(row['id'] == 'streamer_defaults' for row in pages)
+                assert pages == [dict(id=key, label=label) for key, label in SETTINGS_PAGES]
                 assert call('settings_state')['result'] == dict(window='closed', visible=False, page=None)
                 assert call('settings_open', page=[], entry='sidebar')['reason'] == 'unknown-settings-page'
                 assert call('settings_open', page='general', entry='monitor')['reason'] == 'invalid-settings-entry'
