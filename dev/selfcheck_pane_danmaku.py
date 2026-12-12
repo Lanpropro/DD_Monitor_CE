@@ -1870,6 +1870,65 @@ class PaneDanmakuTests(unittest.TestCase):
                     else:
                         self.assertIs(panes.cell_tiles()[1], video)
 
+    def test_sidebar_room_replacement_marks_the_entire_offline_grid_tile(self):
+        from ddm.sidebar_drag import ROOM_MIME
+
+        for layout in ('custom_grid9', 'custom_grid16'):
+            rooms = [dict(room_id=str(i), uname=f'主播 {i}', live=i == 1) for i in (1, 2)]
+            with self.subTest(layout=layout), closing(self.window(rooms, offscreen=True, layout_id=layout)) as host:
+                wall, session = host.wall, host.sidebar.drag_session
+                grid = wall.snap_grid
+                source, target = wall.tiles[:2]
+                source.set_room(None)
+                grid.sync_visibility()
+                if layout == 'custom_grid16':
+                    self.assertTrue(grid.resize_tile(target, 1, height_only=True))
+                    self.assertEqual(wall.layout_control.cell_of(target)[2], 2)
+                    host.settings['show_custom_grid_drag_dashes'] = False
+                host.settings.update(windowed_transparent_controls=True, windowed_auto_hide_controls=True)
+                target._layout_areas()
+                if self.app.platformName() != 'windows':
+                    for bar in (target.controls, target.bottom):
+                        bar.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+                before = grid.cells()
+                item = next(item for item in host.sidebar.items() if item.room['room_id'] == '1')
+                mime = QMimeData()
+                mime.setData(ROOM_MIME, b'1')
+                position = target.mapToGlobal(target.rect().center())
+                with patch('ddm.sidebar_drag.widget_at', return_value=target.video) as hit, \
+                        patch.dict(grid._orientation_checks, {'1': object()}):
+                    try:
+                        self.assertTrue(session.start(item, mime, QPixmap(), QPoint(), position))
+                        for widget, point in ((target.video, target.rect().center()),
+                                              (target.close_button, target.rect().topRight() + QPoint(-7, 7)),
+                                              (target.fullscreen_button, target.rect().bottomRight() - QPoint(7, 7))):
+                            hit.return_value = widget
+                            session.position = target.mapToGlobal(point)
+                            session._update_target()
+                            self.assertIs(session.target, target)
+                            self.assertTrue(grid.guide.isVisible())
+                            self.assertEqual((grid.guide.target, grid.guide.action), (target.geometry(), 'outside'))
+                            self.assertFalse(target.property('dropActive'))
+                            self.assertEqual(target.room['room_id'], '2')
+                        hit.return_value = host.sidebar
+                        session._update_target()
+                        self.assertFalse(grid.guide.isVisible())
+                        hit.return_value = target.fullscreen_button
+                        self.assertTrue(session.finish())
+                    finally:
+                        session.cancel()
+                self.assertFalse(grid.guide.isVisible())
+                self.assertIs(host._tile_of('1'), target)
+                self.assertEqual(grid.cells(), before)
+                with patch('ddm.sidebar_drag.widget_at', return_value=target.video):
+                    try:
+                        self.assertTrue(session.start(item, mime, QPixmap(), QPoint(), position))
+                        self.assertFalse(grid.guide.isVisible() and grid.guide.target is not None)
+                        self.assertFalse(target.property('dropActive'))
+                    finally:
+                        session.cancel()
+                self.assertFalse(grid.guide.isVisible())
+
     def test_custom_grid_drag_keeps_the_wall_target_over_windowed_controls(self):
         for layout in ('custom_grid9', 'custom_grid16'):
             rooms = [dict(room_id=str(i), uname=f'主播 {i}', live=i == 1) for i in (1, 2)]

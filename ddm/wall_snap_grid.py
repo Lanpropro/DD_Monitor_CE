@@ -401,13 +401,19 @@ class WallSnapGrid:
                     action = 'link'
         self.present_drag_guide((), target, source=origin, action=action)
 
-    def show_drag_guide(self, mime, point, *, source=None):
+    def show_drag_guide(self, mime, point, *, source=None, receiver=None):
         if not self.interactive():
             self.hide_drag_guide()
             return
         wall = self.wall
         area, gap = wall._corner_area(), wall.grid.spacing()
         units = self.drag_units()
+        if receiver in wall.tiles and mime.hasFormat(ROOM_MIME):
+            # A card dropped on a tile replaces it in place, even while its orientation is pending.
+            room_id = bytes(mime.data(ROOM_MIME)).decode('utf-8', 'ignore')
+            target = receiver.geometry() if room_id and room_id != str(receiver.room.get('room_id')) else None
+            self.present_drag_guide(units, target, action='outside')
+            return
         plan = self._placement(mime, point)
         if isinstance(plan, _TileSwap):
             self.present_drag_guide(units, plan.destination.geometry(), source=plan.source.geometry(), action='inside')

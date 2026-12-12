@@ -200,23 +200,20 @@ class SidebarDrag(QObject):
         grid_drag = False
         if grid is not None:
             wall = grid.wall
-            if widget is not None and self.wall_pane_drag and grid.interactive():
+            if widget is not None and grid.interactive():
                 # Windows overlay bars are separate tool windows. Qt's isAncestorOf
                 # stops there, so resolve their buttons to the owning tile first.
                 bar = widget.window()
                 tile = bar.parentWidget()
                 if tile in wall.tiles and bar in (tile.controls, tile.bottom):
                     widget = tile
-            if widget is not None and (widget is wall or wall.isAncestorOf(widget)):
+            over_wall = widget is not None and (widget is wall or wall.isAncestorOf(widget))
+            if over_wall:
                 grid_drag = grid.interactive() and (self.mime.hasFormat(TILE_MIME)
                                                     or self.mime.hasFormat(GRID_GRAB_MIME)
                                                     or self.mime.hasFormat(DANMAKU_CELL_MIME))
                 if grid_drag:
                     widget = wall
-                if not self.wall_pane_drag:
-                    grid.show_drag_guide(self.mime, wall.mapFromGlobal(self.position))
-            elif not self.wall_pane_drag:
-                grid.hide_drag_guide()
         candidate = None
         while widget is not None:
             if widget.acceptDrops() and widget.isEnabled():
@@ -237,6 +234,11 @@ class SidebarDrag(QObject):
             QApplication.sendEvent(self.target, self._event(QDragMoveEvent, self.target))
         if self.wall_pane_drag:
             grid.show_wall_pane_drag(self.source, grid.wall if grid_drag else self.target, self.mime, self.position)
+        elif grid is not None:
+            if over_wall:
+                grid.show_drag_guide(self.mime, wall.mapFromGlobal(self.position), receiver=self.target)
+            else:
+                grid.hide_drag_guide()
         viewport = self.sidebar.scroll.viewport()
         if not viewport.rect().contains(viewport.mapFromGlobal(self.position)):
             self.sidebar.list_box.set_scroll_dir(0)
