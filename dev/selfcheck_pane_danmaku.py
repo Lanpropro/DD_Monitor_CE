@@ -854,6 +854,54 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertTrue(host._handle_shortcut('Ctrl+K'))
         self.assertFalse(panes.floating)
 
+    @unittest.skipUnless(NATIVE and os.environ.get('DDM_CHECK_FLOAT_COMPOSITION') == '1',
+                         'requires an interactive Windows desktop for compositor sampling')
+    def test_float_glass_does_not_blur_the_background_outside_its_corners(self):
+        from PySide6.QtGui import QPainter
+        from types import SimpleNamespace
+
+        class Stripes(QWidget):
+            def paintEvent(self, event):
+                painter = QPainter(self)
+                painter.fillRect(self.rect(), Qt.black)
+                for x in range(0, self.width(), 6):
+                    painter.fillRect(x, 0, 3, self.height(), Qt.white)
+
+        screen = self.app.primaryScreen()
+        area = screen.availableGeometry()
+        pad = Stripes(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.addCleanup(pad.close)
+        pad.setAttribute(Qt.WA_ShowWithoutActivating)
+        pad.setGeometry(area.right() - 279, area.bottom() - 205, 260, 182)
+        pad.show()
+        pad.settings = {'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 45}
+        floating = DanmakuFloatWindow(pad, SimpleNamespace(), pad.geometry().adjusted(20, 20, -20, -20))
+        self.addCleanup(floating.close)
+        floating.setAttribute(Qt.WA_ShowWithoutActivating)
+        floating.show()
+
+        def sample():
+            QTest.qWait(100)
+            image = screen.grabWindow(0, *floating.geometry().getRect()).toImage()
+            self.assertFalse(image.isNull())
+            corners = [image.pixelColor(x, y).red() for x in (0, image.width() - 1)
+                       for y in (0, image.height() - 1)]
+            center = [image.pixelColor(image.width() // 2 + x, image.height() // 2).red() for x in range(24)]
+            return corners, max(center) - min(center)
+
+        if not floating._native_glass:
+            self.skipTest('native blur unavailable')
+        before = sample()
+        floating._suspend_drag_glass(True)
+        during = sample()
+        floating._suspend_drag_glass(False)
+        after = sample()
+        self.assertGreater(during[1], 80)
+        for corners, contrast in (before, after):
+            self.assertLess(contrast, 30, 'Interior should be blurred')
+            for actual, plain in zip(corners, during[0]):
+                self.assertAlmostEqual(actual, plain, delta=20, msg='Blur leaked outside the rounded frame')
+
     def test_float_stays_translucent_during_native_move_and_resize(self):
         if QApplication.platformName() != 'windows':
             self.skipTest('requires native Windows move/resize messages')
@@ -879,7 +927,7 @@ class PaneDanmakuTests(unittest.TestCase):
             floating.resize(floating.width(), floating.height() + 30)
             message(0x0231)
             self.assertEqual(alpha(), 153)
-            self.assertIsNone(floating._glass_clip, 'The old native region must not crop the resized float')
+            self.assertTrue(floating._glass_suspended)
             blur.assert_called_once_with(floating, False)
             message(0x0232)
             self.assertEqual(alpha(), 153)
@@ -890,23 +938,29 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertFalse(floating._native_glass)
             self.assertEqual(alpha(), 255)
 
-    def test_float_blur_requires_the_rounded_compositor_region(self):
-        if not NATIVE:
-            self.skipTest('requires the Windows compositor path')
+    def test_float_glass_falls_back_to_translucent_client_corners(self):
         host = self.wall_window()
         panes = host.wall.pane_danmaku
         with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
             panes.open_for_tile(host.wall.tiles[0])
         floating, = panes.floating_windows()
-        with patch('ddm.danmaku_float_window.set_blur_clip', return_value=False) as clip, \
-                patch('ddm.danmaku_float_window.apply_blur', side_effect=lambda _, enabled: enabled) as blur:
-            floating.set_material({'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 60})
-            clip.assert_called_once()
-            blur.assert_not_called()
-        self.assertFalse(floating._native_glass)
-        image = floating.grab().toImage()
-        self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
-        self.assertEqual(image.pixelColor(QPoint(4, 42) * image.devicePixelRatio()).alpha(), 153)
+        for supported in (False, True):
+            with self.subTest(corners=supported), patch('ddm.danmaku_float_window.blur_available', return_value=True), \
+                    patch('ddm.danmaku_float_window.set_window_corners',
+                          side_effect=lambda _, enabled: supported and enabled) as corners, \
+                    patch('ddm.danmaku_float_window.apply_blur', return_value=False) as blur:
+                floating.set_material({'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 60})
+                if supported:
+                    blur.assert_called_once_with(floating, True)
+                    corners.assert_called_with(floating, False)
+                else:
+                    blur.assert_not_called()
+                self.assertFalse(floating._native_glass)
+                self.assertFalse(floating._native_corners)
+                image = floating.grab().toImage()
+                self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+                self.assertEqual(image.pixelColor(QPoint(4, 42) * image.devicePixelRatio()).alpha(), 153)
+                floating.set_material({'danmaku_float_glass_enabled': False})
 
     def test_float_glass_settings_update_the_background_without_tinting_foreground(self):
         host = self.wall_window()
@@ -957,11 +1011,16 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertLess(pixel(image, scrim_top + QPoint(0, 2)).alpha(),
                             pixel(image, scrim_top + QPoint(0, 14)).alpha(),
                             'The text scrim should fade in below the header')
-            for x in (0, image.width() - 1):
-                for y in (0, image.height() - 1):
-                    self.assertEqual(image.pixelColor(x, y).alpha(), 0, (x, y))
-            self.assertTrue(any(0 < image.pixelColor(x, y).alpha() < 153
-                                for x in range(1, 14) for y in range(1, 14)))
+            if floating._native_corners:
+                # QWidget.grab() precedes the compositor: the tint must reach the DWM edge.
+                self.assertEqual(image.pixelColor(0, 0).alpha(), 153)
+                self.assertAlmostEqual(image.pixelColor(0, image.height() - 1).alpha(), 183, delta=1)
+            else:
+                for x in (0, image.width() - 1):
+                    for y in (0, image.height() - 1):
+                        self.assertEqual(image.pixelColor(x, y).alpha(), 0, (x, y))
+                self.assertTrue(any(0 < image.pixelColor(x, y).alpha() < 153
+                                    for x in range(1, 14) for y in range(1, 14)))
         self.assertFalse(panel.body.viewport().autoFillBackground())
         floating.set_material({**saved, 'danmaku_float_glass_opacity': 18})
         self.app.processEvents()
@@ -973,32 +1032,19 @@ class PaneDanmakuTests(unittest.TestCase):
                             for x in range(80) for y in range(28)), 'Text should stay opaque')
         self.assertEqual(floating.windowOpacity(), 1.0)
         self.assertEqual(int(floating.winId()), handle)
-        from ddm.settings_backdrop import blur_available
-        if blur_available():
+        if floating._native_corners:
             import ctypes
             from ctypes import wintypes
-            user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
-            user32.GetWindowRgn.argtypes = (wintypes.HWND, wintypes.HRGN)
-            gdi32.CreateRectRgn.argtypes = (ctypes.c_int,) * 4
-            gdi32.CreateRectRgn.restype = wintypes.HRGN
-            gdi32.PtInRegion.argtypes = (wintypes.HRGN, ctypes.c_int, ctypes.c_int)
-            gdi32.GetRgnBox.argtypes = (wintypes.HRGN, ctypes.POINTER(wintypes.RECT))
-            gdi32.DeleteObject.argtypes = (wintypes.HANDLE,)
-            region = gdi32.CreateRectRgn(0, 0, 0, 0)
-            self.addCleanup(gdi32.DeleteObject, region)
             self.assertTrue(floating._native_glass)
-            self.assertTrue(floating.mask().isEmpty(), 'Do not cut the antialiased Qt surface with a logical mask')
+            self.assertTrue(floating.mask().isEmpty())
             floating.resize(floating.width() + 17, floating.height() + 13)
             self.app.processEvents()
-            scale = floating.devicePixelRatioF()
-            self.assertGreater(user32.GetWindowRgn(handle, region), 0)
-            self.assertFalse(gdi32.PtInRegion(region, 0, 0))
-            self.assertTrue(gdi32.PtInRegion(region, round(point.x() * scale), round(point.y() * scale)))
-            bounds = wintypes.RECT()
-            gdi32.GetRgnBox(region, ctypes.byref(bounds))
-            sized = floating.grab()
-            self.assertEqual((bounds.right, bounds.bottom),
-                             (sized.width(), sized.height()))
+            preference = wintypes.DWORD()
+            result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                wintypes.HWND(handle), 33, ctypes.byref(preference), ctypes.sizeof(preference))
+            self.assertEqual((result, preference.value), (0, 2))
+            self.assertEqual(ctypes.windll.user32.GetWindowRgnBox(
+                wintypes.HWND(handle), ctypes.byref(wintypes.RECT())), 0)
         grip = floating.grip
         self.assertIs(floating.childAt(grip.geometry().center()), grip)
         grip.hide()
@@ -1011,8 +1057,9 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertFalse(floating.property('danmakuFloatGlass'))
         self.assertEqual(page.float_glass_opacity.value(), 75)
         self.assertFalse(panel.property('customControlSurface'))
-        if blur_available():
-            self.assertEqual(user32.GetWindowRgn(handle, region), 0)
+        self.assertFalse(floating._native_glass)
+        self.assertFalse(floating._native_corners)
+        self.assertEqual(floating.grab().toImage().pixelColor(0, 0).alpha(), 0)
 
     def test_reuse_float_cell_only_reclaims_an_empty_video_slot(self):
         window = self.wall_window()

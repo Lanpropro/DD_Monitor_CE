@@ -3,7 +3,7 @@ import ctypes
 from ctypes import wintypes
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSignalBlocker, QTimer, Qt, Signal
-from PySide6.QtGui import QCursor, QKeySequence, QLinearGradient, QPainter, QPen, QShortcut
+from PySide6.QtGui import QCursor, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QShortcut
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLineEdit, QMenu, QPlainTextEdit,
                                QSizeGrip, QStackedLayout, QTextEdit, QVBoxLayout, QWidget)
 from shiboken6 import isValid
@@ -13,7 +13,7 @@ from .corner_geometry import continuous_path
 from .danmaku_float_snap import snapped_position, touching_windows
 from .danmaku_float_tabs import DanmakuFloatTabs
 from .panel_resize import resize_edges, set_resize_cursor
-from .settings_backdrop import apply_blur, blur_available, set_blur_clip
+from .settings_backdrop import apply_blur, blur_available, set_window_corners
 from .shortcut_actions import DEFAULT_SHORTCUTS
 from .sidebar_navigation import NavigationButton
 from .ui import ActionButton
@@ -80,7 +80,7 @@ class DanmakuFloatWindow(QWidget):
         self._move_frame.timeout.connect(self._flush_move)
         self._glass_suspended = False
         self._native_glass = False
-        self._glass_clip = None
+        self._native_corners = False
         self._glass_opacity = 100
         self.setWindowTitle('弹幕 · DD监控室CE')
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -205,24 +205,19 @@ class DanmakuFloatWindow(QWidget):
         panel.update()
 
     def _sync_glass(self):
-        # Native blur is rectangular unless the HWND already has the rounded region.
-        enabled = (self.property('danmakuFloatGlass') and not self._glass_suspended
-                   and blur_available() and self._ensure_glass_clip())
-        if enabled or self._native_glass:
-            self._native_glass = apply_blur(self, enabled)
-        if not self._native_glass and self._glass_clip is not None:
-            set_blur_clip(self, None)
-            self._glass_clip = None
-
-    def _ensure_glass_clip(self):
-        geometry = (int(self.winId()), self.size(), self.devicePixelRatioF())
-        if geometry == self._glass_clip:
-            return True
-        path = continuous_path(QRectF(self.rect()), self.CORNER_RADIUS)
-        if not set_blur_clip(self, path):
-            return False
-        self._glass_clip = geometry
-        return True
+        # A layered HWND's SetWindowRgn does not clip Windows backdrop blur.
+        enabled = self.property('danmakuFloatGlass') and blur_available()
+        if not enabled or self._glass_suspended:
+            if self._native_glass:
+                self._native_glass = apply_blur(self, False)
+            if not enabled and self._native_corners:
+                self._native_corners = set_window_corners(self, False)
+            return
+        self._native_corners = set_window_corners(self, True)
+        if self._native_corners or self._native_glass:
+            self._native_glass = apply_blur(self, self._native_corners)
+        if self._native_corners and not self._native_glass:
+            self._native_corners = set_window_corners(self, False)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -524,16 +519,12 @@ class DanmakuFloatWindow(QWidget):
             if kind in (QEvent.UngrabMouse, QEvent.Hide, QEvent.WindowDeactivate):
                 self._finish_move()
         result = super().event(event)
-        if kind == QEvent.DevicePixelRatioChange and getattr(self, '_native_glass', False):
-            self._sync_glass()
-        elif kind in (QEvent.Show, QEvent.WindowActivate) and self._fullscreen_owner is not None:
+        if kind in (QEvent.Show, QEvent.WindowActivate) and self._fullscreen_owner is not None:
             QTimer.singleShot(0, self, self._stack_behind_fullscreen)
         return result
 
     def resizeEvent(self, event):
         self.grip.move(self.width() - self.grip.width(), self.height() - self.grip.height())
-        if self._native_glass:
-            self._sync_glass()
         super().resizeEvent(event)
 
     def hideEvent(self, event):
@@ -547,7 +538,12 @@ class DanmakuFloatWindow(QWidget):
         glass = self.property('danmakuFloatGlass')
         if glass:
             color.setAlpha(max(1, round(255 * self._glass_opacity / 100)))
-        outline = continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self.CORNER_RADIUS)
+        if self._native_corners:
+            # DWM clips both tint and blur. A second Qt curve exposes the blur beneath it.
+            outline = QPainterPath()
+            outline.addRect(QRectF(self.rect()))
+        else:
+            outline = continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self.CORNER_RADIUS)
         painter.fillPath(outline, color)
         panel = self.stack.currentWidget()
         if glass and panel is not None:
@@ -559,7 +555,8 @@ class DanmakuFloatWindow(QWidget):
             color.setAlpha(self.TEXT_MASK_ALPHA)
             scrim.setColorAt(1, color)
             painter.fillPath(outline, scrim)
-        painter.strokePath(outline, QPen(theme.qcolor(theme.BORDER_STRONG), 1))
+        if not self._native_corners:
+            painter.strokePath(outline, QPen(theme.qcolor(theme.BORDER_STRONG), 1))
         if self._snap_edges:
             painter.setPen(QPen(theme.qcolor(theme.ACCENT), 2, Qt.SolidLine, Qt.RoundCap))
             right, bottom = self.width()-2, self.height()-2

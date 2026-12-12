@@ -3,7 +3,6 @@ import ctypes
 from ctypes import wintypes
 import sys
 
-from PySide6.QtGui import QTransform
 from PySide6.QtWidgets import QApplication
 
 
@@ -45,27 +44,17 @@ def apply_blur(widget, enabled):
     return bool(enabled)
 
 
-def set_blur_clip(widget, path):
-    """Clip the compositor in device pixels without masking Qt's backing store."""
-    user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
-    user32.SetWindowRgn.argtypes = (wintypes.HWND, wintypes.HRGN, wintypes.BOOL)
-    user32.SetWindowRgn.restype = ctypes.c_int
-    hwnd = int(widget.winId())
-    if path is None:
-        return bool(user32.SetWindowRgn(hwnd, None, True))
-    scale = widget.devicePixelRatioF()
-    polygon = QTransform.fromScale(scale, scale).map(path).toFillPolygon().toPolygon()
-    points = (wintypes.POINT * polygon.size())(*(wintypes.POINT(p.x(), p.y()) for p in polygon))
-    gdi32.CreatePolygonRgn.argtypes = (ctypes.POINTER(wintypes.POINT), ctypes.c_int, ctypes.c_int)
-    gdi32.CreatePolygonRgn.restype = wintypes.HRGN
-    region = gdi32.CreatePolygonRgn(points, len(points), 2)  # WINDING
-    if not region:
+def set_window_corners(widget, enabled):
+    """Have DWM round the whole surface, including any backdrop blur."""
+    if (sys.platform != 'win32' or QApplication.platformName() != 'windows'
+            or sys.getwindowsversion().build < 22000):
         return False
-    if user32.SetWindowRgn(hwnd, region, True):
-        return True
-    gdi32.DeleteObject.argtypes = (wintypes.HANDLE,)
-    gdi32.DeleteObject(region)
-    return False
+    from .window_fullscreen import _dwm_set
+    hwnd = int(widget.winId())
+    result = _dwm_set(hwnd, 33, 2 if enabled else 1)  # DWMWCP_ROUND / DWMWCP_DONOTROUND
+    if enabled:
+        _dwm_set(hwnd, 34, 0xFFFFFFFE)  # DWMWA_COLOR_NONE: no second native outline.
+    return enabled and result == 0
 
 
 def apply_frame(widget, light):
@@ -80,8 +69,7 @@ def apply_frame(widget, light):
     function = ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea
     function.argtypes = (wintypes.HWND, ctypes.POINTER(_Margins))
     margins = _Margins(0, 0, 0, 0)
-    widget._native_corners = _dwm_set(hwnd, 33, 2) == 0  # DWMWCP_ROUND.
-    _dwm_set(hwnd, 34, 0xFFFFFFFE)  # COLOR_NONE: no second native frame outline.
+    widget._native_corners = set_window_corners(widget, True)
     extended = function(hwnd, ctypes.byref(margins)) == 0
     applied = _dwm_set(hwnd, 38, 1) == 0 and extended  # DWMSBT_NONE.
     if applied:
