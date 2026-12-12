@@ -200,6 +200,13 @@ class SidebarDrag(QObject):
         grid_drag = False
         if grid is not None:
             wall = grid.wall
+            if widget is not None and self.wall_pane_drag and grid.interactive():
+                # Windows overlay bars are separate tool windows. Qt's isAncestorOf
+                # stops there, so resolve their buttons to the owning tile first.
+                bar = widget.window()
+                tile = bar.parentWidget()
+                if tile in wall.tiles and bar in (tile.controls, tile.bottom):
+                    widget = tile
             if widget is not None and (widget is wall or wall.isAncestorOf(widget)):
                 grid_drag = grid.interactive() and (self.mime.hasFormat(TILE_MIME)
                                                     or self.mime.hasFormat(GRID_GRAB_MIME)

@@ -11,9 +11,9 @@ from .sidebar_navigation import PATHS
 DROP_ICONS = {
     'swap': ('交换位置', PATHS['replace']),
     'move': ('移到这里', '<path d="M4 12h15m-5-5 5 5-5 5"/>'),
-    'inside': ('内部交换', ''),
-    'outside': ('外部换位', ''),
-    'blocked': ('空间不足', ''),
+    'inside': ('内部交换', PATHS['replace']),
+    'outside': ('外部换位', '<path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/>'),
+    'blocked': ('空间不足', '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>'),
     'link': ('关联弹幕', '<path d="m9 15 6-6m-7 4-2 2a3.5 3.5 0 0 0 5 5l2-2m-2-12 2-2a3.5 3.5 0 0 1 5 5l-2 2"/>'),
 }
 
@@ -121,10 +121,8 @@ class SnapGridGuide(QWidget):
 
     def _paint_action(self, painter, target, accent):
         height, inset = self._CAPSULE_HEIGHT, self._CAPSULE_INSET
-        label, path = DROP_ICONS[self.action]
-        text_badge = self.action in ('inside', 'outside', 'blocked')
-        desired_width = painter.fontMetrics().horizontalAdvance(label) + 16 if text_badge else 44.
-        width = min(desired_width, target.width() - 8)
+        path = DROP_ICONS[self.action][1]
+        width = min(44., target.width() - 8)
         if width < height or target.height() < height + inset + 2:
             return
         badge = QRectF(target.center().x() - width / 2,
@@ -137,11 +135,6 @@ class SnapGridGuide(QWidget):
         painter.setBrush(background)
         painter.drawRoundedRect(badge, height / 2, height / 2)
         color = theme.qcolor(theme.TEXT1)
-        if text_badge:
-            painter.setPen(color)
-            painter.drawText(badge, Qt.AlignCenter, label)
-            painter.restore()
-            return
         svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
                f'fill="none" stroke="{color.name()}" stroke-width="1.8" stroke-linecap="round" '
                f'stroke-linejoin="round">{path}</svg>')
