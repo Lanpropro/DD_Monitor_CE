@@ -7,7 +7,7 @@
 免费、开源的 Windows 多窗口直播观看与监控工具。
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white)
-[![版本](https://img.shields.io/badge/版本-1.1.1%20hotfix.1-5cd6ff)](https://github.com/Lanpropro/DD_Monitor_CE/releases/latest)
+[![版本](https://img.shields.io/badge/版本-1.1.2-5cd6ff)](https://github.com/Lanpropro/DD_Monitor_CE/releases/latest)
 [![许可](https://img.shields.io/badge/License-LGPL--2.1-blue.svg)](LICENSE)
 
 [下载软件](#下载) · [移动端项目](https://github.com/Lanpropro/DD_Monitor_Mobile) · [快速开始](#快速开始) · [功能特性](#功能特性) · [插件扩展](#插件扩展) · [文档](#文档) · [反馈问题](https://github.com/Lanpropro/DD_Monitor_CE/issues)
@@ -36,15 +36,16 @@
 | 功能 | 支持内容 |
 | --- | --- |
 | 多路同屏 | 最多 16 路直播，逐路播放、暂停、关闭和全屏 |
-| 布局预设 | 横竖屏预设、跨行跨列布局、方向自动切换，保存与恢复直播间组合 |
+| 布局预设 | 横竖屏预设、跨行跨列布局和方向自动切换，可保存与恢复直播间组合。自由布局支持复制、粘贴格子和批量调整比例 |
 | 关注管理 | 导入账号关注，按主播名或直播间标题搜索，支持拼音、置顶、拖动排序、常看优先及普通与智能文件夹 |
 | 直播监控 | 开播提醒、直播状态刷新、关注悬停预览、断流重连与画面卡死检测 |
 | 逐路控制 | 独立画质、音量与静音，左右声道路由，全局与单窗口编解码设置 |
-| 画中画 | 可与主画面墙同时播放，独立调整小窗布局和音量 |
+| 画中画 | 可与主画面墙同时播放，同播时默认保留主墙上的直播，可独立调整小窗布局和音量 |
 | 弹幕观看 | 独立弹幕格与滚动画面弹幕，可调字体、字号、颜色及缩放曲线，支持屏蔽词过滤 |
 | B 站直播互动 | 弹幕发送、表情选择与礼物互动 |
 | 录制回放 | 每路独立录制、保存最近数分钟的即时回放，原始流直存与显卡重编码 |
 | 外观主题 | 深浅主题、自定义图片或静音视频背景、皮肤与美化插件 |
+| 设置与备份 | 支持中文、拼音和首字母搜索设置，可备份软件设置、快捷键和关注列表 |
 | 软件更新 | 本体与插件独立更新，软件内置更新入口 |
 | 后台常驻 | 关闭时选择隐藏到托盘或退出，可记住选择；托盘支持恢复窗口和退出 |
 
@@ -72,15 +73,13 @@
 
 ## 下载
 
-当前已发布版本 **1.1.1**（hotfix.1），支持 **Windows 10 / 11 64 位**。
+当前已发布版本 **1.1.2**，支持 **Windows 10 / 11 64 位**。
 
-- **安装版**：下载并运行安装程序。[下载 1.1.1 安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.1/DDMonitorSetup.exe)
-- **便携版**：完整解压 ZIP 后运行 `DD监控室CE.exe`。[下载 1.1.1 便携版 ZIP](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.1/DDMonitorCE-v1.1.1-exe.zip)
-- **已有用户**：打开「设置 → 软件更新」检查新版。
+- **安装版**：下载并运行安装程序。[下载 1.1.2 安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.2/DDMonitorSetup.exe)
+- **便携版**：完整解压 ZIP 后运行 `DD监控室CE.exe`。[下载 1.1.2 便携版 ZIP](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.2/DDMonitorCE-v1.1.2-exe.zip)
+- **已有用户**：打开「设置 → 软件更新」检查新版。符合条件的 1.1.1 hotfix.1 可优先下载约 51 MiB 的增量包。基线不匹配或校验失败时，软件会下载完整包。
 
-[查看 1.1.1 更新说明](docs/releases/RELEASE-v1.1.1.md) · [查看所有版本](https://github.com/Lanpropro/DD_Monitor_CE/releases)
-
-本地候选版本 **1.1.2**，下载链接仍指向当前正式版。
+[查看 1.1.2 更新说明](docs/releases/RELEASE-v1.1.2.md) · [查看所有版本](https://github.com/Lanpropro/DD_Monitor_CE/releases)
 
 ## 快速开始
 
