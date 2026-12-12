@@ -356,6 +356,13 @@ class MyPlugin(api.Plugin):
 平台请求必须有超时；本体分别处理平台与 B 站房间，不会把前缀房间号传给
 B 站取流、在线人数或弹幕接口。宿主通过平台可选的 `preview_url` 和 `danmaku_client` 接入悬停预览与弹幕；具体能力由已安装插件提供。
 
+平台弹幕客户端可提供可选的 `local_echo = Signal(dict)`。官网确认受理且返回精确消息 ID 后，
+用此信号发送 `kind="danmaku"`、`self_sent=True` 和 `uid`、`uname`、`text`、`message_id`。
+宿主只在当前订阅的弹幕栏和画面显示，沿用屏蔽设置。真实广播仍通过 `message` 发送，
+即使已回显也会进入回看和 `EVENT_DANMAKU`。客户端应给本人广播标记 `self_sent=True`。
+同一订阅内按发送者和消息 ID 去重显示。抖音广播保留外层 `message_id` 与内层
+`common_message_id`，任一均可匹配回执。两个 ID 均以十进制字符串传递。
+
 点播等非直播媒体可在格子房间字典中声明
 `room[api.ROOM_SUPPORTS_LIVE_DANMAKU] = False`（字段名 `supports_live_danmaku`）。
 本体据此排除弹幕栏来源候选、自动选择、直接指定和拖放，并停止对应实时弹幕订阅。
