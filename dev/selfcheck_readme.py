@@ -41,11 +41,15 @@ def check():
         'docs/assets/screenshots/overview4_Landscape_mode.png', 'docs/assets/screenshots/overview5_Landscape_mode.png',
         'docs/assets/screenshots/overview2_Portrait_Mode.png'], 'README must use the selected current screenshots'
     tracked = set(subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode('utf-8').split('\0'))
+    logo = 'design/icon-concepts/app-icon-badge.png'
+    header = readme.split("\n# ", 1)[0]
+    assert re.search(rf'<img\b[^>]*\bsrc="{re.escape(logo)}"[^>]*>', header), "README must show the software logo above the title"
+    assert logo in tracked and (ROOT / logo).is_file(), "README logo must be included in the repository"
     for path in images:
         assert path.as_posix() in tracked, f'screenshot must be included in the repository: {path}'
     assert 'https://contrib.rocks/image?repo=Lanpropro/DD_Monitor_CE' in readme
     assert 'https://github.com/Lanpropro/DD_Monitor_CE/graphs/contributors' in readme
-    print("PASS: feature README downloads, local links/anchors, selected tracked screenshots and contributor wall")
+    print("PASS: feature README downloads, local links/anchors, tracked logo and screenshots, and contributor wall")
 
 
 if __name__ == "__main__":
