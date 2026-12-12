@@ -232,10 +232,9 @@ class DanmakuFloatWindow(QWidget):
         if self.property('danmakuFloatGlass'):
             if self.isVisible():
                 self._sync_glass()
-            # A region left on the HWND would crop every larger frame until release.
-            if suspended and self._glass_clip is not None:
-                set_blur_clip(self, None)
-                self._glass_clip = None
+            # Only legacy HWND clipping needs a region reset. DWM owns native corners.
+            if suspended and getattr(self, '_glass_clip', None) is not None:
+                self._sync_glass_clip()
             self.update()
 
     def attach_panel(self, panel, index=-1):

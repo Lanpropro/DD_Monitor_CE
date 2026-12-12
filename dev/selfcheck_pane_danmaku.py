@@ -636,7 +636,12 @@ class PaneDanmakuTests(unittest.TestCase):
                 self.assertEqual(floating.geometry(), original)
                 suspend.assert_called_once_with(True)
                 self.assertFalse(floating._native_glass)
-                self.assertIsNone(floating._glass_clip)
+                if native:
+                    import ctypes
+                    from ctypes import wintypes
+                    bounds = wintypes.RECT()
+                    self.assertEqual(ctypes.windll.user32.GetWindowRgnBox(
+                        wintypes.HWND(int(floating.winId())), ctypes.byref(bounds)), 0)
                 QTest.qWait(45)
                 self.assertEqual(floating.geometry(), original.adjusted(0, 0, delta.x() * 4, delta.y() * 4))
                 pointer(target, QEvent.MouseMove, delta * 2)
@@ -645,8 +650,7 @@ class PaneDanmakuTests(unittest.TestCase):
                 self.assertEqual(floating.geometry(), original.adjusted(0, 0, delta.x(), delta.y()))
                 self.assertEqual([entry.args for entry in suspend.call_args_list], [(True,), (False,)])
                 self.assertEqual(floating._native_glass, native)
-                if native:
-                    self.assertEqual(floating._glass_clip[1], floating.size())
+                self.assertFalse(floating._glass_suspended)
 
             original = floating.geometry()
             start = floating.mapToGlobal(QPoint(2, 2))
@@ -950,7 +954,7 @@ class PaneDanmakuTests(unittest.TestCase):
             floating.resize(floating.width(), floating.height() + 30)
             message(0x0231)
             self.assertEqual(alpha(), 153)
-            self.assertIsNone(floating._glass_clip, 'The old native region must not crop the resized float')
+            self.assertTrue(floating._glass_suspended)
             blur.assert_called_once_with(floating, False)
             message(0x0232)
             self.assertEqual(alpha(), 153)
