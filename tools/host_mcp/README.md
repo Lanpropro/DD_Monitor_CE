@@ -22,6 +22,12 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `prepare_startup_diagnostics` | 为当前源码目录登记一次启动采集。 |
 | `measure_release_startup` | 按 `build` 选择主工作区 `work/release-builds/<build>/DD监控室CE` 下的 Windows 发布版，启动一次并关闭本次实例。 |
 | `measure_sidebar_interactions` | 指定 PID，在 1–60 秒内观察关注栏卡片拖动、放下或取消，以及横向或纵向滚动。默认采集 30 秒。 |
+| `list_danmaku_floats` | 查询每个弹幕浮窗的标签、当前格位、位置、大小、可见性和置顶状态。 |
+| `open_danmaku_float` | 按视频格位 `slot` 打开弹幕浮窗。已有对应标签时保留当前选择。 |
+| `move_danmaku_float` | 按 `slot` 将所在浮窗的左上角移动到全局坐标 `x, y`。整个窗口须在一块屏幕的可用区域内。 |
+| `resize_danmaku_float` | 按 `slot` 调整所在浮窗的 `width, height`，遵守窗口最小尺寸和屏幕可用大小。 |
+| `return_danmaku_float` | 只收回 `slot` 对应的标签，保留同窗其他标签。 |
+| `measure_danmaku_float_interactions` | 在 1–60 秒内观察弹幕浮窗移动、缩放和绘制，默认 30 秒。 |
 | `set_pip_picker_visible` | 通过侧栏按钮打开组合画中画面板，或收起面板。返回实际可见状态和同步处理耗时。 |
 | `list_layouts` | 列出内置和已保存的布局 ID。 |
 | `set_layout` | 使用布局菜单的处理函数应用指定 ID。选择另一方向的布局会切换横竖屏。 |
@@ -30,6 +36,10 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `remove_wall_slot` | 通过移除面板移除单个格位，可在面板撤回。录制中、待录制和画中画活动时会拒绝移除。 |
 
 设置打开和关闭返回 `accepted` 后，轮询 `get_settings_state` 可确认完成。分类回读反映导航选中状态，首帧耗时需结合绘制采样。画面墙修改工具返回操作后的状态和同步处理毫秒数。手动选择布局后也可以从 `get_state.last_layout_change` 读取最近一次布局回调的起止布局、完成时间和耗时。画面呈现、异步播放恢复仍需对照实机。请求超时后先重新读取本体状态。
+
+弹幕浮窗使用从 1 开始的画面格号和 Qt 逻辑像素。先用 `list_danmaku_floats(pid)` 查看 `floats`。每个窗口的 `slots` 按标签顺序列出主来源格号，未绑定时记为 `null`，`active_slot` 表示当前标签。多个标签指向同一格时，操作会返回 `ambiguous-float`。操作结果中的 `sync_ms` 只计同步处理耗时。
+
+排查拖动卡顿时，调用 `measure_danmaku_float_interactions(pid, seconds=30)`，在采集期间分别移动浮窗、拖右边、拖下边和斜拉右下角。采集覆盖已打开和中途打开的浮窗，不记录弹幕内容。返回的 `motion` 按 `move`、`horizontal`、`vertical`、`both` 分类。每个窗口连续同类几何变化的间隔以毫秒计，达到 100 毫秒的间隔单列为 `idle_breaks`。这些间隔反映 Qt 处理几何变化的节奏，不能据此推算屏幕帧率。`phases` 记录浮窗、正文视口、标题布局和毛玻璃等阶段耗时，嵌套调用的耗时不能相加。
 
 使用 `capture_diagnostics(pid, mode, seconds)` 时，在调用等待期间按平时的方式操作软件。每个进程同一时间接受一次采集，超时或客户端断开后停止采集。
 
