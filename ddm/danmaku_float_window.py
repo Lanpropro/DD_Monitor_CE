@@ -34,6 +34,12 @@ class DanmakuFloatSlot(QFrame):
         self.hide()
 
 
+class _ResizeGrip(QSizeGrip):
+    def paintEvent(self, event):
+        # Keep resize input without painting the platform's square decoration.
+        pass
+
+
 class _MoveHandle(QWidget):
     def event(self, event):
         if event.type() in (QEvent.Enter, QEvent.Leave):
@@ -126,7 +132,7 @@ class DanmakuFloatWindow(QWidget):
             self.configure_shortcuts(getattr(owner, 'shortcuts', {}).get('close_tile', DEFAULT_SHORTCUTS['close_tile']))
         else:
             shortcut_control.refresh_floating_shortcuts(self)
-        self.grip = QSizeGrip(self)
+        self.grip = _ResizeGrip(self)
         self.grip.setToolTip('拖动调整大小')
         # The default child geometry can cover the floating composer's send button.
         self.grip.setFixedSize(14, 14)

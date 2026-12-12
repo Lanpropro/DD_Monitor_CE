@@ -322,6 +322,8 @@ class BiliPluginBoundaryTests(unittest.TestCase):
                 APP.processEvents()
                 self.assertTrue(edit.hasFocus())
                 edit.setText('ABC')
+                # A real cursor move restarts the visible blink phase on both themes.
+                edit.setCursorPosition(0)
                 edit.setCursorPosition(3)
                 color = QColor(theme.ACCENT)
                 image = QImage(composer.size(), QImage.Format_ARGB32_Premultiplied)
