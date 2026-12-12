@@ -11,8 +11,10 @@ class SidebarPages(QObject):
         self.current = None
         self.follow_query = ""
         self.queries = {}
+        self.refresh_handlers = {}
+        self.refreshing = set()
 
-    def add(self, owner, identity, widget, title, icon, on_filter=None):
+    def add(self, owner, identity, widget, title, icon, on_filter=None, on_refresh=None):
         key = (owner, identity)
         self.remove(owner, identity)
         sidebar = self.sidebar
@@ -29,6 +31,8 @@ class SidebarPages(QObject):
         sidebar._layout.insertWidget(sidebar._layout.indexOf(sidebar.scroll), widget, 1)
         widget.hide()
         self.entries[key] = (widget, button, title, on_filter)
+        if on_refresh is not None:
+            self.refresh_handlers[key] = on_refresh
         self.sync()
 
     def select(self, key=None):
@@ -45,7 +49,38 @@ class SidebarPages(QObject):
             sidebar.search.setText(query)
             sidebar.search.blockSignals(blocked)
             self.filter(query)
+            self._sync_refresh()
         self.sync()
+
+    def refresh(self):
+        handler = self.refresh_handlers.get(self.current)
+        if handler is None:
+            self.sidebar.refreshRequested.emit()
+        else:
+            handler()
+
+    def set_refreshing(self, key, busy):
+        # None belongs to follows. Inactive requests must not spin another page's button.
+        if key is not None and key not in self.refresh_handlers:
+            return
+        if busy:
+            self.refreshing.add(key)
+        else:
+            self.refreshing.discard(key)
+        if key == (self.current if self.current in self.refresh_handlers else None):
+            self._sync_refresh()
+
+    def _sync_refresh(self):
+        button = self.sidebar.refresh_button
+        if self.current not in self.refresh_handlers:
+            button.setAccessibleName('刷新关注状态')
+            self.sidebar.items_control.set_refreshing(None in self.refreshing)
+            return
+        title = self.entries[self.current][2]
+        busy = self.current in self.refreshing
+        button.setAccessibleName(f'刷新{title}')
+        button.setToolTip(f'正在刷新{title}…' if busy else f'刷新{title}')
+        button.set_refreshing(busy)
 
     def filter(self, text):
         if self.current is None:
@@ -102,6 +137,8 @@ class SidebarPages(QObject):
             self.select()
         entry = self.entries.pop(key, None)
         self.queries.pop(key, None)
+        self.refresh_handlers.pop(key, None)
+        self.refreshing.discard(key)
         if entry is None:
             return
         widget, button, _title, _handler = entry
