@@ -18,7 +18,7 @@ from PySide6.QtWidgets import QApplication
 
 from .live_diagnostics import LiveDiagnostics, SPECIALTIES
 
-TIMED_MODES = ('playback', 'sidebar-performance', *SPECIALTIES)
+TIMED_MODES = ('playback', 'sidebar-performance', 'danmaku-float', *SPECIALTIES)
 
 
 def folder_snapshot(sidebar):
@@ -233,6 +233,9 @@ class DiagnosticEndpoint(QObject):
                 if request['mode'] == 'playback':
                     from .playback_capture import PlaybackCapture
                     observer = PlaybackCapture(self.window, emit, done, seconds=seconds)
+                elif request['mode'] == 'danmaku-float':
+                    from .danmaku_float_diagnostics import DanmakuFloatTrace
+                    observer = DanmakuFloatTrace(self.window, emit, done, seconds)
                 elif request['mode'] == 'dock-hover':
                     from .dock_hover_diagnostics import DockHoverTrace
                     observer = DockHoverTrace(self.window, emit, done)
