@@ -22,13 +22,8 @@ class SettingsMaterialEditor(SettingsSurface):
         parameters = QVBoxLayout(self.glass_parameters)
         parameters.setContentsMargins(18, 0, 0, 4)
         parameters.setSpacing(10)
-        heading = QLabel('毛玻璃参数')
-        heading.setObjectName('SettingsHint')
-        parameters.addWidget(heading)
-        self.background_status = QLabel()
-        self.background_status.setObjectName('SettingsHint')
-        self.background_status.setWordWrap(True)
-        parameters.addWidget(self.background_status)
+        self.glass_heading = QLabel('毛玻璃参数', objectName='SettingsHint')
+        parameters.addWidget(self.glass_heading)
         entries = (
             ('settings_glass_enabled', '毛玻璃效果', '设置窗口、公告详情和直播流信息使用系统模糊。'
              '通知菜单和播放弹窗跟随底色不透明度。'),
@@ -37,18 +32,14 @@ class SettingsMaterialEditor(SettingsSurface):
         )
         for key, label, hint in entries:
             row = QHBoxLayout()
-            text = QVBoxLayout()
-            text.setSpacing(4)
             name = QLabel(label)
             name.setObjectName('SettingsText')
-            text.addWidget(name)
-            if hint:
-                description = QLabel(hint)
-                description.setObjectName('SettingsHint')
-                description.setWordWrap(True)
-                text.addWidget(description)
-            row.addLayout(text, 1)
+            row.addWidget(name, 1)
             control = ToggleSwitch(label)
+            name.setBuddy(control)
+            name.setToolTip(hint)
+            control.setToolTip(hint)
+            control.setAccessibleDescription(hint)
             control.toggled.connect(self._changed)
             row.addWidget(control)
             self.controls[key] = control
@@ -99,8 +90,11 @@ class SettingsMaterialEditor(SettingsSurface):
             slider.setEnabled(self.controls['settings_glass_enabled'].isChecked())
             label.setEnabled(slider.isEnabled())
         from .settings_backdrop import blur_available
-        self.background_status.setText('系统实时模糊的程度由 Windows 控制。' if blur_available()
-            else '当前平台不支持系统模糊。设置窗口、公告详情和直播流信息使用纯色底板。')
+        hint = ('系统实时模糊的程度由 Windows 控制。' if blur_available()
+                else '当前平台不支持系统模糊。设置窗口、公告详情和直播流信息使用纯色底板。')
+        self.glass_heading.setToolTip(hint)
+        self.glass_parameters.setToolTip(hint)
+        self.glass_parameters.setAccessibleDescription(hint)
 
     def reset(self):
         self.set_values(DEFAULTS)

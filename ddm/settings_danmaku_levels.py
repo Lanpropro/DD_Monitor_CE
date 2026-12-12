@@ -4,6 +4,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
                                QPushButton, QScrollArea, QSizePolicy, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
+from . import theme
 from .danmaku_level_filter import MAX_LEVEL, identity, normalize_row, normalize_rules
 from .room_artwork import platform_icon
 from .settings_layout import SettingsSection
@@ -40,16 +41,15 @@ class _LevelRuleControls(QWidget):
             grid.addLayout(switches, row, 1, Qt.AlignRight)
             spin = self.minimum[key] = QSpinBox()
             spin.setAccessibleName(minimum_label)
-            spin.setRange(0 if key == 'medal' else 1, MAX_LEVEL)
+            spin.setRange(0, MAX_LEVEL)
             spin.setSuffix(' 级')
+            spin.setSpecialValueText('关闭')
             if room:
                 spin.setKeyboardTracking(False)
-            if key == 'medal':
-                spin.setSpecialValueText('不限')
             self._label(grid, row + 1, minimum_label, spin)
             self.steppers[key] = StepperControl(spin)
             grid.addWidget(self.steppers[key], row + 1, 1, Qt.AlignRight)
-            switch.toggled.connect(lambda _checked, group=key: self._changed(group))
+            switch.toggled.connect(lambda checked, group=key: self._toggle(group, checked))
             spin.valueChanged.connect(lambda _value, group=key: self._changed(group))
         self.hide_unworn = ToggleSwitch('隐藏未佩戴本房粉丝牌')
         self._label(grid, 2, '隐藏未佩戴本房粉丝牌', self.hide_unworn)
@@ -81,19 +81,29 @@ class _LevelRuleControls(QWidget):
                 self.hide_unworn.setChecked(hide_unworn)
         else:
             minimum = rule or 0
-        with QSignalBlocker(self.enabled[key]):
-            self.enabled[key].setChecked(bool(minimum or hide_unworn))
         self._loading = True
-        self.minimum[key].setValue(minimum if minimum or hide_unworn else 1)
+        self.minimum[key].setValue(minimum)
         self._loading = False
         self._update_controls(key, inherited)
 
+    def _toggle(self, key, checked):
+        if key == 'medal' and not checked:
+            with QSignalBlocker(self.hide_unworn):
+                self.hide_unworn.setChecked(False)
+        spin = self.minimum[key]
+        if not checked and spin.value() == 0:
+            self._changed(key)
+        else:
+            spin.setValue(1 if checked else 0)
+
     def _update_controls(self, key, inherited):
+        active = self.minimum[key].value() > 0 or (key == 'medal' and self.hide_unworn.isChecked())
+        with QSignalBlocker(self.enabled[key]):
+            self.enabled[key].setChecked(active)
         self.enabled[key].setEnabled(not inherited)
-        editable = not inherited and self.enabled[key].isChecked()
-        self.steppers[key].setEnabled(editable)
+        self.steppers[key].setEnabled(not inherited)
         if key == 'medal':
-            self.hide_unworn.setEnabled(editable)
+            self.hide_unworn.setEnabled(not inherited and active)
 
     def _inherits(self, key):
         return key in self.follow and self.follow[key].isChecked()
@@ -249,6 +259,7 @@ class DanmakuLevelsEditor(QWidget):
         self.undo_notice.entry_undo_requested.connect(self._undo_removal)
         self.undo_notice.expired.connect(self._clear_removal)
         self.scope = SegmentedControl((('global', '全局'), ('room', '单独调整')), 'global')
+        self.scope.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         self.scope.setAccessibleName('应用范围')
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 8, 0, 0)

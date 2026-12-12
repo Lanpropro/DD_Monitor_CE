@@ -282,7 +282,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             material.set_values({**material.values(), 'settings_glass_blur': 13})
             material.sliders['settings_glass_opacity'][0].setValue(52)
             layout = dialog.general_page.interface.card_layout
-            layout.setCurrentIndex(layout.findData('vertical'))
+            layout.buttons['vertical'].click()
             settle()
             self.assertEqual(int(dialog.winId()), hwnd)
             self.assertTrue(dialog.isVisible())
@@ -320,7 +320,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             self.assertEqual(page.material_editor.values()['settings_glass_blur'], 13)
             self.assertEqual(page.material_editor.sliders['settings_glass_opacity'][0].value(), 52)
             card_layout = reopened.general_page.interface.card_layout
-            card_layout.setCurrentIndex(card_layout.findData('auto'))
+            card_layout.buttons['auto'].click()
             settle()
             self.assertEqual(reopened.property('settings_card_layout'), 'auto')
             self.assertEqual(page.sections.columns, 2)
@@ -461,7 +461,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             settle()
             try:
                 self.assertIn('背景图库', [label.text() for label in editor.findChildren(QLabel)])
-                self.assertEqual(editor.gallery_location.text(), '重复导入会保留副本。')
+                self.assertIn('重复导入会保留副本。', editor.choose.toolTip())
                 self.assertEqual(editor.gallery.count(), 3)
                 item = editor.gallery.item(1)
                 self.assertEqual(editor.gallery.visualItemRect(editor.gallery.item(0)).size(),
@@ -555,7 +555,8 @@ class AppearanceOptionsTests(unittest.TestCase):
                 self.assertEqual(editor.status.text(), '当前背景')
                 self.assertGreater(name.font().pixelSize(), editor.status.font().pixelSize())
                 self.assertTrue(name.font().bold())
-                self.assertGreater(name.y(), editor.status.y())
+                self.assertLess(editor.status.geometry().right(), name.x())
+                self.assertEqual(editor.status.geometry().center().y(), name.geometry().center().y())
                 self.assertTrue(name.text().endswith('…'))
                 self.assertEqual(name.toolTip(), filename)
                 self.assertEqual(name.accessibleName(), filename)
@@ -682,6 +683,14 @@ class AppearanceOptionsTests(unittest.TestCase):
                     QTest.qWait(10)
                 self.assertIsNotNone(gallery.item(1).data(Qt.UserRole + 2))
                 self.assertEqual(gallery.count(), 4)
+                for width, columns in ((424, 3), (320, 2), (600, 4), (480, 3)):
+                    gallery.resize(width, gallery.height())
+                    settle()
+                    first_row = [gallery.visualItemRect(gallery.item(i)) for i in range(columns)]
+                    self.assertEqual(len({rect.y() for rect in first_row}), 1)
+                    self.assertLessEqual(gallery.viewport().width() - first_row[-1].right() - 1,
+                                         gallery.verticalScrollBar().sizeHint().width() + columns)
+                    self.assertEqual(gallery.horizontalScrollBar().maximum(), 0)
                 self.assertEqual(gallery.item(2).data(Qt.UserRole + 1), '视频')
                 self.assertEqual(gallery.visualItemRect(gallery.item(2)).size(), gallery.import_button.size())
                 for mode in ('dark', 'light'):
@@ -769,20 +778,27 @@ class AppearanceOptionsTests(unittest.TestCase):
             material_labels = [label.text() for label in editor.findChildren(QLabel)]
             self.assertIn('毛玻璃效果', material_labels)
             self.assertNotIn('启用毛玻璃效果', material_labels)
-            self.assertIn('设置窗口、公告详情和直播流信息使用系统模糊。'
-                          '通知菜单和播放弹窗跟随底色不透明度。', material_labels)
-            self.assertIn('点选或拖动时滑动切换。关闭系统动画后直接切换。', material_labels)
+            for key, hint in (
+                    ('settings_glass_enabled', '设置窗口、公告详情和直播流信息使用系统模糊。'
+                     '通知菜单和播放弹窗跟随底色不透明度。'),
+                    ('settings_segment_motion', '点选或拖动时滑动切换。关闭系统动画后直接切换。')):
+                control = editor.controls[key]
+                name = next(label for label in editor.findChildren(QLabel) if label.buddy() is control)
+                self.assertNotIn(hint, material_labels)
+                self.assertEqual(name.toolTip(), hint)
+                self.assertEqual(control.toolTip(), hint)
+                self.assertEqual(control.accessibleDescription(), hint)
             self.assertNotIn('关闭卡片外投影与选择控件的阴影。', material_labels)
             for slider, _label in editor.sliders.values():
                 self.assertTrue(editor.glass_parameters.isAncestorOf(slider))
                 self.assertFalse(slider.isEnabled())
             self.assertNotIn('settings_glass_blur', editor.sliders)
-            self.assertIn('当前平台不支持', editor.background_status.text())
+            self.assertIn('当前平台不支持', editor.glass_heading.toolTip())
             editor.controls['settings_glass_enabled'].setChecked(True)
             self.assertTrue(all(slider.isEnabled() for slider, _label in editor.sliders.values()))
             with patch('ddm.settings_backdrop.blur_available', return_value=True):
                 editor._sync_enabled()
-                self.assertIn('由 Windows 控制', editor.background_status.text())
+                self.assertIn('由 Windows 控制', editor.glass_heading.toolTip())
         finally:
             dispose(dialog)
 
@@ -804,7 +820,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             dialog._auto_save_status('saved', '')
             self.assertTrue(dialog.save_status.isHidden())
             dialog.nav.setCurrentRow(1)
-            dialog.general_page.interface.card_layout.setCurrentIndex(1)
+            dialog.general_page.interface.card_layout.buttons['vertical'].click()
             settle()
             self.assertLessEqual(dialog.width(), 1040)
             self.assertEqual(dialog.appearance_page.sections.columns, 1)

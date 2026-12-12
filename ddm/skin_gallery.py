@@ -2,7 +2,7 @@
 from pathlib import Path
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QThreadPool, Signal, Slot
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QListView, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate
 
@@ -198,11 +198,16 @@ class SkinGallery(QListWidget):
         if not self._loaded:
             self.refresh()
 
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        if event.type() == QEvent.FontChange:
-            self._update_metrics()
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_metrics()
 
     def _update_metrics(self):
-        self.setGridSize(QSize(144, 85))
-        self.setFixedHeight(self.gridSize().height() * 2 + 14)
+        # QListView reserves scrollbar space even before the first overflow.
+        columns = max(1, round(self.width() / 144))
+        available = self.width() - self.verticalScrollBar().sizeHint().width() - 1
+        width = max(1, available // columns)
+        size = QSize(width, round((width - 8) * 9 / 16) + 8)
+        if size != self.gridSize():
+            self.setGridSize(size)
+            self.setFixedHeight(size.height() * 2 + 14)

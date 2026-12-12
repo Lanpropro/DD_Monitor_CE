@@ -24,6 +24,25 @@ def _hint(text):
     return label
 
 
+class _DanmakuColumns(SettingsColumns):
+    def _arrange(self):
+        super()._arrange()
+        if self.columns != 2 or not any(key == 'danmaku_drag' for key, _, _ in self.entries):
+            return
+        # Stack short cards beside the font preview. Single column keeps reading order.
+        side = QVBoxLayout()
+        side.setSpacing(self.grid.verticalSpacing())
+        for key in ('danmaku_mix', 'danmaku_float', 'danmaku_drag'):
+            card = self.section(key)
+            self.grid.removeWidget(card)
+            side.addWidget(card)
+        side.addStretch(1)
+        self.grid.addLayout(side, 0, 1)
+        curve = self.section('danmaku_curve')
+        self.grid.removeWidget(curve)
+        self.grid.addWidget(curve, 1, 0, 1, 2, Qt.AlignTop)
+
+
 class DanmakuSettingsPage(QWidget):
     """Shared fonts/filtering plus independent video/panel SC placement."""
     def __init__(self, settings: dict, parent=None, *, streamer_rooms=None):
@@ -42,7 +61,7 @@ class DanmakuSettingsPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(18)
         layout.addLayout(page_header('弹幕', ''))
-        self.sections = SettingsColumns(content)
+        self.sections = _DanmakuColumns(content)
         layout.addWidget(self.sections)
 
         font = SettingsSection('弹幕字体与记录')
@@ -162,6 +181,9 @@ class DanmakuSettingsPage(QWidget):
         self.emoticon_scales_linked.toggled.connect(update_link)
         update_link(self.emoticon_scales_linked.isChecked())
         mixed = SettingsSection('混合弹幕')
+        mixed.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        mixed.grid.setColumnStretch(0, 1)
+        mixed.grid.setColumnStretch(1, 0)
         self.mix_switches = {}
         for row, (key, text) in enumerate((
                 ('danmaku_mix_show_avatar', '显示消息来源的主播头像'),
@@ -176,6 +198,8 @@ class DanmakuSettingsPage(QWidget):
             self.mix_switches[key] = switch
         self.sections.add_section('danmaku_mix', mixed)
         floating = SettingsSection('弹幕浮窗')
+        floating.grid.setColumnStretch(0, 1)
+        floating.grid.setColumnStretch(1, 0)
         self.float_cell_mode = SegmentedControl((('reserve', '保留收回按钮'), ('reuse', '用于直播画面')),
             'reuse' if settings.get('danmaku_float_reuse_cell', False) else 'reserve')
         label = QLabel('浮出后原格子')
@@ -216,7 +240,7 @@ class DanmakuSettingsPage(QWidget):
         opacity_controls.addWidget(self.float_glass_opacity, 1)
         opacity_controls.addWidget(opacity_value)
         floating.grid.addWidget(opacity_label, 4, 0)
-        floating.grid.addLayout(opacity_controls, 4, 1)
+        floating.grid.addLayout(opacity_controls, 4, 1, Qt.AlignRight)
         for widget in (opacity_label, self.float_glass_opacity, opacity_value):
             widget.setEnabled(glass_enabled)
             self.float_glass.toggled.connect(widget.setEnabled)
@@ -228,6 +252,7 @@ class DanmakuSettingsPage(QWidget):
         for row, (text, control) in enumerate((('未关联主播时', self.drag_unlinked),
                                                ('已关联主播时', self.drag_linked))):
             control.setAccessibleName(text)
+            control.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
             drag.grid.addWidget(QLabel(text), row, 0)
             drag.grid.addWidget(control, row, 1, Qt.AlignRight)
         blocking = SettingsSection('屏蔽管理')
@@ -409,6 +434,7 @@ class DanmakuSettingsPage(QWidget):
         self.sections.add_section('sc_placement', placement, wide=True)
         self.sections.add_section('sc_drawer', self._create_sc_drawer_section(settings))
         self.sections.add_section('sc_duration', self._create_sc_duration_section(settings))
+        self.sections._arrange()
         layout.addStretch(1)
 
     def _refresh_video_curve_layout(self):
@@ -428,7 +454,7 @@ class DanmakuSettingsPage(QWidget):
 
         self.sc_drawer_columns = SelectControl()
         self.sc_drawer_columns.setAccessibleName('SC 抽屉最大列数')
-        self.sc_drawer_columns.setMinimumWidth(96)
+        self.sc_drawer_columns.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         for columns in range(1, MAX_DRAWER_COLUMNS + 1):
             self.sc_drawer_columns.addItem(f'{columns} 列', columns)
         self.sc_drawer_columns.setCurrentIndex(drawer_columns(settings.get('super_chat_drawer_columns')) - 1)
