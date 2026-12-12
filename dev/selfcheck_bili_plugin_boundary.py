@@ -20,7 +20,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPixmap, QTextCharFormat
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
+from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QWidget
 from ddm import bili, config, plugins
 from ddm.app import MainWindow
 from ddm.bili_interaction import bili_api
@@ -296,6 +296,54 @@ class BiliPluginBoundaryTests(unittest.TestCase):
                     image = popup.grab().toImage()
                     self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
                     self.assertEqual(image.pixelColor(image.width() // 2, 4).alpha(), expected)
+
+    def test_danmaku_focus_follows_accent_and_video_backing(self):
+        from ddm import theme
+        original = theme.mode(), theme._preferences['appearance_accent']
+        self.addCleanup(theme.apply, original[0])
+        self.addCleanup(theme.configure_appearance, {'appearance_accent': original[1]})
+        bar = QWidget(objectName='TileBottom')
+        bar.setProperty('overVideo', True)
+        self.addCleanup(bar.deleteLater)
+        self.addCleanup(bar.close)
+        session = self.window.wall.tiles[0].bottom.findChild(DanmakuComposer).session
+        composer = DanmakuComposer(session, bar)
+        self.addCleanup(composer.shutdown)
+        composer.set_room('1001')
+        composer.setFixedWidth(260)
+        bar.show()
+        bar.activateWindow()
+        edit = composer.edit
+        edit.setFocus()
+        for mode, accent in (('dark', '#ff6699'), ('light', '#007baa')):
+            with self.subTest(mode=mode):
+                theme.configure_appearance({'appearance_accent': accent})
+                theme.apply(mode)
+                APP.processEvents()
+                self.assertTrue(edit.hasFocus())
+                edit.setText('ABC')
+                edit.setCursorPosition(3)
+                color = QColor(theme.ACCENT)
+                image = QImage(composer.size(), QImage.Format_ARGB32_Premultiplied)
+                image.fill(Qt.transparent)
+                composer.render(image)
+                point = edit.cursorRect().center()
+                self.assertEqual(image.pixelColor(point + QPoint(1, 0)), color)
+                self.assertEqual(edit.text(), 'ABC')
+                self.assertEqual(edit.palette().text().color(), QColor('white'))
+                self.assertEqual(image.pixelColor(edit.width() // 2, 0), color)
+                # The video backing and focus stroke turn together at both left corners.
+                for y in (2, edit.height() - 3):
+                    edge = image.pixelColor(3, y)
+                    self.assertLess(max(abs(a - b) for a, b in zip(edge.getRgb(), color.getRgb())), 25)
+                self.assertEqual(edit.geometry().topLeft(), QPoint())
+                self.assertEqual(edit.height(), composer.height())
+                edit.selectAll()
+                APP.processEvents()
+                self.assertEqual(edit.selectedText(), 'ABC')
+                self.assertFalse(edit._caret_visible)
+                edit.deselect()
+                self.assertTrue(edit._caret_visible)
 
     def test_emoticon_trigger_has_a_readable_resting_surface_over_video(self):
         tile = self.window.wall.tiles[0]
