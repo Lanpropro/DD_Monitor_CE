@@ -7,7 +7,7 @@
 免费、开源的 Windows 多窗口直播观看与监控工具。
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?logo=windows&logoColor=white)
-[![版本](https://img.shields.io/badge/版本-1.1.1%20hotfix.1-5cd6ff)](https://github.com/Lanpropro/DD_Monitor_CE/releases/latest)
+[![版本](https://img.shields.io/badge/版本-1.1.2-5cd6ff)](https://github.com/Lanpropro/DD_Monitor_CE/releases/latest)
 [![许可](https://img.shields.io/badge/License-LGPL--2.1-blue.svg)](LICENSE)
 
 [下载软件](#下载) · [移动端项目](https://github.com/Lanpropro/DD_Monitor_Mobile) · [快速开始](#快速开始) · [功能特性](#功能特性) · [插件扩展](#插件扩展) · [文档](#文档) · [反馈问题](https://github.com/Lanpropro/DD_Monitor_CE/issues)
@@ -72,15 +72,13 @@
 
 ## 下载
 
-当前已发布版本 **1.1.1**（hotfix.1），支持 **Windows 10 / 11 64 位**。
+当前已发布版本 **1.1.2**，支持 **Windows 10 / 11 64 位**。
 
-- **安装版**：下载并运行安装程序。[下载 1.1.1 安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.1/DDMonitorSetup.exe)
-- **便携版**：完整解压 ZIP 后运行 `DD监控室CE.exe`。[下载 1.1.1 便携版 ZIP](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.1/DDMonitorCE-v1.1.1-exe.zip)
+- **安装版**：下载并运行安装程序。[下载 1.1.2 安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.2/DDMonitorSetup.exe)
+- **便携版**：完整解压 ZIP 后运行 `DD监控室CE.exe`。[下载 1.1.2 便携版 ZIP](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.2/DDMonitorCE-v1.1.2-exe.zip)
 - **已有用户**：打开「设置 → 软件更新」检查新版。
 
-[查看 1.1.1 更新说明](docs/releases/RELEASE-v1.1.1.md) · [查看所有版本](https://github.com/Lanpropro/DD_Monitor_CE/releases)
-
-本地候选版本 **1.1.2**，下载链接仍指向当前正式版。
+[查看 1.1.2 更新说明](docs/releases/RELEASE-v1.1.2.md) · [查看所有版本](https://github.com/Lanpropro/DD_Monitor_CE/releases)
 
 ## 快速开始
 
