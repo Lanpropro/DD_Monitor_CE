@@ -70,9 +70,9 @@ class NotificationTests(unittest.TestCase):
         dialog = SettingsDialog({}, {}, preview=True)
         self.addCleanup(self.dispose, dialog)
         keys = [dialog.nav.item(i).data(Qt.UserRole) for i in range(dialog.nav.count())]
-        self.assertEqual(keys, ['general', 'appearance', 'danmaku', 'recording',
-                                'notifications', 'shortcuts', 'streamer_defaults', 'tray',
-                                'plugins', 'updates', 'storage', 'diagnostics'])
+        self.assertEqual(keys, ['general', 'appearance', 'playback', 'wall', 'danmaku', 'recording',
+                                'streamer_defaults', 'notifications', 'shortcuts', 'tray',
+                                'plugins', 'storage', 'updates', 'diagnostics'])
         self.assertFalse(dialog._loaded_pages)
         dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['tray'])
         self.assertEqual(dialog.stack.currentIndex(), SettingsDialog.PAGE_INDEX['tray'])
@@ -89,8 +89,8 @@ class NotificationTests(unittest.TestCase):
         dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['shortcuts'])
         self.assertIs(dialog.stack.currentWidget(), dialog.shortcut_page)
         self.assertEqual(dialog.shortcuts(), dialog.shortcut_page.values())
-        self.assertEqual(set(dialog._loaded_pages), {4, 5, SettingsDialog.PAGE_INDEX['tray']})
-        dialog.nav.setCurrentRow(4)
+        self.assertEqual(set(dialog._loaded_pages), {SettingsDialog.PAGE_INDEX[key] for key in ('notifications', 'shortcuts', 'tray')})
+        dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['notifications'])
         dialog._reset_current()
         self.assertEqual(dialog.notification_page.values(), {
             **{key: DEFAULT_SETTINGS[key] for key, _label in NotificationSettingsPage.ITEMS},
@@ -256,7 +256,7 @@ class NotificationTests(unittest.TestCase):
         self.addCleanup(theme.apply, previous)
         dialog = SettingsDialog({}, {}, preview=True)
         self.addCleanup(self.dispose, dialog)
-        dialog.nav.setCurrentRow(4)
+        dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['notifications'])
         dialog.show()
         page = dialog.notification_page
         header = page.layout().itemAt(0).layout()

@@ -22,7 +22,7 @@ from ddm import config, theme
 from ddm.dialogs import SettingsDialog
 from ddm.settings_layout import SettingsColumns, SettingsSection
 from ddm.settings_material import apply_properties, normalize
-from ddm.settings_material_editor import SettingsMaterialEditor
+from ddm.settings_categories import InterfacePreferences
 
 if sys.argv[1:] == ['--portrait-worker']:
     from ddm import dialogs, settings_process
@@ -91,7 +91,7 @@ class SettingsCardLayoutTests(unittest.TestCase):
         self.assertEqual(normalize({'settings_card_layout': 'vertical'})['settings_card_layout'], 'vertical')
         self.assertEqual(normalize({'settings_card_layout': 'horizontal'})['settings_card_layout'], 'horizontal')
         self.assertEqual(normalize({'settings_card_layout': 'invalid'})['settings_card_layout'], 'auto')
-        editor = SettingsMaterialEditor({'settings_card_layout': 'vertical'})
+        editor = InterfacePreferences({'settings_card_layout': 'vertical'})
         self.addCleanup(dispose, editor)
         self.assertEqual([editor.card_layout.itemData(n) for n in range(editor.card_layout.count())],
                          ['auto', 'vertical', 'horizontal'])
@@ -162,17 +162,22 @@ class SettingsCardLayoutTests(unittest.TestCase):
             self.assertTrue(dialog.navigation.collapsed)
             self.assertEqual(dialog.general_page.sections.columns, 1)
             self.assertEqual(dialog.settings()['settings_card_layout'], 'auto')
-            viewport = dialog.general_scroll.viewport()
             page = dialog.general_page
             toggle = page._checks['default_muted']
-            for control in (toggle, page.volume_slider, page.poll_stepper,
-                            page.compact_threshold_stepper, page.codec_editor, page.fullscreen_close_action):
-                dialog.general_scroll.ensureWidgetVisible(control)
+            for key, controls in (('wall', [page.fullscreen_close_action]),
+                                  ('streamer_defaults', [page.poll_stepper, page.compact_threshold_stepper]),
+                                  ('playback', [page.volume_slider, page.codec_editor, toggle])):
+                dialog.nav.setCurrentRow(dialog.PAGE_INDEX[key])
                 settle()
-                origin = control.mapTo(viewport, control.rect().topLeft())
-                self.assertGreaterEqual(origin.x(), 0, control)
-                self.assertLess(origin.x() + control.width() - 1, viewport.width(), control)
-            dialog.general_scroll.ensureWidgetVisible(toggle)
+                view = dialog.stack.currentWidget()
+                scroll = view.scroll if key == 'streamer_defaults' else view
+                viewport = scroll.viewport()
+                for control in controls:
+                    scroll.ensureWidgetVisible(control)
+                    settle()
+                    origin = control.mapTo(viewport, control.rect().topLeft())
+                    self.assertGreaterEqual(origin.x(), 0, control)
+                    self.assertLess(origin.x() + control.width() - 1, viewport.width(), control)
             previous = toggle.isChecked()
             QTest.mouseClick(toggle, Qt.LeftButton)
             self.assertNotEqual(toggle.isChecked(), previous)
@@ -314,7 +319,7 @@ class SettingsCardLayoutTests(unittest.TestCase):
         try:
             dialog.nav.setCurrentRow(1)
             settle()
-            editor = dialog.appearance_page.material_editor
+            editor = dialog.general_page.interface
             editor.card_layout.setCurrentIndex(editor.card_layout.findData('horizontal'))
             settle()
             dialog.auto_save.flush()
@@ -332,10 +337,10 @@ class SettingsCardLayoutTests(unittest.TestCase):
             try:
                 self.assertEqual(reopened.property('settings_card_layout'), 'horizontal')
                 reopened.appearance_page.material_editor.set_values(saved)
-                self.assertEqual(reopened.appearance_page.material_editor.card_layout.currentData(), 'horizontal')
+                self.assertEqual(reopened.general_page.interface.card_layout.currentData(), 'horizontal')
                 reopened.set_material({'settings_card_layout': 'vertical'})
                 self.assertEqual(reopened.property('settings_card_layout'), 'vertical')
-                reopened.appearance_page.material_editor.reset()
+                reopened.general_page.interface.reset()
                 self.assertEqual(reopened.settings()['settings_card_layout'], 'auto')
             finally:
                 dispose(reopened)

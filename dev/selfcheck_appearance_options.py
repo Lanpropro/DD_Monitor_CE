@@ -281,7 +281,8 @@ class AppearanceOptionsTests(unittest.TestCase):
             material.controls['settings_segment_motion'].setChecked(True)
             material.set_values({**material.values(), 'settings_glass_blur': 13})
             material.sliders['settings_glass_opacity'][0].setValue(52)
-            material.card_layout.setCurrentIndex(material.card_layout.findData('vertical'))
+            layout = dialog.general_page.interface.card_layout
+            layout.setCurrentIndex(layout.findData('vertical'))
             settle()
             self.assertEqual(int(dialog.winId()), hwnd)
             self.assertTrue(dialog.isVisible())
@@ -318,7 +319,7 @@ class AppearanceOptionsTests(unittest.TestCase):
                 self.assertEqual(switch._position, 1., 'Reloaded enabled values must also paint as enabled')
             self.assertEqual(page.material_editor.values()['settings_glass_blur'], 13)
             self.assertEqual(page.material_editor.sliders['settings_glass_opacity'][0].value(), 52)
-            card_layout = page.material_editor.card_layout
+            card_layout = reopened.general_page.interface.card_layout
             card_layout.setCurrentIndex(card_layout.findData('auto'))
             settle()
             self.assertEqual(reopened.property('settings_card_layout'), 'auto')
@@ -722,9 +723,10 @@ class AppearanceOptionsTests(unittest.TestCase):
         dialog = SettingsDialog(deepcopy(config.DEFAULT_SETTINGS), {}, preview=True)
         dialog.resize(1500, 850)
         dialog.show()
+        dialog.nav.setCurrentRow(dialog.PAGE_INDEX['playback'])
         settle()
         try:
-            card = dialog.general_page.sections.section('normalization')
+            card = dialog.general_page.playback.sections.section('normalization')
             switch = dialog.general_page._checks['volume_normalization']
             label = next(label for label in card.findChildren(QLabel) if label.buddy() is switch)
             gap = switch.mapTo(card, QPoint()).x() - label.mapTo(card, QPoint(label.width(), 0)).x()
@@ -744,7 +746,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             header = page.scroll.widget().layout().itemAt(0).layout()
             self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['外观'])
             size_hint = '字体与字号用于主界面、设置、按钮和列表；弹幕及视频内文字仍由各自设置控制。'
-            theme_labels = page.theme_editor.findChildren(QLabel)
+            theme_labels = page.sections.section('fonts').findChildren(QLabel)
             size_label = next(label for label in theme_labels if label.text() == '界面字号')
             self.assertEqual(size_label.toolTip(), size_hint)
             self.assertEqual(page.theme_editor.font_size.toolTip(), size_hint)
@@ -802,7 +804,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             dialog._auto_save_status('saved', '')
             self.assertTrue(dialog.save_status.isHidden())
             dialog.nav.setCurrentRow(1)
-            dialog.appearance_page.material_editor.card_layout.setCurrentIndex(1)
+            dialog.general_page.interface.card_layout.setCurrentIndex(1)
             settle()
             self.assertLessEqual(dialog.width(), 1040)
             self.assertEqual(dialog.appearance_page.sections.columns, 1)
@@ -902,14 +904,14 @@ class AppearanceOptionsTests(unittest.TestCase):
                 values.append(scroll.verticalScrollBar().value())
             self.assertEqual(values, sorted(values))
             self.assertGreater(values[-1], values[0])
-            speed = dialog.shortcut_page.wheel_speed
+            speed = dialog.general_page.interface.wheel_speed
             speed.setCurrentIndex(speed.findData(4))
             scroll.verticalScrollBar().setValue(0)
             APP.sendEvent(scroll.viewport(), QWheelEvent(
                 QPointF(point), QPointF(scroll.viewport().mapToGlobal(point)), QPoint(), QPoint(0, -120),
                 Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
             self.assertEqual(scroll.verticalScrollBar().value(), 4 * values[0])
-            dialog.shortcut_page.reset()
+            dialog.general_page.interface.reset()
             self.assertEqual(speed.currentData(), 1)
             self.assertEqual(dialog.property('settings_wheel_speed'), 1)
         finally:
@@ -922,9 +924,9 @@ class AppearanceOptionsTests(unittest.TestCase):
         saved = []
         dialog.auto_save.requested.connect(saved.append)
         try:
-            control = dialog.shortcut_page.wheel_speed
+            control = dialog.general_page.interface.wheel_speed
             self.assertEqual(control.currentData(), 1)
-            self.assertFalse(hasattr(dialog.general_page, 'wheel_speed'))
+            self.assertTrue(dialog.general_page.isAncestorOf(control))
             self.assertFalse(hasattr(dialog.appearance_page.material_editor, 'wheel_speed'))
             control.setCurrentIndex(control.findData(3))
             dialog.auto_save.flush()
@@ -936,7 +938,7 @@ class AppearanceOptionsTests(unittest.TestCase):
         reopened = SettingsDialog(settings, {}, preview=True)
         try:
             self.assertEqual(reopened.property('settings_wheel_speed'), 3)
-            self.assertEqual(reopened.shortcut_page.wheel_speed.currentData(), 3)
+            self.assertEqual(reopened.general_page.interface.wheel_speed.currentData(), 3)
         finally:
             dispose(reopened)
 

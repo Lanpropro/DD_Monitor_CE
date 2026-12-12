@@ -148,7 +148,7 @@ def child(action):
                     QTimer.singleShot(10, self.exercise)
                     return
                 assert {check.text() for check in self.plugin_checks.values()} == {'显示海外平台 Logo', '显示国内平台 Logo'}
-                card = self.general_page.sections.section('extensions')
+                card = self.general_page.following.section('preview')
                 assert all(card.isAncestorOf(check) for check in self.plugin_checks.values())
                 assert self.general_page.plugin_controls() == self.plugin_checks
                 assert not self.general_page._checks['sidebar_platform_logos'].isVisible()
@@ -166,8 +166,8 @@ def child(action):
                     initial = self.general_page.volume_slider.value()
                     self.general_page.volume_slider.setValue(17)
                     self.general_page.volume_slider.setValue(initial)
-                for index in (2, 3, 4, 5, 0):
-                    self.nav.setCurrentRow(index)
+                for key in ('playback', 'wall', 'danmaku', 'recording', 'notifications', 'shortcuts', 'general'):
+                    self.nav.setCurrentRow(self.PAGE_INDEX[key])
                 page = action.split('-')[1]
                 self.nav.setCurrentRow(self.PAGE_INDEX[page])
                 assert self.isVisible() and self.isEnabled()
@@ -198,16 +198,16 @@ def child(action):
             self.general_page.normalization_editor.set_curve(preset_curve('netflix'))
             if action.startswith('tray-'):
                 self.nav.setCurrentRow(self.PAGE_INDEX['tray'])
-                page = self._loaded_pages[self.PAGE_INDEX['tray']]
-                page.close_behavior_combo.setCurrentIndex(page.close_behavior_combo.findData('tray'))
-                page.pause_playback.setChecked(False)
+                options = self.general_page.window_options
+                options.close_behavior_combo.setCurrentIndex(options.close_behavior_combo.findData('tray'))
+                options.pause_playback.setChecked(False)
             if 'sidebar_platform_logos' in self.general_page._checks:
                 self.general_page._checks['sidebar_platform_logos'].setChecked(False)
             if action in ('cancel', 'tray-cancel'):
                 self.reject()
             else:
-                for index in (2, 3, 4, 5, 0):
-                    self.nav.setCurrentRow(index)
+                for key in ('playback', 'wall', 'danmaku', 'recording', 'notifications', 'shortcuts', 'general'):
+                    self.nav.setCurrentRow(self.PAGE_INDEX[key])
                 self.confirm_button.click()
 
         def step(self):
@@ -234,7 +234,7 @@ def child(action):
             else:
                 self.nav.setCurrentRow(index)
             if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
-                control = self.shortcut_page.wheel_speed
+                control = self.general_page.interface.wheel_speed
                 control.setCurrentIndex(control.findData(3))
             if cross_screen:
                 if self.host_surface_ready:
@@ -421,8 +421,8 @@ def check_worker(app, action):
                         assert combined['tray_pause_playback'] is False
                     assert 'appearance_mode' not in combined
                     assert 'seen_update_versions' not in combined, 'Worker must not clear host update history'
-            expected = ([3, PAGE_INDEX[action.split('-')[1]]]
-                        if clean else [] if action in ('cancel', 'tray-cancel', 'streamer-defaults') else [3])
+            expected = ([PAGE_INDEX['recording'], PAGE_INDEX[action.split('-')[1]]]
+                        if clean else [] if action in ('cancel', 'tray-cancel', 'streamer-defaults') else [PAGE_INDEX['recording']])
             assert pages == expected, (pages, expected)
             if action == 'busy':
                 maximum = max(b - a for a, b in zip(ticks, ticks[1:]))

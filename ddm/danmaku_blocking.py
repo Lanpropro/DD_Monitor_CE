@@ -55,7 +55,7 @@ class DanmakuBlocking:
         from .dialogs import SettingsDialog
         for dialog in host.findChildren(SettingsDialog):
             dialog._initial_settings[key] = value
-            page = dialog._loaded_pages.get(2)
+            page = dialog._loaded_pages.get(dialog.PAGE_INDEX['danmaku'])
             if page is not None:
                 page.sync_blocking({key: value})
             dialog.auto_save.adopt('settings', {key: value})

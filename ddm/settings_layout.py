@@ -146,7 +146,7 @@ class SettingsColumns(QWidget):
         self._arrange()
 
 
-def section_grid(grid, groups, *, anchor=None, full_width_rows=()):
+def section_grid(grid, groups, *, anchor=None, full_width_rows=(), destinations=None, extra_rows=None):
     """Rehouse existing grid items without replacing controls or their signals.
 
     General's original outer grid stays in place for released plugin logo hooks.
@@ -162,9 +162,12 @@ def section_grid(grid, groups, *, anchor=None, full_width_rows=()):
     targets = {}
     for key, title, row_numbers, wide in groups:
         card = SettingsSection(title)
-        sections.add_section(key, card, wide=wide)
+        target_sections = destinations.get(key, sections) if destinations else sections
+        target_sections.add_section(key, card, wide=wide)
         for local_row, row in enumerate(row_numbers):
             targets[row] = (card.grid, local_row)
+    if extra_rows:
+        targets.update(extra_rows)
     for row, column, rows, columns, item in entries:
         widget, layout = item.widget(), item.layout()
         if anchor is not None and widget is anchor:

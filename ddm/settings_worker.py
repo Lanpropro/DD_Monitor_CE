@@ -67,7 +67,7 @@ def run_worker():
             self.occlusion_timer.setSingleShot(True)
             self.occlusion_timer.timeout.connect(self.publish_occlusion)
             self.pageCreated.connect(lambda index, page: page.super_chat_placement.set_preview_context(
-                snapshot.get('sc_preview_context', {})) if index == 2 else None)
+                snapshot.get('sc_preview_context', {})) if index == self.PAGE_INDEX['danmaku'] else None)
             self.owner_window = None
             if snapshot.get('owner_hwnd') and app.platformName() == 'windows':
                 # A separate process has no QWidget parent. Native ownership
@@ -306,12 +306,16 @@ def run_worker():
             elif kind == 'auto-status' and self.dialog is not None:
                 self.dialog._host_save_error = message['state'] == 'error'
                 SettingsDialog._auto_save_status(self.dialog, message['state'], message['error'])
+            elif kind == 'host-navigate' and self.dialog is not None:
+                self.dialog._open_search_result(self.dialog.PAGE_INDEX[message['page']],
+                                                message['section'], message['label'])
             elif kind == 'host-state' and self.dialog is not None:
                 self.dialog.set_host_layout(bool(message.get('portrait', False)), message.get('work_area'))
                 self.dialog.host_values = message['values']
                 if theme.configure_appearance(message['values']):
                     theme.apply(theme.mode())
                 self.dialog.set_material({**self.dialog._initial_settings, **message['values'],
+                                          'settings_card_layout': self.dialog.general_page.interface.card_layout.currentData(),
                                           'settings_backdrop_path': message.get('material_background', '')})
                 self.dialog.auto_save.adopt('settings', message['values'])
                 self.dialog.host_action_visible = message.get('action_visible', False)
@@ -332,7 +336,7 @@ def run_worker():
                 self.dialog.host_values.update(values)
                 self.dialog.initial_settings.update(values)
                 self.dialog.auto_save.adopt('settings', values)
-                page = self.dialog._loaded_pages.get(2)
+                page = self.dialog._loaded_pages.get(self.dialog.PAGE_INDEX['danmaku'])
                 if page is not None:
                     page.sync_blocking(values)
             elif kind == 'host-save-blocked' and self.dialog is not None:

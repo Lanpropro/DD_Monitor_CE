@@ -156,17 +156,16 @@ class CodecSettingsDialog(AnimatedDialog):
 
 
 class GeneralSettingsPage(QWidget):
-    """常规：关注列表、直播预览、解码与新格子初始声音。"""
+    """Keep one settings binding for the general, playback, wall and follow cards."""
 
     changed = Signal()
 
     ITEMS = [
         ("default_muted", "新建格子初始静音"),
-        ("audio_follows_room", "交换时声音跟随"),
-        ("danmaku_follows_room", "交换时画面弹幕跟随"),
-        ("fullscreen_solo_audio", "全屏独享"),
+        ("audio_follows_room", "交换时声音跟随主播"),
+        ("danmaku_follows_room", "交换时画面弹幕跟随主播"),
+        ("fullscreen_solo_audio", "全屏时独享声音"),
         ("volume_normalization", "音量均衡（减小直播间音量差异）"),
-        ("fullscreen_auto_hide_controls", "全屏时自动收起控制栏"),
         ("keep_screen_awake", "防熄屏"),
         ("sidebar_auto_compact", "自动切换紧凑列表"),
         ("sidebar_compact_background", "紧凑关注卡片显示背景图（Banner／封面）"),
@@ -211,7 +210,9 @@ class GeneralSettingsPage(QWidget):
         self.poll_stepper = StepperControl(self.poll_spin)
         grid.addWidget(self.poll_stepper, row, 1, Qt.AlignRight)
         row += 1
+        rows = {}
         for key, label in self.ITEMS:
+            rows[key] = row
             if key == 'sidebar_platform_logos':
                 box = QCheckBox(label)
                 grid.addWidget(box, row, 0, 1, 2)
@@ -281,6 +282,7 @@ class GeneralSettingsPage(QWidget):
         from .settings_codec_editor import InlineCodecEditor
         self.codec_editor = InlineCodecEditor(settings)
         self.codec_editor.setAccessibleName("编解码设置")
+        volume_row = row
         grid.addWidget(QLabel("格子初始音量"), row, 0)
         volume_box = QHBoxLayout()
         volume_box.setSpacing(10)
@@ -336,15 +338,37 @@ class GeneralSettingsPage(QWidget):
 
         viewing_row = grid.rowCount()
         self._add_bili_viewing_controls(grid, viewing_row, settings)
+        from .settings_categories import CategoryPage, InterfacePreferences, VolumeWheelSettings, WindowPreferences
+        self.playback = CategoryPage('播放与声音', self)
+        self.wall = CategoryPage('画面墙', self)
+        self.following = SettingsColumns(self)
+        self.following.hide()
+        self.window_options = WindowPreferences(settings)
+        self.interface = InterfacePreferences(settings)
+        self.wheel = VolumeWheelSettings(settings)
         self.sections = section_grid(grid, (
-            ('playback', '播放与声音', (*range(viewing_row, viewing_row + 3), 1, 18, 2, 3, 4, 15, 6, 7, 13, 17, 14, 16), False),
+            ('viewing', 'B 站观看时长', range(viewing_row, viewing_row + 3), False),
             ('entry_quality', '直播起播画质', quality_rows, False),
-            ('following', '关注与预览', (0, 8, 9, 10, 11), False),
-            ('codecs', '编解码', (19,), False),
-            ('normalization', '音量均衡', (5, row), True),
-        ), anchor=self._checks['sidebar_platform_logos'])
-        playback = self.sections.section('playback').grid
-        close_label = QLabel("全屏右上角 ×")
+            ('playback', '默认声音', (rows['default_muted'], volume_row, rows['fullscreen_solo_audio']), False),
+            ('codecs', '播放与解码', (volume_row + 1, rows['bili_live_catchup']), False),
+            ('normalization', '音量均衡', (rows['volume_normalization'], row), True),
+            ('display', '画面显示', (rows['wall_seamless'], rows['video_fit']), False),
+            ('exchange', '格子交换', (rows['audio_follows_room'], rows['danmaku_follows_room']), False),
+            ('custom', '自定义布局', (rows['inherit_custom_grid_layout'], rows['show_custom_grid_drag_dashes']), False),
+            ('fullscreen', '全屏行为', (), False),
+            ('following', '关注列表', (0, rows['sidebar_auto_compact'], rows['sidebar_auto_compact'] + 1), False),
+            ('preview', '关注卡片与预览', (rows['preview_on_hover'], rows['sidebar_compact_background']), False),
+        ), anchor=self._checks['sidebar_platform_logos'],
+            extra_rows={rows['keep_screen_awake']: (self.window_options.grid, 3)}, destinations={
+            'entry_quality': self.playback.sections, 'playback': self.playback.sections, 'codecs': self.playback.sections,
+            'normalization': self.playback.sections, 'display': self.wall.sections,
+            'exchange': self.wall.sections, 'custom': self.wall.sections, 'fullscreen': self.wall.sections,
+            'following': self.following, 'preview': self.following,
+        })
+        self.sections.entries[:0] = [('close', self.window_options, False), ('interface', self.interface, False)]
+        self.playback.sections.entries.insert(3, ('wheel', self.wheel, False))
+        playback = self.wall.sections.section('fullscreen').grid
+        close_label = QLabel("点击全屏右上角 × 时")
         close_label.setWordWrap(True)
         self.fullscreen_close_action = SelectControl()
         self.fullscreen_close_action.setAccessibleName(close_label.text())
@@ -357,7 +381,7 @@ class GeneralSettingsPage(QWidget):
         playback.addWidget(close_label, close_row, 0)
         playback.addWidget(self.fullscreen_close_action, close_row, 1, Qt.AlignRight)
 
-        following = self.sections.section('following').grid
+        following = self.following.section('following').grid
         collapse_label = QLabel('全部展开后的收起方式')
         collapse_label.setWordWrap(True)
         collapse_value = settings.get('folder_collapse_mode', 'all')
@@ -378,8 +402,10 @@ class GeneralSettingsPage(QWidget):
         following.addWidget(self.folder_collapse_hint, collapse_row + 1, 0, 1, 2)
         self.folder_collapse_mode.valueChanged.connect(self._show_folder_collapse_hint)
         self._show_folder_collapse_hint(self.folder_collapse_mode.value())
-        for key in ('playback', 'entry_quality', 'following', 'codecs'):
-            self.sections.section(key).setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        for columns in (self.sections, self.playback.sections, self.wall.sections, self.following):
+            for _key, card, _wide in columns.entries:
+                card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+            columns._arrange()
         self.bilibili_logo = QCheckBox("显示 B 站 Logo")
         self.bilibili_logo.setChecked(bool(settings.get("sidebar_bilibili_logo", True)))
         self.sections._arrange()
@@ -387,7 +413,7 @@ class GeneralSettingsPage(QWidget):
         layout.addStretch(1)
         from .settings_contributions import GeneralContributions
         self.contributions = GeneralContributions(self, grid)
-        grid.addWidget(self.bilibili_logo, grid.rowCount(), 0, 1, 2)
+        self.following.section('preview').grid.addWidget(self.bilibili_logo, 2, 0, 1, 2)
         self.contributions.collect()
 
     def _add_bili_viewing_controls(self, grid, row, settings):
@@ -418,33 +444,48 @@ class GeneralSettingsPage(QWidget):
     def plugin_controls(self):
         return self.contributions.checks()
 
-    def reset(self) -> None:
-        from . import config as config_module
-        from .audio_normalization import normalize_curve
-        self.normalization_editor.set_curve(normalize_curve())
+    def reset(self, category=None) -> None:
+        defaults = DEFAULT_SETTINGS
 
-        for key in self._hidden_values:
-            self._hidden_values[key] = config_module.DEFAULT_SETTINGS[key]
-        self.poll_spin.setValue(config_module.DEFAULT_SETTINGS["poll_minutes"])
-        for key, _label in self.ITEMS:
-            self._checks[key].setChecked(bool(config_module.DEFAULT_SETTINGS[key]))
-        self.compact_threshold_spin.setValue(
-            config_module.DEFAULT_SETTINGS["sidebar_compact_threshold"])
-        self.fullscreen_close_action.setCurrentIndex(self.fullscreen_close_action.findData(
-            config_module.DEFAULT_SETTINGS["fullscreen_close_action"]))
-        self.bili_viewing_report.setChecked(config_module.DEFAULT_SETTINGS['bili_viewing_report'])
-        self.bili_viewing_scope.setValue(config_module.DEFAULT_SETTINGS['bili_viewing_scope'])
-        self.folder_collapse_mode.setValue(config_module.DEFAULT_SETTINGS['folder_collapse_mode'])
-        self.bilibili_logo.setChecked(config_module.DEFAULT_SETTINGS["sidebar_bilibili_logo"])
-        self.codec_editor.set_values(codec_settings(config_module.DEFAULT_SETTINGS))
-        self.volume_slider.setValue(config_module.DEFAULT_SETTINGS["default_volume"])
-        self.split_entry_quality.setChecked(config_module.DEFAULT_SETTINGS['auto_quality'])
-        for key, combo in self.entry_quality_controls.items():
-            combo.setCurrentIndex(combo.findData(config_module.DEFAULT_SETTINGS[key]))
+        def reset_checks(*keys):
+            for key in keys:
+                self._checks[key].setChecked(bool(defaults[key]))
+
+        if category in (None, 'general'):
+            self.interface.reset()
+            self.window_options.reset()
+            reset_checks('keep_screen_awake')
+            self.bili_viewing_report.setChecked(defaults['bili_viewing_report'])
+            self.bili_viewing_scope.setValue(defaults['bili_viewing_scope'])
+        if category in (None, 'playback'):
+            from .audio_normalization import normalize_curve
+            reset_checks('default_muted', 'fullscreen_solo_audio', 'volume_normalization', 'bili_live_catchup')
+            self.normalization_editor.set_curve(normalize_curve())
+            self.wheel.reset()
+            self.codec_editor.set_values(codec_settings(defaults))
+            self.volume_slider.setValue(defaults["default_volume"])
+            self.split_entry_quality.setChecked(defaults['auto_quality'])
+            for key, combo in self.entry_quality_controls.items():
+                combo.setCurrentIndex(combo.findData(defaults[key]))
+        if category in (None, 'wall'):
+            reset_checks('wall_seamless', 'video_fit', 'audio_follows_room', 'danmaku_follows_room',
+                         'inherit_custom_grid_layout', 'show_custom_grid_drag_dashes')
+            self.fullscreen_close_action.setCurrentIndex(self.fullscreen_close_action.findData(
+                defaults["fullscreen_close_action"]))
+        if category in (None, 'streamer_defaults'):
+            reset_checks('sidebar_auto_compact', 'sidebar_compact_background', 'preview_on_hover',
+                         'sidebar_platform_logos')
+            self.poll_spin.setValue(defaults["poll_minutes"])
+            self.compact_threshold_spin.setValue(defaults["sidebar_compact_threshold"])
+            self.folder_collapse_mode.setValue(defaults['folder_collapse_mode'])
+            self.bilibili_logo.setChecked(defaults["sidebar_bilibili_logo"])
+        if category is None:
+            for key in self._hidden_values:
+                self._hidden_values[key] = defaults[key]
 
     def values(self) -> dict:
         result = {
-            **self._hidden_values,
+            **self._hidden_values, **self.interface.values(), **self.window_options.values(), **self.wheel.values(),
             **{key: combo.currentData() for key, combo in self.entry_quality_controls.items()},
             'auto_quality': self.split_entry_quality.isChecked(),
             "poll_minutes": int(self.poll_spin.value()),
@@ -483,31 +524,6 @@ class TraySettingsPage(QWidget):
         layout.setSpacing(14)
         self.sections = SettingsColumns(content)
         layout.addWidget(self.sections)
-        behavior = SettingsSection('关闭与托盘')
-        behavior.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
-        self.close_behavior_combo = SelectControl()
-        self.close_behavior_combo.setAccessibleName("关闭窗口时")
-        for label, value in (("每次询问", "ask"), ("隐藏到托盘", "tray"), ("退出程序", "exit")):
-            self.close_behavior_combo.addItem(label, value)
-        self.close_behavior_combo.setCurrentIndex(max(
-            0, self.close_behavior_combo.findData(settings.get("close_behavior", "ask"))))
-        behavior.grid.addWidget(self.close_behavior_combo, 0, 0, 1, 2)
-        close_hint = QLabel('右键打开托盘菜单，双击显示或隐藏窗口。')
-        close_hint.setObjectName('SettingsHint')
-        close_hint.setWordWrap(True)
-        behavior.grid.addWidget(close_hint, 1, 0, 1, 2)
-        self.pause_playback = ToggleSwitch("隐藏到托盘后暂停播放")
-        self.pause_playback.setChecked(bool(settings.get("tray_pause_playback", True)))
-        self.pause_playback.setToolTip('仅隐藏到托盘时暂停播放。恢复窗口后继续播放，录制不受影响。')
-        pause_label = QLabel('隐藏后暂停播放')
-        pause_label.setBuddy(self.pause_playback)
-        pause_label.setToolTip(self.pause_playback.toolTip())
-        pause_label.setWordWrap(True)
-        behavior.grid.setColumnStretch(0, 1)
-        behavior.grid.setColumnStretch(1, 0)
-        behavior.grid.addWidget(pause_label, 2, 0)
-        behavior.grid.addWidget(self.pause_playback, 2, 1, Qt.AlignRight)
-        self.sections.add_section('close', behavior, wide=True)
         menu = SettingsSection('画面右键菜单')
         menu.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         self.sections.add_section('menu', menu, wide=True)
@@ -544,17 +560,12 @@ class TraySettingsPage(QWidget):
         QTimer.singleShot(0, self, lambda: self.sections.refresh_section('tray_menu'))
 
     def values(self):
-        return {"close_behavior": self.close_behavior_combo.currentData(),
-                "tray_pause_playback": self.pause_playback.isChecked(),
-                "tray_preview_audio": self.preview_audio.isChecked(),
+        return {"tray_preview_audio": self.preview_audio.isChecked(),
                 "tile_context_menu": self.tile_menu.values(),
                 "tray_context_menu": self.tray_menu.values()}
 
     def reset(self):
         from .config import DEFAULT_SETTINGS
-        self.pause_playback.setChecked(DEFAULT_SETTINGS["tray_pause_playback"])
         self.preview_audio.setChecked(DEFAULT_SETTINGS["tray_preview_audio"])
         self.tile_menu.set_choices(DEFAULT_SETTINGS['tile_context_menu'])
         self.tray_menu.set_choices(DEFAULT_SETTINGS['tray_context_menu'])
-        self.close_behavior_combo.setCurrentIndex(
-            self.close_behavior_combo.findData(DEFAULT_SETTINGS["close_behavior"]))

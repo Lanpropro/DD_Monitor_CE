@@ -28,7 +28,7 @@ def check_bilibili_logo():
     from ddm.settings_autosave_apply import apply_changes
 
     page = GeneralSettingsPage({'sidebar_bilibili_logo': False})
-    assert page.sections.section('extensions').isAncestorOf(page.bilibili_logo)
+    assert page.following.section('preview').isAncestorOf(page.bilibili_logo)
     assert page.plugin_controls() == {}
     assert not page.bilibili_logo.isChecked()
     page.reset()
@@ -72,7 +72,7 @@ def check_bili_viewing_report(app):
     try:
         page = dialog.general_page
         toggle = page.bili_viewing_report
-        section = page.sections.section('playback')
+        section = page.sections.section('viewing')
         assert section.isAncestorOf(toggle)
         assert section.grid.getItemPosition(section.grid.indexOf(toggle))[0] == 0
         assert section.grid.getItemPosition(section.grid.indexOf(page.bili_viewing_scope))[0] == 1
@@ -123,13 +123,13 @@ def check_folder_collapse_mode(app):
         page = GeneralSettingsPage(initial)
         combo = page.folder_collapse_mode
         assert isinstance(combo, SegmentedControl)
-        assert page.sections.section('following').isAncestorOf(combo)
+        assert page.following.section('following').isAncestorOf(combo)
         assert combo.accessibleName() == '全部展开后的收起方式'
         assert list(combo.buttons) == ['all', 'previous']
         from PySide6.QtWidgets import QComboBox
         assert not combo.findChildren(QComboBox), 'Collapse modes are inline choices, not a dropdown'
         label = next(label for label in page.findChildren(QLabel) if label.text() == combo.accessibleName())
-        grid = page.sections.section('following').grid
+        grid = page.following.section('following').grid
         assert grid.getItemPosition(grid.indexOf(label))[0] == grid.getItemPosition(grid.indexOf(combo))[0]
         assert [button.text() for button in combo.buttons.values()] == ['全部收起', '恢复原状']
         assert page.values()['folder_collapse_mode'] == expected
@@ -198,7 +198,8 @@ def check_custom_grid_drag_dashes():
         page = dialog.general_page
         toggle = page._checks[key]
         assert toggle.isChecked()
-        section = page.sections.section('playback')
+        dialog.nav.setCurrentRow(dialog.PAGE_INDEX['wall'])
+        section = page.wall.sections.section('custom')
         assert section.isAncestorOf(toggle)
         label = next(label for label in section.findChildren(QLabel) if label.buddy() is toggle)
         dialog.show()
@@ -233,7 +234,8 @@ def check_entry_quality(app):
         dialog.auto_save.start()
         page = dialog.general_page
         combos = page.entry_quality_controls
-        card = page.sections.section('entry_quality')
+        dialog.nav.setCurrentRow(dialog.PAGE_INDEX['playback'])
+        card = page.playback.sections.section('entry_quality')
         hint = next(label for label in card.findChildren(QLabel) if label.objectName() == 'SettingsHint')
         assert '支持自动画质的平台会按网络情况调档' in hint.text()
         assert {key: combo.currentData() for key, combo in combos.items()} == defaults
@@ -608,7 +610,7 @@ def main():
     assert config.DEFAULT_SETTINGS['video_fit'] is False
     fit_page = GeneralSettingsPage({})
     fit = fit_page._checks['video_fit']
-    assert fit_page.sections.section('playback').isAncestorOf(fit)
+    assert fit_page.wall.sections.section('display').isAncestorOf(fit)
     assert fit_page.values()['video_fit'] is False
     fit.click()
     assert fit_page.values()['video_fit'] is True
@@ -651,9 +653,8 @@ def main():
     assert grid.indexOf(anchor) >= 0, 'Keep the released plugin insertion anchor'
     assert page.codec_editor.accessibleName() == '编解码设置'
     assert set([
-        "关注列表刷新间隔", "新建格子初始静音", "全屏独享", "交换时声音跟随",
+        "关注列表刷新间隔", "新建格子初始静音", "全屏时独享声音", "交换时声音跟随主播",
         "音量均衡（减小直播间音量差异）",
-        "全屏时自动收起控制栏",
         "自动切换紧凑列表", "自动切换数量", "紧凑关注卡片显示背景图（Banner／封面）",
         "关注栏直播预览", "显示关注栏平台 Logo",
         "格子初始音量"]).issubset(labels)

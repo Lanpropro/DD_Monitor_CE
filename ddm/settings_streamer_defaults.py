@@ -16,7 +16,7 @@ class StreamerDefaultsPage(QWidget):
     changed = Signal()
     qualityRequested = Signal(str, str)
 
-    def __init__(self, settings, rooms):
+    def __init__(self, settings, rooms, *, following=None):
         super().__init__()
         self.setObjectName('SettingsPage')
         self.rooms = {key: dict(value) if isinstance(value, dict) else {'name': str(value), 'followed': True}
@@ -47,7 +47,10 @@ class StreamerDefaultsPage(QWidget):
         content = QWidget()
         self.scroll.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.addLayout(page_header('主播监控', ''))
+        layout.addLayout(page_header('关注与监控', ''))
+        if following is not None:
+            layout.addWidget(following)
+            following.show()
         self.windows_notice_hint = QLabel('在「通知」开启 Windows 通知。', objectName='SettingsHint')
         self.windows_notice_hint.setWordWrap(True)
         self.windows_notice_hint.setVisible(not self.windows_notice_available)

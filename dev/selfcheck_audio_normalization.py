@@ -109,7 +109,7 @@ class EditorTests(unittest.TestCase):
         editor = page.normalization_editor
         self.assertFalse(editor.isWindow())
         self.assertNotIn('恢复平缓默认', [button.text() for button in editor.findChildren(QPushButton)])
-        self.assertIs(editor.parentWidget(), page.sections.section('normalization'))
+        self.assertIs(editor.parentWidget(), page.playback.sections.section('normalization'))
         self.assertFalse(any('响应曲线' in button.text() for button in page.findChildren(QPushButton)))
         editor.presets.setCurrentIndex(list(PRESETS).index('spotify'))
         self.assertEqual(page.values()['volume_normalization_curve'], preset_curve('spotify'))
@@ -137,6 +137,7 @@ class EditorTests(unittest.TestCase):
             dialog.auto_save.acknowledge()
         dialog.auto_save.requested.connect(save)
         dialog.resize(1200, 900)
+        dialog.nav.setCurrentRow(dialog.PAGE_INDEX['playback'])
         dialog.show()
         self.app.processEvents()
         self.assertTrue(editor.presets.isEnabled())

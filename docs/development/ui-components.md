@@ -54,6 +54,12 @@
 
 `ddm.ui` 按需加载头像、动效和播放控件；导入基础按钮/标签或上述播放控制按钮不会装载 `widgets`、播放器、主窗口或网页登录模块。播放按钮和音量弹窗集中在 `ddm/playback_controls.py`；`widgets` 保留原类及绘制辅助函数的兼容导出，刷新动画仍归按钮所有，音量弹窗仍归调用方持有。`ElidedLabel`、`BarIconButton` 由 `ddm/ui/labels.py`、`ddm/ui/toolbar.py` 维护，公共入口和旧 `widgets` 导出保持同一对象；导入它们也不会装载播放器或主窗口。使用明确的导入名称，避免 `from ddm.ui import *` 将全部组件一起载入。
 
+## 设置分类与定位
+
+- `ddm/settings_pages.py` 定义分类顺序，跨页引用使用 `PAGE_INDEX` 和页面键。搜索目录位于 `settings_search.py`，关联入口使用 `settings_navigation.py` 的 `LINKS` 和共用 `ActionButton`，两者共用定位流程。
+- `settings_general.py` 统一读取常规、播放与声音、画面墙和关注列表的偏好。`settings_categories.py` 负责独立滚动页与窗口、设置界面、滚轮音量卡片。关注列表和预览卡片挂在「关注与监控」上方，单主播配置仍由该页维护。
+- 宿主页和设置进程通过页面键转发关联入口。插件仍可从常规页原锚点插入控件，平台 Logo 开关归入关注卡片，其余扩展保留在常规。
+
 ## 图标与动效复用入口
 
 | 需要的表现 | 先查看 | 适用边界 |
