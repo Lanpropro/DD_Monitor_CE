@@ -1870,6 +1870,54 @@ class PaneDanmakuTests(unittest.TestCase):
                     else:
                         self.assertIs(panes.cell_tiles()[1], video)
 
+    def test_custom_grid_drag_keeps_the_wall_target_over_windowed_controls(self):
+        for layout in ('custom_grid9', 'custom_grid16'):
+            rooms = [dict(room_id=str(i), uname=f'主播 {i}', live=i == 1) for i in (1, 2)]
+            with self.subTest(layout=layout), closing(self.window(rooms, offscreen=True, layout_id=layout)) as host:
+                wall, session = host.wall, host.sidebar.drag_session
+                source, target = wall.tiles[:2]
+                host.settings.update(windowed_transparent_controls=True, windowed_auto_hide_controls=True)
+                target._layout_areas()
+                for bar in (target.controls, target.bottom):
+                    if self.app.platformName() != 'windows':
+                        # Reproduce the separate Windows tool window on the offscreen backend.
+                        bar.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+                    self.assertFalse(wall.isAncestorOf(bar))
+                grid = wall.snap_grid
+                before = grid.cells()
+                normal_swaps = QSignalSpy(wall.tileSwapped)
+                internal_swaps = QSignalSpy(wall.tilePairSwapRequested)
+                mime = QMimeData()
+                mime.setData(TILE_MIME, source.room['room_id'].encode())
+                self.assertTrue(grid.mark_drag(mime, source, source.rect().center()))
+                rect = target.rect()
+                bottom = rect.bottomRight() - QPoint(7, 7)
+                top = rect.topRight() + QPoint(-7, 7)
+                with patch('ddm.sidebar_drag.widget_at', return_value=source.video) as hit:
+                    try:
+                        self.assertTrue(session.start(source, mime, QPixmap(), QPoint(),
+                                                      source.mapToGlobal(source.rect().center())))
+                        for widget, point, action in ((target.video, rect.center(), 'inside'),
+                                                      (target.video, bottom, 'outside'),
+                                                      (target.bottom, bottom, 'outside'),
+                                                      (target.fullscreen_button, bottom, 'outside'),
+                                                      (target.close_button, top, 'outside'),
+                                                      (target.video, rect.center(), 'inside')):
+                            hit.return_value = widget
+                            session.position = target.mapToGlobal(point)
+                            session._update_target()
+                            self.assertIs(session.target, wall)
+                            self.assertEqual(grid.guide.action, action)
+                            self.assertEqual(grid.cells(), before)
+                        # Release on the overlay before the next throttled preview.
+                        hit.return_value = target.fullscreen_button
+                        session.position = target.mapToGlobal(bottom)
+                        self.assertTrue(session.finish())
+                    finally:
+                        session.cancel()
+                self.assertEqual(grid.cells()[0], before[1])
+                self.assertEqual((normal_swaps.count(), internal_swaps.count()), (0, 0))
+
     def test_custom_grid9_video_layout_drag_exchanges_geometry(self):
         self.check_custom_grid_video_drag('custom_grid9')
 
