@@ -674,7 +674,7 @@ class PaneDanmakuTests(unittest.TestCase):
         other = QRect(-800, -450, 260, 230)
         frame = QRect(-531, -420, 240, 200)
         self.assertEqual(snapped_position(frame, area, [other]),
-                         (QPoint(-540, -420), Qt.LeftEdge | Qt.BottomEdge))
+                         (QPoint(-540, -450), Qt.LeftEdge | Qt.TopEdge))
         self.assertEqual(snapped_position(frame.translated(0, 215), area, [other]),
                          (QPoint(-531, -205), Qt.Edge(0)))
         corner = QRect(-1194, -595, 240, 200)
@@ -854,7 +854,7 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertTrue(host._handle_shortcut('Ctrl+K'))
         self.assertFalse(panes.floating)
 
-    def test_float_uses_solid_fill_during_native_move_resize_and_restores_current_material(self):
+    def test_float_stays_translucent_during_native_move_and_resize(self):
         if QApplication.platformName() != 'windows':
             self.skipTest('requires native Windows move/resize messages')
         import ctypes
@@ -878,7 +878,8 @@ class PaneDanmakuTests(unittest.TestCase):
             message(0x0231)
             floating.resize(floating.width(), floating.height() + 30)
             message(0x0231)
-            self.assertEqual(alpha(), 255)
+            self.assertEqual(alpha(), 153)
+            self.assertIsNone(floating._glass_clip, 'The old native region must not crop the resized float')
             blur.assert_called_once_with(floating, False)
             message(0x0232)
             self.assertEqual(alpha(), 153)
@@ -888,6 +889,24 @@ class PaneDanmakuTests(unittest.TestCase):
             message(0x0232)
             self.assertFalse(floating._native_glass)
             self.assertEqual(alpha(), 255)
+
+    def test_float_blur_requires_the_rounded_compositor_region(self):
+        if not NATIVE:
+            self.skipTest('requires the Windows compositor path')
+        host = self.wall_window()
+        panes = host.wall.pane_danmaku
+        with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
+            panes.open_for_tile(host.wall.tiles[0])
+        floating, = panes.floating_windows()
+        with patch('ddm.danmaku_float_window.set_blur_clip', return_value=False) as clip, \
+                patch('ddm.danmaku_float_window.apply_blur', side_effect=lambda _, enabled: enabled) as blur:
+            floating.set_material({'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 60})
+            clip.assert_called_once()
+            blur.assert_not_called()
+        self.assertFalse(floating._native_glass)
+        image = floating.grab().toImage()
+        self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+        self.assertEqual(image.pixelColor(QPoint(4, 42) * image.devicePixelRatio()).alpha(), 153)
 
     def test_float_glass_settings_update_the_background_without_tinting_foreground(self):
         host = self.wall_window()
@@ -980,6 +999,12 @@ class PaneDanmakuTests(unittest.TestCase):
             sized = floating.grab()
             self.assertEqual((bounds.right, bounds.bottom),
                              (sized.width(), sized.height()))
+        grip = floating.grip
+        self.assertIs(floating.childAt(grip.geometry().center()), grip)
+        grip.hide()
+        without_grip = floating.grab(grip.geometry()).toImage()
+        grip.show()
+        self.assertEqual(floating.grab(grip.geometry()).toImage(), without_grip)
         with patch.object(config, 'save'):
             page.reset()
             self.assertTrue(dialog.auto_save.flush())
