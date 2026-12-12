@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from selfcheck_main_notices import MainNoticesTests
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWidgets import QPushButton
 from ddm.app import MainWindow
@@ -17,6 +18,67 @@ from ddm.on_demand_diagnostics import DiagnosticEndpoint
 from ddm.online_ui import UpdateNotice, show_result
 from ddm.player import TilePlayer
 from ddm.settings_pages import SETTINGS_PAGES
+
+
+def check_danmaku_floats(window, call):
+    panes = window.wall.pane_danmaku
+    first, _, third = window.wall.tiles[:3]
+    assert call('danmaku_floats')['result'] == dict(floats=[])
+    assert call('danmaku_floats', slot=1)['reason'] == 'invalid-request'
+    for slot in (0, True, '1', len(window.wall.tiles) + 1):
+        assert call('danmaku_float_open', slot=slot)['reason'] == 'invalid-slot'
+    assert call('danmaku_float_open', slot=3)['reason'] == 'slot-unavailable'
+    assert call('danmaku_float_return', slot=1)['reason'] == 'float-not-found'
+    assert call('danmaku_float_open', slot=1, extra=2)['reason'] == 'invalid-request'
+    assert call('danmaku_float_move', slot=1, x=12)['reason'] == 'invalid-request'
+    assert not panes.floating
+    before = panes.state()
+    opened = call('danmaku_float_open', slot=1)['result']
+    row, = opened['floats']
+    assert opened['sync_ms'] >= 0 and row['slots'] == [1] and row['active_slot'] == 1 and row['visible']
+    assert call('danmaku_float_open', slot=1)['result']['floats'] == [row]
+    panel, = panes.floating
+    floating = panes.floating[panel].window
+    assert panes.target(panel) is first and panes.floating[panel].cell is None
+    for width, height in ((0, 200), (300, False), (300, 1), (2**40, 300)):
+        assert call('danmaku_float_resize', slot=1, width=width, height=height)['reason'] == 'invalid-size'
+    for x, y in ((0, 1.5), (False, 10), (-2**40, 12)):
+        assert call('danmaku_float_move', slot=1, x=x, y=y)['reason'] == 'invalid-position'
+    assert call('danmaku_floats')['result']['floats'] == [row]
+    resized, = call('danmaku_float_resize', slot=1, width=420, height=320)['result']['floats']
+    assert (resized['width'], resized['height']) == (420, 320)
+    area = floating.screen().availableGeometry()
+    x, y = area.left() + 12, area.top() + 18
+    moved, = call('danmaku_float_move', slot=1, x=x, y=y)['result']['floats']
+    assert moved == {**resized, 'x': x, 'y': y}
+    assert floating.geometry().getRect() == (x, y, 420, 320)
+
+    third.set_room(dict(room_id='202', live=False, supports_live_danmaku=False))
+    assert call('danmaku_float_open', slot=3)['reason'] == 'slot-unavailable'
+    third.room['supports_live_danmaku'] = True
+    assert len(call('danmaku_float_open', slot=3)['result']['floats']) == 2
+    other = next(item for item in panes.floating if panes.target(item) is third)
+    panes.move_floating_tab(other, floating, 1)
+    grouped, = call('danmaku_floats')['result']['floats']
+    assert grouped['slots'] == [1, 3] and grouped['active_slot'] == 3
+    assert call('danmaku_float_open', slot=1)['result']['floats'] == [grouped]
+    with patch.object(panes, 'target', return_value=first):
+        assert call('danmaku_float_return', slot=1)['reason'] == 'ambiguous-float'
+    remaining, = call('danmaku_float_return', slot=1)['result']['floats']
+    assert remaining['slots'] == [3] and floating.tabs.panels() == [other]
+    assert not call('danmaku_float_return', slot=3)['result']['floats']
+    assert not panes.floating and panes.state() == before
+    third.set_room(None)
+
+    window.configure_wall_panes({3: first})
+    docked = panes.panels[3]
+    assert call('danmaku_float_open', slot=1)['result']['floats'][0]['slots'] == [1]
+    assert list(panes.floating) == [docked]
+    assert not call('danmaku_float_return', slot=1)['result']['floats']
+    assert panes.panels[3] is docked and docked.isVisible()
+    panes.reset_preset(window.wall.layout_id)
+    window.wall.relayout(force=True)
+    assert panes.state() == before
 
 
 def main():
@@ -42,6 +104,8 @@ def main():
                     deadline = time.monotonic() + 5
                     while not socket.canReadLine() and time.monotonic() < deadline:
                         fixture.app.processEvents()
+                        # Mirror the normal event loop between commands that dispose of floating tabs.
+                        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
                         time.sleep(.001)
                     assert socket.canReadLine()
                     return json.loads(bytes(socket.readLine()))
@@ -69,6 +133,8 @@ def main():
                 assert response(capture('douyu', 61))['reason'] == 'invalid-request'
                 assert response(capture('notices', True))['reason'] == 'invalid-request'
                 assert not any(Path(directory).iterdir())
+
+                check_danmaku_floats(window, call)
 
                 def toggle_fullscreen():
                     tile = window.wall.tiles[0]
@@ -133,6 +199,7 @@ def main():
                 assert state['orientation'] == 'portrait' and state['last_layout_change']['sync_ms'] >= 0
                 assert call('open_pip', slots=[1])['result']['state']['picture_in_picture']
                 assert call('remove', slot=1)['reason'] == 'slot-unavailable'
+                assert call('danmaku_float_open', slot=1)['reason'] == 'host-busy'
                 socket = capture('sidebar-performance', seconds=2)
                 assert response(socket)['status'] == 'armed'
                 assert not call('close_pip')['result']['state']['picture_in_picture']
