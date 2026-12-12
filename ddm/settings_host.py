@@ -39,6 +39,8 @@ class SettingsHost(QObject):
         escape = QShortcut(QKeySequence(Qt.Key_Escape), self.stack)
         escape.setContext(Qt.WidgetWithChildrenShortcut)
         escape.activated.connect(lambda: client._send({'kind': 'host-cancel'}))
+        self.dialog.navigationRequested.connect(lambda page, section, label: client._send({
+            'kind': 'host-navigate', 'page': page, 'section': section, 'label': label}))
         self.dialog.pageCreated.connect(self._page_created)
         self.dialog.externalSettingsOpenRequested.connect(self._close_for_recording_settings)
         self.dialog.auto_save.statusChanged.connect(self._auto_status)
@@ -54,11 +56,11 @@ class SettingsHost(QObject):
 
     def _material_changed(self, values):
         from .settings_material import apply_properties
-        apply_properties(self.stack, values)
+        apply_properties(self.stack, {**values, 'settings_card_layout': self.stack.property('settings_card_layout')})
         self.sync()
 
     def _page_created(self, index, page):
-        if index == 1:
+        if index == PAGE_INDEX['appearance']:
             page.materialChanged.connect(self._material_changed)
         if index == PAGE_INDEX['updates']:
             page.saveRequested.disconnect(self.dialog._save)
@@ -111,6 +113,9 @@ class SettingsHost(QObject):
                 self.wheel_bridge = EmbeddedSettingsWheel(
                     self.stack, lambda values: deliver(self.stack, values))
                 self.embedded = True
+            from .settings_material import apply_properties
+            apply_properties(self.stack, message['settings'])
+            self.stack_input_focus.set_wheel_speed(message['settings'].get('settings_wheel_speed'))
             self.dialog.nav.setCurrentRow(message['index'])
             self.stack.finish_transition()
             self.client._send({'kind': 'host-ready', 'hwnd': int(self.stack.winId())})

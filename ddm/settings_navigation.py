@@ -14,10 +14,13 @@ from .settings_search import SettingsSearch
 from .sidebar_navigation import NavigationButton, PATHS
 
 
-GROUPS = ((0, PAGE_INDEX['danmaku'], '基础偏好'),
-          (PAGE_INDEX['danmaku'], PAGE_INDEX['tray'], '观看与互动'),
-          (PAGE_INDEX['tray'], len(SETTINGS_PAGES), '系统与扩展'))
+GROUPS = ((0, PAGE_INDEX['playback'], '基础偏好'),
+          (PAGE_INDEX['playback'], PAGE_INDEX['streamer_defaults'], '观看体验'),
+          (PAGE_INDEX['streamer_defaults'], PAGE_INDEX['plugins'], '管理与操作'),
+          (PAGE_INDEX['plugins'], len(SETTINGS_PAGES), '系统与扩展'))
 ICONS = {
+    'playback': '<circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4Z"/>',
+    'wall': '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 12h18M12 3v18"/>',
     'general': PATHS['settings'],
     'appearance': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
     'danmaku': PATHS['danmaku'],
@@ -31,6 +34,31 @@ ICONS = {
     'storage': '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
     'updates': '<path d="M5 8a8 8 0 0 1 14-2l2 2M21 3v5h-5M19 16a8 8 0 0 1-14 2l-2-2M3 21v-5h5"/>',
 }
+
+
+# Targets use the same page, section and accessible label as settings search.
+LINKS = {
+    'general': [('close', '管理托盘菜单', 'tray', '托盘菜单', '布局示意')],
+    'playback': [
+        ('entry_quality', '调整单个主播的画质', 'streamer_defaults', '已配置的主播', '默认播放画质'),
+        ('playback', '设置交换时声音跟随', 'wall', '格子交换', '交换时声音跟随主播'),
+        ('wheel', '修改滚轮组合键', 'shortcuts', '滚轮组合键', '滚轮增大音量'),
+    ],
+    'wall': [('fullscreen', '设置全屏控制栏', 'appearance', '控制栏', '全屏时自动收起控制栏')],
+    'appearance': [('controls', '设置全屏关闭行为', 'wall', '全屏行为', '点击全屏右上角 × 时')],
+    'shortcuts': [('wheel', '调整每格音量', 'playback', '滚轮音量控制', '直接滚动每格音量')],
+    'recording': [('storage', '设置截图保存目录', 'storage', '直播快照', '截图保存目录')],
+}
+
+
+def add_setting_links(key, page, requested):
+    from .ui import ActionButton
+    for source, text, target, section, label in LINKS.get(key, ()):
+        card = page.sections.section(source)
+        button = ActionButton(text + '  ›', card)
+        button.setAccessibleName(text)
+        button.clicked.connect(lambda _checked=False, args=(target, section, label): requested.emit(*args))
+        card.grid.addWidget(button, card.grid.rowCount(), 0, 1, card.grid.columnCount(), Qt.AlignLeft)
 
 
 def _icon(painter, key, rect, color):

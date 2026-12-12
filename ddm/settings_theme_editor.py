@@ -13,7 +13,7 @@ from .ui.color_dialog import ColorBoard, ColorPalette
 class SettingsThemeEditor(QWidget):
     changed = Signal()
 
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings, parent=None, *, font_grid=None):
         super().__init__(parent)
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -40,6 +40,8 @@ class SettingsThemeEditor(QWidget):
         self.color_board.validityChanged.connect(self.apply_color.setEnabled)
         custom_layout.addWidget(self.apply_color, 0, Qt.AlignRight)
         grid.addWidget(self.custom_controls, 1, 0, 1, 2)
+        if font_grid is not None:
+            grid = font_grid
         grid.addWidget(QLabel('界面字体'), 2, 0)
         self.font = SelectControl()
         self.font.setFixedWidth(180)

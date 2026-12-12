@@ -145,7 +145,7 @@ class ShortcutSettingsTests(unittest.TestCase):
         self.assertEqual(page.values()['volume_up'], 'Meta+WheelUp')
         page.search.setText('设置页滚轮灵敏度')
         self.assertFalse(card.isVisible())
-        self.assertEqual([key for key, _card, _wide in page.sections.entries], ['wheel'])
+        self.assertFalse(page.sections.entries)
         self.assertEqual(page.values(), dict(before, volume_up='Meta+WheelUp'))
 
     def test_compact_rows_fit_narrow_width_large_font_and_descriptions_are_not_repeated(self):
@@ -156,7 +156,7 @@ class ShortcutSettingsTests(unittest.TestCase):
             page = self.page(width=500)
             header = page.scroll.widget().layout().itemAt(0).layout()
             self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['快捷键'])
-            self.assertEqual(page.hover_wheel_volume.accessibleName(), '悬停画面时滚轮调音量')
+            self.assertFalse(hasattr(page, 'hover_wheel_volume'))
             for width in (500, 1200):
                 page.resize(width, 800)
                 settle()
@@ -222,26 +222,24 @@ class ShortcutSettingsTests(unittest.TestCase):
         dialog.auto_save.flush()
         self.assertEqual(requested[-1], {'shortcuts': {'layout_portrait_tall': 'Ctrl+Alt+WheelUp'}})
 
-    def test_wheel_options_save_in_shortcuts_page_and_restore_defaults(self):
+    def test_wheel_options_save_in_playback_page_and_restore_defaults(self):
         dialog = SettingsDialog({'wheel_volume_step': 7, 'hover_wheel_volume': False,
                                  'settings_wheel_speed': 3}, {}, preview=True)
         self.addCleanup(dispose, dialog)
-        self.assertNotIn('hover_wheel_volume', dialog.general_page.values())
+        self.assertIn('hover_wheel_volume', dialog.general_page.values())
         self.assertEqual(dialog.settings()['wheel_volume_step'], 7)
         self.assertEqual(dialog.settings()['hover_wheel_volume_step'], 3)
-        dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['shortcuts'])
-        page = dialog.shortcut_page
+        dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['playback'])
+        page = dialog.general_page.wheel
         self.assertEqual(page.wheel_step.value(), 7)
         self.assertEqual(page.hover_wheel_step.value(), 3)
         self.assertFalse(page.hover_wheel_volume.isChecked())
-        self.assertEqual(page.wheel_speed.currentData(), 3)
+        self.assertEqual(dialog.general_page.interface.wheel_speed.currentData(), 3)
         requested = []
         dialog.auto_save.requested.connect(requested.append)
         dialog.auto_save.start()
         self.addCleanup(dialog.auto_save.stop)
-        page.search.setText('音量步长')
-        self.assertFalse(page._wheel_options.isHidden())
-        self.assertEqual([key for key, _card, _wide in page.sections.entries], ['wheel'])
+        self.assertTrue(dialog.stack.currentWidget().isAncestorOf(page))
         page.hover_wheel_step.setValue(4)
         page.hover_wheel_volume.click()
         dialog.auto_save.flush()
@@ -252,11 +250,10 @@ class ShortcutSettingsTests(unittest.TestCase):
         dialog.auto_save.flush()
         self.assertEqual(requested[-1]['settings'], {'wheel_volume_step': 8})
         dialog.auto_save.acknowledge()
-        reset = next(button for button in page.sections.section('wheel').findChildren(QPushButton)
-                     if button.accessibleName() == '恢复本组')
-        reset.click()
-        self.assertEqual(page.settings_values(), {'wheel_volume_step': 10, 'hover_wheel_volume_step': 3,
-                                                   'hover_wheel_volume': False, 'settings_wheel_speed': 1})
+        page.reset()
+        self.assertEqual(dialog.general_page.interface.wheel_speed.currentData(), 3)
+        self.assertEqual(page.values(), {'wheel_volume_step': 10, 'hover_wheel_volume_step': 3,
+                                                   'hover_wheel_volume': False})
 
     def test_drawing_shortcuts_can_be_recorded_disabled_and_reset(self):
         dialog = SettingsDialog({}, {}, preview=True)

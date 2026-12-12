@@ -495,9 +495,9 @@ class BlockingTests(unittest.TestCase):
         dialog = self.window._create_settings_dialog()
         try:
             dialog.show()
-            dialog.nav.setCurrentRow(2)
+            dialog.nav.setCurrentRow(dialog.PAGE_INDEX['danmaku'])
             APP.processEvents()
-            page = dialog._loaded_pages[2]
+            page = dialog.danmaku_page
             editor = page.blocked_users
             editor.platform.setCurrentIndex(editor.platform.findData('youtube'))
             editor.uid.setText('UCfixture')
@@ -546,9 +546,9 @@ class BlockingTests(unittest.TestCase):
             dialog = self.window._create_settings_dialog()
         try:
             dialog.show()
-            dialog.nav.setCurrentRow(2)
+            dialog.nav.setCurrentRow(dialog.PAGE_INDEX['danmaku'])
             APP.processEvents()
-            page = dialog._loaded_pages[2]
+            page = dialog.danmaku_page
             editor = page.bili_levels
             self.assertIsNone(editor.room_section)
             self.assertFalse(editor.global_rules.enabled['medal'].isChecked())
@@ -662,9 +662,9 @@ class BlockingTests(unittest.TestCase):
             dialog = self.window._create_settings_dialog()
         try:
             dialog.show()
-            dialog.nav.setCurrentRow(2)
+            dialog.nav.setCurrentRow(dialog.PAGE_INDEX['danmaku'])
             APP.processEvents()
-            page = dialog._loaded_pages[2]
+            page = dialog.danmaku_page
             editor = page.bili_levels
             blocking = page.sections.section('blocking')
             following = page.sections.section('sc_placement')
@@ -728,9 +728,9 @@ class BlockingTests(unittest.TestCase):
         try:
             dialog.resize(1220, 800)
             dialog.show()
-            dialog.nav.setCurrentRow(2)
+            dialog.nav.setCurrentRow(dialog.PAGE_INDEX['danmaku'])
             QTest.qWait(65)
-            page = dialog._loaded_pages[2]
+            page = dialog.danmaku_page
             scope = page.bili_levels.scope
             viewport = page.scroll.viewport()
             content = page.scroll.widget()
@@ -846,11 +846,11 @@ class BlockingTests(unittest.TestCase):
         dialog = self.window._create_settings_dialog()
         try:
             dialog.show()
-            self.assertNotIn(2, dialog._loaded_pages)
+            self.assertNotIn(dialog.PAGE_INDEX['danmaku'], dialog._loaded_pages)
             self.window.danmaku_blocking.block({'uid': '42', 'uname': 'User'}, 'huya:1', user=True)
-            dialog.nav.setCurrentRow(2)
+            dialog.nav.setCurrentRow(dialog.PAGE_INDEX['danmaku'])
             APP.processEvents()
-            page = dialog._loaded_pages[2]
+            page = dialog.danmaku_page
             self.assertEqual(page.blocked_users.users(), self.window.settings['danmaku_blocked_users'])
             self.window.danmaku_blocking.block({'text': 'fixture'}, '1001')
             self.assertEqual(page.block_edit.toPlainText(), 'fixture')

@@ -1044,7 +1044,7 @@ def check_settings(app):
     values = dict(config.DEFAULT_SETTINGS, video_danmaku_size=40, video_danmaku_speed=150,
                   video_danmaku_opacity=35, video_danmaku_area=25, video_danmaku_scale=False)
     dialog = SettingsDialog(values, {})
-    dialog.nav.setCurrentRow(2)
+    dialog.nav.setCurrentRow(dialog.PAGE_INDEX['danmaku'])
     dialog.show()
     app.processEvents()
     page = dialog.danmaku_page

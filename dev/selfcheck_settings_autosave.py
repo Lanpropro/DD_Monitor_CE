@@ -98,11 +98,11 @@ class AutoSaveTests(unittest.TestCase):
         self.assertEqual(len(self.requests), 2)
 
     def test_lazy_pages_and_reset_use_only_changed_settings(self):
-        self.dialog.nav.setCurrentRow(2)
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
         APP.processEvents()
         self.dialog.auto_save.flush()
         self.assertFalse(self.requests)
-        self.dialog.nav.setCurrentRow(0)
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['playback'])
         self.dialog.general_page.volume_slider.setValue(7)
         self.dialog.auto_save.flush()
         self.dialog.reset_button.click()
@@ -133,7 +133,7 @@ class AutoSaveTests(unittest.TestCase):
 
     def test_danmaku_shared_controls_trigger_autosave_and_reopen(self):
         from PySide6.QtGui import QFont
-        self.dialog.nav.setCurrentRow(2)
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
         APP.processEvents()
         self.dialog.auto_save.flush()
         page = self.dialog.danmaku_page
@@ -152,7 +152,7 @@ class AutoSaveTests(unittest.TestCase):
         self.assertEqual(changes['danmaku_block_words'], ['fixture', 'second'])
         reopened = SettingsDialog({**config.DEFAULT_SETTINGS, **changes}, {}, preview=True)
         try:
-            reopened.nav.setCurrentRow(2)
+            reopened.nav.setCurrentRow(PAGE_INDEX['danmaku'])
             restored = reopened.danmaku_page.values()
             self.assertTrue(all(restored[key] == value for key, value in changes.items()))
         finally:
@@ -160,7 +160,7 @@ class AutoSaveTests(unittest.TestCase):
 
     def test_preview_placeholder_pages_keep_explicit_actions_hidden(self):
         self.dialog.auto_save.active = False
-        for index in (7, 8, 0):
+        for index in (PAGE_INDEX['plugins'], PAGE_INDEX['updates'], 0):
             self.dialog.nav.setCurrentRow(index)
             APP.processEvents()
             self.assertTrue(self.dialog.confirm_button.isHidden())

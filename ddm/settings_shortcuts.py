@@ -2,19 +2,18 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QKeySequenceEdit, QLineEdit,
-    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
+    QFrame, QHBoxLayout, QLabel, QKeySequenceEdit, QLineEdit,
+    QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 )
 
 from .shortcut_actions import (
-    DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_WHEEL_VOLUME_STEP, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
-    LAYOUT_WHEEL_SHORTCUTS, SHORTCUT_ACTIONS, VOLUME_WHEEL_SHORTCUTS, WHEEL_SHORTCUTS, wheel_volume_step
+    DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
+    LAYOUT_WHEEL_SHORTCUTS, SHORTCUT_ACTIONS, VOLUME_WHEEL_SHORTCUTS, WHEEL_SHORTCUTS
 )
 from .settings_layout import SettingsColumns, SettingsSection
-from .settings_focus import WHEEL_SPEEDS, normalize_wheel_speed
 from .search import matches_query
 from .sidebar_navigation import NavigationButton
-from .ui import SelectControl, StepperControl, ToggleSwitch, page_header as _page_head
+from .ui import ToggleSwitch, page_header as _page_head
 
 
 _SHORTCUT_TITLES = {
@@ -75,7 +74,7 @@ class ShortcutSettingsPage(QWidget):
             ('home', '主窗口 · 画面与关注', ('focus', 'restore', 'close_tile', 'danmaku_input', 'toggle_folders')),
             ('general', '主窗口 · 播放控制', ('mute', 'audio_cycle', 'record', 'screenshot', 'video_danmaku', 'solo')),
             ('fullscreen', '主窗口 · 全屏音量', FULLSCREEN_VOLUME_SHORTCUTS),
-            ('wheel', '滚轮设置', VOLUME_WHEEL_SHORTCUTS),
+            ('wheel', '滚轮组合键', VOLUME_WHEEL_SHORTCUTS),
             ('pip', '画中画快捷键', ('pip_volume_up', 'pip_volume_down', 'pip_mute', 'pip_solo', 'pip_exit')),
             ('custom_layout', '自定义布局 · 窗口快捷键', LAYOUT_WHEEL_SHORTCUTS),
             ('drawing', '自由布局 · 绘制', DRAWING_SHORTCUTS),
@@ -84,17 +83,17 @@ class ShortcutSettingsPage(QWidget):
         for key, title, keys in groups:
             self._group_keys[key] = keys
             self.sections.add_section(key, self._build_group(
-                key, title, [actions_by_key[name] for name in keys], shortcuts, settings or {}))
+                key, title, [actions_by_key[name] for name in keys], shortcuts))
         layout.addWidget(self.sections)
         layout.addStretch(1)
         self._all_sections = list(self.sections.entries)
         self.search.textChanged.connect(self._filter)
 
-    def _build_group(self, group, title, actions, shortcuts, settings):
+    def _build_group(self, group, title, actions, shortcuts):
         reset = NavigationButton('恢复本组', 'reset')
         reset.setFixedSize(24, 24)
         reset.setToolTip(f'恢复「{title}」的默认设置')
-        reset.clicked.connect(lambda _checked=False: self._reset_group(actions, wheel=group == 'wheel'))
+        reset.clicked.connect(lambda _checked=False: self._reset_group(actions))
         card = SettingsSection(title, heading_action=reset)
         card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         for index, (key, description, default) in enumerate(actions):
@@ -142,63 +141,7 @@ class ShortcutSettingsPage(QWidget):
             row.addWidget(enabled, 0, Qt.AlignVCenter)
             row.addWidget(reset_button)
             card.grid.addWidget(widget, index, 0, 1, 2)
-        if group == 'wheel':
-            row = len(actions)
-            self._wheel_options = self._build_wheel_options(settings, card)
-            card.grid.addWidget(self._wheel_options, row, 0, 1, 2)
-            self._wheel_speed_row = QWidget(card)
-            speed_row = QHBoxLayout(self._wheel_speed_row)
-            speed_row.setContentsMargins(0, 0, 0, 0)
-            label = QLabel('设置页滚轮灵敏度')
-            label.setWordWrap(True)
-            self.wheel_speed = SelectControl()
-            self.wheel_speed.setFixedWidth(88)
-            self.wheel_speed.setAccessibleName(label.text())
-            self.wheel_speed.setAccessibleDescription('调节设置页每格滚轮的移动距离，默认 1×。')
-            label.setBuddy(self.wheel_speed)
-            for speed in WHEEL_SPEEDS:
-                self.wheel_speed.addItem(f'{speed}×', speed)
-            self.wheel_speed.setCurrentIndex(self.wheel_speed.findData(
-                normalize_wheel_speed(settings.get('settings_wheel_speed'))))
-            speed_row.addWidget(label)
-            speed_row.addWidget(self.wheel_speed)
-            card.grid.addWidget(self._wheel_speed_row, row + 1, 0, 1, 2, Qt.AlignLeft)
         return card
-
-    def _build_wheel_options(self, settings, card):
-        options = QWidget(card)
-        grid = QGridLayout(options)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setColumnStretch(0, 1)
-        self.wheel_step = self._add_wheel_step(
-            grid, 0, '组合键滚动每格音量', wheel_volume_step(settings.get('wheel_volume_step')))
-        self.wheel_step.setToolTip('音量滑条、喇叭图标和直播画面均使用上方设置的滚轮组合键，默认使用 Shift。')
-        hover = QLabel('悬停画面时滚轮调音量', options)
-        hover.setWordWrap(True)
-        self.hover_wheel_volume = ToggleSwitch(hover.text(), options)
-        self.hover_wheel_volume.setChecked(bool(settings.get('hover_wheel_volume', False)))
-        self.hover_wheel_volume.setToolTip('开启后，主窗口和画中画的直播画面都可以直接滚轮调音量。')
-        hover.setBuddy(self.hover_wheel_volume)
-        grid.addWidget(hover, 1, 0)
-        grid.addWidget(self.hover_wheel_volume, 1, 1, Qt.AlignRight)
-        self.hover_wheel_step = self._add_wheel_step(
-            grid, 2, '直接滚动每格音量',
-            wheel_volume_step(settings.get('hover_wheel_volume_step'), DEFAULT_HOVER_WHEEL_VOLUME_STEP))
-        self.hover_wheel_step.setToolTip('适用于音量滑条和喇叭图标。开启悬停画面调音量后，也适用于直播画面。')
-        return options
-
-    def _add_wheel_step(self, grid, row, title, value):
-        step = QLabel(title)
-        step.setWordWrap(True)
-        spin = QSpinBox()
-        spin.setRange(1, 100)
-        spin.setSuffix(' 点')
-        spin.setAccessibleName(title)
-        spin.setValue(value)
-        step.setBuddy(spin)
-        grid.addWidget(step, row, 0)
-        grid.addWidget(StepperControl(spin), row, 1, Qt.AlignRight)
-        return spin
 
     def _filter(self, *_args):
         if not hasattr(self, '_all_sections'):
@@ -217,20 +160,14 @@ class ShortcutSettingsPage(QWidget):
             if match:
                 visible.add(key)
         self.sections.entries = []
-        wheel_match = matches_query('主窗口 滚轮音量 悬停画面 调节音量 音量步长 直接滚动 组合键滚动', query)
-        speed_match = matches_query('滚轮设置 设置页滚轮灵敏度 页面滚动速度', query)
-        self._wheel_options.setVisible(wheel_match)
-        self._wheel_speed_row.setVisible(speed_match)
-        wheel_matches = wheel_match or speed_match
         for entry in self._all_sections:
             key, card, _wide = entry
-            match = (key == 'wheel' and wheel_matches
-                     or any(name in visible for name in self._group_keys[key]))
+            match = any(name in visible for name in self._group_keys[key])
             card.setVisible(match)
             if match:
                 self.sections.entries.append(entry)
         self.sections._arrange()
-        self.empty.setVisible(not visible and not wheel_matches)
+        self.empty.setVisible(not visible)
 
     def _reset_one(self, key):
         self._row_toggles[key].setChecked(True)
@@ -240,23 +177,12 @@ class ShortcutSettingsPage(QWidget):
         else:
             edit.setKeySequence(QKeySequence(self._defaults[key]))
 
-    def _reset_group(self, actions, *, wheel=False):
+    def _reset_group(self, actions):
         for key, _label, _default in actions:
             self._reset_one(key)
-        if wheel:
-            self.hover_wheel_volume.setChecked(False)
-            self.hover_wheel_step.setValue(DEFAULT_HOVER_WHEEL_VOLUME_STEP)
-            self.wheel_step.setValue(DEFAULT_WHEEL_VOLUME_STEP)
-            self.wheel_speed.setCurrentIndex(0)
 
     def reset(self) -> None:
-        self._reset_group(SHORTCUT_ACTIONS, wheel=True)
-
-    def settings_values(self) -> dict:
-        return {'hover_wheel_volume': self.hover_wheel_volume.isChecked(),
-                'hover_wheel_volume_step': self.hover_wheel_step.value(),
-                'wheel_volume_step': self.wheel_step.value(),
-                'settings_wheel_speed': self.wheel_speed.currentData()}
+        self._reset_group(SHORTCUT_ACTIONS)
 
     def values(self) -> dict:
         result = {}

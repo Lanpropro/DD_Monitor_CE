@@ -10,6 +10,7 @@ class GeneralContributions(QObject):
         super().__init__(page)
         self.grid = grid
         self.card = None
+        self.logo_checks = {}
         page.installEventFilter(self)
 
     def eventFilter(self, watched, event):
@@ -26,6 +27,17 @@ class GeneralContributions(QObject):
             if item.widget() not in (anchor, page.sections):
                 position = self.grid.getItemPosition(index)
                 entries.append((*position, self.grid.takeAt(index)))
+        if entries and hasattr(page, 'following'):
+            for entry in reversed(entries.copy()):
+                check = entry[-1].widget()
+                if isinstance(check, QCheckBox) and check.objectName().endswith('_show_platform_logo'):
+                    entries.remove(entry)
+                    grid = page.following.section('preview').grid
+                    grid.addWidget(check, grid.rowCount(), 0, 1, 2)
+                    check.show()
+                    self.logo_checks[check.objectName()] = check
+            if self.logo_checks:
+                page.following.refresh_section('preview')
         if not entries:
             return
         if self.card is None:
@@ -54,7 +66,8 @@ class GeneralContributions(QObject):
 
     def checks(self):
         self.collect()
-        if self.card is None:
-            return {}
-        return {check.objectName(): check for check in self.card.findChildren(QCheckBox)
-                if check.objectName()}
+        checks = self.logo_checks.copy()
+        if self.card is not None:
+            checks.update((check.objectName(), check) for check in self.card.findChildren(QCheckBox)
+                          if check.objectName())
+        return checks

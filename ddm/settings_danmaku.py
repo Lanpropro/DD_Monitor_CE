@@ -220,7 +220,6 @@ class DanmakuSettingsPage(QWidget):
         for widget in (opacity_label, self.float_glass_opacity, opacity_value):
             widget.setEnabled(glass_enabled)
             self.float_glass.toggled.connect(widget.setEnabled)
-        self.sections.add_section('danmaku_float', floating)
         drag = SettingsSection('画面拖入弹幕栏')
         self.drag_unlinked = SegmentedControl((('source', '关联主播'), ('swap', '交换位置')),
             'swap' if settings.get('danmaku_drag_unlinked_swap', False) else 'source')
@@ -398,6 +397,7 @@ class DanmakuSettingsPage(QWidget):
         self.video_columns.add_section('curve', self.video_preview)
         video.grid.addWidget(self.video_columns, 0, 0, 1, 2)
         self.sections.add_section('danmaku_curve', video)
+        self.sections.add_section('danmaku_float', floating)
         self.video_columns.columnCountChanged.connect(self._refresh_video_curve_layout, Qt.QueuedConnection)
         self.sections.add_section('danmaku_drag', drag)
         self.sections.add_section('blocking', blocking, wide=True)

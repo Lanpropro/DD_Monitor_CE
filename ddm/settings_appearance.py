@@ -32,7 +32,7 @@ class AppearanceSettingsPage(QWidget):
         layout.setSpacing(18)
         layout.addLayout(_page_head("外观", ""))
         self.sections = SettingsColumns(content)
-        colors = SettingsSection('主题')
+        colors = SettingsSection('主题与颜色')
         colors.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         colors.grid.addWidget(QLabel('界面主题'), 0, 0)
         self.mode_control = SegmentedControl(
@@ -57,10 +57,13 @@ class AppearanceSettingsPage(QWidget):
         colors.grid.addWidget(icon_label, 1, 0)
         colors.grid.addWidget(self.app_icon_control, 1, 1, Qt.AlignRight)
         from .settings_theme_editor import SettingsThemeEditor
-        self.theme_editor = measure('appearance.theme-editor', SettingsThemeEditor, settings)
+        fonts = SettingsSection('字体与显示')
+        fonts.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        self.theme_editor = measure('appearance.theme-editor', SettingsThemeEditor, settings, font_grid=fonts.grid)
         self.theme_editor.changed.connect(self._preferences_changed)
         colors.grid.addWidget(self.theme_editor, 2, 0, 1, 2)
         self.sections.add_section('theme', colors)
+        self.sections.add_section('fonts', fonts)
         from .settings_material_editor import SettingsMaterialEditor
         self.material_editor = measure('appearance.material-editor', SettingsMaterialEditor, settings, content)
         self.material_editor.changed.connect(self._emit_material)
@@ -70,9 +73,11 @@ class AppearanceSettingsPage(QWidget):
         controls.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         self.windowed_transparent_controls = ToggleSwitch('使用透明控制栏', controls)
         self.windowed_auto_hide_controls = ToggleSwitch('非全屏时自动收起控制栏', controls)
+        self.fullscreen_auto_hide_controls = ToggleSwitch('全屏时自动收起控制栏', controls)
         for row, (key, switch) in enumerate((
             ('windowed_transparent_controls', self.windowed_transparent_controls),
             ('windowed_auto_hide_controls', self.windowed_auto_hide_controls),
+            ('fullscreen_auto_hide_controls', self.fullscreen_auto_hide_controls),
         )):
             label = QLabel(switch.accessibleName())
             label.setWordWrap(True)
@@ -114,6 +119,7 @@ class AppearanceSettingsPage(QWidget):
         return {"appearance_mode": self._mode, "app_icon_style": self.app_icon_control.currentData(),
                 "windowed_transparent_controls": self.windowed_transparent_controls.isChecked(),
                 "windowed_auto_hide_controls": self.windowed_auto_hide_controls.isChecked(),
+                'fullscreen_auto_hide_controls': self.fullscreen_auto_hide_controls.isChecked(),
                 **self.material_editor.values(),
                 **self.theme_editor.values(), **self.skin_settings.values()}
 
@@ -140,6 +146,7 @@ class AppearanceSettingsPage(QWidget):
         self.app_icon_control.setCurrentIndex(self.app_icon_control.findData(app_icon.DEFAULT_STYLE))
         self.windowed_transparent_controls.setChecked(DEFAULT_SETTINGS['windowed_transparent_controls'])
         self.windowed_auto_hide_controls.setChecked(DEFAULT_SETTINGS['windowed_auto_hide_controls'])
+        self.fullscreen_auto_hide_controls.setChecked(DEFAULT_SETTINGS['fullscreen_auto_hide_controls'])
         self.theme_editor.set_values({})
         self.material_editor.reset()
         self._preferences_changed()

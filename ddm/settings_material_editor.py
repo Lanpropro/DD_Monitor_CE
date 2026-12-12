@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .settings_material import DEFAULTS, normalize
-from .ui import SettingsSlider, SettingsSurface, SettingsValueLabel, SelectControl, ToggleSwitch
+from .ui import SettingsSlider, SettingsSurface, SettingsValueLabel, ToggleSwitch
 
 
 class SettingsMaterialEditor(SettingsSurface):
@@ -70,22 +70,11 @@ class SettingsMaterialEditor(SettingsSurface):
             row.addWidget(value)
             parameters.addLayout(row)
             self.sliders[key] = (slider, value)
-        row = QHBoxLayout()
-        row.addWidget(QLabel('设置卡片布局'), 1)
-        self.card_layout = SelectControl()
-        self.card_layout.setFixedWidth(180)
-        self.card_layout.setAccessibleName('设置卡片布局')
-        self.card_layout.addItem('自动', 'auto')
-        self.card_layout.addItem('单列', 'vertical')
-        self.card_layout.addItem('双列', 'horizontal')
-        self.card_layout.setToolTip('自动模式在竖向设置窗口优先单列；双列在空间不足时仍会切换为单列，避免内容裁切')
-        self.card_layout.currentIndexChanged.connect(self._changed)
-        row.addWidget(self.card_layout, 0, Qt.AlignRight)
-        layout.addLayout(row)
         self.set_values(settings)
 
     def set_values(self, settings):
         self._values = normalize(settings)
+        self._values.pop('settings_card_layout')
         for key, control in self.controls.items():
             previous = control.blockSignals(True)
             control.setChecked(self._values[key])
@@ -95,15 +84,11 @@ class SettingsMaterialEditor(SettingsSurface):
             slider.setValue(self._values[key])
             slider.blockSignals(previous)
             label.setNum(slider.value())
-        previous = self.card_layout.blockSignals(True)
-        self.card_layout.setCurrentIndex(self.card_layout.findData(self._values['settings_card_layout']))
-        self.card_layout.blockSignals(previous)
         self._sync_enabled()
 
     def values(self):
         return {**self._values, **{key: control.isChecked() for key, control in self.controls.items()},
-                **{key: slider.value() for key, (slider, _label) in self.sliders.items()},
-                'settings_card_layout': self.card_layout.currentData()}
+                **{key: slider.value() for key, (slider, _label) in self.sliders.items()}}
 
     def _changed(self, *_args):
         self._sync_enabled()

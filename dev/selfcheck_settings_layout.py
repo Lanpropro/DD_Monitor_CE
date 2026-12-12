@@ -41,12 +41,14 @@ class SettingsLayoutTests(unittest.TestCase):
         settle()
 
     def page(self, index):
+        if isinstance(index, str):
+            index = self.dialog.PAGE_INDEX[index]
         self.dialog.nav.setCurrentRow(index)
         settle()
         return self.dialog.general_page if index == 0 else self.dialog._loaded_pages[index]
 
     def test_wide_pages_use_two_columns_and_same_control_objects(self):
-        for index in (0, 2, 3, 4, 5):
+        for index in (0, 'danmaku', 'recording', 'notifications', 'shortcuts'):
             with self.subTest(page=index):
                 page = self.page(index)
                 self.assertEqual(page.sections.columns, 2)
@@ -57,12 +59,12 @@ class SettingsLayoutTests(unittest.TestCase):
                 self.assertLess(left.geometry().right(), right.x())
                 self.assertGreaterEqual(left.width(), 400)
                 self.assertGreaterEqual(right.width(), 400)
-                if index == 4:
+                if index == 'notifications':
                     heading = page.sections.section('live').layout().itemAt(0).widget()
                     self.assertLess(heading.height(), heading.fontMetrics().height() * 2)
 
     def test_narrow_pages_stack_without_horizontal_scroll_and_keep_edits(self):
-        for index in (0, 2, 3, 4, 5):
+        for index in (0, 'danmaku', 'recording', 'notifications', 'shortcuts'):
             page = self.page(index)
             before = page.values()
             self.dialog.resize(760, 650)
@@ -91,7 +93,9 @@ class SettingsLayoutTests(unittest.TestCase):
             grid.addWidget(check, row + index, 0, 1, 2)
             checks.append(check)
         settle()
-        card = page.sections.section('extensions')
+        self.page('streamer_defaults')
+        card = page.following.section('preview')
+        self.assertTrue(card.isAncestorOf(page.bilibili_logo))
         logo_checks = [page.bilibili_logo, *checks]
         for check in logo_checks:
             self.assertTrue(check.isVisible())
@@ -102,12 +106,13 @@ class SettingsLayoutTests(unittest.TestCase):
         page.volume_slider.setValue(19)
         page.poll_spin.setValue(8)
         seamless = page._checks['wall_seamless']
-        self.assertTrue(page.sections.section('playback').isAncestorOf(seamless))
+        self.page('wall')
+        self.assertTrue(page.wall.sections.section('display').isAncestorOf(seamless))
         self.assertTrue(seamless.isVisible())
         seamless.click()
         self.assertTrue(self.dialog.settings()['wall_seamless'])
         self.assertEqual(self.dialog.settings()['default_volume'], 19)
-        self.dialog._reset_current()
+        page.reset()
         self.assertFalse(seamless.isChecked())
         self.assertEqual(page.volume_slider.value(), config.DEFAULT_SETTINGS['default_volume'])
         self.assertEqual(page.poll_spin.value(), config.DEFAULT_SETTINGS['poll_minutes'])
@@ -147,7 +152,7 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_settings_sliders_use_one_compact_width(self):
         from ddm.ui import SettingsSlider
-        for index in (0, 1, 2, 4):
+        for index in ('playback', 'appearance', 'danmaku', 'notifications'):
             page = self.page(index)
             sliders = page.findChildren(SettingsSlider)
             self.assertTrue(sliders, index)
@@ -157,15 +162,16 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_numeric_selection_clears_on_blank_and_other_control_clicks(self):
         APP.setActiveWindow(self.dialog)  # The isolated shell uses WA_DontShowOnScreen.
-        page = self.page(0)
+        self.page('playback')
+        page = self.dialog.general_page
         first = page.normalization_editor.controls['target_lufs']
         second = page.normalization_editor.controls['hold']
-        self.dialog.general_scroll.ensureWidgetVisible(first)
+        page.playback.ensureWidgetVisible(first)
         settle()
         QTest.mouseClick(first.lineEdit(), Qt.LeftButton)
         first.lineEdit().selectAll()
         self.assertTrue(first.lineEdit().hasSelectedText())
-        QTest.mouseClick(page.sections.section('normalization'), Qt.LeftButton)
+        QTest.mouseClick(page.playback.sections.section('normalization'), Qt.LeftButton)
         self.assertFalse(first.lineEdit().hasSelectedText())
         first.setFocus()
         first.lineEdit().selectAll()
@@ -175,7 +181,8 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_normalization_uses_the_shared_switch_and_preserves_values(self):
         from ddm.ui import ToggleSwitch
-        page = self.page(0)
+        self.page('playback')
+        page = self.dialog.general_page
         switch = page._checks['volume_normalization']
         self.assertIsInstance(switch, ToggleSwitch)
         self.assertFalse(switch.isChecked())
@@ -185,7 +192,8 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertFalse(page.values()['volume_normalization'])
 
     def test_general_steppers_share_one_surface_and_respect_auto_compact(self):
-        page = self.page(0)
+        self.page('streamer_defaults')
+        page = self.dialog.general_page
         from ddm.ui import StepperControl
         self.assertIsInstance(page.poll_stepper, StepperControl)
         self.assertIs(page.poll_stepper.spin, page.poll_spin)
@@ -228,15 +236,16 @@ class SettingsLayoutTests(unittest.TestCase):
             self.dialog.setStyleSheet(theme.qss())
 
     def test_general_codecs_have_a_compact_card_and_keep_edits_across_widths(self):
-        page = self.page(0)
-        card = page.sections.section('codecs')
+        self.page('playback')
+        page = self.dialog.general_page
+        card = page.playback.sections.section('codecs')
         self.assertTrue(card.isAncestorOf(page.codec_editor))
         self.assertTrue(page.codec_editor.isVisible())
         self.assertTrue(page.codec_editor.decode_hint.isHidden())
         self.assertIn('B站未提供所选格式或原画、或探测失败时，保留当前格式。'
                       '其他平台 AV1 依次尝试 HEVC、H.264；HEVC 不可用时回退 H.264。',
                       [label.text() for label in page.codec_editor.findChildren(QLabel)])
-        self.assertLess(card.height(), page.sections.section('playback').height())
+        self.assertLess(card.y(), page.playback.sections.section('normalization').y())
         with patch('ddm.dialogs.CodecSettingsDialog') as factory:
             page.codec_editor.source_buttons['hevc'].click()
             self.assertTrue(page.codec_editor.decode_hint.isHidden())
@@ -246,7 +255,7 @@ class SettingsLayoutTests(unittest.TestCase):
             self.dialog.resize(width, 800)
             settle()
             self.assertTrue(page.codec_editor.isVisible())
-            self.assertEqual(self.dialog.general_scroll.horizontalScrollBar().maximum(), 0)
+            self.assertEqual(page.playback.horizontalScrollBar().maximum(), 0)
             self.assertEqual(self.dialog.settings()['bili_codec'], 'hevc')
             self.assertEqual(self.dialog.settings()['decode_mode'], 'none')
             select = page.codec_editor.decode_control
@@ -284,15 +293,16 @@ class SettingsLayoutTests(unittest.TestCase):
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_codec_popup_does_not_move_cards_or_leading_controls(self):
-        page = self.page(0)
-        geometries = [card.geometry() for _key, card, _wide in page.sections.entries]
+        self.page('playback')
+        page = self.dialog.general_page
+        geometries = [card.geometry() for _key, card, _wide in page.playback.sections.entries]
         select = page.codec_editor.decode_control
         select.showPopup()
         settle()
-        self.assertEqual([card.geometry() for _key, card, _wide in page.sections.entries], geometries)
+        self.assertEqual([card.geometry() for _key, card, _wide in page.playback.sections.entries], geometries)
         select.hidePopup()
         settle()
-        self.assertEqual([card.geometry() for _key, card, _wide in page.sections.entries], geometries)
+        self.assertEqual([card.geometry() for _key, card, _wide in page.playback.sections.entries], geometries)
 
     def test_late_plugin_widgets_and_layouts_share_a_card_without_duplication(self):
         from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit
@@ -331,13 +341,13 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertEqual(sum(key == 'extensions' for key, *_ in page.sections.entries), 1)
             self.assertEqual(self.dialog.general_scroll.horizontalScrollBar().maximum(), 0)
         self.assertLess(card.width(), page.sections.width() * .6)
-        self.assertLess(card.height(), page.sections.section('codecs').height())
+        self.assertTrue(page.sections.section('viewing').isVisible())
 
     def test_frameless_header_search_and_close_preserve_cancel_semantics(self):
         self.assertTrue(self.dialog.windowFlags() & Qt.FramelessWindowHint)
         header = self.dialog.window_header
         self.assertTrue(header.isAncestorOf(self.dialog.navigation.search))
-        self.dialog.nav.setCurrentRow(3)
+        self.dialog.nav.setCurrentRow(self.dialog.PAGE_INDEX['recording'])
         settle()
         self.assertIn('录制', header.breadcrumb.text())
         self.dialog.navigation.set_collapsed(True, animate=False)
@@ -385,8 +395,8 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertFalse(self.dialog.property('settings_glass_enabled'))
         self.assertEqual(self.dialog.windowOpacity(), 1.0)
         self.dialog.reset_button.click()
-        self.assertEqual(editor.values(), DEFAULTS)
-        self.page(0)
+        self.assertEqual(editor.values(), {k: v for k, v in DEFAULTS.items() if k != 'settings_card_layout'})
+        self.page('playback')
         button = self.dialog.general_page.codec_editor.source_buttons['avc']
         before = button.grab().toImage()
         self.dialog.set_material(dict(settings_no_shadows=True))
@@ -410,7 +420,7 @@ class SettingsLayoutTests(unittest.TestCase):
             settle()
             self.assertEqual(page.sections.columns, columns)
             theme_card = page.sections.section('theme')
-            material_card = page.sections.section('material')
+            material_card = page.sections.section('fonts')
             self.assertTrue(theme_card.isAncestorOf(page.mode_control))
             self.assertLessEqual(page.mode_control.width(), 260)
             if columns == 2:
@@ -436,7 +446,7 @@ class SettingsLayoutTests(unittest.TestCase):
         transparent = page.windowed_transparent_controls
         auto_hide = page.windowed_auto_hide_controls
         self.assertEqual([label.text() for label in card.findChildren(QLabel)],
-                         ['控制栏', '使用透明控制栏', '非全屏时自动收起控制栏'])
+                         ['控制栏', '使用透明控制栏', '非全屏时自动收起控制栏', '全屏时自动收起控制栏'])
         self.assertFalse(auto_hide.isEnabled())
         for width in (760, 1200):
             self.dialog.resize(width, 800)
@@ -597,10 +607,11 @@ class SettingsLayoutTests(unittest.TestCase):
             theme.apply('dark')
 
     def test_audio_curve_is_inline_full_width_and_preserves_edits_when_stacked(self):
-        page = self.page(0)
+        self.page('playback')
+        page = self.dialog.general_page
         page._checks['volume_normalization'].setChecked(True)
         editor = page.normalization_editor
-        card = page.sections.section('normalization')
+        card = page.playback.sections.section('normalization')
         self.assertIs(editor.parentWidget(), card)
         self.assertIs(page._checks['volume_normalization'].parentWidget(), card)
         editor.controls['hold'].setValue(4.5)
@@ -608,8 +619,8 @@ class SettingsLayoutTests(unittest.TestCase):
             self.dialog.resize(width, 800)
             settle()
             self.assertEqual(editor.body.direction(), direction)
-            self.assertGreater(card.y(), page.sections.section('playback').geometry().bottom())
-            self.assertEqual(self.dialog.general_scroll.horizontalScrollBar().maximum(), 0)
+            self.assertGreater(card.y(), page.playback.sections.section('playback').geometry().bottom())
+            self.assertEqual(page.playback.horizontalScrollBar().maximum(), 0)
             self.assertLessEqual(editor.geometry().right(), card.width())
             if direction == QBoxLayout.LeftToRight:
                 self.assertLess(editor.parameters_panel.geometry().right(), editor.preview_panel.x())
@@ -623,7 +634,8 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_nested_audio_editor_and_controls_follow_base_colors_in_place(self):
         self.dialog.set_material({'settings_glass_enabled': False})
-        page = self.page(0)
+        self.page('playback')
+        page = self.dialog.general_page
         graph = page.normalization_editor.graph
         geometry = self.dialog.geometry()
         hwnd = int(self.dialog.winId())
@@ -649,7 +661,7 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_danmaku_uses_shared_controls_and_responsive_preview_panels(self):
         from ddm.ui import FontSelectControl, SegmentedControl, StepperControl, ToggleSwitch
-        page = self.page(2)
+        page = self.page('danmaku')
         self.assertIsInstance(page.font_box, FontSelectControl)
         self.assertIsInstance(page.super_chat_layout_control, SegmentedControl)
         header = page.scroll.widget().layout().itemAt(0).layout()
@@ -698,7 +710,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.values()['super_chat_collapse_delay'], config.DEFAULT_SETTINGS['super_chat_collapse_delay'])
 
     def test_danmaku_sc_options_share_one_card_with_the_preview(self):
-        page = self.page(2)
+        page = self.page('danmaku')
         self.assertIn('屏蔽词', [label.text() for label in
                                 page.sections.section('blocking').findChildren(QLabel)])
         self.assertEqual(page.block_edit.placeholderText(), '每行输入一个屏蔽词')
@@ -709,7 +721,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.super_chat_placement.toolTip(),
                          '拖动卡片调整位置，拖动右下角调整大小。双击恢复当前布局的默认位置和大小。')
         self.assertEqual([key for key, _card, _wide in page.sections.entries],
-                         ['font_filter', 'danmaku_mix', 'danmaku_float', 'danmaku_curve', 'danmaku_drag',
+                         ['font_filter', 'danmaku_mix', 'danmaku_curve', 'danmaku_float', 'danmaku_drag',
                           'blocking', 'sc_placement', 'sc_drawer', 'sc_duration'])
         card = page.sections.section('sc_placement')
         for control in (page.super_chat_enabled, page.super_chat_opacity,
@@ -735,7 +747,7 @@ class SettingsLayoutTests(unittest.TestCase):
         reopened.deleteLater()
 
     def test_danmaku_float_close_choice_is_a_subordinate_autosaved_switch(self):
-        page = self.page(2)
+        page = self.page('danmaku')
         card = page.sections.section('danmaku_float')
         mode, keep = page.float_cell_mode, page.float_keep_video_slots
         mode_label = card.grid.itemAtPosition(0, 0).widget()
@@ -770,7 +782,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.dialog.auto_save.acknowledge()
 
     def test_danmaku_large_font_and_single_column_keep_controls_in_bounds(self):
-        page = self.page(2)
+        page = self.page('danmaku')
         before = page.values()
         try:
             theme.configure_appearance({'appearance_font_size': 20})
@@ -797,7 +809,7 @@ class SettingsLayoutTests(unittest.TestCase):
     def test_mixed_danmaku_appearance_saves_independently_and_resets(self):
         from ddm.settings_danmaku import DanmakuSettingsPage
 
-        page = self.page(2)
+        page = self.page('danmaku')
         keys = ('danmaku_mix_show_avatar', 'danmaku_mix_color_names')
         self.assertEqual([page.values()[key] for key in keys], [True, True])
         self.dialog.auto_save.start()
@@ -815,7 +827,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual([reopened.values()[key] for key in keys], [True, True])
 
     def test_danmaku_drag_choices_autosave_independently_and_reset_to_source(self):
-        page = self.page(2)
+        page = self.page('danmaku')
         keys = ('danmaku_drag_unlinked_swap', 'danmaku_drag_linked_swap')
         unlinked, linked = page.drag_unlinked, page.drag_linked
         self.assertEqual([page.values()[key] for key in keys], [False, False])
@@ -836,7 +848,7 @@ class SettingsLayoutTests(unittest.TestCase):
     def test_danmaku_emoticon_sizes_preview_link_autosave_and_reset(self):
         from PySide6.QtGui import QTextFormat
 
-        page = self.page(2)
+        page = self.page('danmaku')
         keys = config.DANMAKU_EMOTICON_SCALE_KEYS
         link_key = 'danmaku_emoticon_scales_linked'
         slider_key = 'danmaku_font_slider_visible'
@@ -946,9 +958,9 @@ class SettingsLayoutTests(unittest.TestCase):
                         danmaku_official_emoticon_scale=75)
         dialog = SettingsDialog(settings, {}, preview=True)
         self.addCleanup(dialog.deleteLater)
-        dialog.nav.setCurrentRow(2)
+        dialog.nav.setCurrentRow(dialog.PAGE_INDEX['danmaku'])
         settle()
-        page = dialog._loaded_pages[2]
+        page = dialog._loaded_pages[dialog.PAGE_INDEX['danmaku']]
         self.assertTrue(page.emoticon_scales_linked.isChecked())
         self.assertEqual(page.values()['danmaku_official_emoticon_scale'], 75)
         self.assertIn('width="52"', page.emoticon_preview.body.toHtml())
@@ -957,7 +969,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertIn('width="10"', page.emoticon_preview.body.toHtml())
 
     def test_danmaku_emoticon_preview_resizes_its_card_and_moves_the_next_card(self):
-        page = self.page(2)
+        page = self.page('danmaku')
         page.size_spin.setValue(17)
         switch = page.emoticon_scales_linked
         general, emoji = page.emoticon_scale_spins.values()
@@ -1009,7 +1021,7 @@ class SettingsLayoutTests(unittest.TestCase):
                 self.assertEqual(next_card.y(), initial_next_y)
 
     def test_scale_curve_hint_stays_below_graph(self):
-        page = self.page(2)
+        page = self.page('danmaku')
         self.dialog.resize(1200, 850)
         settle()
         for control in (page.video_danmaku_scale_curve, page.super_chat_scale_curve):
@@ -1023,7 +1035,7 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertIn('720 px / 100%', graph.toolTip())
 
     def test_video_danmaku_curve_hint_is_fully_visible_at_multiple_widths(self):
-        page = self.page(2)
+        page = self.page('danmaku')
         curve = page.video_danmaku_scale_curve
         hint = curve.findChild(QLabel, 'SettingsHint')
         for width, height in ((1200, 850), (680, 900), (2050, 950), (1200, 850)):
@@ -1037,7 +1049,7 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_video_danmaku_curve_can_reset_while_scaling_is_off(self):
         from ddm.viewport_scale import scale_curve_points
-        page = self.page(2)
+        page = self.page('danmaku')
         curve = page.video_danmaku_scale_curve
         button = curve.reset_button
         header = page.sections.section('danmaku_curve').layout().itemAt(0).layout()
@@ -1062,7 +1074,7 @@ class SettingsLayoutTests(unittest.TestCase):
             self.dialog.auto_save.stop()
 
     def test_recording_state_and_shortcuts_survive_column_changes(self):
-        page = self.page(3)
+        page = self.page('recording')
         page.directory.setText('offline-recordings')
         page.recording_enabled.setChecked(False)
         self.assertFalse(page.format.isEnabled())
@@ -1071,7 +1083,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.values()['recording_dir'], 'offline-recordings')
         self.assertFalse(page.values()['recording_enabled'])
         self.dialog.resize(1200, 800)
-        page = self.page(5)
+        page = self.page('shortcuts')
         page._edits['mute'].setKeySequence('Ctrl+M')
         self.assertEqual(self.dialog.shortcuts()['mute'], 'Ctrl+M')
         self.dialog.resize(760, 650)
@@ -1082,7 +1094,7 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_recording_page_reuses_controls_and_preserves_codec_and_switch_contracts(self):
         from ddm.ui import SelectControl, StepperControl, ToggleSwitch
-        page = self.page(3)
+        page = self.page('recording')
         self.assertEqual(page.values(), {key: config.DEFAULT_SETTINGS[key] for key in page.values()})
         header = page.scroll.widget().layout().itemAt(0).layout()
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['录制与即时回放'])
@@ -1164,7 +1176,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.codec.currentData(), 'copy', 'Reset must not trigger transcode')
 
     def test_recording_page_retains_plugin_insertion_anchor_and_owned_values(self):
-        page = self.page(3)
+        page = self.page('recording')
         supplement = QWidget()
         plugin_edit = QLineEdit('plugin-owned', supplement)
         from PySide6.QtWidgets import QVBoxLayout
@@ -1185,7 +1197,7 @@ class SettingsLayoutTests(unittest.TestCase):
 
     def test_recording_controls_save_native_deltas_and_reopen_without_touching_plugin_fields(self):
         from ddm.settings_recording import RecordingSettingsPage
-        page = self.page(3)
+        page = self.page('recording')
         plugin_edit = QLineEdit('plugin-owned')
         page.add_recording_mode(plugin_edit)
         requests = []
@@ -1219,7 +1231,7 @@ class SettingsLayoutTests(unittest.TestCase):
             self.dialog.auto_save.stop()
 
     def test_recording_page_keeps_directory_inline_and_units_outside_at_wide_and_narrow_sizes(self):
-        page = self.page(3)
+        page = self.page('recording')
         controls = (page.directory, page.browse, page.codec, page.bitrate_stepper, page.replay_scope)
         try:
             for font_size in (13, 20):
@@ -1240,7 +1252,8 @@ class SettingsLayoutTests(unittest.TestCase):
                         self.assertLessEqual(card.geometry().right(), page.sections.width())
                     recording = page.sections.section('recording')
                     lefts = [control.mapTo(recording, QPoint()).x() for control in
-                             (page.format, page.codec, page.encoder, page.bitrate_stepper, page.fps, page.segment_stepper)]
+                             (page.format, page.codec, page.encoder, page.bitrate_stepper, page.fps)]
+                    self.assertTrue(page.sections.section('behavior').isAncestorOf(page.segment_stepper))
                     self.assertEqual(len(set(lefts)), 1, 'Keep the input column aligned beside external units')
                     labels = {label.text() for label in page.findChildren(QLabel)}
                     self.assertTrue({'kbps', 'fps', '分钟', 'MB'}.issubset(labels))
@@ -1256,7 +1269,7 @@ class SettingsLayoutTests(unittest.TestCase):
             theme.apply('dark')
 
     def test_shortcut_wheel_and_pip_groups_are_separate_and_match_edit_style(self):
-        page = self.page(5)
+        page = self.page('shortcuts')
         self.assertEqual([key for key, _widget, _wide in page.sections.entries],
                          ['home', 'general', 'fullscreen', 'wheel', 'pip', 'custom_layout', 'drawing'])
         for key in ('volume_up', 'volume_down'):
@@ -1274,13 +1287,14 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertIn(title.text(), button.toolTip())
         reset = wheel.layout().itemAt(0).layout().itemAt(1).widget()
         page.search.setText('灵敏度')
-        self.assertEqual([key for key, *_ in page.sections.entries], ['wheel'])
-        self.assertTrue(page.wheel_speed.isVisibleTo(wheel))
-        self.assertTrue(page._wheel_options.isHidden())
-        page.wheel_speed.setCurrentIndex(page.wheel_speed.findData(4))
+        self.assertFalse(page.sections.entries)
+        speed = self.dialog.general_page.interface.wheel_speed
+        speed.setCurrentIndex(speed.findData(4))
         self.assertEqual(self.dialog.property('settings_wheel_speed'), 4)
         reset.click()
-        self.assertEqual(page.settings_values()['settings_wheel_speed'], 1)
+        self.assertEqual(speed.currentData(), 4)
+        self.dialog.general_page.interface.reset()
+        self.assertEqual(speed.currentData(), 1)
         self.assertIn('pip_volume_up', page.values())
         self.assertIn('pip_volume_down', page.values())
 
@@ -1288,11 +1302,11 @@ class SettingsLayoutTests(unittest.TestCase):
         page = self.page(self.dialog.PAGE_INDEX['tray'])
         header = page.layout().itemAt(0).layout()
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['菜单管理'])
-        close_card = page.sections.section('close')
+        close_card = self.dialog.general_page.window_options
         self.assertEqual(close_card.grid.itemAtPosition(1, 0).widget().text(), '右键打开托盘菜单，双击显示或隐藏窗口。')
-        self.assertIsNone(close_card.grid.itemAtPosition(3, 0))
+        self.assertTrue(close_card.isAncestorOf(self.dialog.general_page._checks['keep_screen_awake']))
         pause_hint = '仅隐藏到托盘时暂停播放。恢复窗口后继续播放，录制不受影响。'
-        self.assertEqual(page.pause_playback.toolTip(), pause_hint)
+        self.assertEqual(close_card.pause_playback.toolTip(), pause_hint)
         self.assertEqual(close_card.grid.itemAtPosition(2, 0).widget().toolTip(), pause_hint)
         self.assertEqual(page.tray_menu.checks['toggle'].toolTip(), '在托盘菜单中提供显示和隐藏窗口的入口。')
         self.assertEqual(page.preview_audio.toolTip(), '点击直播格调节音量或静音。')
@@ -1320,11 +1334,11 @@ class SettingsLayoutTests(unittest.TestCase):
         self.addCleanup(theme.configure_appearance, previous)
         for font_size in (13, 20):
             theme.configure_appearance({'appearance_font_size': font_size})
-            page = TraySettingsPage({'close_behavior': 'tray', 'tray_pause_playback': False})
+            page = TraySettingsPage({})
             page.setStyleSheet(theme.qss())
             try:
-                self.assertIsInstance(page.close_behavior_combo, SelectControl)
-                self.assertIsInstance(page.pause_playback, ToggleSwitch)
+                self.assertIsInstance(self.dialog.general_page.window_options.close_behavior_combo, SelectControl)
+                self.assertIsInstance(self.dialog.general_page.window_options.pause_playback, ToggleSwitch)
                 self.assertTrue(all(isinstance(check, ToggleSwitch) for check in page.tile_menu.checks.values()))
                 changed = []
                 page.tile_menu.changed.connect(lambda: changed.append(True))
@@ -1336,8 +1350,7 @@ class SettingsLayoutTests(unittest.TestCase):
                     self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
                     expected = 2 if width == 1600 else 1
                     self.assertEqual(page.sections.columns, expected)
-                    for widget in (page.close_behavior_combo, page.pause_playback,
-                                   page.tile_menu.items, page.tile_menu.preview, *page.tile_menu.checks.values()):
+                    for widget in (page.tile_menu.items, page.tile_menu.preview, *page.tile_menu.checks.values()):
                         self.assertTrue(page.scroll.widget().rect().contains(
                             widget.mapTo(page.scroll.widget(), widget.rect().topLeft())))
                         self.assertTrue(page.scroll.widget().rect().contains(
@@ -1358,8 +1371,8 @@ class SettingsLayoutTests(unittest.TestCase):
                     else:
                         self.assertLess(preview.geometry().right(), page.tile_menu.items.x())
                 page.reset()
-                self.assertEqual(page.values()['close_behavior'], config.DEFAULT_SETTINGS['close_behavior'])
-                self.assertEqual(page.values()['tray_pause_playback'], config.DEFAULT_SETTINGS['tray_pause_playback'])
+                self.assertNotIn('close_behavior', page.values())
+                self.assertNotIn('tray_pause_playback', page.values())
             finally:
                 page.close()
                 page.deleteLater()
@@ -1372,8 +1385,9 @@ class SettingsLayoutTests(unittest.TestCase):
         self.dialog.auto_save.start()
         requested = []
         self.dialog.auto_save.requested.connect(requested.append)
-        page.close_behavior_combo.setCurrentIndex(page.close_behavior_combo.findData('tray'))
-        page.pause_playback.setChecked(False)
+        options = self.dialog.general_page.window_options
+        options.close_behavior_combo.setCurrentIndex(options.close_behavior_combo.findData('tray'))
+        options.pause_playback.setChecked(False)
         editor = page.tile_menu
         rows = dict(editor.items.rows())
         start = rows['reload'].center().toPoint()
@@ -1392,9 +1406,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertFalse(next(entry for entry in editor.values() if entry['id'] == 'plugins')['enabled'])
         self.assertTrue(self.dialog.auto_save.timer.isActive())
         self.dialog.auto_save.flush()
-        self.assertEqual(requested[-1]['settings'], {
-            key: value for key, value in page.values().items()
-            if key not in ('tray_context_menu', 'tray_preview_audio')})
+        self.assertEqual(requested[-1]['settings'], {**options.values(), 'tile_context_menu': page.values()['tile_context_menu']})
         saved = page.values()
         self.dialog.auto_save.acknowledge()
 

@@ -60,7 +60,7 @@ class SettingsAutoSave(QObject):
     def watch_page(self, index, page):
         if self.active:
             if hasattr(page, 'values'):
-                self.adopt('shortcuts' if index == 5 else 'settings', page.values())
+                self.adopt('shortcuts' if index == PAGE_INDEX['shortcuts'] else 'settings', page.values())
             if index == PAGE_INDEX['plugins']:
                 self.confirmed['enabled_plugins'] = self.snapshot()['enabled_plugins']
             self.watch(page)
