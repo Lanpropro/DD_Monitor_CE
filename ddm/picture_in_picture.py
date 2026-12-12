@@ -50,7 +50,7 @@ class PictureInPicture(QObject):
         self.parallel_preference = bool(saved.get('parallel', False))
         self.chat_slots = read_chat_slots(saved['chat_slots']) if 'chat_slots' in saved else None
         self._legacy_chat = bool(saved.get('show_danmaku', False))
-        self.move_wall_streams = bool(saved.get('move_wall_streams', True))
+        self.move_wall_streams = bool(saved.get('move_wall_streams', False))
         self._start_serial = 0
         self._pending_start = None
         self.pinned = bool(saved.get('pinned', True))

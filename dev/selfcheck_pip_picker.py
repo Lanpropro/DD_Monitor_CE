@@ -364,7 +364,7 @@ class PipPickerTests(unittest.TestCase):
         dialog = pip.dialog
         self.assertFalse(dialog.parallel.isChecked())
         dialog.parallel.setChecked(True)
-        dialog.move_wall_streams.setChecked(False)
+        self.assertFalse(dialog.move_wall_streams.isChecked())
         dialog.checks['2'].setChecked(True)
         with patch.object(window, '_stop_tile', wraps=window._stop_tile) as stop:
             dialog.start.click()
@@ -414,10 +414,11 @@ class PipPickerTests(unittest.TestCase):
         moved, kept = wall.tiles[:2]
         pip.manage()
         dialog = pip.dialog
-        self.assertTrue(dialog.move_wall_streams.isChecked())
+        self.assertFalse(dialog.move_wall_streams.isChecked())
         self.assertFalse(dialog.move_wall_streams.isVisibleTo(dialog))
         dialog.parallel.setChecked(True)
         self.assertTrue(dialog.move_wall_streams.isVisibleTo(dialog))
+        dialog.move_wall_streams.setChecked(True)
         dialog.checks[1].setChecked(False)
         dialog.start.click()
         QTest.qWait(65)
@@ -434,6 +435,7 @@ class PipPickerTests(unittest.TestCase):
         self.assertIs(moved.parentWidget(), wall)
         self.assertFalse(moved.muted)
         self.assertEqual(pip.selected_choices(), [0])
+        self.assertTrue(pip.state()['move_wall_streams'])
 
         self.assertTrue(pip.start([0], parallel=True))
         QTest.qWait(65)
