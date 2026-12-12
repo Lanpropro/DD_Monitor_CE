@@ -608,6 +608,9 @@ class PaneDanmakuTests(unittest.TestCase):
         if QApplication.platformName() != 'windows':
             from ddm.danmaku_float_resize import FloatResize
             floating._resize = FloatResize(floating)
+        self.assertIs(floating._resize.parent(), floating)
+        self.assertIsNone(floating._resize.press)
+        self.assertFalse(floating._resize.frame.isActive())
 
         def pointer(target, kind, delta):
             point = start + delta

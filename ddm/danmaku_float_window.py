@@ -128,9 +128,6 @@ class DanmakuFloatWindow(QWidget):
             shortcut_control.refresh_floating_shortcuts(self)
         self.grip = QSizeGrip(self)
         self.grip.setToolTip('拖动调整大小')
-        if QApplication.platformName() == 'windows':
-            from .danmaku_float_resize import FloatResize
-            self._resize = FloatResize(self)
         anchor = area.topLeft() if position is None else position
         screen_point = area.center() if position is None else position
         screen = QApplication.screenAt(screen_point) or owner.screen()
@@ -140,6 +137,9 @@ class DanmakuFloatWindow(QWidget):
                        max(available.top(), min(anchor.y(), available.bottom() - size.height() + 1)))
         self.setGeometry(QRect(point, size))
         self.set_material(getattr(owner, 'settings', {}))
+        if QApplication.platformName() == 'windows':
+            from .danmaku_float_resize import FloatResize
+            self._resize = FloatResize(self)
         owner.installEventFilter(self)
         theme.signals().changed.connect(self.update)
 
