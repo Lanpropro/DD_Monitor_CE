@@ -2371,6 +2371,112 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertEqual(panes.cells_for(3), (3, 4))
         self.assertEqual(panes.cells_for(5), (5,))
 
+    def add_mixed_room(self, panel, tile):
+        picker = panel.source_picker
+        picker.mix_button.click()
+        picker.buttons[tile].click()
+        return picker
+
+    def test_mixed_panes_merge_by_rooms_in_either_order_and_keep_one_message_stream(self):
+        window = self.wall_window()
+        window.layout_presets.select_builtin('custom_grid16')
+        wall, panes = window.wall, window.wall.pane_danmaku
+        first, second = wall.tiles[:2]
+        window.configure_wall_panes({6: first, 10: second})
+        top, bottom = panes.panels[6], panes.panels[10]
+        self.add_mixed_room(top, second)
+        picker = self.add_mixed_room(bottom, first)
+        self.assertEqual(panes.cells_for(6), (6, 10))
+        self.assertEqual(panes.rendered(), [bottom])
+        self.assertEqual(bottom.geometry(), panes.rectangles[6].united(panes.rectangles[10]))
+        self.assertIs(panes.target(top), first)
+        self.assertIs(panes.target(bottom), second)
+        picker.send_targets.buttons['1001'].click()
+        window.sync_danmaku()
+        self.assertEqual(panes.rendered(), [bottom])
+        self.assertIs(panes.send_target(bottom), first)
+        for room_id in ('1001', '1002'):
+            window._danmaku_clients[room_id].message.emit(dict(text=room_id))
+        self.assertEqual([event['text'] for event in bottom._blocks], ['1001', '1002'])
+
+        picker.send_targets.buttons['1002'].click()
+        panes.request(10, video=True)
+        self.assertIs(panes.panels[6], bottom)
+        self.assertIs(panes.target(bottom), first)
+        self.assertEqual(picker.mix.active, ('1002',))
+        self.assertEqual([event['text'] for event in bottom._blocks], ['1001', '1002'])
+        self.assertIs(panes.send_target(bottom), second)
+        self.assertEqual(bottom._tile_controls.room_id(), '1002')
+
+    def test_mixed_panes_with_same_primary_require_the_same_remaining_rooms(self):
+        window = self.wall_window()
+        window._on_layout_changed('3x3')
+        wall, panes = window.wall, window.wall.pane_danmaku
+        first, second, third = wall.tiles[:3]
+        window.configure_wall_panes({4: first, 5: -1})
+        left = self.add_mixed_room(panes.panels[4], second)
+        right = self.add_mixed_room(panes.panels[5], first)
+        self.assertEqual(len(panes.rendered()), 2)
+        right.buttons[third].click()
+        self.assertEqual(len(panes.rendered()), 2)
+        left.buttons[third].click()
+        self.assertEqual(len(panes.rendered()), 2)
+        right.buttons[second].click()
+        self.assertEqual(panes.cells_for(4), (4, 5))
+        self.assertEqual(right.mix.active, ('1003', '1002'))
+        window.sync_danmaku()
+        self.assertEqual(panes.cells_for(4), (4, 5))
+
+        third_room = dict(third.room)
+        third.set_room({**third_room, 'supports_live_danmaku': False})
+        window.sync_danmaku()
+        self.assertEqual(panes.cells_for(4), (4, 5))
+        self.assertEqual(right.mix.active, ('1002',))
+        third.set_room(third_room)
+        window.sync_danmaku()
+        self.assertEqual(panes.cells_for(4), (4, 5))
+        self.assertEqual(right.mix.active, ('1002',))
+
+    def test_editing_merged_mixed_panes_changes_the_whole_group(self):
+        window = self.wall_window()
+        window._on_layout_changed('3x3')
+        wall, panes = window.wall, window.wall.pane_danmaku
+        first, second, third = wall.tiles[:3]
+        window.configure_wall_panes({4: first, 5: second})
+        self.add_mixed_room(panes.panels[4], second)
+        picker = self.add_mixed_room(panes.panels[5], first)
+        self.assertEqual(panes.cells_for(4), (4, 5))
+        picker.buttons[first].click()
+        self.assertEqual(panes.cells_for(4), (4, 5))
+        self.assertEqual(picker.mix.active, ())
+        self.assertIs(panes.target(picker.panel), second)
+        picker.buttons[third].click()
+        self.assertEqual(panes.cells_for(4), (4, 5))
+        self.assertEqual(picker.mix.active, ('1003',))
+        picker.buttons[second].click()
+        self.assertEqual(panes.cells_for(4), (4, 5))
+        self.assertIs(panes.target(picker.panel), third)
+
+    def test_rebinding_merged_panes_keeps_one_selection_and_releases_removed_cells(self):
+        window = self.wall_window()
+        window._on_layout_changed('3x3')
+        wall, panes = window.wall, window.wall.pane_danmaku
+        first, second, third = wall.tiles[:3]
+        window.configure_wall_panes({4: first, 5: second, 8: -1})
+        self.add_mixed_room(panes.panels[4], second)
+        picker = self.add_mixed_room(panes.panels[5], first)
+        panes.room_dropped(picker.panel, '1003')
+        self.assertEqual(panes.cells_for(4), (4, 5))
+        self.assertIs(panes.target(picker.panel), third)
+        self.assertEqual(picker.mix.active, ('1001',))
+        panes.request(4, video=True)
+        panes.request(4, -1)
+        self.assertEqual(panes.panels[4].source_picker.mix.active, ())
+        self.assertEqual(picker.mix.active, ('1001',))
+        panes.commit_source_drag(panes.panels[8], {picker.panel}, -1)
+        self.assertEqual(panes.cells_for(5), (5, 8))
+        self.assertEqual(picker.mix.selected, ())
+
     def test_rectangular_merges_never_cover_unrelated_cells_and_follow_source_changes(self):
         window = self.wall_window()
         wall, panes = window.wall, window.wall.pane_danmaku
