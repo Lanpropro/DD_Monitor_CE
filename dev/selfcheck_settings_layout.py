@@ -799,6 +799,38 @@ class SettingsLayoutTests(unittest.TestCase):
         self.dialog.auto_save.flush()
         self.dialog.auto_save.acknowledge()
 
+    def test_danmaku_float_send_bar_autosaves_independently_and_resets(self):
+        from ddm.settings_danmaku import DanmakuSettingsPage
+
+        key = 'danmaku_float_send_bar'
+        page = self.page('danmaku')
+        card = page.sections.section('danmaku_float')
+        switch = page.float_send_bar
+        label, = [item for item in card.findChildren(QLabel) if item.buddy() is switch]
+        self.assertEqual(label.text(), '浮窗弹幕发送栏')
+        self.assertEqual(switch.accessibleName(), label.text())
+        self.assertFalse(config.DEFAULT_SETTINGS[key])
+        self.assertFalse(switch.isChecked())
+        for width in (1200, 760):
+            self.dialog.resize(width, 800)
+            settle()
+            self.assertTrue(switch.isVisible() and switch.isEnabled())
+            self.assertTrue(card.rect().contains(switch.geometry()))
+            self.assertLess(label.geometry().right(), switch.x())
+            self.assertEqual(switch.geometry().right(), page.float_glass.geometry().right())
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        switch.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested, [{'settings': {key: True}}])
+        self.dialog.auto_save.acknowledge()
+        reopened = DanmakuSettingsPage(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertTrue(reopened.float_send_bar.isChecked())
+        reopened.reset()
+        self.assertFalse(reopened.values()[key])
+
     def test_danmaku_large_font_and_single_column_keep_controls_in_bounds(self):
         page = self.page('danmaku')
         before = page.values()

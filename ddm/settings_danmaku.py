@@ -244,6 +244,14 @@ class DanmakuSettingsPage(QWidget):
         for widget in (opacity_label, self.float_glass_opacity, opacity_value):
             widget.setEnabled(glass_enabled)
             self.float_glass.toggled.connect(widget.setEnabled)
+        send_label = QLabel('浮窗弹幕发送栏')
+        send_label.setWordWrap(True)
+        self.float_send_bar = ToggleSwitch(send_label.text())
+        self.float_send_bar.setChecked(settings.get('danmaku_float_send_bar') is True)
+        self.float_send_bar.setToolTip('在浮窗中单独输入和发送弹幕，画面底栏的输入框仍可使用。')
+        send_label.setBuddy(self.float_send_bar)
+        floating.grid.addWidget(send_label, 5, 0)
+        floating.grid.addWidget(self.float_send_bar, 5, 1, Qt.AlignRight)
         drag = SettingsSection('画面拖入弹幕栏')
         self.drag_unlinked = SegmentedControl((('source', '关联主播'), ('swap', '交换位置')),
             'swap' if settings.get('danmaku_drag_unlinked_swap', False) else 'source')
@@ -423,6 +431,8 @@ class DanmakuSettingsPage(QWidget):
         video.grid.addWidget(self.video_columns, 0, 0, 1, 2)
         self.sections.add_section('danmaku_curve', video)
         self.sections.add_section('danmaku_float', floating)
+        # Recalculate the stacked card's height when the extra explanation appears.
+        self.float_cell_mode.valueChanged.connect(self.sections._arrange)
         self.video_columns.columnCountChanged.connect(self._refresh_video_curve_layout, Qt.QueuedConnection)
         self.sections.add_section('danmaku_drag', drag)
         self.sections.add_section('blocking', blocking, wide=True)
@@ -624,6 +634,7 @@ class DanmakuSettingsPage(QWidget):
         self.float_keep_video_slots.setChecked(config_module.DEFAULT_SETTINGS['danmaku_float_keep_video_slots'])
         self.float_glass.setChecked(config_module.DEFAULT_SETTINGS['danmaku_float_glass_enabled'])
         self.float_glass_opacity.setValue(config_module.DEFAULT_SETTINGS['danmaku_float_glass_opacity'])
+        self.float_send_bar.setChecked(config_module.DEFAULT_SETTINGS['danmaku_float_send_bar'])
         self.drag_unlinked.setValue('source')
         self.drag_linked.setValue('source')
         self.keep_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_max_blocks"]))
@@ -667,6 +678,7 @@ class DanmakuSettingsPage(QWidget):
             "danmaku_float_keep_video_slots": self.float_keep_video_slots.isChecked(),
             "danmaku_float_glass_enabled": self.float_glass.isChecked(),
             "danmaku_float_glass_opacity": self.float_glass_opacity.value(),
+            "danmaku_float_send_bar": self.float_send_bar.isChecked(),
             "danmaku_drag_unlinked_swap": self.drag_unlinked.value() == 'swap',
             "danmaku_drag_linked_swap": self.drag_linked.value() == 'swap',
             "danmaku_max_blocks": int(self.keep_spin.value()),

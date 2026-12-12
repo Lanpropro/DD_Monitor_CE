@@ -83,6 +83,32 @@ class ControlsTests(unittest.TestCase):
         self.manager.detach_tile(tile)
         tile.focus_danmaku_input()  # No provider is a safe no-op.
 
+    def test_floating_input_skips_utility_controls_and_rejects_stale_rooms(self):
+        self.register('utility', priority=100)
+        tile = self.tile({'room_id': '12'})
+        panel = DanmakuPanel()
+        self.addCleanup(panel.deleteLater)
+        self.assertIsNone(api.TileControls.floating_input(tile, panel.composer_bar))
+
+        class Editor(api.TileControl):
+            def __init__(self, ctx):
+                super().__init__(QLineEdit(ctx.parent))
+            def focus_input(self):
+                self.widget.setFocus()
+                return True
+
+        self.manager.register_tile_control('chat', 'send', Editor)
+        sender = api.TileControls.floating_input(tile, panel.composer_bar)
+        self.addCleanup(sender.shutdown)
+        self.assertEqual(len(self.controls), 1)
+        self.assertEqual([entry.owner for entry in sender.entries], ['chat'])
+        self.assertTrue(sender.sync_floating_input('12', tile))
+        self.assertIsNot(sender.entries[0].control, tile._plugin_controls.entries[1].control)
+        tile.set_room({'room_id': '13'})
+        self.assertFalse(sender.sync_floating_input('12', tile))
+        self.manager._remove_tile_owner('chat')
+        self.assertFalse(sender.sync_floating_input('13', tile))
+
     def test_existing_new_and_initially_empty_tiles_receive_one_control(self):
         first = self.tile()
         self.register()

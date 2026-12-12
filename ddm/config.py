@@ -183,6 +183,7 @@ DEFAULT_SETTINGS = {
     "danmaku_float_keep_video_slots": False,
     "danmaku_float_glass_enabled": False,
     "danmaku_float_glass_opacity": 75,
+    "danmaku_float_send_bar": False,
     "danmaku_drag_unlinked_swap": False,
     "danmaku_drag_linked_swap": False,
     "danmaku_max_blocks": 3000,  # 弹幕最多留多少条（超了就从最早的开始丢）

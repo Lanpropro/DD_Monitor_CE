@@ -128,6 +128,8 @@ class DanmakuFloatWindow(QWidget):
             shortcut_control.refresh_floating_shortcuts(self)
         self.grip = QSizeGrip(self)
         self.grip.setToolTip('拖动调整大小')
+        # The default child geometry can cover the floating composer's send button.
+        self.grip.setFixedSize(14, 14)
         anchor = area.topLeft() if position is None else position
         screen_point = area.center() if position is None else position
         screen = QApplication.screenAt(screen_point) or owner.screen()
