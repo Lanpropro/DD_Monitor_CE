@@ -317,9 +317,9 @@ SelectControl由组合框继续持有唯一模型和选中值，关闭时仅绘�
 
 `ddm/danmaku_float_window.py` 提供弹幕浮窗和墙内收回按钮。`PaneDanmaku` 管理面板的移出和归位。直播画面右键可唤起已关联的面板，或打开无墙内格位的独立面板。接收由 `DanmakuLifecycle` 按房间共享，浮窗的发送控件由关联直播格底栏承接。Windows 的 Qt Quick 画面弹幕通过原生窗口层级保持在弹幕浮窗下方。
 
-`ddm/settings_backdrop.py` 为设置窗口和弹幕浮窗设置 Windows 系统圆角。开启浮窗毛玻璃时，DWM 统一裁切底色、文字衬底和模糊层。拖动和缩放仅暂停模糊，系统圆角保持不变。无法启用系统圆角或原生模糊时，由 Qt 绘制半透明圆角。窗口区域和控件截图均无法验证桌面合成结果。需要在交互桌面上检查时，设置 `DDM_CHECK_FLOAT_COMPOSITION=1` 并运行 `selfcheck_pane_danmaku.py --native PaneDanmakuTests.test_float_glass_does_not_blur_the_background_outside_its_corners`，对比条纹底板上的角点和内部对比度。
-
 弹幕设置选择「用于直播画面」后，可启用「关闭后保留直播格」。关闭浮窗时，原格已有直播便保留直播，开启该选项时空格也保留为直播格。
+
+`ddm/settings_backdrop.py` 为设置窗口和弹幕浮窗设置 Windows 系统圆角。开启浮窗毛玻璃时，DWM 统一裁切底色、文字衬底和模糊层。拖动和缩放仅暂停模糊，系统圆角保持不变。无法启用系统圆角或原生模糊时，由 Qt 绘制半透明圆角。窗口区域和控件截图均无法验证桌面合成结果。需要在交互桌面上检查时，设置 `DDM_CHECK_FLOAT_COMPOSITION=1` 并运行 `selfcheck_pane_danmaku.py --native PaneDanmakuTests.test_float_glass_does_not_blur_the_background_outside_its_corners`，对比条纹底板上的角点和内部对比度。
 
 `PaneDanmaku` 按弹幕栏是否已关联主播应用画面拖放设置。交换位置沿用原播放格和来源绑定。合并栏的换位和右键恢复直播画面按鼠标位置选取其中一格，剩余弹幕格继续显示原消息。
 

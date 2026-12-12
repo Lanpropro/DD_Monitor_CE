@@ -669,6 +669,54 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertEqual(second.pos(), starts[1] + QPoint(0, 6))
             self.assertEqual((first.pos(), third.pos()), (starts[0], starts[2]))
 
+    @unittest.skipUnless(NATIVE and os.environ.get('DDM_CHECK_FLOAT_COMPOSITION') == '1',
+                         'requires an interactive Windows desktop for compositor sampling')
+    def test_float_glass_does_not_blur_the_background_outside_its_corners(self):
+        from PySide6.QtGui import QPainter
+        from types import SimpleNamespace
+
+        class Stripes(QWidget):
+            def paintEvent(self, event):
+                painter = QPainter(self)
+                painter.fillRect(self.rect(), Qt.black)
+                for x in range(0, self.width(), 6):
+                    painter.fillRect(x, 0, 3, self.height(), Qt.white)
+
+        screen = self.app.primaryScreen()
+        area = screen.availableGeometry()
+        pad = Stripes(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.addCleanup(pad.close)
+        pad.setAttribute(Qt.WA_ShowWithoutActivating)
+        pad.setGeometry(area.right() - 279, area.bottom() - 205, 260, 182)
+        pad.show()
+        pad.settings = {'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 45}
+        floating = DanmakuFloatWindow(pad, SimpleNamespace(), pad.geometry().adjusted(20, 20, -20, -20))
+        self.addCleanup(floating.close)
+        floating.setAttribute(Qt.WA_ShowWithoutActivating)
+        floating.show()
+
+        def sample():
+            QTest.qWait(100)
+            image = screen.grabWindow(0, *floating.geometry().getRect()).toImage()
+            self.assertFalse(image.isNull())
+            corners = [image.pixelColor(x, y).red() for x in (0, image.width() - 1)
+                       for y in (0, image.height() - 1)]
+            center = [image.pixelColor(image.width() // 2 + x, image.height() // 2).red() for x in range(24)]
+            return corners, max(center) - min(center)
+
+        if not floating._native_glass:
+            self.skipTest('native blur unavailable')
+        before = sample()
+        floating._suspend_drag_glass(True)
+        during = sample()
+        floating._suspend_drag_glass(False)
+        after = sample()
+        self.assertGreater(during[1], 80)
+        for corners, contrast in (before, after):
+            self.assertLess(contrast, 30, 'Interior should be blurred')
+            for actual, plain in zip(corners, during[0]):
+                self.assertAlmostEqual(actual, plain, delta=20, msg='Blur leaked outside the rounded frame')
+
     def test_floating_window_snaps_on_release_and_independent_move_skips_snapping(self):
         area = QRect(-1200, -600, 1200, 570)
         other = QRect(-800, -450, 260, 230)
@@ -853,54 +901,6 @@ class PaneDanmakuTests(unittest.TestCase):
         with patch('ddm.app_shortcuts.widget_at', return_value=first.body):
             self.assertTrue(host._handle_shortcut('Ctrl+K'))
         self.assertFalse(panes.floating)
-
-    @unittest.skipUnless(NATIVE and os.environ.get('DDM_CHECK_FLOAT_COMPOSITION') == '1',
-                         'requires an interactive Windows desktop for compositor sampling')
-    def test_float_glass_does_not_blur_the_background_outside_its_corners(self):
-        from PySide6.QtGui import QPainter
-        from types import SimpleNamespace
-
-        class Stripes(QWidget):
-            def paintEvent(self, event):
-                painter = QPainter(self)
-                painter.fillRect(self.rect(), Qt.black)
-                for x in range(0, self.width(), 6):
-                    painter.fillRect(x, 0, 3, self.height(), Qt.white)
-
-        screen = self.app.primaryScreen()
-        area = screen.availableGeometry()
-        pad = Stripes(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-        self.addCleanup(pad.close)
-        pad.setAttribute(Qt.WA_ShowWithoutActivating)
-        pad.setGeometry(area.right() - 279, area.bottom() - 205, 260, 182)
-        pad.show()
-        pad.settings = {'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 45}
-        floating = DanmakuFloatWindow(pad, SimpleNamespace(), pad.geometry().adjusted(20, 20, -20, -20))
-        self.addCleanup(floating.close)
-        floating.setAttribute(Qt.WA_ShowWithoutActivating)
-        floating.show()
-
-        def sample():
-            QTest.qWait(100)
-            image = screen.grabWindow(0, *floating.geometry().getRect()).toImage()
-            self.assertFalse(image.isNull())
-            corners = [image.pixelColor(x, y).red() for x in (0, image.width() - 1)
-                       for y in (0, image.height() - 1)]
-            center = [image.pixelColor(image.width() // 2 + x, image.height() // 2).red() for x in range(24)]
-            return corners, max(center) - min(center)
-
-        if not floating._native_glass:
-            self.skipTest('native blur unavailable')
-        before = sample()
-        floating._suspend_drag_glass(True)
-        during = sample()
-        floating._suspend_drag_glass(False)
-        after = sample()
-        self.assertGreater(during[1], 80)
-        for corners, contrast in (before, after):
-            self.assertLess(contrast, 30, 'Interior should be blurred')
-            for actual, plain in zip(corners, during[0]):
-                self.assertAlmostEqual(actual, plain, delta=20, msg='Blur leaked outside the rounded frame')
 
     def test_float_stays_translucent_during_native_move_and_resize(self):
         if QApplication.platformName() != 'windows':
