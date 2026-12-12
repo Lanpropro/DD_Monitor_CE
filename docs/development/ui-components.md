@@ -56,7 +56,7 @@
 
 ## 设置分类与定位
 
-- `ddm/settings_pages.py` 定义分类顺序，跨页引用使用 `PAGE_INDEX` 和页面键。搜索目录位于 `settings_search.py`，关联入口使用 `settings_navigation.py` 的 `LINKS` 和共用 `ActionButton`，两者共用定位流程。
+- `ddm/settings_pages.py` 定义分类顺序，跨页引用使用 `PAGE_INDEX` 和页面键。搜索目录位于 `settings_search.py`。关联入口由 `settings_navigation.py` 的 `LINKS` 生成，分隔线下左侧为设置名称，右侧为带目标页名称的 `ActionButton`，托盘菜单使用「管理菜单」。点击后沿用搜索定位流程。
 - `settings_general.py` 统一读取常规、播放与声音、画面墙和关注列表的偏好。`settings_categories.py` 负责独立滚动页与窗口、设置界面、滚轮音量卡片。关注列表和预览卡片挂在「关注与监控」上方，单主播配置仍由该页维护。
 - 宿主页和设置进程通过页面键转发关联入口。插件仍可从常规页原锚点插入控件，平台 Logo 开关归入关注卡片，其余扩展保留在常规。
 

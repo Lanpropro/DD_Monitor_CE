@@ -445,12 +445,16 @@ class SettingsLayoutTests(unittest.TestCase):
         card = page.sections.section('controls')
         transparent = page.windowed_transparent_controls
         auto_hide = page.windowed_auto_hide_controls
-        self.assertEqual([label.text() for label in card.findChildren(QLabel)],
-                         ['控制栏', '使用透明控制栏', '非全屏时自动收起控制栏', '全屏时自动收起控制栏'])
+        labels = card.findChildren(QLabel)
+        self.assertEqual([label.text() for label in labels],
+                         ['控制栏', '使用透明控制栏', '非全屏时自动收起控制栏', '全屏时自动收起控制栏', '全屏关闭行为'])
+        self.assertEqual(labels[-1].buddy().text(), '前往画面墙')
         self.assertFalse(auto_hide.isEnabled())
         for width in (760, 1200):
             self.dialog.resize(width, 800)
             settle()
+            self.assertGreaterEqual(labels[2].width(), labels[2].fontMetrics().horizontalAdvance(labels[2].text()))
+            self.assertEqual(labels[-1].buddy().geometry().right(), auto_hide.geometry().right())
             for switch in (transparent, auto_hide):
                 self.assertTrue(card.isAncestorOf(switch))
                 self.assertLessEqual(switch.geometry().right(), card.width())

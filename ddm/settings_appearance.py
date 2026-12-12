@@ -71,6 +71,8 @@ class AppearanceSettingsPage(QWidget):
         self.sections.add_section('material', self.material_editor)
         controls = SettingsSection('控制栏')
         controls.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        controls.grid.setColumnStretch(0, 1)
+        controls.grid.setColumnStretch(1, 0)
         self.windowed_transparent_controls = ToggleSwitch('使用透明控制栏', controls)
         self.windowed_auto_hide_controls = ToggleSwitch('非全屏时自动收起控制栏', controls)
         self.fullscreen_auto_hide_controls = ToggleSwitch('全屏时自动收起控制栏', controls)
