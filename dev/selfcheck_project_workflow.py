@@ -176,7 +176,9 @@ class ProjectWorkflowTests(unittest.TestCase):
     def test_release_requires_human_review_of_changes_and_notes(self):
         release = (ROOT / 'docs/releases/README.md').read_text(encoding='utf-8')
         contributing = (ROOT / 'CONTRIBUTING.md').read_text(encoding='utf-8')
-        for text in ('上一正式标签至候选提交', 'docs/local/release-drafts/v<版本>.md',
+        for text in ('上一正式构建至本次候选提交', 'docs/local/release-drafts/v<版本>.md',
+                     'git diff <上一正式构建SHA> <本次候选SHA>', 'source_commit',
+                     '本版实际包含的全部新增、修改、修复和优化', '已合入 PR 和验收记录',
                      '维护者人工验收改动', '确认发布说明', '发布成功', '删除本机临时审核单'):
             self.assertIn(text, release)
         self.assertIn('人工验收前不得发布', release)
