@@ -581,8 +581,8 @@ class PipPickerTests(unittest.TestCase):
                                              message='Paid message', price=30, time=120))
                     self.assertEqual([chat['id'] for chat in panel.super_chats._events], ['fixture-sc'])
 
-                    choices = ['1', '2'] if parallel else [0, 1]
-                    self.assertTrue(pip.start(choices, primary=choices[1], parallel=parallel))
+                    self.assertEqual([tile.room['room_id'] for tile in wall.tiles[:2]], ['1', '2'])
+                    self.assertTrue(pip.start([0, 1], primary=1, parallel=parallel))
                     QTest.qWait(60)
                     second = window._danmaku_clients['2']
                     self.assertIn(panel, pip.danmaku_panels.values())
