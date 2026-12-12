@@ -69,6 +69,7 @@ def check_catalog_rate_limit(app, root):
     limited.headers = {'Retry-After': '90'}
     client = Client([limited, published([])])
     with patch.object(config, 'data_root', return_value=str(root)), \
+            patch('ddm.signed_plugin_catalog.fetch', return_value=None), \
             patch.object(online, 'session', return_value=nullcontext(client)), \
             patch('time.time', return_value=1_000) as clock, \
             patch('ddm.plugin_store_ui.QDesktopServices.openUrl') as open_url:
@@ -81,11 +82,13 @@ def check_catalog_rate_limit(app, root):
             settle(app, store)
             assert '插件目录加载失败' in store.status.text() and 'GitHub' in store.status.text()
             assert store.empty.isHidden() and store.count.isHidden()
-            assert store.open_release.isVisible() and not store.refresh.isEnabled()
+            assert store.open_release.isVisible() and store.refresh.isEnabled()
             store.open_release.click()
             assert open_url.call_args.args[0].toString() == f'https://github.com/{online.PLUGIN_REPOSITORY}/releases'
-            store.refresh_catalog(force=True)
-            store.open_catalog()
+            with patch('ddm.signed_plugin_catalog.fetch', return_value=None) as static:
+                store.refresh.click()
+                settle(app, store)
+                static.assert_called_once()
             assert len(client.calls) == 1 and store._retry_timer.isActive()
             clock.return_value = 1_090
             store._schedule_catalog_retry()
@@ -635,6 +638,7 @@ def main():
                    'url': f'https://github.com/{online.PLUGIN_REPOSITORY}/releases/download/v1.0/global_live-1.0.zip',
                    'size': archive.stat().st_size, 'sha256': hashlib.sha256(archive.read_bytes()).hexdigest()}]
         with patch.object(online, 'session', return_value=Session()), \
+                patch('ddm.signed_plugin_catalog.fetch', return_value=None), \
                 patch.object(online, 'plugin_catalog', return_value=offers) as catalog, \
                 patch.object(online, 'download', return_value=str(archive)):
             dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['plugins'])

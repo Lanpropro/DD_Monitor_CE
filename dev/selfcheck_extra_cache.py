@@ -74,6 +74,7 @@ class ExtraCacheTests(unittest.TestCase):
         self.assertFalse(Path(images.room_banner_path('1')).exists())
 
     def test_clearing_catalog_blocks_inflight_save_but_next_refresh_rebuilds(self):
+        self.enterContext(patch('ddm.signed_plugin_catalog.fetch', return_value=None))
         path = self.file('cache/plugin-catalog.json', b'{}')
         def published(*args, **kwargs):
             cache_cleanup.clear(self.root, {'plugin-catalog'})

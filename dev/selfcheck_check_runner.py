@@ -256,7 +256,7 @@ if __name__ == '__main__':
             'selfcheck_playback_badges', 'selfcheck_ui_polish', 'selfcheck_card_drop', 'selfcheck_settings_navigation', 'selfcheck_settings_layout', 'selfcheck_playback_controls',
             'selfcheck_widget_modules', 'selfcheck_functional_modules', 'selfcheck_sidebar_folder_control', 'selfcheck_sidebar_order', 'selfcheck_sidebar_presentation', 'selfcheck_dialog_modules', 'selfcheck_wall_border', 'selfcheck_responsiveness',
             'selfcheck_startup_scroll_diagnostics',
-            'selfcheck_hotfix_updates', 'selfcheck_app_updates',
+            'selfcheck_hotfix_updates', 'selfcheck_app_updates', 'selfcheck_signed_plugin_catalog',
             'selfcheck_player_lifetime', 'selfcheck_playback_recovery', 'selfcheck_stream_playback',
             'selfcheck_bili_viewing', 'selfcheck_codec_control',
             'selfcheck_main_notices', 'selfcheck_widget_lifetime',
