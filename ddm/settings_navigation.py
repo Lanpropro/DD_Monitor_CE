@@ -4,7 +4,7 @@ import weakref
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QFont, QPainter, QPen
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListWidget,
                               QListWidgetItem, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from . import motion, theme
@@ -38,16 +38,16 @@ ICONS = {
 
 # Targets use the same page, section and accessible label as settings search.
 LINKS = {
-    'general': [('close', '管理托盘菜单', 'tray', '托盘菜单', '布局示意')],
+    'general': [('close', '托盘菜单', 'tray', '托盘菜单', '布局示意')],
     'playback': [
-        ('entry_quality', '调整单个主播的画质', 'streamer_defaults', '已配置的主播', '默认播放画质'),
-        ('playback', '设置交换时声音跟随', 'wall', '格子交换', '交换时声音跟随主播'),
-        ('wheel', '修改滚轮组合键', 'shortcuts', '滚轮组合键', '滚轮增大音量'),
+        ('entry_quality', '单个主播起播画质', 'streamer_defaults', '已配置的主播', '默认播放画质'),
+        ('playback', '交换时声音跟随', 'wall', '格子交换', '交换时声音跟随主播'),
+        ('wheel', '滚轮组合键', 'shortcuts', '滚轮组合键', '滚轮增大音量'),
     ],
-    'wall': [('fullscreen', '设置全屏控制栏', 'appearance', '控制栏', '全屏时自动收起控制栏')],
-    'appearance': [('controls', '设置全屏关闭行为', 'wall', '全屏行为', '点击全屏右上角 × 时')],
-    'shortcuts': [('wheel', '调整每格音量', 'playback', '滚轮音量控制', '直接滚动每格音量')],
-    'recording': [('storage', '设置截图保存目录', 'storage', '直播快照', '截图保存目录')],
+    'wall': [('fullscreen', '全屏控制栏', 'appearance', '控制栏', '全屏时自动收起控制栏')],
+    'appearance': [('controls', '全屏关闭行为', 'wall', '全屏行为', '点击全屏右上角 × 时')],
+    'shortcuts': [('wheel', '滚轮每格音量', 'playback', '滚轮音量控制', '直接滚动每格音量')],
+    'recording': [('storage', '截图保存目录', 'storage', '直播快照', '截图保存目录')],
 }
 
 
@@ -55,10 +55,24 @@ def add_setting_links(key, page, requested):
     from .ui import ActionButton
     for source, text, target, section, label in LINKS.get(key, ()):
         card = page.sections.section(source)
-        button = ActionButton(text + '  ›', card)
-        button.setAccessibleName(text)
+        divider = QFrame(card)
+        divider.setObjectName('SettingsRelatedDivider')
+        divider.setFixedHeight(1)
+        card.grid.addWidget(divider, card.grid.rowCount(), 0, 1, -1)
+
+        caption = QLabel(text, card)
+        caption.setWordWrap(True)
+        action = '管理菜单' if target == 'tray' else '前往' + SETTINGS_PAGES[PAGE_INDEX[target]][1]
+        button = ActionButton(action, card)
+        button.setObjectName('SettingsRelatedAction')
+        button.setAccessibleName(f'{text}，{action}')
+        caption.setBuddy(button)
         button.clicked.connect(lambda _checked=False, args=(target, section, label): requested.emit(*args))
-        card.grid.addWidget(button, card.grid.rowCount(), 0, 1, card.grid.columnCount(), Qt.AlignLeft)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(caption, 1)
+        row.addWidget(button, 0, Qt.AlignRight)
+        card.grid.addLayout(row, card.grid.rowCount(), 0, 1, -1)
 
 
 def _icon(painter, key, rect, color):

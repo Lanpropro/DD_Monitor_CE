@@ -992,6 +992,26 @@ QLabel#SettingsHint[settingsTextContrast="true"] {{color: #d9dde4;}}
     font-size: {FONT_CONTROL}px;
     font-weight: 600;
 }}
+#SettingsRelatedDivider {{
+    background: {BORDER};
+}}
+#SettingsRelatedAction {{
+    background: {BORDER};
+    color: {TEXT1};
+    border: 1px solid transparent;
+    border-radius: {RADIUS_MD}px;
+    padding: 0 12px;
+    min-height: {CONTROL_HEIGHT - 2}px;
+}}
+#SettingsRelatedAction:hover, #SettingsRelatedAction[hovered="true"] {{
+    background: rgba(131, 131, 145, 0.30);
+}}
+#SettingsRelatedAction:focus {{
+    border-color: {ACCENT};
+}}
+#SettingsRelatedAction:pressed {{
+    background: {ACCENT_SOFT};
+}}
 #NotificationSettingsGroup {{
     background: transparent;
     border: none;
