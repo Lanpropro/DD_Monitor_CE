@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="design/icon-concepts/app-icon-badge.png" alt="DD监控室CE Logo" width="320" height="320">
+
 # DD监控室CE
 
 把喜欢的直播，摆成你的样子。
