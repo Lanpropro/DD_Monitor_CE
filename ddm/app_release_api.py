@@ -20,6 +20,9 @@ def _repair_manifest_asset(client, offer):
     except (requests.RequestException, IndexError):
         return offer
     assets = release.get('assets', []) if isinstance(release, dict) else []
+    if (isinstance(release, dict) and release.get('tag_name') == tag and
+            not release.get('draft') and not release.get('prerelease')):
+        offer['published_at'] = release.get('published_at', '')
     if any(asset.get('name') == offer.get('name') and
            asset.get('browser_download_url') == offer.get('url') for asset in assets):
         return offer
@@ -106,7 +109,7 @@ def app_release(client, current_version, current_revision=0):
                 raise ValueError('新版尚未提供唯一的 Windows EXE 更新包')
             offer.update(api.asset_info(assets[0], api.APP_REPOSITORY))
         offer.update(notes=release.get('body') or offer.get('notes') or '暂无更新说明',
-                     release_url=release.get('html_url', ''))
+                     release_url=release.get('html_url', ''), published_at=release.get('published_at', ''))
         candidate = update_key(offer['version'], offer['revision'])
         if candidate > best:
             best, best_offer = candidate, offer

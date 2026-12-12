@@ -2,7 +2,7 @@
 import sys
 from .room_catalog import RoomCatalog
 from .room_navigation import RoomNavigation
-from .streamer_defaults import room_defaults
+from .streamer_defaults import entry_quality_value, room_defaults
 
 
 def _swap_audio_settings(first, second):
@@ -58,6 +58,15 @@ class RoomPlacement:
             return
         if other is None:
             room = self.prepare_wall_entry(room)
+            if not room.get('_streamer_playback'):
+                settings = host.settings
+                key = (host.wall.entry_quality_role(position - 1)
+                       if settings.get('auto_quality', True) else 'entry_quality')
+                height = entry_quality_value(settings, key)
+                if height == 'inherit':
+                    height = entry_quality_value(settings, 'entry_quality')
+                if type(height) is int:
+                    room['_entry_pending_height'] = height
         newly_placed = other is None and not tile.room.get("room_id")
         to_start = []
         follows_room = other is not None and self._audio_follows_room()
@@ -83,7 +92,6 @@ class RoomPlacement:
                 other.sync_audio_ui()
                 tile.sync_audio_ui()
         to_start.append(tile)
-        host.apply_quality_policy(restart=False, tiles=to_start)
         for candidate in to_start:
             host.start_tile(candidate)
         host._refresh_meta()
@@ -95,10 +103,13 @@ class RoomPlacement:
             _swap_danmaku_overrides(first, second)
         first_enabled = first.danmaku_button.isChecked()
         second_enabled = second.danmaku_button.isChecked()
-        for tile, room, enabled in (
-                (first, second_room, second_enabled if follows_room else first_enabled),
-                (second, first_room, first_enabled if follows_room else second_enabled)):
+        for tile, room, enabled, catchup_override in (
+                (first, second_room, second_enabled if follows_room else first_enabled,
+                 second.state_control.live_catchup_override),
+                (second, first_room, first_enabled if follows_room else second_enabled,
+                 first.state_control.live_catchup_override)):
             tile.set_room(room if room.get("room_id") else None, danmaku_enabled=enabled)
+            tile.state_control.live_catchup_override = catchup_override
             if follows_room:
                 tile.apply_video_danmaku_settings()
 
@@ -107,6 +118,17 @@ class RoomPlacement:
 
     def swap_tiles(self, source_room_id: str, target_tile) -> None:
         self.swap_tile_widgets(self.host._tile_of(source_room_id), target_tile)
+
+    def preserve_vacant_slot_danmaku(self, source, vacant) -> None:
+        if self._danmaku_follows_room():
+            return
+        # The custom grid already exchanged the rectangles and kept the player on its tile.
+        enabled = vacant.danmaku_button.isChecked(), source.danmaku_button.isChecked()
+        _swap_danmaku_overrides(source, vacant)
+        for tile, checked in zip((source, vacant), enabled):
+            tile.state_control.restore_video_danmaku(checked)
+            tile.apply_video_danmaku_settings()
+        self.host.sync_danmaku()
 
     def swap_tile_widgets(self, source, target_tile) -> None:
         """把来源格子里的直播间和目标格子互换（也包括拖到空格子上）。
@@ -135,7 +157,6 @@ class RoomPlacement:
             target_tile.sync_audio_ui()
         host.wall.pane_danmaku.swap_sources(source, target_tile)
         to_start = [tile for tile in (source, target_tile) if tile.room.get("room_id")]
-        host.apply_quality_policy(restart=False, tiles=to_start)
         for tile in to_start:
             host.start_tile(tile)
         host._refresh_meta()

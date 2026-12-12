@@ -181,11 +181,8 @@ class AccountImportBar(QWidget):
         self.account.setFixedWidth(max(78, inset + id_width, min(200, inset + name_width)))
 
 
-def paint_import_surface(widget, *, native_corners=False):
+def paint_import_surface(widget):
     painter = QPainter(widget)
-    if native_corners:
-        painter.fillRect(widget.rect(), theme.qcolor(theme.BG))
-        return
     painter.setRenderHint(QPainter.Antialiasing)
     path = continuous_path(QRectF(widget.rect()).adjusted(.5, .5, -.5, -.5), 22)
     painter.fillPath(path, theme.qcolor(theme.BG))

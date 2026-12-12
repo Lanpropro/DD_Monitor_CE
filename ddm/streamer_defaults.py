@@ -8,9 +8,25 @@ from .recording_schedule import normalize_schedule, normalize_title_keywords
 QUALITY_LEVELS = ((0, '最高可用'), (2160, '4K · 2160P'), (1440, '2K · 1440P'),
                   (1080, '1080P'), (720, '720P'), (540, '540P'), (480, '480P'), (360, '360P'))
 QUALITY_LABELS = dict(QUALITY_LEVELS)
+ENTRY_QUALITY_CHOICES = (('platform', '使用平台默认画质'),
+                         *(choice for choice in QUALITY_LEVELS if choice[0] != 540))
 BILI_SIZES = {20000: 2160, 15000: 1440, 400: 1080, 250: 720, 150: 480, 80: 360}
 NAMED_TIERS = (('4k', 2160), ('2k', 1440), ('蓝光', 1080), ('超清', 720),
                ('高清', 540), ('标清', 480), ('流畅', 360))
+
+
+def entry_quality_choices(key):
+    if key == 'entry_quality':
+        return ENTRY_QUALITY_CHOICES
+    return (('inherit', '跟随默认起播画质'), *ENTRY_QUALITY_CHOICES)
+
+
+def entry_quality_value(settings, key):
+    from .config import DEFAULT_SETTINGS
+
+    value = settings.get(key, DEFAULT_SETTINGS[key])
+    return next((choice for choice, _label in entry_quality_choices(key)
+                 if type(value) is type(choice) and value == choice), DEFAULT_SETTINGS[key])
 
 
 def room_defaults(settings, room_id):

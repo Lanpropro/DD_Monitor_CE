@@ -1,0 +1,187 @@
+"""Search built-in settings without creating pages or starting their workers."""
+from PySide6.QtCore import QModelIndex, Qt, QTimer, Signal
+from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import (QAbstractButton, QCompleter, QLabel, QLineEdit,
+                               QScrollArea, QTabWidget, QWidget)
+
+from .search import matches_query, matches_text
+from .settings_pages import SETTINGS_PAGES
+from .tile_menu import MENU_ITEMS
+from .tray_menu import TRAY_MENU_ITEMS
+
+
+# Use the displayed label as the anchor. A section gives results context and
+# provides a destination when an option is currently hidden by its dependency.
+CATALOG = {
+    'general': (
+        ('播放与声音', '新建格子初始静音|格子初始音量|交换时声音跟随|交换时画面弹幕跟随|全屏独享|B 站直播默认开启自动追帧|全屏时自动收起控制栏|防熄屏|无边界布局|视频适应|切入自定义网格时沿用原布局|显示自定义网格拖动虚线|全屏右上角 ×|B 站观看时长上报|观看时长上报范围'),
+        ('关注与预览', '关注列表刷新间隔|自动切换紧凑列表|自动切换数量|紧凑关注卡片显示背景图（Banner／封面）|关注栏直播预览|全部展开后的收起方式'),
+        ('编解码', '直播源格式|本机解码方式'),
+        ('直播起播画质', '默认起播画质|按主副画面分别设置|主画面起播画质|副画面起播画质'),
+        ('音量均衡', '音量均衡（减小直播间音量差异）|参考预设|目标响度|最大放大|最大压低|压低时间（95%）|保持时间|恢复时间（95%）'),
+        ('平台显示与插件扩展', '显示 B 站 Logo'),
+    ),
+    'appearance': (
+        ('主题', '界面主题|应用图标|主题色|自定义主题色|界面字体|界面字号'),
+        ('视觉效果', '毛玻璃效果|底色不透明度|滑动分段指示器|禁用卡片与控件阴影|设置卡片布局'),
+        ('控制栏', '使用透明控制栏|非全屏时自动收起控制栏'),
+        ('背景皮肤', '背景图库|打开素材目录|恢复默认背景|启用背景遮罩|背景遮罩|启用视频|分区美化'),
+    ),
+    'danmaku': (
+        ('弹幕字体与记录', '弹幕字体|弹幕格字号|显示弹幕栏字号滑块|最多保留|表情大小|联动调整|Emoji 和类 Emoji 表情大小'),
+        ('混合弹幕', '显示消息来源的主播头像|按来源为发言者昵称着色'),
+        ('弹幕浮窗', '浮出后原格子|关闭后保留直播格|浮窗毛玻璃|浮窗底色不透明度'),
+        ('画面弹幕缩放', '弹幕随画面缩放|返回默认'),
+        ('画面拖入弹幕栏', '未关联主播时|已关联主播时'),
+        ('屏蔽管理', '屏蔽词|屏蔽用户|B 站等级过滤|最低本房粉丝牌等级|隐藏未佩戴本房粉丝牌|最低直播荣耀等级'),
+        ('醒目留言（SC）', '显示醒目留言|自动折叠|不透明度（当前布局）|大小（当前布局）|SC 随画面缩放|同步画面与弹幕栏的 SC 位置'),
+        ('SC 抽屉', '启用 SC 抽屉|最大列数|每列最小宽度|最多显示|仅展开时保留过期 SC'),
+        ('SC 显示时长', '¥2 档|¥30 档|¥50 档|¥100 档|¥500 档|¥1,000 档|¥2,000 档'),
+    ),
+    'recording': (
+        ('格子录制与保存位置', '保存目录|格子录制按钮|录制时锁定可用最高分辨率|磁盘空间警戒线'),
+        ('本体录制与编码', '输出格式|编码方式|编码器|视频码率|帧率|自动分段'),
+        ('本体即时回放缓存', '启用即时回放|缓存范围|缓存格子上限|保留最近'),
+    ),
+    'notifications': (
+        ('接收通知', '显示应用内通知|接收开播提醒|全屏时隐藏弹窗|使用 Windows 通知'),
+        ('背景预览', '显示通知背景图|背景模糊强度'),
+        ('停留方式', '软件和插件更新|置顶主播开播|其他主播开播|警告和失败提示|操作结果'),
+    ),
+    'shortcuts': (
+        ('主窗口 · 画面与关注', '全屏查看|退出全屏|关闭直播格或弹幕格|弹幕输入|全部关注文件夹'),
+        ('主窗口 · 播放控制', '静音|声音轮询|录制|截取直播画面|画面弹幕|单路声音'),
+        ('主窗口 · 全屏音量', '全屏增大音量|全屏减小音量'),
+        ('滚轮设置', '滚轮增大音量|滚轮减小音量|组合键滚动每格音量|悬停画面时滚轮调音量|直接滚动每格音量|设置页滚轮灵敏度'),
+        ('画中画快捷键', '画中画增大音量|画中画减小音量|画中画静音|画中画单路声音|退出画中画'),
+        ('自定义布局 · 窗口快捷键', '等比放大直播格|等比缩小直播格|增加直播格高度|减少直播格高度'),
+        ('自由布局 · 绘制', '删除选中格子|删除选中格子（备用）|组合格子|解组|取消当前操作'),
+    ),
+    'streamer_defaults': (
+        ('添加主播', '添加主播'),
+        ('已配置的主播', '合并相同配置|监控开播状态|开播时发送 Windows 通知|默认播放画质|默认音量|'
+                       '自动录制策略|编辑计划|录制时发送 Windows 通知|录制画质|自动录制方式'),
+    ),
+    'tray': (
+        ('关闭与托盘', '关闭窗口时|隐藏后暂停播放'),
+        ('画面右键菜单', '|'.join(label for _key, label in MENU_ITEMS)),
+        ('托盘菜单', '|'.join([*(label for _key, label in TRAY_MENU_ITEMS), '分路音量'])),
+    ),
+    'plugins': (
+        ('已安装', '装载插件…'),
+        ('插件商店', '刷新插件商店'),
+        ('插件更新', '接收插件 Preview 更新'),
+    ),
+    'updates': (
+        ('版本与更新', '自动检查更新|检查更新'),
+    ),
+    'storage': (
+        ('数据目录', '打开数据目录|迁移数据目录…'),
+        ('设置与关注备份', '导出设置与关注…|导入备份…'),
+        ('直播快照', '截图保存目录|打开快照目录'),
+        ('图片缓存', '主播头像|直播间封面'),
+        ('其他缓存与历史日志', '弹幕表情|SC 头像|直播间横幅|插件商店目录|网页登录 HTTP 缓存|历史日志与崩溃转储'),
+    ),
+    'diagnostics': (
+        ('描述问题', '发生时间|复现情况'),
+        ('图片附件（可选）', '添加图片'),
+        ('收集范围', '记录增强崩溃转储|本次包含已有内存转储'),
+        ('补充现场（可选）', '文件夹现场|拖放记录|功能栏高亮'),
+        ('保存位置', '导出诊断包'),
+    ),
+}
+
+
+class SettingsCompleter(QCompleter):
+    def pathFromIndex(self, index):
+        # Selecting a result navigates; it does not autocomplete the query.
+        return self.widget().text()
+
+
+class SettingsSearch(QLineEdit):
+    resultChosen = Signal(int, str, str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName('Search')
+        self.setAccessibleName('搜索设置项')
+        self.setClearButtonEnabled(True)
+        self.results = QStandardItemModel(self)
+        completion = SettingsCompleter(self.results, self)
+        completion.setCompletionMode(QCompleter.UnfilteredPopupCompletion)
+        completion.setMaxVisibleItems(8)
+        completion.popup().setStyleSheet('QListView::item { min-height: 28px; padding: 2px 8px; }')
+        self.setCompleter(completion)
+        completion.activated[QModelIndex].connect(self._choose)
+        self.textChanged.connect(self._filter)
+
+    def _filter(self, query):
+        completion = self.completer()
+        self.results.clear()
+        query = query.strip()
+        if not query or not self.hasFocus():
+            completion.popup().hide()
+            return
+        matches = []
+        for index, (key, page) in enumerate(SETTINGS_PAGES):
+            for section, labels in CATALOG[key]:
+                for label in labels.split('|'):
+                    if matches_query(label, query):
+                        matches.append((0 if label.casefold() == query.casefold() else 1,
+                                        index, page, section, label))
+                    elif (any(matches_text(label, term) for term in query.split())
+                          and matches_query(f'{label} {section} {page}', query)):
+                        matches.append((2, index, page, section, label))
+        for _rank, index, page, section, label in sorted(matches, key=lambda match: match[0]):
+            item = QStandardItem(f'{label}   ·   {page}' if section == label else
+                                 f'{label}   ·   {page} › {section}')
+            item.setData((index, section, label), Qt.UserRole)
+            self.results.appendRow(item)
+        if not matches:
+            empty = QStandardItem('没有匹配的设置项')
+            empty.setEnabled(False)
+            self.results.appendRow(empty)
+        width = max(self.width(), min(560, self.window().width() - 40))
+        rect = self.rect()
+        rect.setLeft(rect.right() - width + 1)
+        completion.complete(rect)
+        if matches:
+            completion.popup().setCurrentIndex(completion.completionModel().index(0, 0))
+
+    def _choose(self, index):
+        target = index.data(Qt.UserRole)
+        if target is not None:
+            # Let QLineEdit finish processing the completer's activation first.
+            QTimer.singleShot(0, self, lambda: self._open(target))
+
+    def _open(self, target):
+        self.clear()
+        self.resultChosen.emit(*target)
+
+
+def reveal_setting(page, section, label):
+    """Locate the live control after its page has been laid out."""
+    tabs = page.findChildren(QTabWidget)
+    for tab in tabs:
+        for index in range(tab.count()):
+            if tab.tabText(index) == section:
+                tab.setCurrentIndex(index)
+                page = tab.widget(index)
+                break
+    labels = page.findChildren(QLabel)
+    heading = next((widget for widget in labels if widget.text() == section and widget.isVisible()), None)
+    target = next((widget for widget in (*labels, *page.findChildren(QAbstractButton))
+                   if widget.text() == label and widget.isVisible()), None)
+    if target is None:
+        target = next((widget for widget in page.findChildren(QWidget)
+                       if widget.accessibleName() == label and widget.isVisible()), heading)
+    if target is None:
+        return
+    ancestor = target.parentWidget()
+    while ancestor is not None:
+        if isinstance(ancestor, QScrollArea):
+            ancestor.ensureWidgetVisible(target, 0, ancestor.viewport().height() // 3)
+        ancestor = ancestor.parentWidget()
+    control = target.buddy() if isinstance(target, QLabel) else target
+    if control is not None and control.isEnabled() and control.isVisible() and control.focusPolicy() != Qt.NoFocus:
+        control.setFocus(Qt.OtherFocusReason)

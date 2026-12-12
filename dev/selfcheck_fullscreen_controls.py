@@ -372,6 +372,7 @@ def check_windowed_overlay(app):
     def check_bar(tile):
         bar = tile.bottom
         assert bar.windowed_overlay and bar.controls_exposed()
+        assert tile.controls.windowed_overlay and tile.quality_button.property('overVideo')
         assert not bar.property('fullscreen') and not tile.property('fullscreen')
         assert bar.tile_y() == tile.height() - TILE_BAR_HEIGHT - 1
         assert tile.video.geometry().contains(QRect(1, bar.tile_y(), bar.width(), bar.height()))
@@ -759,6 +760,7 @@ def check_fullscreen_close_action(app, window, tile):
         app.processEvents()
 
 
+@patch.object(app_module.MainWindow, '_check_startup_plugins', new=lambda self: None)
 def main():
     app = QApplication([])
     if '--windowed' in sys.argv:
@@ -879,12 +881,17 @@ def main():
             owner.show()
             app.processEvents()
             assert tile.bottom.isVisible(), 'Restoring the owner must restore its bar'
-        tile.time_badge.set_text('12:34:56')
-        tile._layout_areas()
-        assert tile.time_badge.geometry().bottom() < tile.bottom.tile_y() - 8, 'Time overlaps fullscreen bar'
-        for progress in (0.25, 0.5, 0.75, 1.0, 0.5, 0.0):
-            tile._slide_fullscreen_bar(progress)
-            assert tile.time_badge.geometry().bottom() < tile.bottom.tile_y() - 8, 'Time overlaps sliding bar'
+        tile.set_uname_title('Fixture', 'Fullscreen title')
+        with patch.object(tile, '_elapsed_visible', return_value=True):
+            tile.time_badge.set_text('12:34:56')
+            tile.set_controls_visible(True)
+            assert tile.time_badge.isVisible()
+            elapsed_rect = tile.time_badge.geometry()
+            assert elapsed_rect.y() == tile.title_badge.y()
+            assert elapsed_rect.x() == tile.title_badge.geometry().right() + 7
+            for progress in (0.25, 0.5, 0.75, 1.0, 0.5, 0.0):
+                tile._slide_fullscreen_bar(progress)
+                assert tile.time_badge.geometry() == elapsed_rect, 'Top elapsed badge moved with the bottom bar'
         tile._layout_areas()
         normal_y = tile.bottom.tile_y()
         point = tile.video.mapToGlobal(tile.video.rect().center())
@@ -976,7 +983,6 @@ def main():
         assert not tile.bottom._masked_labels, 'Leaving fullscreen must restore native label regions'
         assert not tile.pause_button.property('fullscreen')
         assert tile._bar_progress == 0 and tile.bottom.isVisible()
-        assert tile.time_badge.geometry().bottom() < tile.bottom.tile_y() - 8, 'Time overlaps normal bar'
         assert all(corner.isVisible() for corner in tile.video_corners)
         if app.platformName() == 'windows':
             assert not ctypes.windll.user32.GetWindowLongW(int(tile.bottom.winId()), -20) & 0x80000, 'Normal bar retained the fullscreen layered backing store'

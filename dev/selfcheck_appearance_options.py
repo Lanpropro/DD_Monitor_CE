@@ -183,6 +183,69 @@ class AppearanceOptionsTests(unittest.TestCase):
             self.assertIn('"Segoe UI"', theme.FONT_FAMILY)
             self.assertTrue(QColor(theme.ACCENT).isValid())
 
+    def test_rainbow_accent_swatch_applies_valid_color_and_restores_saved_selection(self):
+        from ddm.settings_search import reveal_setting
+
+        settings = deepcopy(config.DEFAULT_SETTINGS)
+        dialog = SettingsDialog(settings, {}, preview=True)
+        dialog._auto_save_enabled = True
+        dialog.resize(760, 530)
+        dialog.show()
+        dialog.nav.setCurrentRow(dialog.PAGE_INDEX['appearance'])
+        settle()
+
+        def save(changes):
+            settings.update(changes.get('settings', {}))
+            dialog.auto_save.acknowledge()
+
+        dialog.auto_save.requested.connect(save)
+        try:
+            page = dialog.appearance_page
+            editor = page.theme_editor
+            palette = editor.swatch_palette
+            rainbow = palette.buttons['custom']
+            self.assertEqual(list(palette.buttons)[-1], 'custom')
+            self.assertEqual(rainbow.accessibleName(), '自定义主题色')
+            self.assertNotIn('自定义色值', [label.text() for label in editor.findChildren(QLabel)])
+            self.assertTrue(editor.custom_controls.isHidden())
+            reveal_setting(page, '主题', '自定义主题色')
+
+            rainbow.click()
+            settle()
+            self.assertTrue(rainbow.isChecked())
+            self.assertTrue(editor.color_board.isVisible())
+            self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
+            hex_edit = editor.color_board.hex_edit
+            hex_edit.setText('#12345Z')
+            self.assertFalse(editor.apply_color.isEnabled())
+            hex_edit.setText('#3582C4')
+            self.assertTrue(editor.apply_color.isEnabled())
+            dialog.auto_save.flush()
+            self.assertEqual(settings['appearance_accent'], '')
+            self.assertEqual(editor.values()['appearance_accent'], '')
+
+            editor.apply_color.click()
+            dialog.auto_save.flush()
+            self.assertEqual(settings['appearance_accent'], '#3582c4')
+            self.assertTrue(editor.custom_controls.isHidden())
+            self.assertTrue(rainbow.isChecked())
+        finally:
+            dispose(dialog)
+
+        reopened = SettingsDialog(settings, {}, preview=True)
+        try:
+            editor = reopened.appearance_page.theme_editor
+            palette = editor.swatch_palette
+            self.assertTrue(palette.buttons['custom'].isChecked())
+            palette.buttons['custom'].click()
+            self.assertEqual(editor.color_board.currentColor().name(), '#3582c4')
+            palette.buttons[''].click()
+            self.assertEqual(editor.values()['appearance_accent'], '')
+            self.assertTrue(editor.custom_controls.isHidden())
+            self.assertTrue(palette.buttons[''].isChecked())
+        finally:
+            dispose(reopened)
+
     def test_auto_save_and_reopen_theme_material_and_card_layout(self):
         settings = deepcopy(config.DEFAULT_SETTINGS)
         dialog = SettingsDialog(settings, {}, preview=True)
@@ -373,7 +436,7 @@ class AppearanceOptionsTests(unittest.TestCase):
         from types import SimpleNamespace
         from ddm.skin_settings import SkinSettings
         from ddm.skins import SkinController
-        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'REPO', directory):
+        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'DATA_ROOT', directory):
             folder = Path(directory) / 'utils/skins'
             folder.mkdir(parents=True)
             image = QImage(100, 60, QImage.Format_RGB32)
@@ -512,7 +575,7 @@ class AppearanceOptionsTests(unittest.TestCase):
         from ddm.skin_settings import SkinSettings
         from types import SimpleNamespace
 
-        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'REPO', directory):
+        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'DATA_ROOT', directory):
             root = QWidget()
             root.setObjectName('Root')
             sidebar = QWidget(root)
@@ -596,7 +659,7 @@ class AppearanceOptionsTests(unittest.TestCase):
         from PySide6.QtGui import QDragEnterEvent, QDropEvent
         from PySide6.QtTest import QSignalSpy
         from ddm.skin_gallery import SkinGallery
-        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'REPO', directory):
+        with tempfile.TemporaryDirectory() as directory, patch.object(config, 'DATA_ROOT', directory):
             folder = Path(directory) / 'utils/skins'
             folder.mkdir(parents=True)
             image = QImage(100, 300, QImage.Format_RGB32)

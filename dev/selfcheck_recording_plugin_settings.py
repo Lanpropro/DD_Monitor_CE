@@ -213,9 +213,11 @@ class RecordingPluginSettingsTests(unittest.TestCase):
             self.assertEqual(page.codec.currentData(), 'h264')
 
             page.segment_minutes.setValue(25)
+            page.segment_enabled.click()
             dialog.auto_save.flush()
             self.assertEqual(requests[-1]['settings']['recording_bitrate'], 7100)
             self.assertEqual(requests[-1]['settings']['recording_segment_minutes'], 25)
+            self.assertFalse(requests[-1]['settings']['recording_segment_enabled'])
             dialog.auto_save.acknowledge()
             page.bitrate.setValue(7900)
             self.assertTrue(dialog.auto_save.timer.isActive())
@@ -226,6 +228,9 @@ class RecordingPluginSettingsTests(unittest.TestCase):
             self.assertIsNot(replaced, page)
             self.assertEqual(replaced.values()['recording_bitrate'], 7900)
             self.assertEqual(dialog.settings()['recording_segment_minutes'], 25)
+            self.assertFalse(replaced.segment_enabled.isChecked())
+            self.assertFalse(replaced.segment_minutes.isEnabled())
+            self.assertTrue(replaced.layout().itemAt(0).widget().isAncestorOf(replaced.segment_enabled))
             self.assertIs(dialog.stack.currentWidget(), replaced)
         finally:
             dialog.auto_save.stop()

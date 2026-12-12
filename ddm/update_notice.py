@@ -1,9 +1,13 @@
 """Update indicators and update notification presentation."""
+from math import ceil
+
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, Qt, QTimer, Signal, QVariantAnimation
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QStyledItemDelegate, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QPainter, QPen, QTextOption
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+                               QStyledItemDelegate, QTextBrowser, QVBoxLayout, QWidget)
 from .corner_geometry import continuous_path
 from . import app_icon, motion, theme
+from .update_notice_details import notice_details_html
 from .update_version import release_label
 from .widget_support import _repolish
 from .window_fullscreen import set_presentation_owner
@@ -102,8 +106,26 @@ class UpdateNotice(QFrame):
         self.actions = QHBoxLayout()
         self.actions.addStretch(1)
         self.actions.addWidget(self.action)
+        self.details_action = QPushButton('查看详情', self)
+        self.details_action.setObjectName('IconButton')
+        self.details_action.clicked.connect(self._toggle_details)
+        self.details_action.hide()
+        self.actions.addWidget(self.details_action)
         layout.addLayout(self.actions)
         self.settings_action = None
+        self.details = QTextBrowser(self)
+        self.details.setObjectName('UpdateNotes')
+        self.details.setAccessibleName('更新详情')
+        self.details.setFrameShape(QFrame.NoFrame)
+        self.details.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.details.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.details.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.details.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.details.document().setDocumentMargin(0)
+        self.details.hide()
+        layout.addWidget(self.details)
+        self._detail_entries = []
+        self._resume_details_timer = False
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(10_000)
@@ -141,8 +163,11 @@ class UpdateNotice(QFrame):
         self.show()
         self.raise_()
         self.timer.stop()
-        if not persistent:
-            self.timer.start()
+        if self.details.isHidden():
+            if not persistent:
+                self.timer.start()
+        else:
+            self._resume_details_timer = not persistent
         if self._progress < 1.0:
             self._animate_to(1.0, 240)
 
@@ -184,6 +209,22 @@ class UpdateNotice(QFrame):
             painter.setClipPath(clip)
             painter.drawPixmap(self.rect(), QPixmap(custom['image']))
 
+    def _toggle_details(self):
+        if self.details.isHidden():
+            self.details.setHtml(notice_details_html(self._detail_entries))
+            self.details.verticalScrollBar().setValue(0)
+            self.details.show()
+            self.details_action.setText('收起详情')
+            self._resume_details_timer = self.timer.isActive()
+            self.timer.stop()
+        else:
+            self.details.hide()
+            self.details_action.setText('查看详情')
+            if self._resume_details_timer:
+                self.timer.start()
+            self._resume_details_timer = False
+        self._resize_to_content()
+
     def _resize_to_content(self):
         self.ensurePolished()
         count = len(self._update_rows)
@@ -199,13 +240,27 @@ class UpdateNotice(QFrame):
             if rows_height < 0:
                 rows_height = self.updates.totalSizeHint().height()
             self.updates_scroll.setFixedHeight(min(rows_height, max(100, owner.height() // 2)))
+        details_visible = not self.details.isHidden()
+        if details_visible:
+            self.details.setFixedHeight(0)
         self.layout().invalidate()
         height = self.layout().totalHeightForWidth(width)
         if height < 0:
             height = self.layout().totalSizeHint().height()
-        self.setFixedHeight(max(76, height))
+        height = max(76, height)
+        if details_visible:
+            margins = self.layout().contentsMargins()
+            document = self.details.document()
+            document.setTextWidth(max(1, width - margins.left() - margins.right()))
+            remaining = max(0, owner.height() - self._stack_y() - height - 16)
+            details_height = min(ceil(document.size().height()), remaining, 320)
+            self.details.setFixedHeight(details_height)
+            height += details_height
+        self.setFixedHeight(height)
         self.layout().activate()
         self.text_column.layout().activate()
+        if details_visible:
+            document.setTextWidth(max(1, self.details.viewport().width()))
         self._reflow()
 
     def set_presentation_owner(self, owner):
@@ -257,6 +312,9 @@ class UpdateNotice(QFrame):
 
     def hideEvent(self, event):
         self.timer.stop()
+        self.details.hide()
+        self.details_action.setText('查看详情')
+        self._resume_details_timer = False
         self._close_timer.stop()
         parent = self.parentWidget()
         notices = getattr(parent, '_notices', [])
@@ -398,6 +456,14 @@ class UpdateNotice(QFrame):
             button.setEnabled(entry.get('enabled', True))
             button.setToolTip(entry.get('hint', ''))
         self._layout_update_rows([entry['key'] for entry in entries])
+        if self._detail_entries != entries:
+            self._detail_entries = list(entries)
+            if not self.details.isHidden():
+                self.details.setHtml(notice_details_html(entries))
+        self.details_action.setVisible(bool(entries))
+        if not entries:
+            self.details.hide()
+            self.details_action.setText('查看详情')
         self.action.setText('全部下载')
         self.action.setVisible(len(entries) > 1)
         self.settings_action.show()
@@ -444,6 +510,7 @@ class UpdateNotice(QFrame):
                 action.setToolTip('其他更新完成后可重启' if downloading else '')
         if phase in ('downloading', 'verifying'):
             self.timer.stop()
+            self._resume_details_timer = False
         if len(self._update_rows) == 1 and phase != previous_phase:
             self._layout_update_rows((key,))
         self._resize_to_content()

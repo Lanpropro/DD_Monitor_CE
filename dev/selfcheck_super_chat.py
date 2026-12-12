@@ -443,8 +443,13 @@ def check_snapshot():
         assert request.call_args.kwargs["params"] == {"room_id": "456"}
 
     class Failing:
+        status_code = 503
+
         def raise_for_status(self):
             raise RuntimeError("network")
+
+        def json(self):
+            raise ValueError("Service unavailable response is HTML")
 
     with patch.object(super_chat.requests, "get", return_value=Failing()):
         try:
@@ -1179,4 +1184,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with patch.object(MainWindow, "_check_startup_update"), \
+            patch.object(MainWindow, "_check_startup_plugins"):
+        main()

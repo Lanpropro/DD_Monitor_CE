@@ -1,7 +1,7 @@
 """Present the existing video in an owned window or in the main capture window."""
 import os
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QRegion
 from PySide6.QtWidgets import QApplication
 
@@ -19,6 +19,9 @@ class FullscreenPresentation(QObject):
         self._windowed_geometry = None
         self._maximized_frame = None
         self._content_geometry = None
+        self._restore_update_held = False
+        self._restore_update_timer = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer)
+        self._restore_update_timer.timeout.connect(self._resume_restore_when_ready)
         window.installEventFilter(self)
 
     def save_window_geometry(self):
@@ -56,7 +59,28 @@ class FullscreenPresentation(QObject):
         for border in self._borders:
             border.show()
 
+    def _hold_restore_update(self):
+        if self.window.updatesEnabled():
+            self._restore_update_held = True
+            # A native frame change can paint before the Qt Resize, even if an
+            # UpdateRequest was deferred. Hold the shared backing store itself.
+            self.window.setUpdatesEnabled(False)
+
+    def _resume_restore_when_ready(self):
+        window = self.window
+        if not window.isVisible() or window.isMinimized() or window_fullscreen.client_size_matches(window):
+            self._finish_restore_update()
+        else:
+            self._restore_update_timer.start(16)
+
+    def _finish_restore_update(self):
+        self._restore_update_timer.stop()
+        if self._restore_update_held:
+            self._restore_update_held = False
+            self.window.setUpdatesEnabled(True)
+
     def enter(self, tile, geometry=None):
+        self._finish_restore_update()
         wall = self.window.wall
         in_main_window = (geometry is None and QApplication.platformName() == 'windows'
                           and os.environ.get('DDM_FULLSCREEN_WINDOW_CAPTURE') != '0')
@@ -223,6 +247,7 @@ class FullscreenPresentation(QObject):
                     windowed_overlay=tile.presentation_control.windowed_bar_over_video())
             finally:
                 tile._presentation_changing = False
+            self._hold_restore_update()
             if self._maximized_frame is not None:
                 window_fullscreen.exit(self.window, self._maximized_frame)
                 self._maximized_frame = None
@@ -281,8 +306,8 @@ class FullscreenPresentation(QObject):
             wall.pane_danmaku.set_floating_fullscreen_owner(None)
         wall.fullscreen_tile = None
         for peer in self._covered_tiles:
-            if peer.bottom.windowed_overlay:
-                peer.bottom.sync_windowed_visibility()
+            peer.bottom.sync_windowed_visibility()
+            peer.controls.sync_windowed_visibility()
         wall._sync_danmaku_controls()
         tile._layout_areas()
         tile.bottom.setUpdatesEnabled(True)
@@ -302,8 +327,13 @@ class FullscreenPresentation(QObject):
         if dialog is not None and dialog.isVisible():
             dialog.raise_()
         self._set_comments_changing(False)
+        if self._restore_update_held:
+            self._resume_restore_when_ready()
 
     def eventFilter(self, watched, event):
+        if watched is self.window and event.type() == QEvent.Resize and self._restore_update_timer.isActive():
+            # Let QWidget finish handling the new size before releasing the paint hold.
+            self._restore_update_timer.start(0)
         tile = self.tile
         if tile is not None:
             if watched is tile and event.type() == QEvent.Close:

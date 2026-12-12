@@ -61,14 +61,13 @@ def main():
                 assert (width, height) == tuple(map(int, resolution.groups())), (
                     room_id, actual["desc"], width, height)
             assert tile._quality_text() == actual.get("label", actual["desc"])
-            window.apply_quality_policy(restart=False)
             assert tile.quality == actual["qn"]
             saved = window.current_state()
             _, wall = config.build_rooms(saved)
             assert wall[0]["quality"] == actual["qn"]
             print(f"PASS: {room_id} request {option['desc']} => actual {actual['desc']}, "
                   f"{width}x{height}, native qn={tile.actual_quality}, "
-                  "continuous frames, exact menu, saved choice, no Bili auto override", flush=True)
+                  "continuous frames, exact menu, saved choice", flush=True)
         relay = window.players[tile]._hls_proxy
     finally:
         window.close()

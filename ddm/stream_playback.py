@@ -1,5 +1,6 @@
 """Stream requests and playback coordination; state and Qt children belong to the window."""
 import sys
+from uuid import uuid4
 
 from PySide6.QtCore import Qt, QTimer
 
@@ -14,6 +15,42 @@ from .wall_quality import WallQualityRequest, allows_wall_quality
 class StreamPlayback:
     def __init__(self, host):
         self.host = host
+
+    @staticmethod
+    def _release_platform_session(tile):
+        session = getattr(tile, '_platform_playback_session', None)
+        if session is not None:
+            tile._platform_playback_session = None
+            platform, _, owner = session
+            platform.release_playback_session(owner)
+
+    def platform_account_changed(self, kind):
+        """Reconnect this platform's active tiles using its new account and menu."""
+        host = self.host
+        if host._closing:
+            return
+        pip = getattr(host, 'picture_in_picture', None)
+        tiles = dict.fromkeys((*host.wall.tiles, *getattr(pip, 'parallel_tiles', ())))
+        for tile in tiles:
+            room_id = str((tile.room or {}).get('room_id', ''))
+            if room_id.partition(':')[0] != kind:
+                continue
+            # Closing the old account may finish the resolver before Qt delivers the account change.
+            session = getattr(tile, '_platform_playback_session', None)
+            active = (tile in host.players or tile in host._resolvers or tile in host._retry_timers
+                      or session is not None and session[1] == room_id and not tile.isHidden())
+            if active:
+                host._stop_tile(tile)
+            tile.stream_url = ''
+            tile.stream_headers = {}
+            tile.set_quality_options([], allow_empty=True)
+            tile.quality = tile.room['quality'] = 250
+            tile.set_actual_quality(0)
+            tile.set_video_active(False)
+            if tile.paused:
+                tile.codec_reconnect_pending = True
+            elif active and tile.room.get('live'):
+                host.start_tile(tile)
 
     @staticmethod
     def _refreshing(tile, active):
@@ -34,7 +71,6 @@ class StreamPlayback:
         host = self.host
         if host._closing:
             return
-        host.apply_quality_policy(restart=False)
         pending = list(host.wall.tiles)
         def start_next():
             if host._closing:
@@ -50,45 +86,9 @@ class StreamPlayback:
         QTimer.singleShot(0, host, start_next)
 
     def start_all(self) -> None:
-        # 启动阶段先静默写好主次画质，再统一启动；否则 set_quality 的信号会
-        # 先取一次流，下面的循环又取一次，同一格两个 resolver 会互相抢播放器。
         host = self.host
-        host.apply_quality_policy(restart=False)
         for tile in host.wall.tiles:
             host.start_tile(tile)
-
-    def apply_quality_policy(self, *, restart: bool = True, tiles=None) -> list:
-        """按画面墙主次设置画质，可限定到本次需要启动的格子。"""
-        host = self.host
-        changed = []
-        if not host.settings.get("auto_quality", True):
-            return changed
-        main = host.wall.main_index()
-        if main is None:
-            return changed
-        for index, tile in enumerate(host.wall.tiles):
-            if tiles is not None and tile not in tiles:
-                continue
-            if not tile.room.get("room_id"):
-                continue
-            if not str(tile.room["room_id"]).isdigit():
-                continue                  # 原画/720P 策略仅适用于 B 站，插件沿用本平台手选档位
-            if tile in host._capture_quality or tile.room.get('_streamer_playback'):
-                continue
-            target = 10000 if index == main else 250
-            if tile.quality != target:
-                print(f"[画质策略] {tile.room.get('uname')} -> "
-                      f"{'原画' if target == 10000 else '720P'}", file=sys.stderr, flush=True)
-                blocked = tile.blockSignals(True)
-                try:
-                    tile.set_quality(target)
-                finally:
-                    tile.blockSignals(blocked)
-                tile.room["quality"] = target
-                changed.append(tile)
-                if restart and tile.room.get("live"):
-                    host.start_tile(tile)
-        return changed
 
     def start_tile(self, tile, *, stream_quality: int | None = None,
                    wall_quality: WallQualityRequest | None = None, resolver_type) -> None:
@@ -114,6 +114,7 @@ class StreamPlayback:
             return
         tile.codec_reconnect_pending = False
         platform = host.plugins.platform_for(room_id)
+        exact_quality_options = getattr(platform, 'quality_options_are_exact', False) is True
         if (wall_quality is None and platform is not None and platform.kind in OVERSEAS_PLATFORMS
                 and tile.quality == 250 and tile not in host._capture_quality
                 and not room.get('_streamer_playback')):
@@ -134,6 +135,7 @@ class StreamPlayback:
         preserving_pause = keeping_picture and tile.paused
         if wall_quality is not None:
             room.pop('_streamer_pending_height', None)
+            room.pop('_entry_pending_height', None)
             stream_quality = wall_quality.tiers[0]
             if keeping_picture and tile.quality == tile.actual_quality == stream_quality:
                 host._resolvers.pop(tile, None)
@@ -165,8 +167,16 @@ class StreamPlayback:
                                   host, source_offset=source_offset,
                                   platform=platform,
                                   codec=codec, strict_codec=strict_codec)
+        session = getattr(tile, '_platform_playback_session', None)
+        if session is not None and (session[0] is not platform or session[1] != room_id):
+            self._release_platform_session(tile)
+            session = None
+        if callable(getattr(type(platform), 'release_playback_session', None)):
+            if session is None:
+                session = tile._platform_playback_session = (platform, room_id, uuid4().hex)
+            resolver.playback_session = session[2]
         if stream_quality is None and tile not in host._capture_quality:
-            resolver.streamer_height = room.get('_streamer_pending_height')
+            resolver.streamer_height = room.get('_streamer_pending_height', room.get('_entry_pending_height'))
 
         def current():
             pip = getattr(host, 'picture_in_picture', None)
@@ -234,8 +244,13 @@ class StreamPlayback:
                 host._save_timer.start()
             elif getattr(resolver, 'streamer_height', None) is not None:
                 room.pop('_streamer_pending_height', None)
-                if getattr(resolver, 'applied_streamer_quality', False):
+                entry_height = room.pop('_entry_pending_height', None)
+                if getattr(resolver, 'applied_streamer_quality', False) or (entry_height is not None and qn > 0):
                     quality_for_playback = tile.quality = room['quality'] = int(qn)
+                    host._save_timer.start()
+            if (quality_for_playback == AUTO_QUALITY and exact_quality_options
+                    and qn > 0 and not any(int(item['qn']) == AUTO_QUALITY for item in options)):
+                quality_for_playback = tile.quality = room['quality'] = qn
             host._play_on(tile, url, qn, profile, options, headers=resolver.headers,
                           room_id=room_id, requested_quality=quality_for_playback,
                           source_codec=(getattr(resolver, "source_codec", "")
@@ -246,11 +261,18 @@ class StreamPlayback:
                 return
             host._resolvers.pop(tile, None)
             self._refreshing(tile, False)
-            tile.set_quality_options(getattr(resolver, "failure_quality_options", []))
+            if getattr(resolver, 'live_ended', False) is True:
+                ended = plugin_api.RoomInfo(room_id, platform=platform.kind, extra={'live_known': True})
+                host._on_status_updated({room_id: ended.as_dict()})
+                return
+            menu = getattr(resolver, "failure_quality_options", [])
+            tile.set_quality_options(menu, allow_empty=exact_quality_options)
+            user_message = getattr(resolver, 'failure_user_message', '')
             if wall_quality is not None:
                 if not fallback(reason):
                     self.resolve_failed(tile, reason, requested_quality=quality,
-                                        login_required=resolver.login_required, retry=False)
+                                        login_required=resolver.login_required, retry=False,
+                                        user_message=user_message)
                 return
             if strict_codec:
                 host._keep_tile_codec(tile, codec, retained_codec,
@@ -259,15 +281,20 @@ class StreamPlayback:
             else:
                 tile.codec_probe_note = f"取流失败：{reason}"
                 host._on_resolve_failed(tile, reason, requested_quality=quality,
-                                        login_required=resolver.login_required)
+                                        login_required=resolver.login_required, user_message=user_message)
 
-        def ad_wait_changed(active):
-            if not keeping_picture and current() and int(tile.quality) == quality:
-                tile.state_control.set_ad_waiting(active)
+        def connect_ad_state(signal_name, setter):
+            def update(value):
+                if not keeping_picture and current() and int(tile.quality) == quality:
+                    setter(value)
 
-        ad_wait_signal = getattr(resolver, "ad_wait_changed", None)
-        if ad_wait_signal is not None:
-            ad_wait_signal.connect(ad_wait_changed, Qt.QueuedConnection)
+            signal = getattr(resolver, signal_name, None)
+            if signal is not None:
+                signal.connect(update, Qt.QueuedConnection)
+
+        connect_ad_state("ad_wait_changed", tile.state_control.set_ad_waiting)
+        connect_ad_state("ad_remaining_changed", tile.state_control.set_ad_remaining)
+        connect_ad_state("ad_media_changed", tile.state_control.set_ad_media)
         resolver.resolved.connect(resolved)
         resolver.failed.connect(failed)
         resolver.finished.connect(lambda t=tile, r=resolver: host._on_resolver_finished(t, r))
@@ -286,10 +313,31 @@ class StreamPlayback:
         host._resolvers_running.discard(resolver)
 
     def set_live_catchup(self, tile, enabled: bool) -> None:
-        tile.room["live_catchup_enabled"] = enabled
+        if not tile.room.get("live"):
+            return
+        tile.state_control.live_catchup_override = enabled
         player = self.host.players.get(tile)
         if player is not None:
             player.set_live_catchup_enabled(enabled)
+
+    def apply_live_catchup_default(self) -> None:
+        for tile, player in self.host.players.items():
+            if tile.state_control.live_catchup_override is None:
+                player.set_live_catchup_enabled(tile.state_control.live_catchup_enabled(self.host.settings))
+
+    def apply_video_fit_setting(self) -> None:
+        host = self.host
+        enabled = bool(host.settings.get('video_fit'))
+        for tile in host.wall.tiles:
+            player = host.players.get(tile)
+            if player is not None:
+                player.set_video_fit_tracking(enabled)
+
+    def on_video_fit_changed(self, player) -> None:
+        if not self.host._closing:
+            tile = self.host._tile_of_player(player)
+            if tile is not None:
+                tile.presentation_control.sync_video_fit()
 
     def play_on(self, tile, url: str, quality: int = 0, profile: str = "web",
                  options: list | None = None, headers: dict | None = None,
@@ -326,12 +374,6 @@ class StreamPlayback:
                     and any(int(option["qn"]) == requested_quality for option in options or [])):
                 tile.quality_button.setToolTip(
                     f"请求 {tile._quality_name(requested_quality)}，平台实际返回 {tile._quality_name(quality)}")
-        if host._audio_devices is None:
-            from PySide6.QtMultimedia import QMediaDevices
-            host._audio_devices = QMediaDevices(host)
-            host._default_audio_output_id = bytes(host._audio_devices.defaultAudioOutput().id())
-            host._audio_devices.audioOutputsChanged.connect(self.check_audio_output_device)
-            host._audio_device_timer.start()
         player = host.players.get(tile)
         if player is None:
             player = TilePlayer(tile.video, host)
@@ -343,6 +385,7 @@ class StreamPlayback:
                 lambda p=player: host._on_picture_activity(host._tile_of_player(p)))
             player.videoResolutionChanged.connect(
                 lambda resolution, p=player: self.on_video_resolution(p, resolution))
+            player.videoFitChanged.connect(lambda p=player: self.on_video_fit_changed(p))
             player.autoQualityRequested.connect(lambda qn, p=player: host._on_auto_quality(p, qn))
             player.decoderFallback.connect(lambda mode, p=player: host._on_decoder_fallback(p, mode))
             host.players[tile] = player
@@ -359,7 +402,7 @@ class StreamPlayback:
         player.set_volume(int(tile.volume))
         player.set_audio_channel(int(tile.audio_channel))
         player.set_muted(tile.muted or bool(getattr(host, "_match_sync_active", False)))
-        player.set_live_catchup_enabled(tile.room.get("live_catchup_enabled", True))
+        player.set_live_catchup_enabled(tile.state_control.live_catchup_enabled(host.settings))
         # 把这一路的取流结果记在格子和播放器上：插件（录像等）要拿它去拉同一路流；
         # 播放器上那份是给「秒切」用的 —— 画面搬走时取流结果跟着一起走。
         room = tile.room or {}
@@ -386,6 +429,7 @@ class StreamPlayback:
             tile.set_status(str(error))
             tile.codec_probe_note = f"播放失败：{error}"
             return
+        player.set_video_fit_tracking(bool(host.settings.get('video_fit')) and tile in host.wall.tiles)
         independent = tile.property('pictureInPictureIndependent') is True
         if not independent:
             host.recorder.on_resolved(tile)
@@ -444,7 +488,7 @@ class StreamPlayback:
         )
 
     def resolve_failed(self, tile, reason: str, requested_quality: int = 0,
-                           *, login_required=False, retry=True) -> None:
+                           *, login_required=False, retry=True, user_message='') -> None:
         host = self.host
         if host._closing:
             return                    # 关窗后迟到的取流失败：别再拉轮询线程
@@ -478,8 +522,8 @@ class StreamPlayback:
                 host._show_notice(reason, kind="warning")
             return
         tile.set_buffering(False)
-        tile.set_status("连接失败")
-        host.playback_recovery.record_failure(tile, reason=reason)
+        tile.set_status("连接失败", detail=user_message)
+        host.playback_recovery.record_failure(tile, reason=reason, user_message=user_message)
         print(f"[取流失败] {tile.room.get('uname')}: {reason}")
         host.plugins.emit(plugin_api.EVENT_STREAM_FAILED, tile=tile, reason=reason,
                           room=dict(tile.room or {}))
@@ -493,7 +537,7 @@ class StreamPlayback:
 
     def check_audio_output_device(self) -> None:
         host = self.host
-        if host._closing or host._audio_devices is None:
+        if host._closing:
             return
         device_id = bytes(host._audio_devices.defaultAudioOutput().id())
         if device_id == host._default_audio_output_id:
@@ -572,12 +616,15 @@ class StreamPlayback:
         player = host.players.pop(tile, None)
         if player is not None:
             player.release()
+            if tile.property('videoAdapted'):
+                tile.presentation_control.sync_video_fit()
         resolver = host._resolvers.pop(tile, None)
         self._refreshing(tile, False)
         if resolver is not None:
             # 只作废、不强杀：terminate() 会带走线程本地存储和锁，主线程可能
             # 整个卡死（窗口不动也不退出，用户看到的就是「直接崩了」）
             resolver.cancel()
+        self._release_platform_session(tile)
         if tile.property('pictureInPictureIndependent') is not True:
             host.plugins.emit(plugin_api.EVENT_TILE_STOPPED, tile=tile,
                               room=dict(tile.room or {}))
@@ -743,6 +790,7 @@ class StreamPlayback:
         if tile in host._capture_quality:
             return
         tile.room.pop('_streamer_pending_height', None)
+        tile.room.pop('_entry_pending_height', None)
         tile.quality = quality
         tile.room["quality"] = quality
         host._save_timer.start()

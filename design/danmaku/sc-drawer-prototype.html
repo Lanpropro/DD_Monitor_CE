@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SC 抽屉交互原型 · DD 监控室 CE</title>
+<style>
+  :root {
+    color-scheme: dark;
+    font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    background: #12171d;
+    color: #e9eef4;
+    --muted: #a9b6c5;
+    --blue: #39bdeb;
+    --line: #2d3947;
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 32px 24px 24px }
+  button, input, select { font: inherit }
+  button, select { color: inherit }
+  button { cursor: pointer }
+  :focus-visible { outline: 2px solid #80daff; outline-offset: 2px }
+  [hidden] { display: none !important }
+  main { max-width: 1240px; margin-inline: auto }
+  .heading > p { margin: 0; color: #a8bdcd; font-size: 13px; font-weight: 650 }
+  h1 { margin: 5px 0 23px; font-size: clamp(24px, 4vw, 34px); letter-spacing: -.025em }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 20px; align-items: start }
+  .stage {
+    min-width: 0;
+    min-height: 645px;
+    padding: 20px;
+    background: #171e27;
+    border: 1px solid #273441;
+    border-radius: 14px;
+  }
+  .stage > header {
+    display: flex; justify-content: space-between; gap: 12px;
+    margin: 0 0 12px;
+    color: #aebdcc; font-size: 12px;
+  }
+  #width-readout { font-variant-numeric: tabular-nums }
+  #panel {
+    width: min(100%, var(--preview-width, 700px)); height: 599px; margin-inline: auto;
+    display: flex; flex-direction: column;
+    background: #12161c; border: 1px solid #343e49; border-radius: 10px; overflow: hidden;
+  }
+  .panel-bar {
+    display: flex; align-items: center; gap: 10px; flex: 0 0 44px;
+    padding: 0 12px; background: #20242b; border-bottom: 1px solid #2c333c;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #fb7299 }
+  .panel-title { font-weight: 700; font-size: 14px }
+  .panel-bar .source { flex: 1; font-size: 11px; color: #9ba8b7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .sc-trigger {
+    display: flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 8px 0 10px; touch-action: none; user-select: none;
+    border: 1px solid #3b6173; border-radius: 6px; background: #233742; color: #c6ecfb;
+    font-weight: 700; font-size: 12px; cursor: ns-resize;
+  }
+  .sc-trigger[aria-expanded="true"] { background: #254453; border-color: #4f8294 }
+  .sc-trigger:not(:active):hover { background: #2a4351 }
+  .sc-trigger:focus-visible { outline-offset: -2px }
+  .count { min-width: 15px; padding: 0 3px; border-radius: 4px; background: #182d39; text-align: center; color: #b8cfde; font-size: 10px }
+  .chevron {
+    width: 6px; height: 6px; margin: -3px 3px 0 2px;
+    border: solid #a6d9ec; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+  }
+  .sc-trigger[aria-expanded="true"] .chevron { margin-top: 3px; transform: rotate(225deg) }
+  .connection { font-size: 11px; color: #93bfcb; white-space: nowrap }
+  .drawer {
+    display: flex; flex-direction: column; overflow: hidden; flex: 0 0 auto;
+    min-height: 0; height: 0; background: #1a222c;
+  }
+  .drawer-head {
+    flex: 0 0 34px; display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 0 12px; color: #aabacd; font-size: 11px;
+  }
+  .drawer-head strong { color: #dbe6ef; font-size: 12px }
+  .sc-feed {
+    flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain;
+    scrollbar-color: #587082 #1a222c; scrollbar-width: thin; overflow-anchor: none;
+  }
+  .sc-list {
+    --columns: 1;
+    display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+    gap: 8px; align-content: end; min-height: 100%; padding: 0 11px 8px;
+  }
+  .card {
+    min-width: 0; min-height: 83px; padding: 8px 9px; border-radius: 8px;
+    background: #222b36; border: 1px solid #344252; font-size: 12px;
+  }
+  .card[data-state="active"] { background: var(--card-bg); border-color: var(--card-line) }
+  .card-top, .card-summary, .card-meta { display: flex; align-items: center; gap: 6px }
+  .card-icon {
+    flex: 0 0 23px; display: grid; place-items: center; height: 23px; border-radius: 50%;
+    color: var(--ink); background: var(--stamp); font-size: 11px; font-weight: 700;
+  }
+  .card-summary { flex: 1; min-width: 0; flex-wrap: wrap; gap: 2px 7px }
+  .card-summary b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .amount { color: var(--ink); font-weight: 700; white-space: nowrap }
+  .card time { font-size: 10px; color: #a8b7c7; margin-left: auto }
+  .card-message { margin: 5px 0 4px 29px; color: #d6e0e8; line-height: 1.35; overflow-wrap: anywhere }
+  .card-meta { min-height: 19px; margin-left: 29px; justify-content: flex-end; font-size: 10px; color: #aeb9c6 }
+  .card[data-state="active"] .card-meta { color: var(--ink) }
+  .extend {
+    border: 0; border-radius: 4px; padding: 2px 6px;
+    background: var(--stamp); color: var(--ink); white-space: nowrap; font-weight: 700;
+  }
+  .resize-rail {
+    flex: 0 0 25px; width: 100%; display: flex; align-items: center; justify-content: center;
+    border: 0; border-top: 1px solid #334351; background: #222e3b;
+    color: #b8cbd9; text-align: center; cursor: ns-resize; touch-action: none; user-select: none;
+  }
+  .resize-rail:focus-visible { outline-offset: -3px }
+  .grip { width: 32px; height: 4px; background: #8196a7; border-radius: 8px }
+  .snap-label { display: none; font-size: 11px; font-weight: 700 }
+  .drawer[data-snap="true"] { position: relative }
+  .drawer[data-snap="true"] .resize-rail { position: absolute; bottom: 0; height: 25px; color: #aee9ff; background: #224657 }
+  .drawer[data-snap="true"] .grip { display: none }
+  .drawer[data-snap="true"] .snap-label { display: inline }
+  .chat-region { flex: 1 1 auto; min-height: 0; position: relative; display: flex; flex-direction: column }
+  .chat {
+    margin: 0; padding: 11px 13px 12px; overflow: auto; overscroll-behavior: contain;
+    scrollbar-width: thin; scrollbar-color: #445361 transparent; flex: 1;
+    color: #d4dee8; font-size: 13px; line-height: 1.7; list-style: none;
+  }
+  .chat li { margin-bottom: 10px; overflow-wrap: anywhere }
+  .chat b { color: #46bfeb; font-weight: 600 }
+  .float-card {
+    position: absolute; z-index: 1; top: 11px; right: 11px; max-width: 57%; width: 218px;
+    background: #dba924; color: #fff9e9; border-radius: 8px; overflow: hidden;
+    box-shadow: 0 4px 12px #0004; font-size: 12px;
+  }
+  .float-card header {
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px;
+    padding: 8px 9px; color: #302716; background: #ffefc5;
+  }
+  .float-card p { margin: 0; padding: 9px }
+  aside { padding: 15px; background: #1b2430; border: 1px solid #2b3948; border-radius: 12px }
+  aside h2 { margin: 0 0 11px; font-size: 15px }
+  .field, .switch-field { padding: 10px 0; border-top: 1px solid #303d4a; font-size: 13px }
+  .field-head, .switch-field { display: flex; justify-content: space-between; align-items: center; gap: 10px }
+  .field output { color: #a8c9dd; font-size: 11px; font-variant-numeric: tabular-nums }
+  .switch-field input {
+    appearance: none; width: 34px; height: 20px; flex: 0 0 auto; margin: 0;
+    border: 1px solid #5b6774; border-radius: 20px; background: #384553; cursor: pointer;
+  }
+  .switch-field input::before {
+    content: ""; display: block; width: 14px; height: 14px; margin: 2px;
+    background: #f1fbff; border-radius: 50%;
+  }
+  .switch-field input:checked { border-color: #25b3dc; background: #079dcc }
+  .switch-field input:checked::before { transform: translateX(14px) }
+  input[type="range"] { width: 100%; margin: 8px 0 0; accent-color: #04a9d7 }
+  select { padding: 4px 7px; border: 1px solid #425467; border-radius: 5px; background: #253444 }
+  .help { margin: 9px 0 0; color: #a8b8c8; font-size: 11.5px; line-height: 1.65 }
+  .sample {
+    width: 100%; margin: 8px 0 0; padding: 7px; border: 1px solid #41576a;
+    border-radius: 6px; background: #243342; font-size: 12px;
+  }
+  .sample:disabled { color: #a2adba; cursor: default }
+  @media (max-width: 780px) {
+    body { padding: 18px 12px }
+    .layout { grid-template-columns: 1fr }
+    .stage { padding: 11px }
+  }
+  @media (max-width: 370px) { .panel-bar .source { display: none } }
+</style>
+<main>
+  <header class="heading">
+    <p>DD 监控室 CE · 交互原型</p>
+    <h1>醒目留言抽屉</h1>
+  </header>
+  <div class="layout">
+    <section class="stage" aria-label="弹幕栏预览">
+      <header><span>弹幕栏预览</span><output id="width-readout"></output></header>
+      <section id="panel">
+        <header class="panel-bar">
+          <span class="dot" aria-hidden="true"></span>
+          <strong class="panel-title">弹幕</strong>
+          <span class="source">夜谈电台</span>
+          <span class="connection">已连接</span>
+          <button id="trigger" class="sc-trigger" aria-label="SC 抽屉" aria-expanded="false" aria-controls="drawer"
+                  aria-describedby="drag-help" title="按住向下拖出抽屉，也可以点击打开">
+            SC <span id="expired-count" class="count" aria-hidden="true">3</span><span class="chevron" aria-hidden="true"></span>
+          </button>
+        </header>
+        <section id="drawer" class="drawer" aria-label="醒目留言" hidden>
+          <header class="drawer-head" aria-hidden="true"><strong>醒目留言</strong><span>新 SC 从底部进入 ↑</span></header>
+          <div id="sc-feed" class="sc-feed" tabindex="0" aria-label="SC 时间线">
+            <div id="sc-list" class="sc-list" role="list"></div>
+          </div>
+          <div id="handle" class="resize-rail" role="separator" tabindex="0" aria-label="SC 抽屉高度"
+               aria-orientation="horizontal" aria-controls="drawer" aria-valuemin="0" aria-valuemax="421"
+               aria-valuenow="0" aria-describedby="handle-help">
+            <span class="grip" aria-hidden="true"></span><span class="snap-label">松开收回</span>
+          </div>
+        </section>
+        <section class="chat-region" aria-label="普通弹幕">
+          <ul id="chat" class="chat"></ul>
+          <article id="float" class="float-card" aria-label="原有 SC 展示">
+            <header><b>月光存档 · ¥100</b><span>剩余 01:42</span></header>
+            <p>谢谢今晚的陪伴，最后一首也想听！</p>
+          </article>
+        </section>
+      </section>
+    </section>
+    <aside aria-label="原型设置">
+      <h2>弹幕设置</h2>
+      <label class="switch-field" for="enabled"><span>启用 SC 抽屉</span><input id="enabled" type="checkbox" role="switch" checked></label>
+      <div class="field">
+        <div class="field-head"><label for="column-limit">SC 最大列数</label>
+          <select id="column-limit"><option value="1">1 列</option><option value="2" selected>2 列</option><option value="3">3 列</option></select>
+        </div>
+        <p class="help">栏宽不够时自动减列。新 SC 从左到右填入最下方一行。</p>
+      </div>
+      <div class="field">
+        <div class="field-head"><label for="width-input">预览宽度</label><output id="range-value" for="width-input">700 px</output></div>
+        <input id="width-input" type="range" min="310" max="860" value="700">
+      </div>
+      <div class="field">
+        <p id="drag-help" class="help">按住顶部 SC 按钮向下拖，或点击展开。</p>
+        <p id="handle-help" class="help">底边可调整高度，拖到最小后松手收回。也可用方向键调整，按 Home 收回。</p>
+        <button id="sample" class="sample">加入一条示例 SC</button>
+      </div>
+    </aside>
+  </div>
+</main>
+<script>
+  const historyLimit = 50;
+  const snapHeight = 70;
+  const preferredHeight = 320;
+  const cardMinimum = 224;
+  const cardGap = 8;
+  const samples = [
+    { name: '半杯热茶', price: 30, sent: '21:19', message: '刚进来就听到了喜欢的歌。', remaining: 0 },
+    { name: '青禾', price: 30, sent: '21:28', message: '谢谢今天的歌回，下次见！', remaining: 0 },
+    { name: '月光存档', price: 100, sent: '21:40', message: '谢谢今晚的陪伴，最后一首也想听！', remaining: 102 },
+    { name: '橘子汽水', price: 30, sent: '21:41', message: '这首歌第一次听，已经加进歌单了。', remaining: 0 },
+    { name: '夜航信箱', price: 50, sent: '21:42', message: '下播前来打个卡，今晚辛苦了！', remaining: 58 },
+  ];
+  const chatLines = [
+    ['山雀回信', '刚刚那首歌好听'], ['北岸邮局', '今天也来打卡'],
+    ['泡芙加冰', '这个节奏我喜欢'], ['晚风收件人', '辛苦啦，慢慢来'],
+    ['路过的海盐', '这段可以再听一次吗'], ['一杯乌龙', '我也想听！'],
+    ['夜航信箱', '最后一首是什么呀'], ['月光存档', '晚安前来听一会儿'],
+    ['橘子汽水', '今天气氛太好了'], ['星河漫步', '下次直播见'],
+    ['十六号听众', '记下这首歌了'], ['青禾', '好听！'],
+  ];
+  const $ = id => document.getElementById(id);
+  const panel = $('panel');
+  const drawer = $('drawer');
+  const trigger = $('trigger');
+  const handle = $('handle');
+  const feed = $('sc-feed');
+  const list = $('sc-list');
+  const enable = $('enabled');
+  const columnLimit = $('column-limit');
+  const widthInput = $('width-input');
+  const chat = $('chat');
+  const originalCard = $('float');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let height = 0;
+  let savedHeight = preferredHeight;
+  let grip = null;
+  let releaseAnimation = null;
+  let suppressClick = false;
+  let followEnd = true;
+  let sampleNumber = 0;
+  let originalEntry = samples[2];
+  const maxHeight = () => panel.clientHeight - 44 - 132;
+
+  for (const [user, message] of chatLines) {
+    const line = document.createElement('li');
+    const name = document.createElement('b');
+    name.textContent = user;
+    line.append(name, '：' + message);
+    chat.append(line);
+  }
+
+  function remainingText(entry) {
+    if (!entry.remaining) return '已过期';
+    const minutes = String(Math.floor(entry.remaining / 60)).padStart(2, '0');
+    const seconds = String(entry.remaining % 60).padStart(2, '0');
+    return '剩余 ' + minutes + ':' + seconds;
+  }
+
+  function makeCard(entry) {
+    const card = document.createElement('article');
+    card.className = 'card';
+    card.dataset.state = entry.remaining > 0 ? 'active' : 'expired';
+    card.setAttribute('role', 'listitem');
+    const colors = {
+      30: ['#b3c9fa', '#344665', '#262c3c', '#435477'],
+      50: ['#a0e5e8', '#284d56', '#1e3038', '#3d6572'],
+      100: ['#ffdb88', '#534127', '#2d2923', '#625135'],
+    }[entry.price];
+    ['--ink', '--stamp', '--card-bg', '--card-line'].forEach((key, index) => card.style.setProperty(key, colors[index]));
+    card.innerHTML = '<div class="card-top"><span class="card-icon" aria-hidden="true"></span><div class="card-summary"><b></b><span class="amount"></span></div><time></time></div><p class="card-message"></p><div class="card-meta"><span></span></div>';
+    card.querySelector('.card-icon').textContent = entry.name[0];
+    card.querySelector('b').textContent = entry.name;
+    card.querySelector('.amount').textContent = '¥' + entry.price;
+    card.querySelector('time').textContent = entry.sent;
+    card.querySelector('.card-message').textContent = entry.message;
+    const status = card.querySelector('.card-meta span');
+    status.textContent = remainingText(entry);
+    if (entry.remaining) {
+      const more = document.createElement('button');
+      more.textContent = '+2 秒';
+      more.className = 'extend';
+      more.setAttribute('aria-label', '延长' + entry.name + '的 SC 2 秒');
+      more.addEventListener('click', () => {
+        entry.remaining += 2;
+        status.textContent = remainingText(entry);
+        if (entry === originalEntry) showOriginalCard(entry);
+      });
+      status.after(more);
+    }
+    return card;
+  }
+
+  function showOriginalCard(entry) {
+    originalEntry = entry;
+    originalCard.querySelector('b').textContent = entry.name + ' · ¥' + entry.price;
+    originalCard.querySelector('header span').textContent = remainingText(entry);
+    originalCard.querySelector('p').textContent = entry.message;
+  }
+
+  function refreshColumns() {
+    const width = panel.getBoundingClientRect().width;
+    const room = panel.clientWidth - 40;
+    const fit = Math.max(1, Math.floor((room + cardGap) / (cardMinimum + cardGap)));
+    list.style.setProperty('--columns', Math.min(Number(columnLimit.value), fit));
+    $('width-readout').textContent = Math.round(width) + ' px';
+    if (followEnd) feed.scrollTop = feed.scrollHeight;
+  }
+
+  function setHeight(value, dragging = false) {
+    height = Math.round(Math.min(Math.max(value, 0), maxHeight()));
+    drawer.hidden = height === 0;
+    drawer.style.height = height + 'px';
+    drawer.dataset.snap = String(dragging && height <= snapHeight);
+    trigger.setAttribute('aria-expanded', String(height > 0));
+    handle.setAttribute('aria-valuenow', height);
+    handle.setAttribute('aria-valuemax', maxHeight());
+    originalCard.hidden = height > 0;
+    if (followEnd) feed.scrollTop = feed.scrollHeight;
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  function interruptRelease() {
+    if (releaseAnimation) {
+      releaseAnimation.cancel();
+      releaseAnimation = null;
+    }
+  }
+
+  function closeDrawer(animate = false) {
+    interruptRelease();
+    if (drawer.contains(document.activeElement) && !trigger.hidden) trigger.focus({ preventScroll: true });
+    if (!animate || reduceMotion.matches || !height) {
+      setHeight(0);
+      return;
+    }
+    const animation = drawer.animate(
+      [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(-10px)' }],
+      { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
+    );
+    releaseAnimation = animation;
+    animation.onfinish = () => {
+      if (releaseAnimation !== animation) return;
+      setHeight(0);
+      interruptRelease();
+    };
+  }
+
+  function attachDrag(target) {
+    target.addEventListener('pointerdown', event => {
+      if (!enable.checked || grip || event.button !== 0) return;
+      interruptRelease();
+      suppressClick = false;
+      grip = { id: event.pointerId, y: event.clientY, startHeight: height, moved: false };
+      target.setPointerCapture(event.pointerId);
+    });
+    target.addEventListener('pointermove', event => {
+      if (grip?.id !== event.pointerId) return;
+      const offset = event.clientY - grip.y;
+      if (!grip.moved && Math.abs(offset) < 6) return;
+      grip.moved = true;
+      setHeight(Math.max(25, grip.startHeight + offset), true);
+    });
+    target.addEventListener('pointerup', event => {
+      if (grip?.id !== event.pointerId) return;
+      const moved = grip.moved;
+      grip = null;
+      if (!moved) return;
+      suppressClick = true;
+      if (height <= snapHeight) closeDrawer(true);
+      else {
+        savedHeight = height;
+        setHeight(height);
+      }
+    });
+    target.addEventListener('pointercancel', event => {
+      if (grip?.id !== event.pointerId) return;
+      const startHeight = grip.startHeight;
+      grip = null;
+      setHeight(startHeight);
+    });
+  }
+
+  attachDrag(trigger);
+  attachDrag(handle);
+  trigger.addEventListener('click', event => {
+    if (suppressClick && event.detail !== 0) {
+      suppressClick = false;
+      return;
+    }
+    if (releaseAnimation) {
+      interruptRelease();
+      setHeight(savedHeight);
+    } else if (height) closeDrawer(event.detail !== 0);
+    else setHeight(savedHeight);
+  });
+  handle.addEventListener('keydown', event => {
+    const delta = { ArrowUp: -24, ArrowDown: 24 }[event.key];
+    if (!delta && event.key !== 'Home') return;
+    event.preventDefault();
+    if (event.key === 'Home' || height + delta < snapHeight) closeDrawer();
+    else {
+      setHeight(height + delta);
+      savedHeight = height;
+    }
+  });
+  feed.addEventListener('scroll', () => {
+    followEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight <= 2;
+  });
+  enable.addEventListener('change', () => {
+    closeDrawer();
+    trigger.hidden = !enable.checked;
+    columnLimit.disabled = !enable.checked;
+    $('sample').disabled = !enable.checked;
+  });
+  columnLimit.addEventListener('change', refreshColumns);
+  widthInput.addEventListener('input', () => {
+    panel.style.setProperty('--preview-width', widthInput.value + 'px');
+    $('range-value').textContent = widthInput.value + ' px';
+    refreshColumns();
+  });
+  $('sample').addEventListener('click', () => {
+    const entry = { name: '新听众 ' + ++sampleNumber, price: 50, sent: '21:' + String(42 + sampleNumber).padStart(2, '0'),
+      message: '来补一条留言，今晚辛苦啦！', remaining: 60 };
+    list.append(makeCard(entry));
+    showOriginalCard(entry);
+    if (followEnd) feed.scrollTop = feed.scrollHeight;
+  });
+  for (const entry of samples) list.append(makeCard(entry));
+  const expired = samples.filter(entry => !entry.remaining).length;
+  $('expired-count').textContent = expired;
+  trigger.title = '按住向下拖出抽屉 · 已过期 ' + expired + ' / ' + historyLimit;
+  new ResizeObserver(refreshColumns).observe(panel);
+  if (new URLSearchParams(location.search).has('open')) setHeight(savedHeight);
+  refreshColumns();
+</script>
+</html>

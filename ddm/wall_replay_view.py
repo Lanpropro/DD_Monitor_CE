@@ -245,8 +245,10 @@ class TileReplayView(QObject):
         old_lease = self._lease
         self._lease = self._recorder.pin_parts([clip.path for clip in self._media.clips])
         try:
-            self.player.play(self._media.media_url())
+            options = (f'start={position - self._media.start:.6f}',) if continuous else ()
+            self.player.play(self._media.media_url(), options=options)
             self.player.set_paused(True)
+            self._seek_started = continuous
         except (OSError, RuntimeError):
             self.failed.emit()
             return

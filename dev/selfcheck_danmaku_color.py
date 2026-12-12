@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEventLoop, QTimer, Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -225,9 +225,12 @@ def check_quick_pixels(app):
             image = overlay._comment_renderer()._render_text('RGB TEST', QColor(color))
             identifier = layer.add(group, image, 20, 20,
                                    image.width() / image.devicePixelRatioF(),
-                                   image.height() / image.devicePixelRatioF())
+                                   image.height() / image.devicePixelRatioF(), speed=100)
             layer.show()
-            QTest.qWait(150)
+            # Deliver native render events through a Qt loop that releases the GIL.
+            loop = QEventLoop()
+            QTimer.singleShot(150, loop.quit)
+            loop.exec()
             frame = layer.window.grabWindow()
             assert not frame.isNull() and has_color(frame, color), ('Quick texture color', color)
             layer.remove(identifier)

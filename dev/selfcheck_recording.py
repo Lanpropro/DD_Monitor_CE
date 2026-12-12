@@ -28,6 +28,7 @@ from ddm.auto_recording import AutoRecording
 from ddm.encoders import HARDWARE_ENCODERS, SOFTWARE_ENCODER, resolve_encoder
 from ddm.recording import (RecordingManager, ffmpeg_path, input_args, output_path,
                            safe_name, segment_args, _Session)  # noqa: E402
+from ddm.recording_session import BackgroundRecordingSource
 
 #: 硬件编码器名字集合；断言不能写死 libx264 —— 本机可能真的用上显卡。
 ENCODER_NAMES = {encoder for encoder, _args in HARDWARE_ENCODERS.values()} | {SOFTWARE_ENCODER}
@@ -39,6 +40,7 @@ def isolated_window_tasks():
     with tempfile.TemporaryDirectory(prefix="ddm-record-window-") as temp, ExitStack() as stack:
         stack.enter_context(patch("ddm.config.DATA_ROOT", temp))
         stack.enter_context(patch("ddm.images.REPO", temp))
+        stack.enter_context(patch("ddm.plugins.DEFAULT_PLUGINS_DIR", str(Path(temp) / "plugins")))
         stack.enter_context(patch("ddm.plugins.PluginManager.load"))
         stack.enter_context(patch.dict(os.environ, DDM_SETTINGS_PROCESS="0"))
         for name in ("start_all", "start_tile", "refresh_status", "refresh_stats", "refresh_account",
@@ -191,13 +193,58 @@ def check_live_flv_timestamps(ffmpeg):
             thread.join()
 
 
-def check_background_recording(app, root, source):
-    folder = root / 'background'
+def check_recording_rotation_settings(root):
+    tile = FakeTile('手动', '1001', '')
+    background = BackgroundRecordingSource(tile.room, None, recording_mode='normal')
+    settings = {'recording_segment_minutes': 2}
+    manager = RecordingManager(settings)
+    try:
+        with patch.object(manager, '_check_space'), patch.object(manager, '_end_process') as end_process, \
+                patch('ddm.recording.time.monotonic') as clock:
+            for source in (tile, background):
+                for mode, enabled, rotates in (('normal', None, True), ('normal', True, True),
+                                               ('normal', False, False), ('both', False, False),
+                                               ('clip', False, True)):
+                    options = dict(settings)
+                    if enabled is not None:
+                        options['recording_segment_enabled'] = enabled
+                    session = _Session(source, options, True, root)
+                    session.recording_mode = mode
+                    session.process = FakeProcess()
+                    session.started_at = session.output_started_at = 10
+                    manager.sessions[source] = session
+                    clock.return_value = 129
+                    manager._poll()
+                    assert not session.rotating
+                    clock.return_value = 130
+                    manager._poll()
+                    assert session.rotating is rotates, (source, mode, enabled)
+                    assert end_process.call_count == int(rotates)
+                    end_process.reset_mock()
+                    del manager.sessions[source]
+            cache = _Session(tile, settings, False, root)
+            manager.sessions[tile] = cache
+            manager.settings = {'recording_segment_enabled': False, 'recording_segment_minutes': 5}
+            assert manager.start(tile, recording=True)
+            assert cache.settings['recording_segment_enabled'] is False
+            assert cache.settings['recording_segment_minutes'] == 5
+            del manager.sessions[tile]
+    finally:
+        manager.sessions.clear()
+        manager.shutdown()
+    print('PASS: 普通录制按开关与时长分段，切片独立，回放缓存升级使用最新设置')
+
+
+def check_background_recording(app, root, source, *, offline):
+    folder = root / ('background-offline' if offline else 'background-stop')
     settings = dict(DEFAULT_SETTINGS, recording_dir=str(folder), recording_min_free_mb=256,
+                    recording_format='mkv', recording_segment_enabled=False, recording_segment_minutes=1,
                     streamer_defaults={'fixture:1001': {'name': '后台测试', 'auto_record': True,
+                                                         'auto_record_mode': 'normal' if offline else None,
                                                          'recording': {'qn': 720, 'label': '720P'}}})
     launched = []
     verified = []
+    live = True
 
     class TestPlatform:
         def play_url(self, room_id, quality):
@@ -209,7 +256,7 @@ def check_background_recording(app, root, source):
 
         def rooms_status(self, room_ids):
             verified.extend(room_ids)
-            return {room_id: {'live': False} for room_id in room_ids}
+            return {room_id: {'live': live} for room_id in room_ids}
 
     host = QObject()
     host.settings = settings
@@ -228,36 +275,60 @@ def check_background_recording(app, root, source):
     recorder.backgroundTransition.connect(lambda event, room: transitions.append((event, room['room_id'])))
     recorder.changed.connect(lambda source: activity.append(any(
         session.started_at and not session.stopping for session in recorder.sessions.values())))
-    try:
-        status = {'fixture:1001': {'live': True, 'uid': '123', 'face': 'https://fixture.invalid/avatar.jpg'}}
-        assert auto.apply_status(status) == {'fixture:1001': status['fixture:1001']['face']}
-        assert auto.room_details['fixture:1001']['uid'] == '123'
-        assert auto.apply_status(status) == {}
-        auto.apply_status({'fixture:1001': {'live': True}})
-        session, = recorder.sessions.values()
-        assert until(app, lambda: session.retry_at > 0), '流结束后等下播状态，保留已录分段'
-        assert launched == [('fixture:1001', 720)], '状态重复上报时按配置画质只取流一次'
-        assert transitions == [('started', 'fixture:1001')]
-        assert activity == [False, True], '头像圆环在录制进程启动后才变红'
-        auto.apply_status({'fixture:1001': {'live': False, 'live_known': False}})
-        assert auto.source_for('fixture:1001') is session.tile
-        assert until(app, lambda: any(text.startswith('已保存录制：') for text, _ in notices))
-        assert verified == ['fixture:1001'], '续录前单独确认下播'
-        auto.apply_status(status)
-        assert launched == [('fixture:1001', 720)], '下播确认后旧的开播状态不得重新取流'
-        assert auto.source_for('fixture:1001') is None
-        auto.apply_status({'fixture:1001': {'live': False}})
-        assert 'fixture:1001' not in auto.attempted, '常规下播确认后解除本场标记'
-        assert transitions == [('started', 'fixture:1001'), ('stopped_offline', 'fixture:1001')]
-        assert activity[-1] is False
-        result, = folder.glob('*.mp4')
-        assert result.stat().st_size > 0 and not recorder.sessions
-        _run_text([ffmpeg_path(settings), '-v', 'error', '-i', str(result), '-f', 'null', '-'])
-        print('PASS: 独立后台录制确认下播后保存，结果可以完整解码')
-    finally:
-        host._closing = True
-        recorder.shutdown()
-        assert until(app, lambda: not host._resolvers_running)
+    with patch('ddm.recording.input_args', side_effect=lambda url, headers: ['-re', *input_args(url, headers)]), \
+            patch.object(recorder, '_export', wraps=recorder._export) as export:
+        try:
+            status = {'fixture:1001': {'live': True, 'uid': '123', 'face': 'https://fixture.invalid/avatar.jpg'}}
+            assert auto.apply_status(status) == {'fixture:1001': status['fixture:1001']['face']}
+            assert auto.room_details['fixture:1001']['uid'] == '123'
+            assert auto.apply_status(status) == {}
+            auto.apply_status({'fixture:1001': {'live': True}})
+            session, = recorder.sessions.values()
+            assert until(app, lambda: session.process is not None and session.process.poll() is None)
+            session.output_started_at -= 61
+            recorder._poll()
+            assert not session.rotating, '后台普通录制达到分段时长后应继续写入'
+            assert until(app, lambda: session.retry_at > 0)
+            assert launched == [('fixture:1001', 720)]
+            assert transitions == [('started', 'fixture:1001')]
+            assert activity == [False, True], '头像圆环在录制进程启动后才变红'
+            first_parts = session.finished_parts()
+            assert first_parts and all(part.suffix == '.mkv' for part in first_parts)
+            auto.apply_status({'fixture:1001': {'live': False, 'live_known': False}})
+            assert auto.source_for('fixture:1001') is session.tile
+
+            session.retry_at = time.monotonic() - 1
+            assert until(app, lambda: session.chunk == 2 and session.retry_at > 0)
+            assert launched == [('fixture:1001', 720)] * 2
+            parts = session.finished_parts()
+            assert parts[:len(first_parts)] == first_parts and len(parts) > len(first_parts)
+            assert not export.called and not list(folder.glob('*.mkv'))
+            if offline:
+                live = False
+                session.retry_at = time.monotonic() - 1
+            else:
+                recorder.stop(session.tile)
+            assert until(app, lambda: any(text.startswith('已保存录制：') for text, _ in notices))
+            export.assert_called_once_with(session, parts, full=True)
+            assert verified == ['fixture:1001'] * (2 if offline else 1)
+            auto.apply_status(status)
+            assert len(launched) == 2, '本场停录后旧的开播状态不得重新取流'
+            assert auto.source_for('fixture:1001') is None
+            auto.apply_status({'fixture:1001': {'live': False}})
+            assert 'fixture:1001' not in auto.attempted
+            if offline:
+                assert transitions == [('started', 'fixture:1001'), ('stopped_offline', 'fixture:1001')]
+            assert activity[-1] is False
+            result, = folder.glob('*.mkv')
+            assert result.stat().st_size > 0 and not recorder.sessions
+            assert not list((folder / 'replays').glob('*.mkv'))
+            assert not list((folder / '.ddm-parts').glob('*.mkv'))
+            _run_text([ffmpeg_path(settings), '-v', 'error', '-i', str(result), '-f', 'null', '-'])
+        finally:
+            host._closing = True
+            recorder.shutdown()
+            assert until(app, lambda: not host._resolvers_running)
+    print(f'PASS: 后台普通录制跨时长和断流，{"下播" if offline else "手动停录"}时保存一个 MKV')
 
 
 def check_codec_switch_queue():
@@ -535,7 +606,9 @@ def main():
                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
                    "-t", "2", "-c:v", "mpeg4", "-c:a", "aac", str(source)]
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
-        check_background_recording(app, root, source)
+        check_recording_rotation_settings(root)
+        for offline in (True, False):
+            check_background_recording(app, root, source, offline=offline)
         bundled = root / "ffmpeg.exe"
         bundled.write_bytes(b"test")
         with patch("ddm.recording.config.REPO", str(root)):

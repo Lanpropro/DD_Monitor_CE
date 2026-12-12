@@ -1,11 +1,13 @@
 """Fetch a single official bulletin once per application launch."""
 import json
 import re
+from urllib.parse import urljoin, urlsplit
 
 from PySide6.QtCore import QObject, QUrl, Slot
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from .notice_dialog import NoticeDialog
+from .online_tasks import OnlineTask
+from .release_repository import session
 from .result_notice import show_result
 
 
@@ -36,36 +38,60 @@ def parse_announcement(payload):
     return key, title, body, url
 
 
+def _check_redirect(response, **_kwargs):
+    if response.is_redirect and urlsplit(response.url).scheme == "https":
+        target = urljoin(response.url, response.headers["Location"])
+        if urlsplit(target).scheme != "https":
+            response.close()
+            raise ValueError("Official announcement redirected to a non-HTTPS URL")
+
+
+def _fetch_announcement(url, cancelled):
+    if cancelled():
+        return None
+    with session() as client, client.get(url, headers={"Accept": "application/json"},
+                                        stream=True, timeout=5, hooks={"response": _check_redirect}) as response:
+        response.raise_for_status()
+        length = response.headers.get("Content-Length", "")
+        if length.isdecimal() and int(length) > MAX_RESPONSE_BYTES:
+            return None
+        payload = bytearray()
+        for chunk in response.iter_content(4096):
+            if cancelled() or len(payload) + len(chunk) > MAX_RESPONSE_BYTES:
+                return None
+            payload.extend(chunk)
+    return parse_announcement(payload)
+
+
 class OfficialAnnouncement(QObject):
     def __init__(self, host):
         super().__init__(host)
         self.host = host
-        self.network = QNetworkAccessManager(self)
-        self.network.finished.connect(self.finished)
-        request = QNetworkRequest(QUrl(ANNOUNCEMENT_URL))
-        request.setTransferTimeout(5000)
-        request.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.NoLessSafeRedirectPolicy)
-        self.reply = self.network.get(request)
-        self.reply.downloadProgress.connect(self._limit_response)
-
-    def _limit_response(self, received, total):
-        if max(received, total) > MAX_RESPONSE_BYTES:
-            self.cancel()
+        url = ANNOUNCEMENT_URL
+        self.task = OnlineTask(lambda cancelled, _progress: _fetch_announcement(url, cancelled), None, self)
+        self.task.succeeded.connect(self._ready)
+        self.task.finished.connect(self._finished)
+        self.task.start()
 
     def cancel(self):
-        if self.reply is not None and self.reply.isRunning():
-            self.reply.abort()
+        task, self.task = self.task, None
+        if task is not None:
+            task.requestInterruption()
+            # The window is already hidden. Join before Qt destroys its child thread.
+            task.wait()
 
-    @Slot(QNetworkReply)
-    def finished(self, reply):
-        self.reply = None
-        try:
-            if not self.host._closing and reply.error() == QNetworkReply.NoError:
-                announcement = parse_announcement(bytes(reply.readAll()))
-                if announcement is not None:
-                    self.deliver(announcement)
-        finally:
-            reply.deleteLater()
+    @Slot(object)
+    def _ready(self, result):
+        task, announcement = result
+        if task is self.task and announcement is not None and not self.host._closing:
+            self.deliver(announcement)
+
+    @Slot()
+    def _finished(self):
+        task = self.sender()
+        if task is self.task:
+            self.task = None
+        task.deleteLater()
 
     def deliver(self, announcement):
         key, title, body, url = announcement

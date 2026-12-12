@@ -23,10 +23,12 @@ SHORTCUT_ACTIONS = [
     ("layout_grow", "等比放大鼠标所在的自定义布局直播格", "Ctrl+WheelUp"),
     ("layout_shrink", "等比缩小鼠标所在的自定义布局直播格", "Ctrl+WheelDown"),
     # Keep the saved action IDs from the original portrait-only shortcuts.
-    ("layout_portrait_tall", "增加鼠标所在直播格的高度，保持宽度", "Alt+WheelUp"),
-    ("layout_portrait_short", "减少鼠标所在直播格的高度，保持宽度", "Alt+WheelDown"),
+    ("layout_portrait_tall", "增加鼠标所在直播格或弹幕格的高度，保持宽度", "Alt+WheelUp"),
+    ("layout_portrait_short", "减少鼠标所在直播格或弹幕格的高度，保持宽度", "Alt+WheelDown"),
     ("drawing_delete", "移除画板上选中的格子", "Del"),
     ("drawing_delete_alt", "移除选中格子的第二个按键", "Backspace"),
+    ("drawing_copy", "复制画板上选中的格子", "Ctrl+C"),
+    ("drawing_paste", "粘贴已复制的格子到画板", "Ctrl+V"),
     ("drawing_group", "将选中的格子组合在一起", "Ctrl+G"),
     ("drawing_ungroup", "取消选中格子的组合", "Ctrl+Shift+G"),
     ("drawing_cancel", "取消当前绘制操作或清除选区", "Esc"),
@@ -71,6 +73,24 @@ def wheel_action_step(shortcuts, actions, pressed, delta):
 
 def wheel_volume_step(value, default=DEFAULT_WHEEL_VOLUME_STEP):
     return value if type(value) is int and 1 <= value <= 100 else default
+
+
+def volume_wheel_delta(event, settings=None, shortcuts=None):
+    angle = event.angleDelta().y()
+    delta = angle or event.pixelDelta().y()
+    if not delta:
+        return 0
+    settings = settings or {}
+    modifiers = event.modifiers()
+    if modifiers:
+        action = 'volume_up' if delta > 0 else 'volume_down'
+        binding = (shortcuts or {}).get(action, DEFAULT_SHORTCUTS[action])
+        if not matches_wheel(binding, modifiers, delta):
+            return 0
+        step = wheel_volume_step(settings.get('wheel_volume_step'))
+    else:
+        step = wheel_volume_step(settings.get('hover_wheel_volume_step'), DEFAULT_HOVER_WHEEL_VOLUME_STEP)
+    return (step if delta > 0 else -step) * max(1, abs(angle) // 120)
 
 
 def configured_shortcuts(saved, *, migrate_screenshot=False):

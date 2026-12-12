@@ -359,7 +359,7 @@ class PaneDanmaku:
         panel.tileDropped.connect(lambda rid, point: self.tile_dropped(panel, rid, point))
         panel.setProperty('paneMenuInstalled', True)
 
-    def open_for_tile(self, tile):
+    def open_for_tile(self, tile, *, position=None):
         if not tile.isVisible() or not tile.room.get('room_id'):
             return
         pinned = self.wall.fullscreen_tile is tile
@@ -377,7 +377,7 @@ class PaneDanmaku:
                 return
         for panel in self.rendered():
             if panel.isVisible() and self.target(panel) is tile:
-                self.toggle_floating(panel, pinned=pinned)
+                self.toggle_floating(panel, pinned=pinned, position=position)
                 return
 
         from .danmaku_widgets import DanmakuPanel
@@ -385,12 +385,13 @@ class PaneDanmaku:
         self._install_panel_menu(panel)
         self.wall.danmakuPanelCreated.emit(panel)
         size = tile.size().boundedTo(QSize(360, 480))
-        window = self._open_window(panel, None, QRect(tile.mapToGlobal(QPoint()), size), {}, tile)
+        window = self._open_window(panel, None, QRect(tile.mapToGlobal(QPoint()), size), {}, tile,
+                                   position=position)
         window.pin.setChecked(pinned)
         window.show()
         self.wall.floatingDanmakuChanged.emit()
 
-    def toggle_floating(self, panel, *, pinned=False):
+    def toggle_floating(self, panel, *, pinned=False, position=None):
         if panel in self.floating:
             self.return_floating(panel)
             return
@@ -405,7 +406,8 @@ class PaneDanmaku:
         released = {index: bindings[index] for index in group} if reuse else {}
         rect = QRect(panel.mapToGlobal(QPoint()), panel.size())
         slot = None if reuse else DanmakuFloatSlot(self.wall, lambda: self.return_floating(panel))
-        window = self._open_window(panel, cell, rect, released, self.target(panel), slot, () if reuse else group)
+        window = self._open_window(panel, cell, rect, released, self.target(panel), slot, () if reuse else group,
+                                   position=position)
         if released:
             self.apply({index: source for index, source in bindings.items() if index not in released})
         else:
@@ -414,8 +416,8 @@ class PaneDanmaku:
         window.show()
         self.wall.paneConfigurationChanged.emit()
 
-    def _open_window(self, panel, cell, rect, released, source, slot=None, reserved=()):
-        window = self._create_floating_window(rect)
+    def _open_window(self, panel, cell, rect, released, source, slot=None, reserved=(), *, position=None):
+        window = self._create_floating_window(rect, position=position)
         border = self.wall._pane_borders.pop(panel, None)
         if border is not None:
             border.hide()
@@ -427,9 +429,9 @@ class PaneDanmaku:
         window.attach_panel(panel)
         return window
 
-    def _create_floating_window(self, rect):
+    def _create_floating_window(self, rect, *, position=None):
         from .danmaku_float_window import DanmakuFloatWindow
-        window = DanmakuFloatWindow(self.wall.window(), self, rect)
+        window = DanmakuFloatWindow(self.wall.window(), self, rect, position=position)
         window.returnRequested.connect(lambda: self._return_window(window))
         tile = self.wall.fullscreen_tile
         if tile is not None:
@@ -670,10 +672,50 @@ class PaneDanmaku:
                 elif tile is second:
                     bindings[cell] = first
 
-    def move(self, cell, tile):
+    def convert_free_video(self, cell):
+        wall = self.wall
+        page = wall.free_page.video_as_chat(cell)
+        wall._cancel_border_drag()
+        # Keep the backing tile behind active video slots, as in a smaller free layout.
+        tile = wall.tiles.pop(cell)
+        wall.tiles.insert(page.video_count, tile)
+        tile.hide()
+        wall.layout_control.commit_free_page(page)
+        return self.panels.get(len(page.panes) - 1)
+
+    def shift_free_video_slots(self, count):
+        self.panels = {cell + count: panel for cell, panel in self.panels.items()}
+        for entry in self.floating.values():
+            if entry.cell is not None:
+                entry.cell += count
+                entry.reserved = tuple(cell + count for cell in entry.reserved)
+
+    def can_drag_to_tile(self, panel, tile):
+        cell, destination = self.panel_cell(panel), self.cell_for_tile(tile)
+        if cell is None or destination is None or destination in self.bindings():
+            return False
         if self.wall.free_page:
-            return
+            return self._free_exchange(cell, destination) is not None
+        return True
+
+    def _free_exchange(self, cell, destination):
+        if destination is None or self.panels.get(cell) in self.floating:
+            return None
+        wall = self.wall
+        displayed = wall.layout_control.free_presentation(wall._corner_area())
+        if candidate := displayed.exchanged(cell, destination):
+            return candidate, displayed is not wall.free_page
+        return None
+
+    def move(self, cell, tile):
+        wall = self.wall
         destination = self.cell_for_tile(tile)
+        if wall.free_page:
+            if exchange := self._free_exchange(cell, destination):
+                candidate, collapsed = exchange
+                wall._cancel_border_drag()
+                wall.layout_control.commit_free_geometry(candidate, collapsed=collapsed)
+            return
         bindings = dict(self.bindings())
         if cell not in bindings or destination is None or destination in bindings:
             return
@@ -684,15 +726,18 @@ class PaneDanmaku:
         self.apply(bindings, exchange=(cell, destination))
         self.wall.paneConfigurationChanged.emit()
 
+    def tile_drop_swaps(self, panel):
+        key = 'danmaku_drag_linked_swap' if self.target(panel) is not None else 'danmaku_drag_unlinked_swap'
+        settings = getattr(self.wall.window(), 'settings', {})
+        return not self.wall.free_page and panel not in self.floating and settings.get(key, False)
+
     def tile_dropped(self, panel, room_id, point):
         bindings = self.bindings()
         tile = next((tile for cell, tile in self.cell_tiles().items()
                      if cell not in bindings and str(tile.room.get('room_id') or '') == room_id), None)
         if tile is None:
             return
-        key = 'danmaku_drag_linked_swap' if self.target(panel) is not None else 'danmaku_drag_unlinked_swap'
-        settings = getattr(self.wall.window(), 'settings', {})
-        if not self.wall.free_page and panel not in self.floating and settings.get(key, False):
+        if self.tile_drop_swaps(panel):
             if (cell := self.cell_at(panel, point)) is not None:
                 self.move(cell, tile)
         else:
@@ -793,12 +838,29 @@ class PaneDanmaku:
 
     def create_menu(self, cell):
         menu = QMenu(self.wall)
-        if self.wall.free_page or cell not in range(len(self.wall._cells())):
+        if (page := self.wall.free_page) is not None:
+            if cell in page.sources and not page.panes[cell].locked:
+                exchange = self.free_exchange_menu(cell, menu)
+                if not exchange.isEmpty():
+                    menu.addMenu(exchange)
+            return menu
+        if cell not in range(len(self.wall._cells())):
             return menu
         if cell in self.bindings():
             label = '移除弹幕格' if self.wall.snap_grid.size else '恢复直播画面'
             menu.addAction(label, lambda: self.request(cell, video=True))
         return menu
+
+    def free_exchange_menu(self, cell, parent):
+        page = self.wall.layout_control.free_presentation(self.wall._corner_area())
+        exchange = QMenu('与画面格换位', parent)
+        for i, tile in self.cell_tiles().items():
+            if page.exchanged(cell, i) is not None:
+                pane = page.panes[i]
+                name = tile.room.get('uname') or tile.room.get('label') or ''
+                label = f'{pane.label} · {name}' if name else pane.label
+                exchange.addAction(label, lambda tile=tile: self.move(cell, tile))
+        return exchange
 
     def request(self, cell, source=None, *, video=False):
         if not video and source not in (None, -1) and not is_live_danmaku_source(source.room):

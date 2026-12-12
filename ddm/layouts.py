@@ -47,18 +47,20 @@ LAYOUTS: list[dict] = [
     {"id": "4x4", "name": "十六分", "spec": (4, 4, even_cells(4, 4))},
     # ---- 大带小：一（两）路主画面 + 若干小画面（菜单里在这一段前换行加小标题）----
     {"id": "main2", "name": "主画面 + 2 小", "spec": main_plus_side(2),
-     "section": "大带小"},
+     "section": "大带小", "main_cells": (0,)},
     {"id": "left2_right1", "name": "2 小 + 主画面（镜像）",
      "hint": "主画面在右、两路小画面在左：和「主画面 + 2 小」左右相反",
-     "spec": (2, 2, [(0, 0, 1, 1), (1, 0, 1, 1), (0, 1, 2, 1)])},
-    {"id": "main3", "name": "主画面 + 3 小", "spec": main_plus_side(3)},
-    {"id": "main4", "name": "主画面 + 4 小", "spec": main_plus_side(4)},
+     "spec": (2, 2, [(0, 0, 1, 1), (1, 0, 1, 1), (0, 1, 2, 1)]), "main_cells": (2,)},
+    {"id": "main3", "name": "主画面 + 3 小", "spec": main_plus_side(3), "main_cells": (0,)},
+    {"id": "main4", "name": "主画面 + 4 小", "spec": main_plus_side(4), "main_cells": (0,)},
     {"id": "top1_2", "name": "上主画面 + 下 2 小",
-     "spec": (2, 2, [(0, 0, 1, 2), (1, 0, 1, 1), (1, 1, 1, 1)])},
+     "spec": (2, 2, [(0, 0, 1, 2), (1, 0, 1, 1), (1, 1, 1, 1)]), "main_cells": (0,)},
     {"id": "corner", "name": "主画面 + 5 小环绕",
-     "spec": (3, 3, [(0, 0, 2, 2), (0, 2, 1, 1), (1, 2, 1, 1), (2, 0, 1, 1), (2, 1, 1, 1), (2, 2, 1, 1)])},
+     "spec": (3, 3, [(0, 0, 2, 2), (0, 2, 1, 1), (1, 2, 1, 1), (2, 0, 1, 1), (2, 1, 1, 1), (2, 2, 1, 1)]),
+     "main_cells": (0,)},
     {"id": "two_rows", "name": "双主画面 + 4 小",
-     "spec": (4, 3, [(0, 0, 2, 2), (2, 0, 2, 2)] + [(row, 2, 1, 1) for row in range(4)])},
+     "spec": (4, 3, [(0, 0, 2, 2), (2, 0, 2, 2)] + [(row, 2, 1, 1) for row in range(4)]),
+     "main_cells": (0, 1)},
 ]
 
 
@@ -73,18 +75,18 @@ CUSTOM_GRID_LAYOUTS: list[dict] = [
 DANMAKU_LAYOUTS: list[dict] = [
     {"id": "dm_pair", "name": "主画面 + 弹幕",
      "hint": "左边一路直播，右边整格给弹幕",
-     "spec": (1, 5, [(0, 0, 1, 4), (0, 4, 1, 1)]), "danmaku": 1},
+     "spec": (1, 5, [(0, 0, 1, 4), (0, 4, 1, 1)]), "danmaku": 1, "main_cells": (0,)},
     {"id": "dm_top", "name": "上 1 大 + 小 + 弹幕",
-     "spec": (2, 2, [(0, 0, 1, 2), (1, 0, 1, 1), (1, 1, 1, 1)]), "danmaku": 2},
+     "spec": (2, 2, [(0, 0, 1, 2), (1, 0, 1, 1), (1, 1, 1, 1)]), "danmaku": 2, "main_cells": (0,)},
     {"id": "dm_main2", "name": "主画面 + 1 小 + 弹幕",
-     "spec": danmaku_side(2), "danmaku": 2},
+     "spec": danmaku_side(2), "danmaku": 2, "main_cells": (0,)},
     {"id": "dm_main3", "name": "主画面 + 2 小 + 弹幕",
-     "spec": danmaku_side(3), "danmaku": 3},
+     "spec": danmaku_side(3), "danmaku": 3, "main_cells": (0,)},
     {"id": "dm_main4", "name": "主画面 + 3 小 + 弹幕",
-     "spec": danmaku_side(4), "danmaku": 4},
+     "spec": danmaku_side(4), "danmaku": 4, "main_cells": (0,)},
     {"id": "dm_left", "name": "弹幕在左 + 主画面 + 2 小",
      "spec": (2, 3, [(0, 0, 2, 1), (0, 1, 2, 1), (0, 2, 1, 1), (1, 2, 1, 1)]),
-     "danmaku": 0},
+     "danmaku": 0, "main_cells": (1,)},
 ]
 
 
@@ -133,6 +135,7 @@ def _portrait_layouts() -> tuple[list[dict], list[dict]]:
             "hint": "竖屏：主画面按 16:9 占满宽度，小画面填满下面",
             "spec": (rows, columns, cells),
             "portrait": "stack",
+            "main_cells": (0,),
         })
         rows, columns, cells, danmaku_index = portrait_danmaku_cells(small)
         with_danmaku.append({
@@ -141,6 +144,7 @@ def _portrait_layouts() -> tuple[list[dict], list[dict]]:
             "hint": "竖屏：主画面 + 小画面，弹幕占最底下一条",
             "spec": (rows, columns, cells),
             "portrait": "stack",
+            "main_cells": (0,),
             "danmaku": danmaku_index,
         })
     return plain, with_danmaku

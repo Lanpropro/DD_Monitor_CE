@@ -152,7 +152,7 @@ class PictureInPictureWindow(QWidget):
         self._reorder_drag = None
         self._live_resize = None
         self._live_move = None
-        from .picture_in_picture_audio import AudioFeedback, PictureInPictureAudio
+        from .picture_in_picture_audio import PictureInPictureAudio
         self.audio_tools = QWidget(self, Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         self.audio_tools.setAttribute(Qt.WA_TranslucentBackground)
         self.audio_tools.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -160,7 +160,6 @@ class PictureInPictureWindow(QWidget):
         self.audio_button = PictureInPictureButton('audio', '画中画音量', self.audio_tools)
         self.audio_button.setCheckable(True)
         self.audio_panel = PictureInPictureAudio(self)
-        self.audio_feedback = AudioFeedback(self)
         self.audio_button.clicked.connect(self.audio_panel.toggle)
         self._pending_geometry = None
         self._geometry_timer = QTimer(self)
@@ -358,11 +357,11 @@ class PictureInPictureWindow(QWidget):
                 self._rounding_hwnd = hwnd
                 self._native_rounding = _dwm_set(hwnd, 33, 2) == 0
                 _dwm_set(hwnd, 34, 0xFFFFFFFE)
-        # DWM smooths the outer corners even with rectangular holes. Including a
-        # polygonal corner in the window region cuts its antialiased pixels off.
-        if self._native_rounding:
-            region = self._pane_region if self._has_pane_gaps else QRegion()
-        if self.mask() != region:
+        # A filled rectangular layout can use DWM's antialiased corners.
+        if self._native_rounding and not self._has_pane_gaps:
+            if not self.mask().isEmpty():
+                self.clearMask()
+        elif self.mask() != region:
             self.setMask(region)
 
     def showEvent(self, event):
@@ -392,7 +391,6 @@ class PictureInPictureWindow(QWidget):
     def hide_audio(self):
         self.audio_tools.hide()
         self.audio_panel.hide()
-        self.audio_feedback.hide()
 
     def _resize_edges(self, point):
         surface = self._pane_region if self._has_pane_gaps else self.rect()
@@ -490,13 +488,14 @@ class PictureInPictureWindow(QWidget):
             return True
         if tile is not None:
             if action in ('pip_volume_up', 'pip_volume_down'):
-                tile.set_volume(tile.volume + (5 if action == 'pip_volume_up' else -5))
+                tile.adjust_volume(tile.volume + (5 if action == 'pip_volume_up' else -5))
             elif action == 'pip_mute':
                 tile.set_muted(not tile.muted)
+                tile.show_audio_feedback()
             else:
                 for member in self.controller.audio_tiles():
                     member.set_muted(member is not tile)
-            self.audio_feedback.display(tile)
+                tile.show_audio_feedback()
         return True
 
     def eventFilter(self, watched, event):

@@ -27,6 +27,7 @@ class SettingsHost(QObject):
         from .settings_material import apply_properties
         apply_properties(self.stack, self.dialog.settings())
         self.embedded = False
+        self.pending_search = None
         self.embedded_parent = None
         self.pending_apply = None
         self.recording_settings_entry = None
@@ -39,7 +40,7 @@ class SettingsHost(QObject):
         escape.setContext(Qt.WidgetWithChildrenShortcut)
         escape.activated.connect(lambda: client._send({'kind': 'host-cancel'}))
         self.dialog.pageCreated.connect(self._page_created)
-        self.dialog.recordingSettingsOpenRequested.connect(self._close_for_recording_settings)
+        self.dialog.externalSettingsOpenRequested.connect(self._close_for_recording_settings)
         self.dialog.auto_save.statusChanged.connect(self._auto_status)
         self.dialog.auto_save.start()
         self.last_state = None
@@ -77,6 +78,7 @@ class SettingsHost(QObject):
                  (master if name.endswith('_show_platform_logo') else True)}
                 for name, check in self.plugin_checks.items()]})
         elif kind == 'host-page':
+            self.pending_search = None
             if not self.embedded:
                 self.stack.setProperty('embeddedSettings', True)
                 self.stack.setProperty('settingsGlassContent', True)
@@ -113,6 +115,12 @@ class SettingsHost(QObject):
             self.stack.finish_transition()
             self.client._send({'kind': 'host-ready', 'hwnd': int(self.stack.winId())})
             self.sync()
+        elif kind == 'host-find-setting':
+            target = (message['index'], message['section'], message['label'])
+            if self.stack.isVisible():
+                self.dialog._reveal_search_result(*target)
+            else:
+                self.pending_search = target
         elif kind == 'host-screen' and self.embedded:
             self._set_embedded_screen(message['screen_origin'])
             # Windows may have resized the child using the OS DPI while Qt
@@ -130,8 +138,12 @@ class SettingsHost(QObject):
         elif kind == 'host-attached':
             self.stack.resize(*message['size'])
             self.stack.show()
+            if self.pending_search is not None:
+                self.dialog._reveal_search_result(*self.pending_search)
+                self.pending_search = None
             self.client._send({'kind': 'host-shown'})
         elif kind == 'host-hidden':
+            self.pending_search = None
             self.dialog.nav.setCurrentRow(-1)
         elif kind == 'host-flush':
             if not self.dialog.auto_save.defer(self._flushed):
@@ -156,7 +168,7 @@ class SettingsHost(QObject):
 
     def values(self):
         values = {'seen_update_versions': dict(self.dialog.seen_versions)}
-        for key in ('appearance', 'recording', 'updates'):
+        for key in ('appearance', 'recording', 'updates', 'storage'):
             page = self.dialog._loaded_pages.get(PAGE_INDEX[key])
             if page is not None:
                 values.update(page.values())
@@ -195,7 +207,7 @@ class SettingsHost(QObject):
         self.dialog._save()
         _save_trace('host.validation.finished', started)
         if self.dialog.result() != SettingsDialog.Accepted:
-            self.client._send({'kind': 'host-save-blocked', 'index': 1})
+            self.client._send({'kind': 'host-save-blocked', 'index': self.dialog.nav.currentRow()})
             return
         collected = _save_trace('host.collection.begin')
         values = {**changes.get('settings', {}), **self.values()}

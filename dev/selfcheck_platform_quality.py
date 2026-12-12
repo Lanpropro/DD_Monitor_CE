@@ -109,7 +109,6 @@ def main():
             tile.quality = options[-1]["qn"]
             tile.room["quality"] = tile.quality
             tile.quality_button.setToolTip("choice")
-            assert not window.apply_quality_policy(restart=False)
             assert tile.quality == options[-1]["qn"]
             saved = window.current_state()
             _, wall = config.build_rooms(saved)
@@ -133,7 +132,6 @@ def main():
         tile.set_room({"room_id": "123", "live": True, "quality": 250})
         assert not tile.quality_options and tile._quality_text() == "720P"
         assert tile._quality_choices()
-        assert window.apply_quality_policy(restart=False) and tile.quality == 10000
         tile.set_room({"room_id": "douyu:123", "live": True, "quality": 10000})
         window.players[tile] = Mock()
         window._play_on(tile, "https://cdn.test/live.flv", 2000004, "douyu",
@@ -154,7 +152,7 @@ def main():
     finally:
         window.close()
         app.processEvents()
-    print("PASS: platform menus, no Bili placeholders, native ID persistence, cross-platform reset, Bili auto policy retained")
+    print("PASS: platform menus, no Bili placeholders, native ID persistence, cross-platform reset, Bili defaults retained")
 
 
 if __name__ == "__main__":

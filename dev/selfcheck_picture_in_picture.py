@@ -226,17 +226,19 @@ def check_audio_controls(pip):
             panel.grab().save(str(output / 'audio-expanded.png'))
             floating.tools.grab().save(str(output / 'audio-toolbar.png'))
         row = panel.rows[tiles[0]]
+        tiles[0].adjust_volume(45)
+        assert tiles[0].volume_feedback.isVisible()
         row.slider.setValue(65)
         assert tiles[0].volume == 65 and not tiles[0].muted
+        assert tiles[0].volume_feedback.isHidden()
         row.mute.click()
         assert tiles[0].muted
         tiles[0].set_volume(40)
         panel.refresh()
         assert row.slider.value() == 40 and not row.mute.muted
-        # Compare the real controls, including Qt's accumulated wheel deltas
-        # and modifier behavior; the speaker's own wheel remains its 5-step.
+        # The speaker and slider share the wall's playback wheel settings.
         for delta, modifiers in ((120, Qt.NoModifier), (-120, Qt.NoModifier),
-                                 (240, Qt.NoModifier), (120, Qt.ControlModifier)):
+                                 (240, Qt.NoModifier), (120, Qt.ShiftModifier), (120, Qt.ControlModifier)):
             for pip_control, monitor_control in ((row.slider, tiles[0].volume_slider),
                                                   (row.mute, tiles[0].volume_button)):
                 tiles[0].set_volume(40)
@@ -244,9 +246,11 @@ def check_audio_controls(pip):
                 wheel(monitor_control, delta, modifiers, direct=True)
                 expected = tiles[0].volume
                 tiles[0].set_volume(40)
+                tiles[0].volume_feedback.hide()
                 panel.refresh()
                 wheel(pip_control, delta, modifiers)
                 assert tiles[0].volume == expected, (type(pip_control), delta, modifiers, expected, tiles[0].volume)
+                assert tiles[0].volume_feedback.isVisible() == (pip_control is row.mute and expected != 40)
         assert (other.volume, other.muted) == other_audio
         bounds, order = floating.geometry(), list(pip.selection)
         floating.tools.reorder.setChecked(True)
@@ -259,23 +263,32 @@ def check_audio_controls(pip):
         target = tiles[1]
         target.set_volume(50)
         target.set_muted(True)
-        feedback = floating.audio_feedback
+        feedback = target.volume_feedback
+        wheel(target.video, 120)
+        assert target.volume == 50 and target.muted
+        with patch.dict(pip.host.settings, {'hover_wheel_volume': True, 'hover_wheel_volume_step': 4}):
+            wheel(target.video, 120)
+            assert target.volume == 54 and not target.muted
+        target.set_volume(50)
+        target.set_muted(True)
         with patch.dict(pip.host.settings, {'wheel_volume_step': 7}):
             wheel(target.video, 120, Qt.ShiftModifier)
             assert target.volume == 57 and not target.muted and tiles[0].volume == first_volume
-            assert feedback.isVisible() and feedback.text() == f"{target.room['uname']}  57%"
+            assert feedback.isVisible() and feedback.text == '57%'
+            assert (feedback.geometry().center() - target.video.geometry().center()).manhattanLength() <= 2
             assert feedback.timer.isActive()
             with patch.dict(pip.host.shortcuts, {'volume_down': 'Alt+WheelDown'}):
                 wheel(target.video, -120, Qt.ShiftModifier)
                 assert target.volume == 57
                 wheel(target.video, -240, Qt.AltModifier)
-                assert target.volume == 43 and feedback.text() == f"{target.room['uname']}  43%"
+                assert target.volume == 43 and feedback.text == '43%'
         feedback.hide()
         # Deliver shortcuts to a PiP video without moving the desktop pointer.
         with patch.object(floating, '_tile_at', return_value=tiles[0]), patch.object(floating, '_pointer_over', return_value=True):
             before = tiles[0].volume
             QTest.keyClick(tiles[0].video, Qt.Key_Up)
             assert tiles[0].volume == min(100, before + 5)
+            assert tiles[0].volume_feedback.text == f'{tiles[0].volume}%'
             from PySide6.QtGui import QKeySequence
             QTest.keySequence(tiles[0].video, QKeySequence(pip.host.shortcuts['pip_solo']))
             assert not tiles[0].muted and tiles[1].muted
@@ -304,8 +317,8 @@ def check_audio_controls(pip):
         assert (other.volume, other.muted) == other_audio, 'Solo must leave unselected rooms alone'
     finally:
         panel.hide()
-        floating.audio_feedback.hide()
         for tile, (volume, muted) in zip(tiles, original):
+            tile.volume_feedback.hide()
             tile.set_volume(volume)
             tile.set_muted(muted)
 
@@ -1017,11 +1030,7 @@ def check_transparent_gaps(pip, native):
             assert not mask.contains(QPoint(x, size.height() * 3 // 4)), 'Empty lower corners must pass through'
 
     check_mask(floating.mask(), floating.size())
-    assert not floating.property('presentationMask').contains(QPoint(0, 0))
-    if floating._native_rounding:
-        assert floating.mask().contains(QPoint(0, 0)), 'DWM owns the visible outer curve'
-    else:
-        assert floating.property('presentationMask') == floating.mask()
+    assert floating.property('presentationMask') == floating.mask()
     assert all(floating.mask().contains(tile.geometry().center()) for tile in panes)
     lower = panes[-1].geometry()
     assert floating._resize_edges(lower.bottomLeft() + QPoint(3, -3)) == Qt.LeftEdge | Qt.BottomEdge
@@ -1399,6 +1408,9 @@ def check_resize_handoff(floating):
         floating._flush_geometry()
         live = floating._live_resize
         assert live is not None and live.preview.isVisible() and live.thumbnails
+        assert int(floating.winId()) in live.thumbnails, "The native preview includes the PiP window"
+        controls = (floating.tools, floating.audio_tools, floating.audio_panel)
+        assert all(int(widget.winId()) not in live.thumbnails for widget in controls), "Exclude PiP controls"
         QTest.qWait(60)
         assert floating.size() == bounds.size()
         apply = floating.setGeometry
@@ -1421,7 +1433,7 @@ def check_resize_handoff(floating):
         with patch.object(floating, 'setGeometry', side_effect=check_before_applying) as apply_geometry:
             pointer(floating, QEvent.MouseButtonRelease, local + delta, start + delta, Qt.LeftButton, Qt.NoButton)
             apply_geometry.assert_called_once()
-        assert floating.geometry() == live.preview.geometry(), (floating.geometry(), live.preview.geometry())
+        assert floating.geometry() == live.preview.geometry()
         QTest.qWait(140)
         assert floating._live_resize is None
     floating.setGeometry(initial)

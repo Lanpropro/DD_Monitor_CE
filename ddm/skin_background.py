@@ -3,6 +3,7 @@ from pathlib import Path
 import time
 from PySide6.QtCore import QEvent, QPoint, QRunnable, QRectF, Qt, QThreadPool, QUrl, SIGNAL, Signal, Slot
 from PySide6.QtGui import QImage, QPainter, QRegion
+from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
 from PySide6.QtWidgets import QWidget
 from . import theme
 from .skin_assets import IMAGES, VIDEOS, asset_file, read_image
@@ -84,7 +85,6 @@ class BackgroundLayer(QWidget):
                     self.image = (prepared[1] if prepared is not None and prepared[0] == asset.resolve()
                                   else read_image(asset))
                 else:
-                    from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
                     if self.player is None:
                         self.player = QMediaPlayer(self)
                         self.player.setAudioOutput(None)
@@ -151,6 +151,9 @@ class BackgroundLayer(QWidget):
                 self._awaiting_paint = self.isVisible() and self.video_enabled
                 self._preview_due = time.monotonic() + 1 / 30
                 self.update()
+                refresh = getattr(getattr(self._window, 'wall', None), 'refresh_fitted_video_corners', None)
+                if refresh is not None:
+                    refresh()
             self.frameReady.emit()
         if not self._awaiting_paint:
             self._convert_latest()
@@ -211,9 +214,13 @@ class BackgroundLayer(QWidget):
             self._visibility()
         return False
 
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), theme.qcolor(theme.BG))
+    def paint_background(self, painter, exposed):
+        exposed = exposed.intersected(self.rect())
+        if exposed.isEmpty():
+            return
+        painter.save()
+        painter.setClipRect(exposed, Qt.IntersectClip)
+        painter.fillRect(exposed, theme.qcolor(theme.BG))
         if self.mask < 100 and self.image is not None and not self.image.isNull():
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
             scale = max(self.width() / self.image.width(), self.height() / self.image.height())
@@ -221,7 +228,12 @@ class BackgroundLayer(QWidget):
             painter.drawImage(QRectF((self.width()-width)/2, (self.height()-height)/2, width, height), self.image)
             veil = theme.qcolor(theme.BG)
             veil.setAlpha(round(255 * self.mask / 100))
-            painter.fillRect(self.rect(), veil)
+            painter.fillRect(exposed, veil)
+        painter.restore()
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            self.paint_background(painter, event.rect())
         if self._awaiting_paint:
             self._awaiting_paint = False
             self._convert_latest()

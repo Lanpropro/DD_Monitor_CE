@@ -63,6 +63,10 @@ class LayoutPicker(QFrame):
         self.current_label.setObjectName('SettingsHint')
         self.current_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.header.addWidget(self.current_label, 1)
+        if current_free is not None:
+            self.live_edit = ActionButton('边看边调', self)
+            self.live_edit.clicked.connect(self._open_free_live_tools)
+            self.header.addWidget(self.live_edit)
         outer.addLayout(self.header)
 
         groups = [(name, group) for name, group in layouts.GROUPS if group]
@@ -380,6 +384,11 @@ class LayoutPicker(QFrame):
         host = self.layout_presets.host
         self.close()
         FreeLayoutEditor.open_on_wall(host, key)
+
+    def _open_free_live_tools(self):
+        from .free_layout_editor import FreeLayoutEditor
+        self.close()
+        FreeLayoutEditor.open_on_wall(self.layout_presets.host, live=True)
 
     def group(self) -> str:
         return self._group

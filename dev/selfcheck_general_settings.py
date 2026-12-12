@@ -34,18 +34,28 @@ def check_bilibili_logo():
     page.reset()
     assert page.values()['sidebar_bilibili_logo'] is True
 
-    rooms = [{'room_id': '1001', 'uname': 'B站'},
+    rooms = [{'room_id': '1001', 'uname': 'B站', 'live': True},
              {'room_id': 'douyu:2002', 'uname': '斗鱼'}]
     with patch.object(app_module.QTimer, 'singleShot'):
         window = app_module.MainWindow(rooms[:1], [], state={
-            'plugins_enabled': [], 'settings': {'close_behavior': 'exit', 'sidebar_bilibili_logo': False}})
+            'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
     try:
+        bili, = window.sidebar.items()
+        assert not bili.platform_badge.isHidden(), 'Bilibili-only follows show the logo by default'
+        assert not bili.platform_badge.pixmap().isNull()
+        apply_changes(window, {'settings': {'sidebar_bilibili_logo': False}})
+        assert bili.platform_badge.isHidden()
+        apply_changes(window, {'settings': {'sidebar_bilibili_logo': True}})
+        assert not bili.platform_badge.isHidden()
+        apply_changes(window, {'settings': {'sidebar_platform_logos': False}})
+        assert bili.platform_badge.isHidden()
+        apply_changes(window, {'settings': {'sidebar_platform_logos': True}})
+        assert not bili.platform_badge.isHidden()
+
         assert window.sidebar.add_room(rooms[1])
         bili, douyu = window.sidebar.items()
-        assert bili.platform_badge.property('showPlatform') is False
-        assert douyu.platform_badge.property('showPlatform') is True
-        apply_changes(window, {'settings': {'sidebar_bilibili_logo': True}})
         assert bili.platform_badge.property('showPlatform') is True
+        assert douyu.platform_badge.property('showPlatform') is True
         apply_changes(window, {'settings': {'sidebar_bilibili_logo': False}})
         assert bili.platform_badge.property('showPlatform') is False
         assert douyu.platform_badge.property('showPlatform') is True
@@ -53,6 +63,55 @@ def check_bilibili_logo():
     finally:
         close_window(window)
         page.deleteLater()
+
+
+def check_bili_viewing_report(app):
+    key = 'bili_viewing_report'
+    scope_key = 'bili_viewing_scope'
+    dialog = SettingsDialog({}, {}, preview=True)
+    try:
+        page = dialog.general_page
+        toggle = page.bili_viewing_report
+        section = page.sections.section('playback')
+        assert section.isAncestorOf(toggle)
+        assert section.grid.getItemPosition(section.grid.indexOf(toggle))[0] == 0
+        assert section.grid.getItemPosition(section.grid.indexOf(page.bili_viewing_scope))[0] == 1
+        assert toggle.accessibleName() == 'B 站观看时长上报'
+        assert page.values()[key] is False
+        assert page.values()[scope_key] == 'main'
+        requests = []
+        dialog.auto_save.requested.connect(requests.append)
+        dialog.auto_save.start()
+        page.bili_viewing_scope.buttons['all'].click()
+        toggle.click()
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == {key: True, scope_key: 'all'}
+        page.reset()
+        assert page.values()[key] is False
+        assert page.values()[scope_key] == 'main'
+    finally:
+        dialog.auto_save.stop()
+        dialog.close()
+        dialog.deleteLater()
+
+    with tempfile.TemporaryDirectory(prefix='ddm-bili-viewing-') as directory, \
+            patch.object(config, 'CONFIG_PATH', str(Path(directory) / 'config.json')), \
+            patch.dict(os.environ, {'DDM_NO_SAVE': ''}), \
+            patch.object(app_module.QTimer, 'singleShot'):
+        state = {'version': config.STATE_VERSION, 'plugins_enabled': [],
+                 'settings': {'close_behavior': 'exit', key: True, scope_key: 'all'}}
+        config.save(state, raise_errors=True)
+        window = app_module.MainWindow([], [], layout_id='1x1', state=config.load())
+        try:
+            assert window.bili_viewing.timer.isActive()
+            assert window.bili_viewing.scope == 'all'
+            window._remote_settings_saved({'settings': {key: False, scope_key: 'main'}})
+            assert not window.bili_viewing.timer.isActive()
+            assert config.load()['settings'][key] is False
+            assert config.load()['settings'][scope_key] == 'main'
+        finally:
+            close_window(window)
+            app.processEvents()
 
 
 def check_folder_collapse_mode(app):
@@ -127,6 +186,161 @@ def check_folder_collapse_mode(app):
             close_window(window)
             app.processEvents()
     print('PASS: folder collapse choice, following section, reset, autosave delta, temporary persistence, startup and remote apply')
+
+
+def check_custom_grid_drag_dashes():
+    key = 'show_custom_grid_drag_dashes'
+    dialog = SettingsDialog({}, {}, preview=True)
+    try:
+        requests = []
+        dialog.auto_save.requested.connect(requests.append)
+        dialog.auto_save.start()
+        page = dialog.general_page
+        toggle = page._checks[key]
+        assert toggle.isChecked()
+        section = page.sections.section('playback')
+        assert section.isAncestorOf(toggle)
+        label = next(label for label in section.findChildren(QLabel) if label.buddy() is toggle)
+        dialog.show()
+        for width, height in ((1000, 720), (1440, 900)):
+            dialog.resize(width, height)
+            QApplication.processEvents()
+            assert section.rect().contains(label.geometry()) and section.rect().contains(toggle.geometry())
+            assert label.geometry().right() < toggle.geometry().left()
+        toggle.click()
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == {key: False}
+        reopened = GeneralSettingsPage(dialog.settings())
+        assert not reopened._checks[key].isChecked()
+        reopened.reset()
+        assert reopened.values()[key] is True
+        reopened.deleteLater()
+    finally:
+        dialog.auto_save.stop()
+        close_window(dialog)
+
+
+def check_entry_quality(app):
+    from ddm.settings_autosave_apply import apply_changes
+
+    defaults = {'entry_quality': 'platform', 'main_entry_quality': 0, 'secondary_entry_quality': 720}
+    dialog = SettingsDialog({'auto_quality': False}, {}, preview=True)
+    changed = {'auto_quality': True, 'entry_quality': 1080, 'main_entry_quality': 'inherit',
+               'secondary_entry_quality': 480}
+    try:
+        requests = []
+        dialog.auto_save.requested.connect(requests.append)
+        dialog.auto_save.start()
+        page = dialog.general_page
+        combos = page.entry_quality_controls
+        card = page.sections.section('entry_quality')
+        hint = next(label for label in card.findChildren(QLabel) if label.objectName() == 'SettingsHint')
+        assert '支持自动画质的平台会按网络情况调档' in hint.text()
+        assert {key: combo.currentData() for key, combo in combos.items()} == defaults
+        assert combos['entry_quality'].currentText() == '使用平台默认画质'
+        assert combos['entry_quality'].isEnabled() and not combos['main_entry_quality'].isEnabled()
+        page.split_entry_quality.click()
+        for key, combo in combos.items():
+            assert combo.isEnabled() and card.isAncestorOf(combo)
+            assert combo.itemText(combo.findData('platform')) == '使用平台默认画质'
+            combo.setCurrentIndex(combo.findData(changed[key]))
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == changed
+        dialog.show()
+        for width, height in ((1000, 720), (1440, 900)):
+            dialog.resize(width, height)
+            app.processEvents()
+            assert card.rect().contains(hint.geometry())
+            assert hint.height() >= hint.heightForWidth(hint.width())
+            for combo in combos.values():
+                label = next(label for label in card.findChildren(QLabel) if label.buddy() is combo)
+                assert label.geometry().right() < combo.geometry().left()
+                assert card.rect().contains(combo.geometry())
+        page.reset()
+        assert page.split_entry_quality.isChecked()
+        assert {key: combo.currentData() for key, combo in combos.items()} == defaults
+    finally:
+        dialog.auto_save.stop()
+        close_window(dialog)
+
+    rooms = [dict(room_id=str(number), uname=f'主播 {number}', live=False) for number in (1001, 1002, 1003)]
+    state = {'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}}
+    with patch.object(app_module.QTimer, 'singleShot'), \
+            patch.object(app_module, 'StatusPoller', SilentPoller), \
+            patch.object(app_module, 'StatsPoller', SilentPoller):
+        window = app_module.MainWindow(rooms, rooms[:2], layout_id='two_rows', state=state)
+    try:
+        original = {tile.room['room_id']: tile for tile in window.wall.tiles if tile.room.get('room_id')}
+        original['1001'].set_quality(80)
+        original['1002'].set_quality(400)
+        apply_changes(window, {'settings': changed})
+        assert window.current_state()['settings'].items() >= changed.items()
+        window._on_layout_changed('2x2')
+        assert {rid: window._tile_of(rid).quality for rid in original} == {'1001': 80, '1002': 400}
+        target = next(tile for tile in window.wall.tiles if not tile.room.get('room_id'))
+        window.wall.roomDropped.emit(target, '1003')
+        assert target.room['_entry_pending_height'] == 1080
+    finally:
+        close_window(window)
+    print('PASS: entry quality defaults, role toggle, settings autosave, sizing, new drop and layout preservation')
+
+
+def check_keep_screen_awake(app):
+    key = 'keep_screen_awake'
+    assert config.DEFAULT_SETTINGS[key] is False
+    dialog = SettingsDialog({}, {}, preview=True)
+    try:
+        requests = []
+        dialog.auto_save.requested.connect(requests.append)
+        dialog.auto_save.start()
+        page = dialog.general_page
+        toggle = page._checks[key]
+        assert toggle.isEnabled() == (sys.platform == 'win32')
+        assert not toggle.isChecked()
+        toggle.setChecked(True)
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == {key: True}
+        assert dialog.settings()[key] is True
+        page.reset()
+        assert page.values()[key] is False
+    finally:
+        dialog.auto_save.stop()
+        dialog.close()
+        dialog.deleteLater()
+
+    with tempfile.TemporaryDirectory(prefix='ddm-screen-awake-') as directory, \
+            patch.object(config, 'CONFIG_PATH', str(Path(directory) / 'config.json')), \
+            patch.dict(os.environ, {'DDM_NO_SAVE': ''}), \
+            patch('ddm.app.QTimer.singleShot', lambda *args: None), \
+            patch.object(app_module, 'StatusPoller', SilentPoller), \
+            patch.object(app_module, 'StatsPoller', SilentPoller), \
+            patch.object(app_module, 'ScreenAwake') as screen_awake:
+        state = {'plugins_enabled': [], 'settings': {'auto_update': False, 'close_behavior': 'exit'}}
+        window = app_module.MainWindow([], [], layout_id='1x1', state=state)
+        awake = screen_awake.return_value
+        try:
+            awake.set_enabled.assert_called_once_with(False)
+            window._remote_settings_saved({'settings': {key: True}})
+            awake.set_enabled.assert_called_with(True)
+            assert config.load()['settings'][key] is True
+            window._remote_settings_saved({'settings': {key: False}})
+            awake.set_enabled.assert_called_with(False)
+            assert config.load()['settings'][key] is False
+            window._remote_settings_saved({'settings': {key: True}})
+        finally:
+            close_window(window)
+            app.processEvents()
+        awake.set_enabled.assert_called_with(False)
+
+        awake.reset_mock()
+        reopened = app_module.MainWindow([], [], layout_id='1x1', state=config.load())
+        try:
+            awake.set_enabled.assert_called_once_with(True)
+        finally:
+            close_window(reopened)
+            app.processEvents()
+        awake.set_enabled.assert_called_with(False)
+    print('PASS: screen awake default, reset, autosave, remote apply, startup and exit')
 
 
 def check_volume_page_lifetime():
@@ -381,10 +595,43 @@ def main():
     app = QApplication([])
     if '--folder-mode-only' in sys.argv:
         check_folder_collapse_mode(app)
+        check_bili_viewing_report(app)
         return
+    if '--entry-quality-only' in sys.argv:
+        check_entry_quality(app)
+        return
+    check_keep_screen_awake(app)
+    if '--screen-awake-only' in sys.argv:
+        return
+    check_entry_quality(app)
+    check_custom_grid_drag_dashes()
+    assert config.DEFAULT_SETTINGS['video_fit'] is False
+    fit_page = GeneralSettingsPage({})
+    fit = fit_page._checks['video_fit']
+    assert fit_page.sections.section('playback').isAncestorOf(fit)
+    assert fit_page.values()['video_fit'] is False
+    fit.click()
+    assert fit_page.values()['video_fit'] is True
+    reopened_fit_page = GeneralSettingsPage(fit_page.values())
+    assert reopened_fit_page._checks['video_fit'].isChecked()
+    fit_page.reset()
+    assert fit_page.values()['video_fit'] is False
     assert config.DEFAULT_VOLUME == config.DEFAULT_SETTINGS['default_volume'] == 40
     assert GeneralSettingsPage({}).values()['default_volume'] == 40
     assert config.DEFAULT_SETTINGS['volume_normalization'] is False
+    assert GeneralSettingsPage({}).values()['bili_live_catchup'] is False
+    catchup_page = GeneralSettingsPage({'bili_live_catchup': True})
+    catchup = catchup_page._checks['bili_live_catchup']
+    label = next(label for label in catchup_page.findChildren(QLabel) if label.buddy() is catchup)
+    assert label.text() == 'B 站直播默认开启自动追帧'
+    assert '跨重启保存' in label.toolTip()
+    assert label.toolTip() == catchup.toolTip()
+    assert catchup_page.values()['bili_live_catchup'] is True
+    catchup.click()
+    assert catchup_page.values()['bili_live_catchup'] is False
+    catchup.click()
+    catchup_page.reset()
+    assert catchup_page.values()['bili_live_catchup'] is False
     assert GeneralSettingsPage({}).values()['volume_normalization'] is False
     normalization_page = GeneralSettingsPage({'volume_normalization': True})
     assert normalization_page.values()['volume_normalization'] is True

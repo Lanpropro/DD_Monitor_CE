@@ -1,9 +1,17 @@
 """Fixed grid coordinates for editable nine- and sixteen-cell layouts."""
-from math import gcd
+from itertools import product
+from math import gcd, sqrt
 
-from PySide6.QtCore import QRect
+from PySide6.QtCore import QRect, QRectF
 
 from .layouts import even_cells
+
+
+def internal_swap_area(rect):
+    # Scale both axes by sqrt(1/2) to reserve half of the tile's area.
+    margin = (1 - sqrt(0.5)) / 2
+    x, y = rect.width() * margin, rect.height() * margin
+    return QRectF(rect).adjusted(x, y, -x, -y)
 
 
 def tiles_in(cell):
@@ -88,14 +96,24 @@ def resize_height(size, cell, step):
     return min(row, size - rows), col, rows, width
 
 
-def resize(size, cell, step):
-    row, col, height, width = cell
+def resize(size, cells, index, step, occupied):
+    row, col, height, width = cells[index]
     units = gcd(height, width)
     span = units + step
     rows, columns = height // units * span, width // units * span
-    if span > 0 and row + rows <= size and col + columns <= size:
-        return row, col, rows, columns
-    return cell
+    if span <= 0 or max(rows, columns) > size:
+        return cells
+    if step <= 0:
+        return place(size, cells, index, (row, col, rows, columns), occupied)
+
+    # Keep the current footprint inside the larger rectangle and move its top-left as little as possible.
+    up = range(max(0, row + rows - size), min(row, rows - height) + 1)
+    left = range(max(0, col + columns - size), min(col, columns - width) + 1)
+    for dy, dx in sorted(product(up, left), key=lambda shift: (sum(shift), shift[1])):
+        result = place(size, cells, index, (row - dy, col - dx, rows, columns), occupied)
+        if result != cells:
+            return result
+    return cells
 
 
 def place(size, cells, index, target, occupied):
@@ -117,6 +135,36 @@ def place(size, cells, index, target, occupied):
         if (row, col) not in covered:
             result[next(available)] = (row, col, height, width)
     return result
+
+
+class ResizeSteps:
+    """Remember the footprints a tile grew from during proportional wheel resizing."""
+    def __init__(self):
+        self._steps = {}
+
+    def apply(self, size, cells, index, step, occupied, *, owner=None):
+        current = cells[index]
+        last_owner, last_cell, previous = self._steps.get(index, (None, None, ()))
+        if last_owner != owner or last_cell != current:
+            previous = ()
+
+        if step == -1 and previous:
+            result = place(size, cells, index, previous[-1], occupied)
+            if result != cells:
+                previous = previous[:-1]
+        else:
+            result = resize(size, cells, index, step, occupied)
+            if result != cells:
+                previous = (*previous, current) if step == 1 else ()
+
+        if previous:
+            self._steps[index] = owner, result[index], previous
+        else:
+            self._steps.pop(index, None)
+        return result
+
+    def retain(self, cells):
+        self._steps = {index: entry for index, entry in self._steps.items() if cells[index] == entry[1]}
 
 
 def geometry(size, cells, area, gap):

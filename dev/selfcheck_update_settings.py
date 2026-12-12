@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtGui import QFontDatabase, QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 from ddm import config, theme, version
 from ddm.app_update_ui import AppUpdatePage
 from ddm.cache_settings import ImageCachePanel
@@ -46,7 +46,8 @@ class UpdateSettingsTests(unittest.TestCase):
 
     def tearDown(self):
         for page in self.pages:
-            page.stop()
+            if isinstance(page, AppUpdatePage):
+                page.stop()
             page.close()
             page.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
@@ -91,28 +92,137 @@ class UpdateSettingsTests(unittest.TestCase):
             dialog.reject()
             dialog.deleteLater()
 
-    def test_shared_controls_fixed_header_bounded_notes_and_original_data_page(self):
+    def test_export_and_import_restore_settings_and_merge_followed_cards(self):
+        from ddm import state_backup
+
+        source = {
+            'settings': {'default_volume': 57, 'appearance_accent': '#3582c4', 'recording_dir': 'private-path',
+                         'streamer_defaults': {'1002': {'volume': 31, 'token': 'private-token'}}},
+            'ui': {'shortcuts': {'audio_cycle': 'K'}, 'layout': '1x2'},
+            'rooms': ['1001', '1002', '1003'], 'pinned': ['1001', '1003'],
+            'import_order': ['1003', '1002', '1001'], 'custom_order': ['1002', '1003', '1001'],
+            'follow_folders': [dict(id='backup-folder', name='备份分组', rooms=['1001', '1002'])],
+            'sessdata': 'source-secret', 'plugins': {'test': {'cookie': 'plugin-secret'}},
+            'suspended_platform_rooms': {'fixture': {
+                'rooms': [{'room_id': 'fixture:room', 'index': 1}],
+                'platform_rooms': {'fixture:room': {'uname': '备份主播', 'platform': 'fixture',
+                                                     'playback_mode': 'stream', 'token': 'platform-secret'}}}},
+        }
+        target = {
+            'version': 1, 'sessdata': 'local-secret', 'plugins': {'local': {'active': True}},
+            'settings': {'default_volume': 40, 'recording_dir': 'local-path'},
+            'ui': {'shortcuts': {'mute': 'N'}, 'layout': '2x2'},
+            'rooms': ['1001', '1004'], 'pinned': ['1004'], 'custom_order': ['1004', '1001'],
+            'follow_folders': [dict(id='local-folder', name='本机分组', rooms=['1001', '1004'])],
+        }
+        path = Path(config.CONFIG_PATH)
+        path.write_text(json.dumps(target), encoding='utf-8')
+        destination = self.root / 'backup.json'
+        page = DataSettingsPage(state_provider=lambda: source)
+        self.pages.append(page)
+        page.resize(760, 650)
+        page.show()
+        self.app.processEvents()
+        backup = page.backup
+        page.scroll.ensureWidgetVisible(backup.export_button)
+        self.assertTrue(backup.isVisible())
+        with patch('ddm.settings_backup_ui.QFileDialog.getSaveFileName',
+                   return_value=(str(destination.with_suffix('')), '')):
+            backup.export_button.click()
+        exported = destination.read_text(encoding='utf-8')
+        for private in ('source-secret', 'plugin-secret', 'private-path', 'private-token', 'platform-secret'):
+            self.assertNotIn(private, exported)
+        self.assertIn('已导出设置和 4 张关注卡片', backup.status.text())
+
+        pending = state_backup.pending_path(path)
+        with patch('ddm.settings_backup_ui.QFileDialog.getOpenFileName', return_value=(str(destination), '')):
+            with patch('ddm.settings_backup_ui.QMessageBox.question', return_value=QMessageBox.No):
+                backup.import_button.click()
+            self.assertFalse(pending.exists())
+            with patch('ddm.settings_backup_ui.QMessageBox.question', return_value=QMessageBox.Yes):
+                backup.import_button.click()
+        self.assertTrue(pending.is_file())
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), target)
+
+        restored = state_backup.restore_pending(path, target)
+        self.assertFalse(pending.exists())
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), restored)
+        self.assertEqual(json.loads(path.with_suffix('.json.bak').read_text(encoding='utf-8')), target)
+        self.assertEqual(restored['settings']['default_volume'], 57)
+        self.assertEqual(restored['settings']['appearance_accent'], '#3582c4')
+        self.assertEqual(restored['settings']['recording_dir'], 'local-path')
+        self.assertEqual(restored['ui'], {'shortcuts': {'mute': 'N', 'audio_cycle': 'K'}, 'layout': '2x2'})
+        self.assertEqual(restored['sessdata'], 'local-secret')
+        self.assertEqual(restored['plugins'], target['plugins'])
+        self.assertEqual(restored['rooms'], ['1001', '1004', '1002', '1003', 'fixture:room'])
+        self.assertEqual(restored['pinned'], ['1004', '1003'])
+        self.assertEqual(restored['import_order'], ['1001', '1004', '1003', '1002', 'fixture:room'])
+        self.assertEqual(restored['custom_order'], ['1004', '1001', '1002', '1003', 'fixture:room'])
+        folders = {folder['id']: folder for folder in restored['follow_folders']}
+        self.assertEqual(folders['local-folder']['rooms'], ['1001', '1004'])
+        self.assertEqual(folders['backup-folder']['rooms'], ['1002'])
+        self.assertEqual(restored['platform_rooms']['fixture:room']['uname'], '备份主播')
+        self.assertEqual(state_backup.merge_backup(restored, state_backup.read_backup(destination)), restored)
+
+    def test_failed_restore_can_retry_without_losing_local_configuration(self):
+        from ddm import state_backup
+
+        path = Path(config.CONFIG_PATH)
+        original = {'version': 1, 'settings': {'default_volume': 40}, 'rooms': ['1001']}
+        path.write_text(json.dumps(original), encoding='utf-8')
+        source = {'settings': {'default_volume': 51}, 'rooms': ['1002']}
+        state_backup.stage_restore(path, state_backup.make_backup(source))
+        with patch('ddm.state_backup.os.replace', side_effect=PermissionError('fixture')):
+            with self.assertRaises(PermissionError):
+                state_backup.restore_pending(path, original)
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), original)
+        self.assertTrue(state_backup.pending_path(path).is_file())
+        self.assertEqual(list(path.parent.glob('.ddm-backup-*')), [])
+        restored = state_backup.restore_pending(path, original)
+        self.assertEqual(restored['rooms'], ['1001', '1002'])
+        self.assertEqual(restored['settings']['default_volume'], 51)
+        self.assertFalse(state_backup.pending_path(path).is_file())
+
+    def test_invalid_backup_and_protected_export_leave_configuration_unchanged(self):
+        from ddm import state_backup
+
+        path = Path(config.CONFIG_PATH)
+        path.write_text('{"version": 1}', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '正在使用的配置'):
+            state_backup.export_backup(path, {}, path)
+        bad = self.root / 'invalid.json'
+        bad.write_text('{"format": "other", "version": 1}', encoding='utf-8')
+        page = DataSettingsPage()
+        self.pages.append(page)
+        with (patch('ddm.settings_backup_ui.QFileDialog.getOpenFileName', return_value=(str(bad), '')),
+              patch('ddm.settings_backup_ui.QMessageBox.question') as confirm):
+            page.backup.import_button.click()
+        confirm.assert_not_called()
+        self.assertIn('导入失败', page.backup.status.text())
+        self.assertFalse(state_backup.pending_path(path).exists())
+        self.assertEqual(path.read_text(encoding='utf-8'), '{"version": 1}')
+
+    def test_shared_controls_fixed_header_inline_notes_and_no_storage_controls(self):
         page = self.page()
         self.assertIsInstance(page.auto, ToggleSwitch)
         for button in (page.check, page.action, page.release_button):
             self.assertIsInstance(button, ActionButton)
         self.assertTrue(page.auto.isChecked())
-        self.assertEqual(page.values(), {'auto_update': True, 'plugin_preview_updates': False})
+        self.assertEqual(page.values(), {'auto_update': True})
         labels = page.version_section.findChildren(QLabel)
         self.assertNotIn('发现新版时提醒，由你决定何时下载和安装。', [label.text() for label in labels])
-        for switch, tip in ((page.auto, '发现新版时只提醒，下载和安装由你决定。'),
-                            (page.plugin_preview, '开启后，插件商店和启动检查也会查找 Preview。')):
-            self.assertEqual(switch.toolTip(), tip)
-            label = next(label for label in labels if label.buddy() is switch)
-            self.assertEqual(label.toolTip(), tip)
-        self.assertIsInstance(page.data_page, DataSettingsPage)
-        self.assertTrue(page.data_page.isAncestorOf(page.data_page.image_cache))
-        self.assertEqual(page.data_page.path.text(), str(self.root / 'data'))
+        self.assertNotIn('接收插件 Preview 更新', [label.text() for label in page.findChildren(QLabel)])
+        self.assertEqual(page.auto.toolTip(), '启动时检查，之后每 12 小时检查一次。下载和重启由你确认。')
+        label = next(label for label in labels if label.buddy() is page.auto)
+        self.assertEqual(label.toolTip(), page.auto.toolTip())
+        self.assertEqual(label.text(), '自动检查更新')
+        self.assertIsNone(page.findChild(DataSettingsPage))
+        self.assertNotIn('导出设置与关注…', [button.text() for button in page.findChildren(ActionButton)])
         self.assertIn('离线说明夹具', page.notes.toPlainText())
         self.assertIs(page.notes_title, page.notes_section.layout().itemAt(0).widget())
         self.assertTrue(page.notes.openExternalLinks())
-        self.assertEqual(page.notes.height(), 240)
-        self.assertLess(page.notes.height(), page.height() // 2)
+        self.assertGreaterEqual(page.notes.height(), page.notes.document().size().height())
+        self.assertEqual(page.notes.verticalScrollBar().maximum(), 0)
         heading = page.layout().itemAt(0).layout()
         self.assertEqual(heading.count(), 1)
         header = heading.itemAt(0).widget()
@@ -122,7 +232,6 @@ class UpdateSettingsTests(unittest.TestCase):
         page.scroll.verticalScrollBar().setValue(page.scroll.verticalScrollBar().maximum())
         self.app.processEvents()
         self.assertEqual(header.mapTo(page, QPoint()), top)
-        self.assertGreater(page.data_page.y(), page.notes_section.y())
         with patch('ddm.app_update_ui.QDesktopServices.openUrl') as open_url:
             page.release_button.click()
             self.assertTrue(open_url.call_args.args[0].toString().endswith('/releases'))
@@ -252,56 +361,105 @@ class UpdateSettingsTests(unittest.TestCase):
                     self.assertTrue(image.save(str(directory / f'{mode}-{size}-{width}.png')))
                 page.close()
 
-    def test_notes_wheel_scrolls_only_the_document_including_its_boundaries(self):
+    def test_history_lists_older_releases_newest_first_and_preserves_current_notes(self):
+        from PySide6.QtGui import QTextTable
+        from ddm.release_history import history_html
+        page = self.page()
+        self.assertIn('离线说明夹具', page.notes.toPlainText())
+        history = page.history.toPlainText()
+        self.assertLess(history.index('v1.0.1'), history.index('v1.0\n'))
+        self.assertLess(history.index('v0.7.2 · Hotfix 2'), history.index('v0.7.2\n'))
+        self.assertIn('直播格支持独立选择时长并回看直播', history)
+        self.assertIn('修复 CHZZK 分段 MP4 录制', history)
+        self.assertIn('修复 Qt 退出前未及时结束诊断采集', history)
+        self.assertIn('比赛二路配套插件支持自动或手动同步', history)
+        self.assertNotIn('v' + version.VERSION, history.splitlines())
+        self.assertNotIn('>v1.1<', history_html('1.1'))
+
+        document = page.history.document()
+        self.assertTrue(document.find('直播格支持独立选择时长并回看直播').currentList())
+        table = document.find('v1.0.1').currentTable()
+        self.assertIsInstance(table, QTextTable)
+        self.assertEqual(table.rows(), 1)
+        self.assertEqual(table.columns(), 2)
+        self.assertEqual(table.cellAt(0, 0).firstCursorPosition().block().text(), 'v1.0.1')
+        date_cell = table.cellAt(0, 1).firstCursorPosition()
+        self.assertEqual(date_cell.block().text().split(), ['发布于', '2026/11/29'])
+        self.assertTrue(date_cell.blockFormat().alignment() & Qt.AlignRight)
+        self.assertIn('发布于 2026/9/19', history)
+        # Qt lays out the long document in increments after the first resize.
+        scrollbar = page.history.verticalScrollBar()
+        for _ in range(50):
+            if scrollbar.maximum() == 0 and page.history.height() >= document.size().height():
+                break
+            QTest.qWait(20)
+        self.assertEqual(scrollbar.maximum(), 0)
+        self.assertGreaterEqual(page.history.height(), document.size().height())
+
+        future_history = history_html('2.0')
+        self.assertIn('>v1.1.1<', future_history)
+        self.assertIn('发布于 2026/12/3', future_history)
+        self.assertEqual(history_html('0.1'), '')
+        page._release_ready(self.offer())
+        self.assertIn('下载和进度显示离线夹具', page.notes.toPlainText())
+        self.assertEqual(page.history.toPlainText(), history)
+        page._release_ready(None)
+        self.assertIn('离线说明夹具', page.notes.toPlainText())
+
+    def test_notes_wrap_and_use_only_the_outer_settings_scroll(self):
         from PySide6.QtCore import QPointF
         from PySide6.QtGui import QWheelEvent
         from ddm.settings_focus import SettingsInputFocus
-        page = self.page()
-        page.notes.setPlainText('\n'.join(f'发行说明 {index}' for index in range(100)))
-        QTest.qWait(30)
+        page = self.page(width=950, height=430)
+        text = '这段更新说明在较窄的设置窗口中应自动换行，并显示完整正文。'
+        page.notes.setMarkdown('# 发行说明\n\n' + ('- ' + text + ' https://example.invalid/' + 'a' * 120 + '\n') * 24)
+        QTest.qWait(60)
+        wide_height = page.notes.height()
+        self.assertGreater(wide_height, page.scroll.viewport().height())
+        page.resize(520, 430)
+        QTest.qWait(60)
+        self.assertGreater(page.notes.height(), wide_height)
+        self.assertGreaterEqual(page.notes.height(), page.notes.document().size().height())
+        self.assertEqual(page.notes.verticalScrollBar().maximum(), 0)
+        self.assertEqual(page.notes.horizontalScrollBar().maximum(), 0)
+
         focus = SettingsInputFocus(page)
         try:
-            inner, outer = page.notes.verticalScrollBar(), page.scroll.verticalScrollBar()
-            self.assertGreater(inner.maximum(), 0)
-            self.assertGreater(outer.maximum(), 0)
-            point = page.notes.viewport().rect().center()
-            def wheel(delta):
-                event = QWheelEvent(QPointF(point), QPointF(page.notes.viewport().mapToGlobal(point)),
-                                    QPoint(), QPoint(0, delta), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
-                self.app.sendEvent(page.notes.viewport(), event)
-            wheel(-120)
-            self.assertGreater(inner.value(), 0)
-            self.assertEqual(outer.value(), 0)
-            inner.setValue(inner.maximum())
-            wheel(-120)
-            self.assertEqual(outer.value(), 0, 'Notes must consume wheels at the document boundary')
-            inner.setValue(0)
-            wheel(120)
-            self.assertEqual(outer.value(), 0)
+            outer = page.scroll.verticalScrollBar()
+            for document in (page.notes, page.history):
+                view = document.viewport()
+                point = QPoint(24, 18)
+                page.scroll.ensureVisible(*view.mapTo(page.scroll.widget(), point).toTuple())
+                self.app.processEvents()
+                start = outer.value()
+                event = QWheelEvent(QPointF(point), QPointF(view.mapToGlobal(point)),
+                                    QPoint(), QPoint(0, -120), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+                self.app.sendEvent(view, event)
+                self.assertGreater(outer.value(), start)
+                self.assertEqual(document.verticalScrollBar().value(), 0)
         finally:
             self.app.removeEventFilter(focus)
             focus.deleteLater()
 
-    def test_notes_embedded_wheel_delivery_targets_the_document(self):
-        from importlib.util import find_spec
-        if find_spec('ddm.settings_wheel') is None:
-            self.skipTest('Native wheel bridge exists in the integrated root checkout')
+    def test_notes_embedded_wheel_delivery_scrolls_the_settings_page(self):
         from ddm.settings_focus import SettingsInputFocus
         from ddm.settings_wheel import deliver
         page = self.page()
         page.notes.setPlainText('\n'.join(f'发行说明 {index}' for index in range(100)))
-        QTest.qWait(30)
+        QTest.qWait(60)
         focus = SettingsInputFocus(page)
         try:
-            point = page.notes.viewport().mapTo(page, page.notes.viewport().rect().center())
+            point = page.notes.viewport().mapTo(page, QPoint(24, 18))
+            self.assertIs(page.childAt(point), page.notes.viewport())
             values = dict(x=point.x(), y=point.y(), delta=-120, buttons=0, modifiers=0)
             inner, outer = page.notes.verticalScrollBar(), page.scroll.verticalScrollBar()
+            start = outer.value()
             deliver(page, values)
-            self.assertGreater(inner.value(), 0)
-            self.assertEqual(outer.value(), 0)
-            inner.setValue(inner.maximum())
+            self.assertEqual(inner.maximum(), 0)
+            self.assertGreater(outer.value(), start)
+            values['delta'] = 120
             deliver(page, values)
-            self.assertEqual(outer.value(), 0)
+            self.assertEqual(outer.value(), start)
         finally:
             self.app.removeEventFilter(focus)
             focus.deleteLater()
@@ -322,6 +480,58 @@ class UpdateSettingsTests(unittest.TestCase):
             gap = page.check.mapTo(page, QPoint()).x() - page.action.mapTo(
                 page, page.action.rect().topRight()).x()
             self.assertLessEqual(gap, 20)
+
+    def test_plugin_preview_is_on_plugin_page_and_saves_the_existing_setting(self):
+        from ddm.dialogs import SettingsDialog
+        from ddm.plugin_store_ui import PluginStorePage
+
+        label_text = '接收插件 Preview 更新'
+        saved = dict(config.DEFAULT_SETTINGS, plugin_preview_updates=True)
+        with patch.object(PluginStorePage, 'open_catalog'):
+            dialog = SettingsDialog(saved, {})
+            try:
+                dialog.resize(760, 530)
+                dialog.show()
+                dialog.auto_save.start()
+                self.app.processEvents()
+                search = dialog.navigation.search
+                search.setFocus()
+                search.setText(label_text)
+                self.assertEqual(search.results.rowCount(), 1)
+                target = search.results.item(0).data(Qt.UserRole)
+                self.assertEqual(target[0], dialog.PAGE_INDEX['plugins'])
+                search._open(target)
+                self.app.processEvents()
+
+                page = dialog.plugin_page
+                switch = page.plugin_preview
+                label = next(label for label in page.findChildren(QLabel) if label.text() == label_text)
+                self.assertIs(label.buddy(), switch)
+                self.assertEqual(label.toolTip(), switch.toolTip())
+                self.assertIs(dialog.stack.currentWidget(), page)
+                for tab in (0, 1):
+                    page.tabs.setCurrentIndex(tab)
+                    self.app.processEvents()
+                    for control in (label, switch):
+                        self.assertTrue(control.isVisible())
+                        self.assertTrue(page.rect().contains(control.mapTo(page, control.rect().topLeft())))
+                        self.assertTrue(page.rect().contains(control.mapTo(page, control.rect().bottomRight())))
+                self.assertTrue(switch.isChecked())
+                self.assertTrue(page.store_page.include_preview)
+                self.assertFalse(dialog.auto_save.changes(dialog.auto_save.snapshot()))
+
+                requested = []
+                dialog.auto_save.requested.connect(requested.append)
+                QTest.mouseClick(switch, Qt.LeftButton)
+                dialog.auto_save.flush()
+                self.assertEqual(requested, [{'settings': {'plugin_preview_updates': False}}])
+                dialog.auto_save.acknowledge()
+                self.assertFalse(dialog.auto_save.confirmed['settings']['plugin_preview_updates'])
+                self.assertFalse(dialog.settings()['plugin_preview_updates'])
+            finally:
+                dialog.close()
+                dialog.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
     def test_toggle_in_real_settings_dialog_saves_only_after_receipt(self):
         from ddm.dialogs import SettingsDialog

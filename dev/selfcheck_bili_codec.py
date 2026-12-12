@@ -530,6 +530,92 @@ def check_app_wiring(application) -> None:
             application.processEvents()
 
 
+def check_guard_viewing_access() -> None:
+    denied = {"code": 1005, "data": {"permission": 0}, "message": "请先登录"}
+    rights = dict(denied, code=5001, message="当前账号不具备观看权限")
+    anonymous_guard = dict(denied, message="本场直播需要登录后开通大航海观看")
+    scenarios = (
+        ([anonymous_guard], "请登录具备观看资格"),
+        ([rights, {"code": 5001, "data": {"source": 3}}], "当前账号不具备观看资格"),
+        ([denied, {"code": 1005, "data": {"source": 1}}], ""),
+        ([denied, {"code": 0, "data": {"source": 2}}], ""),
+        ([{"code": 1005, "message": "请先登录"}], ""),
+        ([{"code": 0, "data": {"permission": 1}, "message": "大航海限定观看"}], ""),
+        ([{"code": 1005, "data": {"permission": False}}], ""),
+        ([{"code": -352, "message": "请求受限"}], ""),
+        ([["not an object"]], ""),
+    )
+    for payloads, expected in scenarios:
+        with (
+            patch.object(bili, "_cookies", return_value={"SESSDATA": "offline-fixture"}),
+            patch.object(bili.requests, "get", side_effect=[response(item) for item in payloads]) as get,
+        ):
+            actual = bili.guard_viewing_message("1001")
+        assert (expected in actual and "大航海限定" in actual) if expected else actual == ""
+        assert get.call_count == len(payloads)
+        assert get.call_args_list[0].args[0].endswith("/av/v1/PayLive/liveValidate")
+        if len(payloads) == 2:
+            assert get.call_args_list[1].args[0].endswith("/xlive/web-ucenter/v1/payPlay/getInfo")
+        for request in get.call_args_list:
+            assert request.kwargs["params"] == {"room_id": "1001", "platform": "pc"}
+            assert request.kwargs["cookies"] == {"SESSDATA": "offline-fixture"}
+    with patch.object(bili.requests, "get", side_effect=bili.requests.Timeout):
+        assert bili.guard_viewing_message("1001") == ""
+    with patch.object(bili.requests, "get", return_value=response(denied)) as get:
+        assert bili.guard_viewing_message("1001", cancelled=lambda: True) == ""
+        get.assert_called_once()
+
+
+def check_guard_resolver() -> None:
+    # Exhaust both normal playback routes, then run the same worker the wall uses.
+    payloads = (
+        {"code": 0, "data": {"playurl_info": None}},
+        {"code": 0, "data": {"durl": [{"url": "https://offline.invalid/flv"}]}},
+        {"code": 1005, "message": "本场直播需要登录后开通大航海观看", "data": {"permission": 0}},
+    )
+    worker = bili.StreamResolver("1001")
+    failures = []
+    worker.failed.connect(lambda *args: failures.append(args))
+    with (
+        patch.object(bili.requests, "get", side_effect=[response(item) for item in payloads]) as get,
+        patch.object(bili, "_fetchable", return_value=False),
+    ):
+        worker.run()
+    assert [call.args[0].rsplit("/", 1)[1] for call in get.call_args_list] == [
+        "getRoomPlayInfo", "playUrl", "liveValidate"]
+    assert "大航海限定" in worker.failure_user_message and not worker.login_required
+    assert len(failures) == 1 and "地址不可用" in failures[0][1]
+
+    for strict in (False, True):
+        worker = bili.StreamResolver("1001", strict_codec=strict)
+        error = bili.PlaySourcesUnavailable("普通取流失败")
+        with (
+            patch.object(bili, "play_url", side_effect=error),
+            patch.object(bili, "guard_viewing_message", return_value="") as check,
+        ):
+            worker.run()
+        assert check.call_count == (0 if strict else 1)
+        assert worker.failure_user_message == ""
+
+
+def check_guard_preview_feedback() -> None:
+    from types import SimpleNamespace
+    from ddm.preview import HoverPreview
+
+    set_hint = Mock()
+    preview = SimpleNamespace(_generation=2, _ready_to_show=False,
+                              _item=SimpleNamespace(thumb=SimpleNamespace(set_hint=set_hint)))
+    HoverPreview._on_failed(preview, 1, "1001", "stale failure", True)
+    assert not hasattr(preview, "_pending_failure")
+    HoverPreview._on_failed(preview, 2, "1001", "private failure", True)
+    set_hint.assert_not_called()
+    preview._ready_to_show = True
+    HoverPreview._on_failed(preview, *preview._pending_failure)
+    set_hint.assert_called_once_with("大航海限定")
+    HoverPreview._on_failed(preview, 2, "1001", "ordinary failure")
+    set_hint.assert_called_with("取流失败")
+
+
 def check_strict_codec() -> None:
     with patch.object(bili, "_app_play_info", return_value=app_payload(hevc=[], av1=[])) as info, \
             patch.object(bili, "_web_play_urls") as web, patch.object(bili, "_fetchable") as fetch:
@@ -797,6 +883,27 @@ def check_platform_codec_resolver() -> None:
         assert resolver.source_codec == "avc" and note in resolver.codec_probe_note
         assert resolver.headers == success[3]
 
+    ended = RuntimeError("赛事已结束")
+    ended.live_ended = True
+    platform = SimpleNamespace(play_url_for_codec=Mock(side_effect=ended), room_quality_options=Mock())
+    resolver = bili.StreamResolver("tencent_video:fixture", platform=platform, codec="av1")
+    failures = []
+    resolver.failed.connect(lambda *args: failures.append(args))
+    resolver.run()
+    assert failures == [("tencent_video:fixture", str(ended))] and resolver.live_ended
+    assert platform.play_url_for_codec.call_count == 1
+    platform.room_quality_options.assert_not_called()
+
+    timeout = RuntimeError("internal diagnostic")
+    timeout.user_message = "  腾讯视频访客播放器暂未提供直播流，请稍后重试。  "
+    platform = SimpleNamespace(
+        play_url_for_codec=Mock(side_effect=[timeout, StreamCodecUnavailable("missing")]),
+        room_quality_options=Mock(return_value=[]))
+    resolver = bili.StreamResolver("tencent_video:fixture", platform=platform, codec="hevc")
+    resolver.run()
+    assert resolver.failure_user_message == timeout.user_message.strip()
+    assert platform.play_url_for_codec.call_count == 2 and not resolver.live_ended
+
     for errors, login, unavailable in (([RuntimeError("network"), StreamCodecUnavailable("missing")], False, False),
                                        ([StreamCodecUnavailable("missing")] * 2, False, True),
                                        ([LoginRequiredError("login expired")], True, False)):
@@ -810,6 +917,8 @@ def check_platform_codec_resolver() -> None:
         assert not results and len(failures) == 1
         assert resolver.login_required == login and resolver.codec_unavailable == unavailable
         assert platform.play_url_for_codec.call_count == len(errors)
+        assert not resolver.live_ended
+        assert resolver.failure_user_message == ""
 
     for options in ([{"qn": 1002000}], "bad options"):
         platform = SimpleNamespace(play_url_for_codec=Mock(return_value=success),
@@ -1001,6 +1110,9 @@ def main() -> None:
                         ("画质档位", check_quality_options),
                         ("4K能力、取流与降档显示", check_4k_quality),
                         ("取流线程", check_resolver),
+                        ("大航海验权、拒绝条件与失败回退", check_guard_viewing_access),
+                        ("大航海验权在普通取流耗尽后触发", check_guard_resolver),
+                        ("大航海悬停预览及过期结果保护", check_guard_preview_feedback),
                         ("严格编码探测", check_strict_codec),
                         ("原画档位切换条件与初始回退", check_original_quality_gate)):
         check()

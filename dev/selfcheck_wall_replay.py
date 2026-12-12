@@ -450,15 +450,35 @@ class WallReplayTests(unittest.TestCase):
             self.assertTrue(view.player.paused)
             view.slider.setValue(math.floor(loaded.end) - 1)
             self.wait_for(lambda: view._pending_seek is None)
-            tile.pause_button.click()
-            self.wait_for(lambda: view._media is view.snapshot and view._pending_seek is None,
-                          detail=lambda: (view.player.playback_timing(), view.player.paused,
-                                          view.player._prop('eof-reached'), view._pending_seek,
-                                          view._seek_started, view._media is view.snapshot,
-                                          loaded.end, view.snapshot.end))
+            core = view.player.player
+            previous_session = view.player.play_session
+            first_positions = []
+
+            @core.event_callback('playback-restart')
+            def record_restart(_event):
+                if view.player.play_session != previous_session and not first_positions:
+                    first_positions.append(core.time_pos)
+
+            try:
+                tile.pause_button.click()
+                self.wait_for(lambda: view._media is view.snapshot and view._pending_seek is None
+                              and first_positions,
+                              detail=lambda: (view.player.playback_timing(), view.player.paused,
+                                              view._pending_seek, first_positions,
+                                              loaded.end, view.snapshot.end))
+            finally:
+                core.unregister_event_callback(record_restart)
+            self.assertIsNotNone(first_positions[0])
+            self.assertAlmostEqual(first_positions[0], loaded.end - view.snapshot.start, delta=.15)
             self.assertFalse(view.player.paused)
             tile.pause_button.click()
-            self.app.processEvents()
+            backward_target = math.floor(loaded.end) - 2
+            renewed_session = view.player.play_session
+            view.slider.setValue(backward_target)
+            self.wait_for(lambda: view._pending_seek is None)
+            self.assertEqual(view.player.play_session, renewed_session)
+            self.assertAlmostEqual(view._media.start + view.player.playback_timing()[0],
+                                   backward_target, delta=.3)
             target = math.ceil(loaded.end) + 2
             self.assertGreater(view.slider.width(), 48)
             x = min(range(view.slider.width()), key=lambda pixel: abs(view.slider.value_at(pixel) - target))

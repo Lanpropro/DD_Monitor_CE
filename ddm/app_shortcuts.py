@@ -4,12 +4,12 @@ from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut, QWindow
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QTextEdit, QWidget
 from . import window_fullscreen
-from .playback_controls import VolumeButton
+from .playback_controls import VolumeButton, VolumeSlider, apply_volume_wheel
 from .sidebar_hit_test import widget_at
 from .shortcut_actions import (
-    DEFAULT_HOVER_WHEEL_VOLUME_STEP, DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
+    DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
     LAYOUT_HEIGHT_SHORTCUTS, LAYOUT_RESIZE_SHORTCUTS, WHEEL_SHORTCUTS,
-    matches_wheel, wheel_action_step, wheel_volume_step
+    volume_wheel_delta, wheel_action_step
 )
 from .video_surface import VideoSurface
 
@@ -140,16 +140,23 @@ class AppShortcuts(QObject):
                     and floating.parentWidget() is self.host):
                 # Leave keys such as arrows to the floating widgets before Qt matches them.
                 floating.enable_playback_shortcuts(self._floating_shortcuts_target_tile())
-        if event_type != QEvent.Wheel:
+        if event_type != QEvent.Wheel or not isinstance(watched, QWidget):
             return False
         host = self.host
-        window = watched.window() if hasattr(watched, 'window') else None
         pip_window = host.picture_in_picture.floating
+        if isinstance(watched, (VolumeButton, VolumeSlider)):
+            owner = watched.parentWidget()
+            while owner is not None:
+                if owner is host or owner is pip_window:
+                    apply_volume_wheel(watched, event, host.settings, host.shortcuts)
+                    return True
+                owner = owner.parentWidget()
+            return False
+        window = watched.window()
         in_pip = pip_window is not None and window is pip_window
         if not in_pip and window is not host and window is not host._fullscreen_tile:
             return False
-        angle = event.angleDelta().y()
-        delta = angle or event.pixelDelta().y()
+        delta = event.angleDelta().y() or event.pixelDelta().y()
         if not delta:
             return False
         modifiers = event.modifiers()
@@ -160,30 +167,31 @@ class AppShortcuts(QObject):
             step = height_step or wheel_action_step(host.shortcuts, LAYOUT_RESIZE_SHORTCUTS, modifiers, delta)
             if step:
                 point = host.wall.mapFromGlobal(event.globalPosition().toPoint())
+                if height_step and snap_grid.resize_danmaku_at(point, height_step):
+                    event.accept()
+                    return True
                 tile = next((tile for tile in host.wall.visible_tiles() if tile.geometry().contains(point)), None)
                 if tile is not None and snap_grid.resize_tile(tile, step, height_only=bool(height_step)):
                     event.accept()
                     return True
-        if not in_pip and modifiers == Qt.NoModifier and host.settings.get('hover_wheel_volume', False):
-            if (not isinstance(watched, VideoSurface)
+        change = volume_wheel_delta(event, host.settings, host.shortcuts)
+        if not change:
+            return False
+        if not modifiers:
+            if (not host.settings.get('hover_wheel_volume', False)
+                    or not isinstance(watched, VideoSurface)
                     or not watched.rect().contains(event.position().toPoint())
                     or QApplication.activePopupWidget() is not None):
                 return False
             tile = watched.parentWidget()
-            if not tile.room.get('room_id'):
+            if (not tile.room.get('room_id')
+                    or in_pip and pip_window._tile_at(event.globalPosition().toPoint()) is not tile):
                 return False
-            step = wheel_volume_step(host.settings.get('hover_wheel_volume_step'), DEFAULT_HOVER_WHEEL_VOLUME_STEP)
         else:
-            if not self._matches_volume_wheel(modifiers, delta):
-                return False
             tile = pip_window._tile_at(event.globalPosition().toPoint()) if in_pip else host._tile_under_cursor()
             if tile is None or (in_pip and not tile.room.get('room_id')):
                 return False
-            step = wheel_volume_step(host.settings.get('wheel_volume_step'))
-        step *= max(1, abs(angle) // 120)
-        tile.set_volume(tile.volume + (step if delta > 0 else -step))
-        if in_pip:
-            pip_window.audio_feedback.display(tile)
+        tile.adjust_volume(tile.volume + change)
         event.accept()
         return True
 
@@ -273,10 +281,6 @@ class AppShortcuts(QObject):
         elif not queued or sequence != self.host.shortcuts.get('focus'):
             self.host._handle_shortcut(sequence)
 
-    def _matches_volume_wheel(self, pressed, delta):
-        key = 'volume_up' if delta > 0 else 'volume_down'
-        return matches_wheel(self.host.shortcuts.get(key, DEFAULT_SHORTCUTS[key]), pressed, delta)
-
     def sync_input_shortcuts(self, *_args) -> None:
         host = self.host
         editing = isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit))
@@ -323,7 +327,7 @@ class AppShortcuts(QObject):
             if isinstance(QApplication.focusWidget(), (QLineEdit, QPlainTextEdit, QTextEdit)):
                 return False
             tile = host._fullscreen_tile
-            tile.set_volume(tile.volume + (10 if pressed == volume_up else -10))
+            tile.adjust_volume(tile.volume + (10 if pressed == volume_up else -10))
         elif pressed and pressed == shortcuts.get("focus"):
             if host._fullscreen_tile is not None:
                 host._exit_fullscreen()
@@ -400,24 +404,16 @@ class AppShortcuts(QObject):
         if target is None:
             return
         target.set_muted(not target.muted)
+        target.show_audio_feedback()
         print(f"[快捷键] {target.room.get('uname')} "
               f"{'已静音' if target.muted else '已取消静音'}",
               file=sys.stderr, flush=True)
 
     def cycle_audio_under_cursor(self) -> None:
         """E：鼠标所在格子依次启用双声道、左声道、右声道、静音。"""
-        host = self.host
-        target = host._tile_under_cursor()
-        if target is None or not target.room.get("room_id"):
-            return
-        if target.muted:
-            target.set_audio_channel(0)
-        elif target.audio_channel == VolumeButton.CHANNEL_RIGHT:
-            target.set_muted(True)
-        else:
-            target.set_audio_channel(VolumeButton.CHANNEL_RIGHT
-                                     if target.audio_channel == VolumeButton.CHANNEL_LEFT
-                                     else VolumeButton.CHANNEL_LEFT)
+        target = self.host._tile_under_cursor()
+        if target is not None:
+            target.cycle_audio()
 
     def toggle_solo_audio(self) -> None:
         """Alt+M：只让鼠标悬停的那一路有声，其他格子一律静音。

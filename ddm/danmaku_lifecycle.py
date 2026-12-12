@@ -280,11 +280,22 @@ class DanmakuLifecycle:
 
     def switch_tile_to_danmaku(self, cell=-1):
         host = self.host
-        panes = host.wall.pane_danmaku
-        if cell not in range(len(host.wall._cells())):
-            return
-        panes.request(cell, -1)
-        panel = panes.panels.get(cell)
+        wall = host.wall
+        panes = wall.pane_danmaku
+        if page := wall.free_page:
+            if not 0 <= cell < page.video_count:
+                return
+            try:
+                self._check_pane_recording(wall.tiles[cell])
+                panel = panes.convert_free_video(cell)
+            except ValueError as error:
+                host._show_notice(str(error), kind='warning')
+                return
+        else:
+            if cell not in range(len(wall._cells())):
+                return
+            panes.request(cell, -1)
+            panel = panes.panels.get(cell)
         if panel is not None:
             picker = panel.source_picker
             QTimer.singleShot(0, picker, lambda: picker.set_expanded(True))
@@ -296,14 +307,17 @@ class DanmakuLifecycle:
         except ValueError as error:
             host._show_notice(str(error), kind='warning')
 
+    def _check_pane_recording(self, tile):
+        host = self.host
+        session = host.recorder.sessions.get(tile)
+        if (session is not None and session.recording) or host._pending_capture.get(tile):
+            raise ValueError('该格正在录制，请先结束录制后再改为弹幕栏。')
+
     def configure_wall_panes(self, bindings):
         host = self.host
         tiles = host.wall.pane_danmaku.cell_tiles()
         for cell in bindings:
-            tile = tiles.get(cell)
-            session = host.recorder.sessions.get(tile)
-            if (session is not None and session.recording) or host._pending_capture.get(tile):
-                raise ValueError('该格正在录制，请先结束录制后再改为弹幕栏。')
+            self._check_pane_recording(tiles.get(cell))
         host.wall.pane_danmaku.apply(bindings)
         host._pane_configuration_changed()
 

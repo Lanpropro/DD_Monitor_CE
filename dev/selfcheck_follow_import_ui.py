@@ -360,9 +360,6 @@ class FollowImportUITests(unittest.TestCase):
             dialog.show()
             self.app.processEvents()
 
-        if dialog._opaque_login:
-            self.assertFalse(dialog.testAttribute(Qt.WA_TranslucentBackground))
-            self.assertEqual(dialog.mask().isEmpty(), dialog._native_corners)
         tabs = dialog.account_bar.platform
         self.assertTrue(tabs.buttons['bilibili'].isVisible())
         self.assertTrue(tabs.buttons['bilibili'].isChecked())

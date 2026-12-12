@@ -157,6 +157,99 @@ class UpdateDownloadTests(unittest.TestCase):
         notice.deleteLater()
         theme.apply('dark')
 
+    def test_notice_expands_release_summary_downward_without_downloading(self):
+        theme.apply('dark')
+        notice = UpdateNotice(self.host)
+        self.addCleanup(theme.apply, 'dark')
+        notes = ('## 新功能\n\n' + ''.join(f'- 新增功能 {i}。这是较长的补充说明。\n' for i in range(1, 10))
+                 + '\n## 修复\n\n- 修复托盘恢复。\n')
+        entry = dict(key='app', title='软件 v9.0', version='9.0', notes=notes,
+                     published_at='2026-12-02T19:35:35Z')
+        notice.set_updates([entry])
+        notice.show_offer({'version': '9.0'})
+        self.app.processEvents()
+        collapsed = notice.geometry()
+        self.assertTrue(notice.details_action.isVisible())
+        self.assertFalse(notice.details.isVisible())
+        self.assertTrue(notice.timer.isActive())
+        requested, opened = [], []
+        notice.updateRequested.connect(requested.append)
+        notice.activated.connect(lambda: opened.append(True))
+
+        QTest.mouseClick(notice.windowHandle(), Qt.LeftButton,
+                         pos=notice.details_action.mapTo(notice, notice.details_action.rect().center()))
+        self.app.processEvents()
+        self.assertTrue(notice.isVisible() and notice.details.isVisible())
+        self.assertEqual(notice.pos(), collapsed.topLeft())
+        self.assertEqual(notice.width(), collapsed.width())
+        self.assertGreater(notice.height(), collapsed.height())
+        self.assertGreater(notice.details.y(), notice.details_action.geometry().bottom())
+        self.assertFalse(notice.timer.isActive())
+        self.assertEqual(notice.details_action.text(), '收起详情')
+        text = notice.details.toPlainText()
+        self.assertIn('发布于 2026/12/3', text)
+        self.assertIn('修复托盘恢复', text)
+        self.assertIn('新增功能 1。', text)
+        self.assertNotIn('这是较长的补充说明', text)
+        self.assertNotIn('新增功能 9。', text)
+        self.assertEqual(notice.details.document().find('新增功能 1').currentList().count(), 6)
+        QTest.mouseClick(notice.windowHandle(), Qt.LeftButton,
+                         pos=notice.details.viewport().mapTo(notice, QPoint(25, 18)))
+        self.assertEqual(requested, [])
+        self.assertEqual(opened, [])
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            notice._resize_to_content()
+            self.app.processEvents()
+            output = os.environ.get('DDM_UPDATE_PREVIEW')
+            if output:
+                Path(output).mkdir(parents=True, exist_ok=True)
+                self.assertTrue(notice.grab().save(str(Path(output) / f'notice-detail-{mode}.png')))
+
+        theme.apply('dark')
+        notice.details_action.click()
+        self.assertEqual(notice.geometry(), collapsed)
+        self.assertTrue(notice.timer.isActive())
+        notice.details_action.click()
+        notice.set_transfer('app', dict(phase='downloading', percent=25, received=25, total=100))
+        notice.details_action.click()
+        self.assertFalse(notice.timer.isActive())
+        self.assertEqual(notice._update_rows['app'][1].bar.value(), 25)
+        notice.dismiss(animate=False)
+        notice.deleteLater()
+
+    def test_notice_details_scroll_and_keep_each_plugin_date_with_its_version(self):
+        notice = UpdateNotice(self.host)
+        self.host.resize(340, 440)
+        entries = [dict(key=str(index), title=f'插件 {index} v2.1', version='2.1',
+                        notes='- 配置页补充说明。\n' * 6, published_at='2026-11-29T02:00:00Z')
+                   for index in range(6)]
+        entries[-1]['published_at'] = ''
+        notice.set_updates(entries)
+        notice.show_offer({'version': '9.0'}, persistent=True)
+        notice.details_action.click()
+        self.app.processEvents()
+        self.assertLessEqual(notice.height(), self.host.height() - 20)
+        self.assertGreater(notice.details.verticalScrollBar().maximum(), 0)
+        self.assertEqual(notice.details.horizontalScrollBar().maximum(), 0)
+        text = notice.details.toPlainText()
+        self.assertIn('插件 0 v2.1\n发布于 2026/11/29', text)
+        self.assertIn('插件 5 v2.1\n发布日期未提供', text)
+        notice.details.verticalScrollBar().setValue(notice.details.verticalScrollBar().maximum())
+        self.assertGreater(notice.details.verticalScrollBar().value(), 0)
+        notice.dismiss(animate=False)
+        self.assertFalse(notice.details.isVisible())
+        self.assertEqual(notice.details_action.text(), '查看详情')
+        notice.deleteLater()
+
+    def test_notice_details_can_use_bundled_summary_when_app_release_data_is_missing(self):
+        from ddm.update_notice_details import notice_details_html
+        entry = dict(key='app', title='软件 v1.0.1', version='1.0.1', release_tag='v1.0.1')
+        html = notice_details_html([entry])
+        self.assertIn('发布于 2026/11/29', html)
+        self.assertIn('新增醒目留言抽屉', html)
+        self.assertEqual(html.count('<li>'), 6)
+
     def test_single_update_notice_uses_one_headline_and_horizontal_actions(self):
         icon = QIcon(str(Path(__file__).resolve().parents[1] / 'assets/app-icons/classic.ico'))
         self.assertFalse(icon.isNull())

@@ -277,6 +277,11 @@ class RoomAddPanel(QFrame):
         self.preset_button.setChecked(False)
         self.dismissed.emit()
 
+    def _close_if_owner_hidden(self):
+        owner = self.parentWidget()
+        if owner.isHidden() or owner.isMinimized():
+            self.close_editor()
+
     def closeEvent(self, event):
         self.close_editor()
         super().closeEvent(event)
@@ -358,7 +363,8 @@ class RoomAddPanel(QFrame):
         if self.isVisible():
             owner = self.parentWidget()
             if watched is owner and event.type() == QEvent.Hide:
-                self.close_editor()
+                # WebEngine can temporarily hide the owner while creating native windows.
+                QTimer.singleShot(0, self, self._close_if_owner_hidden)
             elif watched is owner and event.type() in (QEvent.Resize, QEvent.Move) and self.isWindow():
                 self.fit_to_search()
             elif watched in (self.sidebar, self.sidebar.search, self.sidebar.scroll, owner) and event.type() in (

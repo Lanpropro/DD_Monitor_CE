@@ -1,4 +1,4 @@
-"""离线自检：禁用平台暂存、跨重启保存恢复、格子冲突和单平台图标隐藏。"""
+"""离线自检：禁用平台暂存、跨重启保存恢复、格子冲突和单平台图标。"""
 import json
 import os
 from pathlib import Path
@@ -81,7 +81,7 @@ def main():
             disabled.refresh_status()
             assert "huya:eslcs" not in poller.call_args.args[0]
             assert "huya:660000" not in poller.call_args.args[0]
-            assert all(item.platform_badge.isHidden() for item in disabled.sidebar.items())
+            assert all(not item.platform_badge.isHidden() for item in disabled.sidebar.items())
             with tempfile.TemporaryDirectory() as root, patch.dict(os.environ), \
                     patch.object(config, "CONFIG_PATH", str(Path(root) / "config.json")):
                 os.environ.pop("DDM_NO_SAVE")
@@ -138,7 +138,7 @@ def main():
     assert all(item.platform_badge.isHidden() for item in sidebar.items())
     sidebar.close()
     app.processEvents()
-    print("PASS: one-platform icons hidden, mixed-platform icons restored, compact mode preserved")
+    print("PASS: single-platform Huya icons hidden, mixed-platform icons restored, compact mode preserved")
 
 
 if __name__ == "__main__":

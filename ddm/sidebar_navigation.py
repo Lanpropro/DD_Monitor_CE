@@ -15,6 +15,7 @@ from .widget_support import REPLAY_ARROW_PATH, REPLAY_PLAY_PATH
 
 
 RAIL_WIDTH = 48
+FOLLOW_TOOL_SPACING = 5
 PATHS = {
     'copy': '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/>',
     'undo': '<path d="m8 4-5 5 5 5M4 9h9a7 7 0 0 1 0 14" transform="translate(0 -1)"/>',
@@ -275,7 +276,7 @@ class SidebarNavigation(QObject):
         self.bottom = QVBoxLayout()
         self.bottom.setSpacing(6)
         rail_box.addLayout(self.bottom)
-        self.monitor_button = NavigationButton('监控', 'monitor', self.rail)
+        self.monitor_button = NavigationButton('主播监控', 'monitor', self.rail)
         self.monitor_button.setProperty('dockRail', True)
         from .sidebar_monitor_menu import StreamerMonitorMenu
         self.monitor_menu = StreamerMonitorMenu(self.monitor_button)
@@ -284,7 +285,7 @@ class SidebarNavigation(QObject):
         self.header = QWidget(sidebar)
         header = QHBoxLayout(self.header)
         header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(2)
+        header.setSpacing(FOLLOW_TOOL_SPACING)
         self.title = QLabel('关注', self.header)
         self.title.setObjectName('AppTitle')
         self.count = QLabel(self.header)
@@ -311,7 +312,7 @@ class SidebarNavigation(QObject):
         self.filters = QWidget(sidebar)
         filters = QHBoxLayout(self.filters)
         filters.setContentsMargins(0, 0, 0, 0)
-        filters.setSpacing(5)
+        filters.setSpacing(FOLLOW_TOOL_SPACING)
         self.all_button = NavigationButton('全部直播间', 'filter_all', self.filters)
         self.live_button = NavigationButton('仅显示直播中', 'filter_live', self.filters)
         for button in (self.all_button, self.live_button):
@@ -585,13 +586,9 @@ class SidebarNavigation(QObject):
             button.set_navigation_mode(True)
             button.show()
         for button in (sidebar.notification_button, sidebar.appearance_button):
-            motion_kind = 'notification' if button is sidebar.notification_button else 'appearance'
-            style_changed = (button.property('dockMotion') != motion_kind
-                             or button.property('dockRail') is not True
+            style_changed = (button.property('dockRail') is not True
                              or button.objectName() != 'NavigationButton'
                              or button.property('sidebarCompact') is not False)
-            attach(button)
-            button.setProperty('dockMotion', motion_kind)
             button.setProperty('dockRail', True)
             button.setObjectName('NavigationButton')
             button.setProperty('sidebarCompact', False)
@@ -604,6 +601,7 @@ class SidebarNavigation(QObject):
             widget.hide()
         for widget in (self.title, self.count, self.add_button, self.manage_button):
             widget.setVisible(not sidebar.collapsed)
+        sidebar.toggle_button.setFixedSize(add.size() if sidebar.collapsed else self.manage_button.size())
         sidebar.toggle_button.show()
         sidebar._layout.removeWidget(add)
         header = self.header.layout()

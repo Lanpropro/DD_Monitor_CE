@@ -525,12 +525,12 @@ class WorkspaceControlTests(unittest.TestCase):
         self.sidebar.rooms()[1]['uid'] = 1024
         host.auto_recording.room_details['off-wall'] = {'anchor_uid': '117', 'platform': 'douyin'}
         capture = CaptureControl(host)
-        active = SimpleNamespace(tile=SimpleNamespace(), room_id='1', name='示例主播1', recording=True, stopping=False,
-                                 started_at=11, recording_started_at=1, retry_at=0, refreshing=False, room={})
-        reconnecting = SimpleNamespace(tile=SimpleNamespace(), room_id='manual', name='手动录制主播', recording=True,
-                                       stopping=False, started_at=1, retry_at=1, refreshing=False, room={})
-        duplicate = SimpleNamespace(tile=SimpleNamespace(), room_id='1', name='同一主播旧会话', recording=True,
-                                    stopping=True, started_at=1, retry_at=0, refreshing=False, room={})
+        active = SimpleNamespace(room_id='1', name='示例主播1', recording=True, stopping=False,
+                                 started_at=11, recording_started_at=1, retry_at=0, refreshing=False, room={}, tile=None)
+        reconnecting = SimpleNamespace(room_id='manual', name='手动录制主播', recording=True,
+                                       stopping=False, started_at=1, retry_at=1, refreshing=False, room={}, tile=None)
+        duplicate = SimpleNamespace(room_id='1', name='同一主播旧会话', recording=True,
+                                    stopping=True, started_at=1, retry_at=0, refreshing=False, room={}, tile=None)
         cache = SimpleNamespace(room_id='3', recording=False)
         host.recorder.sessions = dict(active=active, reconnecting=reconnecting, duplicate=duplicate, cache=cache)
         pending = QWidget(self.host)
@@ -667,7 +667,8 @@ class WorkspaceControlTests(unittest.TestCase):
         self.sidebar.set_side('top')
         settle()
         self.assertFalse(menu.isVisible())
-        self.assertFalse(button.isVisible())
+        self.assertTrue(button.isVisible())
+        self.assertFalse(button.isChecked())
 
     def test_dock_selection_tracks_follow_interaction_without_closing_plugin(self):
         nav = self.sidebar.navigation
@@ -991,7 +992,7 @@ class WorkspaceControlTests(unittest.TestCase):
         self.addCleanup(theme.apply, theme.mode())
         plugin, _action = self.add('first', '第一个')
         for mode, background, foreground in (('dark', 'TEXT1', 'BG'),
-                                              ('light', 'ACCENT', '#ffffff')):
+                                              ('light', 'LIGHT_INDICATOR_PINK', '#ffffff')):
             theme.apply(mode)
             self.host.setStyleSheet(theme.qss())
             settle()
@@ -1003,6 +1004,13 @@ class WorkspaceControlTests(unittest.TestCase):
                 scale = image.devicePixelRatio()
                 self.assertEqual(image.pixelColor(round(button.width()/2*scale), round(3*scale)).name(),
                                  theme.qcolor(getattr(theme, background)).name())
+            tool = self.sidebar.layout_button
+            tool.setProperty('dockHovered', False)
+            self.assertEqual(icon_color(tool), theme.qcolor(theme.TEXT2))
+            tool.setProperty('dockHovered', True)
+            self.assertEqual(icon_color(tool), theme.qcolor(
+                theme.LIGHT_INDICATOR_PINK if mode == 'light' else theme.ACCENT))
+            tool.setProperty('dockHovered', False)
 
     def test_dock_hover_recovers_without_qt_enter_and_clears_on_miss(self):
         first, action = self.add('first', '插件入口')

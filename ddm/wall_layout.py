@@ -1,9 +1,11 @@
 """Video wall layout geometry, ratios and resize settlement; WallGrid owns all mutable state."""
+from dataclasses import replace
 from itertools import accumulate, pairwise
 import math
 from PySide6.QtCore import QRect, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QRegion
 from . import layouts, resize_layout, snap_grid, theme
+from .free_layout import CollapsedLayout
 from .tile_widgets import Tile
 
 
@@ -201,6 +203,40 @@ class WallLayout:
             self.host._cancel_border_drag()
             self.relayout_free()
 
+    def commit_free_geometry(self, page, *, collapsed):
+        if collapsed:
+            area = self.host._corner_area()
+            aspect = page.aspect or area.width() / area.height()
+            page = replace(self.host.free_page, collapsed=CollapsedLayout.from_panes(aspect, page.panes))
+        self.commit_free_page(page)
+
+    def commit_free_page(self, page):
+        wall = self.host
+        previous = wall.free_page
+        if previous == page:
+            return
+        # Live drawing only appends slots. Hidden occupied players stay parked;
+        # they must not take over a newly drawn empty cell.
+        for index in range(previous.video_count, page.video_count):
+            tile = next((tile for tile in wall.tiles[index:] if not tile.room.get('room_id')), None)
+            if tile is None:
+                tile = wall._make_tile({})
+            wall.tiles.remove(tile)
+            wall.tiles.insert(index, tile)
+        video_delta = page.video_count - previous.video_count
+        if video_delta:
+            wall.pane_danmaku.shift_free_video_slots(video_delta)
+        wall.free_page = wall.free_layouts.applied[wall.layout_id] = page
+        if video_delta or len(page.panes) != len(previous.panes):
+            wall.relayout(force=True)
+            wall.paneConfigurationChanged.emit()
+        else:
+            self.relayout_free()
+            if page.sources != previous.sources:
+                wall._sync_danmaku_controls()
+                wall.paneConfigurationChanged.emit()
+        wall.layoutRatiosChanged.emit()
+
     def relayout_free(self, apply_visibility=False):
         host = self.host
         if host.picture_in_picture_tiles is not None or host._fullscreen_layout_pending:
@@ -256,7 +292,7 @@ class WallLayout:
         if identifier == 'corner':
             self.host.restore_corner_ratios(ratios)
         else:
-            self.host.snap_grid.clear_auto_portraits(identifier)
+            self.host.snap_grid.clear_resize_state(identifier)
             self.host._layout_ratios[identifier] = {key: list(values) for key, values in ratios.items()}
 
     def reset_layout_ratios(self) -> None:
@@ -268,7 +304,7 @@ class WallLayout:
             return
         changed = bool(host._layout_ratios.get(host.layout_id))
         host._layout_ratios[host.layout_id] = {}
-        host.snap_grid.clear_auto_portraits(host.layout_id)
+        host.snap_grid.clear_resize_state(host.layout_id)
         if host.fullscreen_tile is None:
             if layouts.snap_grid_size(host.layout_id):
                 host._relayout_preset(apply_visibility=True)

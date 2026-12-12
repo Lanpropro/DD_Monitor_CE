@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import (QByteArray, QEvent, QLoggingCategory, QProcess,
                            QPoint, Qt, QtMsgType, QTimer, qInstallMessageHandler)
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut
+from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QDialog, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPlainTextEdit, QStackedWidget, QTextEdit,
@@ -54,6 +55,7 @@ from .recording import RecordingManager
 from .room_placement import RoomPlacement
 from .room_preset_control import RoomPresetController
 from .app_updates import AppUpdates
+from .screen_awake import ScreenAwake
 from .settings_control import SettingsControl
 from .window_layout import WindowLayout
 from .window_dpi import DpiEventBatch
@@ -179,9 +181,7 @@ class MainWindow(QMainWindow):
         self._update_plan = ""
         self._available_update = None
         self._startup_update_task = None
-        self._startup_update_checked = False
         self._startup_plugin_task = None
-        self._startup_plugin_checked = False
         self._plugin_update_offers = []
         self._plugin_catalog_offers = []
         self._update_notice = None
@@ -222,6 +222,8 @@ class MainWindow(QMainWindow):
         self.settings = dict(config_module.DEFAULT_SETTINGS)
         saved_settings = self.state.get("settings") or {}
         self.settings.update(saved_settings)
+        self.screen_awake = ScreenAwake()
+        self.screen_awake.set_enabled(self.settings["keep_screen_awake"])
         if folders := self.state.get("follow_folders"):
             suspended = (self.state.get("suspended_platform_rooms") or {}).values()
             self.state["follow_folders"] = migrate_folder_recording_plans(
@@ -334,6 +336,7 @@ class MainWindow(QMainWindow):
         from .skins import SkinController
         self.skin_controller = SkinController(self)
         self.skin_controller.changed.connect(self.wall.update)
+        self.skin_controller.changed.connect(self.wall.refresh_fitted_video_corners)
         self.orientation = ""                  # 由 _apply_orientation 填
         #: 各方向「切走之前在用的布局」：切回来时还原，别被容量折算换掉
         self._layout_by_orientation: dict[str, str] = {}
@@ -399,10 +402,13 @@ class MainWindow(QMainWindow):
         self._audio_audit_timer.setInterval(AUDIO_AUDIT_MS)
         self._audio_audit_timer.timeout.connect(self._audit_audio)
         self._audio_audit_timer.start()
-        self._audio_devices = None
+        self._audio_devices = QMediaDevices(self)
+        self._default_audio_output_id = bytes(self._audio_devices.defaultAudioOutput().id())
+        self._audio_devices.audioOutputsChanged.connect(self._check_audio_output_device)
         self._audio_device_timer = QTimer(self)
         self._audio_device_timer.setInterval(AUDIO_AUDIT_MS)
         self._audio_device_timer.timeout.connect(self._check_audio_output_device)
+        self._audio_device_timer.start()
         #: 各格开始录制的时刻（monotonic），用来刷「● REC 旁边的录制时长」
         self._recording_since: dict = {}
         self._record_clock = QTimer(self)
@@ -419,6 +425,7 @@ class MainWindow(QMainWindow):
         self.wall.roomDropped.connect(self._on_room_dropped)
         self.wall.tileSwapped.connect(self._on_tile_swapped)
         self.wall.tilePairSwapRequested.connect(self._on_grid_tile_swap)
+        self.wall.vacantTileExchanged.connect(self.room_placement.preserve_vacant_slot_danmaku)
         self.wall.tileCreated.connect(self._wire_tile)
         for tile in self.wall.tiles:
             self._wire_tile(tile)
@@ -456,7 +463,7 @@ class MainWindow(QMainWindow):
         self.plugins.load_bili_interaction()
         self.plugins.load()
         for tile in self.wall.tiles:
-            self.plugins.attach_tile(tile)
+            self.plugins.attach_tile(tile, startup=True)
         self.refresh_skin()
         self._restore_platform_accounts()
         self._sync_platform_rooms()
@@ -465,6 +472,9 @@ class MainWindow(QMainWindow):
         for entry, reason in self.plugins.skipped:
             print(f"[插件] 跳过 {entry}：{reason}", file=sys.stderr, flush=True)
         self._tray = SystemTray(self)
+        from .bili_viewing_playback import BiliViewingPlayback
+        self.bili_viewing = BiliViewingPlayback(self)
+        self.bili_viewing.configure(self.settings['bili_viewing_report'], self.settings['bili_viewing_scope'])
         QTimer.singleShot(0, lambda: self.plugins.emit(plugin_api.EVENT_STARTED))
 
         QTimer.singleShot(0, self._start_startup_tiles)
@@ -492,14 +502,19 @@ class MainWindow(QMainWindow):
         self._startup_update_timer.setSingleShot(True)
         self._startup_update_timer.setInterval(2500)
         self._startup_update_timer.timeout.connect(self._check_startup_update)
+        self._app_update_timer = QTimer(self)
+        self._app_update_timer.setSingleShot(True)
+        self._app_update_timer.timeout.connect(self.app_updates.check_app_update_if_due)
+        self._plugin_update_timer = QTimer(self)
+        self._plugin_update_timer.setSingleShot(True)
+        self._plugin_update_timer.timeout.connect(self._check_startup_plugins)
         from . import online
         from pathlib import Path
         cached = online.load_plugin_cache(Path(config_module.data_root()) / 'cache' / 'plugin-catalog.json')
         self._set_plugin_updates(cached.get('offers', []))
         if os.environ.get("DDM_SETTINGS_PROCESS") == "1":
             QTimer.singleShot(1000, self._get_settings_process().warm)
-        if self.settings.get("auto_update", False) or self.plugins.catalog():
-            self._startup_update_timer.start()
+        self._startup_update_timer.start()
 
     def _check_startup_update(self) -> None:
         return self.app_updates.check_startup_update()
@@ -526,7 +541,7 @@ class MainWindow(QMainWindow):
         return self.app_updates.remember_updates(versions)
 
     def _check_startup_plugins(self):
-        return self.app_updates.check_startup_plugins()
+        return self.app_updates.check_plugin_updates_if_due()
 
     def _startup_plugins_ready(self, payload):
         return self.app_updates.startup_plugins_ready(payload)
@@ -645,6 +660,9 @@ class MainWindow(QMainWindow):
                 self._begin_interactive_resize()
             elif msg.message == 0x0232:  # WM_EXITSIZEMOVE
                 self._finish_interactive_resize()
+            elif (msg.message == 0x0218 and msg.wParam == 0x0012
+                  and hasattr(self, '_plugin_update_timer')):  # WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC
+                QTimer.singleShot(0, self, self._check_startup_update)
             elif msg.message == 0x02e0:  # WM_DPICHANGED precedes Qt child resizing
                 if (self._interactive_resize and hasattr(self, "wall") and not self._closing
                         and not self._startup_layout_pending and self._fullscreen_tile is None):
@@ -869,6 +887,8 @@ class MainWindow(QMainWindow):
         self._fullscreen_cursor.stop()
         # 先关闭独立设置界面；迟到回调不得访问正在释放的播放器。
         self._closing = True
+        self.bili_viewing.configure(False)
+        self.screen_awake.set_enabled(False)
         self.dpi_control.cancel()
         if getattr(self, "_settings_process", None) is not None:
             self._settings_process.stop()
@@ -881,6 +901,8 @@ class MainWindow(QMainWindow):
             self._plugin_downloads.stop()
         self._watch_history_timer.stop()
         self._startup_update_timer.stop()
+        self._app_update_timer.stop()
+        self._plugin_update_timer.stop()
         self.notice_control.cancel_official_announcement()
         if self._startup_update_task is not None:
             self._startup_update_task.requestInterruption()
@@ -1036,10 +1058,6 @@ class MainWindow(QMainWindow):
     def start_all(self) -> None:
         return self.stream_playback.start_all()
 
-    def apply_quality_policy(self, *, restart: bool = True, tiles=None) -> list:
-        """有主次布局时：主画面自动用原画，其余用 720P。"""
-        return self.stream_playback.apply_quality_policy(restart=restart, tiles=tiles)
-
     def start_tile(self, tile, *, stream_quality: int | None = None, wall_quality=None) -> None:
         return self.stream_playback.start_tile(tile, stream_quality=stream_quality,
             wall_quality=wall_quality, resolver_type=StreamResolver)
@@ -1101,8 +1119,9 @@ class MainWindow(QMainWindow):
         return self.codec_control.open_tile_stream_info(tile)
 
     def _on_resolve_failed(self, tile, reason: str, requested_quality: int = 0,
-                           *, login_required=False) -> None:
-        return self.stream_playback.resolve_failed(tile, reason, requested_quality, login_required=login_required)
+                           *, login_required=False, user_message='') -> None:
+        return self.stream_playback.resolve_failed(tile, reason, requested_quality,
+                                                   login_required=login_required, user_message=user_message)
 
     def _on_player_state(self, tile, state: str) -> None:
         return self.stream_playback.on_player_state(tile, state)
@@ -1722,6 +1741,13 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     app.setApplicationName(version_module.DISPLAY_NAME)
     app.setStyleSheet(theme.qss())
     state = config_module.load()
+    backup_error = ''
+    if not os.environ.get('DDM_NO_SAVE'):
+        from .state_backup import restore_pending
+        try:
+            state = restore_pending(config_module.CONFIG_PATH, state)
+        except (OSError, ValueError) as error:
+            backup_error = str(error)
     saved_settings = state.get("settings") or {}
     app_icon.apply_icon(saved_settings.get("app_icon_style"))
     theme.apply(saved_settings.get("appearance_mode", "dark"))
@@ -1735,8 +1761,6 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         return 1
     from .update_install import clean_previous
     clean_previous(config_module.REPO, config_module.data_root())
-    from .legacy_cleanup import start_legacy_cleanup
-    start_legacy_cleanup(config_module.REPO)
     t_load = time.perf_counter()
     settings = dict(config_module.DEFAULT_SETTINGS)
     settings.update(state.get("settings") or {})
@@ -1756,7 +1780,7 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
           + ("" if state else "（全新配置）"))
     decode_mode = settings.get("decode_mode") or (
         "auto" if settings.get("hw_decode", True) else "none")
-    print(f"[播放器] 解码方式={decode_mode}",
+    print(f"[播放器] libmpv {TilePlayer.backend_version()} 解码方式={decode_mode}",
           file=sys.stderr, flush=True)
 
     window = MainWindow(sidebar, wall,
@@ -1776,6 +1800,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     ticker.timeout.connect(watchdog.tick)
     ticker.start()
     window.show_initial_maximized()
+    from .legacy_cleanup import start_legacy_cleanup
+    start_legacy_cleanup(config_module.REPO)
     if not os.environ.get("DDM_NO_SAVE"):
         QTimer.singleShot(0, window, window.notice_control.check_official_announcement)
     if instance is not None:
@@ -1783,6 +1809,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         instance.set_restore(lambda: restore_main_window(window))
     if config_module.DATA_MIGRATION_ERROR:
         QMessageBox.warning(window, '数据迁移未完成', config_module.DATA_MIGRATION_ERROR)
+    if backup_error:
+        QMessageBox.warning(window, '无法恢复备份', backup_error)
     t_show = time.perf_counter()
     print(f"[启动] 配置加载 {(t_load - t0) * 1000:.0f} ms | "
           f"房间占位 {(t_rooms - t_load) * 1000:.0f} ms | "

@@ -10,13 +10,14 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QRegion, QResizeEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault('DDM_NO_SAVE', '1')
 
 from ddm import theme, window_fullscreen
 from ddm.app import MainWindow
+from ddm.fullscreen_presentation import FullscreenPresentation
 from ddm.result_notice import show_result
 
 
@@ -65,6 +66,33 @@ class HandoffEvents(QObject):
             widget.removeEventFilter(self)
         for bar in self.bar_paints:
             bar.removeEventFilter(self)
+
+
+def check_restore_update_order():
+    owner = QWidget()
+    owner.setAttribute(Qt.WA_DontShowOnScreen)
+    bar = QWidget(owner)
+    presentation = FullscreenPresentation(owner)
+    owner.show()
+    try:
+        presentation._hold_restore_update()
+        assert not owner.updatesEnabled() and not bar.updatesEnabled()
+        with patch.object(window_fullscreen, 'client_size_matches', return_value=False) as matches:
+            presentation._restore_update_timer.start(0)
+            QTest.qWait(40)
+            matches.assert_called()
+            assert not owner.updatesEnabled(), 'A delayed Resize must not release the old-size backing store'
+            matches.return_value = True
+            QTest.qWait(40)
+        assert owner.updatesEnabled() and bar.updatesEnabled()
+
+        owner.setUpdatesEnabled(False)
+        presentation._hold_restore_update()
+        presentation._finish_restore_update()
+        assert not owner.updatesEnabled(), 'Leave a pre-existing update hold to its owner'
+    finally:
+        presentation._finish_restore_update()
+        owner.close()
 
 
 def check_window_capture(window):
@@ -118,6 +146,7 @@ def check_window_capture(window):
                 enter_native = window_fullscreen.enter
                 peers = [pane for pane in (*visible, *panels) if pane is not tile]
                 entry_exposures, old_bar_paints, exit_exposures, restored_sizes = [], [], [], []
+                restored_paints = []
                 exit_bar_modes = []
                 sidebar_changes = []
                 exit_native = window_fullscreen.exit
@@ -142,6 +171,8 @@ def check_window_capture(window):
                             old_bar_paints.append(True)
                         elif watched is window and event.type() == QEvent.Resize:
                             restored_sizes.append(event.size())
+                        elif watched is window and event.type() == QEvent.Paint:
+                            restored_paints.append((window_fullscreen.client_size_matches(window), root.size()))
                         elif watched is sidebar and event.type() in (QEvent.Resize, QEvent.Hide, QEvent.Show):
                             sidebar_changes.append((event.type(), sidebar.size()))
                         elif watched is tile.video and event.type() == QEvent.Resize:
@@ -162,6 +193,7 @@ def check_window_capture(window):
                 def exit_with_prepared_bar(widget, frame):
                     assert tile.bottom.isHidden() and not tile.bottom.qt_composited, (
                         'Prepare the ordinary bar before restoring the native frame')
+                    assert not widget.updatesEnabled(), 'Hold main-window paints before restoring the native frame'
                     assert tile.video.geometry() == tile.rect(), 'The video should still cover the fullscreen frame'
                     root = widget.centralWidget()
                     fullscreen_size = root.size()
@@ -246,6 +278,8 @@ def check_window_capture(window):
                 assert exit_exposures and all(exit_exposures), (
                     'Wall panes must stay behind the video until it returns to its slot', exit_exposures)
                 assert not window.isFullScreen() and window.windowState() == original_state
+                assert window.updatesEnabled()
+                assert all(matches and size == original_root_size for matches, size in restored_paints), restored_paints
                 assert window.geometry() == original_geometry and wall.geometry() == original_wall
                 assert window.normalGeometry() == normal_geometry
                 if state == Qt.WindowMaximized:
@@ -411,6 +445,7 @@ def main():
     if app.platformName() != 'windows':
         print('SKIP: native promotion/teardown is checked with the Windows Qt backend; qoffscreen has no HWNDs')
         return
+    check_restore_update_order()
     app.setStyleSheet(theme.qss())
     rooms = [dict(room_id=str(9800+i), uname=f'Fixture {i}', live=False) for i in range(9)]
     with ExitStack() as stack:

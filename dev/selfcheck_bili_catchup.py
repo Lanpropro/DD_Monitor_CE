@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -11,8 +12,9 @@ os.environ.setdefault("DDM_NO_SAVE", "1")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QTimer
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
+from ddm import config
 from ddm.app import MainWindow
 from ddm.bili import BILI_PROFILES
 from ddm.pip_parallel import ParallelPictureInPicture
@@ -218,6 +220,51 @@ class BilibiliCatchupTests(unittest.TestCase):
         self.assertEqual(self.core.speed, 1.0)
         self.assertFalse(self.catchup_timer_active())
 
+    def test_workspace_slowdown_and_player_lifecycle(self):
+        self.player._live_rewind = True
+        self.play("m3u")
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.assertEqual(self.core.speed, .98)
+        self.assertTrue(self.player.set_sync_slowdown(False))
+        self.assertEqual(self.core.speed, 1.0)
+
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.player._set_state("buffering")
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertFalse(self.player.set_sync_slowdown(True))
+        self.player._set_state("playing")
+        with patch.object(self.player, "_set", side_effect=RuntimeError("switching media")):
+            self.assertFalse(self.player.set_sync_slowdown(True))
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.player.set_paused(True)
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertFalse(self.player.set_sync_slowdown(True))
+        self.player.set_paused(False)
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.play("m3u", "https://cdn.example.test/other.ts")
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.player.stop()
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertFalse(self.player.set_sync_slowdown(True))
+        self.play("m3u")
+        self.assertTrue(self.player.set_sync_slowdown(True))
+        self.player.release()
+        self.assertEqual(self.core.speed, 1.0)
+        self.assertFalse(self.player.set_sync_slowdown(True))
+
+    def test_workspace_slowdown_preserves_wall_and_bilibili_catchup(self):
+        self.play("m3u")
+        self.assertFalse(self.player.set_sync_slowdown(True))
+        self.assertEqual(self.core.speed, 1.0)
+        self.player._live_rewind = True
+        self.play()
+        self.tick(4.0)
+        for enabled in (True, False):
+            self.assertFalse(self.player.set_sync_slowdown(enabled))
+            self.assertEqual(self.core.speed, 1.3)
+
 
 class BilibiliCatchupMenuTests(unittest.TestCase):
     @classmethod
@@ -254,37 +301,109 @@ class BilibiliCatchupMenuTests(unittest.TestCase):
         return player
 
     def test_menu_toggles_the_playing_stream_without_reloading(self):
+        self.assertNotIn("自动追帧（本场直播）", [
+            button.accessibleName() for button in self.tile.controls.findChildren(QPushButton)])
         player = self.play()
         player._check_live_catchup()
-        self.assertEqual(player.player.speed, 1.3)
+        self.assertEqual(player.player.speed, 1.0)
         action = self.catchup_action()
         self.assertIsNotNone(action)
         self.assertTrue(action.isCheckable())
-        self.assertTrue(action.isChecked())
+        self.assertFalse(action.isChecked())
 
         commands_before_toggle = list(self.commands)
-        action.trigger()
-        self.assertEqual(player.player.speed, 1.0)
-        self.assertFalse(player._catchup_watch.isActive())
-        action = self.catchup_action()
-        self.assertFalse(action.isChecked())
         action.trigger()
         self.assertTrue(player._catchup_watch.isActive())
         player._check_live_catchup()
         self.assertEqual(player.player.speed, 1.3)
+        action = self.catchup_action()
+        self.assertTrue(action.isChecked())
+        action.trigger()
+        self.assertEqual(player.player.speed, 1.0)
+        self.assertFalse(player._catchup_watch.isActive())
         self.assertEqual(self.commands, commands_before_toggle)
 
-    def test_turning_off_before_playback_survives_reconnecting(self):
-        action = self.catchup_action()
-        self.assertIsNotNone(action)
-        action.trigger()
-        for _ in range(2):
-            player = self.play()
-            player._check_live_catchup()
-            self.assertEqual(player.player.speed, 1.0)
-            self.assertFalse(player._catchup_watch.isActive())
-            self.assertFalse(self.catchup_action().isChecked())
-            self.window._stop_tile(self.tile)
+    def test_session_choice_survives_refresh_quality_change_and_retry(self):
+        self.catchup_action().trigger()
+
+        def reconnect(tile):
+            self.window._stop_tile(tile)
+            self.play()
+
+        with patch.object(self.window, "start_tile", side_effect=reconnect) as start:
+            for restart in (lambda: self.tile.reloadRequested.emit(self.tile.room),
+                            lambda: self.tile.set_quality(400),
+                            lambda: self.window.playback_recovery.retry_now(self.tile)):
+                start.reset_mock()
+                restart()
+                start.assert_called_once_with(self.tile)
+                player = self.window.players[self.tile]
+                player._check_live_catchup()
+                self.assertEqual(player.player.speed, 1.3)
+                self.assertTrue(self.catchup_action().isChecked())
+
+    def test_session_choice_ends_at_offline_close_and_room_switch(self):
+        for default in (False, True):
+            self.window.settings["bili_live_catchup"] = default
+            room = {"room_id": "1001", "uname": "fixture", "live": True}
+            for end in ("offline", "close", "switch"):
+                with self.subTest(default=default, end=end):
+                    self.tile.set_room(room)
+                    self.catchup_action().trigger()
+                    self.assertEqual(self.catchup_action().isChecked(), not default)
+                    if end == "offline":
+                        self.window._offline_tile(self.tile)
+                        self.assertFalse(self.catchup_action().isEnabled())
+                        self.tile.set_live(True)
+                    elif end == "close":
+                        self.tile.closeRequested.emit(self.tile.room)
+                        self.assertFalse(self.tile.room.get("room_id"))
+                        self.tile.set_room(room)
+                    else:
+                        self.tile.set_room(dict(room, room_id="1002"))
+                    self.assertEqual(self.catchup_action().isChecked(), default)
+                    player = self.play()
+                    self.assertEqual(player._live_catchup_enabled, default)
+                    self.window._stop_tile(self.tile)
+
+    def test_global_setting_applies_live_and_persists_without_the_right_click_choice(self):
+        player = self.play()
+        self.assertFalse(player._live_catchup_enabled)
+        commands_before_save = list(self.commands)
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(config, "CONFIG_PATH", str(Path(directory) / "config.json")), \
+                patch.dict(os.environ, {"DDM_NO_SAVE": ""}):
+            self.window._remote_settings_saved({"settings": {"bili_live_catchup": True}})
+            self.assertTrue(self.catchup_action().isChecked())
+            self.assertTrue(player._live_catchup_enabled)
+            self.catchup_action().trigger()
+            self.assertFalse(player._live_catchup_enabled)
+            config.save(self.window.current_state(), raise_errors=True)
+            saved = config.load()
+
+        self.assertEqual(self.commands, commands_before_save)
+        self.assertIs(saved["settings"]["bili_live_catchup"], True)
+        rooms, wall = config.build_rooms(saved)
+        with patch.object(PluginManager, "load"), patch.object(PluginManager, "catalog", return_value=[]), \
+                patch("ddm.app.QTimer.singleShot"):
+            reopened = MainWindow(rooms, wall, layout_id="1x1", state=saved)
+        self.addCleanup(reopened.deleteLater)
+        self.addCleanup(reopened.close)
+        self.tile = reopened.wall.tiles[0]
+        self.assertTrue(self.catchup_action().isChecked())
+
+    def test_changing_the_global_default_preserves_the_current_session_override(self):
+        player = self.play()
+        self.catchup_action().trigger()
+        for enabled in (True, False):
+            self.window._remote_settings_saved({"settings": {"bili_live_catchup": enabled}})
+            self.assertTrue(self.catchup_action().isChecked())
+            self.assertTrue(player._live_catchup_enabled)
+
+        self.window._offline_tile(self.tile)
+        self.tile.set_live(True)
+        self.assertFalse(self.catchup_action().isChecked())
+        self.assertFalse(self.play()._live_catchup_enabled)
 
     def test_menu_item_is_exclusive_to_bilibili_rooms(self):
         self.assertIsNotNone(self.catchup_action())
@@ -297,17 +416,20 @@ class BilibiliCatchupMenuTests(unittest.TestCase):
         parallel = ParallelPictureInPicture(self.window, self.window)
         pip_window = SimpleNamespace(track_tiles=lambda tiles: None, forget_tile=lambda tile: None)
         wall_tile = self.tile
+        self.catchup_action().trigger()
         self.tile, = parallel.update(
             {"1001": wall_tile.room}, "1001", pip_window, wall_sources={}, move_wall_streams=False)
         try:
             player = self.play()
             player._check_live_catchup()
-            self.assertEqual(player.player.speed, 1.3)
-            self.catchup_action().trigger()
             self.assertEqual(player.player.speed, 1.0)
             self.assertFalse(self.catchup_action().isChecked())
+            self.catchup_action().trigger()
+            player._check_live_catchup()
+            self.assertEqual(player.player.speed, 1.3)
             self.tile = wall_tile
             self.assertTrue(self.catchup_action().isChecked())
+            self.assertNotIn(wall_tile, self.window.players)
         finally:
             parallel.close(pip_window)
 
@@ -315,6 +437,7 @@ class BilibiliCatchupMenuTests(unittest.TestCase):
         parallel = ParallelPictureInPicture(self.window, self.window)
         pip_window = SimpleNamespace(track_tiles=lambda tiles: None, forget_tile=lambda tile: None)
         wall_tile = self.tile
+        self.window.settings["bili_live_catchup"] = True
         self.catchup_action().trigger()
         self.tile, = parallel.update(
             {"1001": wall_tile.room}, "1001", pip_window,

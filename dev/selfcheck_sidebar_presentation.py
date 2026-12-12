@@ -1,6 +1,5 @@
 """Hidden sidebar layout/account contracts; fake identities, no browser, network or media."""
 from contextlib import ExitStack
-import json
 from pathlib import Path
 import subprocess
 import sys
@@ -23,18 +22,11 @@ from ddm.capture_control import CaptureControl
 from ddm.room_status import RoomStatus
 from ddm.sidebar_account_control import SidebarAccountControl
 from ddm.sidebar_presentation import SidebarPresentation
-from ddm.sidebar_navigation import RAIL_WIDTH, _PART_GLYPHS
+from ddm.sidebar_navigation import RAIL_WIDTH
 from ddm.widget_support import NAV_COMPACT_ITEM_HEIGHT, NAV_ITEM_GAP, NAV_ITEM_HEIGHT
 
 
 class SidebarPresentationTests(unittest.TestCase):
-    def test_gallery_matches_animated_icons_at_rest(self):
-        rows = (ROOT / "docs/references/ui-control-icon-data.js").read_text(encoding="utf-8").splitlines()
-        gallery = {key: svg for _, key, _, _, svg in
-                   (json.loads(line.strip().rstrip(",")) for line in rows if line.lstrip().startswith("["))}
-        for key, draw in _PART_GLYPHS.items():
-            self.assertEqual(gallery["rail-" + key], draw(1.0))
-
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
@@ -66,6 +58,37 @@ class SidebarPresentationTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in repaint.call_args_list], [first, second])
             self.assertFalse(first.property('selected'))
             self.assertTrue(second.property('selected'))
+
+    def test_left_follow_toolbar_aligns_each_pair_of_buttons(self):
+        sidebar = self.sidebar
+        nav = sidebar.navigation
+        sidebar.resize(sidebar.width(), 720)
+        sidebar.setStyleSheet(theme.qss())
+        sidebar.show()
+
+        def x_centers(buttons):
+            return [button.mapTo(sidebar, button.rect().center()).x() for button in buttons]
+
+        upper = (nav.add_button, nav.manage_button, sidebar.toggle_button)
+        lower = (nav.folder_toggle_button, sidebar.batch_button, sidebar.refresh_button)
+        for transition in ('initial', 'collapsed', 'portrait'):
+            with self.subTest(transition=transition):
+                if transition == 'collapsed':
+                    sidebar.set_collapsed(True, animate=False)
+                    self.app.processEvents()
+                    self.assertEqual(sidebar.toggle_button.size(), nav.collapsed_add_button.size())
+                    sidebar.set_collapsed(False, animate=False)
+                elif transition == 'portrait':
+                    sidebar.set_side('top')
+                    self.app.processEvents()
+                    self.assertEqual(sidebar.toggle_button.size(), QSize(22, 22))
+                    sidebar.set_side('left')
+                self.app.processEvents()
+                self.assertTrue(all(button.isVisible() for button in (*upper, *lower)))
+                self.assertEqual(x_centers(upper), x_centers(lower))
+                for row in (upper, lower):
+                    self.assertEqual(len({button.mapTo(sidebar, button.rect().center()).y()
+                                          for button in row}), 1)
 
     def test_tool_reordering_invalidates_removed_layout_items(self):
         navigation = self.sidebar.navigation

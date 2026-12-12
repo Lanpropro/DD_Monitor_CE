@@ -14,6 +14,17 @@ from . import theme
 _FRAME_SWITCH_FLAGS = 0x0020 | 0x0004 | 0x0100
 
 
+def client_size_matches(widget) -> bool:
+    get_client_rect = ctypes.windll.user32.GetClientRect
+    get_client_rect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    rect = wintypes.RECT()
+    if not get_client_rect(int(widget.winId()), ctypes.byref(rect)):
+        return True
+    scale = widget.devicePixelRatioF()
+    return (abs(rect.right - rect.left - widget.width() * scale) <= 1
+            and abs(rect.bottom - rect.top - widget.height() * scale) <= 1)
+
+
 def set_window_topmost(widget, pinned):
     if sys.platform == 'win32' and QApplication.platformName() == 'windows':
         position = ctypes.windll.user32.SetWindowPos

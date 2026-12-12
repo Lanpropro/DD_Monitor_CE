@@ -149,6 +149,8 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_browser_accounts
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_platform_reauthentication
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_playback_account_ui
 exit /b %errorlevel%
 
 :updateInstallCheck
@@ -288,10 +290,22 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_playback_controls
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_ui_components
+if errorlevel 1 exit /b %errorlevel%
+set "DDM_NO_SAVE=1"
+set "DDM_CHECK_MODE=offline"
+set "QT_QPA_PLATFORM=offscreen"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_fullscreen_volume.py"
+if errorlevel 1 exit /b %errorlevel%
+set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_playback_controls.py" PlaybackControlTests.test_user_volume_feedback_centers_updates_and_expires PlaybackControlTests.test_volume_feedback_follows_the_playback_bar_material
 exit /b %errorlevel%
 
 :sidebarDragCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_pane_danmaku -- PaneDanmakuTests.test_docked_danmaku_drag_has_wall_guides_and_moves_the_panel
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_card_drop -- CardDropTests.test_wall_pickup_runs_without_a_card_and_keeps_the_source_surface CardDropTests.test_wall_feedback_follows_the_drop_target_and_clears_on_cancel CardDropTests.test_wall_drop_swaps_without_sinking CardDropTests.test_sidebar_release_dispatches_playback_before_animating_without_mouse_capture
+if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_drag_lifecycle
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_sidebar_hit_test
@@ -389,6 +403,8 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_placement
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_stream_playback
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_bili_viewing
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_bili_catchup
 if errorlevel 1 exit /b %errorlevel%
@@ -528,6 +544,11 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_app_updates
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_hotfix_updates
+if errorlevel 1 exit /b %errorlevel%
+set "DDM_NO_SAVE=1"
+set "DDM_CHECK_MODE=offline"
+set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_app_updates.py" AppUpdatesTests.test_native_resume_message_checks_a_hidden_window_only_when_due
 exit /b %errorlevel%
 
 :widgetBoundariesCheck
@@ -642,6 +663,14 @@ exit /b %errorlevel%
 
 :settingsSearchCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_settings_navigation -- SettingsNavigationTests.test_search_lists_settings_and_keeps_categories_and_pages_lazy SettingsNavigationTests.test_search_scrolls_to_the_item_on_the_current_page
+if errorlevel 1 exit /b %errorlevel%
+set "QT_QPA_PLATFORM=windows"
+set "DDM_CHECK_MODE=offline"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_settings_process.py" --search-native
+if errorlevel 1 exit /b %errorlevel%
+set "QT_QPA_PLATFORM="
+set "DDM_CHECK_MODE="
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_pinyin_search
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_ui_components
@@ -656,7 +685,7 @@ exit /b %errorlevel%
 :trayMenuCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 set "TRAY_CHECK_FAILED="
-for %%T in (SystemTrayTests.test_close_question_is_the_window_heading SystemTrayTests.test_window_icon_changes_update_the_tray SystemTrayTests.test_tray_preview_retains_pre_minimize_layout_and_restores_window SystemTrayTests.test_preview_audio_selects_an_exact_pane_even_for_duplicate_rooms SystemTrayTests.test_layout_pip_action_keeps_wall_geometry_and_skips_empty_panes SystemTrayTests.test_tray_settings_save_cancel_and_reset SystemTrayTests.test_tray_picture_in_picture_resumes_only_selected_and_reholds_on_close TrayLayoutPreviewTests TrayMenuChoicesTests SystemTrayTests.test_default_hide_releases_watching_and_restore_reconnects SystemTrayTests.test_disabled_and_minimized_keep_playback SystemTrayTests.test_manual_pause_and_changed_room_are_not_resumed SystemTrayTests.test_recording_and_pending_capture_are_preserved) do (
+for %%T in (SystemTrayTests.test_window_icon_changes_update_the_tray SystemTrayTests.test_tray_preview_retains_pre_minimize_layout_and_restores_window SystemTrayTests.test_preview_audio_selects_an_exact_pane_even_for_duplicate_rooms SystemTrayTests.test_layout_pip_action_keeps_wall_geometry_and_skips_empty_panes SystemTrayTests.test_tray_settings_save_cancel_and_reset SystemTrayTests.test_tray_picture_in_picture_resumes_only_selected_and_reholds_on_close TrayLayoutPreviewTests TrayMenuChoicesTests SystemTrayTests.test_default_hide_releases_watching_and_restore_reconnects SystemTrayTests.test_disabled_and_minimized_keep_playback SystemTrayTests.test_manual_pause_and_changed_room_are_not_resumed SystemTrayTests.test_recording_and_pending_capture_are_preserved) do (
     "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_system_tray -- %%T
     if errorlevel 1 set "TRAY_CHECK_FAILED=1"
 )

@@ -72,8 +72,9 @@ class LiveResize:
         layer = source.controller.display_wall._quick_danmaku_layer
         if layer is not None and layer.window.isVisible():
             yield layer.window
+        excluded = (source, source.tools, source.audio_tools, source.audio_panel, self.preview)
         for widget in QApplication.topLevelWidgets():
-            if widget in (source, source.tools, source.audio_tools, source.audio_panel, source.audio_feedback, self.preview) or not widget.isVisible():
+            if widget in excluded or not widget.isVisible():
                 continue
             owner = widget.parentWidget()
             while owner is not None and owner is not source:

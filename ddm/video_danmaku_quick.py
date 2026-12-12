@@ -1,12 +1,13 @@
 """Experimental shared Qt Quick texture layer for native video danmaku."""
 import os
 import threading
+import time
 from shiboken6 import isValid
 
 # Animator clocks must follow real time even when the driver disables VSync.
 os.environ.setdefault("QSG_USE_SIMPLE_ANIMATION_DRIVER", "1")
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, QUrl, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRunnable, QTimer, QUrl, Qt, SIGNAL, SLOT
 from PySide6.QtGui import QImage, QRegion, QSurfaceFormat
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickImageProvider, QQuickWindow
@@ -27,7 +28,7 @@ def _owned_by(widget, owner):
 
 
 def _native_occluder(layer, widget):
-    return widget.property('floatingDanmaku') or (
+    return widget.property('topPlaybackControls') or widget.property('floatingDanmaku') or (
         widget.property('settingsGlassWindow') and layer.property('matchWindowedDanmaku'))
 
 
@@ -44,6 +45,10 @@ def _stack_below(window, anchors):
     user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int,
                                    ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT)
     overlay = int(window.winId())
+    # The hovered top controls are usually the only anchor. Once the windows
+    # are adjacent, new comments need no desktop z-order walk.
+    if len(anchors) == 1 and user32.GetWindow(overlay, 3) == anchors[0]:  # GW_HWNDPREV
+        return True
     hwnd = user32.GetTopWindow(None)
     above_anchor = False
     remaining = set(anchors)
@@ -82,6 +87,13 @@ class _CommentImages(QQuickImageProvider):
     def remove_image(self, identifier):
         with self._lock:
             self.images.pop(identifier, None)
+
+
+class _RenderFence(QRunnable):
+    """A no-op whose destruction marks the render queue as drained."""
+
+    def run(self):
+        pass
 
 
 _STAGE_QML = b'''import QtQuick
@@ -123,6 +135,9 @@ Item {
         visible: true
         source: contents
         maskEnabled: true
+        // Preserve intermediate mask alpha instead of treating it as a hole or full coverage.
+        maskThresholdMin: 0.5
+        maskSpreadAtMin: 1.0
         maskSource: root.maskImage.toString().length > 0 ? bitmapMask : shapeMask
         Image {
             id: bitmapMask
@@ -208,6 +223,71 @@ class _MovingDanmakuWindow(QQuickWindow):
         self._move_epoch = 0
         self._mask_batch = 0
         self._mask_pending = False
+        self._gui_thread = threading.get_ident()
+        self._last_frame_release = 0.0
+        self._refresh_connection = None
+        self._pace_connection = None
+        self.screenChanged.connect(self._follow_screen_refresh)
+        self._follow_screen_refresh(self.screen())
+
+    def show(self):
+        super().show()
+        if self._pace_connection is None:
+            self._connect_render_pacing()
+
+    def hide(self):
+        self._disconnect_render_pacing()
+        super().hide()
+
+    def grabWindow(self):
+        paced = self._pace_connection is not None
+        self._disconnect_render_pacing()
+        try:
+            return super().grabWindow()
+        finally:
+            if paced:
+                self._connect_render_pacing()
+
+    def _connect_render_pacing(self):
+        self._last_frame_release = 0.0
+        self._pace_connection = self.frameSwapped.connect(self._pace_render_thread, Qt.DirectConnection)
+
+    def _disconnect_render_pacing(self):
+        if self._pace_connection is None:
+            return
+        QObject.disconnect(self._pace_connection)
+        self._pace_connection = None
+        if self.isExposed() and self.isSceneGraphInitialized():
+            # Qt deletes the job on the render thread after run() returns.
+            # Shiboken needs the GIL for that deletion, so wait until it finishes
+            # before hiding or grabbing the window from Python.
+            fence = _RenderFence()
+            self.scheduleRenderJob(fence, QQuickWindow.NoStage)
+            while isValid(fence):
+                time.sleep(.001)
+
+    def _follow_screen_refresh(self, screen):
+        if self._refresh_connection:
+            QObject.disconnect(self._refresh_connection)
+        self._refresh_connection = (
+            screen.refreshRateChanged.connect(self._set_refresh_rate) if screen else None)
+        self._set_refresh_rate(screen.refreshRate() if screen else 60.0)
+
+    def _set_refresh_rate(self, rate):
+        self._frame_period = 1.0 / (rate if rate >= 1.0 else 60.0)
+
+    def _pace_render_thread(self):
+        if threading.get_ident() == self._gui_thread:
+            return  # A non-threaded scene graph must never sleep on the GUI thread.
+        now = time.perf_counter()
+        frame_period = self._frame_period
+        remaining = self._last_frame_release + frame_period - now
+        # Rendering and any DXGI wait have already consumed part of the period.
+        # Leave room for jitter when native VSync is already pacing the window.
+        if remaining > frame_period * .05:
+            time.sleep(remaining)
+            now = time.perf_counter()
+        self._last_frame_release = now
 
     def setMask(self, region):
         self._base_mask = QRegion(region)
@@ -318,7 +398,8 @@ class QuickDanmakuLayer(QObject):
         parent.destroyed.connect(self.window.deleteLater)
         self._empty_hide = QTimer(self)
         self._empty_hide.setSingleShot(True)
-        self._empty_hide.timeout.connect(self.window.hide)
+        # Call Qt directly so the GUI does not hold the GIL while Quick stops rendering.
+        QObject.connect(self._empty_hide, SIGNAL("timeout()"), self.window, SLOT("hide()"))
         surface_format = QSurfaceFormat()
         surface_format.setAlphaBufferSize(8)
         self.window.setFormat(surface_format)
@@ -490,9 +571,7 @@ class QuickDanmakuLayer(QObject):
         return [widget for widget in QApplication.topLevelWidgets()
                 if widget is not owner and widget is not self._presentation_window
                 and not widget.property('behindFullscreen')
-                and widget.isVisible() and not widget.isMinimized()
-                and not widget.testAttribute(Qt.WA_DontShowOnScreen)
-                and _owned_by(widget, owner)]
+                and widget.isVisible() and not widget.isMinimized() and _owned_by(widget, owner)]
 
     def _stack_below_floats(self, widgets, settings):
         if QApplication.platformName() != 'windows':
@@ -710,7 +789,6 @@ class QuickDanmakuLayer(QObject):
         self.images.remove_image(record["key"])
         self.set_group_active(record["group"], record["group"] in self._active_groups)
         if not self.items:
-            # Let the render thread finish a Python frame callback before hiding.
             self._empty_hide.start(0)
 
     def clear_group(self, identifier):

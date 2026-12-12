@@ -10,8 +10,8 @@ sys.path.insert(0, str(ROOT))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPointF, Qt
+from PySide6.QtGui import QEnterEvent, QFontDatabase
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel, QMenu, QWidget
 from ddm import motion, theme
@@ -85,7 +85,9 @@ class PortraitUiTests(unittest.TestCase):
     def test_compact_header_keeps_essential_access_in_both_collapse_states(self):
         previous = dict(theme._preferences)
         self.addCleanup(theme.configure_appearance, previous)
-        for font_size, width in ((13, 360), (13, 420), (13, 450), (13, 480), (13, 720), (13, 1000), (20, 450), (20, 480), (20, 720), (20, 1000), (13, 480)):
+        for font_size, width in ((13, 360), (13, 420), (13, 450), (13, 480), (13, 519), (13, 520),
+                                 (13, 720), (13, 1000), (20, 450), (20, 480), (20, 720),
+                                 (20, 1000), (13, 480)):
             theme.configure_appearance({'appearance_font_size': font_size})
             self.host.setStyleSheet(theme.qss())
             self.portrait(width)
@@ -96,7 +98,8 @@ class PortraitUiTests(unittest.TestCase):
                                  (width, self.sidebar.minimumSizeHint(), self.sidebar._bar_row.minimumSizeHint()))
                 self.assertLessEqual(self.sidebar.height(), (100 if collapsed else 250) + max(0, font_size - 13) * 2)
                 self.assertTrue(self.sidebar.navigation.rail.isHidden())
-                for widget in (self.sidebar.notification_button, self.sidebar.account_row,
+                monitor = self.sidebar.navigation.monitor_button
+                for widget in (self.sidebar.notification_button, self.sidebar.account_row, monitor,
                                self.sidebar.workspace_controls.launcher, self.sidebar.settings_button,
                                self.sidebar.toggle_button, self.sidebar.navigation.follow_button,
                                self.sidebar.appearance_button,
@@ -109,8 +112,10 @@ class PortraitUiTests(unittest.TestCase):
                            self.sidebar.layout_button, self.sidebar.wall_settings_button]
                 if width >= 420:
                     ordered.append(self.sidebar.replay_button)
-                ordered.extend((self.sidebar.picture_in_picture_button, self.sidebar.clear_wall_button,
-                                self.sidebar.notification_button, self.sidebar.appearance_button,
+                ordered.extend((self.sidebar.picture_in_picture_button, self.sidebar.clear_wall_button))
+                if width >= 520:
+                    ordered.append(monitor)
+                ordered.extend((self.sidebar.notification_button, self.sidebar.appearance_button,
                                 self.sidebar.settings_button, self.sidebar.account_row))
                 if collapsed:
                     ordered.append(self.sidebar.navigation.collapsed_add_button)
@@ -123,6 +128,9 @@ class PortraitUiTests(unittest.TestCase):
                 self.assertFalse(self.sidebar._bar_right.isVisible())
                 self.assertFalse(self.sidebar.tool_row.isVisible())
                 portrait = self.sidebar.presentation_control.orientation.portrait
+                expected_row = self.sidebar._bar_row if width >= 520 else portrait.controls
+                self.assertIs(monitor.parentWidget(), expected_row)
+                self.assertTrue(expected_row.rect().contains(monitor.geometry()))
                 self.assertIs(self.sidebar.search.parentWidget(), portrait.controls)
                 self.assertEqual(self.sidebar.navigation.manage_button.isVisible(), not collapsed)
                 self.assertGreaterEqual(portrait.controls.mapTo(self.sidebar, portrait.controls.rect().topLeft()).y(),
@@ -143,6 +151,67 @@ class PortraitUiTests(unittest.TestCase):
                 for button in (self.sidebar.batch_button, self.sidebar.refresh_button):
                     self.assertEqual(button.isVisible(), not collapsed)
                     self.assertIs(button.parentWidget(), portrait.controls)
+
+    def test_monitor_uses_the_shared_popup_in_portrait_and_returns_to_the_rail(self):
+        self.host.move(20, 20)
+        nav = self.sidebar.navigation
+        button, menu = nav.monitor_button, nav.monitor_menu
+        requests = []
+        menu.settingsRequested.connect(lambda: requests.append('settings'))
+        for width in (720, 360):
+            self.portrait(width)
+            QTest.mouseClick(button, Qt.LeftButton)
+            settle()
+            self.assertTrue(menu.isVisible() and button.isChecked())
+            self.assertTrue(button.screen().availableGeometry().contains(menu.geometry()))
+            self.assertGreater(menu.y(), button.mapToGlobal(button.rect().bottomLeft()).y())
+            menu.settings_button.click()
+            settle()
+            self.assertFalse(menu.isVisible() or button.isChecked())
+        self.assertEqual(requests, ['settings', 'settings'])
+        self.layout.build_arrangement('landscape')
+        settle()
+        self.assertIs(button.parentWidget(), nav.rail)
+        self.assertGreaterEqual(nav.bottom.indexOf(button), 0)
+        self.assertTrue(button.isVisible() and button.property('dockRail'))
+
+    def test_portrait_icons_play_the_shared_hover_feedback(self):
+        from ddm.dock_feedback import REST
+
+        self.portrait(720)
+        sidebar = self.sidebar
+        portrait = sidebar.presentation_control.orientation.portrait
+        buttons = (sidebar.navigation.follow_button, sidebar.workspace_controls.launcher,
+                   *[button for button in portrait._animated_buttons() if button.isVisible()])
+        with patch.object(motion, 'enabled', return_value=True):
+            for button in buttons:
+                with self.subTest(icon=button.accessibleName()):
+                    feedback = button._dock_feedback
+                    feedback.hover(animate=False)
+                    feedback._keyboard_focus(False)
+                    bounds = button.geometry()
+                    resting = button.grab().toImage()
+                    point = button.rect().center()
+                    event = QEnterEvent(QPointF(point), QPointF(button.mapTo(button.window(), point)),
+                                        QPointF(button.mapToGlobal(point)))
+                    QApplication.sendEvent(button, event)
+                    animation = feedback.hover_animation
+                    self.assertEqual(animation.state(), QAbstractAnimation.Running)
+                    animation.setCurrentTime(animation.duration() // 3)
+                    if feedback.has_part_motion:
+                        self.assertGreater(feedback.part_progress, 0.0)
+                        self.assertLess(feedback.part_progress, 1.0)
+                    else:
+                        self.assertNotEqual(feedback.pose, REST)
+                    self.assertNotEqual(button.grab().toImage(), resting)
+                    self.assertEqual(button.geometry(), bounds)
+                    QApplication.sendEvent(button, QEvent(QEvent.Leave))
+        button = sidebar.navigation.monitor_button
+        feedback = button._dock_feedback
+        point = QPointF(button.rect().center())
+        QApplication.sendEvent(button, QEnterEvent(point, point, point))
+        self.assertEqual(feedback.part_progress, 1.0)
+        self.assertEqual(feedback.hover_animation.state(), QAbstractAnimation.Stopped)
 
     def test_replay_icon_remains_available_in_narrow_portrait(self):
         for width in (720, 360, 450, 360):
@@ -209,7 +278,7 @@ class PortraitUiTests(unittest.TestCase):
                     sidebar.navigation.add_button, sidebar.navigation.manage_button,
                     sidebar.navigation.filters, sidebar.workspace_controls.launcher,
                     sidebar.navigation.follow_button, sidebar.toggle_button, sidebar.clear_wall_button,
-                    sidebar.navigation.folder_toggle_button]
+                    sidebar.navigation.folder_toggle_button, sidebar.navigation.monitor_button]
         baseline = [(widget, widget.parentWidget(), widget.objectName(), widget.size()) for widget in controls]
         row_counts = []
         clicks = []
@@ -217,7 +286,8 @@ class PortraitUiTests(unittest.TestCase):
         sidebar.pictureInPictureRequested.connect(lambda: clicks.append('pip'))
         for width in (480, 720, 1000):
             self.portrait(width)
-            row_counts.append(sidebar._bar_row_box.count())
+            portrait = sidebar.presentation_control.orientation.portrait
+            row_counts.append(sidebar._bar_row_box.count() + portrait.controls_box.count())
             sidebar.settings_button.click()
             sidebar.picture_in_picture_button.click()
             self.layout.build_arrangement('landscape')
@@ -396,7 +466,7 @@ class PortraitUiTests(unittest.TestCase):
             self.host.setStyleSheet(theme.qss())
             sidebar._sync_top_mode()
             settle()
-            expected = theme.qcolor(theme.ACCENT if mode == 'light' else theme.TEXT1)
+            expected = theme.qcolor(theme.LIGHT_INDICATOR_PINK if mode == 'light' else theme.TEXT1)
             self.assertTrue(nav.follow_button.property('dockActive'))
             self.assertEqual(nav.follow_button.grab().toImage().pixelColor(17, 4), expected)
             sidebar.workspace_controls.launcher.click()

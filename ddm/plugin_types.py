@@ -92,12 +92,14 @@ class Platform:
     room_list = None  # 可选：room_list(room_id, cancelled) -> RoomList，在后台解析。
     room_card_branding = None  # 可选：返回关注卡片的 avatar_path、badge_path 或 badge_from_avatar，以及 label。
     capture_first_playback_cover = False  # 可选：复用首次上墙的有效画面作为关注卡片封面。
+    quality_options_are_exact = False  # 只显示平台实际提供的档位，包括取流失败时。
     playback_mode = "stream"
     follow_login_url = ""
     follow_cookie_domain = ""
     account_login_url = ""  # 可选：独立官方登录页面，未提供时使用关注页面。
     account_cookie_domain = ""  # 仅登录的平台可独立声明 Cookie 域，不代表支持关注导入。
     account_info = None  # 可选：account_info(session, cancelled) 返回 uid/uname/face。
+    playback_account = None  # 可选：自管官网播放会话，仅向账号界面公开状态和操作。
     account_login_notice = ""  # 可选：尚未接入登录的平台展示说明，不创建登录浏览器。
     oauth_provider = ""  # 可选：twitch/youtube 使用本体的系统浏览器 OAuth 授权窗口。
     follow_browser_url = ""  # 可选：需要官网浏览器签名的 GET 接口（字符串或元组），包括账号确认。
@@ -127,11 +129,16 @@ class Platform:
         return {}
 
     def play_url(self, room_id: str, quality: int = 250) -> tuple:
-        """取流，返回 ``(url, 实际画质, 通道名)`` 或 ``(url, 实际画质, 通道名, headers)``。"""
+        """取流，返回 ``(url, 实际画质, 通道名)`` 或 ``(url, 实际画质, 通道名, headers)``。
+
+        平台确认直播结束时可抛出带 ``live_ended=True`` 的异常，使主页按下播处理。
+        可在异常的 ``user_message`` 中提供适合公开展示的说明，主页重试时会保留该提示。
+        """
         raise NotImplementedError
 
     def play_url_for_codec(self, room_id: str, quality: int = 250,
-                           *, codec: str = "avc", cancelled=None, on_ad_wait=None) -> tuple:
+                           *, codec: str = "avc", cancelled=None, on_ad_wait=None,
+                           on_ad_remaining=None, on_ad_media=None, playback_session=None) -> tuple:
         """Strict selection: (url, quality, channel, headers, actual_codec).
 
         Implementations must identify the requested codec from source metadata;
@@ -143,7 +150,9 @@ class Platform:
         import inspect
         parameters = inspect.signature(self.play_url).parameters
         options = {name: callback for name, callback in
-                   (('cancelled', cancelled), ('on_ad_wait', on_ad_wait))
+                   (('cancelled', cancelled), ('on_ad_wait', on_ad_wait),
+                    ('on_ad_remaining', on_ad_remaining), ('on_ad_media', on_ad_media),
+                    ('playback_session', playback_session))
                    if callback is not None and name in parameters}
         result = self.play_url(room_id, quality, **options)
         return (*result[:3], dict(result[3]) if len(result) > 3 else {}, "")
@@ -197,6 +206,18 @@ class PluginContext:
         """The same bundled executable used by recording; no user configuration access."""
         from .recording_output import ffmpeg_path
         return ffmpeg_path()
+
+    def account_browser_directory(self):
+        """Private browser profiles owned by this plugin, or None for a disposable run."""
+        import os
+        from pathlib import Path
+        from . import config
+        from .plugin_manifest import PLUGIN_ID
+        if not PLUGIN_ID.fullmatch(self.name):
+            raise ValueError("Invalid plugin ID")
+        if os.environ.get('DDM_NO_SAVE') == '1':
+            return None
+        return Path(config.data_root()) / 'utils' / 'accounts' / 'browser-profiles' / self.name
 
     def retain_media_source(self, factory, prepared) -> str:
         """Transfer a ready private reader to playback; factory creates recording readers."""
@@ -454,6 +475,12 @@ class PluginContext:
         """Open the host login flow on the GUI thread after the current callback."""
         bridge = self._manager._notices
         return bridge.request_login(self, platform, reauthenticate=reauthenticate) if bridge else False
+
+    def open_platform_account(self, platform) -> bool:
+        """Open the host settings for this platform's dedicated playback session."""
+        if getattr(self.platform(platform), 'playback_account', None) is None:
+            return False
+        return self.request_login(platform)
 
     # ---- 取用 ----
     @property

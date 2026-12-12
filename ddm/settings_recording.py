@@ -115,15 +115,24 @@ class RecordingSettingsPage(QWidget):
         self.fps = SelectControl()
         for fps in (24, 25, 30, 50, 60):
             self.fps.addItem(str(fps), fps)
+        self.segment_enabled = ToggleSwitch('自动分段')
+        self.segment_enabled.setToolTip('开启后按设定时长保存录像。关闭后在停录时统一保存。此设置适用于新开始的普通录制。')
         self.segment_minutes = QSpinBox()
         self.segment_minutes.setRange(1, 1440)
         self.segment_minutes.setAccessibleName('自动分段时长')
         self.segment_minutes.setToolTip('每隔设定时长保存一段，继续录制。')
         self.segment_stepper = StepperControl(self.segment_minutes)
+        self.segment_field = QWidget()
+        self.segment_field.setFocusProxy(self.segment_enabled)
+        segment_row = QHBoxLayout(self.segment_field)
+        segment_row.setContentsMargins(0, 0, 0, 0)
+        segment_row.setSpacing(10)
+        segment_row.addWidget(self.segment_enabled)
+        segment_row.addWidget(self.segment_stepper)
         for row, (title, control, unit) in enumerate((
                 ('输出格式', self.format, ''), ('编码方式', self.codec, ''),
                 ('编码器', self.encoder, ''), ('视频码率', self.bitrate_stepper, 'kbps'),
-                ('帧率', self.fps, 'fps'), ('自动分段', self.segment_stepper, '分钟'))):
+                ('帧率', self.fps, 'fps'), ('自动分段', self.segment_field, '分钟'))):
             self._field(recording.grid, row, title, control, unit)
         self.replay_enabled = ToggleSwitch('启用即时回放')
         self.replay_enabled.setToolTip(
@@ -154,6 +163,7 @@ class RecordingSettingsPage(QWidget):
         self.replay_scope.currentIndexChanged.connect(self._update_enabled)
         self.replay_enabled.toggled.connect(self._update_enabled)
         self.recording_enabled.toggled.connect(self._update_enabled)
+        self.segment_enabled.toggled.connect(self._update_enabled)
         for combo in (self.format, self.codec, self.encoder, self.replay_scope):
             combo.setFixedWidth(theme.SETTINGS_STEPPER_WIDTH)
             combo.currentTextChanged.connect(self._update_choice_hints)
@@ -163,7 +173,7 @@ class RecordingSettingsPage(QWidget):
         self.bitrate.valueChanged.connect(self._enable_transcode)
         self.fps.currentIndexChanged.connect(self._enable_transcode)
         self.directory.textChanged.connect(self.settings_edited)
-        for control in (self.recording_enabled, self.lock_quality, self.replay_enabled):
+        for control in (self.recording_enabled, self.lock_quality, self.segment_enabled, self.replay_enabled):
             control.toggled.connect(self.settings_edited)
         for control in (self.format, self.codec, self.encoder, self.fps, self.replay_scope):
             control.currentIndexChanged.connect(self.settings_edited)
@@ -207,7 +217,9 @@ class RecordingSettingsPage(QWidget):
         names = ('directory', 'browse', 'recording_enabled', 'lock_quality', 'min_free_stepper',
                  'format', 'codec', 'encoder', 'bitrate_stepper', 'fps', 'segment_stepper',
                  'replay_enabled', 'replay_scope', 'replay_max_stepper', 'replay_minutes_stepper')
-        return {name: getattr(self, name) for name in names}
+        controls = {name: getattr(self, name) for name in names}
+        controls['segment_stepper'] = self.segment_field
+        return controls
 
     def use_recording_view(self, widget):
         previous = self.scroll
@@ -231,6 +243,7 @@ class RecordingSettingsPage(QWidget):
         self.bitrate.setValue(int(settings.get("recording_bitrate", 6000)))
         fps_index = self.fps.findData(int(settings.get("recording_fps", 30)))
         self.fps.setCurrentIndex(fps_index if fps_index >= 0 else self.fps.findData(30))
+        self.segment_enabled.setChecked(bool(settings.get("recording_segment_enabled", True)))
         self.segment_minutes.setValue(int(settings.get("recording_segment_minutes", 60)))
         self.replay_minutes.setValue(int(settings.get("recording_replay_minutes", 3)))
         scope = self.replay_scope.findData(
@@ -262,9 +275,10 @@ class RecordingSettingsPage(QWidget):
         """
         recording = self.recording_enabled.isChecked()
         for widget in (self.directory, self.browse, self.format, self.codec,
-                       self.bitrate_stepper, self.fps, self.segment_stepper, self.min_free_stepper,
+                       self.bitrate_stepper, self.fps, self.segment_field, self.min_free_stepper,
                        self.lock_quality):
             widget.setEnabled(recording)
+        self.segment_stepper.setEnabled(self.segment_enabled.isChecked())
         self._update_codec()
         replay = self.replay_enabled.isChecked()
         self.replay_scope.setEnabled(replay)
@@ -293,6 +307,7 @@ class RecordingSettingsPage(QWidget):
             "recording_encoder": self.encoder.currentData(),
             "recording_bitrate": self.bitrate.value(),
             "recording_fps": self.fps.currentData(),
+            "recording_segment_enabled": self.segment_enabled.isChecked(),
             "recording_segment_minutes": self.segment_minutes.value(),
             "recording_replay_minutes": self.replay_minutes.value(),
             "recording_replay_scope": self.replay_scope.currentData(),

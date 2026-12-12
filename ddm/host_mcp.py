@@ -39,7 +39,7 @@ def dispatch(host, request):
     fields = {'state': (), 'layouts': (), 'set_layout': ('layout',),
               'settings_state': (), 'settings_pages': (), 'settings_open': ('page', 'entry'),
               'settings_close': (), 'pip_picker': ('visible',), 'open_pip': ('slots',),
-              'close_pip': (), 'remove': ('slot',), 'remove_slots': ('slots',), 'undo_remove': ()}
+              'close_pip': (), 'remove': ('slot',)}
     if (type(operation) is not str or operation not in fields
             or request.keys() != {'protocol', 'mode', 'action', *fields[operation]}):
         raise ValueError('invalid-request')
@@ -116,20 +116,14 @@ def dispatch(host, request):
     elif operation == 'close_pip':
         if pip.active:
             pip.restore()
-    elif operation == 'undo_remove':
-        removal = host.wall_removal
-        if pip.active or not removal.can_undo() or not removal.undo():
-            raise ValueError('undo-unavailable')
-    elif operation in ('remove', 'remove_slots'):
-        slots = [request['slot']] if operation == 'remove' else request['slots']
-        if (not isinstance(slots, list) or not slots or
-                any(type(slot) is not int or not 1 <= slot <= len(host.wall.tiles) for slot in slots)
-                or len(slots) != len(set(slots))):
+    elif operation == 'remove':
+        slot = request['slot']
+        if type(slot) is not int or not 1 <= slot <= len(host.wall.tiles):
             raise ValueError('invalid-slot')
-        tiles = [host.wall.tiles[slot - 1] for slot in slots]
-        if pip.active or any(not tile.room.get('room_id') for tile in tiles):
+        tile = host.wall.tiles[slot - 1]
+        if not tile.room.get('room_id') or pip.active:
             raise ValueError('slot-unavailable')
-        if any(tile in host.recorder.sessions or tile in host._pending_capture for tile in tiles):
+        if tile in host.recorder.sessions or tile in host._pending_capture:
             raise ValueError('slot-recording')
         removal = host.wall_removal
         opened = removal.menu is None or not removal.menu.isVisible()
@@ -138,8 +132,7 @@ def dispatch(host, request):
         try:
             removal.sync()
             removal.select('none')
-            for tile in tiles:
-                removal.toggle_selection(tile, True)
+            removal.toggle_selection(tile, True)
             if not removal.remove_selected():
                 raise ValueError('wall-changed')
         finally:

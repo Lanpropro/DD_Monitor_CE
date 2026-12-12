@@ -85,7 +85,8 @@ class FullscreenCursor(QObject):
             self._last_move = now
             self._show()
             tile.set_fullscreen_controls_hidden(False)
-            tile.set_controls_visible(True)
+            if not tile._overlay_visible:
+                tile.set_controls_visible(True)
             return
         outside = tile is not None and not tile.rect().contains(tile.mapFromGlobal(position))
         if (outside

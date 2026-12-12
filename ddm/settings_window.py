@@ -30,8 +30,7 @@ class SettingsCloseButton(QAbstractButton):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        painter.setBrush(theme.qcolor(theme.ACCENT if self.isDown() else
-                                      theme.CONTENT_HOVER if self.underMouse() else theme.CONTENT))
+        painter.setBrush(theme.qcolor(theme.CONTENT_HOVER if self.underMouse() or self.isDown() else theme.CONTENT))
         painter.setPen(QPen(theme.qcolor(theme.ACCENT if self.hasFocus() else theme.BORDER_STRONG), 1))
         painter.drawEllipse(rect)
         painter.setPen(QPen(theme.qcolor(theme.TEXT1), 1.6, Qt.SolidLine, Qt.RoundCap))

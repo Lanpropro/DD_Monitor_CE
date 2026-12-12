@@ -446,9 +446,12 @@ class CacheTests(unittest.TestCase):
             conditional = Client([Response(status_code=304)])
             self.assertEqual(online.cached_plugin_catalog(conditional, '0.7.2', path, force=True), offers)
             self.assertEqual(conditional.calls[0][1]['headers'], {'If-None-Match': 'first'})
-            refreshed = Client([published([release(content=content, body='修正后的发布说明')])])
+            refreshed = Client([published([release(
+                content=content, body='修正后的发布说明', published_at='2026-12-02T19:35:35Z')])])
             updated = online.cached_plugin_catalog(refreshed, '0.7.2', path, force=True)
             self.assertEqual(updated[0]['notes'], '修正后的发布说明')
+            self.assertEqual(updated[0]['published_at'], '2026-12-02T19:35:35Z')
+            self.assertEqual(online.load_plugin_cache(path)['offers'][0]['published_at'], updated[0]['published_at'])
             self.assertEqual(len(refreshed.calls), 1, 'Unchanged ZIPs must not be downloaded again')
             self.assertTrue(online.cached_plugin_catalog(Client([]), '0.7.3', path)[0]['available'])
             offline = Client([online.requests.ConnectionError('offline')])

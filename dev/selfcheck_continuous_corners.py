@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFontComboBox, QFrame, QLineEdit, QMenu, QPushButton,
@@ -36,6 +36,24 @@ class ContinuousCornersTests(unittest.TestCase):
     def show(self):
         self.host.show()
         APP.processEvents()
+
+    def test_style_changes_share_one_global_stylesheet_read_until_next_change(self):
+        surface = corners.SurfaceFilter(APP)
+        button = QPushButton(self.host)
+        button.setObjectName('ProbeButton')
+        style_event = QEvent(QEvent.StyleChange)
+        with patch.object(APP, 'styleSheet', side_effect=[
+            '#ProbeButton {border-radius: 3px;}', '#ProbeButton {border-radius: 8px;}'
+        ]) as read_style:
+            for widget in (self.host, button):
+                surface.eventFilter(widget, style_event)
+            read_style.assert_not_called()
+            self.assertEqual(surface.values(button)['border-radius'], '3px')
+            surface.eventFilter(button, QEvent(QEvent.FontChange))
+            self.assertEqual(surface.values(button)['border-radius'], '3px')
+            read_style.assert_called_once()
+            surface.eventFilter(button, style_event)
+            self.assertEqual(surface.values(button)['border-radius'], '8px')
 
     def test_continuous_curve_differs_from_circle_but_keeps_bounds(self):
         rect = QRectF(0, 0, 100, 60)

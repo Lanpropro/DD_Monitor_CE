@@ -31,14 +31,14 @@ class BadgeSurface(QWidget):
 
     @property
     def badge_path(self):
-        if not theme.is_light():
+        if not theme.is_light() or self.property('transparentPlaybackBadge'):
             return self._mask_path
         return continuous_path(QRectF(.5, .5, self.width()-1, self.height()-1),
                                (self.height()-1)/2)
 
     def _render_badge(self, painter):
         self.paint_badge(painter)
-        if theme.is_light():
+        if theme.is_light() and not self.property('transparentPlaybackBadge'):
             painter.setPen(QPen(QColor("#D7DDE7"), 1))
             painter.setBrush(Qt.NoBrush)
             painter.drawPath(self.badge_path)

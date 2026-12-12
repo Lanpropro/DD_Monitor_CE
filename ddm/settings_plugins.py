@@ -81,6 +81,7 @@ class PluginSettingsPage(QWidget):
     """按现有插件接口展示元数据和下次启动的启用选择。"""
 
     changed = Signal()
+    accountSettingsRequested = Signal(object)
 
     def __init__(self, manager=None, parent=None, *, include_preview=False):
         super().__init__(parent)
@@ -111,6 +112,15 @@ class PluginSettingsPage(QWidget):
         self.drop_feedback.hide()
         actions.addWidget(self.drop_feedback)
         actions.addStretch(1)
+        self.plugin_preview = ToggleSwitch('接收插件 Preview 更新')
+        self.plugin_preview.setChecked(include_preview)
+        self.plugin_preview.setToolTip('开启后，插件商店和后台更新检查也会查找 Preview。')
+        preview_label = QLabel('接收插件 Preview 更新')
+        preview_label.setBuddy(self.plugin_preview)
+        preview_label.setToolTip(self.plugin_preview.toolTip())
+        preview_label.setWordWrap(True)
+        actions.addWidget(preview_label)
+        actions.addWidget(self.plugin_preview)
         layout.addLayout(actions)
 
         from .online_ui import PluginBrowserToolbar, PluginStorePage
@@ -170,6 +180,9 @@ class PluginSettingsPage(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self.store_page.open_catalog()
+
+    def values(self):
+        return {'plugin_preview_updates': self.plugin_preview.isChecked()}
 
     def _store_tab_changed(self, index):
         if index == 1:
@@ -397,6 +410,18 @@ class PluginSettingsPage(QWidget):
         actions = QHBoxLayout()
         actions.setSpacing(8)
         actions.addWidget(progress, 1)
+        for plugin in getattr(self.manager, 'plugins', ()):
+            context = plugin.context
+            if (context is None or context.name != entry['id'] or entry.get('pending_removal')
+                    or not callable(getattr(self.manager.window, 'open_login', None))):
+                continue
+            for kind, owner in self.manager._platform_owner.items():
+                platform = context.platform(kind)
+                if owner == context.name and getattr(platform, 'playback_account', None) is not None:
+                    button = ActionButton((platform.label or kind) + '账号设置')
+                    button.clicked.connect(lambda checked=False, ctx=context, k=kind:
+                                           self.accountSettingsRequested.emit(lambda: ctx.open_platform_account(k)))
+                    actions.addWidget(button)
         actions.addWidget(details)
         actions.addWidget(remove)
         body.addLayout(actions)

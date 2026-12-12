@@ -75,24 +75,32 @@ DEFAULT_SETTINGS = {
     "skin_background_override": False,
     "skin_mask_override": False,
     "skin_sidebar_override": False,
-    "auto_update": False,     # 启动时检查本体新版，悬浮提醒后由用户选择安装
+    "auto_update": False,     # 后台检查本体新版，用户确认下载与安装
     "plugin_preview_updates": False,
     "poll_minutes": 1,        # 关注列表直播状态轮询间隔（分钟）
-    "auto_quality": True,     # 主画面自动原画、其余 720P
+    "auto_quality": True,     # 新拖入的直播按主副画面分别选择起播画质
+    "entry_quality": "platform",
+    "main_entry_quality": 0,
+    "secondary_entry_quality": 720,
     "freeze_watch": True,     # 画面卡死检测（可能对静止画面误报）
     #: 选项定义见 DECODE_MODES；默认自动，兼容已有配置。
     "decode_mode": "auto",
     #: B 站直播流的编码方式。H.264 兼容性最好（默认）；HEVC 同画质码率约省一半；
     #: AV1 使用 HLS 通道，由 libmpv 原生播放。
     "bili_codec": "avc",
+    "bili_viewing_report": False,
+    "bili_viewing_scope": "main",
     "default_muted": True,    # 只用于新建格子；已有格子换主播沿用自己的静音状态
     "fullscreen_solo_audio": True,  # 全屏独占声音，退出恢复原静音状态
     "fullscreen_auto_hide_controls": True,  # 鼠标静止后向下收起全屏底栏
     "fullscreen_close_action": "close_room",
     "windowed_transparent_controls": False,
     "windowed_auto_hide_controls": False,
+    "keep_screen_awake": False,
     "wall_seamless": False,
+    "video_fit": False,
     "inherit_custom_grid_layout": False,
+    "show_custom_grid_drag_dashes": True,
     "default_volume": DEFAULT_VOLUME,
     "streamer_defaults": {},
     "streamer_defaults_merge_identical": False,
@@ -102,6 +110,7 @@ DEFAULT_SETTINGS = {
     "hover_wheel_volume_step": DEFAULT_HOVER_WHEEL_VOLUME_STEP,
     "wheel_volume_step": DEFAULT_WHEEL_VOLUME_STEP,
     "volume_normalization": False,  # 播放时减小不同直播间与片段的音量差异。
+    "bili_live_catchup": False,
     "volume_normalization_curve": None,  # 缺省使用平缓时间响应；编辑后保存独立参数。
     "sidebar_card_mode": True,  # 关注列表用大封面卡片；关闭后恢复头像 + 文字列表
     "sidebar_auto_compact": True,  # 关注较多时自动切换为头像 + 文字列表
@@ -135,6 +144,7 @@ DEFAULT_SETTINGS = {
     "recording_encoder": "auto",
     "recording_bitrate": 6000,    # kbps
     "recording_fps": 30,
+    "recording_segment_enabled": True,
     "recording_segment_minutes": 60,  # 自动保存为独立文件的时长（分钟）
     "recording_replay_minutes": 3,
     #: 即时回放（右键「保存最近 N 分钟」）总开关。关掉之后：
@@ -179,6 +189,7 @@ DEFAULT_SETTINGS = {
     "danmaku_retention_version": 1,  # 旧版默认 300 条的一次性升级标记
     "danmaku_block_words": [],  # 屏蔽词：弹幕里包含这些词就不显示
     "danmaku_blocked_users": [],  # 本体统一屏蔽：{platform, uid, uname}，无ID时按昵称匹配
+    "bili_danmaku_levels": {},
     "video_danmaku_size": 28,
     "video_danmaku_speed": 100,
     "video_danmaku_opacity": 80,

@@ -128,7 +128,7 @@ class DiagnosticSettingsTests(unittest.TestCase):
         dialog = SettingsDialog({'native_crash_dump': True}, {}, preview=True)
         self.addCleanup(dialog.close)
         self.addCleanup(dialog.deleteLater)
-        self.assertEqual(dialog.PAGE_INDEX['diagnostics'], dialog.PAGE_INDEX['updates'] + 1)
+        self.assertEqual(dialog.PAGE_INDEX['diagnostics'], dialog.PAGE_INDEX['storage'] + 1)
         page = dialog._page(PAGE_INDEX['diagnostics'])
         self.assertTrue(page.dump_enabled.isChecked())
         self.assertFalse(page.include_dumps.isChecked())

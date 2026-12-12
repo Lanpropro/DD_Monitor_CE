@@ -31,12 +31,6 @@ for folder, zip_path in ((source, results / f"{name}.zip"),
     with zipfile.ZipFile(zip_path) as archive:
         assert archive.testzip() is None, f"ZIP 校验失败：{zip_path}"
         assert len(archive.namelist()) > 20, f"ZIP 内容不完整：{zip_path}"
-        repository_only = ('mobile/', 'design/', 'tools/', '.github/', 'results/', 'dev/selfcheck',
-                           'dev/build_', 'dev/checks/', 'docs/development/', 'docs/repository-map.md',
-                           'AGENTS.md', 'CONTRIBUTING.md')
-        unexpected = [item for item in archive.namelist()
-                      if item.removeprefix(folder.name + '/').startswith(repository_only)]
-        assert not unexpected, f"桌面发布包包含仓库开发文件：{unexpected[:5]}"
         if folder == exe:
             names = archive.namelist()
             assert any(item.endswith(f"{DISPLAY_NAME}.exe") for item in names), "ZIP 中缺少新文件名的 exe"

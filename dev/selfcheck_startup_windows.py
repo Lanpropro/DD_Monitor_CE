@@ -131,13 +131,6 @@ class StartupWindowsTests(unittest.TestCase):
             restored.show_initial_maximized()
             self.app.processEvents()
             self.assertFalse(restored.isMaximized(), 'Saved normal state must survive startup')
-            self.assertFalse(restored.windowFlags() & Qt.FramelessWindowHint)
-            self.assertFalse(restored.property('appWindowChrome'))
-            if self.app.platformName() == 'windows':
-                import ctypes
-                from ctypes import wintypes
-                style = ctypes.windll.user32.GetWindowLongW(wintypes.HWND(int(restored.winId())), -16)
-                self.assertEqual(style & 0x00c00000, 0x00c00000, 'Main window needs the native WS_CAPTION')
             self.assertLessEqual(abs(restored.width() - expected.width()), 1)
             self.assertLessEqual(abs(restored.height() - expected.height()), 1)
             self.assertLessEqual(abs(restored.x() - expected_pos.x()), 2)
@@ -253,13 +246,16 @@ class StartupWindowsTests(unittest.TestCase):
                 # Tiles may already have mutated the shared model: compare displayed state.
                 item.room.update(live=True, title='New', uname='Renamed')
                 item.set_live(True)
+                layout.assert_called_once()
+                self.assertEqual(item.sub._full_text, 'New')
                 item.set_title('New')
+                layout.assert_called_once()
                 item.set_uname('Renamed')
                 self.assertEqual(item.badge.text(), '直播中')
                 self.assertEqual(item.sub._full_text, 'New')
                 self.assertEqual(item.name_label._full_text, 'Renamed')
                 self.assertEqual(polish.call_count, 1)
-                self.assertEqual(layout.call_count, 3)
+                self.assertEqual(layout.call_count, 2)
         finally:
             sidebar.close()
             sidebar.deleteLater()
@@ -268,13 +264,12 @@ class StartupWindowsTests(unittest.TestCase):
     def test_startup_starts_one_current_tile_per_event_loop_turn_and_stops_on_close(self):
         tiles = [object(), object(), object()]
         host = SimpleNamespace(_closing=False, wall=SimpleNamespace(tiles=tiles[:]),
-            players={tiles[1]: object()}, _resolvers={}, apply_quality_policy=Mock(), start_tile=Mock())
+            players={tiles[1]: object()}, _resolvers={}, start_tile=Mock())
         from ddm.stream_playback import StreamPlayback
         host.stream_playback = StreamPlayback(host)
         callbacks = []
         with patch('ddm.app.QTimer.singleShot', side_effect=lambda delay, context, callback: callbacks.append(callback)):
             MainWindow._start_startup_tiles(host)
-            host.apply_quality_policy.assert_called_once_with(restart=False)
             host.start_tile.assert_not_called()
             callbacks.pop(0)()
             host.start_tile.assert_called_once_with(tiles[0])

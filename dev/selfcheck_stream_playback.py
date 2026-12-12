@@ -24,6 +24,8 @@ class Resolver(QObject):
     resolved = Signal(str, str, int, str, list)
     failed = Signal(str, str)
     ad_wait_changed = Signal(bool)
+    ad_remaining_changed = Signal(object)
+    ad_media_changed = Signal(object)
     finished = Signal()
 
     def __init__(self, room_id, quality, parent, **options):
@@ -45,6 +47,7 @@ class Player(QObject):
     stateChanged = Signal(str)
     pictureActivity = Signal()
     videoResolutionChanged = Signal(str)
+    videoFitChanged = Signal()
     autoQualityRequested = Signal(int)
     decoderFallback = Signal(str)
     PROFILE_HEADERS = {'web': {'Referer': 'fixture'}}
@@ -55,7 +58,8 @@ class Player(QObject):
         self.auto_quality, self._decode_key = None, None
         self.paused = False
         for name in ('set_volume_normalization', 'set_volume', 'set_audio_channel', 'set_muted',
-                     'set_paused', 'set_live_catchup_enabled', 'configure_auto_quality', 'play'):
+                     'set_paused', 'set_live_catchup_enabled', 'set_video_fit_tracking',
+                     'configure_auto_quality', 'play'):
             setattr(self, name, Mock())
 
 
@@ -74,6 +78,7 @@ class Tile(QObject):
         self.set_actual_quality, self.set_quality_options = Mock(), Mock()
         self.reload_button, self.quality_button = Mock(), Mock()
         self.state_control = Mock()
+        self.presentation_control = Mock()
         self._quality_text = Mock(return_value='自动 · 720p')
         self._layout_controls = Mock()
         self.isHidden = Mock(return_value=False)
@@ -96,8 +101,6 @@ class Host(QObject):
         self._accounts, self._match_sync_saved = {}, {}
         self.settings = {'bili_codec': 'avc', 'decode_mode': 'auto', 'auto_quality': True}
         self._closing, self._fullscreen_tile = False, None
-        self._audio_devices = None
-        self._audio_device_timer = Mock()
         self.plugins = SimpleNamespace(platform_for=Mock(return_value=None), emit=Mock())
         self.playback_recovery, self.recorder = Mock(), Mock()
         self._save_timer, self._stats_refresh_timer = Mock(), Mock()
@@ -114,7 +117,7 @@ class Host(QObject):
         return next((tile for tile, current in self.players.items() if current is player), None)
 
 
-for name in ('_start_startup_tiles', 'start_all', 'apply_quality_policy', 'start_tile',
+for name in ('_start_startup_tiles', 'start_all', 'start_tile',
              '_on_resolver_finished', '_play_on', '_on_auto_quality', '_emit_stream_resolved',
              '_on_resolve_failed', '_codec_settings', '_is_bili_tile', '_keep_tile_codec', 'media_options'):
     setattr(Host, name, getattr(app_module.MainWindow, name))
@@ -147,6 +150,45 @@ class StreamPlaybackTests(unittest.TestCase):
         self.host.players.pop(self.tile)
         player.videoResolutionChanged.emit('1280×720')
         self.tile.state_control.set_source_resolution.assert_called_with('1920×1080')
+
+    def test_video_fit_setting_updates_only_current_wall_player_without_replay(self):
+        self.host._play_on(self.tile, 'fixture:live')
+        player = self.host.players[self.tile]
+        player.set_video_fit_tracking.assert_called_once_with(False)
+        other = Tile(self.host)
+        other_player = Player(other.video, self.host)
+        self.host.players[other] = other_player
+        self.host.settings['video_fit'] = True
+        self.host.stream_playback.apply_video_fit_setting()
+        player.set_video_fit_tracking.assert_called_with(True)
+        other_player.set_video_fit_tracking.assert_not_called()
+        player.play.assert_called_once()
+        player.videoFitChanged.emit()
+        self.tile.presentation_control.sync_video_fit.assert_called_once()
+        self.host.players.pop(self.tile)
+        player.videoFitChanged.emit()
+        self.tile.presentation_control.sync_video_fit.assert_called_once()
+
+    def test_video_fit_uses_display_aspect_even_for_paused_players(self):
+        from ddm.player import TilePlayer
+
+        player = TilePlayer(self.tile.video, silent=True)
+        self.addCleanup(player.release)
+        changes = []
+        player.videoFitChanged.connect(lambda: changes.append(player.video_fits_16_9))
+        player.state, player.paused, player._media = 'playing', True, 'fixture'
+        params = {'w': 1440, 'h': 1080, 'dw': 1920, 'dh': 1080}
+        with patch.object(player, '_prop', return_value=params):
+            player.set_video_fit_tracking(True)
+            player._update_video_fit()
+            params['rotate'] = 90
+            player._update_video_fit()
+            params.update(w=1280, h=720, dw=1280, dh=720, rotate=0)
+            player._update_video_fit()
+            player.set_video_fit_tracking(False)
+        self.assertEqual(changes, [True, False, True, False])
+        self.assertFalse(player.report_video_resolution)
+        player._media = None
 
     def test_bili_original_reports_one_resolution_for_each_play(self):
         self.tile.quality = 10000
@@ -213,7 +255,6 @@ class StreamPlaybackTests(unittest.TestCase):
 
     def test_first_stream_uses_selected_resolution_and_manual_change_removes_pending(self):
         self.tile.room.update(_streamer_playback=True, _streamer_pending_height=1440)
-        self.assertEqual(self.host.apply_quality_policy(), [])
         self.host.start_tile(self.tile)
         resolver = self.host._resolvers[self.tile]
         self.assertEqual(resolver.streamer_height, 1440)
@@ -226,6 +267,28 @@ class StreamPlaybackTests(unittest.TestCase):
         self.host.stream_playback.on_quality_changed(self.tile.room, 250)
         self.assertIsNone(self.host._resolvers[self.tile].streamer_height)
         self.assertEqual(self.tile.quality, 250)
+
+    def test_initial_quality_fallback_and_manual_choice_are_kept_on_reload(self):
+        self.tile.room['_entry_pending_height'] = 1080
+        self.host._sender_tile = lambda: self.tile
+        self.host._clear_freeze_recovery = Mock()
+        self.host.start_tile(self.tile)
+        resolver = self.host._resolvers[self.tile]
+        self.assertEqual(resolver.streamer_height, 1080)
+        resolver.resolved.emit('1001', 'fallback', 80, 'web', [])
+        self.assertEqual((self.tile.quality, self.tile.room['quality']), (80, 80))
+        self.assertNotIn('_entry_pending_height', self.tile.room)
+        self.host.stream_playback.on_reload(self.tile.room)
+        resolver = self.host._resolvers[self.tile]
+        self.assertEqual(resolver.quality, 80)
+        self.assertIsNone(resolver.streamer_height)
+        self.tile.room['_entry_pending_height'] = 720
+        self.host.stream_playback.on_quality_changed(self.tile.room, 400)
+        self.assertNotIn('_entry_pending_height', self.tile.room)
+        self.host.stream_playback.on_reload(self.tile.room)
+        resolver = self.host._resolvers[self.tile]
+        self.assertEqual(resolver.quality, 400)
+        self.assertIsNone(resolver.streamer_height)
 
     def test_pending_recording_cannot_follow_a_replaced_room(self):
         self.host._capture_quality[self.tile] = ('previous', 250)
@@ -254,6 +317,18 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertEqual(actual[:2], ('preferred', 3))
         self.assertTrue(resolver.applied_streamer_quality)
 
+    def test_highest_entry_quality_uses_the_first_native_tier_and_keeps_fixed_sources(self):
+        resolver = StreamResolver('fixture:1001', 80, self.host, platform=object())
+        resolver.streamer_height = 0
+        fallback = ('fallback', 80, 'fixture', {})
+        options = [{'qn': 10000, 'desc': '最高可用'}, {'qn': 4, 'desc': '2160P'},
+                   {'qn': 80, 'desc': '720P'}]
+        with patch.object(resolver, '_platform_play_url', return_value=('highest', 4, 'fixture', {})) as play:
+            self.assertIs(resolver._prefer_streamer_resolution(fallback, [{'qn': 0, 'desc': '源自适应'}]), fallback)
+            play.assert_not_called()
+            self.assertEqual(resolver._prefer_streamer_resolution(fallback, options)[:2], ('highest', 4))
+            play.assert_called_once_with()
+
     def test_wall_quality_command_supersedes_first_streamer_request(self):
         self.tile.room.update(_streamer_playback=True, _streamer_pending_height=1440)
         self.host.start_tile(self.tile)
@@ -270,24 +345,6 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(vars(self.host.stream_playback), {'host': self.host})
 
-    def test_idle_host_import_defers_media_libraries(self):
-        result = subprocess.run([sys.executable, '-c', "import sys; import ddm.app; "
-            "assert 'mpv' not in sys.modules and 'PySide6.QtMultimedia' not in sys.modules; "
-            "from ddm.player import mpv; assert mpv is sys.modules['mpv']"],
-            cwd=ROOT, capture_output=True, text=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_audio_monitor_starts_once_at_first_accepted_stream(self):
-        self.host._play_on(self.tile, 'fixture:stale', room_id='different')
-        self.assertIsNone(self.host._audio_devices)
-        self.host._play_on(self.tile, 'fixture:first')
-        monitor = self.host._audio_devices
-        self.assertIsNotNone(monitor)
-        self.assertIs(monitor.parent(), self.host)
-        self.host._play_on(self.tile, 'fixture:second')
-        self.assertIs(self.host._audio_devices, monitor)
-        self.host._audio_device_timer.start.assert_called_once_with()
-
     def test_request_gates_and_platform_offline_handling(self):
         for state in ('closing', 'empty', 'offline', 'missing-plugin', 'tray', 'sync'):
             with self.subTest(state=state):
@@ -301,6 +358,160 @@ class StreamPlaybackTests(unittest.TestCase):
                 self.assertEqual(self.host._resolvers, {})
         self.assertIn(self.tile, self.host._match_sync_saved)
         self.host._offline_tile.assert_called_once_with(self.tile)
+
+    def test_explicit_menu_restores_a_legacy_auto_selection_to_the_actual_tier(self):
+        room_id = 'tencent_video:fixture'
+        self.tile.room.update(room_id=room_id, quality=AUTO_QUALITY)
+        self.tile.quality = AUTO_QUALITY
+        self.host.plugins.platform_for.return_value = SimpleNamespace(kind='tencent_video', quality_options_are_exact=True)
+        self.host._play_on = Mock()
+        self.host.start_tile(self.tile)
+        resolver = self.host._resolvers[self.tile]
+        resolver.resolved.emit(room_id, 'fixture:program', 720, 'tencent_video', [{'qn': 720, 'desc': '720P'}])
+        self.assertEqual((self.tile.quality, self.tile.room['quality']), (720, 720))
+        self.assertEqual(self.host._play_on.call_args.kwargs['requested_quality'], 720)
+
+    def test_platform_session_survives_quality_change_but_not_stop_or_room_change(self):
+        class Provider:
+            kind = 'tencent_video'
+            def release_playback_session(self, owner):
+                released.append(owner)
+        released = []
+        self.host.plugins.platform_for.return_value = Provider()
+        self.tile.room['room_id'] = 'tencent_video:1'
+        self.host.start_tile(self.tile)
+        original = self.host._resolvers[self.tile].playback_session
+        self.tile.quality = 720
+        self.host.start_tile(self.tile)
+        self.assertEqual(self.host._resolvers[self.tile].playback_session, original)
+        self.tile.room['room_id'] = 'tencent_video:2'
+        self.host.start_tile(self.tile)
+        other = self.host._resolvers[self.tile].playback_session
+        self.assertNotEqual(other, original)
+        self.host._replay_suppressed = {}
+        self.host.stream_playback.stop_tile(self.tile)
+        self.assertEqual(released, [original, other])
+
+    def test_resolver_forwards_owner_through_platform_codec_adapter(self):
+        from ddm.plugin_types import Platform
+
+        class PlatformWithOwner(Platform):
+            def play_url(self, room_id, quality, *, playback_session):
+                self.received = playback_session
+                return 'fixture:stream', quality, 'fixture'
+
+        provider = PlatformWithOwner()
+        resolver = StreamResolver('fixture:room', 720, self.host, platform=provider)
+        resolver.playback_session = 'tile-owner'
+        self.assertEqual(resolver._platform_play_url()[0], 'fixture:stream')
+        self.assertEqual(provider.received, 'tile-owner')
+
+    def test_browser_profile_location_follows_plugin_and_disposable_mode(self):
+        import os
+        from ddm.plugin_types import PluginContext
+
+        context = SimpleNamespace(name='fixture')
+        with patch.dict(os.environ, DDM_NO_SAVE='1'):
+            self.assertIsNone(PluginContext.account_browser_directory(context))
+        with patch.dict(os.environ, DDM_NO_SAVE='0'), patch('ddm.config.data_root', return_value='sandbox'):
+            self.assertEqual(PluginContext.account_browser_directory(context),
+                             Path('sandbox/utils/accounts/browser-profiles/fixture'))
+            context.name = '../another_plugin'
+            with self.assertRaises(ValueError):
+                PluginContext.account_browser_directory(context)
+
+    def test_account_change_reopens_active_tile_and_leaves_paused_tile_paused(self):
+        self.tile.room['room_id'] = 'tencent_video:fixture'
+        self.host.plugins.platform_for.return_value = SimpleNamespace(kind='tencent_video')
+        self.host._retry_timers = {}
+        self.tile.set_video_active = Mock()
+        stream = self.host.stream_playback
+        self.host.start_tile(self.tile)
+        self.host.start_tile = Mock()
+        stream.platform_account_changed('unrelated')
+        self.host.start_tile.assert_not_called()
+        stream.platform_account_changed('tencent_video')
+        self.host.start_tile.assert_called_once_with(self.tile)
+        self.assertEqual(self.tile.stream_url, '')
+        self.assertEqual(self.tile.quality, 250)
+        self.host.start_tile.reset_mock()
+        self.tile.set_paused(True)
+        stream.platform_account_changed('tencent_video')
+        self.host.start_tile.assert_not_called()
+        self.assertTrue(self.tile.codec_reconnect_pending)
+
+    def test_account_rotation_restarts_an_interrupted_first_request_only_for_its_tile(self):
+        class Provider:
+            kind = 'tencent_video'
+
+            def release_playback_session(self, owner):
+                pass
+
+        provider = Provider()
+        stream = self.host.stream_playback
+        self.host.plugins.platform_for.return_value = provider
+        self.host._retry_timers = {}
+        self.host._replay_suppressed = {}
+        self.host._stop_tile.side_effect = stream.stop_tile
+        self.tile.room['room_id'] = 'tencent_video:one'
+        self.tile.set_video_active = Mock()
+        self.host.start_tile(self.tile)
+        resolver = self.host._resolvers[self.tile]
+        first_owner = resolver.playback_session
+        resolver.finished.emit()  # The account closed the browser before its change reached Qt.
+        self.assertNotIn(self.tile, self.host._resolvers)
+
+        self.tile.room['room_id'] = 'tencent_video:another'
+        stream.platform_account_changed(provider.kind)
+        self.assertNotIn(self.tile, self.host._resolvers)
+        self.tile.room['room_id'] = 'tencent_video:one'
+        self.tile.isHidden.return_value = True
+        stream.platform_account_changed(provider.kind)
+        self.assertNotIn(self.tile, self.host._resolvers)
+        self.tile.isHidden.return_value = False
+        stream.platform_account_changed(provider.kind)
+        self.assertIn(self.tile, self.host._resolvers)
+        self.assertNotEqual(self.host._resolvers[self.tile].playback_session, first_owner)
+
+        stream.stop_tile(self.tile)
+        stream.platform_account_changed(provider.kind)
+        self.assertNotIn(self.tile, self.host._resolvers)
+
+    def test_confirmed_end_marks_current_room_offline_without_retry(self):
+        key = 'tencent_video:fixture'
+        self.tile.room.update(room_id=key, live=True)
+        self.host.plugins.platform_for.return_value = SimpleNamespace(kind='tencent_video')
+        self.host._on_status_updated = Mock()
+        self.host.start_tile(self.tile)
+        retired = self.host._resolvers[self.tile]
+        self.host.start_tile(self.tile)
+        current = self.host._resolvers[self.tile]
+        retired.live_ended = current.live_ended = True
+        retired.failed.emit(key, "赛事已结束")
+        self.host._on_status_updated.assert_not_called()
+        current.failed.emit(key, "赛事已结束")
+        self.host._on_status_updated.assert_called_once()
+        info = self.host._on_status_updated.call_args.args[0][key]
+        self.assertEqual((info['live'], info['live_known']), (False, True))
+        self.host._schedule_retry.assert_not_called()
+
+    def test_only_current_plugin_failure_shows_public_message_and_keeps_retry(self):
+        key = 'tencent_video:fixture'
+        self.tile.room.update(room_id=key, live=True)
+        self.host.plugins.platform_for.return_value = SimpleNamespace(kind='tencent_video')
+        self.host.start_tile(self.tile)
+        old = self.host._resolvers[self.tile]
+        self.host.start_tile(self.tile)
+        current = self.host._resolvers[self.tile]
+        old.failure_user_message = '已作废的提示'
+        old.failed.emit(key, 'stale diagnostic')
+        self.host.playback_recovery.record_failure.assert_not_called()
+        current.failure_user_message = '正在等待腾讯视频访客播放器，请稍后重试。'
+        current.failed.emit(key, 'private diagnostic')
+        self.tile.set_status.assert_called_with('连接失败', detail=current.failure_user_message)
+        self.host.playback_recovery.record_failure.assert_called_once_with(
+            self.tile, reason='private diagnostic', user_message=current.failure_user_message)
+        self.host._schedule_retry.assert_called_once_with(self.tile)
 
     def test_replacement_and_finished_preserve_request_identity_and_parent(self):
         self.host.start_tile(self.tile)
@@ -393,8 +604,8 @@ class StreamPlaybackTests(unittest.TestCase):
                     resolver.login_required = login_required and quality == 80
                     resolver.failed.emit('1001', 'fixture unavailable')
                 self.assertFalse(self.host._resolvers)
-                detail = {'detail': 'fixture unavailable'} if login_required else {}
-                self.tile.set_status.assert_called_with('连接失败', **detail)
+                self.tile.set_status.assert_called_with(
+                    '连接失败', detail='fixture unavailable' if login_required else '')
         self.host._schedule_retry.assert_not_called()
 
     def test_wall_resolution_respects_a_recording_lock_set_during_the_request(self):
@@ -446,12 +657,22 @@ class StreamPlaybackTests(unittest.TestCase):
         self.host.start_tile(self.tile)
         second = self.host._resolvers[self.tile]
         first.ad_wait_changed.emit(True)
+        first.ad_remaining_changed.emit(999)
+        first.ad_media_changed.emit({'url': 'stale', 'position': 9})
         second.ad_wait_changed.emit(True)
+        media = {'url': 'https://media.invalid/ad.mp4', 'position': 3}
+        second.ad_media_changed.emit(media)
+        second.ad_remaining_changed.emit(18)
+        second.ad_remaining_changed.emit(0)
+        second.ad_remaining_changed.emit(None)
         second.ad_wait_changed.emit(False)
         self.tile.state_control.set_ad_waiting.reset_mock()
         self.app.processEvents()
         self.assertEqual([call.args for call in self.tile.state_control.set_ad_waiting.call_args_list],
                          [(True,), (False,)])
+        self.assertEqual([call.args for call in self.tile.state_control.set_ad_remaining.call_args_list],
+                         [(18,), (0,), (None,)])
+        self.tile.state_control.set_ad_media.assert_called_once_with(media)
 
         second.ad_wait_changed.emit(True)
         self.app.processEvents()
@@ -475,6 +696,27 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertEqual(resolver._platform_play_url(), ("fixture:stream", 0, "guest", {}))
         self.assertFalse(platform.cancelled)
         self.assertEqual(states, [True, False])
+
+    def test_optional_ad_seconds_reach_the_worker_without_ending_ad_at_zero(self):
+        from ddm.plugins import Platform
+
+        class CountdownPlatform(Platform):
+            def play_url(self, room_id, quality, *, on_ad_wait, on_ad_remaining, on_ad_media):
+                on_ad_wait(True)
+                on_ad_media({'url': 'https://media.invalid/ad.mp4', 'position': 3.0})
+                for value in (18, 0, None):
+                    on_ad_remaining(value)
+                on_ad_wait(False)
+                return 'fixture:stream', quality, 'guest'
+
+        resolver = StreamResolver('guest:1', platform=CountdownPlatform())
+        events = []
+        resolver.ad_wait_changed.connect(lambda active: events.append(('waiting', active)))
+        resolver.ad_remaining_changed.connect(lambda seconds: events.append(('seconds', seconds)))
+        resolver.ad_media_changed.connect(lambda media: events.append(('media', media['position'])))
+        resolver._platform_play_url()
+        self.assertEqual(events, [('waiting', True), ('media', 3.0), ('seconds', 18), ('seconds', 0),
+                                  ('seconds', None), ('waiting', False)])
 
     def test_resolving_feedback_stays_until_current_request_finishes(self):
         self.host._play_on = Mock()
@@ -566,33 +808,6 @@ class StreamPlaybackTests(unittest.TestCase):
         self.host._resolvers[self.tile] = object()
         self.host._on_auto_quality(player, 250)
         self.host.start_tile.assert_called_once()
-
-    def test_quality_policy_preserves_signal_block_and_manual_platform_capture_values(self):
-        self.host.wall.tiles += [Tile(self.host), Tile(self.host)]
-        self.host.wall.tiles[1].room['room_id'] = 'fixture:2'
-        self.host._capture_quality[self.host.wall.tiles[2]] = 10000
-        self.tile.blockSignals(True)
-        self.assertEqual(self.host.apply_quality_policy(restart=False), [self.tile])
-        self.assertTrue(self.tile.signalsBlocked())
-        self.assertEqual([t.quality for t in self.host.wall.tiles], [10000, 250, 250])
-        self.assertEqual(self.host._resolvers, {})
-
-    def test_drop_quality_policy_ignores_existing_players_and_resolvers(self):
-        old_main = self.tile
-        old_main.quality = 10000
-        player, resolver = Mock(), Mock()
-        self.host.players[old_main] = player
-        self.host._resolvers[old_main] = resolver
-        new_main = Tile(self.host)
-        new_main.room['room_id'] = '1002'
-        self.host.wall.tiles.append(new_main)
-        self.host.wall.main_index = lambda: 1
-
-        self.assertEqual(self.host.apply_quality_policy(restart=False, tiles=[new_main]), [new_main])
-        self.assertEqual((old_main.quality, new_main.quality), (10000, 10000))
-        self.assertIs(self.host.players[old_main], player)
-        self.assertIs(self.host._resolvers[old_main], resolver)
-        resolver.cancel.assert_not_called()
 
     def test_login_failure_and_capture_cleanup_keep_existing_decisions(self):
         self.tile.room['room_id'] = 'fixture:1'

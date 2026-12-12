@@ -1,7 +1,7 @@
 """Playback buttons and popup; playback state and native surfaces stay with the host."""
 import math
 
-from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QPointF, QRectF, Qt, Signal, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QPushButton, QStyle, QStyleOption, QStyleOptionButton
@@ -10,6 +10,8 @@ from .corner_geometry import continuous_path
 from . import motion, theme
 from .config import DEFAULT_VOLUME
 from .dock_feedback import icon_color as navigation_icon_color
+from .shortcut_actions import volume_wheel_delta
+from .ui.slider import SettingsSlider
 from .widget_support import REPLAY_ICON_PATH
 
 
@@ -131,11 +133,20 @@ class TileButton(QPushButton):
             painter.drawPath(continuous_path(frame, radius))
 
 
+def apply_volume_wheel(control, event, settings=None, shortcuts=None):
+    delta = volume_wheel_delta(event, settings, shortcuts)
+    if delta and control.isEnabled():
+        control.step_volume(delta)
+        event.accept()
+    else:
+        event.ignore()
+
+
 class VolumeButton(TileButton):
     """音量按钮：细线喇叭 + 声道标记，静音时喇叭右边打一个 ×。
 
-    点击切换静音，滚轮调音量；声道（原始 / 仅左 / 仅右）由右键菜单切换，
-    这里只用 L / R 标出当前在听哪一路。
+    点击切换静音，滚轮调音量，L / R 标出当前声道。
+    播放格会接收右键操作，轮换声道与静音。
     """
 
     volumeChanged = Signal(int)
@@ -172,11 +183,16 @@ class VolumeButton(TileButton):
         action = "点击取消静音" if self.muted else "点击静音"
         if self.compact_popup:
             action += "，悬停展开音量"
-        self.setToolTip(f"{state}{channel}　（{action}，滚轮调音量，右键调声道）")
+        self.setToolTip(f"{state}{channel}　（{action}，滚轮调音量，右键轮换声道与静音）")
 
     def wheelEvent(self, event) -> None:
-        step = 5 if event.angleDelta().y() > 0 else -5
-        self.level = max(0, min(100, self.level + step))
+        apply_volume_wheel(self, event)
+
+    def step_volume(self, delta) -> None:
+        value = max(0, min(100, self.level + delta))
+        if value == self.level:
+            return
+        self.level = value
         self.muted = self.level == 0
         self._update_tooltip()
         self.update()
@@ -254,6 +270,25 @@ class VolumeButton(TileButton):
 
 
 
+class VolumeSlider(SettingsSlider):
+    """Give direct volume slider input priority over playback shortcuts."""
+
+    def event(self, event):
+        if (event.type() == QEvent.ShortcutOverride
+                and event.modifiers() in (Qt.NoModifier, Qt.KeypadModifier)
+                and event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down,
+                                    Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Home, Qt.Key_End)):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def wheelEvent(self, event):
+        apply_volume_wheel(self, event)
+
+    def step_volume(self, delta):
+        self.setValue(self.value() + delta)
+
+
 class VolumePopup(QFrame):
     visibilityChanged = Signal(bool)
 
@@ -302,9 +337,7 @@ def _overlay_hovered(button: QPushButton) -> bool:
 def _icon_color(button: QPushButton, hover_dark: bool = True) -> QColor:
     """图标颜色：平时浅色；悬停时按钮底变成主题色，图标要反过来用深色。"""
     if button.property('tileButton'):
-        parent = button.parentWidget()
-        on_video = button.property('overVideo') or (parent is not None and parent.objectName() == 'TileControls')
-        ink = '#ffffff' if button.property('overVideo') else ('#202630' if theme.is_light() and not on_video else '#e7ebf0')
+        ink = '#ffffff' if button.property('overVideo') else ('#202630' if theme.is_light() else '#e7ebf0')
         color = QColor(ink)
         if not button.isEnabled():
             color.setAlpha(105)
@@ -344,6 +377,8 @@ class SidebarToggleButton(QPushButton):
         pen.setJoinStyle(Qt.RoundJoin)
         painter.setPen(pen)
         painter.translate(QRectF(self.rect()).center())
+        if hasattr(self, '_dock_feedback'):
+            self._dock_feedback.transform(painter)
         if self.portrait:
             painter.rotate(90)
         painter.drawRoundedRect(QRectF(-6.75, -6.75, 13.5, 13.5), 2.25, 2.25)
@@ -522,6 +557,8 @@ class RefreshButton(TileButton):
         painter.setRenderHint(QPainter.Antialiasing, True)
         center = QPointF(self.width() / 2, self.height() / 2)
         painter.translate(center)
+        if hasattr(self, '_dock_feedback'):
+            self._dock_feedback.transform(painter)
         painter.rotate(self._angle)
         painter.translate(-center)
         navigation = self.objectName() == 'NavigationButton'

@@ -16,6 +16,38 @@ from ddm.playback_recovery import PlaybackRecovery
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_clear_feed_cache_pause_after_start_has_bounded_grace(self):
+        from ddm.player import TilePlayer
+        from ddm.live_buffering import RefillWatch
+
+        for case, ticks in (('refill', RefillWatch.MAX_REFILL_TICKS), ('first-open', 6),
+                            ('preview', 6), ('ordinary-m3u', 6), ('http-error', 6),
+                            ('read-error', 6), ('no-cache-pause', 6), ('eof', 3), ('idle', 3)):
+            with self.subTest(case=case):
+                props = {'time-pos': 5., 'vo-configured': True, 'paused-for-cache': case != 'no-cache-pause',
+                         'eof-reached': case == 'eof', 'idle-active': case == 'idle'}
+                player = SimpleNamespace(paused=False, _released=False, _media='input', _hls_proxy=None,
+                    _recover_decoder=lambda: False, _last_time=5., _buffer_limit=6, _stall_ticks=0,
+                    _set_state=Mock(), _prop=props.get, _startup_buffering=case == 'first-open',
+                    stream_profile='m3u' if case == 'ordinary-m3u' else 'm3u_cctv_clear',
+                    silent=case == 'preview', _source_read_error=case == 'read-error',
+                    source_failure='HTTP_403' if case == 'http-error' else '',
+                    report_video_resolution=False, _track_video_fit=False, state='buffering')
+                for _ in range(ticks - 1):
+                    TilePlayer._check(player)
+                self.assertNotIn(('error',), [call.args for call in player._set_state.call_args_list])
+                TilePlayer._check(player)
+                player._set_state.assert_called_with('error')
+                if case == 'refill':
+                    props.update({'time-pos': 5.5, 'paused-for-cache': False})
+                    TilePlayer._check(player)
+                    player._set_state.assert_called_with('playing')
+                    self.assertEqual(player._stall_ticks, 0)
+                    player.paused = True
+                    for _ in range(ticks):
+                        TilePlayer._check(player)
+                    self.assertEqual(player._stall_ticks, 0)
+
     def test_failure_descriptions_follow_evidence_and_hide_raw_errors(self):
         from ddm.playback_feedback import failure_detail
         for evidence, expected in (
@@ -42,7 +74,7 @@ class RecoveryTests(unittest.TestCase):
         self.recovery.schedule_retry(self.tile)
         detail = self.recovery.feedback_detail(self.tile)
         self.assertIn('网络', detail)
-        self.tile.set_status.assert_called_with('断流，10 秒后重连（第 2 次）', detail=detail)
+        self.tile.set_status.assert_called_with('断流，5 秒后重连（第 2 次）', detail=detail)
         self.recovery.cancel_retry(self.tile)
         self.assertEqual(self.recovery.feedback_detail(self.tile), detail)
         self.recovery.record_failure(self.tile, reason='unknown failure')
@@ -54,6 +86,21 @@ class RecoveryTests(unittest.TestCase):
         self.recovery.clear_tile(self.tile)
         self.assertNotIn(self.tile, self.recovery.failure_details)
 
+
+    def test_public_platform_message_survives_retry_and_is_replaced_by_next_failure(self):
+        self.tile.room['room_id'] = 'tencent_video_live:fixture'
+        message = '腾讯视频访客播放器暂未提供直播流，请稍后重试。'
+        self.recovery.record_failure(self.tile, reason='private diagnostic', user_message=message)
+        self.recovery.schedule_retry(self.tile)
+        self.tile.set_status.assert_called_with('断流，5 秒后重连（第 1 次）', detail=message)
+        self.recovery.retry_timers[self.tile].timeout.emit()
+        self.assertEqual(self.recovery.feedback_detail(self.tile), message)
+        self.recovery.record_failure(self.tile, reason='ConnectionError: private URL/token')
+        self.recovery.schedule_retry(self.tile)
+        detail = self.recovery.feedback_detail(self.tile)
+        self.assertIn('网络', detail)
+        self.assertNotIn('token', detail)
+        self.assertNotIn(message, detail)
 
     @classmethod
     def setUpClass(cls):
@@ -75,17 +122,26 @@ class RecoveryTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.output.stop()
 
-    def test_backoff_and_success_reset(self):
-        for delay in (5000, 10000, 20000, 40000, 60000, 60000):
+    def test_bilibili_backoff_and_success_reset(self):
+        delays = (1000, 5000, 10000, 20000, 40000, 60000, 60000)
+        for delay in delays:
             self.recovery.schedule_retry(self.tile)
             timer = self.recovery.retry_timers[self.tile]
             self.assertIs(timer.parent(), self.recovery)
             self.assertEqual(timer.interval(), delay)
             timer.timeout.emit()
-        self.assertEqual(self.host.start_tile.call_count, 6)
+        self.assertEqual(self.host.start_tile.call_count, len(delays))
         self.recovery.reset_retry_after_playing(self.tile)
         self.recovery.schedule_retry(self.tile)
-        self.assertEqual(self.recovery.retry_timers[self.tile].interval(), 5000)
+        self.assertEqual(self.recovery.retry_timers[self.tile].interval(), 1000)
+
+    def test_other_platforms_keep_existing_backoff(self):
+        self.tile.room['room_id'] = 'youtube:fixture'
+        for delay in (5000, 10000, 20000, 40000, 60000, 60000):
+            self.recovery.schedule_retry(self.tile)
+            timer = self.recovery.retry_timers[self.tile]
+            self.assertEqual(timer.interval(), delay)
+            timer.timeout.emit()
 
     def test_huya_eof_and_stable_playback_generation(self):
         self.tile.room['room_id'] = 'huya:fixture'
@@ -180,6 +236,7 @@ class RecoveryTests(unittest.TestCase):
             tile = window.wall.tiles[0]
             window._schedule_retry(tile)
             timer = window._retry_timers[tile]
+            self.assertEqual(timer.interval(), 1000)
             player = Mock()
             window.players[tile] = player
             with patch.object(window.plugins, 'emit') as emit:

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ['DDM_NO_SAVE'] = '1'
-from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QMimeData, QPoint, QPointF, QUrl, Qt
+from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QDeadlineTimer, QEvent, QMimeData, QPoint, QPointF, QUrl, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QCursor, QDragEnterEvent, QDropEvent, QImage, QPainter, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QWidget
@@ -50,22 +50,48 @@ class SettingsNavigationTests(unittest.TestCase):
         self.dialog.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
-    def test_grouped_search_keeps_page_indices_and_laziness(self):
+    def test_search_lists_settings_and_keeps_categories_and_pages_lazy(self):
         nav = self.dialog.nav
-        self.assertEqual(nav.count(), 11)
+        self.assertEqual(nav.count(), 12)
         self.assertEqual(nav.item(PAGE_INDEX['diagnostics']).data(Qt.UserRole), "diagnostics")
         self.assertFalse(self.dialog._loaded_pages)
         self.assertEqual([nav.item(i).data(Qt.UserRole) for i in range(nav.count())],
                          [key for key, _label in self.dialog.PAGES])
-        self.navigation.search.setText('lu zhi')
-        self.assertFalse(nav.isRowHidden(3))
-        self.assertEqual(self.navigation.heading(3), '观看与互动')
-        self.assertTrue(nav.isRowHidden(2))
-        nav.setCurrentRow(3)
+        search = self.navigation.search
+        search.setFocus()
+        search.setText('防')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['general'], '播放与声音', '防熄屏'))
+        search.setText('视频适应')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['general'], '播放与声音', '视频适应'))
+        search.setText('B 站观看时长上报')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['general'], '播放与声音', 'B 站观看时长上报'))
+        search.setText('观看时长上报范围')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['general'], '播放与声音', '观看时长上报范围'))
+        search.setText('最低直播荣耀等级')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['danmaku'], '屏蔽管理', '最低直播荣耀等级'))
+        search.setText('外观')
+        self.assertEqual(search.results.item(0).text(), '没有匹配的设置项')
+        search.setText('shi pin ma lv')
+        self.assertIn('视频码率', search.results.item(0).text())
+        self.assertIn('录制 › 本体录制与编码', search.results.item(0).text())
+        self.assertFalse(self.dialog._loaded_pages)
+        self.assertTrue(all(not nav.isRowHidden(i) for i in range(nav.count())))
+        QTest.keyClick(search.completer().popup(), Qt.Key_Return)
+        APP.processEvents()
+        self.assertEqual(nav.currentRow(), 3)
         self.assertEqual(self.dialog.stack.currentIndex(), 3)
         self.assertEqual(list(self.dialog._loaded_pages), [3])
-        self.navigation.search.setText('no-such-setting')
-        self.assertTrue(self.navigation.empty_hint.isVisible())
+        self.assertEqual(search.text(), '')
+        search.setFocus()
+        search.setText('no-such-setting')
+        self.assertEqual(search.results.item(0).text(), '没有匹配的设置项')
+        self.assertFalse(search.results.item(0).isEnabled())
+        QTest.keyClick(search.completer().popup(), Qt.Key_Escape)
         QTest.mouseClick(self.navigation.rail_button, Qt.LeftButton)
         self.assertTrue(self.navigation.search.isVisible())
         self.assertTrue(all(not nav.isRowHidden(i) for i in range(nav.count())))
@@ -77,6 +103,73 @@ class SettingsNavigationTests(unittest.TestCase):
         nav.setCurrentRow(2)
         self.assertEqual(self.dialog.stack.currentWidget(), self.dialog.danmaku_page)
         self.assertTrue(self.navigation.collapsed)
+
+    def test_search_scrolls_to_the_item_on_the_current_page(self):
+        search = self.navigation.search
+        scroll = self.dialog.general_scroll
+        self.dialog.resize(760, 530)
+        APP.processEvents()
+        search.setFocus()
+        search.setText('隐藏后暂停播放')
+        self.assertEqual(search.results.rowCount(), 1)
+        result = search.results.item(0)
+        self.assertIn('菜单管理 › 关闭与托盘', result.text())
+        menu_target = result.data(Qt.UserRole)
+        for query in ('导入备份', '导出设置与关注'):
+            search.setText(query)
+            self.assertEqual(search.results.rowCount(), 1)
+            self.assertIn('数据与存储 › 设置与关注备份', search.results.item(0).text())
+        self.assertFalse(self.dialog._loaded_pages)
+        search.setText('截图保存目录')
+        self.assertEqual(search.results.rowCount(), 1)
+        self.assertIn('数据与存储 › 直播快照', search.results.item(0).text())
+        popup = search.completer().popup()
+        with patch('ddm.cache_settings.CacheUsagePanel.refresh'):
+            QTest.mouseClick(popup.viewport(), Qt.LeftButton,
+                             pos=popup.visualRect(popup.model().index(0, 0)).center())
+            deadline = QDeadlineTimer(1500)
+            while self.dialog.nav.currentRow() != PAGE_INDEX['storage'] and not deadline.hasExpired():
+                QTest.qWait(20)
+            self.assertEqual(self.dialog.nav.currentRow(), PAGE_INDEX['storage'])
+            page = self.dialog.data_page
+            directory = page.screenshot_directory
+            viewport = page.scroll.viewport()
+
+            def directory_visible():
+                return viewport.rect().contains(directory.mapTo(viewport, directory.rect().center()))
+
+            while not directory_visible() and not deadline.hasExpired():
+                QTest.qWait(20)
+        self.assertTrue(directory_visible())
+        self.assertFalse(page.scroll.horizontalScrollBar().isVisible())
+        self.assertEqual(list(self.dialog._loaded_pages), [PAGE_INDEX['storage']])
+
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['general'])
+        search.setFocus()
+        search.setText('zi dong zhui zhen')
+        row = next(search.results.item(i) for i in range(search.results.rowCount())
+                   if search.results.item(i).text().startswith('B 站直播默认开启自动追帧'))
+        self.assertIn('常规 › 播放与声音', row.text())
+        search.completer().popup().setCurrentIndex(search.completer().completionModel().index(row.row(), 0))
+        QTest.keyClick(search.completer().popup(), Qt.Key_Return)
+        QTest.qWait(30)
+        catchup = self.dialog.general_page._checks['bili_live_catchup']
+        self.assertTrue(scroll.viewport().rect().contains(catchup.mapTo(scroll.viewport(), catchup.rect().center())))
+        self.assertFalse(catchup.isChecked())
+
+        self.dialog._open_search_result(PAGE_INDEX['general'], '播放与声音', '防熄屏')
+        QTest.qWait(80)
+        toggle = self.dialog.general_page._checks['keep_screen_awake']
+        viewport = scroll.viewport()
+        self.assertTrue(viewport.rect().contains(toggle.mapTo(viewport, toggle.rect().center())))
+
+        self.dialog._open_search_result(*menu_target)
+        QTest.qWait(80)
+        self.assertEqual(self.dialog.nav.currentItem().text(), '菜单管理')
+        page = self.dialog.stack.currentWidget()
+        viewport = page.scroll.viewport()
+        toggle = page.pause_playback
+        self.assertTrue(viewport.rect().contains(toggle.mapTo(viewport, toggle.rect().center())))
 
     def test_streamer_cards_keep_two_native_configs_and_split_display_groups(self):
         rooms = {'1001': {'name': '主播甲', 'followed': True, 'platform': 'B 站',
@@ -98,11 +191,13 @@ class SettingsNavigationTests(unittest.TestCase):
                    'huya:1001': [{'qn': 2000, 'label': '蓝光'}, {'qn': 1, 'label': '原画'}]}
         dialog.streamerQualityRequested.connect(
             lambda key, token: dialog.receive_streamer_quality(key, token, options[key], ''))
-        dialog.navigation.search.setText('zbjk')
         page_index = PAGE_INDEX['streamer_defaults']
         self.assertEqual(page_index, PAGE_INDEX['shortcuts'] + 1)
         self.assertEqual(dialog.nav.item(page_index).text(), '主播监控')
-        self.assertEqual(dialog.navigation.heading(page_index), '观看与互动')
+        self.assertEqual(dialog.navigation.heading(PAGE_INDEX['danmaku']), '观看与互动')
+        self.assertLess(PAGE_INDEX['danmaku'], page_index)
+        self.assertLess(page_index, PAGE_INDEX['tray'])
+        self.assertIsNone(dialog.navigation.heading(page_index))
         dialog.nav.setCurrentRow(page_index)
         page = dialog.stack.currentWidget()
         self.assertFalse(page.cards)

@@ -6,7 +6,7 @@ from PySide6.QtCore import (
     QEasingCurve, QEvent, QMimeData, QPoint, QRect, QRectF, QTimer, QVariantAnimation, Qt, Signal
 )
 from PySide6.QtGui import (
-    QAction, QCursor, QDrag, QFont, QFontMetrics, QPainterPath, QPainterPathStroker, QPixmap,
+    QAction, QContextMenuEvent, QCursor, QDrag, QFont, QFontMetrics, QPainterPath, QPainterPathStroker, QPixmap,
     QRegion
 )
 from PySide6.QtWidgets import (
@@ -24,14 +24,14 @@ from .corner_geometry import continuous_path
 from .fullscreen_bar import FullscreenBar
 from .fullscreen_cursor import set_native_cursor
 from .playback_badges import LoadingIndicator, PauseIndicator, StreamBadge, TimeBadge, TitleBadge
+from .playback_volume_feedback import VolumeFeedback
 from .playback_controls import (
     DanmakuSettingsButton, DanmakuToggleButton, PauseButton, RecordingButton, RefreshButton, ReplayButton, TileButton,
-    VolumeButton, VolumePopup
+    VolumeButton, VolumePopup, VolumeSlider
 )
 from .sidebar_drag import ROOM_MIME
 from .sidebar_navigation import NavigationButton
 from .ui.labels import ElidedLabel
-from .ui.slider import SettingsSlider
 from .video_danmaku import VideoDanmaku
 from .video_caption import VideoCaption
 from .video_danmaku_settings import VideoDanmakuSettings
@@ -193,7 +193,7 @@ class Tile(QFrame):
         # 左上角第二块浮标：主播名 + 直播间标题（跟在 LIVE 右边）
         self.title_badge = TitleBadge(self)
         self.title_badge.set_text(room.get("uname", ""), room.get("title", ""))
-        # 右下角浮标：直播时长
+        # 标题右侧浮标：直播时长
         self.time_badge = TimeBadge(self)
         self.time_badge.setVisible(False)
         self._elapsed_timer = QTimer(self)
@@ -248,14 +248,14 @@ class Tile(QFrame):
         self.volume_button = VolumeButton(size=26)
         self.volume_button.set_state(self.muted, self.volume, self.audio_channel)
         self.volume_button.clicked.connect(self._volume_clicked)
-        self.volume_button.volumeChanged.connect(self.set_volume)
+        self.volume_button.volumeChanged.connect(self.adjust_volume)
         bottom_layout.addWidget(self.volume_button)
-        self.volume_slider = SettingsSlider(fixed_width=False)
+        self.volume_slider = VolumeSlider(fixed_width=False)
         self.volume_slider.setFixedWidth(86)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(self.volume)
         self.volume_slider.setToolTip("这个格子的音量（更换主播后保持不变）")
-        self.volume_slider.valueChanged.connect(self.set_volume)
+        self.volume_slider.valueChanged.connect(self.set_volume_from_slider)
         bottom_layout.addWidget(self.volume_slider)
         self.volume_menu = VolumePopup(self, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
         self.volume_menu.setObjectName("TileVolumePopup")
@@ -266,13 +266,13 @@ class Tile(QFrame):
         volume_layout = QVBoxLayout(self.volume_menu)
         volume_layout.setContentsMargins(4, 6, 4, 4)
         volume_layout.setSpacing(2)
-        self.vertical_volume = SettingsSlider(self.volume_menu, orientation=Qt.Vertical)
+        self.vertical_volume = VolumeSlider(self.volume_menu, orientation=Qt.Vertical)
         self.vertical_volume.setFocusPolicy(Qt.NoFocus)
         self.vertical_volume.setRange(0, 100)
         self.vertical_volume.setFixedSize(20, 88)
         self.vertical_volume.setValue(self.volume)
         self.vertical_volume.setAccessibleName("当前格子的音量")
-        self.vertical_volume.valueChanged.connect(self.set_volume)
+        self.vertical_volume.valueChanged.connect(self.set_volume_from_slider)
         volume_layout.addWidget(self.vertical_volume)
         self.vertical_volume_label = QLabel(str(self.volume), self.volume_menu)
         self.vertical_volume_label.setAlignment(Qt.AlignCenter)
@@ -302,8 +302,8 @@ class Tile(QFrame):
              self.recording_time, self.fullscreen_button),
         )
 
-        # 悬停时才出现的单窗口控制：与浮标同款样式，浮在画面右上角
-        self.controls = QWidget(self)
+        # 悬停时出现在画面右上角，透明模式与底栏共用原生合成。
+        self.controls = FullscreenBar(self, top=True)
         self.controls.setObjectName("TileControls")
         self.controls.setAttribute(Qt.WA_StyledBackground, False)
         self.quality_button = self._make_control(self._quality_text(), "选择这一路的画质")
@@ -317,6 +317,7 @@ class Tile(QFrame):
         self.close_button.clicked.connect(self.controls_control.close_from_button)
         for button in (self.quality_button, self.reload_button, self.close_button):
             button.setParent(self.controls)
+        self.controls.contrast_groups = ((self.quality_button,), (self.reload_button,), (self.close_button,))
         for button in (self.quality_button, self.reload_button, self.close_button,
                        self.pause_button, self.volume_button, self.fullscreen_button,
                        self.replay_button, self.danmaku_button, self.danmaku_settings_button, self.recording_button):
@@ -344,6 +345,8 @@ class Tile(QFrame):
         self.spinner = LoadingIndicator(self)
         self.pause_overlay = PauseIndicator(self)
         self.pause_overlay.setObjectName("PauseOverlay")
+        self.volume_feedback = VolumeFeedback(self)
+        self.volume_feedback.visibilityChanged.connect(self._update_quick_danmaku_mask)
         #: 悬停浮层相关的控件都建好了，之后 set_controls_visible 才能重摆布局
         self._overlay_ready = True
         self._move_repaint_timer = QTimer(self)
@@ -433,6 +436,8 @@ class Tile(QFrame):
         return parent is not None and bool(parent.property('seamless'))
 
     def _set_drop_active(self, enabled):
+        if self.property('dropActive') == enabled:
+            return
         self.setProperty('dropActive', enabled)
         _repolish(self)
         if self.wall_seamless:
@@ -442,6 +447,9 @@ class Tile(QFrame):
         if (event.mimeData().hasFormat(ROOM_MIME) or event.mimeData().hasFormat(TILE_MIME)
                 or event.mimeData().hasFormat(DANMAKU_MIME)):
             event.acceptProposedAction()
+            session = getattr(getattr(self.window(), 'sidebar', None), 'drag_session', None)
+            if session is not None and session.wall_pane_drag and event.mimeData() is session.mime:
+                return  # The wall guide paints above the video without changing its geometry.
             self._set_drop_active(True)
 
     def dragLeaveEvent(self, event) -> None:
@@ -495,18 +503,16 @@ class Tile(QFrame):
         mime.setText(room_id)
         grid = getattr(self.parentWidget(), 'snap_grid', None)
         session = getattr(getattr(self.window(), 'sidebar', None), 'drag_session', None)
-        if session is not None and grid is not None and grid.mark_drag(mime, self, start):
-            session.start(self, mime, QPixmap(), QPoint(), event.globalPosition().toPoint())
-            return
-        from .tile_drag import tile_drag_visual
-        session, snapshot, hotspot = tile_drag_visual(self, event.position().toPoint())
         if session is not None:
-            session.start(self, mime, snapshot, hotspot, event.globalPosition().toPoint())
+            if grid is not None:
+                grid.mark_drag(mime, self, start)
+            session.start(self, mime, QPixmap(), QPoint(), event.globalPosition().toPoint())
             return
         drag = QDrag(self)
         drag.setMimeData(mime)
-        drag.setPixmap(snapshot)
-        drag.setHotSpot(hotspot)
+        transparent = QPixmap(1, 1)
+        transparent.fill(Qt.transparent)
+        drag.setPixmap(transparent)
         drag.exec(Qt.MoveAction)
 
     def raise_overlays(self) -> None:
@@ -588,8 +594,8 @@ class Tile(QFrame):
         """优先用接口给的档位：直播间只提供哪些，菜单里就只留哪些。"""
         return self.state_control.quality_choices()
 
-    def set_quality_options(self, options: list) -> None:
-        return self.state_control.set_quality_options(options)
+    def set_quality_options(self, options: list, *, allow_empty: bool = False) -> None:
+        return self.state_control.set_quality_options(options, allow_empty=allow_empty)
 
     def set_actual_quality(self, quality: int) -> None:
         """接口实际给的画质（未登录时通常只有 720P）。"""
@@ -685,6 +691,8 @@ class Tile(QFrame):
         super().moveEvent(event)
         if self.bottom.windowed_overlay:
             self.bottom.sync_owner_position()
+        if self.controls.qt_composited:
+            self.controls.sync_owner_position()
         self._move_repaint_timer.start(0)
         parent = self.parentWidget()
         if parent is not None:
@@ -701,9 +709,6 @@ class Tile(QFrame):
     def _layout_areas(self) -> None:
         """统一摆放：视频区、浮标、控制条、信息条。"""
         return self.presentation_control.layout_areas()
-
-    def _layout_time_badge(self) -> None:
-        return self.presentation_control.layout_time_badge()
 
     def _sync_stream_badge(self) -> bool:
         """收窄 / 显隐 LIVE 浮标，让它和右上角的控制条在同一行站得下。
@@ -779,6 +784,11 @@ class Tile(QFrame):
                 event.accept()
                 return True
         if watched in (self.volume_button, self.volume_menu):
+            if (event.type() == QEvent.ContextMenu and watched is self.volume_button
+                    and event.reason() == QContextMenuEvent.Mouse and self.room.get("room_id")):
+                event.accept()
+                self.cycle_audio()
+                return True
             if event.type() == QEvent.Enter:
                 self._volume_hide_timer.stop()
                 if watched is self.volume_button:
@@ -812,6 +822,7 @@ class Tile(QFrame):
         self._normal_hover_active = False
         self._restore_normal_cursor()
         self.volume_menu.hide()
+        self.volume_feedback.hide()
         super().hideEvent(event)
 
     def closeEvent(self, event) -> None:
@@ -860,8 +871,7 @@ class Tile(QFrame):
     def _elapsed_visible(self) -> bool:
         """直播时长浮标该不该露出来。
 
-        用户要求：它和 LIVE 浮标、标题、控制条一样**自动隐藏** —— 鼠标在格子上
-        才露，移开就跟着一起收（以前是只要在播就一直挂在右下角）。
+        和顶部的 LIVE 浮标、标题、控制条一起自动隐藏。
         """
         return self.state_control.elapsed_visible()
 
@@ -892,18 +902,32 @@ class Tile(QFrame):
             return
         # 插件要先把自己那一组菜单项登记进来（本体不认识它们）
         self.pluginMenuRequested.emit()
-        menu = self.build_menu()
+        position = event.globalPos()
+        float_position = position if self.property('fullscreen') and event.reason() == QContextMenuEvent.Mouse else None
+        menu = self.build_menu(float_position=float_position)
         try:
-            menu.exec(event.globalPos())
+            menu.exec(position)
         finally:
             menu.deleteLater()
 
-    def build_menu(self) -> QMenu:
+    def build_menu(self, *, float_position=None) -> QMenu:
         """右键菜单：音量滑条 + 画质 + 声道 + 常规操作。"""
-        return self.menu_control.build_menu(menu_type=QMenu)
+        return self.menu_control.build_menu(menu_type=QMenu, float_position=float_position)
 
     def set_volume(self, value: int) -> None:
         return self.state_control.set_volume(value)
+
+    def set_volume_from_slider(self, value: int) -> None:
+        self.volume_feedback.hide()
+        self.set_volume(value)
+
+    def adjust_volume(self, value: int) -> None:
+        self.set_volume(value)
+        self.show_audio_feedback()
+
+    def show_audio_feedback(self) -> None:
+        if self.room.get('room_id') and self.video.isVisible():
+            self.volume_feedback.display(self.video.geometry(), self.volume, self.muted)
 
     def _sync_vertical_volume(self) -> None:
         return self.state_control.sync_vertical_volume()
@@ -916,6 +940,19 @@ class Tile(QFrame):
         跑过去，跟实际听到的声音对不上」。
         """
         return self.state_control.sync_audio_ui()
+
+    def cycle_audio(self) -> None:
+        """轮换本格的默认声道、左声道、右声道和静音。"""
+        if not self.room.get("room_id"):
+            return
+        if self.muted:
+            self.set_audio_channel(0)
+        elif self.audio_channel == VolumeButton.CHANNEL_RIGHT:
+            self.set_muted(True)
+        elif self.audio_channel == VolumeButton.CHANNEL_LEFT:
+            self.set_audio_channel(VolumeButton.CHANNEL_RIGHT)
+        else:
+            self.set_audio_channel(VolumeButton.CHANNEL_LEFT)
 
     def set_audio_channel(self, value: int) -> None:
         if self.audio_channel != int(value):

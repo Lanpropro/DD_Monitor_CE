@@ -2,7 +2,8 @@
 from PySide6.QtCore import QPoint, QRect, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QGridLayout, QLabel, QMenu, QWidget, QWidgetAction
 
-from .ui import SelectControl, SettingsSlider, SettingsValueLabel, ToggleSwitch
+from .playback_controls import VolumeSlider
+from .ui import SelectControl, SettingsValueLabel, ToggleSwitch
 from .wall_quality import WALL_QUALITY_CHOICES, wall_quality_request
 
 
@@ -22,7 +23,7 @@ class WallQuickSettingsMenu(QMenu):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(12)
         grid.addWidget(QLabel('整体音量'), 0, 0)
-        self.volume = SettingsSlider(holder)
+        self.volume = VolumeSlider(holder)
         self.volume.setRange(0, 100)
         self.volume.setAccessibleName('整体音量')
         self.volume_value = SettingsValueLabel()

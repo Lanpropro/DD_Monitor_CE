@@ -191,11 +191,12 @@ class AutoSaveTests(unittest.TestCase):
         page = self.dialog.general_page
         from types import SimpleNamespace
         data = SimpleNamespace(target='fixture-destination', prepare=unittest.mock.Mock())
-        self.dialog._loaded_pages[PAGE_INDEX['updates']] = SimpleNamespace(data_page=data, values=lambda: {})
+        data.values = lambda: {}
+        self.dialog._loaded_pages[PAGE_INDEX['storage']] = data
         page.volume_slider.setValue(7)
         self.dialog.auto_save.flush()
         data.prepare.assert_not_called()
-        self.dialog._loaded_pages.pop(PAGE_INDEX['updates'])
+        self.dialog._loaded_pages.pop(PAGE_INDEX['storage'])
 
     def test_same_process_applies_without_closing(self):
         import tempfile

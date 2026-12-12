@@ -2,13 +2,13 @@
 import logging
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent
+from PySide6.QtGui import QCursor, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QLabel, QWidget
 from shiboken6 import isValid
 
 from .sidebar_hit_test import widget_at
 from .card_drop import remember_card
-from .widget_support import DANMAKU_CELL_MIME
+from .widget_support import DANMAKU_CELL_MIME, DANMAKU_MIME
 
 ROOM_MIME = 'application/x-ddm-room'
 TILE_MIME = 'application/x-ddm-tile'
@@ -43,6 +43,11 @@ class SidebarDrag(QObject):
     def active(self):
         return self.source is not None
 
+    @property
+    def wall_pane_drag(self):
+        return self.snap_grid is not None and self.mime is not None and (
+            self.mime.hasFormat(TILE_MIME) or self.mime.hasFormat(DANMAKU_MIME))
+
     def start(self, source, mime, pixmap, hotspot, global_pos, *, plugin_owner=None, on_finished=None):
         if self.active:
             return False
@@ -57,13 +62,16 @@ class SidebarDrag(QObject):
         self.owner = self.sidebar.window()
         wall = getattr(self.owner, 'wall', None)
         grid = getattr(wall, 'snap_grid', None)
-        pane = mime.hasFormat(DANMAKU_CELL_MIME)
-        if grid is not None and grid.interactive() and (pane or mime.hasFormat(ROOM_MIME) or mime.hasFormat(TILE_MIME)):
-            self.snap_grid = grid
-            grid.prepare_room_drag(mime)
+        pane = mime.hasFormat(DANMAKU_MIME)
+        if grid is not None:
+            if (pane or mime.hasFormat(TILE_MIME)) and wall.isAncestorOf(source):
+                self.snap_grid = grid
+            if grid.interactive() and (mime.hasFormat(ROOM_MIME) or self.snap_grid is grid):
+                self.snap_grid = grid
+                grid.prepare_room_drag(mime)
         self.actions = (Qt.MoveAction if pane or mime.hasFormat(FOLDER_MIME) or mime.hasFormat(TILE_MIME)
                         else Qt.CopyAction | Qt.MoveAction)
-        if not pixmap.isNull():
+        if not pixmap.isNull() and not (pane or mime.hasFormat(TILE_MIME)):
             self.ghost = QLabel(self.owner, Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowTransparentForInput)
             self.ghost.setAttribute(Qt.WA_ShowWithoutActivating)
             self.ghost.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -86,7 +94,10 @@ class SidebarDrag(QObject):
                 handle = self.ghost.windowHandle()
                 self._set_frame_interval(handle.screen())
                 handle.screenChanged.connect(self._set_frame_interval)
-            self.owner.grabMouse()
+            if self.wall_pane_drag:
+                self.owner.grabMouse(QCursor(Qt.ClosedHandCursor))
+            else:
+                self.owner.grabMouse()
             self.owner.grabKeyboard()
             self.timer.start()
             if self.ghost is not None:
@@ -110,6 +121,9 @@ class SidebarDrag(QObject):
         if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
             self.position = event.globalPosition().toPoint()
             self.finish()
+            return True
+        if kind == QEvent.ShortcutOverride and event.key() == Qt.Key_Escape:
+            event.accept()  # Keep the window shortcut from taking Esc before the drag receives it.
             return True
         if kind == QEvent.KeyPress and event.key() == Qt.Key_Escape:
             self.cancel()
@@ -183,24 +197,18 @@ class SidebarDrag(QObject):
     def _update_target(self):
         widget = widget_at(self.position)
         grid = self.snap_grid
+        grid_drag = False
         if grid is not None:
             wall = grid.wall
             if widget is not None and (widget is wall or wall.isAncestorOf(widget)):
-                grid_drag = grid.interactive() and (self.mime.hasFormat(GRID_GRAB_MIME)
+                grid_drag = grid.interactive() and (self.mime.hasFormat(TILE_MIME)
+                                                    or self.mime.hasFormat(GRID_GRAB_MIME)
                                                     or self.mime.hasFormat(DANMAKU_CELL_MIME))
-                panel = None
-                if grid_drag and self.mime.hasFormat(TILE_MIME):
-                    panel = next((pane for pane in wall.pane_danmaku.rendered()
-                                  if pane is widget or pane.isAncestorOf(widget)), None)
-                if panel is not None:
-                    # Let the chat pane apply its link-or-swap setting.
-                    grid.hide_drag_guide()
-                    widget = panel
-                else:
+                if grid_drag:
+                    widget = wall
+                if not self.wall_pane_drag:
                     grid.show_drag_guide(self.mime, wall.mapFromGlobal(self.position))
-                    if grid_drag:
-                        widget = wall
-            else:
+            elif not self.wall_pane_drag:
                 grid.hide_drag_guide()
         candidate = None
         while widget is not None:
@@ -220,6 +228,8 @@ class SidebarDrag(QObject):
             self.target = candidate
         if self.target is not None:
             QApplication.sendEvent(self.target, self._event(QDragMoveEvent, self.target))
+        if self.wall_pane_drag:
+            grid.show_wall_pane_drag(self.source, grid.wall if grid_drag else self.target, self.mime, self.position)
         viewport = self.sidebar.scroll.viewport()
         if not viewport.rect().contains(viewport.mapFromGlobal(self.position)):
             self.sidebar.list_box.set_scroll_dir(0)
@@ -279,7 +289,7 @@ class SidebarDrag(QObject):
                 self.ghost = None
             self.snap_grid = None
             folder = self.mime.hasFormat(FOLDER_MIME)
-            wall_pane = self.mime.hasFormat(TILE_MIME) or self.mime.hasFormat(DANMAKU_CELL_MIME)
+            wall_pane = self.mime.hasFormat(TILE_MIME) or self.mime.hasFormat(DANMAKU_MIME)
             plugin = self.plugin_owner is not None
             callback, self.on_finished = self.on_finished, None
             self.plugin_owner = None

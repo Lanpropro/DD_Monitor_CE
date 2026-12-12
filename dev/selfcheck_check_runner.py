@@ -21,7 +21,7 @@ from ddm import check_diagnostics
 
 
 class CheckRunnerTests(unittest.TestCase):
-    def test_native_pip_lifecycle_checks_run_with_verified_ffmpeg(self):
+    def test_native_pip_lifecycle_checks_are_not_run_with_offscreen_backend(self):
         suites = runner.load_suites()
         workflow = (runner.ROOT / '.github/workflows/repository-checks.yml').read_text(encoding='utf-8')
         for name, timeout in (('selfcheck_picture_in_picture', 180), ('selfcheck_pip_picker', 240)):
@@ -29,23 +29,6 @@ class CheckRunnerTests(unittest.TestCase):
             self.assertNotIn(name, suites['smoke']['scripts'])
             self.assertNotIn(name, suites['offline']['scripts'])
             self.assertIn(f'--script {name} --timeout {timeout}', workflow)
-        install_step = workflow.split('- name: Install verified FFmpeg for native checks', 1)[1]
-        install_step, pip_step = install_step.split('- name: Check native picture-in-picture lifecycle and picker', 1)
-        self.assertIn('Get-FileHash -LiteralPath $archive -Algorithm SHA256', install_step)
-        self.assertIn('Add-Content -LiteralPath $env:GITHUB_PATH -Value $directory', install_step)
-        self.assertIn('--script selfcheck_picture_in_picture', pip_step)
-
-    @unittest.skipUnless(sys.platform == 'win32', 'Windows Qt DLL search')
-    def test_bootstrap_registers_the_pyside_dll_directory_for_native_qt(self):
-        binding = Path('C:/dependencies/PySide6/__init__.py')
-        with patch.object(bootstrap.os, 'environ', {'QT_QPA_PLATFORM': 'windows'}), \
-                patch.object(bootstrap, 'find_spec') as find_binding, \
-                patch.object(os, 'add_dll_directory') as register:
-            find_binding.return_value.origin = str(binding)
-            with bootstrap.native_qt_dll_directory():
-                register.assert_called_once_with(str(binding.parent))
-                register.return_value.__exit__.assert_not_called()
-            register.return_value.__exit__.assert_called_once()
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows CMD exit status')
     def test_memory_entry_preserves_negative_native_exit_status(self):
@@ -274,11 +257,11 @@ if __name__ == '__main__':
             'selfcheck_widget_modules', 'selfcheck_functional_modules', 'selfcheck_sidebar_folder_control', 'selfcheck_sidebar_order', 'selfcheck_sidebar_presentation', 'selfcheck_dialog_modules', 'selfcheck_wall_border', 'selfcheck_responsiveness',
             'selfcheck_startup_scroll_diagnostics',
             'selfcheck_hotfix_updates', 'selfcheck_app_updates',
-            'selfcheck_player_lifetime', 'selfcheck_playback_recovery', 'selfcheck_stream_playback', 'selfcheck_codec_control',
+            'selfcheck_player_lifetime', 'selfcheck_playback_recovery', 'selfcheck_stream_playback',
+            'selfcheck_bili_viewing', 'selfcheck_codec_control',
             'selfcheck_main_notices', 'selfcheck_widget_lifetime',
             'selfcheck_notification_center', 'selfcheck_layout_16',
-            'selfcheck_bili_plugin_boundary', 'selfcheck_bili_builtin_recent',
-            'selfcheck_plugin_contract', 'selfcheck_frequent_sort',
+            'selfcheck_bili_plugin_boundary', 'selfcheck_bili_builtin_recent', 'selfcheck_plugin_contract', 'selfcheck_frequent_sort',
             'selfcheck_system_tray'])
         workflow = (runner.ROOT / '.github/workflows/repository-checks.yml').read_text(encoding='utf-8')
         for text in ('name: Functional smoke', 'python -m pip install -r requirements.txt',

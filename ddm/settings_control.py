@@ -78,6 +78,7 @@ class SettingsControl:
             return
         for tile in host.wall.tiles:
             tile.bottom.sync_windowed_visibility()
+            tile.controls.sync_windowed_visibility()
         if host.wall._quick_danmaku_layer is not None:
             host.wall._quick_danmaku_layer.show()
 
@@ -133,7 +134,6 @@ class SettingsControl:
             host._app_update_page.transferChanged.connect(host.app_updates.app_transfer_changed)
         page = host._app_update_page
         page.auto.setChecked(bool(settings.get('auto_update', False)))
-        page.plugin_preview.setChecked(bool(settings.get('plugin_preview_updates', False)))
         return page
 
     def create_settings_dialog(self, settings=None, shortcuts=None, *, dialog_class, hosted=False):
@@ -279,8 +279,17 @@ class SettingsControl:
             MATERIAL_DEFAULTS.keys() | APPEARANCE_DEFAULTS.keys() | config_module.FLOAT_GLASS_KEYS
             | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu',
                                        'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
-                                       'inherit_custom_grid_layout', 'fullscreen_close_action'})
+                                       'inherit_custom_grid_layout', 'fullscreen_close_action',
+                                       'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit'})
         host.settings.update(updated_settings)
+        if changed_keys & {'bili_viewing_report', 'bili_viewing_scope'}:
+            host.bili_viewing.configure(host.settings['bili_viewing_report'], host.settings['bili_viewing_scope'])
+        if 'keep_screen_awake' in changed_keys:
+            host.screen_awake.set_enabled(host.settings['keep_screen_awake'])
+        if 'bili_live_catchup' in changed_keys:
+            host.stream_playback.apply_live_catchup_default()
+        if 'video_fit' in changed_keys:
+            host.stream_playback.apply_video_fit_setting()
         if 'fullscreen_close_action' in changed_keys and host._fullscreen_tile is not None:
             host._fullscreen_tile.controls_control.sync_close_button_tooltip()
         if changed_keys & config_module.FLOAT_GLASS_KEYS:
@@ -321,8 +330,9 @@ class SettingsControl:
                 notice.update()
         for codec_dialog in host._codec_dialogs.values():
             codec_dialog.controls.set_defaults(config_module.codec_settings(host.settings))
+        if 'auto_update' in changed_keys:
+            host.app_updates.sync_app_check_setting()
         if not host.settings.get("auto_update", False):
-            host._startup_update_timer.stop()
             update_page = getattr(host, '_app_update_page', None)
             downloads = getattr(host, '_plugin_downloads', None)
             if (host._update_notice is not None and not

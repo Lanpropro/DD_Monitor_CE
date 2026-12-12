@@ -309,11 +309,14 @@ class SidebarItems:
 
     def sync_count(self) -> None:
         host = self.host
-        platforms = {room_platform(item.room) for item in host._items}
+        mixed_platforms = len({room_platform(item.room) for item in host._items}) > 1
+        show_platform_logos = getattr(host, "show_platform_logos", True)
+        show_bilibili_logo = getattr(host, "show_bilibili_logo", True)
         for item in host._items:
-            show = (len(platforms) > 1 or item.has_station_badge) and getattr(host, "show_platform_logos", True)
             if room_platform(item.room) == "bilibili":
-                show = show and getattr(host, "show_bilibili_logo", True)
+                show = show_platform_logos and show_bilibili_logo
+            else:
+                show = show_platform_logos and (mixed_platforms or item.has_station_badge)
             changed = item.platform_badge.property("showPlatform") != show
             if changed:
                 item.platform_badge.setProperty("showPlatform", show)

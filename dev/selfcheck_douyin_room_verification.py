@@ -15,7 +15,7 @@ os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('QTWEBENGINE_CHROMIUM_FLAGS', '--disable-gpu')
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtWidgets import QApplication, QDialog, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QVBoxLayout, QWidget
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from ddm.app import MainWindow
 from ddm.bili import InfoResolver
@@ -23,6 +23,50 @@ from ddm.profile_room import ProfileRoomDialog
 from dev.selfcheck_account_dialog import dispose
 from dev.selfcheck_platform_follows import wait_for
 from plugins_user.domestic_live.plugin import DouyinPlatform, DouyinVerificationRequired
+
+
+def check_native_owner():
+    QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+    QApplication.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings)
+    app = QApplication([])
+    assert app.platformName() == 'windows'
+    owner = QMainWindow(flags=Qt.Window | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
+    owner.setAttribute(Qt.WA_ShowWithoutActivating)
+    owner.setGeometry(-17000, -17000, 600, 400)
+    central = QWidget(owner)
+    owner.setCentralWidget(central)
+    video = QWidget(central)
+    video.setAttribute(Qt.WA_DontCreateNativeAncestors)
+    video.setAttribute(Qt.WA_NativeWindow)
+    QVBoxLayout(central).addWidget(video)
+    owner.show()
+    app.processEvents()
+    handles = owner.internalWinId(), video.internalWinId()
+    assert all(handles)
+
+    load = QWebEngineView.load
+    loaded = []
+
+    def load_local(browser, _url):
+        dialog = browser.window()
+        dialog.setAttribute(Qt.WA_ShowWithoutActivating)
+        dialog.move(owner.pos())
+        browser.loadFinished.connect(loaded.append)
+        load(browser, QUrl('about:blank'))
+
+    with patch.object(QWebEngineView, 'load', load_local):
+        dialog = ProfileRoomDialog(DouyinPlatform(), 'MS4wLjABAAAAfixture_profile', owner)
+    try:
+        assert (owner.internalWinId(), video.internalWinId()) == handles, 'WebEngine load recreated the owner HWNDs'
+        dialog.show()
+        wait_for(app, lambda: bool(loaded))
+        assert loaded == [True]
+        assert owner.isVisible()
+        assert (owner.internalWinId(), video.internalWinId()) == handles
+    finally:
+        dispose(app, dialog)
+        owner.close()
+    print('PASS: first WebEngine load preserves the visible owner and video HWNDs')
 
 
 def main():
@@ -134,7 +178,7 @@ def main():
             failed = SimpleNamespace(browser_verification=True)
             MainWindow._on_platform_room_failed(owner, failed, provider, 'douyin:123', folder_id='folder')
             factory.assert_called_once_with(provider, '', owner, room_id='douyin:123')
-            owner._add_room_id.assert_called_once_with('douyin:123', folder_id='folder')
+            owner._add_room_id.assert_called_once_with('douyin:123', folder_id='folder', target_tile=None)
             warning.assert_not_called()
             factory.reset_mock()
             owner._add_room_id.reset_mock()
@@ -152,4 +196,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    if '--native-window' in sys.argv:
+        check_native_owner()
+    else:
+        main()

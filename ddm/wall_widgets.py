@@ -4,7 +4,7 @@ import math
 import os
 import sys
 
-from PySide6.QtCore import QRect, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QGridLayout, QStyle, QStyleOption, QWidget
 
@@ -32,8 +32,11 @@ class WallGrid(QWidget):
     roomDropped = Signal(object, str)      # 目标格子, 房间号
     tileSwapped = Signal(str, object)      # 来源房间号, 目标格子
     tilePairSwapRequested = Signal(object, object)  # 自定义布局中实际拖起的格子、目标格子
+    vacantTileExchanged = Signal(object, object)
     cornerRatiosChanged = Signal()         # 松开或重置后通知外层保存，不在拖动帧中写配置
     layoutRatiosChanged = Signal()
+    layoutChanged = Signal(str)
+    presentationChanged = Signal()
     paneEditRequested = Signal(int)
     paneApplyRequested = Signal(object)
     danmakuPanelCreated = Signal(object)
@@ -221,6 +224,7 @@ class WallGrid(QWidget):
         self.update()  # Exposed gaps may now use a different wall backdrop.
         if relayout:
             self.relayout(force=True)
+        self.layoutChanged.emit(layout_id)
 
     def set_fullscreen_tile(self, tile: Tile | None, *, stagger: bool = False,
                             first: Tile | None = None) -> None:
@@ -270,7 +274,7 @@ class WallGrid(QWidget):
         # 先挂到画面墙，新增空格才不会在 setVisible() 时变成顶层悬浮窗。
         tile = Tile(room, self, room_danmaku_switches=self.room_danmaku_switches)
         tile.videoDanmakuChanged.connect(lambda enabled, t=tile: self._sync_room_danmaku(t, enabled))
-        tile.open_danmaku_float = lambda: self.pane_danmaku.open_for_tile(tile)
+        tile.open_danmaku_float = lambda position=None: self.pane_danmaku.open_for_tile(tile, position=position)
         if self._quick_danmaku_layer is not None:
             tile.video_danmaku.attach_quick_layer(self._quick_danmaku_layer)
         tile.addRoomRequested.connect(lambda t=tile: self.addRoomRequested.emit(t))
@@ -335,6 +339,16 @@ class WallGrid(QWidget):
     def _cell_order(self) -> list[int]:
         """画面格子依次用哪些 cell（跳过弹幕占的那一格）。"""
         return self.layout_control.cell_order()
+
+    def entry_quality_role(self, index: int) -> str:
+        layout = layouts.BY_ID.get(self.layout_id, {})
+        main_cells = layout.get("main_cells")
+        if self.free_page is not None or not main_cells:
+            return "entry_quality"
+        order = self._cell_order()
+        if not 0 <= index < len(order):
+            return "entry_quality"
+        return "main_entry_quality" if order[index] in main_cells else "secondary_entry_quality"
 
     def main_index(self) -> int | None:
         """当前布局里"主画面"是第几路画面（弹幕格不算）；等分布局返回 None。"""
@@ -643,8 +657,34 @@ class WallGrid(QWidget):
                 option.rect = area
             self.style().drawPrimitive(QStyle.PE_Widget, option, painter, self)
 
+    def _has_custom_backdrop(self):
+        return self.picture_in_picture_tiles is None and (self.free_page is not None or self.snap_grid.size)
+
+    def refresh_fitted_video_corners(self):
+        for tile in self.tiles:
+            tile.presentation_control.refresh_fitted_corners()
+
+    def paint_tile_backdrop(self, tile, painter, exposed):
+        controller = getattr(self.window(), 'skin_controller', None)
+        if controller is None or not controller.layer.isVisible():
+            if tile.property('videoAdapted'):
+                offset = tile.mapTo(self, QPoint())
+                painter.save()
+                painter.translate(-offset)
+                self.paint_backdrop(painter, exposed.translated(offset), area=self.rect())
+                painter.restore()
+            return
+        layer = controller.layer
+        offset = layer.mapFromGlobal(tile.mapToGlobal(QPoint()))
+        painter.save()
+        painter.translate(-offset)
+        layer.paint_background(painter, exposed.translated(offset))
+        painter.restore()
+        if self._has_custom_backdrop():
+            self.paint_backdrop(painter, exposed, custom_layout=True)
+
     def paintEvent(self, event) -> None:
-        custom_layout = self.picture_in_picture_tiles is None and (self.free_page is not None or self.snap_grid.size)
+        custom_layout = self._has_custom_backdrop()
         if theme._skin_active and not custom_layout:
             return
         with QPainter(self) as painter:

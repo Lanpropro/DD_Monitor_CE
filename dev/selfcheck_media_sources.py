@@ -31,14 +31,16 @@ class SourcesTests(unittest.TestCase):
         self.addCleanup(media_sources.revoke, self.owner)
 
     def test_delivers_prepared_bytes_without_opening_another_reader(self):
-        reader = Reader()
-        url = media_sources.retain(lambda _cancelled: self.fail('opened twice'), reader, self.owner)
-        source = media_sources.take(url)
-        with urlopen(url) as response:
-            self.assertEqual(response.headers['Content-Type'], 'video/x-matroska')
-            self.assertEqual(response.read(), b'\x1aE\xdf\xa3fixture')
-        self.assertTrue(reader.closed_event.wait(1))
-        self.assertTrue(source.refresh_required.is_set())
+        for payload in (b'\x1aE\xdf\xa3fixture', b'FLV\x01fixture', b'\x47\x40\x11\x10fixture'):
+            with self.subTest(payload=payload):
+                reader = Reader(payload)
+                url = media_sources.retain(lambda _cancelled: self.fail('opened twice'), reader, self.owner)
+                source = media_sources.take(url)
+                with urlopen(url) as response:
+                    self.assertEqual(response.headers['Content-Type'], 'application/octet-stream')
+                    self.assertEqual(response.read(), payload)
+                self.assertTrue(reader.closed_event.wait(1))
+                self.assertTrue(source.refresh_required.is_set())
 
     def test_recording_consumer_gets_an_independent_complete_stream(self):
         created = []

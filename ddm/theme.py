@@ -190,6 +190,7 @@ TILE_BG = "#101114"
 ACCENT = "#00a1d6"
 ACCENT_SOFT = "rgba(0, 161, 214, 0.16)"
 PINK = "#fb7299"
+LIGHT_INDICATOR_PINK = "#b83d65"
 SUCCESS = "#29a383"
 WARNING = "#f59e0b"
 ERROR = "#e5484d"
@@ -367,6 +368,9 @@ def _skin_style(widget):
         if name == 'Tile':
             selector += ', ' + selector + '[empty="true"]'
         rules.append(f'{selector} {{background: rgba({color.red()}, {color.green()}, {color.blue()}, {opacity});}}')
+    if name == 'Tile':
+        rules.append('#Tile[videoAdapted="true"][dropActive="false"] '
+                     '{background: transparent; border: none; border-radius: 0;}')
     return ''.join(rules)
 
 
@@ -453,9 +457,9 @@ def _conditional_light_style(style):
 def _tile_button_style(selector, overlay, light):
     ink = '#202630' if light else '#e7ebf0'
     rgb = '32, 38, 48' if light else '231, 235, 240'
-    idle = '#15171c' if overlay else 'transparent'
-    hover = '#282c33' if overlay else f'rgba({rgb}, 0.15)'
-    pressed = '#1d2026' if overlay else f'rgba({rgb}, 0.27)'
+    idle = ('#F0F3F8' if light else '#15171c') if overlay else 'transparent'
+    hover = ('#E7EFF7' if light else '#282c33') if overlay else f'rgba({rgb}, 0.15)'
+    pressed = ('#CFE4F2' if light else '#1d2026') if overlay else f'rgba({rgb}, 0.27)'
     return f'''
         {selector}, {selector}:checked {{background: {idle}; color: {ink}; border: none;}}
         {selector}:!disabled:hover, {selector}[hovered="true"]:!disabled,
@@ -463,7 +467,7 @@ def _tile_button_style(selector, overlay, light):
             background: {hover}; color: {ink};
         }}
         {selector}:!disabled:pressed {{background: {pressed}; color: {ink};}}
-        {selector}[overVideo="true"] {{color: #ffffff;}}
+        {selector}[overVideo="true"] {{background: transparent; color: #ffffff;}}
         {selector}[overVideo="true"]:!disabled:hover, {selector}[overVideo="true"][hovered="true"]:!disabled,
         {selector}[overVideo="true"][playbackPopupOpen="true"]:!disabled {{
             background: rgba(231, 235, 240, 0.15); color: #ffffff;
@@ -475,6 +479,7 @@ def _tile_button_style(selector, overlay, light):
         {selector}[overVideo="true"][recording="true"]:!disabled {{color: #fb7299;}}
         {selector}:disabled {{background: {idle}; color: palette(placeholder-text);}}
         {selector}[refreshing="true"]:disabled {{background: {idle if overlay else hover};}}
+        {selector}[overVideo="true"]:disabled {{background: transparent;}}
     '''
 
 
@@ -484,7 +489,8 @@ def _light_style(widget):
         selector = f'#{name}[tileButton="true"]'
         parent = widget.parentWidget()
         if parent is not None and parent.objectName() == 'TileControls':
-            return _tile_button_style(selector, True, False)
+            return (_tile_button_style(selector + '[appearanceLight="false"]', True, False) +
+                    _tile_button_style(selector + '[appearanceLight="true"]', True, True))
         return (_tile_button_style(selector + '[appearanceLight="false"]', False, False) +
                 _tile_button_style(selector + '[appearanceLight="true"]', False, True))
     if name == 'TileToggle':
@@ -519,6 +525,10 @@ def _light_style(widget):
     }.get(name, '')
 
 
+_THEME_EVENTS = frozenset((QEvent.Polish, QEvent.ParentChange, QEvent.MouseButtonPress,
+                           QEvent.Enter, QEvent.Leave, QEvent.HoverEnter, QEvent.HoverLeave, QEvent.Paint))
+
+
 class ThemeSignals(QObject):
     changed = Signal(str)
 
@@ -549,6 +559,8 @@ class ThemeSignals(QObject):
 
     def eventFilter(self, widget, event):
         kind = event.type()
+        if kind not in _THEME_EVENTS:
+            return False
         if (kind in (QEvent.Polish, QEvent.ParentChange) and isinstance(widget, QWidget)
                 and widget.isWindow() and (kind == QEvent.Polish or widget.testAttribute(Qt.WA_WState_Polished))):
             from .window_chrome import install_window_chrome
@@ -1102,9 +1114,8 @@ QPushButton#CalendarImageRemove:hover, QPushButton#CalendarImageRemove:focus {{
 }}
 #UpdateNotes, #UpdateNotes:focus {{
     background: transparent;
-    border: 1px solid {BORDER};
-    border-radius: {RADIUS_MD}px;
-    padding: 6px 8px;
+    border: none;
+    padding: 0;
     color: {TEXT1};
 }}
 #UpdateNotice {{
@@ -1224,9 +1235,10 @@ QPushButton#CalendarImageRemove:hover, QPushButton#CalendarImageRemove:focus {{
 #NavigationButton[dockRail="true"]:checked,
 #NavigationButton[dockRail="true"][dockActive="true"] {{background: {TEXT1}; color: {BG};}}
 #NavigationButton[dockRail="true"][appearanceLight="true"]:checked,
-#NavigationButton[dockRail="true"][appearanceLight="true"][dockActive="true"] {{background: {ACCENT}; color: #ffffff;}}
+#NavigationButton[dockRail="true"][appearanceLight="true"][dockActive="true"] {{background: {LIGHT_INDICATOR_PINK}; color: #ffffff;}}
 #NavigationButton[dockRail="true"][dockActive="false"]:checked {{background: transparent; color: {TEXT2};}}
 #NavigationButton[dockRail="true"][dockActive="false"]:checked:hover {{background: {CONTENT_HOVER}; color: {ACCENT};}}
+#NavigationButton[dockRail="true"][appearanceLight="true"][keyboardFocus="true"]:focus {{border: 1px solid {LIGHT_INDICATOR_PINK};}}
 #SidebarFilter {{
     background: transparent;
     color: {TEXT2};

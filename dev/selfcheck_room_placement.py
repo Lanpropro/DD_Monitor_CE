@@ -22,7 +22,8 @@ class Tile:
         self.danmaku_button = SimpleNamespace(
             isChecked=lambda: bool(self.room.get('video_danmaku_enabled')),
             setChecked=lambda value: self.room.update(video_danmaku_enabled=value))
-        self.state_control = SimpleNamespace(restore_video_danmaku=self.danmaku_button.setChecked)
+        self.state_control = SimpleNamespace(restore_video_danmaku=self.danmaku_button.setChecked,
+                                             live_catchup_override=None)
         self.sync_audio_ui = Mock()
         self.raise_overlays = Mock()
         self._refresh_moved_overlays = Mock()
@@ -31,6 +32,7 @@ class Tile:
 
     def set_room(self, room, *, danmaku_enabled=None):
         self.room = dict(room or {})
+        self.state_control.live_catchup_override = None
         if danmaku_enabled is not None:
             self.room["video_danmaku_enabled"] = danmaku_enabled
         self.volume = self.room.pop('_streamer_initial_volume', self.volume)
@@ -39,7 +41,8 @@ class Tile:
 
 class Host:
     def __init__(self, *tiles):
-        self.wall = SimpleNamespace(tiles=list(tiles), relayout=Mock(), pane_danmaku=Mock())
+        self.wall = SimpleNamespace(tiles=list(tiles), relayout=Mock(), pane_danmaku=Mock(),
+                                    entry_quality_role=Mock(return_value='entry_quality'))
         self.players = {}
         self.settings = {}
         self.rooms = {tile.room['room_id']: dict(tile.room) for tile in tiles if tile.room['room_id']}
@@ -51,7 +54,6 @@ class Host:
         self._prepare_room = Mock()
         self._stop_tile = Mock()
         self.start_tile = Mock()
-        self.apply_quality_policy = Mock(return_value=[])
         self._refresh_meta = Mock()
         self.placement = RoomPlacement(self)
         self._hot_swap = self.placement.hot_swap
@@ -97,17 +99,29 @@ class RoomPlacementTests(unittest.TestCase):
         host = Host(existing, first, second)
         host.rooms.update({rid: dict(room_id=rid, live=True) for rid in ('1002', '1003')})
 
-        def quality_policy(*, restart=True, tiles=None):
-            if restart and (tiles is None or existing in tiles):
-                host.start_tile(existing)
-                return [existing]
-            return []
-
-        host.apply_quality_policy.side_effect = quality_policy
         host.placement.drop_room(first, '1002')
         host.placement.drop_room(second, '1003')
         self.assertEqual([call.args[0] for call in host.start_tile.call_args_list], [first, second])
         self.assertEqual([call.args[0] for call in host._stop_tile.call_args_list], [first, second])
+
+    def test_entry_defaults_apply_only_to_the_new_room_and_use_the_destination_role(self):
+        main, secondary, ordinary = Tile(), Tile('1001', quality=80), Tile()
+        host = Host(main, secondary, ordinary)
+        host.wall.entry_quality_role.side_effect = ['main_entry_quality', 'secondary_entry_quality',
+                                                   'entry_quality', 'secondary_entry_quality']
+        for target, room_id, height in ((main, '1002', 0), (secondary, 'fixture:1003', 720),
+                                         (ordinary, '1004', None)):
+            with self.subTest(room=room_id):
+                host.placement.drop_room(target, room_id, room=dict(room_id=room_id, live=True))
+                self.assertEqual(target.room.get('_entry_pending_height'), height)
+        self.assertEqual([call.args[0] for call in host.start_tile.call_args_list], [main, secondary, ordinary])
+        host.settings.update(entry_quality=1080, secondary_entry_quality='inherit')
+        host.placement.drop_room(secondary, '1005', room=dict(room_id='1005', live=True))
+        self.assertEqual(secondary.room['_entry_pending_height'], 1080)
+        host.settings['auto_quality'] = False
+        host.placement.drop_room(main, '1006', room=dict(room_id='1006', live=True))
+        self.assertEqual(main.room['_entry_pending_height'], 1080)
+        self.assertEqual([call.args[0] for call in host.wall.entry_quality_role.call_args_list], [0, 1, 2, 1])
 
     def test_streamer_overrides_apply_on_entry_without_changing_catalog_or_swap(self):
         target, other = Tile('old'), Tile('other')
@@ -115,10 +129,11 @@ class RoomPlacementTests(unittest.TestCase):
         chosen = dict(room_id='new', uname='New', live=True)
         host.rooms['new'] = chosen
         values = {'volume': 71, 'playback': 1440, 'recording': 1080}
-        host.settings['streamer_defaults'] = {'new': dict(values)}
+        host.settings.update(streamer_defaults={'new': dict(values)}, entry_quality=720)
         host.placement.drop_room(target, 'new')
         self.assertEqual((target.volume, target.room['_streamer_pending_height'],
                           target.room['_streamer_recording_height']), (71, 1440, 1080))
+        self.assertNotIn('_entry_pending_height', target.room)
         self.assertEqual(chosen, dict(room_id='new', uname='New', live=True))
         target.volume = 23
         target.room.pop('_streamer_pending_height')
@@ -157,8 +172,9 @@ class RoomPlacementTests(unittest.TestCase):
         host._refresh_meta.assert_not_called()
 
     def test_existing_room_fallback_copies_room_switches_and_avoids_double_start(self):
-        source, target = Tile('first', video_danmaku_enabled=True), Tile('second')
+        source, target = Tile('first', quality=80, video_danmaku_enabled=True), Tile('second', quality=400)
         host = Host(source, target)
+        host.settings['entry_quality'] = 2160
         host._hot_swap = Mock(return_value=False)
         host.settings['danmaku_follows_room'] = True
         original = source.room
@@ -168,7 +184,8 @@ class RoomPlacementTests(unittest.TestCase):
         self.assertIsNot(target.room, original)
         self.assertNotIn('video_danmaku_enabled', host.rooms['second'])
         self.assertEqual([call.args[0] for call in host.start_tile.call_args_list], [source, target])
-        host.apply_quality_policy.assert_called_once_with(restart=False, tiles=[source, target])
+        self.assertEqual([source.room['quality'], target.room['quality']], [400, 80])
+        host.wall.entry_quality_role.assert_not_called()
         self.assertEqual([call.args[0] for call in host.recorder.stop.call_args_list], [source, target])
         host._hot_swap.assert_called_once_with(source, target)
 
@@ -272,6 +289,18 @@ class RoomPlacementTests(unittest.TestCase):
                     for tile in host.wall.tiles:
                         tile.sync_audio_ui.assert_called_once_with()
 
+    def test_fallback_swap_keeps_catchup_choice_with_the_moved_stream(self):
+        first = Tile('1001')
+        second = Tile('1002')
+        first.state_control.live_catchup_override = True
+        second.state_control.live_catchup_override = False
+        host = Host(first, second)
+        host.placement.swap_tiles('1001', second)
+        self.assertEqual(first.room['room_id'], '1002')
+        self.assertIs(first.state_control.live_catchup_override, False)
+        self.assertEqual(second.room['room_id'], '1001')
+        self.assertIs(second.state_control.live_catchup_override, True)
+
     def test_hot_swap_rejects_unready_offline_or_removed_tiles(self):
         for reason in ('unready', 'offline', 'removed'):
             with self.subTest(reason=reason):
@@ -295,7 +324,7 @@ class RoomPlacementTests(unittest.TestCase):
         self.assertFalse(source.room.get('room_id'))
         self.assertEqual(empty.room['room_id'], 'first')
         host.start_tile.assert_called_once_with(empty)
-        host.apply_quality_policy.assert_called_once_with(restart=False, tiles=[empty])
+        host.wall.entry_quality_role.assert_not_called()
         self.assertIsNot(empty.room, host.rooms['first'])
 
     def test_swap_of_missing_or_same_source_is_noop(self):

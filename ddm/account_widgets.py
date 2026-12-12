@@ -122,6 +122,8 @@ class AccountRow(QFrame):
             self.avatar.set_color(None)          # 回到彩色（哈希取的）
             if pixmap is not None:
                 self.avatar.set_pixmap_image(pixmap)
+            elif platform == 'tencent_video':
+                self.avatar.set_pixmap_image(QIcon(icon_path).pixmap(32, 32))
             else:
                 self.avatar.setText(self.uname[0])
             return

@@ -63,6 +63,7 @@ class WallPresentation:
         host.relayout(force=True)
         for tile in host.tiles if tiles is None else host.picture_in_picture_tiles:
             tile._layout_areas()
+        host.presentationChanged.emit()
 
     def relayout_picture_in_picture(self):
         host = self.host
@@ -138,6 +139,7 @@ class WallPresentation:
         host.grid.setContentsMargins(margin, margin, margin, margin)
         if not host._fullscreen_layout_pending:
             host.relayout(force=True)
+        host.presentationChanged.emit()
 
     def reveal_tiles_staggered(self, chunk: int = 2) -> None:
         """把「布局算好了但还没露面」的格子分批显示，每批一帧。

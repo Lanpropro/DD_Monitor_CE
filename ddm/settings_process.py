@@ -12,7 +12,7 @@ PREFIX = 'DDM_SETTINGS:'
 from .settings_pages import PAGE_INDEX
 
 
-HOST_PAGES = {PAGE_INDEX[key]: key for key in ('appearance', 'recording', 'plugins', 'updates')}
+HOST_PAGES = {PAGE_INDEX[key]: key for key in ('appearance', 'recording', 'plugins', 'updates', 'storage')}
 
 
 def _save_trace(stage, started=None):
@@ -255,7 +255,8 @@ class SettingsProcess(QObject):
                 self.closed.emit()
                 _save_trace('host.result.applied', started)
             elif kind in ('host-general', 'host-page', 'host-screen', 'host-save', 'host-reset', 'host-attached',
-                          'host-hidden', 'host-retry', 'host-flush', 'host-wheel', 'host-plugin-store') and not self.closing:
+                          'host-hidden', 'host-retry', 'host-flush', 'host-wheel', 'host-plugin-store',
+                          'host-find-setting') and not self.closing:
                 started = _save_trace('host.save.received') if kind == 'host-save' else None
                 self.hostRequest.emit(message)
                 if started is not None:

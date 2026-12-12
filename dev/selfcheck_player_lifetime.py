@@ -312,7 +312,8 @@ class PlayerLifetimeTests(unittest.TestCase):
         self.assertNotIn(tile, recovery.retry_count)
 
     def test_all_platforms_keep_pending_recovery_without_restarting_it(self):
-        for room_id in ('1001', 'huya:123', 'youtube:fixture', 'douyu:123'):
+        cases = (('1001', 1000), ('huya:123', 5000), ('youtube:fixture', 5000), ('douyu:123', 5000))
+        for room_id, first_delay_ms in cases:
             with self.subTest(room_id=room_id):
                 tile = Mock(room={'room_id': room_id}, paused=False)
                 host = QObject()
@@ -329,7 +330,7 @@ class PlayerLifetimeTests(unittest.TestCase):
                     recovery.schedule_retry(tile)
                     recovery.picture_frozen(tile)
                     create.assert_called_once_with(recovery)
-                    create.return_value.start.assert_called_once_with(5000)
+                    create.return_value.start.assert_called_once_with(first_delay_ms)
                     self.assertEqual(recovery.retry_count[tile], 1)
                     host.start_tile.assert_not_called()
 
@@ -582,6 +583,36 @@ class LiveBufferingTests(unittest.TestCase):
             self.check(player, props)
         self.assertEqual(player.state, 'error')
 
+
+    def test_clear_hls_picture_watch_tolerates_a_gap_but_detects_a_stopped_clock(self):
+        for profile, silent, limit in (('m3u_cctv_clear', False, 8), ('m3u', False, 2),
+                                       ('m3u_cctv_clear', True, 2)):
+            with self.subTest(profile=profile, silent=silent):
+                player = self.player(profile, silent=silent)
+                with patch.object(player, 'bind'), patch.object(player, '_start_pending_media'):
+                    player._play_media('http://fixture.invalid/live.m3u8', profile, {}, ())
+                self.assertEqual(player._hls_proxy is not None, profile == 'm3u_cctv_clear' and not silent)
+                player.freeze_watch = True
+                with patch.object(player, '_picture_signature', return_value=(11., 11.)):
+                    for _ in range(limit):
+                        self.assertFalse(player._check_picture(True))
+                    self.assertTrue(player._check_picture(True))
+                with patch.object(player, '_picture_signature', return_value=(12., 12.)):
+                    self.assertFalse(player._check_picture(True))
+
+    def test_clear_stream_starts_after_an_unavailable_variant_but_retries_a_new_failure(self):
+        player = self.player('m3u_cctv_clear')
+        player._startup_buffering = True
+        player._log('error', 'ffmpeg/demuxer', 'HTTP error 404 Not Found')
+        self.assertEqual(player.source_failure, 'HTTP_404')
+        self.check(player, {'time-pos': 40., 'vo-configured': True})
+        self.assertEqual(player.source_failure, '')
+        for _ in range(7):
+            self.check(player, {'time-pos': 40., 'paused-for-cache': True})
+        self.assertEqual(player.state, 'buffering')
+        player._log('error', 'ffmpeg/demuxer', 'HTTP error 403 Forbidden')
+        self.check(player, {'time-pos': 40., 'paused-for-cache': True})
+        self.assertEqual(player.state, 'error')
 
     def test_refill_progress_is_owned_by_each_player(self):
         filling, stopped = self.player(), self.player()

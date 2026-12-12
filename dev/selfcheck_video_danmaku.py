@@ -282,10 +282,11 @@ def check_quick_occlusion(app):
 def check_quick_surface_recovery(app):
     from ddm.video_danmaku_quick import QuickDanmakuLayer
 
-    parent = QWidget()
-    parent.setAttribute(Qt.WA_DontShowOnScreen)
-    parent.setGeometry(120, 80, 800, 450)
-    parent.show()
+    parent = Mock()
+    parent.width.return_value, parent.height.return_value = 800, 450
+    parent.mapToGlobal.return_value = QPoint(120, 80)
+    parent.isVisible.return_value = True
+    parent.window.return_value.isMinimized.return_value = False
     layer = SimpleNamespace(parent=parent, window=Mock(), stage=Mock(), _presentation_window=None,
                             _presentation_changing=False, raise_=Mock(),
                             _surface_reset=QTimer(), _surface_dirty=False, _empty_hide=Mock(),
@@ -313,36 +314,35 @@ def check_quick_surface_recovery(app):
         layer.window.show.assert_called_once()
         assert not layer._surface_dirty and not layer._surface_reset.isActive()
     for state in (Qt.WindowMaximized, Qt.WindowFullScreen):
-        parent.setWindowState(state)
+        parent.windowState.return_value = state
         QuickDanmakuLayer.eventFilter(layer, parent, QWindowStateChangeEvent(Qt.WindowNoState))
         assert layer._surface_reset.isActive()
         QTest.qWait(160)
     layer.window.reset_mock()
-    parent.hide()
+    parent.isVisible.return_value = False
     layer.reset_surface()
     QTest.qWait(160)
     assert layer._surface_dirty
     layer.window.destroy.assert_not_called()
-    parent.show()
+    parent.isVisible.return_value = True
     layer.show()
     layer.window.show.assert_not_called()
     QTest.qWait(160)
     layer.window.destroy.assert_called_once()
     assert not layer._surface_dirty
     layer.window.reset_mock()
-    parent.showMinimized()
+    parent.window.return_value.isMinimized.return_value = True
     layer.reset_surface()
     QTest.qWait(160)
     layer.window.destroy.assert_not_called()
-    parent.showNormal()
+    parent.window.return_value.isMinimized.return_value = False
     layer.show()
     QTest.qWait(160)
     layer.window.destroy.assert_called_once()
     layer.window.reset_mock()
     assert not QuickDanmakuLayer.eventFilter(layer, parent, QEvent(QEvent.Move))
     assert not layer._surface_reset.isActive(), 'Ordinary moves must not recreate surfaces'
-    position = parent.mapToGlobal(QPoint())
-    layer.window.setGeometry.assert_called_with(position.x(), position.y(), parent.width(), parent.height())
+    layer.window.setGeometry.assert_called_with(120, 80, 800, 450)
     layer.window.reset_mock()
     layer.items.clear()
     layer.show()
@@ -366,6 +366,105 @@ def check_quick_surface_recovery(app):
     assert not layer.items, 'Deleting the last tile must not leave an opaque shared window'
 
 
+def check_quick_empty_hide(app):
+    from ddm.video_danmaku_quick import QuickDanmakuLayer, _MovingDanmakuWindow
+
+    python_hide = Mock()
+
+    class WindowWithPythonHide(_MovingDanmakuWindow):
+        def hide(self):
+            python_hide()
+            super().hide()
+
+    owner = QWidget()
+    owner.resize(320, 180)
+    owner.setAttribute(Qt.WA_ShowWithoutActivating)
+    owner.show()
+    with patch('ddm.video_danmaku_quick._MovingDanmakuWindow', WindowWithPythonHide):
+        layer = QuickDanmakuLayer(owner)
+    try:
+        group = layer.create_group(0, 0, 320, 180)
+        image = QImage(10, 10, QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.white)
+        first = layer.add(group, image, 10, 10, 10, 10)
+        assert layer.window.isVisible()
+        python_hide.reset_mock()
+        layer.remove(first)
+        app.processEvents()
+        assert not layer.window.isVisible(), 'The empty layer must hide'
+        python_hide.assert_not_called()
+
+        second = layer.add(group, image, 10, 10, 10, 10)
+        assert layer.window.isVisible(), 'The next comment must show the layer'
+        layer.remove(second)
+        layer.add(group, image, 10, 10, 10, 10)
+        app.processEvents()
+        assert layer.window.isVisible(), 'A new comment must cancel a pending empty-layer hide'
+    finally:
+        owner.close()
+        owner.deleteLater()
+        app.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+def check_quick_pacing_close(app):
+    if app.platformName() != 'windows':
+        return
+
+    from shiboken6 import isValid
+    from ddm.video_danmaku_quick import _MovingDanmakuWindow, _RenderFence
+
+    window = _MovingDanmakuWindow()
+    window.setFlags(Qt.Tool | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint)
+    work_area = app.primaryScreen().availableGeometry()
+    window.setGeometry(work_area.right() - 64, work_area.bottom() - 64, 64, 64)
+    try:
+        window.show()
+        window.update()
+        deadline = time.perf_counter() + 3
+        while not (window.isExposed() and window.isSceneGraphInitialized()):
+            assert time.perf_counter() < deadline, 'Qt Quick window did not start rendering'
+            app.processEvents()
+            time.sleep(.005)
+        assert window._pace_connection is not None
+
+        original_run = _RenderFence.run
+        schedule = window.scheduleRenderJob
+        jobs = []
+
+        def delay_return(job):
+            original_run(job)
+            time.sleep(.08)
+
+        def remember(job, stage):
+            jobs.append(job)
+            schedule(job, stage)
+
+        with patch.object(_RenderFence, 'run', delay_return), \
+                patch.object(window, 'scheduleRenderJob', side_effect=remember):
+            window._disconnect_render_pacing()
+            assert len(jobs) == 1
+            try:
+                assert not isValid(jobs[0]), 'The render job must be destroyed before a synchronous Quick operation'
+            finally:
+                # On failure let the original job finish before closing the fixture.
+                cleanup_until = time.perf_counter() + 2
+                while isValid(jobs[0]) and time.perf_counter() < cleanup_until:
+                    time.sleep(.005)
+
+        window.show()
+        window.hide()
+        assert not window.isVisible()
+        window.show()
+        assert window.isVisible() and window._pace_connection is not None
+        assert not window.grabWindow().isNull()
+        assert window._pace_connection is not None
+    finally:
+        window.close()
+        window.deleteLater()
+        app.sendPostedEvents(None, QEvent.DeferredDelete)
+    print('PASS: Qt Quick drains render job destruction before hide and grab, then shows again')
+
+
 def wait_comment_raster(app, overlay):
     deadline = time.perf_counter() + 5
     while (overlay._comment_resize_timer.isActive() or overlay._comment_raster_job is not None):
@@ -387,11 +486,11 @@ def check_initial_background_raster(app):
     original = CommentRaster._render_content
     entered, release = threading.Event(), threading.Event()
     threads = []
-    def blocked(renderer, *args, **kwargs):
+    def blocked(renderer, *args):
         threads.append(QThread.currentThread())
         entered.set()
         assert release.wait(5), 'Initial raster worker timed out'
-        return original(renderer, *args, **kwargs)
+        return original(renderer, *args)
     def wait_entered():
         deadline = time.perf_counter() + 3
         while not entered.is_set():
@@ -503,9 +602,9 @@ def check_resize_rebuild_coalescing(app):
         progress = (overlay.width()-comment.x)/(overlay.width()+comment.image.width()/comment.image.devicePixelRatioF())
         threads = []
         original = CommentRaster._render_content
-        def paint(renderer, *args, **kwargs):
+        def paint(renderer, *args):
             threads.append(QThread.currentThread())
-            return original(renderer, *args, **kwargs)
+            return original(renderer, *args)
         with patch.object(CommentRaster, '_render_content', paint), \
                 patch.object(overlay, '_render_content', wraps=overlay._render_content) as gui_render:
             for width, height in ((720, 420), (1200, 800), (1000, 700), (960, 540)):
@@ -533,10 +632,10 @@ def check_resize_rebuild_coalescing(app):
             assert render.call_count == 1, 'Explicit settings must consume pending resize work'
         # A completed old job must not overwrite a newer size or block GUI events.
         entered, release = threading.Event(), threading.Event()
-        def blocked(renderer, *args, **kwargs):
+        def blocked(renderer, *args):
             entered.set()
             assert release.wait(5), 'Worker release timed out'
-            return original(renderer, *args, **kwargs)
+            return original(renderer, *args)
         with patch.object(CommentRaster, '_render_content', blocked):
             overlay.resize(1100, 650)
             app.processEvents()
@@ -583,11 +682,11 @@ def check_resize_rebuild_coalescing(app):
         overlay.set_paused(True)
         entered.clear()
         release.clear()
-        def blocked_rich(renderer, *args, **kwargs):
+        def blocked_rich(renderer, *args):
             if QThread.currentThread() != app.thread():
                 entered.set()
                 assert release.wait(5)
-            return original(renderer, *args, **kwargs)
+            return original(renderer, *args)
         with patch.object(CommentRaster, '_render_content', blocked_rich):
             overlay.resize(1200, 700)
             app.processEvents()
@@ -964,8 +1063,9 @@ def check_settings(app):
         assert {box.accessibleName() or box.text() for box in page.findChildren(QCheckBox)} == {
             '显示弹幕栏字号滑块', '联动调整', '显示消息来源的主播头像', '按来源为发言者昵称着色',
             '显示醒目留言', 'SC 随画面缩放', '同步画面与弹幕栏的 SC 位置', '弹幕随画面缩放',
-            '关闭后保留直播格', '浮窗毛玻璃', '启用 SC 抽屉', '仅展开时保留过期 SC'}, \
-            'Global danmaku settings expose SC and scaling curves without unrelated rolling-text controls'
+            '关闭后保留直播格', '浮窗毛玻璃', '启用 SC 抽屉', '仅展开时保留过期 SC', '隐藏未佩戴本房粉丝牌',
+            '本房粉丝牌过滤', '直播荣耀过滤'}, \
+            'Global danmaku settings expose the supported switches'
         page.super_chat_enabled.setChecked(False)
         page.super_chat_opacity.setValue(35)
         page.super_chat_collapse_delay.setValue(12)
@@ -1009,7 +1109,7 @@ def check_cancel(app):
     def lookup(room_id, **kwargs):
         started.set()
         assert release.wait(3)
-        return 123, "token", [{"host": "example.invalid", "wss_port": 443}]
+        return 123, "token", [{"host": "example.invalid", "wss_port": 443}], 345
 
     with patch("ddm.danmaku.bili.danmaku_conf", lookup), \
             patch("ddm.danmaku._Client._init_uid", new_callable=AsyncMock), \
@@ -1115,12 +1215,16 @@ def check_shared_canvas_interval():
 
 def main():
     main_window_only = '--main-window-only' in sys.argv
-    if not main_window_only:
+    quick_pacing_close_only = '--quick-pacing-close-only' in sys.argv
+    if not (main_window_only or quick_pacing_close_only):
         # Keep main-window/QThread fixtures separate from prior raster/Quick fixtures.
         subprocess.run([sys.executable, str(Path(__file__).parent / 'checks/bootstrap.py'),
                         str(Path(__file__).resolve()), '--main-window-only'], check=True, timeout=90)
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.qss())
+    if quick_pacing_close_only:
+        check_quick_pacing_close(app)
+        return
     if main_window_only:
         check_routing(app)
         check_settings(app)
@@ -1128,6 +1232,8 @@ def main():
         print('PASS: isolated main-window routing, settings and connection cancellation')
         return
     check_quick_surface_recovery(app)
+    check_quick_empty_hide(app)
+    check_quick_pacing_close(app)
     check_fonts(app)
     check_initial_background_raster(app)
     check_resize_rebuild_coalescing(app)

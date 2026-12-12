@@ -43,7 +43,7 @@ class Host:
             set_interactive_resize=Mock())
         self.wall.set_layout = Mock(side_effect=lambda identifier, **_: setattr(self.wall, 'layout_id', identifier))
         self.players, self.hover_preview = {}, Mock()
-        for name in ('_cancel_interactive_resize', 'apply_quality_policy', '_sync_tile_playback',
+        for name in ('_cancel_interactive_resize', '_sync_tile_playback',
                      '_refresh_meta', '_save_timer', '_resize_idle_timer', '_clear_tile_room'):
             setattr(self, name, Mock())
         self.is_portrait = Mock(return_value=False)
@@ -57,6 +57,25 @@ for name in ('_build_arrangement', '_saved_layout', '_apply_orientation',
 
 
 class WindowLayoutTests(unittest.TestCase):
+    def test_entry_roles_use_explicit_layout_slots_including_both_main_slots(self):
+        from ddm.wall_widgets import WallGrid
+
+        main, secondary, default = 'main_entry_quality', 'secondary_entry_quality', 'entry_quality'
+        for layout, order, free_page, expected in (
+                ('two_rows', (0, 1, 2, 3, 4, 5), None, [main, main, secondary, secondary, secondary, secondary]),
+                ('left2_right1', (0, 1, 2), None, [secondary, secondary, main]),
+                ('dm_left', (1, 2, 3), None, [main, secondary, secondary]),
+                ('dm_pair', (0,), None, [main]),
+                ('portrait_dm2', (0, 1, 2), None, [main, secondary, secondary]),
+                ('2x2', (0, 1, 2, 3), None, [default] * 4),
+                ('custom_grid9', (0, 1), None, [default] * 2),
+                ('two_rows', (0, 1), object(), [default] * 2)):
+            with self.subTest(layout=layout, free=free_page):
+                wall = SimpleNamespace(layout_id=layout, _cell_order=lambda: order, free_page=free_page)
+                self.assertEqual([WallGrid.entry_quality_role(wall, index) for index in range(len(order))],
+                                 expected)
+                self.assertEqual(WallGrid.entry_quality_role(wall, len(order)), default)
+
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])

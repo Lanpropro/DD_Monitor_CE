@@ -950,7 +950,11 @@ class MainNoticesTests(unittest.TestCase):
         notice.timer.timeout.emit()
         self.assertFalse(notice.isVisible())
         self.assertNotIn('dismissed_update_versions', window.settings)
-        window._show_update_notice()
+        window._startup_update_ready((None, app_offer))
+        self.assertFalse(notice.isVisible())
+        entry = window.sidebar.notification_button.center.entries[-1]
+        self.assertIs(window.app_updates.show_update_notice(reopen=entry.key), notice)
+        self.assertTrue(notice.isVisible())
 
         with tempfile.TemporaryDirectory() as directory, patch.object(
             config, 'CONFIG_PATH', str(Path(directory) / 'config.json')
@@ -959,6 +963,8 @@ class MainNoticesTests(unittest.TestCase):
                 os.environ.pop('DDM_NO_SAVE', None)
                 notice.findChild(QPushButton, 'NoticeClose').click()
             saved = config.load()
+        self.assertEqual(saved['settings']['notified_app_updates'], [update_identity(app_offer)])
+        self.assertEqual(saved['settings']['notified_plugin_updates'], {'fixture': ['2.0']})
         self.assertEqual(saved['settings']['dismissed_update_versions'],
                          {'app': update_identity(app_offer), 'fixture': '2.0'})
         self.assertTrue(all(not entry.unread for entry in window.sidebar.notification_button.center.entries))
@@ -1763,9 +1769,10 @@ class MainNoticesTests(unittest.TestCase):
         self.assertTrue(window._startup_status_complete)
 
     def test_b_targets_one_tile_remaps_and_preserves_typing(self):
-        window = self.window([{'room_id': '1001', 'video_danmaku_enabled': False},
-                              {'room_id': '1002', 'video_danmaku_enabled': False}])
+        window = self.window([{'room_id': '1001'}, {'room_id': '1002'}])
         first, second = window.wall.tiles[:2]
+        first.state_control.restore_video_danmaku(False)
+        second.state_control.restore_video_danmaku(False)
         cursor = self.stack.enter_context(patch.object(window, '_tile_under_cursor', return_value=second))
         self.assertEqual(window.shortcuts['video_danmaku'], 'B')
         QTest.keyClick(window, Qt.Key_B)

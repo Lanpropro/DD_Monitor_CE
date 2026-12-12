@@ -25,14 +25,7 @@ if sys.platform == "win32" and (_runtime / "libmpv-2.dll").is_file():
     os.environ["PATH"] = str(_runtime) + os.pathsep + os.environ.get("PATH", "")
     _dll_directory = os.add_dll_directory(str(_runtime))
 
-
-def __getattr__(name):
-    # Existing diagnostic clients explicitly import the backend from this module.
-    if name == 'mpv':
-        import mpv
-        return mpv
-    raise AttributeError(name)
-
+import mpv
 
 HW_DECODE_OFF_OPTION = "hwdec=no"
 EMBEDDED_OPTIONS = {"config": False, "load_scripts": False, "osc": False, "ytdl": False,
@@ -52,6 +45,7 @@ class TilePlayer(QObject):
     stateChanged = Signal(str)
     pictureActivity = Signal()
     videoResolutionChanged = Signal(str)
+    videoFitChanged = Signal()
     autoQualityRequested = Signal(int)
     decoderFallback = Signal(str)
 
@@ -67,7 +61,6 @@ class TilePlayer(QObject):
     @classmethod
     def backend_version(cls) -> str:
         if cls._version == "?":
-            import mpv
             core = mpv.MPV(vo="null", ao="null", **EMBEDDED_OPTIONS)
             try:
                 cls._version = str(core.mpv_version)
@@ -111,6 +104,8 @@ class TilePlayer(QObject):
         self.state_generation = 0
         self.player = None
         self.report_video_resolution = False
+        self._track_video_fit = False
+        self.video_fits_16_9 = False
         self._reported_video_resolution = ''
         self.decode_mode = "none" if self.silent else "auto"
         self._decode_key = None
@@ -171,10 +166,10 @@ class TilePlayer(QObject):
             return None
 
     def _log(self, level, prefix, message):
-        if (self.stream_profile == "douyu" and level in ("error", "fatal")
+        if (self.stream_profile in ("douyu", "m3u_cctv_clear") and level in ("error", "fatal")
                 and prefix == "curl" and "transfer failed" in message):
             self._source_read_error = True
-        if level in ("error", "fatal") and self.stream_profile in ("huya", "douyu"):
+        if level in ("error", "fatal") and self.stream_profile in ("huya", "douyu", "m3u_cctv_clear"):
             status = re.search(r"HTTP(?:/\d(?:\.\d)?| error)?\s+([45]\d\d)", message, re.I)
             if status and not self.source_failure:
                 self.source_failure = "HTTP_" + status[1]
@@ -212,7 +207,6 @@ class TilePlayer(QObject):
         if self.player is not None and hwnd != self._bound_hwnd:
             self._destroy_core()
         if self.player is None:
-            import mpv
             self.player = mpv.MPV(
                 wid=str(hwnd), vo="gpu", gpu_api="d3d11", gpu_context="d3d11",
                 # Open GPU output on mpv's playback thread once media is ready.
@@ -231,11 +225,6 @@ class TilePlayer(QObject):
                 **({"force_seekable": True, "demuxer_seekable_cache": True} if self._live_rewind else {}),
                 network_timeout=8, log_handler=self._log, loglevel="error",
             )
-            if TilePlayer._version == "?":
-                version = self._prop("mpv-version")
-                if isinstance(version, str):
-                    TilePlayer._version = version
-                    print(f"[播放器] libmpv {version}", file=sys.stderr, flush=True)
         self._bound_hwnd = hwnd
         self._bound = True
 
@@ -257,7 +246,7 @@ class TilePlayer(QObject):
             self._decode_tried = {self.decode_mode}
         first_play = self._play_request is None
         self._play_request = (url, profile, dict(headers or {}), options)
-        if first_play:
+        if first_play or profile == "m3u_cctv_clear":
             self._startup_buffering = True
         self._play_media(url, profile, headers, options)
 
@@ -269,8 +258,11 @@ class TilePlayer(QObject):
         self.stream_profile = self._play_request[1] if caption_playback is not None else profile
         session_id = self.play_session = uuid.uuid4().hex[:8]
         self._reported_video_resolution = ''
+        self._set_video_fit(False)
         self.source_failure = ""
-        self.paused = False
+        start = next((option for option in options if option.startswith("start=")), None)
+        # A positioned load stays paused until replay has synchronized to the first frame.
+        self.paused = start is not None
         self._decoder_error = False
         self._source_read_error = False
         self._refill_watch.reset()
@@ -278,7 +270,8 @@ class TilePlayer(QObject):
         self._decode_stall_ticks = 0
         overseas = profile in OVERSEAS_PLATFORMS
         qie_hls = profile == "qie" and urlsplit(url).path.lower().endswith(".m3u8")
-        hls = is_hls_profile(profile) or profile in ("huya", "douyu", "douyin") or overseas or qie_hls
+        clear_hls = profile == "m3u_cctv_clear" and not self.silent
+        hls = is_hls_profile(profile) or profile in ("huya", "douyu", "douyin") or overseas or qie_hls or clear_hls
         self._picture_limit = 20 if overseas else 8 if hls and profile != "douyu" else self.FROZEN_TICKS
         self._buffer_limit = 20 if overseas else 6
         default_profile = "app" if profile.startswith("app") else "web"
@@ -290,6 +283,10 @@ class TilePlayer(QObject):
         retained = take(url)
         if retained is not None:
             self._hls_proxy = retained
+        elif clear_hls and urlsplit(url).scheme in ("http", "https"):
+            from .hls_proxy import HlsProxy
+            self._hls_proxy = HlsProxy(url, request_headers, clear_playlist_history=True)
+            playback_url = self._hls_proxy.url
         elif overseas or profile == "huya" or qie_hls:
             from .global_danmaku import request_proxy
             from .hls_proxy import HlsProxy, FLV_HANDOFF_HEADER, take_flv_response
@@ -314,11 +311,11 @@ class TilePlayer(QObject):
         self._set("hwdec", HWDEC[self.decode_mode])
         for name, value in cache_options(profile, silent=self.silent).items():
             self._set(name, value)
-        self._set("pause", False)
+        self._set("pause", self.paused)
         self._set("aid", "no" if self.silent or "audio=no" in options else "auto")
         self._ensure_audio_settings()
         self._media = playback_url
-        self._start_pending_media()
+        self._start_pending_media(start)
         self._last_picture = self._last_time = None
         self._stall_ticks = self._frozen_ticks = 0
         self._set_state("connecting")
@@ -334,9 +331,10 @@ class TilePlayer(QObject):
         if callable(refresh_clip):
             refresh_clip()
 
-    def _start_pending_media(self):
+    def _start_pending_media(self, start=None):
         if self.player is not None and self._media is not None and not self._released:
-            self.player.command("loadfile", self._media, "replace")
+            file_options = () if start is None else (-1, f"{start},hr-seek=yes")
+            self.player.command("loadfile", self._media, "replace", *file_options)
             self._set("pause", self.paused)
 
     def _stop_media(self, next_url=None):
@@ -382,6 +380,7 @@ class TilePlayer(QObject):
             self.player.command("stop")
             self.player.terminate()
             self.player = None
+            self._catchup_speed = 1.0
         self._bound = False
         self._bound_hwnd = 0
 
@@ -468,6 +467,16 @@ class TilePlayer(QObject):
             self._catchup_watch.start()
         else:
             self._check_live_catchup()
+
+    def set_sync_slowdown(self, enabled: bool) -> bool:
+        """Apply 0.98x or normal speed on a live-rewind player independent of Bilibili catch-up."""
+        if (not self._live_rewind or self._live_catchup or self._released
+                or self.player is None or self._media is None):
+            return False
+        can_slow = not self.paused and self.state == "playing"
+        speed = .98 if enabled and can_slow else 1.0
+        self._set_catchup_speed(speed)
+        return (not enabled or can_slow) and self._catchup_speed == speed
 
     def _set_catchup_speed(self, speed: float) -> None:
         if speed == self._catchup_speed:
@@ -556,7 +565,7 @@ class TilePlayer(QObject):
         info['encoder'] = next((value for key, value in metadata.items() if key.lower() == 'encoder'), None)
         cache = self._prop('demuxer-cache-state', {}) or {}
         info['buffer_bytes'] = cache.get('fw-bytes')
-        if self._hls_proxy is not None:
+        if self._hls_proxy is not None and self.stream_profile != "m3u_cctv_clear":
             speed, samples = self._hls_proxy.network_speed()
             info['download_bps'] = speed if samples else None
             info['download_estimated'] = True
@@ -668,10 +677,29 @@ class TilePlayer(QObject):
             self._set_state("frozen")
 
     def _set_state(self, state: str) -> None:
+        if state != "playing" and self._catchup_speed < 1.0:
+            self._set_catchup_speed(1.0)
         if state != self.state:
             self.state_generation += 1
             self.state = state
             self.stateChanged.emit(state)
+
+    def set_video_fit_tracking(self, enabled: bool) -> None:
+        self._track_video_fit = enabled
+        if enabled and self._media is not None and self.state in ('playing', 'frozen'):
+            self._update_video_fit()
+        else:
+            self._set_video_fit(False)
+
+    def _set_video_fit(self, fits: bool) -> None:
+        if self.video_fits_16_9 != fits:
+            self.video_fits_16_9 = fits
+            self.videoFitChanged.emit()
+
+    def _update_video_fit(self) -> None:
+        from .pip_geometry import video_aspect
+        aspect = video_aspect(self)
+        self._set_video_fit(aspect is not None and math.isclose(aspect, 16 / 9, rel_tol=.001))
 
     def _check(self) -> None:
         if self.paused or self._released or self._media is None:
@@ -692,10 +720,16 @@ class TilePlayer(QObject):
             self._set_state("error")
             return
         if advanced and not ended and self._prop("vo-configured", False):
+            if self.stream_profile == "m3u_cctv_clear" and self._startup_buffering and self.source_failure.startswith("HTTP_"):
+                # FFmpeg may probe an unavailable alternative before successfully opening the selected rendition.
+                self.source_failure = ""
+                self._source_read_error = False
             self._startup_buffering = False
             self._stall_ticks = 0
             if self.state != "frozen":
                 self._set_state("playing")
+            if self._track_video_fit:
+                self._update_video_fit()
             if self.report_video_resolution:
                 params = self._prop('video-params') or {}
                 width, height = params.get('w'), params.get('h')
@@ -712,11 +746,16 @@ class TilePlayer(QObject):
         limit = self._buffer_limit
         if self.stream_profile == "douyin" and self._startup_buffering:
             limit = self.DOUYIN_STARTUP_BUFFER_TICKS
-        if (self.stream_profile in BUFFERED_PROFILES and not ended
+        clear_refill = self.stream_profile == "m3u_cctv_clear" and not self._startup_buffering
+        if ((clear_refill or self.stream_profile in BUFFERED_PROFILES) and not ended
                 and self._prop("paused-for-cache", False) and not self.silent
                 and not self._source_read_error and not self.source_failure):
-            cache = self._prop("demuxer-cache-state", {}) or {}
-            limit = self._refill_watch.wait_limit(limit, cache.get("cache-end"))
+            if clear_refill:
+                # A single slow HLS segment can leave cache-end stationary until it arrives.
+                limit = RefillWatch.MAX_REFILL_TICKS
+            else:
+                cache = self._prop("demuxer-cache-state", {}) or {}
+                limit = self._refill_watch.wait_limit(limit, cache.get("cache-end"))
         if self._stall_ticks >= limit:
             self._set_state("error")
         elif self._stall_ticks >= 2:

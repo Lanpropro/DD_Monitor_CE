@@ -25,6 +25,8 @@ def wait_for_requests():
 def request_message(error, *, sending=False):
     if isinstance(error, requests.Timeout):
         return '发送请求超时，结果可能未确认，请确认后再试' if sending else '请求超时，请稍后重试'
+    if isinstance(error, requests.HTTPError) and error.response is not None:
+        return f'B 站接口返回 HTTP {error.response.status_code}，请稍后重试'
     if isinstance(error, requests.RequestException):
         return '网络请求失败，请检查网络后重试'
     return str(error) or '请求失败，请重试'

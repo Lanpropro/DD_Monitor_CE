@@ -28,11 +28,6 @@ def check_gallery_vectors():
     settings_path = "ddm/settings_navigation.py"
     folder_path = "ddm/folder_icons.py"
     rail = ast.literal_eval(assignment(rail_path, "PATHS"))
-    # Animated SVG paths are compared at rest by the Qt sidebar check.
-    for key in assignment(rail_path, "_PART_GLYPHS").keys:
-        source, svg = actual[f"rail-{key.value}"]
-        assert source == rail_path and svg
-        rail[key.value] = svg
     settings = assignment(settings_path, "ICONS")
     names = ast.literal_eval(assignment("ddm/follow_folders.py", "ICON_NAMES"))
     folders = ast.literal_eval(assignment(folder_path, "PATHS"))

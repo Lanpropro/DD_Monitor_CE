@@ -18,12 +18,13 @@ os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
-from PySide6.QtGui import QImage, QMouseEvent, QPixmap, QTextCharFormat
+from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPixmap, QTextCharFormat
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
 from ddm import bili, config, plugins
 from ddm.app import MainWindow
 from ddm.bili_interaction import bili_api
+from ddm.bili_interaction.workers import request_message
 from ddm.bili_interaction.composer import DanmakuComposer
 from ddm.bili_interaction.emoticon_order import EmoticonOrder
 from ddm.bili_interaction.emoticons import EmoticonPopup
@@ -123,6 +124,41 @@ class SuperChatOrderTests(unittest.TestCase):
         self.assertIn('需要当前直播间', sc._tier_disabled_reason(row, {'medal_info': medal}, 98))
         restricted = dict(row, type_detail={'can_buy': False, 'not_buy_desc': '粉丝牌未点亮'})
         self.assertEqual(sc._tier_disabled_reason(restricted, {'medal_info': medal}, 99), '粉丝牌未点亮')
+
+
+class RoomLookupTests(unittest.TestCase):
+    cookies = {'SESSDATA': 'fixture', 'bili_jct': 'fixture', 'buvid3': 'fixture'}
+
+    def test_room_info_resolves_canonical_and_short_room_ids(self):
+        for supplied, room_id, uid in (('23255738', 23255738, 46768206), ('1', 5440, 9617619)):
+            response = Mock(status_code=200)
+            response.json.return_value = {'code': 0, 'data': {'room_id': room_id, 'uid': uid}}
+            with self.subTest(room=supplied), patch.object(bili_api.requests, 'get', return_value=response) as get:
+                self.assertEqual(bili_api.resolve_room(supplied, cookies=self.cookies), (str(room_id), uid))
+                get.assert_called_once_with(
+                    'https://api.live.bilibili.com/room/v1/Room/get_info',
+                    params={'room_id': supplied}, headers=bili_api.HEADERS, cookies=self.cookies, timeout=10)
+
+    def test_missing_room_stops_send_before_post(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {'code': 1, 'message': '未找到该房间'}
+        with patch.object(bili_api.requests, 'get', return_value=response), \
+                patch.object(bili_api.requests, 'post') as post, \
+                self.assertRaisesRegex(bili_api.BiliAPIError, '未找到该房间'):
+            bili_api.send_danmaku('999999999', 'fixture', cookies=self.cookies)
+        post.assert_not_called()
+
+    def test_http_rejection_keeps_status_and_stops_send_before_post(self):
+        for status in (412, 503):
+            response = requests.Response()
+            response.status_code = status
+            with self.subTest(http=status), patch.object(bili_api.requests, 'get', return_value=response), \
+                    patch.object(bili_api.requests, 'post') as post:
+                with self.assertRaises(requests.HTTPError) as failure:
+                    bili_api.send_danmaku('1', 'fixture', cookies=self.cookies)
+                self.assertIn(f'HTTP {status}', request_message(failure.exception, sending=True))
+                post.assert_not_called()
+        self.assertIn('结果可能未确认', request_message(requests.Timeout(), sending=True))
 
 
 class BiliChargeCatalogTests(unittest.TestCase):
@@ -260,6 +296,49 @@ class BiliPluginBoundaryTests(unittest.TestCase):
                     image = popup.grab().toImage()
                     self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
                     self.assertEqual(image.pixelColor(image.width() // 2, 4).alpha(), expected)
+
+    def test_emoticon_trigger_has_a_readable_resting_surface_over_video(self):
+        tile = self.window.wall.tiles[0]
+        composer, = tile.bottom.findChildren(DanmakuComposer)
+        button = composer.emote_button
+        self.window.show()
+        APP.processEvents()
+
+        def render(backdrop):
+            image = QImage(button.size(), QImage.Format_ARGB32_Premultiplied)
+            image.fill(QColor(backdrop))
+            painter = QPainter(image)
+            button.render(painter, QPoint())
+            painter.end()
+            return image
+
+        fill = QPoint(button.width() // 2, 3)
+        edge = QPoint(button.width() // 2, 1)
+        glyph = QPoint(button.width() // 2, 5)
+        for fullscreen, windowed in ((True, False), (False, True)):
+            with self.subTest(fullscreen=fullscreen):
+                tile.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed)
+                self.assertIs(button.property('overVideo'), True)
+                button.clearFocus()
+                button.setAttribute(Qt.WA_UnderMouse, False)
+                button.setProperty('hovered', False)
+                for backdrop in ('#ffffff', '#101010'):
+                    image = render(backdrop)
+                    self.assertEqual(image.pixelColor(0, 0), QColor(backdrop))
+                    self.assertEqual(image.pixelColor(fill), QColor('#303944'))
+                    self.assertGreater(image.pixelColor(glyph).lightness(), 200)
+                    if backdrop == '#101010':
+                        self.assertLessEqual(image.pixelColor(edge).lightness(),
+                                             image.pixelColor(fill).lightness())
+                button.setProperty('hovered', True)
+                for pressed, backing in ((False, '#e7ebf0'), (True, '#cbd2da')):
+                    button.setDown(pressed)
+                    image = render('#101010')
+                    self.assertEqual(image.pixelColor(fill), QColor(backing))
+                    self.assertLessEqual(image.pixelColor(edge).lightness(),
+                                         image.pixelColor(fill).lightness())
+                button.setDown(False)
+        tile.bottom.set_fullscreen(False)
 
     def test_super_chat_from_gift_picker_requires_explicit_confirmation(self):
         tile = self.window.wall.tiles[0]
@@ -443,14 +522,15 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         image = QImage(160, 80, QImage.Format_ARGB32)
         image.fill(Qt.magenta)
         url = 'https://example.invalid/sticker.png'
-        emotes = [{'emoji': f'[表情{i}]', 'perm': int(i != 1), 'url': url} for i in range(17)]
+        emotes = [{'emoji': f'[表情{i}]', 'emoticon_unique': f'official_{i}', 'perm': int(i != 1), 'url': url}
+                  for i in range(17)]
         selected = []
         popup.selected.connect(lambda kind, emote: selected.append((kind, emote)))
         with patch('ddm.bili_interaction.emoticons._load_image', return_value=image):
             self.window.show()
             APP.processEvents()
             popup.open_at(composer.emote_button)
-            popup.set_packages([{'pkg_type': 3, 'pkg_id': 1, 'emoticons': emotes}])
+            popup.set_packages([{'pkg_type': 1, 'pkg_id': 1, 'emoticons': emotes}])
             popup.tabs.setCurrentIndex(1)
             for _ in range(100):
                 if len(popup._buttons) == len(emotes) and not popup._buttons[-1].icon().isNull():
@@ -461,6 +541,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         first = buttons[0]
         self.assertEqual(first.size().toTuple(), (84, 84))
         self.assertEqual(first.iconSize().toTuple(), (64, 64))
+        self.assertEqual(first.toolButtonStyle(), Qt.ToolButtonTextUnderIcon)
         self.assertEqual(first.icon().actualSize(first.iconSize()).toTuple(), (64, 32))
         self.assertEqual(popup.grid.getItemPosition(popup.grid.indexOf(buttons[4]))[:2], (1, 0))
         self.assertEqual(popup.scroll.horizontalScrollBar().maximum(), 0)
@@ -490,7 +571,53 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         self.assertTrue(popup.scroll.viewport().rect().contains(
             buttons[-1].mapTo(popup.scroll.viewport(), buttons[-1].rect().center())))
         QTest.mouseClick(buttons[-1], Qt.LeftButton, pos=buttons[-1].rect().center() + QPoint(36, 0))
-        self.assertEqual(selected, [(3, emotes[-1])])
+        self.assertEqual(selected, [(1, emotes[-1])])
+
+    def test_builtin_emojis_use_a_compact_icon_grid_and_reflow_on_narrow_screens(self):
+        tile = self.window.wall.tiles[0]
+        composer, = tile.bottom.findChildren(DanmakuComposer)
+        popup = EmoticonPopup(composer, order=EmoticonOrder())
+        self.addCleanup(popup.shutdown)
+        image = QImage(80, 80, QImage.Format_ARGB32)
+        image.fill(Qt.yellow)
+        url = 'https://example.invalid/default-emoji.png'
+        emotes = [{'emoji': f'[表情{i}]', 'perm': int(i != 1), 'url': url} for i in range(60)]
+        selected = []
+        popup.selected.connect(lambda kind, emote: selected.append((kind, emote)))
+        with patch('ddm.bili_interaction.emoticons._load_image', return_value=image):
+            self.window.show()
+            APP.processEvents()
+            popup.open_at(composer.emote_button)
+            popup.set_packages([{'pkg_type': 3, 'pkg_id': 1, 'emoticons': emotes}])
+            popup.tabs.setCurrentIndex(1)
+            for _ in range(100):
+                if len(popup._buttons) == len(emotes) and not popup._buttons[-1].icon().isNull():
+                    break
+                QTest.qWait(10)
+            buttons = popup._buttons
+            self.assertEqual(len(buttons), len(emotes))
+            first = buttons[0]
+            self.assertEqual(first.size().toTuple(), (44, 44))
+            self.assertEqual(first.iconSize().toTuple(), (32, 32))
+            self.assertEqual(first.icon().actualSize(first.iconSize()).toTuple(), (32, 32))
+            self.assertEqual(first.toolButtonStyle(), Qt.ToolButtonIconOnly)
+            self.assertEqual(first.accessibleName(), emotes[0]['emoji'])
+            self.assertEqual(first.toolTip(), emotes[0]['emoji'])
+            self.assertIn('尚未解锁', buttons[1].toolTip())
+            self.assertFalse(buttons[1].isEnabled())
+            self.assertEqual(popup.grid.getItemPosition(popup.grid.indexOf(buttons[6]))[:2], (1, 0))
+            self.assertGreater(popup.scroll.verticalScrollBar().maximum(), 0)
+            QTest.mouseClick(first, Qt.LeftButton)
+            self.assertEqual(selected, [(3, emotes[0])])
+
+            popup._holder_size = QSize(250, popup._holder_size.height())
+            popup.open_at(composer.emote_button)
+            APP.processEvents()
+            self.assertEqual(popup.grid.getItemPosition(popup.grid.indexOf(buttons[4]))[:2], (1, 0))
+            self.assertEqual(popup.scroll.horizontalScrollBar().maximum(), 0)
+            popup.scroll.ensureWidgetVisible(buttons[-1])
+            QTest.mouseClick(buttons[-1], Qt.LeftButton)
+            self.assertEqual(selected[-1], (3, emotes[-1]))
 
     def test_charge_picker_checks_permission_at_send_and_after_room_change(self):
         tile = self.window.wall.tiles[0]

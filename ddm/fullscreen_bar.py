@@ -62,14 +62,19 @@ class ChildPanelOcclusion(QObject):
         if self.region != region:
             self.region = region
             for tile in self.wall.tiles:
-                if tile.isVisible() and tile.bottom.windowed_overlay:
+                if tile.isVisible():
+                    tile.controls.sync_windowed_visibility()
                     tile.bottom.sync_windowed_visibility()
 
 
 class FullscreenBar(QWidget):
-    def __init__(self, parent):
+    def __init__(self, parent, *, top=False):
         super().__init__(parent)
-        if sys.platform == 'win32' and QApplication.platformName() == 'windows':
+        self._top = top
+        if top:
+            self.setProperty('topPlaybackControls', True)
+        self._button_region = QRegion()
+        if not top and sys.platform == 'win32' and QApplication.platformName() == 'windows':
             # The bar overlaps native video in fullscreen; its Qt children
             # share this window instead of each requiring a separate HWND.
             self.setAttribute(Qt.WA_NativeWindow, True)
@@ -198,6 +203,8 @@ class FullscreenBar(QWidget):
             position += (tile.geometry().topLeft() if tile.isWindow()
                          else tile.parentWidget().mapToGlobal(tile.pos()))
         self.setGeometry(QRect(position, self._tile_rect.size()))
+        if self._top:
+            return
         if not self.windowed_overlay:
             if self.qt_composited:
                 visible = self._tile_rect.intersected(tile.rect())
@@ -215,6 +222,17 @@ class FullscreenBar(QWidget):
         # RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW
         user32.RedrawWindow(int(self.winId()), None, None, 0x181)
         self.repaint()
+
+    @property
+    def layout_rect(self):
+        return QRect(self._tile_rect)
+
+    def set_button_region(self, region):
+        self._button_region = region
+        if self.windowed_overlay:
+            self.sync_windowed_visibility()
+        else:
+            self.setMask(region)
 
     @property
     def layout_top(self):
@@ -240,24 +258,28 @@ class FullscreenBar(QWidget):
         owner = tile.window()
         auto_hide = getattr(owner, 'settings', {}).get('windowed_auto_hide_controls', False)
         composited = self.qt_composited
-        reveal = tile._overlay_visible or not auto_hide
+        reveal = tile._overlay_visible or (not self._top and not auto_hide)
         # A mapped alpha-zero layered window lets pointer input pass through.
         # Keeping the backing store avoids a native show/hide cascade on every
         # tile crossing. A focused bar still unmaps to release keyboard focus.
-        keep_mapped = composited and QApplication.activeWindow() is not self
+        keep_mapped = not self._top and composited and QApplication.activeWindow() is not self
         visible = tile.isVisible() and not owner.isMinimized() and (reveal or keep_mapped)
         settings = getattr(owner, '_settings_process', None) if composited else None
         mask_changed = False
         if visible:
             if composited and self.isHidden():
                 self.set_tile_geometry(*self._tile_rect.getRect())
-            if tile.wall_seamless:
+            if tile.property('videoAdapted'):
+                region = QRegion(tile.video.geometry())
+            elif tile.wall_seamless:
                 region = QRegion(tile.rect())
             else:
                 outline = continuous_path(tile.rect().adjusted(1, 1, -1, -1), 9)
                 region = QRegion(outline.toFillPolygon().toPolygon())
             region &= self._tile_rect
             region.translate(-self._tile_rect.topLeft())
+            if self._top:
+                region &= self._button_region
             panels = getattr(tile.parentWidget(), 'control_bar_occlusion', None) if composited else None
             if panels is not None and not panels.region.isEmpty():
                 origin = owner.mapFromGlobal(self.geometry().topLeft())
@@ -330,12 +352,13 @@ class FullscreenBar(QWidget):
             super().raise_()
 
     def _render_badge(self, painter):
-        shade = QLinearGradient(0, 0, 0, self.height())
-        shade.setColorAt(0, QColor(0, 0, 0, 0))
-        shade.setColorAt(.32, QColor(0, 0, 0, 12))
-        shade.setColorAt(.72, QColor(0, 0, 0, 68))
-        shade.setColorAt(1, QColor(0, 0, 0, 146))
-        painter.fillRect(self.rect(), shade)
+        if not self._top:
+            shade = QLinearGradient(0, 0, 0, self.height())
+            shade.setColorAt(0, QColor(0, 0, 0, 0))
+            shade.setColorAt(.32, QColor(0, 0, 0, 12))
+            shade.setColorAt(.72, QColor(0, 0, 0, 68))
+            shade.setColorAt(1, QColor(0, 0, 0, 146))
+            painter.fillRect(self.rect(), shade)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
@@ -346,8 +369,10 @@ class FullscreenBar(QWidget):
                 if not widget.isHidden():
                     bounds = bounds.united(widget.geometry())
             if not bounds.isEmpty():
-                inset = self.rect().adjusted(3, 3, -3, -3)
-                surface = bounds.adjusted(-5, 0, 5, 0).intersected(inset)
+                surface = bounds
+                if not self._top:
+                    inset = self.rect().adjusted(3, 3, -3, -3)
+                    surface = bounds.adjusted(-5, 0, 5, 0).intersected(inset)
                 painter.drawRoundedRect(QRectF(surface), VIDEO_CONTROL_RADIUS, VIDEO_CONTROL_RADIUS)
         painter.restore()
 

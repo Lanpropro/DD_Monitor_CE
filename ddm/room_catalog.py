@@ -300,7 +300,8 @@ class RoomCatalog:
                 on_complete(not message, message)
         short_link = is_bili_short_url(room_id)
         profile_link = bool(bili_profile_uid(room_id))
-        existing = next((room for room in host.sidebar.rooms() if str(room.get("room_id")) == room_id), None)
+        existing = next((room for room in host.sidebar.rooms()
+                         if room_id in (str(room.get("room_id")), room.get("resolved_room_id"))), None)
         if existing is not None:
             if target_tile is not None:
                 added(existing)
@@ -407,7 +408,8 @@ class RoomCatalog:
         host = self.host
         if host._closing:
             return
-        if error := self.replacement_error(target_tile, str(room['room_id'])):
+        pending = room.get("follow_account_ref") and not room.get("resolved_room_id")
+        if not pending and (error := self.replacement_error(target_tile, str(room['room_id']))):
             return error
         if host.sidebar.add_room(room):
             if folder_id:
@@ -416,9 +418,9 @@ class RoomCatalog:
             from .online_ui import show_result
             if notify:
                 show_result(host, "已添加 " + str(room.get("uname") or room.get("room_id")), rooms=[room])
-        status = "直播中" if room.get("live") else "未开播"
+        status = "等待开播确认房间" if pending else ("直播中" if room.get("live") else "未开播")
         print(f"已添加 {room.get('uname')}（{status}）")
-        if not self.place_in_target(target_tile, room):
+        if not pending and not self.place_in_target(target_tile, room):
             host.add_to_wall(room)
         host._refresh_meta()
         host._save_timer.start()

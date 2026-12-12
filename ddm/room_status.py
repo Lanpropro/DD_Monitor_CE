@@ -1,7 +1,10 @@
 """Status requests and updates; the host owns Qt thread and UI lifetimes."""
 import sys
 
+from PySide6.QtWidgets import QMessageBox
+
 from . import plugins as plugin_api
+from .bili_request_policy import policy
 from .qt_lifecycle import delete_requested
 from .streamer_defaults import monitored_streamers
 
@@ -101,11 +104,25 @@ class RoomStatus:
     def status_failed(self, reason: str) -> None:
         host = self.host
         print(f"[状态刷新失败] {reason}", file=sys.stderr, flush=True)
-        host.sidebar.count_label.setText("状态刷新失败 · 点击重试")
+        if policy.verification_required():
+            label = "B 站需要网页验证 · 点击刷新确认"
+        elif reason.startswith("B 站限制请求"):
+            label = reason + " · 已保留上次状态"
+        else:
+            label = "状态刷新失败 · 点击重试"
+        host.sidebar.count_label.setText(label)
 
     def refresh_follow(self) -> None:
         """侧栏的「刷新」：立刻拉一次直播状态，并把还没显示的头像补上。"""
         host = self.host
+        if policy.verification_required():
+            reply = QMessageBox.question(
+                host, "B 站网页验证",
+                "请先在 B 站官网完成验证，再确认恢复 DD Monitor 的 B 站请求。已完成验证吗？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if reply == QMessageBox.StandardButton.Yes:
+                policy.resume_verified()
         host.sidebar.refresh_frequent_order()
         host.sidebar.set_refreshing(True)
         host.refresh_status(force=True)
@@ -187,6 +204,7 @@ class RoomStatus:
                     host.start_tile(tile)         # 已在取流的格子继续等待，不重复请求
         just_went_live: list = []
         filter_changed = False
+        association_changed = False
         for item in host.sidebar._items:            # noqa: SLF001
             room_id = str(item.room.get("room_id"))
             info = status.get(room_id)
@@ -194,6 +212,10 @@ class RoomStatus:
                 continue
             was_live = item_was_live[item]
             item.room["live_known"] = info.get("live_known", True)
+            resolved = info.get("resolved_room_id")
+            if item.room.get("follow_account_ref") and resolved and resolved != item.room.get("resolved_room_id"):
+                item.room["resolved_room_id"] = resolved
+                association_changed = True
             if info["title"]:
                 if info["title"] != item.room.get("title") and host.sidebar.filter_text:
                     filter_changed = True
@@ -252,6 +274,8 @@ class RoomStatus:
             host.sync_danmaku()
         if filter_changed:
             host.sidebar.refresh_filter()
+        if association_changed:
+            host._save_timer.start()
         if just_went_live:                  # 排完再播动效：水滴落在卡片的新位置上
             host.sidebar.play_live_alerts(just_went_live)
             rooms = [dict(item.room) for item in just_went_live]

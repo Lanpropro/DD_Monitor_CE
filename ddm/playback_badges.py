@@ -30,6 +30,16 @@ def _badge_font() -> QFont:
     font.setPixelSize(theme.FONT_CONTROL)
     return font
 
+def _top_badge_color(badge, dark, light):
+    return QColor(dark) if badge.property('transparentPlaybackBadge') else theme.overlay_color(dark, light)
+
+
+def _top_badge_backing(badge):
+    if badge.property('transparentPlaybackBadge'):
+        return QColor(*theme.VIDEO_CONTROL_BACKING)
+    return theme.overlay_color('#15171c', '#F7F9FC')
+
+
 class StreamBadge(BadgeSurface):
     """画面左上角的浮标：左侧同心圆环，右边是 LIVE 和直播间人数。"""
 
@@ -103,30 +113,33 @@ class StreamBadge(BadgeSurface):
 
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(self.badge_path, theme.overlay_color("#15171c", "#F7F9FC"))
+        painter.fillPath(self.badge_path, _top_badge_backing(self))
         dot = HOLE_MARGIN + HOLE_SIZE / 2
         center = QPointF(dot, BADGE_HEIGHT / 2)
         painter.setPen(QPen(QColor("#7b828c"), 2))
         painter.setBrush(Qt.NoBrush)
         painter.drawEllipse(center, HOLE_SIZE / 2 - 1, HOLE_SIZE / 2 - 1)
-        painter.setBrush(theme.overlay_color("#fb7299", "#B93665") if self.live else QColor("#7b828c"))
+        painter.setBrush(_top_badge_color(self, "#fb7299", "#B93665") if self.live else QColor("#7b828c"))
         painter.setPen(Qt.NoPen)
         painter.drawEllipse(center, 4.5, 4.5)
         font = _badge_font()
         painter.setFont(font)
         metrics = QFontMetrics(font)
         x = float(HOLE_MARGIN * 2 + HOLE_SIZE + 6)
-        painter.setPen(theme.overlay_color("#fb7299", "#B93665"))
+        painter.setPen(_top_badge_color(self, "#fb7299", "#B93665"))
         painter.drawText(QRectF(x, 0, 120, BADGE_HEIGHT),
                          int(Qt.AlignVCenter | Qt.AlignLeft), self._text())
         if self.live and self.viewers:
             x += metrics.horizontalAdvance(self._text()) + 8
-            painter.setPen(theme.overlay_color("#e6e9ef", "#202630"))
+            painter.setPen(_top_badge_color(self, "#e6e9ef", "#202630"))
             painter.drawText(QRectF(x, 0, 120, BADGE_HEIGHT),
                              int(Qt.AlignVCenter | Qt.AlignLeft), self.viewers)
 
+    def danmaku_mask_key(self):
+        return self._text(), self.viewers, theme.FONT_DEFAULT, theme.FONT_CONTROL
+
 class TimeBadge(BadgeSurface):
-    """画面右下角的直播时长浮标（和 LIVE 浮标同款样式）。"""
+    """直播间标题旁的时长浮标。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -154,10 +167,13 @@ class TimeBadge(BadgeSurface):
 
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(self.badge_path, theme.overlay_color("#15171c", "#F7F9FC"))
-        painter.setPen(theme.overlay_color("#d7dbe2", "#4A5565"))
+        painter.fillPath(self.badge_path, _top_badge_backing(self))
+        painter.setPen(_top_badge_color(self, "#eef1f5", "#4A5565"))
         painter.setFont(_badge_font())
         painter.drawText(self.rect(), int(Qt.AlignCenter), self.text)
+
+    def danmaku_mask_key(self):
+        return self.text, theme.FONT_DEFAULT, theme.FONT_CONTROL
 
 class PauseIndicator(BadgeSurface):
     """Static pause glyph above the native video, with no visible status text."""
@@ -210,6 +226,7 @@ class LoadingIndicator(BadgeSurface):
         self._mask_path = QPainterPath()
         self._presentation_scale = 1.0
         self.ad_waiting = False
+        self.ad_remaining = None
         self._ad_icon = None
         self._content = QWidget(self)
         self._content.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -233,7 +250,14 @@ class LoadingIndicator(BadgeSurface):
 
     def natural_size(self) -> QSize:
         if self.ad_waiting:
-            return QSize(128, 46)
+            width = 128
+            if self.ad_remaining is not None:
+                metrics = QFontMetrics(self._ad_detail_font())
+                # Keep the pill in place as the countdown passes 100 or 10.
+                text_width = max(metrics.horizontalAdvance("其实是广告 · 剩 888 秒"),
+                                 metrics.horizontalAdvance(self._ad_detail_text()))
+                width = max(width, 52 + text_width + 16)
+            return QSize(width, 46)
         self._content.ensurePolished()
         return self._content.sizeHint()
 
@@ -241,6 +265,7 @@ class LoadingIndicator(BadgeSurface):
         if self.ad_waiting == active:
             return False
         self.ad_waiting = active
+        self.ad_remaining = None
         if active:
             if self._ad_icon is None:
                 self._ad_icon = QPixmap(os.path.join(ASSETS_DIR, "ad_wait_tv.png"))
@@ -249,6 +274,32 @@ class LoadingIndicator(BadgeSurface):
         self._sync_size()
         self.update()
         return True
+
+    def set_ad_remaining(self, seconds: int | None) -> bool:
+        """Redraw the official countdown; return whether the owner must recenter the badge."""
+        if not self.ad_waiting:
+            return False
+        seconds = seconds if type(seconds) is int and seconds >= 0 else None
+        if self.ad_remaining == seconds:
+            return False
+        before = self.natural_size()
+        self.ad_remaining = seconds
+        resized = before != self.natural_size()
+        if resized:
+            self._sync_size()
+        self.update()
+        return resized
+
+    def _ad_detail_font(self):
+        font = QFont(self._text.font())
+        font.setPixelSize(10)
+        font.setWeight(QFont.Medium)
+        return font
+
+    def _ad_detail_text(self):
+        if self.ad_remaining is None:
+            return "其实是广告"
+        return f"其实是广告 · 剩 {self.ad_remaining} 秒"
 
     def set_text(self, text: str) -> None:
         if text == self._text.text():
@@ -342,11 +393,10 @@ class LoadingIndicator(BadgeSurface):
         painter.setFont(font)
         painter.setPen(theme.overlay_color('#EDF0F4', '#292F3B'))
         painter.drawText(QRectF(52, 9, 60, 15), Qt.AlignLeft | Qt.AlignVCenter, "少女祈祷中")
-        font.setPixelSize(10)
-        font.setWeight(QFont.Medium)
-        painter.setFont(font)
+        painter.setFont(self._ad_detail_font())
         painter.setPen(theme.overlay_color('#A5ACB8', '#566173'))
-        painter.drawText(QRectF(52, 25, 60, 13), Qt.AlignLeft | Qt.AlignVCenter, "其实是广告")
+        detail_width = self.natural_size().width() - 52 - 16
+        painter.drawText(QRectF(52, 25, detail_width, 13), Qt.AlignLeft | Qt.AlignVCenter, self._ad_detail_text())
 
     def paintEvent(self, event):
         if sys.platform == 'win32' and QApplication.platformName() == 'windows':
@@ -417,15 +467,18 @@ class TitleBadge(BadgeSurface):
 
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(self.badge_path, theme.overlay_color("#15171c", "#F7F9FC"))
+        painter.fillPath(self.badge_path, _top_badge_backing(self))
         metrics = self.fontMetrics()
         x = 10
-        painter.setPen(theme.overlay_color("#eef1f5", "#202630"))
+        painter.setPen(_top_badge_color(self, "#eef1f5", "#202630"))
         painter.drawText(QRectF(x, 0, self.width(), BADGE_HEIGHT),
                          int(Qt.AlignVCenter | Qt.AlignLeft), self._name_text)
         if self._title_text:
             x += metrics.horizontalAdvance(self._name_text)
-            painter.setPen(theme.overlay_color("#98a0ab", "#4A5565"))
+            painter.setPen(_top_badge_color(self, "#98a0ab", "#4A5565"))
             painter.drawText(QRectF(x, 0, self.width() - x, BADGE_HEIGHT),
                              int(Qt.AlignVCenter | Qt.AlignLeft),
                              " · " + self._title_text)
+
+    def danmaku_mask_key(self):
+        return self._name_text, self._title_text, self.font().key()

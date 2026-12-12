@@ -2,17 +2,31 @@
 from copy import deepcopy
 import os
 import sys
-from PySide6.QtCore import QTimer
+from weakref import WeakSet
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QDialog, QMessageBox
 from . import bili
 from . import config as config_module
 from . import theme
 
 
+def _display_account(provider, accounts):
+    backend = getattr(provider, 'playback_account', None)
+    if backend is not None:
+        if backend.status() != 'verified':
+            return None
+        read = getattr(backend, 'display_account', None)
+        info = read() if callable(read) else {}
+        name = info.get('uname') or (provider.label or provider.kind) + ' · 已登录'
+        return {'uname': name, 'uid': info['uid']} if info.get('uid') else {'uname': name}
+    return accounts.get(provider.kind)
+
+
 class AppAccounts:
     def __init__(self, host):
         self.host = host
         self._bili_profile_generation = None
+        self._display_backends = WeakSet()
 
     def follow_platforms(self) -> dict:
         host = self.host
@@ -31,12 +45,12 @@ class AppAccounts:
         host = self.host
         choices = [] if bili.SESSION_DATA else ["B站"]
         return choices + [label for label, p in host._account_platforms().items()
-                          if p.kind not in host._accounts or host._accounts[p.kind].get("_login_expired")]
+                          if not (account := _display_account(p, host._accounts)) or account.get("_login_expired")]
 
     def account_platforms(self) -> dict:
         host = self.host
         return {p.label or p.kind: p for p in host.plugins.platforms.values()
-                if callable(getattr(p, "account_info", None))
+                if getattr(p, "playback_account", None) is not None or callable(getattr(p, "account_info", None))
                 and (getattr(p, "oauth_provider", "") or (
                     (getattr(p, "account_login_url", "") or p.follow_login_url)
                     and (getattr(p, "account_cookie_domain", "") or p.follow_cookie_domain)))}
@@ -44,13 +58,15 @@ class AppAccounts:
     def account_kind(self) -> str:
         host = self.host
         return "bilibili" if bili.SESSION_DATA else next(
-            (p.kind for p in host._account_platforms().values() if p.kind in host._accounts), "")
+            (p.kind for p in host._account_platforms().values() if _display_account(p, host._accounts)), "")
 
     def restore_platform_accounts(self) -> None:
         host = self.host
         if os.environ.get("DDM_NO_SAVE") != "1":
             from .account_store import AccountStore
             for platform in host._account_platforms().values():
+                if getattr(platform, 'playback_account', None) is not None:
+                    continue
                 try:
                     account = AccountStore(platform.kind).load_account()
                     if account.get("uid"):
@@ -109,22 +125,29 @@ class AppAccounts:
         if host._closing:
             return
         host.sidebar.can_login_other = bool(host._login_choices())
-        kinds = (["bilibili"] if bili.SESSION_DATA else []) + [
-            p.kind for p in host._account_platforms().values() if p.kind in host._accounts]
-        host.sidebar.logged_accounts = [(kind, host._accounts.get(kind, {"uname": "B站账号"}))
-                                       for kind in kinds]
+        logged = {"bilibili": host._accounts.get("bilibili", {"uname": "B站账号"})} if bili.SESSION_DATA else {}
+        for provider in host._account_platforms().values():
+            backend = getattr(provider, 'playback_account', None)
+            changed = getattr(backend, 'displayChanged', None)
+            if changed is not None and backend not in self._display_backends:
+                changed.connect(host._render_account, Qt.QueuedConnection)
+                self._display_backends.add(backend)
+            info = _display_account(provider, host._accounts)
+            if info:
+                logged[provider.kind] = info
+        host.sidebar.logged_accounts = list(logged.items())
         for account_kind, info in host.sidebar.logged_accounts:
             if "_pixmap" not in info:
                 info["_pixmap"] = load_cached_avatar(info.get("face") or "")
             if load_avatar:
                 host._load_account_avatar(account_kind, info)
-        kind = host._account_kind()
+        kind = next(iter(logged), '')
         if not kind:
             host.sidebar.clear_account()
             from .online_ui import set_update_dot
             set_update_dot(host.sidebar.account_row, False)
             return
-        account = host._accounts.get(kind, {"uname": "B站账号"})
+        account = logged[kind]
         name = account.get("uname") or str(account.get("uid") or "已登录")
         face = account.get("face") or ""
         if "_pixmap" not in account:
@@ -208,6 +231,9 @@ class AppAccounts:
     def logout(self, kind=None) -> None:
         host = self.host
         kind = kind or host.sidebar.account_row.platform or "bilibili"
+        if getattr(host.plugins.platforms.get(kind), 'playback_account', None) is not None:
+            self.open_account_dialog(host._account_dialog_platforms(), platform_kind=kind, logout_playback=True)
+            return
         if kind == "bilibili":
             bili.set_sessdata("")
             host.state["sessdata"] = ""
@@ -242,11 +268,13 @@ class AppAccounts:
                                   reauthenticate=reauthenticate)
 
     def open_account_dialog(self, providers, *, import_follows=False, platform_kind="bilibili",
-                             reauthenticate=False):
+                             reauthenticate=False, logout_playback=False):
         host = self.host
         from .account_dialog import AccountPlatformDialog
         dialog = AccountPlatformDialog(host, providers, import_follows=import_follows,
                                        platform_kind=platform_kind, reauthenticate=reauthenticate)
+        if logout_playback:
+            QTimer.singleShot(0, dialog.page, dialog.page.start_logout)
         try:
             result = dialog.exec()
             selected = dialog.rooms

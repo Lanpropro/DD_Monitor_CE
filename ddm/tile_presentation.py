@@ -1,6 +1,6 @@
 """Tile presentation; mutable state and Qt ownership stay with Tile."""
 import sys
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QPainterPath, QPainterPathStroker, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
 from . import layouts, theme
@@ -148,6 +148,9 @@ class TilePresentation:
         visible_only = visible_only or host.property('pictureInPicture')
         if host._replay_view is not None:
             host._replay_view.sync_surface()
+        ad_preview = host.state_control.ad_preview
+        if ad_preview is not None:
+            ad_preview.arrange()
         host.video_danmaku.raise_()
         for corner in host.video_corners:
             if not visible_only or corner.isVisible():
@@ -156,6 +159,10 @@ class TilePresentation:
                        host.time_badge, host.spinner, host.pause_overlay, host.bottom):
             if not visible_only or widget.isVisible():
                 widget.raise_()
+        if host.volume_feedback.isVisible():
+            host.volume_feedback.raise_()
+        if ad_preview is not None and not ad_preview.button.isHidden():
+            ad_preview.button.raise_()
         host._update_quick_danmaku_mask()
         wall = host.parentWidget()
         quick_layer = getattr(wall, "_quick_danmaku_layer", None)
@@ -169,11 +176,22 @@ class TilePresentation:
 
     def update_quick_danmaku_mask(self) -> None:
         host = self.host
-        widgets = (host.controls, host.stream_badge, host.title_badge, host.time_badge,
-                   host.spinner, host.pause_overlay)
+        widgets = (host.spinner, host.pause_overlay, host.volume_feedback)
+        paths, translucent_badges = [], []
+        for badge in (host.stream_badge, host.title_badge, host.time_badge):
+            if badge.isVisible():
+                if badge.property('transparentPlaybackBadge'):
+                    translucent_badges.append(badge)
+                else:
+                    paths.append((badge, badge.badge_path))
+        # Qt-composited top buttons sit above the Quick window in native z-order.
+        if host.controls.isVisible() and not host.controls.qt_composited:
+            paths.extend((host.controls, path) for path in self.top_control_paths())
+        if host.state_control.ad_preview is not None:
+            widgets += (host.state_control.ad_preview.button,)
         if host.bottom.controls_exposed():
             widgets += (host.bottom,)
-        host.video_danmaku.update_quick_mask(widgets)
+        host.video_danmaku.update_quick_mask(widgets, paths=paths, translucent_badges=translucent_badges)
 
     def set_cover(self, pixmap: QPixmap | None) -> None:
         host = self.host
@@ -263,9 +281,10 @@ class TilePresentation:
         host._move_repaint_pending = host._interactive_resize
         queued = queued or host._interactive_resize
         for widget in (host.video_danmaku, host.stream_badge, host.title_badge, host.time_badge,
-                       host.controls, host.spinner, host.pause_overlay, host.bottom):
+                       host.controls, host.spinner, host.pause_overlay, host.volume_feedback, host.bottom):
             if widget.isVisible():
                 widget.update() if queued else widget.repaint()
+        self.refresh_fitted_corners()
         if host.video_caption is not None and host.video_caption.isVisible():
             host.video_caption.update()
         for widget in host.bottom.findChildren(QWidget):
@@ -278,14 +297,34 @@ class TilePresentation:
         return bool(not host.property('pictureInPicture')
                     and getattr(host.window(), 'settings', {}).get('windowed_transparent_controls', False))
 
+    def video_fit_active(self) -> bool:
+        host = self.host
+        if (not host._player_active or host.property('fullscreen') or host.property('pictureInPicture')
+                or host.state_control._showing_replay()):
+            return False
+        player = getattr(host.window(), 'players', {}).get(host)
+        return bool(getattr(player, 'video_fits_16_9', False))
+
+    def sync_video_fit(self) -> None:
+        if bool(self.host.property('videoAdapted')) != self.video_fit_active():
+            self.host._layout_areas()
+
     def layout_video_area(self) -> tuple[int, int]:
         host = self.host
         fullscreen = bool(host.property('fullscreen'))
         inset = 0 if fullscreen or (host.wall_seamless and not host.property('dropActive')) else 1
         reserved = inset if fullscreen or self.windowed_bar_over_video() else TILE_BAR_HEIGHT
         video_height = max(1, host.height() - reserved)
-        host.video.setGeometry(inset, inset, max(1, host.width() - inset * 2),
-                               max(1, video_height - inset))
+        area = QRect(inset, inset, max(1, host.width() - inset * 2), max(1, video_height - inset))
+        if host.property('videoAdapted'):
+            width, height = area.width(), area.height()
+            fit_width = min(width, max(1, round(height * 16 / 9)))
+            fit_height = min(height, max(1, round(width * 9 / 16)))
+            area = QRect(inset + (width - fit_width) // 2, inset + (height - fit_height) // 2,
+                         fit_width, fit_height)
+        host.video.setGeometry(area)
+        if host.volume_feedback.isVisible():
+            host.volume_feedback.center_in(host.video.geometry())
         return inset, video_height
 
     def layout_areas(self, *, visible_overlays_only=False) -> None:
@@ -294,6 +333,10 @@ class TilePresentation:
         if getattr(host, '_presentation_changing', False):
             return
         width, height = host.width(), host.height()
+        adapted = self.video_fit_active()
+        if bool(host.property('videoAdapted')) != adapted:
+            host.setProperty('videoAdapted', adapted)
+            _repolish(host)
         scale = 1.0
         if host._status_detail or host.spinner.ad_waiting:
             natural = host.spinner.natural_size()
@@ -308,7 +351,12 @@ class TilePresentation:
             # windows out of the synchronous resize path while retaining video,
             # comments, SC, loading and pause presentation.
             host.bottom.hide()
+            host.controls.hide()
+            host.controls.set_fullscreen(False)
+            host.volume_feedback.set_over_video(True)
             host.video.setGeometry(host.rect())
+            if host.volume_feedback.isVisible():
+                host.volume_feedback.center_in(host.video.geometry())
             host.video_danmaku.setGeometry(host.rect())
             host._round_video()
             host.spinner.move(max(0, (width - host.spinner.width()) // 2),
@@ -327,6 +375,13 @@ class TilePresentation:
         if not fullscreen and windowed_overlay != host.bottom.windowed_overlay:
             host.bottom.hide()
         host.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
+        host.controls.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
+        overlay = fullscreen or windowed_overlay
+        for badge in (host.stream_badge, host.title_badge, host.time_badge):
+            if bool(badge.property('transparentPlaybackBadge')) != overlay:
+                badge.setProperty('transparentPlaybackBadge', overlay)
+                badge.refresh_theme()
+        host.volume_feedback.set_over_video(host.bottom.property('overVideo'))
         if not fullscreen:
             host._bar_clock.stop()
             host._bar_animation.stop()
@@ -334,18 +389,29 @@ class TilePresentation:
         inset, video_height = self.layout_video_area()
         host._round_video()
         self.layout_hover_badges()
-        host.spinner.move(max(0, (host.video.width() - host.spinner.width()) // 2),
-                          max(8, (video_height - host.spinner.height()) // 2))
-        host.pause_overlay.move(
-            max(0, (host.video.width() - host.pause_overlay.width()) // 2),
-            max(8, (video_height - host.pause_overlay.height()) // 2))
-        if fullscreen or windowed_overlay:
+        if adapted:
+            area = host.video.geometry()
+            for overlay in (host.spinner, host.pause_overlay):
+                overlay.move(area.x() + max(0, (area.width() - overlay.width()) // 2),
+                             area.y() + max(0, (area.height() - overlay.height()) // 2))
+        else:
+            host.spinner.move(max(0, (host.video.width() - host.spinner.width()) // 2),
+                              max(8, (video_height - host.spinner.height()) // 2))
+            host.pause_overlay.move(
+                max(0, (host.video.width() - host.pause_overlay.width()) // 2),
+                max(8, (video_height - host.pause_overlay.height()) // 2))
+        bar_x, bar_width = inset, max(1, width - inset * 2)
+        if adapted:
+            bar_x, bar_width = area.x(), area.width()
+            bottom = area.bottom() + 1
+            bar_y = max(area.y(), bottom - TILE_BAR_HEIGHT) if windowed_overlay else bottom
+            bar_height = min(TILE_BAR_HEIGHT, area.height()) if windowed_overlay else max(1, height - video_height - inset)
+        elif fullscreen or windowed_overlay:
             bar_y = height - TILE_BAR_HEIGHT - inset + round(TILE_BAR_HEIGHT * host._bar_progress)
             bar_height = TILE_BAR_HEIGHT
         else:
             bar_y, bar_height = video_height, max(1, height - video_height - inset)
-        host.bottom.set_tile_geometry(inset, bar_y, max(1, width - inset * 2), bar_height)
-        host._layout_time_badge()
+        host.bottom.set_tile_geometry(bar_x, bar_y, bar_width, bar_height)
         host.video_danmaku.setGeometry(host.video.geometry())
         if host.video_caption is not None:
             host.video_caption.sync_geometry()
@@ -372,10 +438,10 @@ class TilePresentation:
 
     def layout_hover_badges(self) -> None:
         host = self.host
-        host.stream_badge.move(10, 8)
+        origin = host.video.pos() if host.property('videoAdapted') else host.rect().topLeft()
+        host.stream_badge.move(origin.x() + 10, origin.y() + 8)
         host._layout_controls()
         self.layout_status_badges()
-        host.time_badge.setVisible(host._elapsed_visible())
 
     def layout_status_badges(self) -> None:
         host = self.host
@@ -387,25 +453,28 @@ class TilePresentation:
         # 浮标的宽度和显隐只由 _sync_stream_badge() 决定 —— 别在这里再写一套
         # 「if overlay: setVisible(...)」，那样 overlay 收起来时它就不受控了
         # （放不下的浮标会一直露着，压住右上角控制条）。
-        host._sync_stream_badge()
-        # 标题浮标紧跟在 LIVE 右边，剩下的宽度让给控制条那一行
-        controls_left = (video_right - 10
-                         if host.controls.y() > 20 else host.controls.x())
-        title_left = host.stream_badge.x() + host.stream_badge.width() + 6
-        room = max(0, controls_left - title_left - 8)
-        show_title = (bool(host.room.get("uname")) and room >= 110 and host._overlay_visible
-                      and not host.property("pictureInPicture"))
+        show_stream = host._sync_stream_badge()
+        gap = 6
+        row_y = host.stream_badge.y()
+        controls = host.controls.layout_rect
+        controls_left = video_right - 10 if controls.y() - row_y > 12 else controls.x()
+        limit = controls_left - 8
+        x = host.stream_badge.x() + (host.stream_badge.width() + gap if show_stream else 0)
+        room = limit - x
+        min_title_width = 110
+        elapsed = host._elapsed_visible()
+        show_title = (bool(host.room.get('uname')) and room >= min_title_width
+                      and host._overlay_visible and not host.property('pictureInPicture'))
         if show_title:
-            host.title_badge.set_max_width(room)
-            host.title_badge.move(title_left, 8)
+            alongside_time = room - host.time_badge.width() - gap
+            host.title_badge.set_max_width(alongside_time if elapsed and alongside_time >= min_title_width else room)
+            host.title_badge.move(x, row_y)
+            x += host.title_badge.width() + gap
         host.title_badge.setVisible(show_title)
-
-    def layout_time_badge(self) -> None:
-        host = self.host
-        video_right = host.video.geometry().right() + 1
-        bottom = min(host.video.geometry().bottom() + 1, host.bottom.layout_top)
-        host.time_badge.move(max(10, video_right - host.time_badge.width() - 10),
-                             max(8, bottom - host.time_badge.height() - 10))
+        show_time = elapsed and x + host.time_badge.width() <= limit
+        if show_time:
+            host.time_badge.move(x, row_y)
+        host.time_badge.setVisible(show_time)
 
     def sync_stream_badge(self) -> bool:
         """收窄 / 显隐 LIVE 浮标，让它和右上角的控制条在同一行站得下。
@@ -425,12 +494,19 @@ class TilePresentation:
         一直保持默认的可见。
         """
         host = self.host
-        room = host.width() - 10 - host.controls.width() - 12 - 10
+        width = host.video.width() if host.property('videoAdapted') else host.width()
+        room = width - 10 - host.controls.width() - 12 - 10
         host.stream_badge.set_compact(host.stream_badge.full_width() > room)
         visible = (not host.property('pictureInPicture') and host._overlay_visible and bool(host.room.get("room_id"))
                    and host.stream_badge.width() <= room)
         host.stream_badge.setVisible(visible)
         return visible
+
+    def refresh_fitted_corners(self) -> None:
+        if self.host.property('videoAdapted'):
+            for corner in self.host.video_corners:
+                if corner.isVisible():
+                    corner.refresh_backdrop()
 
     def round_video(self) -> None:
         """视频窗口的圆角遮罩。
@@ -442,15 +518,20 @@ class TilePresentation:
         """
         host = self.host
         square_corners = bool(host.wall_seamless or host.property('fullscreen') or host.property('pictureInPicture'))
+        adapted = bool(host.property('videoAdapted'))
         host.video.square_corners = square_corners
         host.video_danmaku.set_quick_rounded(not square_corners)
-        for index, corner in enumerate(host.video_corners):
-            corner.move(host.video.x() if index == 0 else
-                        host.video.geometry().right() - corner.width() + 1, host.video.y())
-            corner.setVisible(not square_corners)
-        round_bottom = host.bottom.windowed_overlay
+        if adapted and not square_corners and len(host.video_corners) == 2:
+            from .video_surface import VideoCorner
+            host.video_corners += (VideoCorner(host, bottom=True),
+                                   VideoCorner(host, right=True, bottom=True))
+        area = host.video.geometry()
+        for corner in host.video_corners:
+            corner.align_to_video(area, fitted=adapted)
+            corner.setVisible(not square_corners and (adapted or not corner.bottom))
+        round_bottom = adapted or host.bottom.windowed_overlay
         key = (host.video.width(), host.video.height(), host.devicePixelRatioF(),
-               square_corners, round_bottom, int(host.video.internalWinId()))
+               square_corners, round_bottom, adapted, int(host.video.internalWinId()))
         if key == host._video_mask_key and not host.video.mask().isEmpty():
             host._update_quick_danmaku_mask()
             return
@@ -465,14 +546,16 @@ class TilePresentation:
                 bottom = QPainterPath()
                 bottom.addRect(QRectF(0, max(0, host.video.height() - 9), host.video.width(), 9))
                 path = path.united(bottom)
-            # Leave one physical pixel under the alpha-blended corner edge.
-            stroke = QPainterPathStroker()
-            stroke.setWidth(2 / host.devicePixelRatioF())
-            bounds = QPainterPath()
-            bounds.addRect(rect)
-            path = path.united(stroke.createStroke(path)).intersected(bounds)
-        host.video.setMask(QRegion(path.toFillPolygon().toPolygon()))
-        host.video_danmaku.setMask(host.video.mask())
+            if not adapted:
+                # Leave one physical pixel under the existing corner rim.
+                stroke = QPainterPathStroker()
+                stroke.setWidth(2 / host.devicePixelRatioF())
+                bounds = QPainterPath()
+                bounds.addRect(rect)
+                path = path.united(stroke.createStroke(path)).intersected(bounds)
+        clip = QRegion(path.toFillPolygon().toPolygon())
+        host.video.setMask(QRegion(rect.toAlignedRect()) if adapted else clip)
+        host.video_danmaku.setMask(clip)
         for corner in host.video_corners:
             corner.update()
         host._update_quick_danmaku_mask()
@@ -507,10 +590,16 @@ class TilePresentation:
             button.move(x, 0)
             x += button.width() + 6
         width = x - 6
-        host.controls.resize(width, theme.TILE_CONTROL_HEIGHT)
-        video_right = host.video.width() + 1
-        host.controls.move(max(10, video_right - width - 10), 8)
+        origin = host.video.pos() if host.property('videoAdapted') else host.rect().topLeft()
+        rect = QRect(origin.x() + max(10, host.video.width() + 1 - width - 10), origin.y() + 8,
+                     width, theme.TILE_CONTROL_HEIGHT)
+        moved = rect != host.controls.layout_rect
+        host.controls.set_tile_geometry(*rect.getRect())
         host._update_controls_mask()
+        host.controls.sync_windowed_visibility()
+        if moved and host._overlay_visible:
+            self.layout_status_badges()
+            host._update_quick_danmaku_mask()
 
     def refresh_overlay_masks(self) -> None:
         """所有原生浮层都要重新换算遮罩，文字不变时 Qt 不会自动更新它。"""
@@ -524,13 +613,24 @@ class TilePresentation:
                 widget.setMask(mask)
         host._layout_areas()
 
+    def top_control_paths(self):
+        host = self.host
+        for button in (host.quality_button, host.reload_button, host.close_button):
+            rect = QRectF(button.geometry())
+            if host.controls.property('overVideo'):
+                path = QPainterPath()
+                path.addRoundedRect(rect, theme.VIDEO_CONTROL_RADIUS, theme.VIDEO_CONTROL_RADIUS)
+                yield path
+            else:
+                yield continuous_path(rect, rect.height() / 2)
+
     def update_controls_mask(self) -> None:
         """裁掉原生控制窗口的矩形底，只留下三个圆角按钮的轮廓。"""
         host = self.host
         scale = host.controls.devicePixelRatioF()
         key = (tuple(button.geometry().getRect() for button in
                      (host.quality_button, host.reload_button, host.close_button)), scale,
-               int(host.controls.internalWinId()))
+               int(host.controls.internalWinId()), host.controls.property('overVideo'))
         if key == host._controls_mask_key and not host.controls.mask().isEmpty():
             return
         host._controls_mask_key = key
@@ -539,13 +639,17 @@ class TilePresentation:
             host.controls.clearMask()
         host._controls_mask_scale = scale
         region = QRegion()
-        for button in (host.quality_button, host.reload_button, host.close_button):
-            rect = QRectF(button.geometry())
-            path = QPainterPath()
-            radius = min(rect.height() / 2, theme.TILE_CONTROL_HEIGHT / 2)
+        for path in self.top_control_paths():
             # 原生底色只能按整数区域裁切；扩张轮廓会露出圆角外的黑色底层。
-            path.addPath(continuous_path(rect, radius))
             region = region.united(QRegion(path.toFillPolygon().toPolygon()))
+        if host.controls.property('overVideo'):
+            if host.controls.qt_composited:
+                # Qt's alpha surface supplies the smooth edge inside each button.
+                region = QRegion()
+                for button in (host.quality_button, host.reload_button, host.close_button):
+                    region |= QRegion(button.geometry())
+            host.controls.set_button_region(region)
+            return
         if (sys.platform == "win32" and QApplication.platformName() == "windows"
                 and host.controls.internalWinId()):
             # Let Qt paint the complete antialiased edge; clip the native backing

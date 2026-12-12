@@ -5,7 +5,8 @@ from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QWidget
 
 from . import theme
 from .avatar_widgets import AVATAR_COLORS
-from .ui import ElidedLabel, SettingsSlider, SettingsValueLabel, VolumeButton
+from .ui import ElidedLabel, SettingsValueLabel, VolumeButton
+from .playback_controls import VolumeSlider
 
 
 def _room_title(room, empty):
@@ -205,7 +206,7 @@ class TrayPreviewAudio(QWidget):
         self.name = ElidedLabel(parent=self)
         self.name.setMaximumWidth(100)
         self.mute = VolumeButton(self, size=24)
-        self.slider = SettingsSlider(self, fixed_width=False)
+        self.slider = VolumeSlider(self, fixed_width=False)
         self.slider.setRange(0, 100)
         self.slider.setMinimumWidth(60)
         self.value = SettingsValueLabel(parent=self)

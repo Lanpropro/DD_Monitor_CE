@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QInputMethodEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QKeySequenceEdit, QMessageBox, QPushButton
 from PySide6.QtTest import QTest
@@ -357,7 +357,7 @@ def check_snap_grid_and_other_presets(app):
         QApplication.sendEvent(wall, drop)
         return enter.isAccepted(), drop.isAccepted()
 
-    def begin_wall_drag(grab_point):
+    def begin_wall_drag(grab_point, *, show_dashes=True):
         local = first.mapFrom(wall, grab_point)
         QTest.mousePress(first, Qt.LeftButton, pos=local)
         moved = local + QPoint(18, 0)
@@ -365,8 +365,9 @@ def check_snap_grid_and_other_presets(app):
                             Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
         QApplication.sendEvent(first, event)
         assert session.active and session.ghost is None
-        assert wall.snap_grid.guide.isVisible()
-        assert len(wall.snap_grid.guide.units) == 16
+        assert wall.snap_grid.guide.isVisible() == show_dashes
+        if show_dashes:
+            assert len(wall.snap_grid.guide.units) == 16
 
     try:
         for group, base in (('弹幕布局', 'dm_pair'), ('竖屏布局', 'portrait_dm2')):
@@ -399,8 +400,18 @@ def check_snap_grid_and_other_presets(app):
                 tiles[1] = window._tile_of('702')
                 handles[1] = int(tiles[1].video.winId())
             assert wall.acceptDrops() and wall.visible_tiles() == tiles
-            units = snap_grid.geometry(count, layouts.even_cells(count, count),
-                                       wall._corner_area(), wall.grid.spacing())
+            defaults = layouts.even_cells(count, count)
+            for source, blocker in ((count, 2 * count), (1, 2)):
+                occupied = {source, blocker}
+                steps = snap_grid.ResizeSteps()
+                grown = steps.apply(count, defaults, source, 1, occupied)
+                assert grown[source] == (0, 0, 2, 2)
+                assert grown[blocker] == defaults[blocker]
+                assert snap_grid.validate(count, grown) == grown
+                shrunk = steps.apply(count, grown, source, -1, occupied)
+                assert shrunk[source] == defaults[source]
+                assert shrunk[blocker] == defaults[blocker]
+            units = snap_grid.geometry(count, defaults, wall._corner_area(), wall.grid.spacing())
             first, second = tiles
             first_cell = first.video.rect().center()
             assert wheel(first.video, first_cell, 120)
@@ -409,6 +420,17 @@ def check_snap_grid_and_other_presets(app):
             with patch.object(window, '_stop_tile') as stop, patch.object(window, 'start_tile') as start:
                 assert drop_room(TILE_MIME, '702', units[count * count - 1].center()) == (True, True)
                 assert second.geometry() == units[count * count - 1]
+                assert wheel(second.video, second.video.rect().center(), 120)
+                assert wall.layout_control.cell_of(second) == (count - 2, count - 2, 2, 2), (
+                    'An edge tile can grow up and left without leaving its current footprint')
+                if count == 4:
+                    assert wheel(second.video, second.video.rect().center(), 120)
+                    assert wall.layout_control.cell_of(second) == (1, 1, 3, 3)
+                    assert wheel(second.video, second.video.rect().center(), -120)
+                    assert wall.layout_control.cell_of(second) == (2, 2, 2, 2)
+                assert wheel(second.video, second.video.rect().center(), -120)
+                assert wall.layout_control.cell_of(second) == (count - 1, count - 1, 1, 1), (
+                    'Shrinking must return the edge tile to its original position')
                 assert wheel(first.video, first_cell, 120)
                 assert wall.snap_grid.cells()[0] == (0, 0, 2, 2)
                 wheel(first.video, first.video.rect().center(), -120, Qt.NoModifier)
@@ -421,6 +443,14 @@ def check_snap_grid_and_other_presets(app):
             editor = open_from('自定义布局', base)
             view = editor.preview
             before = view.draft
+            assert wheel(view, units[count * count - 1].center(), 120)
+            assert view.draft[1] == (count - 2, count - 2, 2, 2)
+            assert wheel(view, units[count * count - 1].center(), -120)
+            assert view.draft[1] == (count - 1, count - 1, 1, 1)
+            view.undo()
+            assert view.draft[1] == (count - 2, count - 2, 2, 2)
+            view.undo()
+            assert view.draft == before
             with patch.dict(window.shortcuts, {'layout_grow': 'Ctrl+Alt+WheelDown'}):
                 wheel(view, units[0].center(), 120)
                 assert view.draft == before
@@ -440,7 +470,8 @@ def check_snap_grid_and_other_presets(app):
             assert snapshot['layout']['ratios']['grid'][0] == (0, 0, 2, 2)
             assert set(room_presets.thumbnail_geometry(snapshot, wall.rect())) == {0, 1}
 
-        assert drop_room(TILE_MIME, '701', units[3].center()) == (False, False)
+        outside = QPoint(wall.rect().right() + 1, units[3].center().y())
+        assert drop_room(TILE_MIME, '701', outside) == (False, False)
         assert wall.snap_grid.cells()[0] == (0, 0, 2, 2), 'Moving a large tile cannot cross the grid edge'
 
         assert wheel(first.video, first.video.rect().center(), -120)
@@ -450,26 +481,51 @@ def check_snap_grid_and_other_presets(app):
                    first if first.geometry().contains(wall.mapFromGlobal(point)) else wall):
             begin_wall_drag(units[5].center())
             guide = wall.snap_grid.guide
-            assert guide.target == first.geometry()
+            assert guide.source == first.geometry() and guide.target is None
             session.position = wall.mapToGlobal(units[6].center())
             session._update_target()
-            assert guide.target == units[1].united(units[6])
+            assert guide.target == units[1].united(units[6]) and guide.action == 'outside'
             assert session.finish() and not guide.isVisible()
             assert first.geometry() == units[1].united(units[6])
 
             begin_wall_drag(units[6].center())
             session.position = wall.mapToGlobal(units[12].center())
             session._update_target()
+            assert guide.target == units[8].united(units[13]) and guide.action == 'outside'
+            outside = QPoint(units[12].center().x(), wall.rect().bottom() + 1)
+            session.position = wall.mapToGlobal(outside)
+            session._update_target()
             assert guide.target is None and guide.isVisible()
             session.cancel()
             assert not guide.isVisible()
             assert first.geometry() == units[1].united(units[6])
 
-            begin_wall_drag(units[6].center())
+            from ddm.settings_autosave_apply import apply_changes
+            key = 'show_custom_grid_drag_dashes'
+            apply_changes(window, {'settings': {key: False}})
+            assert window.current_state()['settings'][key] is False
+            begin_wall_drag(units[6].center(), show_dashes=False)
             session.position = wall.mapToGlobal(units[5].center())
+            expected = units[0].united(units[5])
+            with patch('ddm.snap_grid_guide.motion.enabled', return_value=True):
+                session._update_target()
+                assert guide.isVisible() and guide.target == expected
+                assert (guide.units, guide.source, guide.action) == ((), None, 'outside')
+                assert guide.accessibleName() == '外部换位'
+                assert guide._action_timer.isActive()
+                QTest.qWait(420)
+                assert not guide._action_timer.isActive()
+            image, scale = guide.grab().toImage(), guide.devicePixelRatioF()
+            capsule = QPoint(expected.center().x(), expected.top() + 20)
+            assert image.pixelColor(round(capsule.x() * scale), round(capsule.y() * scale)).alpha() > 200
+            corner_unit = units[15].topLeft() + QPoint(4, 2)
+            assert image.pixelColor(round(corner_unit.x() * scale), round(corner_unit.y() * scale)).alpha() == 0
+            center = expected.center()
+            assert image.pixelColor(round(center.x() * scale), round(center.y() * scale)).alpha() > 0
             assert session.finish() and not guide.isVisible()
-            assert first.geometry() == units[0].united(units[5])
+            assert first.geometry() == expected
             assert [int(tile.video.winId()) for tile in wall.tiles[:2]] == handles
+            apply_changes(window, {'settings': {key: True}})
 
             # A 2x2 source can swap with an edge 1x1 even where placing its footprint would overflow.
             first_rect, second_rect = first.geometry(), second.geometry()
@@ -482,19 +538,13 @@ def check_snap_grid_and_other_presets(app):
                 second.state_control.pending_grid_aspect = wall.layout_id
                 window._save_timer.stop()
                 begin_wall_drag(units[0].center())
-                assert not any(marker.isVisible() for marker in guide.swap_markers)
+                assert guide.source == first_rect and guide.target is None and not guide.action
                 session.position = wall.mapToGlobal(second_rect.center())
                 session._update_target()
-                assert guide.isVisible() and (guide.swap_source, guide.target) == (first_rect, second_rect)
-                for marker, rect in zip(guide.swap_markers, (first_rect, second_rect), strict=True):
-                    assert type(marker) is type(first.replace_room_button)
-                    assert marker.kind == first.replace_room_button.kind == 'replace'
-                    assert marker.size() == first.replace_room_button.size()
-                    assert marker.isVisible() and marker.geometry().center() == rect.center()
-                    assert marker.focusPolicy() == Qt.NoFocus and marker.testAttribute(Qt.WA_TransparentForMouseEvents)
+                assert guide.isVisible() and (guide.source, guide.target, guide.action) == (first_rect, second_rect, 'inside')
                 session.position = wall.mapToGlobal(units[0].center())
                 session._update_target()
-                assert guide.target == first_rect and not any(marker.isVisible() for marker in guide.swap_markers)
+                assert guide.source == first_rect and guide.target is None and not guide.action
                 session.position = wall.mapToGlobal(second_rect.center())
                 assert first.geometry() == first_rect and second.geometry() == second_rect
                 assert session.finish() and not guide.isVisible()
@@ -588,8 +638,11 @@ def check_snap_grid_and_other_presets(app):
             hit.return_value = first.video
             session.position = first.video.mapToGlobal(first.video.rect().center())
             session._update_target()
-            assert session.active and guide.isVisible() and guide.target is None
-            assert session.target in (None, wall), 'The video tile cannot take over the drag'
+            assert session.active and guide.isVisible() and guide.action == 'blocked'
+            assert not guide.secondary and session.target in (None, wall)
+            before = wall.snap_grid.cells()
+            assert not wall.snap_grid.drop(session.mime, wall.mapFromGlobal(session.position))
+            assert wall.snap_grid.cells() == before
             hit.return_value = wall
             destination = units[8].center()
             QTest.mouseRelease(wall, Qt.LeftButton, pos=destination)
@@ -798,6 +851,26 @@ def check_custom_grid_inheritance(app):
     print('PASS: inherited geometry, compact reset, setting persistence and editor precedence for custom grids')
 
 
+def check_snap_grid_collision_geometry():
+    from ddm import snap_grid, snap_grid_moves
+
+    tile = QRect(17, 39, 373, 207)
+    inside = snap_grid.internal_swap_area(tile)
+    assert abs(inside.width() * inside.height() - tile.width() * tile.height() / 2) < 1e-6
+    assert inside.center() == tile.toRectF().center()
+
+    source = (0, 0, 2, 2)
+    target = (0, 1, 2, 2)
+    obstacles = ((0, 2, 1, 1), (1, 2, 2, 1))
+    fixed = [(3, 2, 1, 2), (2, 0, 2, 1), (0, 3, 3, 1), (2, 1, 2, 1)]
+    assert snap_grid_moves.avoid(4, source, target, obstacles, fixed) == ((2, 2, 1, 1), (0, 0, 2, 1))
+    assert snap_grid_moves.avoid(4, source, target, obstacles, [*fixed, (2, 2, 1, 1)]) is None
+    assert snap_grid_moves.small_tile_exchange_areas(source, target, ((0, 2, 1, 1), (1, 2, 1, 1))) == (
+        (0, 2, 2, 1), (0, 0, 2, 1))
+    diagonal = ((1, 2, 1, 1), (2, 1, 1, 1), (2, 2, 1, 1))
+    assert snap_grid_moves.small_tile_exchange_areas(source, (1, 1, 2, 2), diagonal) is None
+
+
 def check_full_snap_grid_swaps(app):
     from PySide6.QtCore import QMimeData, QPointF
     from PySide6.QtGui import QDragEnterEvent, QDropEvent
@@ -856,7 +929,6 @@ def check_auto_portrait_owner_on_layout_switch(app):
             window.add_to_wall(rooms[0])
             window.add_to_wall(rooms[1])
             first, second = window._tile_of('801'), window._tile_of('802')
-            first.danmaku_button.setChecked(False)
             grid.apply_video_aspect(first, 9 / 16)
             grid.resize_tile(second, 1, height_only=True)
             assert wall.layout_control.cell_of(first) == (0, 0, size - 1, 1)
@@ -865,7 +937,6 @@ def check_auto_portrait_owner_on_layout_switch(app):
             window.room_placement.drop_room(first, '803', room=rooms[2])
             saved = json.loads(json.dumps(window.current_state()))
             assert saved['ui']['snap_grid_auto_portraits'] == {layout: {'0': '801'}}
-            assert saved['room_danmaku_switches']['801'] is False
         finally:
             window.close()
             app.processEvents()
@@ -886,8 +957,6 @@ def check_auto_portrait_owner_on_layout_switch(app):
                 assert wall.layout_control.cell_of(first) == (0, 0, size - 1 if legacy else 1, 1)
                 assert wall.layout_control.cell_of(second) == (0, 1, 2, 1)
                 assert not wall.snap_grid.auto_portrait_state()
-                assert first.danmaku_button.isChecked()
-                assert wall.room_danmaku_switches['801'] is False
             finally:
                 restored.close()
                 app.processEvents()
@@ -1164,6 +1233,7 @@ def main():
         check_snap_grid_and_other_presets(app)
         check_custom_grid_entry_and_double_click_order(app)
         check_custom_grid_inheritance(app)
+        check_snap_grid_collision_geometry()
         check_full_snap_grid_swaps(app)
         check_portrait_live_defaults(app)
         check_auto_portrait_owner_on_layout_switch(app)

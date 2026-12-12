@@ -1,6 +1,6 @@
 # 插件接口
 
-> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：1.1 ｜ 更新：2026-12-02 ｜ 读者：插件作者
+> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：1.1.x ｜ 更新：2026-12-11 ｜ 读者：插件开发者
 
 `context.retain_media_source(factory, prepared)` 将插件已准备的二进制媒体读取器交给播放器，返回随机路径的本机回环 HTTP 地址。读取器实现 `read(size)`、幂等 `close()`，可选 `network_speed()`；`factory(cancelled)` 为录制等额外消费者创建独立读取器，不共享消费位置。插件负责协议、分片和复用，宿主负责 HTTP 交付及停止生命周期。播放器切档、停止或插件卸载时关闭读取器；取消后未使用的地址也会清理。该接口不读取账号配置。
 
@@ -9,6 +9,16 @@
 画面墙取流时，平台的 `play_url` 或 `play_url_for_codec` 也可以声明可选的
 `on_ad_wait` 回调。插件在确认官网广告开始／结束时调用 `on_ad_wait(True/False)`，
 宿主在当前请求的播放格显示／清除广告提示。插件继续按原流程等待官网播放器进入正片。
+如官网显示广告剩余秒数，平台可额外声明 `on_ad_remaining`。在 `on_ad_wait(True)` 之后，
+通过此回调传入官网当前显示的非负整数。读不到数字时传 `None` 恢复普通广告提示。
+零秒仍显示广告提示，广告结束由 `on_ad_wait(False)` 通知。
+如可取得官网当前广告的公开 HTTPS 媒体地址，另可声明 `on_ad_media` 并传入
+`{"url": url, "position": seconds}`，其中位置是当前短片播放时间。广告源消失时传
+`None`。宿主收到有效来源后显示「正常播放」，用户点击后在当前格播放正在进行的广告。
+
+平台声明 `quality_options_are_exact = True` 时，取流失败后的画质菜单仍以 `room_quality_options` 返回的档位为准。返回空列表会清除旧菜单。旧配置中保存的「自动」在成功取流后显示为平台返回的实际档位，除非平台本身提供自动档。
+
+> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-11-16 ｜ 读者：插件作者
 
 ## 本页导航
 
@@ -30,6 +40,18 @@
 
 ## 独立浏览器账号与关注（配套开发接口）
 
+平台可声明 `playback_account` 管理监控室专属的官网播放会话。启用插件后，用户从侧栏账号菜单的「登录」或「登录其他平台」进入，在同一个登录窗口选择平台。已安装插件卡上的账号设置也可打开该平台页。打开账号页只查询状态，用户可在此发起登录、更换账号、取消等待和退出登录。
+
+`status()` 快速返回 `guest`（访客）、`saved`（已保留，待官网确认）、`verified`（已登录）或 `expired`（已失效）。`begin_login()`、`logout()` 在后台运行，`cancel_login()` 可在界面线程快速调用。宿主只比较 `identity_generation` 的会话代次。完成登录、换号或退出后，代次变化会通知正在播放的画面，并派发 `account.playback_session_changed` 事件，载荷为 `platform`。平台插件可调用 `context.open_platform_account(kind)` 请求打开该账号页。
+
+已确认登录的平台可通过 `display_account()` 返回当前账号用于显示的 `uname` 和 `uid`。后台重新确认身份或获取到显示信息时，可发出无参数 Qt 信号 `displayChanged` 更新账号栏。这个信号只触发界面刷新。
+
+`context.account_browser_directory()` 提供当前插件在监控室数据目录内的浏览器资料位置。开启 `DDM_NO_SAVE=1` 时返回 `None`，插件自行建立并回收临时资料。旧宿主缺少这个接口时，腾讯插件按访客播放。
+
+Windows 插件可提供 `begin_embedded_login(on_window, confirm_event, on_status)` 和 `owns_login_window(hwnd)` 来复用统一账号页。插件在后台启动专属官网登录窗口并回报其句柄，宿主在界面线程核验归属后挂载。用户点击「确认登录」后由插件确认官网状态；若状态未确认，插件可以用本次资料重新呈现窗口。取消或切换平台时释放本次窗口。
+
+需要在切档时沿用官网页面的平台可以实现 `release_playback_session(owner)`，并让 `play_url` 或 `play_url_for_codec` 接收可选的 `playback_session` 关键字参数。主页为每个格子的当前房间分配标识，切档时沿用，停止或换房时释放。并行格使用独立标识。
+
 平台可选提供`browser_login_url`、`browser_cookie_domains`、`browser_account_info(session, cancelled)`与`browser_follow_rooms(session, cancelled)`。
 以下浏览器登录选择仅适用于已提供上述能力的平台；未提供`browser_login_url`的插件继续使用原有OAuth或网页登录入口。宿主提供可选接口不代表当前安装的海外插件已经接入。
 宿主账号窗口在首次登录且本机已配置该平台的OAuth客户端时优先使用官方授权；未配置时提供无需开发者客户端的网页登录。已有OAuth或网页登录会话沿用原流程，网页登录页也保留OAuth高级入口。客户端配置损坏时仍可选择网页登录；离线检查不读取本机客户端配置。旧宿主忽略这些可选字段，继续使用原有OAuth能力。
@@ -41,6 +63,8 @@ YouTube和Twitch导入页提供“重新读取”，重新请求当前账号的�
 ## 录制服务 v1（配套开发接口）
 
 `Plugin.recording_settings_view(parent, controls)` 可提供完整的录制页内容。宿主采用首个返回 QWidget 的插件，并由原页面继续读取、重置和保存本体录制值。`controls` 提供已绑定状态的本体控件，以 `directory`、`browse`、`recording_enabled`、`lock_quality`、`min_free_stepper`、`format`、`codec`、`encoder`、`bitrate_stepper`、`fps`、`segment_stepper`、`replay_enabled`、`replay_scope`、`replay_max_stepper`、`replay_minutes_stepper` 为键。接管者须在返回的控件中安放这些输入，保证用户仍可编辑原设置。返回 `None` 时沿用下面的扩展方式。
+
+`segment_stepper` 是自动分段开关和时长输入的组合控件，插件按原键放置这一个控件。
 
 如果录制页提供 `parent.presentation_refresh_requested` 信号，插件保存界面选择后可调用其 `emit()`。宿主会保留当前本体录制值，重新调用录制页钩子并重建控件，原控件随后销毁。旧宿主将在下次打开设置时读取新的选择。
 
@@ -109,7 +133,7 @@ HLS 会话可生成含初始化段/断点的冻结 VOD 输入。`snapshot_info(p
 
 ### 源码、模板与安装副本的边界
 
-下文的运行时 `plugins_user/` 相对于当前数据目录。安装版默认位于当前用户的 AppData，便携版和源码版默认位于程序旁；在设置→软件更新→数据与存储迁移数据后，插件安装、更新及保存在当前数据目录的私有文件跟随新目录。插件自行写到固定程序路径的额外文件不会因此改变保存位置，具体以插件说明和实现为准。仓库中的源码及模板位置保持不变。
+下文的运行时 `plugins_user/` 相对于当前数据目录。安装版默认位于当前用户的 AppData，便携版和源码版默认位于程序旁；在设置 → 数据与存储迁移数据后，插件安装、更新及保存在当前数据目录的私有文件跟随新目录。插件自行写到固定程序路径的额外文件不会因此改变保存位置，具体以插件说明和实现为准。仓库中的源码及模板位置保持不变。
 
 通过软件安装 ZIP 时，每个插件自动生成 `.ddm-plugin-files.txt`，仅记录安装包中的文件；更新时保留旧记录并合并新版记录。主软件卸载时，勾选清除个人信息会按此记录删除插件文件，保留插件运行后生成或用户另行放入的未登记文件。尚无记录的旧插件仅清理入口和描述文件。
 

@@ -19,6 +19,16 @@ class PipPickerTests(unittest.TestCase):
     window = fixtures.MainNoticesTests.window
     close_window = fixtures.MainNoticesTests.close_window
 
+    def test_main_window_keeps_its_native_caption_when_theme_is_applied(self):
+        from ddm import theme
+        from ddm.window_chrome import WindowTitleBar
+
+        theme.apply(theme.mode())
+        window = self.window([], offscreen=True)
+        self.assertFalse(window.windowFlags() & Qt.FramelessWindowHint)
+        self.assertIsNone(window.findChild(WindowTitleBar, options=Qt.FindDirectChildrenOnly))
+        self.assertFalse(window.property('appWindowChrome'))
+
     def test_identical_automatic_and_custom_arrangements_fill_the_same_preview(self):
         from ddm.pip_composition import FREE_LAYOUT
 
@@ -364,7 +374,7 @@ class PipPickerTests(unittest.TestCase):
         dialog = pip.dialog
         self.assertFalse(dialog.parallel.isChecked())
         dialog.parallel.setChecked(True)
-        dialog.move_wall_streams.setChecked(False)
+        self.assertFalse(dialog.move_wall_streams.isChecked())
         dialog.checks['2'].setChecked(True)
         with patch.object(window, '_stop_tile', wraps=window._stop_tile) as stop:
             dialog.start.click()
@@ -414,10 +424,11 @@ class PipPickerTests(unittest.TestCase):
         moved, kept = wall.tiles[:2]
         pip.manage()
         dialog = pip.dialog
-        self.assertTrue(dialog.move_wall_streams.isChecked())
+        self.assertFalse(dialog.move_wall_streams.isChecked())
         self.assertFalse(dialog.move_wall_streams.isVisibleTo(dialog))
         dialog.parallel.setChecked(True)
         self.assertTrue(dialog.move_wall_streams.isVisibleTo(dialog))
+        dialog.move_wall_streams.setChecked(True)
         dialog.checks[1].setChecked(False)
         dialog.start.click()
         QTest.qWait(65)
@@ -434,6 +445,7 @@ class PipPickerTests(unittest.TestCase):
         self.assertIs(moved.parentWidget(), wall)
         self.assertFalse(moved.muted)
         self.assertEqual(pip.selected_choices(), [0])
+        self.assertTrue(pip.state()['move_wall_streams'])
 
         self.assertTrue(pip.start([0], parallel=True))
         QTest.qWait(65)
@@ -579,8 +591,8 @@ class PipPickerTests(unittest.TestCase):
                                              message='Paid message', price=30, time=120))
                     self.assertEqual([chat['id'] for chat in panel.super_chats._events], ['fixture-sc'])
 
-                    choices = ['1', '2'] if parallel else [0, 1]
-                    self.assertTrue(pip.start(choices, primary=choices[1], parallel=parallel))
+                    self.assertEqual([tile.room['room_id'] for tile in wall.tiles[:2]], ['1', '2'])
+                    self.assertTrue(pip.start([0, 1], primary=1, parallel=parallel))
                     QTest.qWait(60)
                     second = window._danmaku_clients['2']
                     self.assertIn(panel, pip.danmaku_panels.values())

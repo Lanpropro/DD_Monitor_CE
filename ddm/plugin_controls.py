@@ -1,4 +1,5 @@
 """Owned, platform-neutral controls in the tile bottom bar."""
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 import traceback
@@ -68,6 +69,8 @@ class TileControls:
         self.entries = []
         self._disposed = False
         self._panel = None
+        self._bottom_layout_batch_depth = 0
+        self._bottom_layout_pending = False
         self.widget = self._make_group(tile.bottom)
         self.recording_group = self._make_group(tile.bottom)
         self.spacer = QWidget(tile.bottom)
@@ -144,6 +147,25 @@ class TileControls:
         QApplication.sendEvent(editor, QKeyEvent(QEvent.KeyRelease, Qt.Key_Return, Qt.NoModifier))
         return True
 
+    @contextmanager
+    def batch_bottom_layout(self):
+        """Finish the first bar layout after all startup providers have received their room."""
+        self._bottom_layout_batch_depth += 1
+        try:
+            yield
+        finally:
+            self._bottom_layout_batch_depth -= 1
+            self._flush_bottom_layout()
+
+    def _flush_bottom_layout(self):
+        if self._bottom_layout_batch_depth or not self._bottom_layout_pending:
+            return
+        self._bottom_layout_pending = False
+        tile = self._tile()
+        if tile is not None and not self._disposed:
+            tile._bottom_layout_signature_value = None
+            tile._layout_bottom_controls()
+
     def invalidate(self):
         tile = self._tile()
         if tile is not None and not self._disposed:
@@ -152,8 +174,8 @@ class TileControls:
                 wall._sync_danmaku_controls()
             if self._panel is not None:
                 self.layout_panel()
-            tile._bottom_layout_signature_value = None
-            tile._layout_bottom_controls()
+            self._bottom_layout_pending = True
+            self._flush_bottom_layout()
 
     def set_panel(self, panel):
         """Move the same controls, keeping drafts and plugin ownership intact."""

@@ -36,11 +36,13 @@ def hovered(widget):
 
 
 def icon_color(button):
-    if button.property('dockRail') and active(button):
+    in_rail = button.property('dockRail')
+    if in_rail and active(button):
         color = theme.qcolor('#ffffff' if theme.is_light() else theme.BG)
     else:
-        accent = hovered(button) or (button.property('accentWhenChecked') and active(button))
-        color = theme.qcolor(theme.ACCENT if accent else theme.TEXT2)
+        highlighted = hovered(button) or (button.property('accentWhenChecked') and active(button))
+        accent = theme.LIGHT_INDICATOR_PINK if in_rail and theme.is_light() else theme.ACCENT
+        color = theme.qcolor(accent if highlighted else theme.TEXT2)
     if not button.isEnabled():
         color.setAlpha(90)
     return color
@@ -86,8 +88,12 @@ class DockFeedback(QObject):
         self.pose = REST
         self.button.update()
 
+    def _motion_enabled(self):
+        return (not self.keyboard and motion.enabled()
+                and (self.button.property('dockRail') or self.button.property('portraitDockMotion')))
+
     def hover(self, *, entering=False, animate=True):
-        allowed = animate and self.button.property('dockRail') and not self.keyboard and motion.enabled()
+        allowed = animate and self._motion_enabled()
         if self.has_speed_lines or self.has_part_motion:
             if not allowed or not self.button.isEnabled():
                 self.hover_animation.stop()
@@ -153,7 +159,7 @@ class DockFeedback(QObject):
         if self.has_speed_lines or self.has_part_motion:
             target = min(1.0, target)
         self.animation.stop()
-        if not self.button.property('dockRail') or self.keyboard or not motion.enabled():
+        if not self._motion_enabled():
             target, animate = 1.0, False
         if animate and self.button.isVisible() and self.scale != target:
             self.animation.setStartValue(self.scale)

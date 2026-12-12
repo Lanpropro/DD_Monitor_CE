@@ -30,10 +30,17 @@ class Pane:
     source: int = 0
     overlay: bool = False
     group: int = 0
+    locked: bool = False
 
     @property
     def label(self):
         return f'{self.kind} {self.number:02}'
+
+    def state(self):
+        data = asdict(self)
+        if not self.locked:
+            data.pop('locked')
+        return data
 
 
 def blank():
@@ -63,7 +70,7 @@ def problem(panes, *, draft=False):
         x, y, r, b = p.box
         if (p.kind not in ('画面', '弹幕') or type(p.number) is not int or p.number < 1
                 or type(p.source) is not int or type(p.overlay) is not bool
-                or type(p.group) is not int or p.group < 0
+                or type(p.group) is not int or p.group < 0 or type(p.locked) is not bool
                 or any(type(v) is not int for v in p.box)):
             return '格子数据无效'
         if p.kind == '画面' and (p.source or p.overlay) or p.source and p.source not in videos:
@@ -121,11 +128,17 @@ def new_numbers(panes, incoming):
 def duplicate(panes, indices, gap):
     """Place a selected copy below the originals. Overlaps can be resolved before saving."""
     selected = [panes[i] for i in sorted(indices)]
+    return paste_panes(panes, selected, gap, keep_sources=True)
+
+
+def paste_panes(panes, selected, gap, *, keep_sources):
     numbers = new_numbers(panes, selected)
+    sources = {p.number for p in panes if p.kind == '画面'} if keep_sources else set()
     last_group = max((p.group for p in panes), default=0)
     groups = {g: last_group + i for i, g in enumerate(sorted({p.group for p in selected if p.group}), 1)}
     copies = [replace(p, number=numbers[p.kind, p.number], group=groups.get(p.group, 0),
-                      source=numbers.get(('画面', p.source), p.source)) for p in selected]
+                      source=numbers.get(('画面', p.source), p.source if p.source in sources else 0))
+              for p in selected]
     _, top, _, bottom = bounds(copies)
     return [*panes, *translated(copies, range(len(copies)), 0, bottom-top+gap)]
 
@@ -142,7 +155,7 @@ def insert_style(panes, style, x, y):
 
 def encode_style(name, panes, aspect):
     return json.dumps({'version': 1, 'name': name, 'aspect': aspect,
-                       'panes': [asdict(p) for p in insert_style([], panes, 0, 0)]}, ensure_ascii=False)
+                       'panes': [p.state() for p in insert_style([], panes, 0, 0)]}, ensure_ascii=False)
 
 
 def read_style(raw):
@@ -239,6 +252,8 @@ def _scaled_box(box, edges, dx, dy, obstacles):
 def moved(panes, index, edges, dx, dy, proportional=False):
     """Move one pane, resize it proportionally, or drag a connected seam."""
     original = panes[index]
+    if original.locked:
+        return list(panes)
     boxes = [list(p.box) for p in panes]
     x, y, r, b = original.box
     if edges == 'move':
@@ -267,7 +282,7 @@ def moved(panes, index, edges, dx, dy, proportional=False):
                     for j, p in enumerate(panes):
                         key = (j, opposite)
                         a, z = p.box[along::2]
-                        if (key not in seam and not p.overlay and p.box[opposite] == level
+                        if (key not in seam and not p.overlay and not p.locked and p.box[opposite] == level
                                 and max(low, a) < min(high, z)):
                             seam.add(key)
                             pending.append(key)
@@ -296,7 +311,7 @@ def collapsed_slots(original, edited):
     result = []
     for p in edited:
         base = slots[p.kind, p.number]
-        result.append(replace(p, number=base.number, source=base.source, overlay=base.overlay))
+        result.append(replace(p, number=base.number, source=base.source, overlay=base.overlay, locked=base.locked))
     return result
 
 
@@ -333,7 +348,7 @@ class CollapsedLayout:
 
 def encode(name, pages, fitted=(), *, aspects=None, collapsed=None):
     data = {'version': 2, 'name': name, 'pages': {
-        d: [asdict(p) for p in pages[d]] for d in DIRECTIONS}}
+        d: [p.state() for p in pages[d]] for d in DIRECTIONS}}
     if fitted:
         data['fitted'] = sorted(fitted)
     if aspects:

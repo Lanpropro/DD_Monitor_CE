@@ -17,10 +17,20 @@ class SnapGridPreview(LayoutDraftPreview):
         self.occupied = {index for index, tile in enumerate(wall.tiles[:count])
                          if tile.room.get('room_id')} | set(bindings)
         self.chat_cells = set(bindings)
+        self._resize_steps = snap_grid.ResizeSteps()
         draft = snap_grid.with_occupied(ratios.get('grid', defaults), self.occupied)
         super().__init__(wall, base, draft, defaults, parent)
         self.setAccessibleName('拖动格子移动，使用自定义布局快捷键调整直播格大小')
         self.setToolTip(self.accessibleName())
+
+    def _remember(self, previous):
+        self._resize_steps.retain(self.draft)
+        super()._remember(previous)
+
+    def undo(self):
+        if self._history:
+            self._resize_steps.retain(self._history[-1])
+        super().undo()
 
     def ratios(self):
         return {'grid': self.draft} if self.draft != self.defaults else {}
@@ -87,11 +97,11 @@ class SnapGridPreview(LayoutDraftPreview):
         height_step = wheel_action_step(shortcuts, LAYOUT_HEIGHT_SHORTCUTS, modifiers, delta)
         if height_step:
             target = snap_grid.resize_height(self.count, cell, height_step)
+            self.draft = snap_grid.place(self.count, previous, index, target, self.occupied)
         elif step := wheel_action_step(shortcuts, LAYOUT_RESIZE_SHORTCUTS, modifiers, delta):
-            target = snap_grid.resize(self.count, cell, step)
+            self.draft = self._resize_steps.apply(self.count, previous, index, step, self.occupied)
         else:
             return super().wheelEvent(event)
-        self.draft = snap_grid.place(self.count, previous, index, target, self.occupied)
         self._remember(previous)
         self.update()
         event.accept()

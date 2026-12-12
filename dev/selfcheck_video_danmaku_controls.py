@@ -2,15 +2,16 @@
 import os
 from pathlib import Path
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 os.environ["DDM_NO_SAVE"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QWidget
 from ddm import config, theme
 from ddm.app import MainWindow
 from ddm.danmaku_lifecycle import DanmakuLifecycle
@@ -260,6 +261,8 @@ def check_controls(app):
 
 def check_overlay_mask(app):
     tile = Tile({"room_id": "1", "uname": "Mask regression", "live": True})
+    tile.setAttribute(Qt.WA_ShowWithoutActivating)
+    tile.move(-10000, -10000)
     tile.resize(900, 540)
     tile.show()
     app.processEvents()
@@ -276,6 +279,29 @@ def check_overlay_mask(app):
         alpha = lambda image, point: image.pixelColor(round(point.x() * scale),
                                                      round(point.y() * scale)).alpha()
         assert alpha(image, button_point) == 0
+        for light in (False, True):
+            with patch.object(theme, 'is_light', return_value=light):
+                tile._update_quick_danmaku_mask()
+                image = layer.set_group_mask.call_args.args[1]
+                for widget in (tile.stream_badge, tile.title_badge, tile.reload_button):
+                    assert widget.isVisible()
+                    corner = overlay.mapFromGlobal(widget.mapToGlobal(QPoint(widget.width() - 2, 1)))
+                    center = overlay.mapFromGlobal(widget.mapToGlobal(widget.rect().center()))
+                    assert alpha(image, center) == 0
+                    assert alpha(image, corner) == 255, ("弹幕应能经过顶部浮标与按钮的透明圆角",
+                                                         type(widget).__name__, light)
+                title = tile.title_badge
+                old_right = overlay.mapFromGlobal(title.mapToGlobal(QPoint(title.width() - 10,
+                                                                           title.height() // 2)))
+                tile.set_uname_title("A", "")
+                short = layer.set_group_mask.call_args.args[1]
+                assert alpha(short, old_right) == 255, "标题缩短后弹幕不能沿用旧遮罩"
+                tile.set_uname_title("Mask regression", "Changing the title while comments scroll")
+                long = layer.set_group_mask.call_args.args[1]
+                corner = overlay.mapFromGlobal(title.mapToGlobal(QPoint(title.width() - 2, 1)))
+                center = overlay.mapFromGlobal(title.mapToGlobal(title.rect().center()))
+                assert alpha(long, corner) == 255
+                assert alpha(long, center) == 0
         # Hiding controls does not change the cached video geometry.
         tile.set_controls_visible(False)
         hidden = layer.set_group_mask.call_args.args[1]
@@ -294,10 +320,103 @@ def check_overlay_mask(app):
             assert alpha(image, gap) == 255, "按钮之间的透明间隙不能裁掉弹幕"
             tile.set_controls_visible(False)
             assert alpha(layer.set_group_mask.call_args.args[1], button_point) == 255
+        tile.settings = {'windowed_transparent_controls': True}
+        tile.set_uname_title('MMMMMMMM', '')
+        tile.set_controls_visible(True)
+        image = layer.set_group_mask.call_args.args[1]
+        title = tile.title_badge
+        title_origin = overlay.mapFromGlobal(title.mapToGlobal(QPoint()))
+        material = 255 - theme.VIDEO_CONTROL_BACKING[-1]
+        assert alpha(image, title_origin + QPoint(title.width() // 2, 3)) == material
+        assert alpha(image, title_origin + QPoint(title.width() - 2, 1)) == 255
+        # At least some of the opaque glyph strokes still cover the comments.
+        assert min(alpha(image, title_origin + QPoint(x, y))
+                   for x in range(10, title.width() - 10) for y in range(5, title.height() - 4)) < material
+        tile.set_uname_title('WWWWWWWW', '')
+        assert layer.set_group_mask.call_args.args[1] != image, 'Glyph coverage must follow title changes'
+        tile.room['live_start_ts'] = 3600
+        tile._elapsed_timer.start()
+        with patch('ddm.tile_state.time.time', return_value=7200):
+            tile._refresh_elapsed()
+        assert tile.time_badge.isVisible()
+        time_origin = overlay.mapFromGlobal(tile.time_badge.mapToGlobal(QPoint()))
+        width = tile.time_badge.width()
+        image = layer.set_group_mask.call_args.args[1]
+        assert alpha(image, time_origin + QPoint(width // 2, 3)) == material
+        with patch('ddm.tile_state.time.time', return_value=10800):
+            tile._refresh_elapsed()
+        assert tile.time_badge.width() == width, 'This check needs equally wide timestamps'
+        assert layer.set_group_mask.call_args.args[1] != image, 'Equal-width time changes must refresh the glyph mask'
     finally:
         overlay._quick_layer, overlay._quick_group = None, None
         tile.close()
     print("PASS: hover mask restores after hide and preserves transparent control gaps")
+
+
+def check_native_transparent_top_controls(app, *, fullscreen=False):
+    if app.platformName() != 'windows':
+        return
+    import ctypes
+    from ctypes import wintypes
+    from ddm.video_danmaku_quick import QuickDanmakuLayer
+
+    owner = QWidget(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
+    owner.setAttribute(Qt.WA_ShowWithoutActivating)
+    owner.setGeometry(-10000, -10000, 900, 540)
+    owner.settings = {'windowed_transparent_controls': True}
+    tile = Tile({'room_id': '1', 'uname': 'Scrolling text', 'live': True}, owner)
+    tile.resize(owner.size())
+    tile.setProperty('fullscreen', fullscreen)
+    owner.show()
+    tile.set_video_active(True)
+    tile.set_controls_visible(True)
+    tile._control_hover_timer.stop()
+    layer = QuickDanmakuLayer(tile)
+    overlay = tile.video_danmaku
+    overlay._quick_requested = True
+    overlay.attach_quick_layer(layer)
+    group = overlay._quick_group
+    tile._update_quick_danmaku_mask()
+    try:
+        point = tile.reload_button.mapToGlobal(tile.reload_button.rect().center())
+        origin = overlay.mapFromGlobal(point)
+        texture = QImage(overlay.width(), 24, QImage.Format_ARGB32_Premultiplied)
+        texture.fill(Qt.red)
+        layer.add(group, texture, 0, origin.y() - 12, texture.width(), texture.height())
+        for _ in range(12):
+            app.processEvents()
+            time.sleep(.01)
+        tile._control_hover_timer.stop()
+        assert tile.controls.isVisible() and layer.window.isVisible()
+        layer.raise_()
+        user32 = ctypes.windll.user32
+        user32.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
+        user32.GetWindow.restype = wintypes.HWND
+        button_hwnd = int(tile.controls.winId())
+        above = user32.GetWindow(int(layer.window.winId()), 3)  # GW_HWNDPREV
+        while above and above != button_hwnd:
+            above = user32.GetWindow(above, 3)
+        assert above == button_hwnd, 'The native button window must stay above the comments'
+        layer_point = tile.mapFromGlobal(point)
+        assert layer.window.mask().contains(layer_point), 'The button rectangle must allow comments through'
+        frame = layer.window.grabWindow()
+        scale = layer.window.devicePixelRatio()
+        assert not frame.isNull()
+        def frame_alpha(point):
+            return frame.pixelColor(round(point.x() * scale), round(point.y() * scale)).alpha()
+
+        button_alpha = frame_alpha(layer_point)
+        assert button_alpha > 150
+        title = tile.title_badge
+        tint_point = tile.mapFromGlobal(title.mapToGlobal(QPoint(title.width() // 2, 3)))
+        tint_alpha = frame_alpha(tint_point)
+        assert 0 < tint_alpha < button_alpha, ('Quick must render through the title tint',
+                                                tint_point, layer_point, tint_alpha, button_alpha)
+    finally:
+        overlay._quick_layer = overlay._quick_group = None
+        layer.window.close()
+        owner.close()
+    print(f'PASS: native top buttons stay above live Quick pixels (fullscreen={fullscreen})')
 
 
 def check_outline_migration(app):
@@ -498,6 +617,8 @@ def main():
     check_text(app)
     check_controls(app)
     check_overlay_mask(app)
+    check_native_transparent_top_controls(app)
+    check_native_transparent_top_controls(app, fullscreen=True)
     check_outline_migration(app)
     check_independent_settings(app)
     check_recording_subscriptions()
