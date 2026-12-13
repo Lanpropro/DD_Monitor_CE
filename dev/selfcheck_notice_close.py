@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QEventLoop, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
@@ -159,6 +159,12 @@ class NoticeCloseTests(unittest.TestCase):
         image.fill(Qt.white)
         layer.add(group, image, 30, 60, 300, 24)
 
+        def wait_for_quick(ms):
+            # Let the render thread run Python callbacks while the GUI processes events.
+            loop = QEventLoop()
+            QTimer.singleShot(ms, loop.quit)
+            loop.exec()
+
         def in_mask(point):
             point = layer.window.mapFromGlobal(point)
             ratio = layer.window.devicePixelRatio()
@@ -181,7 +187,7 @@ class NoticeCloseTests(unittest.TestCase):
                 for notice in (first, second):
                     notice.show_message('Fixture', kind='live', persistent=True)
                     notice._motion.setCurrentTime(notice._motion.duration())
-                QTest.qWait(20)
+                wait_for_quick(20)
                 old_second = second.frameGeometry().center()
                 self.assertTrue(layer.window.isVisible())
                 self.assertFalse(in_mask(old_second))
@@ -200,7 +206,7 @@ class NoticeCloseTests(unittest.TestCase):
                 self.assertFalse(in_mask(second.frameGeometry().center()))
                 if closing != 'immediate':
                     self.assertEqual(old_second, second.frameGeometry().center())
-                    QTest.qWait(300)
+                    wait_for_quick(300)
                     self.assertFalse(in_mask(second.frameGeometry().center()))
                 self.assertTrue(in_mask(old_second), 'The vacated region must be available after reflow')
                 second.dismiss(animate=False)
