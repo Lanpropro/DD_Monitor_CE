@@ -109,6 +109,75 @@ def problem(panes, *, draft=False):
     return ''
 
 
+def _nearest_box(origin, size, obstacles, area, point=None):
+    """Find the closest free origin, optionally keeping the cursor inside the box."""
+    x, y = origin
+    w, h = size
+    left, top, right, bottom = 0, 0, SIZE - w, SIZE - h
+    if point is not None:
+        px, py = point
+        left, top = max(left, px - w), max(top, py - h)
+        right, bottom = min(right, px), min(bottom, py)
+    # A closest horizontal position either keeps x or touches a blocking edge.
+    starts = {max(left, min(x, right))}
+    for l, _, r, _ in obstacles:
+        starts.update((l - w, r))
+    best = None
+    for start in starts:
+        if not left <= start <= right:
+            continue
+        # Sweep the occupied vertical spans and project y into each gap.
+        spans = sorted((t, b) for l, t, r, b in obstacles if start < r and start + w > l)
+        low = top
+        for t, b in [*spans, (SIZE, SIZE)]:
+            high = min(bottom, t - h)
+            if low <= high:
+                row = max(low, min(y, high))
+                distance = ((start - x) * area[0]) ** 2 + ((row - y) * area[1]) ** 2
+                candidate = (distance, start, row)
+                if best is None or candidate < best:
+                    best = candidate
+            low = max(low, b)
+            if low > bottom:
+                break
+    if best is not None:
+        _, x, y = best
+        return x, y, x + w, y + h
+
+
+def obstacles(panes, index):
+    pane = panes[index]
+    return [p.box for i, p in enumerate(panes) if i != index and
+            (p.kind == pane.kind or not (p.overlay or pane.overlay))]
+
+
+def nearest_box(panes, index, area):
+    """Move one pane to a legal landing without resizing it or its neighbors."""
+    x, y, r, b = panes[index].box
+    return _nearest_box((x, y), (r - x, b - y), obstacles(panes, index), area)
+
+
+def room_box(panes, point, aspect, area):
+    """Preserve the default drop size when possible, then fit the gap under the cursor."""
+    ratio = (aspect or 16/9) / (area[0] / area[1])
+    obstacles = [p.box for p in panes if not p.overlay]
+    low, high = MIN_EDGE, 320
+    length = high
+    best = None
+    while low <= high:
+        w, h = round(length * min(1, ratio)), round(length * min(1, 1 / ratio))
+        origin = (point[0] - w // 2, point[1] - h // 2)
+        if min(w, h) < MIN_EDGE:
+            low = length + 1
+        elif box := _nearest_box(origin, (w, h), obstacles, area, point):
+            best = box
+            low = length + 1
+        else:
+            high = length - 1
+        length = (low + high) // 2
+    return best
+
+
 def remove(panes, index):
     deleted = panes[index]
     return [replace(p, source=0) if deleted.kind == '画面' and p.source == deleted.number else p
@@ -292,9 +361,8 @@ def moved(panes, index, edges, dx, dy, proportional=False):
         dy = max(-y, min(dy, SIZE - b))
         boxes[index] = [x + dx, y + dy, r + dx, b + dy]
     elif proportional or original.ratio_locked:
-        obstacles = [p.box for i, p in enumerate(panes) if i != index and
-                     (p.kind == original.kind or not (p.overlay or original.overlay))]
-        boxes[index] = _scaled_box(original.box, edges, dx, dy, obstacles, fixed_origin=original.locked)
+        boxes[index] = _scaled_box(original.box, edges, dx, dy, obstacles(panes, index),
+                                   fixed_origin=original.locked)
     else:
         target = [v + (dy if i % 2 else dx) if e in edges else v
                   for i, (v, e) in enumerate(zip(original.box, 'ltrb'))]

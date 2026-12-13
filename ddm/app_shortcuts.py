@@ -161,17 +161,22 @@ class AppShortcuts(QObject):
             return False
         modifiers = event.modifiers()
         snap_grid = getattr(host.wall, 'snap_grid', None)
-        if (not in_pip and modifiers and snap_grid is not None and snap_grid.interactive()
+        free = getattr(host.wall, 'free_page', None) is not None
+        if (not in_pip and modifiers and (free or snap_grid is not None and snap_grid.interactive())
                 and QApplication.activePopupWidget() is None):
             height_step = wheel_action_step(host.shortcuts, LAYOUT_HEIGHT_SHORTCUTS, modifiers, delta)
             step = height_step or wheel_action_step(host.shortcuts, LAYOUT_RESIZE_SHORTCUTS, modifiers, delta)
             if step:
                 point = host.wall.mapFromGlobal(event.globalPosition().toPoint())
-                if height_step and snap_grid.resize_danmaku_at(point, height_step):
-                    event.accept()
-                    return True
-                tile = next((tile for tile in host.wall.visible_tiles() if tile.geometry().contains(point)), None)
-                if tile is not None and snap_grid.resize_tile(tile, step, height_only=bool(height_step)):
+                if free:
+                    handled = (not event.buttons() and
+                               self._free_wheel(watched, point, step, bool(height_step)))
+                elif height_step and snap_grid.resize_danmaku_at(point, height_step):
+                    handled = True
+                else:
+                    tile = next((tile for tile in host.wall.visible_tiles() if tile.geometry().contains(point)), None)
+                    handled = tile is not None and snap_grid.resize_tile(tile, step, height_only=bool(height_step))
+                if handled:
                     event.accept()
                     return True
         change = volume_wheel_delta(event, host.settings, host.shortcuts)
@@ -194,6 +199,15 @@ class AppShortcuts(QObject):
         tile.adjust_volume(tile.volume + change)
         event.accept()
         return True
+
+    def _free_wheel(self, watched, point, step, height_only):
+        wall = self.host.wall
+        if (wall.fullscreen_tile is not None or wall._fullscreen_layout_pending
+                or wall.picture_in_picture_tiles is not None or wall._border_drag is not None
+                or QWidget.mouseGrabber() is not None or QApplication.activeModalWidget() is not None
+                or not (watched is wall or wall.isAncestorOf(watched))):
+            return False
+        return wall.layout_control.wheel_free_at(point, step, height_only)
 
     def _tile_plugin_shortcut(self, watched, event):
         active = QApplication.activeWindow()

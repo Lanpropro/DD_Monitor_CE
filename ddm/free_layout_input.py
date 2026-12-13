@@ -65,22 +65,25 @@ class DrawingWallInput(QObject):
             self.cancel()
             return False
         if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
-            if not (watched is self.wall or self.wall.isAncestorOf(watched)):
-                return False
+            control = watched
+            button = False
+            while control is not self.wall:
+                if control is None or (control.isWindow() and not isinstance(control.parentWidget(), Tile)):
+                    return False
+                button |= isinstance(control, self.CONTROLS)
+                control = control.parentWidget()
             point = event.globalPosition().toPoint()
             handle = self.editing.handle
             if watched is handle:
                 target = (handle.cell, 'move')
             else:
-                control = watched
-                while control is not self.wall:
-                    if isinstance(control, self.CONTROLS):
-                        return False
-                    control = control.parentWidget()
                 target = self.hit(point)
                 if target is None:
                     return False
-            self.press = (point, *target, self.editing.canvas.tool)
+                # Reserve just the corner grip. The rest of a playback button stays clickable.
+                if button and (len(target[1]) != 2 or not self.editing.presentation.panes[target[0]].can_drag(target[1])):
+                    return False
+            self.press = (point, *target, self.editing.canvas.tool, watched is handle)
             self.wall.setFocus(Qt.MouseFocusReason)
             self.wall.grabMouse()
             return True
@@ -97,12 +100,16 @@ class DrawingWallInput(QObject):
             return True
         if kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
             point = event.globalPosition().toPoint()
-            cell, brush = self.press[1], self.press[3]
+            origin, cell, _, brush, handle = self.press
             self.begin_drag_if_needed(point)
             self.press = None
             if self.borders.drag is not None:
                 self.borders.set_resize_modifiers(event.modifiers())
                 self.borders.finish(self.wall, point)
+            elif handle and (point - origin).manhattanLength() < QApplication.startDragDistance():
+                self.release_grab()
+                self.editing.open_lock_menu()
+                return True
             else:
                 self.editing.select_border(cell)
             self.release_grab()
@@ -111,12 +118,10 @@ class DrawingWallInput(QObject):
         return False
 
     def begin_drag_if_needed(self, point):
-        origin, cell, edges, _brush = self.press
+        origin, cell, edges, _brush, _handle = self.press
         if (self.borders.drag is None and self.editing.presentation.panes[cell].can_drag(edges)
                 and (point - origin).manhattanLength() >= QApplication.startDragDistance()):
             self.borders.begin_free(self.wall, cell, edges, origin)
-            if self.borders.drag is not None:
-                self.editing.canvas.hide()
 
     def owns_key(self, watched):
         host = self.editing.editor.host

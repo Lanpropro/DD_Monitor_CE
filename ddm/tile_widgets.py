@@ -506,7 +506,7 @@ class Tile(QFrame):
         if session is not None:
             if grid is not None:
                 grid.mark_drag(mime, self, start)
-            session.start(self, mime, QPixmap(), QPoint(), event.globalPosition().toPoint())
+            session.start(self, mime, QPixmap(), start, event.globalPosition().toPoint())
             return
         drag = QDrag(self)
         drag.setMimeData(mime)
@@ -890,6 +890,7 @@ class Tile(QFrame):
             if self.property('roomDropOnly'):
                 return
             menu = QMenu(self)
+            self.menu_control.add_layout_action(menu)
             menu.addAction("切换为弹幕", self.paneEditRequested.emit).setData('switch_danmaku')
             from .tile_menu import arrange_menu
             arrange_menu(menu, self._video_danmaku_global_settings.get('tile_context_menu'))
