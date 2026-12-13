@@ -6,7 +6,8 @@ from PySide6.QtGui import QColor, QFont, QKeySequence, QLinearGradient, QPainter
 from PySide6.QtWidgets import QWidget
 
 from . import motion, theme
-from .free_layout import DEFAULT_GRID, SIZE, Pane, bounds, grid_marks, insert_style, members, moved, problem, translated
+from .free_layout import (DEFAULT_GRID, SIZE, Pane, bounds, grid_marks, insert_style, members, moved,
+                          problem, room_box, translated)
 from .free_layout_rooms import ROOM_MIME, paint_room_identity
 from .free_layout_wall import FreePage
 from .shortcut_actions import DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS
@@ -348,17 +349,22 @@ class LayoutCanvas(QWidget):
         painter.drawRoundedRect(rect, 6, 6)
 
     def room_target(self, pos):
-        for i, pane in enumerate(self.panes):
+        panes = self.panes
+        for index, pane in enumerate(panes):
             if pane.kind == '画面' and self.tile_rect(pane.box).contains(pos):
-                return self.panes, i
-        x, y = self.units(pos)
-        ratio = (self.drag_aspect or 16/9) / (self.frame().width() / self.frame().height())
-        # Bound the longer side in board units, independent of the stream's pixel count.
-        w, h = round(320 * min(1, ratio)), round(320 * min(1, 1 / ratio))
-        x, y = min(SIZE-w, max(0, x-w//2)), min(SIZE-h, max(0, y-h//2))
-        number = max((p.number for p in self.panes if p.kind == '画面'), default=0) + 1
-        panes = [*self.panes, Pane('画面', number, (x, y, x+w, y+h))]
-        return panes, len(panes)-1
+                break
+        else:
+            box = room_box(panes, self.units(pos), self.drag_aspect, self.frame().size().toTuple())
+            if box is None:
+                self.message.emit('这里放不下新画面，请拖到更大的空白处')
+                return None
+            number = max((p.number for p in panes if p.kind == '画面'), default=0) + 1
+            index = len(panes)
+            panes = [*panes, Pane('画面', number, box)]
+        if reason := problem(panes):
+            self.message.emit(reason)
+            return None
+        return panes, index
 
     @staticmethod
     def room_id(mime):
@@ -376,12 +382,9 @@ class LayoutCanvas(QWidget):
     def dragMoveEvent(self, event):
         self.drop_preview = None
         if not self.locked and self.drag_room and self.frame().contains(event.position()):
-            panes, index = self.room_target(event.position())
-            self.drop_preview = panes[index].box
-            if reason := problem(panes):
-                self.message.emit(reason)
-                self.drop_preview = None
-            else:
+            if target := self.room_target(event.position()):
+                panes, index = target
+                self.drop_preview = panes[index].box
                 event.acceptProposedAction()
         if self.drop_preview is None:
             event.ignore()
@@ -397,13 +400,10 @@ class LayoutCanvas(QWidget):
         rid = self.room_id(event.mimeData())
         if self.locked or not rid or rid != self.drag_room or not self.frame().contains(event.position()):
             return
-        panes, index = self.room_target(event.position())
+        target = self.room_target(event.position())
         aspect = self.drag_aspect
         self.drag_room = self.drag_aspect = None
-        if reason := problem(panes):
-            self.message.emit(reason)
-            return
-        if self.place_room(rid, panes, index, aspect):
+        if target and self.place_room(rid, *target, aspect):
             event.acceptProposedAction()
 
     def place_room(self, rid, panes, index, aspect):

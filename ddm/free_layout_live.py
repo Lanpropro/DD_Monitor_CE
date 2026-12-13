@@ -3,7 +3,7 @@ from dataclasses import replace
 
 from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen, QRegion
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu
 
 from . import theme
 from .free_layout import Pane, grid_marks
@@ -114,9 +114,10 @@ class MoveHandle(ActionButton):
     def __init__(self, wall):
         super().__init__('移动', wall)
         self.cell = -1
+        self.locked = False
         self.setAutoDefault(False)
         self.setAccessibleName('移动选中的格子')
-        self.setToolTip('拖动手柄移动选中的格子')
+        self.setToolTip('拖动可移动格子，单击设置位置锁和比例锁')
         self.setCursor(Qt.SizeAllCursor)
         self.setStyleSheet('padding: 0; min-height: 0; min-width: 0;')
         self.setAttribute(Qt.WA_NativeWindow)
@@ -133,6 +134,7 @@ class LiveWallEditing(QObject):
         self.wall = wall = editor.host.wall
         self.canvas = editor.canvas
         self.handle = MoveHandle(wall)
+        self.handle.clicked.connect(self.open_lock_menu)
         self.input = DrawingWallInput(self)
         self.target = None
         self.draft_tiles = ()
@@ -159,14 +161,25 @@ class LiveWallEditing(QObject):
         return (self.editor.isVisible() and self.wall.isVisible() and self.wall.fullscreen_tile is None
                 and self.wall.picture_in_picture_tiles is None)
 
-    def being_shown(self):
-        return self.editing_wall() and self.editor.drawer.toggle.isChecked()
-
     def drag_hint(self):
-        return '拖画面移动，拖边角缩放。在空白处拖出新格，或直接拖入关注卡。'
+        return '拖画面移动，拖边角缩放。按住 Alt 暂停吸附。空白处可画格或拖入关注卡。'
+
+    def begin_drag(self):
+        # Put the grid behind the native players. A moving cutout would expose
+        # the previous frame until the next mask and background paint arrive.
+        self.canvas.lower()
+        self.canvas.setMask(QRegion(self.canvas.frame().toAlignedRect()))
+        self.canvas.show()
+
+    def end_drag(self):
+        self.canvas.guides.show_matches([None, None])
+        if self.wall.free_page is None or not self.editing_wall():
+            self.canvas.hide()
+            return
+        self.configure_canvas()
 
     def restore_brush(self, brush):
-        if not self.being_shown():
+        if not self.editing_wall():
             return
         if brush is not None:
             self.editor.set_brush(brush)
@@ -185,8 +198,10 @@ class LiveWallEditing(QObject):
         editor.edit_collapsed = page is not wall.free_page
         editor.add_video.setEnabled(page.video_count < 16)
         canvas.panes = page.panes
-        if self.being_shown() and not editor.edit_collapsed and page.video_count < 16:
+        if self.editing_wall() and not editor.edit_collapsed and page.video_count < 16:
             canvas.show_in_gaps()
+        else:
+            canvas.hide()
 
     def shown(self):
         self.wall._border_interaction.drawing = self
@@ -197,9 +212,9 @@ class LiveWallEditing(QObject):
 
     def detach(self):
         QApplication.instance().removeEventFilter(self.input)
+        self.hidden()
         if self.wall._border_interaction.drawing is self:
             self.wall._border_interaction.drawing = None
-        self.hidden()
 
     def hidden(self):
         self.input.cancel()
@@ -218,14 +233,9 @@ class LiveWallEditing(QObject):
             self.hidden()
 
     def drawer_toggled(self, expanded):
-        if not self.editor.isVisible():
-            return
-        if expanded:
+        if self.editor.isVisible() and not expanded and self.canvas.tool:
+            # A hidden brush should not keep drawing chat panes on ordinary drags.
             self.refresh()
-        else:
-            self.hidden()
-            self.editor.add_video.setChecked(False)
-            self.editor.add_chat.setChecked(False)
 
     def refresh(self):
         if not self.editor.isVisible() or self.wall.free_page is None:
@@ -278,8 +288,22 @@ class LiveWallEditing(QObject):
     def update_handle(self):
         index, wall = self.handle.cell, self.wall
         panes = self.presentation.panes if wall.free_page is not None else ()
-        visible = 0 <= index < len(panes) and not panes[index].locked and self.being_shown()
+        visible = 0 <= index < len(panes) and self.editing_wall()
+        self.handle.locked = visible and panes[index].locked
+        self.handle.setCursor(Qt.PointingHandCursor if self.handle.locked else Qt.SizeAllCursor)
+        self.handle.setAccessibleName('已锁定位置，单击设置锁定' if self.handle.locked else '移动选中的格子，单击设置锁定')
         self.set_handle_target(wall._preset_widgets().get(index) if visible else None)
+
+    def open_lock_menu(self):
+        menu = QMenu(self.handle)
+        for label, switch in (('锁定位置', self.editor.position_lock), ('锁定格子比例', self.editor.aspect_lock)):
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(switch.isChecked())
+            action.setEnabled(switch.isEnabled())
+            action.triggered.connect(switch.setChecked)
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.handle.mapToGlobal(self.handle.rect().bottomLeft()))
 
     def set_handle_target(self, target):
         previous = self.target
@@ -293,6 +317,9 @@ class LiveWallEditing(QObject):
         self.position_handle()
         if target is not previous:
             for pane in (previous, target):
+                border = self.wall._pane_borders.get(pane)
+                if border is not None:
+                    border.update()
                 if isinstance(pane, Tile):
                     pane.presentation_control.layout_status_badges()
                     pane._update_quick_danmaku_mask()
@@ -316,7 +343,8 @@ class LiveWallEditing(QObject):
                 else:
                     left, top = max(0, min(controls.left(), target.width() - width)), controls.bottom() + 5
             handle.setFixedSize(width, height)
-            handle.setText('移动' if width >= 42 and height >= 20 else '↕')
+            wide = width >= 42 and height >= 20
+            handle.setText(('已锁' if wide else '锁') if handle.locked else ('移动' if wide else '↕'))
             handle.move(left, max(0, min(top, target.height() - height)))
             handle.raise_()
 

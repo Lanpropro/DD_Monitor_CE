@@ -12,6 +12,7 @@ from . import layouts, resize_layout, theme
 from .wall_border import WallBorderInteraction, WallPaneBorder, WallResizePreview
 from .danmaku_widgets import DanmakuPanel
 from .danmaku_sources import is_live_danmaku_source
+from .free_layout_drop import handle_follow_drop
 from .tile_widgets import Tile
 from .fullscreen_bar import ChildPanelOcclusion
 from .widget_support import TILE_BAR_HEIGHT, _repolish
@@ -70,7 +71,7 @@ class WallGrid(QWidget):
         self.free_layouts = free_layouts or FreeLayouts()
         self.free_page = self.free_layouts.applied.get(layout_id)
         self.layout_id = layout_id if self.free_page or layout_id in layouts.BY_ID else layouts.DEFAULT_LAYOUT
-        self.setAcceptDrops(bool(self.snap_grid.size))
+        self.setAcceptDrops(bool(self.free_page or self.snap_grid.size))
         self.tiles: list[Tile] = []
         self._retired_tiles = deque()
         self._switching_live = False
@@ -141,6 +142,7 @@ class WallGrid(QWidget):
 
         self._pane_borders = {}
         self._border_interaction = WallBorderInteraction(self)
+        self._free_wheel_steps = []
 
         # 弹幕格：占一整格，只在带弹幕的布局里出现（可以拖到别的格子上）
         self.danmaku = DanmakuPanel(self)
@@ -202,7 +204,9 @@ class WallGrid(QWidget):
         page = self.free_layouts.applied.get(layout_id)
         if layout_id == self.layout_id and self.free_page is page:
             return
+        self._free_wheel_steps.clear()
         self.snap_grid.cancel_pending_drops()
+        self.snap_grid.hide_drag_guide()
         self.pane_danmaku.return_all_floating()
         self.set_interactive_resize(False)
         self._resize_on_show = False
@@ -217,7 +221,7 @@ class WallGrid(QWidget):
             self.pane_danmaku.groups.clear()
         self.free_page = page
         self.layout_id = layout_id
-        self.setAcceptDrops(bool(self.snap_grid.size))
+        self.setAcceptDrops(bool(page or self.snap_grid.size))
         self._danmaku_cell = layouts.danmaku_cell(layout_id)
         self._columns = -1
         self._last_height = 0
@@ -625,12 +629,21 @@ class WallGrid(QWidget):
         self.dragMoveEvent(event)
 
     def dragMoveEvent(self, event):
+        if self.free_page:
+            return handle_follow_drop(self, event)
         if self.snap_grid.can_drop(event.mimeData(), event.position().toPoint()):
             event.acceptProposedAction()
         else:
             event.ignore()
 
+    def dragLeaveEvent(self, event):
+        if self.free_page:
+            self.snap_grid.hide_drag_guide()
+        super().dragLeaveEvent(event)
+
     def dropEvent(self, event):
+        if self.free_page:
+            return handle_follow_drop(self, event, commit=True)
         if self.snap_grid.drop(event.mimeData(), event.position().toPoint()):
             event.acceptProposedAction()
         else:

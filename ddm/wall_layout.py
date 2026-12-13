@@ -199,9 +199,44 @@ class WallLayout:
         return page.for_collapsed(width, height, portrait, expanded[0] / expanded[1])
 
     def sidebar_collapse_changed(self, _collapsed):
+        self.host._free_wheel_steps.clear()
         if self.host.free_page and self.host.fullscreen_tile is None:
             self.host._cancel_border_drag()
             self.relayout_free()
+
+    def wheel_free_at(self, point, step, height_only):
+        wall = self.host
+        # Overlay chat panes own the pointer before the video underneath.
+        widgets = wall._preset_widgets()
+        cell = next((i for i in reversed(widgets) if widgets[i] is not None and widgets[i].isVisible()
+                     and widgets[i].geometry().contains(point)), None)
+        if cell is None:
+            return False
+        panel = wall.pane_danmaku.panels.get(cell)
+        if panel is not None and (not height_only or panel in wall.pane_danmaku.floating):
+            return False
+        area = wall._corner_area()
+        previous = wall.free_page
+        page = self.free_presentation(area)
+        collapsed = page is not previous
+        # Retrace consecutive wheel steps exactly, even when a boundary
+        # changed the growing corner. Never undo unrelated layout edits.
+        history = wall._free_wheel_steps
+        key = (wall.layout_id, cell, id(widgets[cell]), collapsed, height_only, area.size())
+        if history:
+            last_key, direction, before, after = history[-1]
+            if last_key != key or after is not previous:
+                history.clear()
+            elif direction == -step:
+                history.pop()
+                self.commit_free_page(before)
+                return True
+        candidate = page.wheel_resized(cell, step, height_only=height_only)
+        if candidate != page:
+            self.commit_free_geometry(candidate, collapsed=collapsed)
+            history.append((key, step, previous, wall.free_page))
+            del history[:-32]
+        return True
 
     def commit_free_geometry(self, page, *, collapsed):
         if collapsed:
@@ -297,6 +332,8 @@ class WallLayout:
         panes.dividers = []
         host._divider_rects = page.borders(rects)
         host._resize_on_show = False
+        drawing = host._border_interaction.drawing
+        damage = QRegion()
         for i, widget in widgets.items():
             if i not in rects or widget is None:
                 continue
@@ -305,6 +342,8 @@ class WallLayout:
                 if page.panes[i].overlay:
                     widget.setAttribute(Qt.WA_NativeWindow)
             if widget.geometry() != rects[i]:
+                if not apply_visibility:
+                    damage |= QRegion(widget.geometry()).subtracted(rects[i])
                 widget.setGeometry(rects[i])
             if apply_visibility:
                 if isinstance(widget, Tile) and host._defer_show and widget is not host._stagger_first:
@@ -332,6 +371,12 @@ class WallLayout:
             if page.panes[i].overlay and i in widgets and not widgets[i].isHidden():
                 occlusion |= widgets[i].geometry()
         host.set_free_overlay_region(occlusion)
+        if not damage.isEmpty():
+            self.repaint_preview_damage(damage)
+            if drawing is not None and drawing.canvas.isVisible():
+                drawing.canvas.repaint(damage)
+            else:
+                host.repaint(damage)
 
     def set_preset_ratios(self, identifier, ratios):
         if identifier == 'corner':

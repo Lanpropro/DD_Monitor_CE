@@ -71,8 +71,8 @@ class LayoutPicker(QFrame):
         self.current_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.header.addWidget(self.current_label, 1)
         if self.layout_presets is not None:
-            self.live_edit = ActionButton('调整布局', self)
-            self.live_edit.setToolTip('保留当前画面，直接移动和缩放格子。完成时不覆盖预设。')
+            self.live_edit = ActionButton('继续编辑' if current_free else '调整布局', self)
+            self.live_edit.setToolTip('编辑当前画面墙，保留正在看的房间。点「完成」不会覆盖原预设。')
             self.live_edit.clicked.connect(self._open_free_live_tools)
             self.header.addWidget(self.live_edit)
         outer.addLayout(self.header)
@@ -170,7 +170,7 @@ class LayoutPicker(QFrame):
         if name == layouts.CUSTOM_GRID_GROUP:
             group = list(group)
             if self.layout_presets is not None:
-                group.append(dict(id=DRAFT_CARD, name='继续绘制', hint='继续上次绘制，可能补回草稿中的房间。只调整当前墙请点「调整布局」。'))
+                group.append(dict(id=DRAFT_CARD, name='继续绘制', hint='恢复上次绘制的草稿和房间。只调整当前墙请使用顶部的编辑按钮。'))
             for key, page in self._free_pages.items():
                 direction = '竖屏' if layouts.is_portrait_layout(key) else '横屏'
                 group.append(dict(id=key, name=f'{page.name} · {direction}',

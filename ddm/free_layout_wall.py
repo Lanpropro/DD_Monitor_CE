@@ -6,8 +6,8 @@ import re
 from PySide6.QtCore import QIODevice, QRect, QRectF, QSaveFile
 
 from .data_paths import user_home
-from .free_layout import (CollapsedLayout, DIRECTIONS, SIZE, convert_video_to_chat, decode_panes, encode,
-                          layout_aspect, moved, problem, read_drawing)
+from .free_layout import (CollapsedLayout, DIRECTIONS, MIN_EDGE, SIZE, convert_video_to_chat, decode_panes,
+                          encode, layout_aspect, moved, nearest_box, obstacles, problem, read_drawing)
 from .free_layout_adapt import adapt_collapsed, adapt_single_video
 
 PAGE_KEY = re.compile(r'free:([0-9a-f]{32}):(landscape|portrait)')
@@ -107,7 +107,7 @@ class FreePage:
 
         return [replace(p, box=(x(p.box[0]), y(p.box[1]), x(p.box[2]), y(p.box[3]))) for p in panes]
 
-    def resized(self, cell, edges, delta, area, portrait, proportional, *, clamp=False):
+    def resized(self, cell, edges, delta, area, portrait, proportional, *, clamp=False, crossing=False):
         board = self.board(area, portrait, self.aspect) if self.fitted else QRectF(area)
         if board.isEmpty():
             return None
@@ -115,10 +115,17 @@ class FreePage:
         dx = round(delta.x() * SIZE / board.width())
         dy = round(delta.y() * SIZE / board.height())
         panes = moved(self.panes, cell, gesture, dx, dy, proportional)
-        if not problem(panes):
+        if (gesture == 'move' and crossing) or not problem(panes):
             return replace(self, panes=tuple(panes))
         if not clamp:
             return None
+        if gesture == 'move':
+            # Only the held frame may overlap. Release never resizes or displaces neighbours.
+            box = nearest_box(panes, cell, (board.width(), board.height()))
+            if box is None:
+                return self
+            panes[cell] = replace(panes[cell], box=box)
+            return replace(self, panes=tuple(panes))
 
         # Keep the last usable geometry when the cursor passes the wall or a neighbour.
         steps = max(abs(dx), abs(dy))
@@ -134,6 +141,41 @@ class FreePage:
                 best = tuple(candidate)
                 low = step + 1
         return replace(self, panes=best)
+
+    def wheel_resized(self, cell, step, *, height_only):
+        """Resize one slot without dragging a shared divider or moving another slot."""
+        pane = self.panes[cell]
+        x, y, r, b = pane.box
+        width, height = r - x, b - y
+        # A 10% growth step uses 1/1.1 for the reverse direction.
+        factor = .1 if step > 0 else -1 / 11
+        dx, dy = round(width * factor), round(height * factor)
+        if height_only:
+            if pane.ratio_locked:
+                return self
+            top, bottom = (y if pane.locked else 0), SIZE
+            for left, low, right, high in obstacles(self.panes, cell):
+                if x < right and r > left:
+                    if high <= y:
+                        top = max(top, high)
+                    elif low >= b:
+                        bottom = min(bottom, low)
+            extent = max(MIN_EDGE, height + dy)
+            end = min(bottom, y + extent)
+            panes = list(self.panes)
+            panes[cell] = replace(pane, box=(x, max(top, end - extent), r, end))
+        else:
+            # Prefer keeping the top-left fixed. At a boundary try the other
+            # corners so an unlocked pane can still grow into remaining space.
+            def area(items):
+                left, top, right, bottom = items[cell].box
+                return (right - left) * (bottom - top)
+
+            choices = ('rb',) if step < 0 or pane.locked else ('rb', 'lb', 'rt', 'lt')
+            candidates = (moved(self.panes, cell, edges, -dx if 'l' in edges else dx,
+                                -dy if 't' in edges else dy, proportional=True) for edges in choices)
+            panes = max(candidates, key=area)
+        return replace(self, panes=tuple(panes))
 
     def video_as_chat(self, cell):
         video = self.panes[cell]
