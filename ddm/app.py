@@ -871,6 +871,11 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if self._tray.handle_close(event):
             return
+        workspace = getattr(self.plugins, '_workspace_pages', None)
+        if (workspace is not None and workspace.active is not None
+                and getattr(workspace.active[1], 'drawing_draft', False) and not workspace.close_active()):
+            event.ignore()
+            return
         instance = getattr(self, '_single_instance', None)
         if instance is not None and (self._restart_requested or self._update_plan):
             instance.begin_restart()
