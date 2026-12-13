@@ -57,18 +57,19 @@ async def pipe_request(pid, payload, timeout=15):
 @server.tool()
 async def capture_diagnostics(
     pid: int,
-    mode: Literal['folders', 'drag', 'playback', 'dock-hover', 'douyu', 'fullscreen', 'notices'],
+    mode: Literal['folders', 'drag', 'playback', 'dock-hover', 'douyu', 'fullscreen', 'notices', 'overlay-motion'],
     seconds: int | None = None,
 ) -> dict:
-    """Capture an already-running host. Douyu, fullscreen, notices and playback accept 1–60 seconds.
+    """Capture an already-running host. Douyu, fullscreen, notices, overlay-motion and playback accept 1–60 seconds.
 
     Folders is an immediate snapshot and drag observes one attempt. Drag and dock-hover are limited to 60 seconds.
     Douyu samples the current route and upcoming requests without replacing the transport.
+    Overlay-motion aggregates numeric SC drag and live toast timings only, without text or screenshots.
     """
     if seconds is not None and not 1 <= seconds <= 60:
         raise ValueError('Capture duration must be 1–60 seconds')
     payload = dict(protocol=1, mode=mode)
-    if mode in ('douyu', 'fullscreen', 'notices'):
+    if mode in ('douyu', 'fullscreen', 'notices', 'overlay-motion'):
         payload['seconds'] = seconds = 30 if seconds is None else seconds
     elif mode == 'playback':
         payload['seconds'] = seconds = 60 if seconds is None else seconds

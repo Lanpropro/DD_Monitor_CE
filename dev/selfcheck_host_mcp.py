@@ -16,6 +16,7 @@ from ddm.bili import StreamResolver
 from ddm.on_demand_diagnostics import DiagnosticEndpoint
 from ddm.online_ui import UpdateNotice, show_result
 from ddm.player import TilePlayer
+from ddm.settings_pages import SETTINGS_PAGES
 
 
 def main():
@@ -51,9 +52,9 @@ def main():
                 def capture(mode, seconds=1):
                     return open_request(dict(protocol=1, mode=mode, seconds=seconds))
 
-                def check_specialty(mode, hook, operation, log):
+                def check_specialty(mode, hook, operation, log, seconds=1):
                     original = getattr(*hook)
-                    socket = capture(mode)
+                    socket = capture(mode, seconds)
                     assert response(socket)['status'] == 'armed', mode
                     assert getattr(*hook) is not original, mode
                     operation()
@@ -85,7 +86,47 @@ def main():
                 notices = check_specialty('notices', (UpdateNotice, 'dismiss'), close.click, 'on-demand.jsonl')
                 assert 'button:clicked' in notices and private_notice not in notices
 
-                player_check = TilePlayer._check
+                from PySide6.QtCore import QPoint, Qt
+                from PySide6.QtTest import QTest
+                from ddm.video_danmaku import VideoDanmaku
+                from ddm.video_super_chat import SuperChatOverlay
+
+                def exercise_motion():
+                    video = VideoDanmaku(window)
+                    video.setGeometry(window.rect())
+                    video.active = video.enabled = True
+                    video.set_super_chats([dict(kind='super_chat', id=str(i), price=1000,
+                                                uname=private_notice, message=private_notice,
+                                                end_time=int(time.time()) + 60) for i in range(3)])
+                    sc = video.super_chat_overlay
+                    QTest.mousePress(sc, Qt.LeftButton, pos=QPoint(70, 18))
+                    QTest.mouseMove(sc, QPoint(100, 28))
+                    QTest.mouseMove(sc, QPoint(145, 38))
+                    QTest.mouseRelease(sc, Qt.LeftButton, pos=QPoint(145, 38))
+                    video.set_super_chats([])
+                    video.deleteLater()
+
+                    show_result(window, private_notice, kind='live', persistent=True)
+                    card = window._result_notice
+                    show_result(window, private_notice, kind='live', persistent=True)
+                    QTest.qWait(200)
+                    card.dismiss()
+                    QTest.qWait(400)
+                    window._result_notice.dismiss(animate=False)
+
+                with patch('ddm.motion.enabled', return_value=True):
+                    motion_log = check_specialty('overlay-motion', (SuperChatOverlay, 'sync'),
+                                                 exercise_motion, 'on-demand.jsonl', seconds=2)
+                assert private_notice not in motion_log
+                summary, = [entry for entry in map(json.loads, motion_log.splitlines())
+                            if entry['stage'] == 'overlay-motion']
+                stats = summary['timings_ms']
+                for metric in ('heartbeat', 'sc.drag', 'sc.drag.gap', 'sc.sync', 'notice.show', 'notice.first_paint',
+                               'notice.entry', 'notice.exit', 'notice.dismiss', 'notice.reposition', 'notice.reflow'):
+                    assert metric in stats and stats[metric]['calls'] > 0 and stats[metric]['max'] >= 0, stats
+                assert stats['notice.show']['calls'] == 2
+                assert all(isinstance(value, (int, float)) for row in stats.values() for value in row.values())
+
                 resolver = SimpleNamespace(room_id='douyu:fixture', quality=2, codec='h264', preview=False,
                                            source_offset=0, is_cancelled=lambda: False)
                 source = ('https://fixture.invalid/live?token=PRIVATE_TOKEN', 2, 'douyu')
@@ -97,15 +138,19 @@ def main():
                                             'douyu-on-demand.jsonl')
                 assert all(stage in douyu for stage in ('source.request', 'source.result', 'capture-stop'))
                 assert 'fixture.invalid' in douyu and 'PRIVATE_TOKEN' not in douyu
-                socket = capture('douyu', seconds=60)
-                assert response(socket)['status'] == 'armed'
-                assert response(capture('notices'))['reason'] == 'capture-busy'
-                socket.abort()
-                deadline = time.monotonic() + 2
-                while endpoint.active is not None and time.monotonic() < deadline:
-                    fixture.app.processEvents()
-                    time.sleep(.001)
-                assert endpoint.active is None and TilePlayer._check is player_check
+                for mode, owner, name in (('douyu', TilePlayer, '_check'),
+                                          ('overlay-motion', SuperChatOverlay, 'sync')):
+                    original = getattr(owner, name)
+                    socket = capture(mode, seconds=60)
+                    assert response(socket)['status'] == 'armed'
+                    assert getattr(owner, name) is not original
+                    assert response(capture('notices'))['reason'] == 'capture-busy'
+                    socket.abort()
+                    deadline = time.monotonic() + 2
+                    while endpoint.active is not None and time.monotonic() < deadline:
+                        fixture.app.processEvents()
+                        time.sleep(.001)
+                    assert endpoint.active is None and getattr(owner, name) is original
 
                 pages = call('settings_pages')['result']['pages']
                 assert call('pip_picker', visible=1)['reason'] == 'invalid-visibility'
@@ -115,7 +160,7 @@ def main():
                 report = next(row for row in response(socket)['records'] if row['stage'] == 'sidebar-performance')
                 assert len(report['picker_first_paint_ms']) == 1 and report['phases']['picker-choice']['calls'] > 0
                 assert not call('pip_picker', visible=False)['result']['visible']
-                assert len(pages) == 11 and any(row['id'] == 'streamer_defaults' for row in pages)
+                assert pages == [dict(id=key, label=label) for key, label in SETTINGS_PAGES]
                 assert call('settings_state')['result'] == dict(window='closed', visible=False, page=None)
                 assert call('settings_open', page=[], entry='sidebar')['reason'] == 'unknown-settings-page'
                 assert call('settings_open', page='general', entry='monitor')['reason'] == 'invalid-settings-entry'
