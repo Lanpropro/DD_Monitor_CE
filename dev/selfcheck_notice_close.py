@@ -75,6 +75,62 @@ class NoticeCloseTests(unittest.TestCase):
             for remaining in notices[index + 1:]:
                 self.assertTrue(remaining.isVisible())
 
+    def test_live_motion_survives_stalled_animation_clock_and_interruption(self):
+        notice = ResultNotice(self.owner)
+        calls, frames = [], []
+        notice._motion.valueChanged.connect(frames.append)
+        notice.show_message('Fixture', kind='live', on_click=lambda: calls.append(1))
+        self.assertEqual(notice.timer.interval(), 5000)
+        self.assertEqual(notice.windowOpacity(), 0)
+        self.assertEqual(notice._motion.state(), notice._motion.State.Paused)
+        QTest.qWait(340)
+        self.assertEqual(notice._progress, 1)
+        self.assertEqual(notice.windowOpacity(), 1)
+        frames.clear()
+        notice.timer.timeout.emit()
+        notice._motion.setCurrentTime(60)
+        self.assertTrue(0 < notice.windowOpacity() < 1)
+        self.assertEqual(frames, sorted(frames, reverse=True))
+        progress = notice._progress
+        notice.show_message('Fixture', kind='live', on_click=lambda: calls.append(1))
+        self.assertEqual(notice._progress, progress)
+        QTest.qWait(340)
+        self.assertTrue(notice.isVisible())
+        self.assertEqual(notice._progress, 1)
+        notice.action.click()
+        notice._open()
+        self.assertEqual(calls, [1])
+        self.assertTrue(notice._leaving and notice.isVisible())
+        QTest.qWait(400)
+        self.assertFalse(self.owner._notices)
+
+    def test_live_reflow_retargets_in_flight_and_respects_motion_setting(self):
+        first, second, third = [ResultNotice(self.owner) for _ in range(3)]
+        for notice in (first, second, third):
+            notice.show_message('Fixture', kind='live', persistent=True)
+            notice._motion.setCurrentTime(notice._motion.duration())
+        self.app.processEvents()
+        top, middle, bottom = (notice.y() for notice in (first, second, third))
+        first.dismiss()
+        first._motion.setCurrentTime(first._motion.duration())
+        self.assertEqual(third.y(), bottom)
+        QTest.qWait(50)
+        self.assertTrue(middle < third.y() < bottom)
+        before = third.y()
+        second.dismiss()
+        second._motion.setCurrentTime(second._motion.duration())
+        self.assertEqual(third.y(), before)
+        QTest.qWait(300)
+        self.assertEqual(third.y(), top)
+        with patch.object(motion, 'enabled', return_value=False):
+            fourth = ResultNotice(self.owner)
+            fourth.show_message('Fixture', kind='live')
+            self.assertEqual(fourth.windowOpacity(), 1)
+            third.dismiss()
+            self.assertEqual(fourth.y(), top)
+            fourth.dismiss()
+            self.assertFalse(self.owner._notices)
+
     def test_native_quick_mask_recovers_in_notice_hide_and_tracks_the_remaining_notice(self):
         if self.app.platformName() != 'windows':
             self.skipTest('Requires a native Windows Quick window')
@@ -142,7 +198,11 @@ class NoticeCloseTests(unittest.TestCase):
                 self.assert_hidden(first)
                 self.assertTrue(second.isVisible())
                 self.assertFalse(in_mask(second.frameGeometry().center()))
-                self.assertTrue(in_mask(old_second), 'The vacated region must be available before the next event turn')
+                if closing != 'immediate':
+                    self.assertEqual(old_second, second.frameGeometry().center())
+                    QTest.qWait(300)
+                    self.assertFalse(in_mask(second.frameGeometry().center()))
+                self.assertTrue(in_mask(old_second), 'The vacated region must be available after reflow')
                 second.dismiss(animate=False)
                 self.assertTrue(in_mask(second.frameGeometry().center()))
 

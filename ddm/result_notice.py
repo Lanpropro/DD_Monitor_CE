@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess
 import sys
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QElapsedTimer, QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QMenu, QWidget
@@ -39,6 +39,11 @@ class ResultNotice(UpdateNotice):
         self._screenshot = False
         self._file_message = ''
         self._live_room_action = False
+        self._live_clock = QElapsedTimer()
+        self._live_timer = QTimer(self)
+        self._live_timer.setTimerType(Qt.PreciseTimer)
+        self._live_timer.timeout.connect(self._advance_live_motion)
+        self._motion.finished.connect(self._live_timer.stop)
 
     def _open_file_location(self):
         path = Path(self._file_path)
@@ -71,8 +76,10 @@ class ResultNotice(UpdateNotice):
         event.accept()
 
     def _open(self):
+        if self._live_notice and self._leaving:
+            return
         callback = self._on_click
-        self.dismiss(animate=False, handled=True)
+        self.dismiss(animate=self._live_notice, handled=True)
         if callback is not None:
             callback()
 
@@ -84,6 +91,7 @@ class ResultNotice(UpdateNotice):
         QFrame.mouseReleaseEvent(self, event)
 
     def hideEvent(self, event):
+        self._live_timer.stop()
         super().hideEvent(event)
         if getattr(self.parentWidget(), '_result_notice', None) is self:
             self.parentWidget()._result_notice = None
@@ -151,6 +159,8 @@ class ResultNotice(UpdateNotice):
     def show_message(self, message, rooms=(), *, kind='info', on_click=None, persistent=False,
                      file_path=None, pending=False):
         from .notification_center import live_notice_action, screenshot_streamer
+        self._live_timer.stop()
+        self._live_notice = kind == 'live'
         self._screenshot = kind == 'screenshot'
         self._file_path = str(file_path or '')
         show_filename = bool(self._file_path) and not self._screenshot
@@ -188,6 +198,7 @@ class ResultNotice(UpdateNotice):
         self._progress = self._progress if self.isVisible() else 0.0
         if not motion.enabled():
             self._progress = 1.0
+        self.setWindowOpacity(self._progress if self._live_notice else 1.0)
         self.reposition()
         self.show()
         self.raise_()
@@ -195,7 +206,7 @@ class ResultNotice(UpdateNotice):
         if not persistent:
             self.timer.start()
         if self._progress < 1.0:
-            self._animate_to(1.0, 160)
+            self._animate_to(1.0, 240 if self._live_notice else 160)
 
     def refresh_live_room_action(self, label):
         if self._live_room_action and self.action.text() != label:
@@ -210,8 +221,29 @@ class ResultNotice(UpdateNotice):
                 self._file_message, Qt.ElideMiddle, self.title.width()))
             super()._resize_to_content()
 
+    def _animate_to(self, target, duration):
+        if not self._live_notice:
+            return super()._animate_to(target, duration)
+        # Rewinding a previous entry animation can emit its old initial value.
+        with QSignalBlocker(self._motion):
+            super()._animate_to(target, duration)
+            self._motion.pause()
+        # Qt Quick can stall Qt's shared animation clock. Start the entry clock
+        # on the next GUI turn so batch creation does not consume the entrance.
+        self._live_clock.invalidate()
+        if self._leaving:
+            self._live_clock.start()
+        self._live_timer.start(16)
+
+    def _advance_live_motion(self):
+        if not self._live_clock.isValid():
+            self._live_clock.start()
+        self._motion.setCurrentTime(min(self._live_clock.elapsed(), self._motion.duration()))
+
     def _motion_frame(self, value):
         self._progress = value
+        if self._live_notice:
+            self.setWindowOpacity(value)
         self.reposition()
 
 
