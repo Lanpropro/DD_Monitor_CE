@@ -11,6 +11,9 @@
 | 职责 | 维护模块 | 状态归属 |
 | --- | --- | --- |
 | 弹幕面板、文档、阅读位置与 SC 卡片 | `danmaku_widgets`、`danmaku_document`、`danmaku_scrolling`、`super_chat_widgets` | 面板持有消息、图片加载器和 Qt 子控件；连接与快照由宿主协调 |
+| 画面 SC 拖动 | `video_super_chat`、`video_danmaku_quick` | 浮层只在本次平移期间保留卡片图像和局部形状。内容、折叠、缩放或滚动变化时重新布局，松手以最终全局坐标落位。Quick 继续跟踪顶层遮挡 |
+| 开播提醒 | `result_notice`、`update_notice` | 直播卡片按独立经过时间推进入场和退出。前一张收回后，紧邻的下一张持有正在收拢的间距，其余卡片沿用同一个偏移。关闭兜底、全屏定位和遮罩更新仍归通知基类 |
+| 浮层动作诊断 | `live_diagnostics`、`overlay_motion_diagnostics` | 运行中通过宿主 MCP 选择 `overlay-motion`，按指定窗口汇总拖动、绘制、遮挡、通知与界面心跳耗时。计时结束时解除挂钩，不保存图像和消息内容 |
 | 账号行与菜单绘制 | `account_widgets` | 登录、账号存储和刷新线程仍归账号业务 |
 | 插件关注侧栏页面 | `sidebar_pages` | 本体持有入口与当前页面；插件持有业务数据、请求和页面关闭清理，注销解除父对象 |
 | 关注卡片、缩略图、文件夹与列表 | `sidebar_item`、`sidebar_thumbnail`、`sidebar_folders`、`sidebar_list` | 卡片、预览播放器和动画仍归原对象；Sidebar 管理集合、排序和拖动会话 |
