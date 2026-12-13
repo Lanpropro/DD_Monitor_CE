@@ -335,14 +335,17 @@ class LayoutCanvas(QWidget):
             p.setBrush(QColor(0, 161, 214, 38))
             p.drawRect(QRectF(start, end).normalized())
         if self.drop_preview:
-            rect = self.tile_rect(self.drop_preview).adjusted(2, 2, -2, -2)
-            p.setPen(QPen(QColor(theme.ACCENT), 2, Qt.DashLine))
-            p.setBrush(QColor(0, 161, 214, 45))
-            p.drawRoundedRect(rect, 6, 6)
+            self.paint_drop_preview(p)
         elif not self.locked and not panes and not self.drag:
             p.setPen(theme.qcolor(theme.TEXT2))
             hint = '拖入关注卡或原墙画面，或选择工具绘制空格' if self.room_info else '选择添加工具，在画布上拖出一个格子'
             p.drawText(frame, Qt.AlignCenter, hint)
+
+    def paint_drop_preview(self, painter):
+        rect = self.tile_rect(self.drop_preview).adjusted(2, 2, -2, -2)
+        painter.setPen(QPen(QColor(theme.ACCENT), 2, Qt.DashLine))
+        painter.setBrush(QColor(0, 161, 214, 45))
+        painter.drawRoundedRect(rect, 6, 6)
 
     def room_target(self, pos):
         for i, pane in enumerate(self.panes):
@@ -400,11 +403,15 @@ class LayoutCanvas(QWidget):
         if reason := problem(panes):
             self.message.emit(reason)
             return
+        if self.place_room(rid, panes, index, aspect):
+            event.acceptProposedAction()
+
+    def place_room(self, rid, panes, index, aspect):
         created = len(panes) > len(self.panes)
         self.roomDropped.emit(rid, panes, index)
         if created:
             self.message.emit(f'已按直播宽高比 {aspect:.2f} 放置' if aspect else '暂无直播尺寸，已按 16:9 放置')
-        event.acceptProposedAction()
+        return True
 
     def mousePressEvent(self, event):
         if self.locked or event.button() != Qt.LeftButton:
