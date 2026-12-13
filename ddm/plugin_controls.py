@@ -8,6 +8,7 @@ import weakref
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QSizePolicy, QWidget
+from .widget_support import TILE_BAR_HEIGHT
 
 
 @dataclass
@@ -20,6 +21,7 @@ class TileControlContext:
 
 class TileControl:
     placement = 'center'
+    timeline = None
 
     def __init__(self, widget, *, minimum_width=0, preferred_width=240):
         self.widget = widget
@@ -173,6 +175,27 @@ class TileControls:
             tile._bottom_layout_signature_value = None
             tile._layout_bottom_controls()
 
+    def _active_timeline(self):
+        tile = self._tile()
+        if (self._disposed or tile.width() < 320 or tile.height() < 140
+                or tile.property('pictureInPicture') or tile._replay_view is not None):
+            return None
+        return next((e.control.timeline for e in self.entries
+                     if e.control.timeline is not None and not e.control.widget.isHidden()), None)
+
+    def timeline_height(self):
+        timeline = self._active_timeline()
+        return timeline.height() if timeline is not None else 0
+
+    def layout_timeline(self):
+        active = self._active_timeline()
+        for entry in self.entries:
+            timeline = entry.control.timeline
+            if timeline is not None:
+                if timeline is active:
+                    timeline.setGeometry(6, 0, max(1, self._tile().bottom.width() - 12), timeline.height())
+                timeline.setVisible(timeline is active)
+
     def invalidate(self):
         if self._floating:
             self.widget.updateGeometry()
@@ -289,15 +312,25 @@ class TileControls:
             control = factory(ctx)
             if not isinstance(control, TileControl) or not isinstance(control.widget, QWidget):
                 raise ValueError('tile control factory must return TileControl with a QWidget')
+            timeline = control.timeline
+            if timeline is not None and (
+                    not isinstance(timeline, QWidget) or timeline is control.widget
+                    or not 0 < timeline.minimumHeight() == timeline.maximumHeight() <= TILE_BAR_HEIGHT):
+                raise ValueError('timeline must be a separate QWidget with a fixed height up to one row')
             control.widget.setParent(wrapper)
             layout.addWidget(control.widget)
             control.widget.setMinimumWidth(0)
             group = self._group(control)
             wrapper.setParent(group)
+            if timeline is not None:
+                timeline.hide()
+                timeline.setParent(control.widget)
             for widget in (wrapper, control.widget, *control.widget.findChildren(QWidget)):
                 for name in ('fullscreen', 'overVideo'):
                     widget.setProperty(name, False if self._floating else
                                        group.property(name) or tile.bottom.property(name))
+            if timeline is not None and not self._floating:
+                timeline.setParent(tile.bottom)
         except Exception:
             ctx._active = False
             traceback.print_exc()
@@ -367,6 +400,8 @@ class TileControls:
         selected = []
         sizes = []
         for entry in entries:
+            if entry.control.timeline is not None and entry.control.timeline.isHidden():
+                continue
             if not entry.control.widget.isHidden() and remaining >= entry.control.minimum_width:
                 selected.append(entry)
                 sizes.append(entry.control.minimum_width)
@@ -401,7 +436,9 @@ class TileControls:
 
     def interaction_active(self):
         for entry in tuple(self.entries):
-            if entry.wrapper.isVisible() and entry.control.widget.isVisible() and entry.control.widget.isEnabled():
+            timeline = entry.control.timeline
+            if ((entry.control.widget.isVisible() and entry.control.widget.isEnabled())
+                    or (timeline is not None and timeline.isVisible() and timeline.isEnabled())):
                 try:
                     if entry.control.interaction_active():
                         return True
@@ -421,6 +458,9 @@ class TileControls:
             except Exception:
                 traceback.print_exc()
             try:
+                if entry.control.timeline is not None:
+                    entry.control.timeline.hide()
+                    entry.control.timeline.deleteLater()
                 self._group(entry.control).layout().removeWidget(entry.wrapper)
                 entry.wrapper.hide()
                 entry.wrapper.deleteLater()

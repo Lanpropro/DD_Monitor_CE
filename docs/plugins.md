@@ -429,6 +429,15 @@ context.set_setting("show_badge", False)     # 写，并通知本体落盘
 不支持的房间无需重新注册，移除格子或卸载时 `shutdown()` 只调用一次。
 注册在 `on_load` 成功之后生效；不要修改格子私有布局或包裹本体方法。
 
+需要独立时间轴时，在工厂返回前用 `hasattr(TileControl, 'timeline')` 探测支持。
+将一个固定高度的独立 `QWidget` 赋给 `control.timeline`（例如高 22 像素，最多一行 36 像素）。
+宿主接管时间轴的父子关系、显隐和释放，在底栏按钮上方横向铺满，两侧各留 6 像素。
+插件自行设置时间轴的可用状态，拖动时让 `interaction_active()` 返回真。
+插件显示或隐藏主控件后调用 `invalidate_layout()`。主控件主动隐藏时收回整行。
+多个时间轴按注册优先级选一个。格子至少 320 × 140 时，即使下方主控件放不下，时间轴仍可显示。
+小于该尺寸、画中画或本体回看模式下隐藏时间轴和对应的主控件。
+用 `not control.timeline.isHidden()` 判断时间轴是否分配到空间，底栏自动收起时仍可更新进度。
+
 录制相关的紧凑按钮可在 `TileControl` 子类中设置
 `placement = 'before_recording'`，进入弹幕设置与录制按钮之间的底栏区域。
 可覆盖 `shortcut_sequence()` 返回单次按键的 `QKeySequence`，并在
