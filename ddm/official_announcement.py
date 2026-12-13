@@ -5,6 +5,7 @@ from urllib.parse import urljoin, urlsplit
 
 from PySide6.QtCore import QObject, QUrl, Slot
 
+from .announcement_content import is_https, set_announcement_content
 from .notice_dialog import NoticeDialog
 from .online_tasks import OnlineTask
 from .release_repository import session
@@ -33,9 +34,12 @@ def parse_announcement(payload):
     if not 0 < len(title) <= 120 or not 0 < len(body) <= 5000:
         return None
     url = QUrl(link, QUrl.StrictMode)
-    if link and (not url.isValid() or url.scheme() != "https" or not url.host() or url.userInfo()):
+    if link and not is_https(url):
         return None
-    return key, title, body, url
+    markdown = item.get("markdown", "")
+    if not isinstance(markdown, str) or len(markdown) > 5000:
+        return None
+    return key, title, body, url, markdown if markdown.strip() else ""
 
 
 def _check_redirect(response, **_kwargs):
@@ -94,20 +98,20 @@ class OfficialAnnouncement(QObject):
         task.deleteLater()
 
     def deliver(self, announcement):
-        key, title, body, url = announcement
+        key, title, body, url, markdown = announcement
         host = self.host
         if host.state.get("official_announcement_id") == key:
             return
         show_result(host, title, kind="announcement", notice_key=("official-announcement", key),
-                    on_click=lambda: self.show_details(title, body, url), persistent=True)
+                    on_click=lambda: self.show_details(title, body, url, markdown), persistent=True)
         host.state["official_announcement_id"] = key
         host._save_timer.start()
 
-    def show_details(self, title, body, url):
+    def show_details(self, title, body, url, markdown=""):
         dialog = NoticeDialog("官方公告", title, "我知道了", self.host,
                               settings=self.host.settings, link=url)
-        dialog.content.setPlainText(body)
         try:
+            set_announcement_content(dialog.content, body, url, markdown)
             dialog.exec()
         finally:
             dialog.deleteLater()

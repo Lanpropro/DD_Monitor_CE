@@ -28,11 +28,16 @@
   "id": "service-maintenance-20261121",
   "title": "服务维护通知",
   "body": "维护将在周末进行。\n恢复时间以公告原文为准。",
+  "markdown": "## 周末维护\n\n维护将在**周末**进行。恢复时间以公告原文为准。",
   "link": "https://github.com/Lanpropro/DD_Monitor_CE"
 }
 ```
 
-每条新公告使用新的 `id`，允许英文字母、数字、下划线和连字符。标题与正文使用纯文本，`link` 可省略，填写时使用 HTTPS。编辑同一 `id` 不会再次提示已经收到该公告的用户。撤下公告时将文件内容改为 `null`。
+每条新公告使用新的 `id`，允许英文字母、数字、下划线和连字符。标题和 `body` 使用纯文本。编辑同一 `id` 不会再次提示已经收到该公告的用户。撤下公告时将文件内容改为 `null`。
+
+- 可选的 `markdown` 正文支持标题、加粗、列表和 HTTPS 链接，禁用 HTML。旧版读取 `body`。两份正文各限 5000 字，整个 JSON 限 32 KiB。
+- 可选的 `link` 供「查看原文」打开 HTTPS 网页或原图。若它指向官方公告图片，详情会在文末附图。要指定位置，可以在 `markdown` 中用 Markdown 图片语法引用同一地址，文末不会重复附图。
+- 打开详情后才加载图片。仅加载 `https://raw.githubusercontent.com/Lanpropro/DD_Monitor_CE/main/docs/assets/announcements/` 下的静态 PNG、JPEG 或 WebP。文件名用公告 ID 加小写扩展名，每张最多 5 MiB、2000 万像素，每条最多 4 张不同的图片。其他图片只显示替代文字。
 
 ## 本体版本
 

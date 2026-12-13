@@ -1,15 +1,18 @@
 """Startup announcements use one background request and one notification per ID."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 from threading import Event, Thread, Timer
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QTimer, QUrl
+from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, QPoint, Qt, QTimer, QUrl
+from PySide6.QtGui import QFont, QImage, QTextDocument
+from PySide6.QtNetwork import QNetworkReply
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QTextBrowser, QWidget
 
-from ddm import motion, official_announcement as bulletin, theme
+from ddm import announcement_content as content, motion, official_announcement as bulletin, theme
 from ddm.app_notices import AppNotices
 from ddm.notification_center import NotificationButton
 from ddm.ui import NavigationButton
@@ -23,10 +26,13 @@ def check_parsing():
     def parse(item):
         return bulletin.parse_announcement(json.dumps(item).encode("utf-8"))
 
-    key, title, body, url = parse(ANNOUNCEMENT)
+    key, title, body, url, markdown = parse(ANNOUNCEMENT)
+    assert not markdown
     assert (key, title, body) == tuple(ANNOUNCEMENT[name] for name in ("id", "title", "body"))
     assert url == QUrl(ANNOUNCEMENT["link"])
-    assert parse(dict(ANNOUNCEMENT, link=""))[-1].isEmpty()
+    assert parse(dict(ANNOUNCEMENT, link=""))[3].isEmpty()
+    assert parse(dict(ANNOUNCEMENT, markdown=123)) is None
+    assert parse(dict(ANNOUNCEMENT, markdown="a" * 5001)) is None
     for invalid in (None, [], {}, dict(ANNOUNCEMENT, id="非法"), dict(ANNOUNCEMENT, title="<html>" * 30),
                     dict(ANNOUNCEMENT, link="file:///C:/test"), dict(ANNOUNCEMENT, link="https://name@host/")):
         assert parse(invalid) is None, invalid
@@ -48,15 +54,99 @@ def check_https_redirect():
         raise AssertionError("HTTPS announcement accepted an HTTP redirect")
 
 
+def check_rich_text():
+    source = content._IMAGE_ROOT + "test.png"
+    markdown = ("## 维护安排\n\n**周六**\n\n- 第一项\n- 第二项\n\n"
+                f"![公告图]({source})\n\n[官网](https://example.test/)")
+    info = bulletin.parse_announcement(json.dumps(dict(ANNOUNCEMENT, markdown=markdown)).encode())
+    assert info[-1] == markdown
+    assert "周六" in content.markdown_to_plain(markdown)
+    assert "• 第一项" in content.markdown_to_plain(markdown)
+    assert "[公告图]" in content.markdown_to_plain(markdown)
+    assert "**" not in content.markdown_to_plain(markdown)
+    image = QImage(1200, 600, QImage.Format_RGB32)
+    image.fill(Qt.red)
+    buffer = QBuffer()
+    buffer.open(QIODevice.WriteOnly)
+    assert image.save(buffer, "PNG")
+    data = bytes(buffer.data())
+    browser = QTextBrowser()
+    with patch.object(content._ImageLoader, "fetch") as fetch:
+        content.set_announcement_content(browser, "fallback", QUrl(source), markdown, preview_images={source: data})
+        fetch.assert_not_called()
+    browser.show()
+    doc = browser.document()
+    assert doc.firstBlock().blockFormat().headingLevel() == 2
+    assert doc.find("周六").charFormat().fontWeight() >= QFont.Bold
+    assert doc.find("第一项").block().textList()
+    assert doc.find("官网").charFormat().anchorHref() == "https://example.test/"
+    assert doc.toPlainText().count("\ufffc") == 1
+    assert doc.resource(QTextDocument.ImageResource, QUrl(source)).size() == image.size()
+    for width in (560, 265, 480):
+        browser.resize(width, 380)
+        QTest.qWait(20)
+        assert not browser.horizontalScrollBar().maximum()
+    browser.close()
+    browser.deleteLater()
+
+    untrusted = QTextBrowser()
+    markup = ("[本地](file:///C:/private) ![本地图片](file:///C:/test.png)\n\n"
+              "![图床](https://example.test/p.png)\n\n<img src='file:///C:/private'>")
+    with patch.object(content._ImageLoader, "fetch") as fetch:
+        content.set_announcement_content(untrusted, "fallback", QUrl(), markup)
+        fetch.assert_not_called()
+    assert not untrusted.openLinks() and not untrusted.openExternalLinks()
+    assert "\ufffc" not in untrusted.toPlainText() and "[本地图片]" in untrusted.toPlainText()
+    with patch.object(content.QDesktopServices, "openUrl") as opened:
+        for url in ("file:///C:/test", "http://example.test/", "https://a@b.test/", "javascript:test"):
+            untrusted.anchorClicked.emit(QUrl(url))
+        opened.assert_not_called()
+        untrusted.anchorClicked.emit(QUrl("https://example.test/"))
+        opened.assert_called_once_with(QUrl("https://example.test/"))
+    untrusted.deleteLater()
+    return data
+
+
+def check_picture_download(server, data):
+    root = f"http://127.0.0.1:{server.server_port}"
+    with patch.object(content, "_IMAGE_URL", re.compile(re.escape(root) + r"/picture(-bad|-pending)?")):
+        for path in ("/picture", "/picture-bad", "/picture-pending"):
+            browser = QTextBrowser()
+            url = QUrl(root + path)
+            content.set_announcement_content(browser, "正文", url)
+            browser.show()
+            if path != "/picture-pending":
+                for _ in range(250):
+                    if not browser.findChildren(QNetworkReply):
+                        break
+                    QTest.qWait(10)
+                assert not browser.findChildren(QNetworkReply)
+                assert browser.toPlainText().startswith("正文")
+                if path == "/picture":
+                    image = browser.document().resource(QTextDocument.ImageResource, url)
+                    assert image.size() == QImage.fromData(data).size()
+                    assert browser.document().size().height() > 60
+                else:
+                    assert "图片加载失败" in browser.toPlainText()
+            browser.close()
+            browser.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
 def main():
     app = QApplication([])
     app.setStyleSheet(theme.qss())
     app.setQuitOnLastWindowClosed(False)
     check_parsing()
     check_https_redirect()
+    picture = check_rich_text()
     paths = []
     pending, release_pending = Event(), Event()
     responses = {
+        "/rich": (200, json.dumps(dict(ANNOUNCEMENT, markdown="## 更新\n\n**新功能**")).encode()),
+        "/picture": (200, picture),
+        "/picture-bad": (200, b"not an image"),
+        "/picture-pending": (200, b""),
         "/active": (200, json.dumps(ANNOUNCEMENT).encode()),
         "/empty": (200, b"null"),
         "/missing": (404, b""),
@@ -185,6 +275,16 @@ def main():
 
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
             assert paths == ["/active", "/active", "/empty", "/missing", "/oversize", "/pending"], paths
+            check_picture_download(server, picture)
+            host, controller = launch("/rich", {}, visible=True)
+            with patch.object(bulletin.NoticeDialog, "exec", return_value=0):
+                entry = host.sidebar.notification_button.center.entries[0]
+                assert entry.kind == "announcement"
+                with patch.object(bulletin, "set_announcement_content", wraps=content.set_announcement_content) as render:
+                    host._result_notice.action.click()
+                    assert render.call_args.args[3] == "## 更新\n\n**新功能**"
+            host.close()
+            host.deleteLater()
         finally:
             release_pending.set()
             server.shutdown()
