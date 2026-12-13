@@ -156,7 +156,7 @@ class FreePage:
         if chat not in self.sources or not 0 <= video < self.video_count:
             return None
         first, second = self.panes[chat], self.panes[video]
-        if first.locked or second.locked:
+        if not first.allows_box(second.box) or not second.allows_box(first.box):
             return None
         panes = list(self.panes)
         panes[chat], panes[video] = replace(first, box=second.box), replace(second, box=first.box)
@@ -177,12 +177,17 @@ class FreePage:
     def geometry(self, area, portrait):
         board = self.board(area, portrait, self.aspect) if self.fitted else area
         x, y, w, h = board.getRect()
+        # Round a free-standing pane's size once, independent of its position.
+        # Shared edges still use one common pixel boundary on both sides.
+        lefts = {p.box[0] for p in self.panes}
+        tops = {p.box[1] for p in self.panes}
         rects = {}
         for i, p in enumerate(self.panes):
             l, t, r, b = p.box
-            left, right = round(x + w*l/SIZE), round(x + w*r/SIZE)
-            top, bottom = round(y + h*t/SIZE), round(y + h*b/SIZE)
-            rects[i] = QRect(left, top, max(1, right-left), max(1, bottom-top))
+            left, top = round(x + w*l/SIZE), round(y + h*t/SIZE)
+            width = round(x + w*r/SIZE) - left if r in lefts or r == SIZE else round(w*(r-l)/SIZE)
+            height = round(y + h*b/SIZE) - top if b in tops or b == SIZE else round(h*(b-t)/SIZE)
+            rects[i] = QRect(left, top, max(1, width), max(1, height))
         return rects
 
     @staticmethod

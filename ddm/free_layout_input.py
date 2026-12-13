@@ -80,12 +80,6 @@ class DrawingWallInput(QObject):
                 target = self.hit(point)
                 if target is None:
                     return False
-                cell, edges = target
-                if edges == 'move' and not self.editing.pen_mode:
-                    # Let the tile start its usual content drag after selection.
-                    if watched is self.wall._preset_widgets().get(cell):
-                        self.editing.select_border(cell)
-                    return False
             self.press = (point, *target, self.editing.canvas.tool)
             self.wall.setFocus(Qt.MouseFocusReason)
             self.wall.grabMouse()
@@ -118,9 +112,11 @@ class DrawingWallInput(QObject):
 
     def begin_drag_if_needed(self, point):
         origin, cell, edges, _brush = self.press
-        if (self.borders.drag is None and not self.editing.presentation.panes[cell].locked
+        if (self.borders.drag is None and self.editing.presentation.panes[cell].can_drag(edges)
                 and (point - origin).manhattanLength() >= QApplication.startDragDistance()):
             self.borders.begin_free(self.wall, cell, edges, origin)
+            if self.borders.drag is not None:
+                self.editing.canvas.hide()
 
     def owns_key(self, watched):
         host = self.editing.editor.host

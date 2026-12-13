@@ -301,7 +301,7 @@ class WallBorderInteraction(QObject):
         self.cancel()
         displayed = wall.layout_control.free_presentation(area)
         self.freePaneSelected.emit(cell)
-        if displayed.panes[cell].locked:
+        if not displayed.panes[cell].can_drag(edges):
             return
         drawing = self.drawing_active
         self.drag = dict(border=owner, edges=edges, origin=position, cell=cell, page=displayed,
@@ -318,8 +318,7 @@ class WallBorderInteraction(QObject):
 
     def set_resize_modifiers(self, modifiers):
         if self.drag is not None and 'page' in self.drag:
-            self.drag['proportional'] = bool(modifiers & Qt.ShiftModifier or
-                                             self.drawing_active and self.drawing.canvas.aspect_locked)
+            self.drag['proportional'] = bool(modifiers & Qt.ShiftModifier)
 
     def move(self, position):
         if self.drag is None:
@@ -351,7 +350,7 @@ class WallBorderInteraction(QObject):
                 changed = bool(candidate and candidate != state.get('preview_page', page))
                 if changed:
                     state['preview_page'] = candidate
-                    self.wall.layout_control.relayout_free(page=candidate)
+                    self.wall.layout_control.relayout_free(page=candidate, moving_cell=state['cell'])
                 if capture is not None:
                     capture.free_move_frame(started, before_layout, state['input_at'], changed)
             elif candidate and candidate != page:

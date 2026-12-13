@@ -31,15 +31,34 @@ class Pane:
     overlay: bool = False
     group: int = 0
     locked: bool = False
+    ratio_locked: bool = False
 
     @property
     def label(self):
         return f'{self.kind} {self.number:02}'
 
+    def can_drag(self, edges):
+        if edges == 'move':
+            return not self.locked
+        return bool(edges) and (not self.locked or all(edge[0] in 'rb' for edge in edges))
+
+    def allows_box(self, box):
+        if self.locked and self.box[:2] != box[:2]:
+            return False
+        if not self.ratio_locked:
+            return True
+        x, y, r, b = self.box
+        width, height = r - x, b - y
+        # The shorter scaled edge is rounded to the nearest canvas unit.
+        error = abs((box[2] - box[0]) * height - (box[3] - box[1]) * width)
+        return 2 * error <= max(width, height)
+
     def state(self):
         data = asdict(self)
         if not self.locked:
             data.pop('locked')
+        if not self.ratio_locked:
+            data.pop('ratio_locked')
         return data
 
 
@@ -71,7 +90,7 @@ def problem(panes, *, draft=False):
         if (p.kind not in ('画面', '弹幕') or type(p.number) is not int or p.number < 1
                 or type(p.source) is not int or type(p.overlay) is not bool
                 or type(p.group) is not int or p.group < 0 or type(p.locked) is not bool
-                or any(type(v) is not int for v in p.box)):
+                or type(p.ratio_locked) is not bool or any(type(v) is not int for v in p.box)):
             return '格子数据无效'
         if p.kind == '画面' and (p.source or p.overlay) or p.source and p.source not in videos:
             return '弹幕来源无效'
@@ -113,6 +132,12 @@ def bounds(panes):
 
 
 def translated(panes, indices, dx, dy):
+    if any(panes[i].locked for i in indices):
+        return list(panes)
+    return _offset(panes, indices, dx, dy)
+
+
+def _offset(panes, indices, dx, dy):
     left, top, right, bottom = bounds([panes[i] for i in indices])
     dx = max(-left, min(dx, SIZE - right))
     dy = max(-top, min(dy, SIZE - bottom))
@@ -146,7 +171,7 @@ def paste_panes(panes, selected, gap, *, keep_sources):
                       source=numbers.get(('画面', p.source), p.source if p.source in sources else 0))
               for p in selected]
     _, top, _, bottom = bounds(copies)
-    return [*panes, *translated(copies, range(len(copies)), 0, bottom-top+gap)]
+    return [*panes, *_offset(copies, range(len(copies)), 0, bottom-top+gap)]
 
 
 def insert_style(panes, style, x, y):
@@ -156,7 +181,7 @@ def insert_style(panes, style, x, y):
     left, top, _, _ = bounds(style)
     stamped = [replace(p, group=group, number=numbers[p.kind, p.number],
                        source=numbers.get(('画面', p.source), 0)) for p in style]
-    return [*panes, *translated(stamped, range(len(stamped)), x-left, y-top)]
+    return [*panes, *_offset(stamped, range(len(stamped)), x-left, y-top)]
 
 
 def encode_style(name, panes, aspect):
@@ -188,7 +213,7 @@ def fit_style(panes, original_aspect, target_aspect):
             for p in panes]
 
 
-def _scaled_box(box, edges, dx, dy, obstacles):
+def _scaled_box(box, edges, dx, dy, obstacles, *, fixed_origin):
     """Scale one pane within the board and its stationary neighbors."""
     x, y, r, b = box
     w, h = r - x, b - y
@@ -225,7 +250,7 @@ def _scaled_box(box, edges, dx, dy, obstacles):
                     high = min(high, other[cross])
                 else:
                     return None
-        if directions[cross] > 0:
+        if directions[cross] > 0 or fixed_origin:
             origin = cross_start
         elif directions[cross] < 0:
             origin = cross_end - cross_extent
@@ -258,7 +283,7 @@ def _scaled_box(box, edges, dx, dy, obstacles):
 def moved(panes, index, edges, dx, dy, proportional=False):
     """Move one pane, resize it proportionally, or drag a connected seam."""
     original = panes[index]
-    if original.locked:
+    if not original.can_drag(edges):
         return list(panes)
     boxes = [list(p.box) for p in panes]
     x, y, r, b = original.box
@@ -266,10 +291,10 @@ def moved(panes, index, edges, dx, dy, proportional=False):
         dx = max(-x, min(dx, SIZE - r))
         dy = max(-y, min(dy, SIZE - b))
         boxes[index] = [x + dx, y + dy, r + dx, b + dy]
-    elif proportional:
+    elif proportional or original.ratio_locked:
         obstacles = [p.box for i, p in enumerate(panes) if i != index and
                      (p.kind == original.kind or not (p.overlay or original.overlay))]
-        boxes[index] = _scaled_box(original.box, edges, dx, dy, obstacles)
+        boxes[index] = _scaled_box(original.box, edges, dx, dy, obstacles, fixed_origin=original.locked)
     else:
         target = [v + (dy if i % 2 else dx) if e in edges else v
                   for i, (v, e) in enumerate(zip(original.box, 'ltrb'))]
@@ -288,8 +313,8 @@ def moved(panes, index, edges, dx, dy, proportional=False):
                     for j, p in enumerate(panes):
                         key = (j, opposite)
                         a, z = p.box[along::2]
-                        if (key not in seam and not p.overlay and not p.locked and p.box[opposite] == level
-                                and max(low, a) < min(high, z)):
+                        if (key not in seam and not p.overlay and not p.locked and not p.ratio_locked
+                                and p.box[opposite] == level and max(low, a) < min(high, z)):
                             seam.add(key)
                             pending.append(key)
             for j, side in seam:
@@ -317,7 +342,8 @@ def collapsed_slots(original, edited):
     result = []
     for p in edited:
         base = slots[p.kind, p.number]
-        result.append(replace(p, number=base.number, source=base.source, overlay=base.overlay, locked=base.locked))
+        result.append(replace(p, number=base.number, source=base.source, overlay=base.overlay,
+                              locked=base.locked, ratio_locked=base.ratio_locked))
     return result
 
 

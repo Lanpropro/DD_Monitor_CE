@@ -10,6 +10,7 @@ from .free_layout_wall import FreePage, write_design
 
 DRAFT_CARD = 'drawing-draft'
 _DRAFT_FILE = 'current-drawing.draft'
+_CURRENT_LAYOUT = 'free:7418b5db881643cf93bbe69047ab4304'
 _DRAFT_LAYOUT = 'free:d21a606a1e6242ec81dfa8c955e7062b'
 
 
@@ -24,6 +25,30 @@ class DrawingDraft:
     placements: dict
     direction: str
     collapsed: bool
+
+    @classmethod
+    def current(cls, host):
+        """Edit the visible wall without loading or replacing the saved drawing."""
+        wall = host.wall
+        if wall.free_page and not wall.layout_id.startswith(_CURRENT_LAYOUT + ':'):
+            if wall.layout_id.startswith(_DRAFT_LAYOUT + ':'):
+                return cls.open(host)
+            return None, None
+        portrait = host.sidebar.side == 'top'
+        direction = '竖屏' if portrait else '横屏'
+        key = f"{_CURRENT_LAYOUT}:{'portrait' if portrait else 'landscape'}"
+        draft = cls('我的布局', blank(), set(), {}, {}, {}, {d: {} for d in DIRECTIONS}, direction, False)
+        if wall.free_page is None:
+            from .free_layout_editor import capture_wall
+            _, panes = capture_wall(wall)
+            host.layout_presets.free.applied[key] = FreePage.ordered(draft.name, panes)
+            host.window_layout.on_layout_changed(key, preserve_rooms=True)
+            host._save_timer.start()
+        return draft, wall.layout_id
+
+    @staticmethod
+    def is_saved_draft(key):
+        return key.startswith(_DRAFT_LAYOUT + ':')
 
     @classmethod
     def open(cls, host):

@@ -273,7 +273,7 @@ class WallLayout:
         wall.layoutRatiosChanged.emit()
         return True
 
-    def relayout_free(self, apply_visibility=False, *, page=None):
+    def relayout_free(self, apply_visibility=False, *, page=None, moving_cell=None):
         host = self.host
         if host.picture_in_picture_tiles is not None or host._fullscreen_layout_pending:
             return
@@ -283,12 +283,20 @@ class WallLayout:
         if page is None:
             page = self.free_presentation(area)
         rects = page.geometry(area, layouts.is_portrait_layout(host.layout_id))
+        widgets = host._preset_widgets()
+        if moving_cell is not None and (moving := widgets.get(moving_cell)) is not None:
+            # Rounding both edges separately would resize the native video on alternate frames.
+            rect = rects[moving_cell]
+            rect.setSize(moving.size())
+            if rect.right() > area.right():
+                rect.moveRight(area.right())
+            if rect.bottom() > area.bottom():
+                rect.moveBottom(area.bottom())
         panes = host.pane_danmaku
         panes.rectangles = rects
         panes.dividers = []
         host._divider_rects = page.borders(rects)
         host._resize_on_show = False
-        widgets = host._preset_widgets()
         for i, widget in widgets.items():
             if i not in rects or widget is None:
                 continue
