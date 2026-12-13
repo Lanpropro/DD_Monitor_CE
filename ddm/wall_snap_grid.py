@@ -37,6 +37,12 @@ class _TileSwap:
     destination: QWidget
 
 
+@dataclass
+class _PaneLink:
+    source: QWidget
+    panel: QWidget
+
+
 class WallSnapGrid:
     def __init__(self, wall, auto_portraits=None):
         self.wall = wall
@@ -415,6 +421,9 @@ class WallSnapGrid:
             self.present_drag_guide(units, target, action='outside')
             return
         plan = self._placement(mime, point)
+        if isinstance(plan, _PaneLink):
+            self.present_drag_guide(units, plan.panel.geometry(), source=plan.source.geometry(), action='link')
+            return
         if isinstance(plan, _TileSwap):
             self.present_drag_guide(units, plan.destination.geometry(), source=plan.source.geometry(), action='inside')
             return
@@ -464,6 +473,7 @@ class WallSnapGrid:
             if len(grab) != 3:
                 return None
             _, dy, dx = grab
+        video = None
         dragging_chat = mime.hasFormat(DANMAKU_MIME)
         if dragging_chat:
             value = bytes(mime.data(DANMAKU_CELL_MIME))
@@ -485,6 +495,10 @@ class WallSnapGrid:
             else:
                 index = next((i for i, tile in tiles.items() if not tile.isHidden()
                               and str(tile.room.get('room_id') or '') == room_id), None)
+            if dragging_tile:
+                if index is None:
+                    return None
+                video = tiles[index]
         else:
             return None
         row, column, height, width = unit
@@ -493,7 +507,7 @@ class WallSnapGrid:
         if cells[index] is None:
             return None
         if dragging_chat or dragging_tile or grab is not None:
-            return self._block_placement(index, unit, point, cells, occupied, dy, dx)
+            return self._block_placement(index, unit, point, cells, occupied, dy, dx, video)
         height, width = cells[index][2:]
         if not (0 <= row <= self.size - height and 0 <= column <= self.size - width):
             return None
@@ -511,7 +525,7 @@ class WallSnapGrid:
             return _Placement(index, target, result, changed, None)
         return None
 
-    def _block_placement(self, index, unit, point, cells, occupied, dy, dx):
+    def _block_placement(self, index, unit, point, cells, occupied, dy, dx, video):
         panes = self.wall.pane_danmaku
         bindings = panes.bindings()
         members = panes.cells_for(index) if index in bindings else (index,)
@@ -519,6 +533,15 @@ class WallSnapGrid:
         _, _, height, width = source
         if dy >= height or dx >= width:
             return None
+        # A source change uses the whole visible pane, independent of the video's footprint.
+        if video is not None and index not in bindings:
+            for panel in panes.rendered():
+                if panel in panes.floating or panel.isHidden() or not panel.geometry().contains(point):
+                    continue
+                if panes.tile_drop_swaps(panel):
+                    break
+                return _PaneLink(video, panel) if is_live_danmaku_source(video.room) else None
+
         # Keep the whole block inside the grid before looking for collisions.
         row = max(0, min(unit[0] - dy, self.size - height))
         column = max(0, min(unit[1] - dx, self.size - width))
@@ -592,6 +615,9 @@ class WallSnapGrid:
         plan = self._placement(mime, point)
         if plan is None:
             return False
+        if isinstance(plan, _PaneLink):
+            self.wall.pane_danmaku.choose_source(plan.panel, plan.source)
+            return True
         if isinstance(plan, _TileSwap):
             # An explicit swap keeps both slots, even if either first video frame is still pending.
             for tile in (plan.source, plan.destination):
