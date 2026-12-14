@@ -465,6 +465,19 @@ class TitleBadge(BadgeSurface):
         self.refresh_theme()
         self.update()
 
+    def paintEvent(self, event):
+        if (sys.platform != 'win32' or QApplication.platformName() != 'windows'
+                or not self.testAttribute(Qt.WA_NativeWindow) or not self.isVisible()):
+            super().paintEvent(event)
+            return
+        with QPainter(self) as painter:
+            backing = self.backingStore()
+            if backing is None or painter.paintEngine().paintDevice() is not backing.paintDevice():
+                # Explicit widget snapshots still need the title drawn into their own image.
+                self._render_badge(painter)
+        # The window itself only gets the freshly cleared per-pixel alpha image.
+        self._schedule_layered_paint()
+
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.fillPath(self.badge_path, _top_badge_backing(self))
