@@ -6,32 +6,32 @@
 
 - 观看、弹幕任务达到上限，或接口标记 `is_done` 已完成时显示「已完成」；未完成时仍显示 `当前/上限`。点赞完成时仍显示「已完成」。
 - 已点亮状态的进度文案去掉「轮」单位：例如未完成时显示 `亲密度任务  观看 3/4 · 弹幕 2/5 · 点赞 7/10 未完成`，全部完成时显示 `亲密度任务  观看 已完成 · 弹幕 已完成 · 点赞 已完成`；窄格紧凑文案同样保留三项状态。
-- 功能提交 `7b6c4c9d`（`function/bili-intimacy-progress`），本地日常合并提交 `532b522c`（`develop`）。目标 PR 未创建，远端未推送，远端合入 SHA：无。定向验证通过：`run.cmd --check-bili-intimacy`（37 项，覆盖 `is_done` 与满轮完成态、区分单项完成、去单位文案及窄宽布局）、Windows 原生字体下同一自检 37 项、仓库规范 8/8；此前按要求未执行完整 smoke。提 PR 前复核 `origin/develop` 仍为 `798c8e8f`（无新提交），在本地 `a8922437` 上执行完整 smoke 50/50 通过。真实账号界面显示待人工验收。
+- 功能提交 `7b6c4c9d`（`function/bili-intimacy-progress`），本地日常合并提交 `532b522c`（`develop`）。目标 PR [#363](https://github.com/Lanpropro/DD_Monitor_CE/pull/363)（源分支已推送至 `xxldm/DD_Monitor_CE`），尚未合入远端，远端合入 SHA：无。定向验证通过：`run.cmd --check-bili-intimacy`（37 项，覆盖 `is_done` 与满轮完成态、区分单项完成、去单位文案及窄宽布局）、Windows 原生字体下同一自检 37 项、仓库规范 8/8；此前按要求未执行完整 smoke。提 PR 前复核 `origin/develop` 仍为 `798c8e8f`（无新提交），在本地 `a8922437` 上执行完整 smoke 50/50 通过。真实账号界面显示待人工验收。
 
 ## 点赞与发送弹幕后 1 秒刷新亲密度任务（仅进本地日常版，待集成、待人工验收）
 
 - 点赞成功后改为等待 1 秒再读取亲密度任务，提交后不再立即读取；点赞接口失败仍只显示手动重试，不自动重发。
 - 复用现有发送弹幕功能：文本或表情发送成功时通知主窗口亲密度服务，1 秒后刷新该房间任务；发送失败、过期结果或未找到当前 B 站画面格不触发刷新。不新增发送弹幕入口或自动发送。
 - 弹幕触发的这一次刷新即使顶部浮层隐藏也会执行，1 秒内重复发送成功只保留一次待刷新。未操作时正常读取仍为浮层可见且成功后 30 秒刷新、失败后 10 秒重试。
-- 功能提交 `d42554a8`（`function/bili-intimacy-progress`），本地日常合并提交 `a5d2ae9a`（`develop`）。目标 PR 未创建，远端未推送，远端合入 SHA：无。定向验证通过：`run.cmd --check-bili-intimacy`（35 项，含 1 秒刷新、弹幕成功信号接线与防抖）、`selfcheck_bili_builtin_recent`、`selfcheck_bili_plugin_boundary`、仓库规范 8/8；按要求未执行完整 smoke。真实账号的点赞、发送弹幕触发刷新待人工验收。
+- 功能提交 `d42554a8`（`function/bili-intimacy-progress`），本地日常合并提交 `a5d2ae9a`（`develop`）。目标 PR [#363](https://github.com/Lanpropro/DD_Monitor_CE/pull/363)（源分支已推送至 `xxldm/DD_Monitor_CE`），尚未合入远端，远端合入 SHA：无。定向验证通过：`run.cmd --check-bili-intimacy`（35 项，含 1 秒刷新、弹幕成功信号接线与防抖）、`selfcheck_bili_builtin_recent`、`selfcheck_bili_plugin_boundary`、仓库规范 8/8；按要求未执行完整 smoke。真实账号的点赞、发送弹幕触发刷新待人工验收。
 
 ## 亲密度任务冷启动可见性修复（仅进本地日常版，待集成、待人工验收）
 
 - 从保存配置冷启动时，画面格房间对象最初只有房间号，没有主播 UID。首次状态刷新返回的 `uid` 现在会同步到画面格，亲密度任务行随之启用并按需读取任务，不再长期隐藏；不增加房间信息请求。
-- 功能提交 `8482532a`（`function/bili-intimacy-progress`），本地日常合并提交 `50237742`（`develop`）。目标 PR 未创建，远端未推送，远端合入 SHA：无。定向验证：`run.cmd --check-bili-intimacy`（含冷启动回归）、`selfcheck_room_status_controller` 与仓库规范 8/8 通过；按要求未执行完整 smoke。真实账号冷启动人工验收待完成。
+- 功能提交 `8482532a`（`function/bili-intimacy-progress`），本地日常合并提交 `50237742`（`develop`）。目标 PR [#363](https://github.com/Lanpropro/DD_Monitor_CE/pull/363)（源分支已推送至 `xxldm/DD_Monitor_CE`），尚未合入远端，远端合入 SHA：无。定向验证：`run.cmd --check-bili-intimacy`（含冷启动回归）、`selfcheck_room_status_controller` 与仓库规范 8/8 通过；按要求未执行完整 smoke。真实账号冷启动人工验收待完成。
 - 冷启动回归的离线隔离修正提交 `909314cc`，本地日常合并 `980ab619`；修正后在 `develop` 上定向复测通过。
 
 ## 亲密度任务加入发送弹幕进度（仅进本地日常版，待集成、待人工验收）
 
 - 亲密度任务行在观看与点赞之间显示 `弹幕 x/y` 进度；未点亮时同时列出点赞和发弹幕的点亮次数。只展示发送弹幕任务的进度，不提供发送按钮，也不会自动发送或调用发送弹幕接口。
 - 完整文案放不下时去掉前缀与「轮」，仍保留观看、弹幕、点赞完成状态；只有未完成的点赞任务会出现操作按钮。
-- 功能提交 `34c95cb3`（`function/bili-intimacy-progress`），合入最新日常开发的合并提交 `0c245fcd`，本地日常合并提交 `ac58ee1c`（`develop`）。目标 PR 未创建，远端未推送，远端合入 SHA：无。功能提交上隔离 smoke 50/50；合并最新 `origin/develop` 后 smoke 50/50、仓库规范 8/8；本地 `develop` 合并后根 `run.cmd --check-bili-intimacy` 与仓库规范 8/8 通过。真实账号的发送弹幕进度与未点亮条件展示待人工验收。
+- 功能提交 `34c95cb3`（`function/bili-intimacy-progress`），合入最新日常开发的合并提交 `0c245fcd`，本地日常合并提交 `ac58ee1c`（`develop`）。目标 PR [#363](https://github.com/Lanpropro/DD_Monitor_CE/pull/363)（源分支已推送至 `xxldm/DD_Monitor_CE`），尚未合入远端，远端合入 SHA：无。功能提交上隔离 smoke 50/50；合并最新 `origin/develop` 后 smoke 50/50、仓库规范 8/8；本地 `develop` 合并后根 `run.cmd --check-bili-intimacy` 与仓库规范 8/8 通过。真实账号的发送弹幕进度与未点亮条件展示待人工验收。
 
 ## 亲密度任务进度（仅进本地日常版，待集成、待人工验收）
 
 - 开启「B 站观看时长上报」后，B 站直播格的顶部信息行下方显示当前亲密度任务：观看按轮次显示，点赞显示是否完成；未点亮时允许用点赞点亮。
 - 关闭该设置时整行隐藏，也不会请求亲密度任务或提供点赞。点赞按钮一次点击提交当前剩余的全部点赞数（单个请求）。
-- 功能提交 `861d592b`（`function/bili-intimacy-progress`），本地日常合并提交 `b3f6dca5`（`develop`）。目标 PR 未创建，远端未推送，远端合入 SHA：无。功能提交上隔离 smoke 50/50、仓库规范 8/8、`run.cmd --check-bili-intimacy` 通过；日常合并后根入口复测和仓库规范 8/8 通过。真实账号的观看累计与点赞入账待人工验收，验证方法与边界见[亲密度任务进度](../features/bili-intimacy-tasks.md)。
+- 功能提交 `861d592b`（`function/bili-intimacy-progress`），本地日常合并提交 `b3f6dca5`（`develop`）。目标 PR [#363](https://github.com/Lanpropro/DD_Monitor_CE/pull/363)（源分支已推送至 `xxldm/DD_Monitor_CE`），尚未合入远端，远端合入 SHA：无。功能提交上隔离 smoke 50/50、仓库规范 8/8、`run.cmd --check-bili-intimacy` 通过；日常合并后根入口复测和仓库规范 8/8 通过。真实账号的观看累计与点赞入账待人工验收，验证方法与边界见[亲密度任务进度](../features/bili-intimacy-tasks.md)。
 
 ## 画面弹幕表情与 SC 头像的线程生命周期
 
