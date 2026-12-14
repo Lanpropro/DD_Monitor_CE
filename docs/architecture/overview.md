@@ -323,7 +323,7 @@ SelectControl由组合框继续持有唯一模型和选中值，关闭时仅绘�
 
 弹幕连接共享、按需订阅及连接/SC 快照线程退役集中在 `ddm/danmaku_lifecycle.py`。主窗口保留旧入口与回调、按调用时构造器创建线程，继续拥有 Qt 对象、连接状态和退出等待；消息分发、账号凭据与 SC 展示策略保持原归属。
 
-播放状态浮标（LIVE/时长/标题/加载提示/暂停图标）集中在 `ddm/playback_badges.py`，只依赖 Qt、主题与 `BadgeSurface`，不依赖播放器、Tile、WallGrid 或 Sidebar。Windows 上可见的原生 `TitleBadge` 只通过 `BadgeSurface` 上传透明图层，避免同一标题在 Qt 窗口底图重复绘制。控件快照仍单独绘制标题。`PauseIndicator` 是静态透明图形，保留 Tile 原有状态驱动与鼠标穿透。`ddm/widgets.py` 兼容导出旧类名、尺寸常量与字体辅助入口；加载动画生命周期不变。
+播放状态浮标（LIVE/时长/标题/加载提示/暂停图标）集中在 `ddm/playback_badges.py`，只依赖 Qt、主题与 `BadgeSurface`，不依赖播放器、Tile、WallGrid 或 Sidebar。Windows 上可见的原生 `TitleBadge` 只通过 `BadgeSurface` 上传透明图层，避免同一标题在 Qt 窗口底图重复绘制。控件快照仍单独绘制标题。`PauseIndicator` 是静态透明图形，保留 Tile 原有状态驱动与鼠标穿透。`ddm/widgets.py` 兼容导出旧类名、尺寸常量与字体辅助入口；加载动画生命周期不变。顶部的第二行亲密度任务由 `ddm/bili_intimacy_bar.py` 绘制，沿用顶部控制层的显隐和原生叠层，不参与标题浮标布局；`ddm/bili_intimacy_service.py` 按当前可见的 B 站格在后台读取任务，`ddm/bili_intimacy.py` 负责非官方任务的解析、单请求点赞和错误映射。该行只在 B 站观看时长上报开启时启用，点赞仍由用户点击触发。
 
 多画面画中画由 `ddm/picture_in_picture.py` 管理全局入口、选流与独立小窗，WallGrid复用原播放格及共享弹幕层。说明见 `docs/features/picture-in-picture.md`，隔离回归为 `dev/selfcheck_picture_in_picture.py`。
 

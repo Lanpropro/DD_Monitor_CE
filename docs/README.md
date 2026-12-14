@@ -51,6 +51,7 @@
 | [深浅色模式与文件夹图标](features/appearance-design.md) | 主题、图标、外观交互与验证要求 |
 | [皮肤与美化包](features/skins.md) | 分区美化、背景、插件包格式与优先级 |
 | [多画面画中画](features/picture-in-picture.md) | 选流、组合、换位、比例与窗口交互 |
+| [亲密度任务进度](features/bili-intimacy-tasks.md) | 显示条件、点赞补齐、点亮与数据边界 |
 | [直播间组合预设](features/room-presets-design.md) | 保存范围、恢复规则与旧配置兼容 |
 | [窗口缩放性能](features/resize-performance.md) | 交互阶段、几何更新与验收口径 |
 | [头像与封面缓存](features/image-cache.md) | 占用统计、清理规则与新旧图替换 |

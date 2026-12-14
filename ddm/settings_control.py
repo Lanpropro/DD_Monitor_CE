@@ -287,6 +287,7 @@ class SettingsControl:
             host.sync_danmaku()
         if changed_keys & {'bili_viewing_report', 'bili_viewing_scope'}:
             host.bili_viewing.configure(host.settings['bili_viewing_report'], host.settings['bili_viewing_scope'])
+            host.bili_intimacy.configure(host.settings['bili_viewing_report'])
         if 'keep_screen_awake' in changed_keys:
             host.screen_awake.set_enabled(host.settings['keep_screen_awake'])
         if 'bili_live_catchup' in changed_keys:

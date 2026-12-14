@@ -49,6 +49,9 @@ class TileState:
         host.volume_feedback.hide()
         self.live_catchup_override = None
         host.room = dict(room or {})
+        bar = getattr(host, 'intimacy_bar', None)
+        if bar is not None:
+            bar.clear_view()
         volume = host.room.pop('_streamer_initial_volume', None)
         if volume is not None:
             host.volume = volume
