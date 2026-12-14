@@ -53,10 +53,19 @@ class IntimacyWatchTask:
 
 
 @dataclass(frozen=True)
+class IntimacyDanmakuTask:
+    done: bool
+    current: int | None
+    limit: int | None
+    lighting: bool = False
+
+
+@dataclass(frozen=True)
 class IntimacyProgress:
     is_lighted: bool
     like: IntimacyLikeTask | None = None
     watch: IntimacyWatchTask | None = None
+    danmaku: IntimacyDanmakuTask | None = None
 
 
 def _flag(value) -> bool:
@@ -108,14 +117,26 @@ def _parse_watch(item: dict) -> IntimacyWatchTask:
     return IntimacyWatchTask(done=done, current=progress[0], limit=progress[1])
 
 
+def _parse_danmaku(item: dict, lighted: bool) -> IntimacyDanmakuTask:
+    done = _flag(item.get('is_done'))
+    if not lighted:
+        needed = _first_int(item.get('title'))
+        return IntimacyDanmakuTask(done=done, current=None, limit=needed,
+                                   lighting=True)
+    progress = _fraction(item.get('sub_title'))
+    if progress is None:
+        return IntimacyDanmakuTask(done=done, current=None, limit=None)
+    return IntimacyDanmakuTask(done=done, current=progress[0], limit=progress[1])
+
+
 def parse_medal_info(data: dict) -> IntimacyProgress:
-    """Parse GetActivatedMedalInfo's data object into the two task rows we show."""
+    """Parse GetActivatedMedalInfo's data into watch, danmaku and like tasks."""
     if not isinstance(data, dict):
         raise IntimacyError('亲密度任务数据格式异常')
     lighted = _flag(data.get('is_lighted'))
     raw_tasks = data.get('task_info')
     tasks = raw_tasks if isinstance(raw_tasks, list) else []
-    like = watch = None
+    like = watch = danmaku = None
     for item in tasks:
         if not isinstance(item, dict):
             continue
@@ -124,7 +145,10 @@ def parse_medal_info(data: dict) -> IntimacyProgress:
             like = _parse_like(item, lighted)
         elif kind == 'watchLive' and watch is None:
             watch = _parse_watch(item)
-    return IntimacyProgress(is_lighted=lighted, like=like, watch=watch)
+        elif kind == 'sendDanmu' and danmaku is None:
+            danmaku = _parse_danmaku(item, lighted)
+    return IntimacyProgress(is_lighted=lighted, like=like, watch=watch,
+                            danmaku=danmaku)
 
 
 def _checked_data(payload, action: str) -> dict:
