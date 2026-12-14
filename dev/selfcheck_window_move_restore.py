@@ -107,6 +107,53 @@ class MoveRestoreTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(paused, [tile.room], f'bar={tile.bottom.isVisible()} button={tile.pause_button.isVisible()}')
 
+    def test_background_display_change_defers_native_clips_and_settles_once(self):
+        window = self.window
+        wall = window.wall
+        video = wall.tiles[0].video
+        video.winId()
+        window._startup_layout_pending = True  # A covered parent may still be waiting for paint.
+        message = wintypes.MSG()
+        message.hWnd = int(window.winId())
+        with patch.object(QMainWindow, 'nativeEvent', return_value=(False, 0)) as native, \
+                patch.object(window.dpi_control, 'begin') as scan, \
+                patch.object(wall, 'finish_resize', wraps=wall.finish_resize) as finish:
+            for code in (0x007e, 0x02e0, 0x007e):
+                message.message = code
+                window.nativeEvent(b'windows_generic_MSG', ctypes.addressof(message))
+                self.assertTrue(wall._interactive_resize)
+                self.assertFalse(window._interactive_resize)
+                self.assertTrue(window._resize_idle_timer.isActive())
+                window.resize(window.width() + 10, window.height())
+                self.assertTrue(wall._resize_pending)
+                self.assertFalse(wall._resize_timer.isActive())
+                self.assertFalse(video._clip_native_video())
+            self.assertGreaterEqual(native.call_count, 3)
+            scan.assert_not_called()
+            finish.assert_not_called()
+            QTest.qWait(window._resize_idle_timer.interval() + 120)
+            finish.assert_called_once()
+        self.assertFalse(window.dpi_control.display_pending)
+        assert_settled(window)
+
+    def test_display_change_does_not_end_a_drag_or_stick_after_hide(self):
+        window = self.window
+        self.send(0x007e)
+        self.assertTrue(window._resize_idle_timer.isActive())
+        self.send(0x0231)
+        self.send(0x007e)
+        self.assertFalse(window.dpi_control.display_pending)
+        self.assertFalse(window._resize_idle_timer.isActive())
+        self.assertTrue(window._interactive_resize)
+        self.send(0x0232)
+        assert_settled(window)
+        self.send(0x007e)
+        window.hide()
+        self.send(0x007e)
+        self.assertFalse(window.dpi_control.display_pending)
+        self.assertFalse(window._resize_idle_timer.isActive())
+        self.assertFalse(window.wall._interactive_resize)
+
     def test_dpi_notifications_wait_for_geometry_and_merge(self):
         probe, foreign = DpiProbe(self.window), DpiProbe()
         try:

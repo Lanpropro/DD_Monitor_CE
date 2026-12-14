@@ -665,8 +665,10 @@ class MainWindow(QMainWindow):
             elif (msg.message == 0x0218 and msg.wParam == 0x0012
                   and hasattr(self, '_plugin_update_timer')):  # WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC
                 QTimer.singleShot(0, self, self._check_startup_update)
-            elif msg.message == 0x02e0:  # WM_DPICHANGED precedes Qt child resizing
-                if (self._interactive_resize and hasattr(self, "wall") and not self._closing
+            elif msg.message in (0x007e, 0x02e0):  # WM_DISPLAYCHANGE / WM_DPICHANGED
+                if not self._interactive_resize:
+                    self.dpi_control.display_changed(mode_change=msg.message == 0x007e)
+                elif (msg.message == 0x02e0 and hasattr(self, "wall") and not self._closing
                         and not self._startup_layout_pending and self._fullscreen_tile is None):
                     # Cross-screen DPI changes can resize children before WM_SIZE.
                     # Reuse the existing coalesced layout/overlay path until release.
@@ -696,10 +698,15 @@ class MainWindow(QMainWindow):
         return super().nativeEvent(event_type, message)
 
     def _begin_interactive_resize(self) -> None:
+        self.dpi_control.end_display_change()
         return self.window_layout.begin_interactive_resize()
 
     def _finish_interactive_resize(self) -> None:
-        return self.window_layout.finish_interactive_resize()
+        try:
+            return self.window_layout.finish_interactive_resize()
+        finally:
+            if not self._settling_resize:
+                self.dpi_control.end_display_change(settled=True)
 
     def _resize_orientation(self) -> str:
         return self.window_layout.resize_orientation(enter_ratio=PORTRAIT_ENTER_RATIO, exit_ratio=PORTRAIT_EXIT_RATIO)
@@ -733,6 +740,7 @@ class MainWindow(QMainWindow):
         window_fullscreen.sync_titlebar(self)
 
     def _cancel_interactive_resize(self) -> None:
+        self.dpi_control.end_display_change()
         return self.window_layout.cancel_interactive_resize()
 
     # ---- 设置 ----

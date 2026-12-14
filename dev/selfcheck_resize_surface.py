@@ -162,6 +162,14 @@ def main():
                 assert surface._clip_timer.interval() == 500
 
             replacement = create_child()
+            with patch('ddm.video_surface.display_change_pending', return_value=True), \
+                    patch.object(user32, 'EnumChildWindows', wraps=user32.EnumChildWindows) as enum:
+                surface.setMask(mask)
+                surface._retry_clip()
+                assert surface._clip_timer.isActive()
+                enum.assert_not_called()
+            surface._retry_clip()
+            assert region_width(replacement), "Display change lost the deferred native mask"
             surface.setMask(mask)
             assert region_width(replacement), "Child creation did not invalidate mask"
             user32.DestroyWindow(child)
