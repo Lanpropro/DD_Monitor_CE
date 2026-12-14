@@ -600,8 +600,13 @@
 - `design/guide/guide.js`
 - `design/guide/index.html`
 - `design/guide/preview.py`
+- `design/guide/qt_art.py`
+- `design/guide/qt_guide.py`
+- `design/guide/qt_stage.py`
+- `design/guide/run-qt.cmd`
 - `design/guide/steps.js`
 - `design/guide/test.mjs`
+- `design/guide/test_qt_guide.py`
 - `docs/NOTICE.md`
 - `docs/README.md`
 - `docs/features/README.md`
