@@ -86,6 +86,7 @@ git commit -m "fix(sidebar): correct selection marker position"
 
 ## PR 集成
 
+- 每次修复或更新交付前，刷新并核对 `origin/develop`，记录功能提交、日常提交、目标 PR 和远端合入 SHA。仅进日常版或 PR 未合并时标为「待集成」，写入 `docs/releases/UNRELEASED.md`。合并后按实际入口复核远端业务代码与回归测试，另记发布版本和人工验收状态。
 - 描述目的、修改范围、相关问题、验证命令和已知限制；界面修改提供截图或复现步骤。
 - PR 依赖另一个 PR 时，在描述中写明顺序，依赖解决前保持 Draft。
 - 集成时核对作者的最新提交 SHA；本地曾经 cherry-pick 某一版本，不代表已经包含后续更新。

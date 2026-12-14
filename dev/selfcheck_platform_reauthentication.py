@@ -1,4 +1,4 @@
-"""Offline: force-login bypasses account summary and resets only the target platform."""
+"""Offline: force-login isolates platforms and embedded pages receive clicks and drags."""
 import os
 from pathlib import Path
 import sys
@@ -19,16 +19,21 @@ from ddm.platform_login import PlatformFollowDialog
 from ddm.ui import ActionButton, ToggleSwitch
 
 
-def check_windows_browser_click(dialog):
+def check_windows_browser_input(dialog):
     import ctypes
     from ctypes import wintypes
 
     browser = dialog.page.browser
-    browser.setHtml('<input style="width:160px;height:80px" onfocus="document.title=\'focused\'">')
-    for _ in range(40):
-        if browser.url().scheme() == 'data' and not browser.page().isLoading():
+    browser.setHtml("""<title>ready</title>
+        <input style="width:220px;height:80px" onfocus="document.title='focused'"
+            onmousedown="this.startX=event.clientX"
+            onmousemove="if(event.buttons===1 && event.clientX-this.startX>30) document.title='dragging'"
+            onmouseup="if(document.title==='dragging') document.title='dropped'">""")
+    for _ in range(120):
+        if browser.title() == 'ready' and not browser.page().isLoading():
             break
         QTest.qWait(25)
+    assert browser.title() == 'ready', "The local browser fixture must load"
     point = browser.mapTo(dialog, QPoint(36, 36))
     user32 = ctypes.windll.user32
     user32.WindowFromPoint.argtypes = [wintypes.POINT]
@@ -41,13 +46,23 @@ def check_windows_browser_click(dialog):
     scale = dialog.devicePixelRatioF()
     hit = user32.WindowFromPoint(wintypes.POINT(rect.left + round(point.x() * scale),
                                                rect.top + round(point.y() * scale)))
-    assert user32.GetAncestor(hit, 2) == hwnd.value, "Windows must hit the login window over the browser"
+    assert user32.GetAncestor(hit, 2) == hwnd.value, "Windows must hit the account window over the browser"
     QTest.mouseClick(dialog.windowHandle(), Qt.LeftButton, Qt.NoModifier, point)
     for _ in range(20):
         if browser.title() == 'focused':
             break
         QTest.qWait(25)
     assert browser.title() == 'focused', "The inner HTML input must receive focus from the click"
+    end = point + QPoint(72, 0)
+    QTest.mousePress(dialog.windowHandle(), Qt.LeftButton, Qt.NoModifier, point)
+    QTest.mouseMove(dialog.windowHandle(), end, 30)
+    QTest.mouseRelease(dialog.windowHandle(), Qt.LeftButton, Qt.NoModifier, end)
+    for _ in range(40):
+        if browser.title() == 'dropped':
+            break
+        QTest.qWait(25)
+    assert browser.title() == 'dropped', "The HTML input must receive press, drag and release"
+    print(f"PASS: Windows hit, click and drag (import_follows={dialog.import_follows})")
 
 
 def main():
@@ -125,8 +140,8 @@ def main():
                 assert len(loads) == 3, loads
                 if app.platformName() == "windows":
                     assert not login.testAttribute(Qt.WA_TranslucentBackground)
-                    assert not login.mask().isEmpty()
-                    check_windows_browser_click(login)
+                    assert login.mask().isEmpty() == getattr(login, "_native_corners", False)
+                    check_windows_browser_input(login)
                 overflow = next(kind for kind in providers if picker.actions[kind].isVisible())
                 picker.actions[overflow].trigger()
                 assert login.kind == overflow and picker.buttons[overflow].isVisible()
@@ -135,6 +150,22 @@ def main():
             finally:
                 login.reject()
                 login.deleteLater()
+
+        if app.platformName() == "windows":
+            follow_import = AccountPlatformDialog(owner, providers, import_follows=True, platform_kind="legacy_config")
+            try:
+                follow_import.setWindowFlag(Qt.WindowStaysOnTopHint)
+                follow_import.setAttribute(Qt.WA_ShowWithoutActivating)
+                follow_import.show()
+                QTest.qWait(40)
+                follow_import.select_platform("douyin")
+                QTest.qWait(80)
+                assert isinstance(follow_import.page, PlatformFollowDialog)
+                check_windows_browser_input(follow_import)
+                assert not follow_import.testAttribute(Qt.WA_TranslucentBackground)
+            finally:
+                follow_import.reject()
+                follow_import.deleteLater()
     finally:
         owner.close(); app.processEvents()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
