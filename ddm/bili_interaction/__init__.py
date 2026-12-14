@@ -44,6 +44,7 @@ class BiliInteraction:
 
     def __init__(self, manager):
         self.context = PluginContext(manager, 'bili_live')
+        self._host_window = weakref.ref(manager.window) if manager.window is not None else None
         accounts = getattr(manager.window, 'account_control', None)
         self.session = BiliSession(self.context, account_profile=getattr(accounts, 'bili_display_profile', None))
         self.coordinator = GiftCoordinator()
@@ -54,9 +55,17 @@ class BiliInteraction:
     def _make_control(self, context):
         composer = DanmakuComposer(self.session, context.parent, coordinator=self.coordinator,
                                    notifier=NotificationReporter(self.context), recent=self.recent)
+        composer.danmakuSent.connect(self._danmaku_sent)
         control = BiliTileControl(composer, context)
         self.controls.add(control)
         return control
+
+    def _danmaku_sent(self, room_id):
+        """Tell the host that the existing composer completed a send."""
+        host = self._host_window() if self._host_window is not None else None
+        service = getattr(host, 'bili_intimacy', None)
+        if service is not None:
+            service.note_danmaku_sent(room_id)
 
     def on_event(self, event, payload):
         if event == 'app.closing':

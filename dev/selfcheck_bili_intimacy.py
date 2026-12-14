@@ -26,7 +26,7 @@ from ddm.bili_intimacy_bar import (
     CONTENT_GAP, IntimacyBar, IntimacyRowView, ROW_GAP, TEXT_PADDING,
 )
 from ddm.bili_intimacy_service import (
-    CONFIRM_SECONDS, REFRESH_SECONDS, RETRY_SECONDS, BiliIntimacyService,
+    ACTION_REFRESH_SECONDS, REFRESH_SECONDS, RETRY_SECONDS, BiliIntimacyService,
     summarize_progress,
 )
 from ddm.playback_badges import BADGE_HEIGHT, _badge_font
@@ -473,6 +473,18 @@ class IntimacyServiceTests(unittest.TestCase):
             self.assertEqual(like.call_args.args[:5],
                              ('101', 34, 42, 'csrf-fixture', 90))
             self.assertEqual(like.call_args.args[5], self.cookies)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(tile.intimacy_bar.view.text,
+                             '亲密度任务  点赞已发送，等待 B 站刷新')
+            self.assertEqual(tile.intimacy_bar.view.action, '')
+            self.now += ACTION_REFRESH_SECONDS - 0.1
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+            self.now += 0.11
+            self.service.tick()
+            self.assertEqual(len(self.threads), 3)
+            self.finish()
+            self.service.tick()
             self.assertEqual(fetch.call_count, 3)
             self.assertEqual(tile.intimacy_bar.view.text,
                              '亲密度任务  观看 10/10 轮 · 弹幕 10/10 轮 · 点赞 已完成')
@@ -482,7 +494,7 @@ class IntimacyServiceTests(unittest.TestCase):
         tile = self.add_tile()
         with patch.object(service_module, 'fetch_progress',
                           side_effect=[UNLIT_PROGRESS, UNLIT_PROGRESS,
-                                       lit_progress(), DONE_PROGRESS]), \
+                                       DONE_PROGRESS]), \
                 patch.object(service_module, 'send_likes') as like, \
                 patch.object(bili, 'my_uid', return_value=42):
             self.service.configure(True)
@@ -499,7 +511,7 @@ class IntimacyServiceTests(unittest.TestCase):
             self.assertEqual(like.call_args.args[1], 34)
             self.assertEqual(tile.intimacy_bar.view.text,
                              '亲密度任务  点赞已发送，等待 B 站刷新')
-            self.now += CONFIRM_SECONDS + 0.1
+            self.now += ACTION_REFRESH_SECONDS + 0.1
             self.service.tick()
             self.finish()
             self.service.tick()
@@ -564,7 +576,7 @@ class IntimacyServiceTests(unittest.TestCase):
         tile = self.add_tile()
         with patch.object(service_module, 'fetch_progress',
                           side_effect=[lit_progress(), lit_progress(),
-                                       lit_progress(), DONE_PROGRESS]), \
+                                       DONE_PROGRESS]), \
                 patch.object(service_module, 'send_likes') as like, \
                 patch.object(bili, 'my_uid', return_value=42):
             self.service.configure(True)
@@ -579,13 +591,59 @@ class IntimacyServiceTests(unittest.TestCase):
             self.assertEqual(tile.intimacy_bar.view.action, '')
             self.service.request_like(tile)
             self.assertEqual(len(self.threads), 2)
-            self.now += CONFIRM_SECONDS + 0.1
+            self.now += ACTION_REFRESH_SECONDS - 0.1
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+            self.now += 0.11
             self.service.tick()
             self.assertEqual(len(self.threads), 3)
             self.finish()
             self.service.tick()
             self.assertEqual(tile.intimacy_bar.view.text,
                              '亲密度任务  观看 10/10 轮 · 弹幕 10/10 轮 · 点赞 已完成')
+
+    def test_danmaku_sent_refreshes_once_after_one_second_even_when_hidden(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          return_value=lit_progress(danmaku_current=4)) as fetch:
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            tile._overlay_visible = False
+            self.service.note_danmaku_sent('101')
+            entry = self.service.entries[('101', 34)]
+            self.assertAlmostEqual(entry.action_refresh_at,
+                                   self.now + ACTION_REFRESH_SECONDS)
+            self.now += ACTION_REFRESH_SECONDS - 0.1
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            fetch.return_value = lit_progress(danmaku_current=5)
+            self.now += 0.11
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+            self.assertIsNone(entry.action_refresh_at)
+            self.finish()
+            self.service.tick()
+            self.assertIn('弹幕 5/10 轮', tile.intimacy_bar.view.text)
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+
+    def test_repeated_danmaku_sends_keep_one_debounced_refresh(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          return_value=lit_progress()):
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            self.service.note_danmaku_sent('101')
+            self.now += 0.6
+            self.service.note_danmaku_sent('101')
+            self.now += 0.6
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            self.now += 0.6
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
 
 
 class IntimacyUiTests(unittest.TestCase):
@@ -783,6 +841,47 @@ class IntimacyUiTests(unittest.TestCase):
                 window.bili_intimacy.configure(False)
                 window.close()
             QApplication.processEvents()
+
+    def test_existing_composer_signal_is_forwarded_to_intimacy_service(self):
+        import weakref
+        from ddm import bili_interaction as interaction_module
+        from ddm.bili_interaction import BiliInteraction
+
+        service = Mock()
+        host_window = SimpleNamespace(bili_intimacy=service)
+        parent = SimpleNamespace(window=lambda: host_window)
+        created = []
+
+        class FakeSignal:
+            def __init__(self):
+                self.callbacks = []
+
+            def connect(self, callback):
+                self.callbacks.append(callback)
+
+            def emit(self, room_id):
+                for callback in list(self.callbacks):
+                    callback(room_id)
+
+        class FakeComposer:
+            def __init__(self, session, parent_widget, **kwargs):
+                self.danmakuSent = FakeSignal()
+                created.append(self)
+
+        interaction = BiliInteraction.__new__(BiliInteraction)
+        interaction.session = object()
+        interaction.coordinator = object()
+        interaction.context = object()
+        interaction.recent = object()
+        interaction.controls = weakref.WeakSet()
+        interaction._host_window = lambda: host_window
+        with patch.object(interaction_module, 'DanmakuComposer', FakeComposer), \
+                patch.object(interaction_module, 'NotificationReporter'):
+            interaction._make_control(SimpleNamespace(
+                parent=parent, invalidate_layout=lambda: None))
+        self.assertEqual(len(created), 1)
+        created[0].danmakuSent.emit('101')
+        service.note_danmaku_sent.assert_called_once_with('101')
 
 
 if __name__ == '__main__':

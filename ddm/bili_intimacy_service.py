@@ -16,7 +16,7 @@ from .bili_intimacy_bar import IntimacyRowView
 
 REFRESH_SECONDS = 30.0
 RETRY_SECONDS = 10.0
-CONFIRM_SECONDS = 8.0
+ACTION_REFRESH_SECONDS = 1.0
 TICK_MS = 250
 
 
@@ -29,6 +29,7 @@ class _Entry:
     error: str = ''
     action_error: str = ''
     next_refresh: float = 0.0
+    action_refresh_at: float | None = None
     sent_at: float | None = None
     sent_amount: int = 0
 
@@ -225,9 +226,14 @@ class BiliIntimacyService:
             if entry is None:
                 entry = _Entry(target_uid=key[1])
                 self.entries[key] = entry
-            if (self._pollable(tile) and not entry.loading and not entry.liking
-                    and now >= entry.next_refresh):
+            action_due = (entry.action_refresh_at is not None
+                          and now >= entry.action_refresh_at)
+            if (not entry.loading and not entry.liking
+                    and (action_due or (self._pollable(tile)
+                                        and now >= entry.next_refresh))):
                 self._start_load(key, entry, cookies)
+                if action_due:
+                    entry.action_refresh_at = None
             view = self._view_for(tile, entry, cookies, now, can_act)
             if bar.set_view(view):
                 self._sync_layout(tile)
@@ -263,7 +269,7 @@ class BiliIntimacyService:
             return IntimacyRowView(
                 text='亲密度任务  读取中…', short_text='读取中…')
         if (entry.sent_at is not None
-                and now - entry.sent_at < CONFIRM_SECONDS
+                and now - entry.sent_at < ACTION_REFRESH_SECONDS
                 and not (progress.like is not None and progress.like.complete)):
             return IntimacyRowView(
                 text='亲密度任务  点赞已发送，等待 B 站刷新',
@@ -330,7 +336,7 @@ class BiliIntimacyService:
         if not (cookies.get('SESSDATA') and cookies.get('bili_jct')):
             return
         if (entry.sent_at is not None
-                and time.monotonic() - entry.sent_at < CONFIRM_SECONDS
+                and time.monotonic() - entry.sent_at < ACTION_REFRESH_SECONDS
                 and not progress.like.complete):
             return
         entry.liking = True
@@ -340,6 +346,34 @@ class BiliIntimacyService:
         Thread(target=self._like_worker,
                args=(request_id, identity, cookies), daemon=True).start()
         self.tick()
+
+    def note_danmaku_sent(self, room_id: str) -> None:
+        """Schedule one task refresh one second after an existing danmaku send.
+
+        The schedule is independent of overlay visibility, so the refreshed
+        state is already cached the next time the row is shown. Repeating a
+        send within the delay resets the single pending refresh.
+        """
+        if not self.enabled:
+            return
+        room_id = str(room_id or '')
+        if not room_id:
+            return
+        now = time.monotonic()
+        for tile in self._tiles():
+            if (str(tile.room.get('room_id') or '') != room_id
+                    or not self._is_bili_tile(tile)):
+                continue
+            identity = self._identity(tile)
+            if identity is None:
+                return
+            entry = self.entries.get(identity)
+            if entry is None:
+                entry = _Entry(target_uid=identity[1])
+                self.entries[identity] = entry
+            entry.next_refresh = now + REFRESH_SECONDS
+            entry.action_refresh_at = now + ACTION_REFRESH_SECONDS
+            return
 
     def _like_worker(self, request_id: int, identity: tuple[str, int],
                      cookies: dict) -> None:
@@ -367,10 +401,6 @@ class BiliIntimacyService:
             send_likes(room_id, anchor_uid, account_uid,
                        cookies.get('bili_jct', ''), amount, cookies)
             sent = amount
-            try:
-                progress = fetch_progress(anchor_uid, cookies)
-            except Exception:
-                pass  # The like succeeded; keep the pre-like snapshot until refresh.
             self._results.put(('like', request_id, progress, sent, None))
         except Exception as error:  # report, never automatically retry a like request
             self._results.put(('like', request_id, progress, sent, _error_text(error)))
@@ -418,6 +448,7 @@ class BiliIntimacyService:
                 if sent:
                     entry.sent_at = now
                     entry.sent_amount = sent
-                    entry.next_refresh = now + CONFIRM_SECONDS
+                    entry.next_refresh = now + REFRESH_SECONDS
+                    entry.action_refresh_at = now + ACTION_REFRESH_SECONDS
                 else:
                     entry.next_refresh = now + REFRESH_SECONDS
