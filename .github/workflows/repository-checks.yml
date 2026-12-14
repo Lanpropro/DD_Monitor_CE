@@ -126,6 +126,9 @@ jobs:
           python dev/checks/bootstrap.py dev/selfcheck_player_lifetime.py PlayerLifetimeTests.test_normal_player_opens_output_only_when_local_media_is_ready
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python dev/checks/bootstrap.py dev/selfcheck_startup_windows.py StartupWindowsTests.test_offline_tiles_clear_state_without_reentrant_paint_delivery
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:QT_SCALE_FACTOR = '2'
+          python dev/checks/bootstrap.py dev/selfcheck_playback_badges.py PlaybackBadgeTests.test_native_title_uses_only_layered_upload_and_keeps_snapshots
       - name: Check native preview window isolation
         env:
           DDM_NO_SAVE: '1'

@@ -827,6 +827,8 @@ if errorlevel 1 exit /b %errorlevel%
 if errorlevel 1 exit /b %errorlevel%
 set "DDM_CHECK_MODE=offline"
 set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_playback_badges.py" PlaybackBadgeTests.test_native_title_uses_only_layered_upload_and_keeps_snapshots
+if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_playback_feedback.py" --native-feedback
 exit /b %errorlevel%
 
