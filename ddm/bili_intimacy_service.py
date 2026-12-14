@@ -14,7 +14,7 @@ from .bili_intimacy import (
 from .bili_intimacy_bar import IntimacyRowView
 
 
-REFRESH_SECONDS = 30.0
+SHOW_REFRESH_MIN_SECONDS = 5.0
 RETRY_SECONDS = 10.0
 ACTION_REFRESH_SECONDS = 1.0
 TICK_MS = 250
@@ -23,12 +23,15 @@ TICK_MS = 250
 @dataclass
 class _Entry:
     target_uid: int
+    last_request_at: float | None = None
+    visible: bool = False
+    show_refresh_pending: bool = False
+    retry_at: float | None = None
     progress: IntimacyProgress | None = None
     loading: bool = False
     liking: bool = False
     error: str = ''
     action_error: str = ''
-    next_refresh: float = 0.0
     action_refresh_at: float | None = None
     sent_at: float | None = None
     sent_amount: int = 0
@@ -187,7 +190,7 @@ class BiliIntimacyService:
         return True
 
     def tick(self) -> None:
-        """Drain worker results, load visible due tiles and refresh their row views."""
+        """Drain results, refresh rows shown again and update their views."""
         if not self.enabled:
             return
         self._drain_results()
@@ -226,14 +229,34 @@ class BiliIntimacyService:
             if entry is None:
                 entry = _Entry(target_uid=key[1])
                 self.entries[key] = entry
+            visible = self._pollable(tile)
+            if visible and not entry.visible:
+                entry.show_refresh_pending = True
+            elif not visible:
+                entry.show_refresh_pending = False
+            entry.visible = visible
             action_due = (entry.action_refresh_at is not None
                           and now >= entry.action_refresh_at)
-            if (not entry.loading and not entry.liking
-                    and (action_due or (self._pollable(tile)
-                                        and now >= entry.next_refresh))):
+            action_pending = (entry.action_refresh_at is not None
+                              and not action_due)
+            due = False
+            if not entry.loading and not entry.liking:
+                if action_due:
+                    due = True
+                elif not action_pending and visible:
+                    if entry.show_refresh_pending:
+                        if (entry.last_request_at is None
+                                or now - entry.last_request_at
+                                >= SHOW_REFRESH_MIN_SECONDS):
+                            due = True
+                    elif entry.retry_at is not None and now >= entry.retry_at:
+                        due = True
+            if due:
                 self._start_load(key, entry, cookies)
                 if action_due:
                     entry.action_refresh_at = None
+                if visible and entry.show_refresh_pending:
+                    entry.show_refresh_pending = False
             view = self._view_for(tile, entry, cookies, now, can_act)
             if bar.set_view(view):
                 self._sync_layout(tile)
@@ -299,6 +322,8 @@ class BiliIntimacyService:
 
     def _start_load(self, key: tuple[str, int], entry: _Entry,
                     cookies: dict) -> None:
+        entry.last_request_at = time.monotonic()
+        entry.retry_at = None
         entry.loading = True
         entry.error = ''
         request_id = next(self._request_ids)
@@ -371,7 +396,6 @@ class BiliIntimacyService:
             if entry is None:
                 entry = _Entry(target_uid=identity[1])
                 self.entries[identity] = entry
-            entry.next_refresh = now + REFRESH_SECONDS
             entry.action_refresh_at = now + ACTION_REFRESH_SECONDS
             return
 
@@ -425,11 +449,11 @@ class BiliIntimacyService:
                 entry.loading = False
                 if error:
                     entry.error = error
-                    entry.next_refresh = now + RETRY_SECONDS
+                    entry.retry_at = now + RETRY_SECONDS
                 else:
                     entry.progress = progress
                     entry.error = ''
-                    entry.next_refresh = now + REFRESH_SECONDS
+                    entry.retry_at = None
                     if (entry.action_error
                             and (progress.like is None
                                  or not progress.like.actionable)):
@@ -441,14 +465,13 @@ class BiliIntimacyService:
                 entry.progress = progress
             if error:
                 entry.action_error = error
-                entry.next_refresh = now + RETRY_SECONDS
+                entry.retry_at = now + RETRY_SECONDS
             else:
                 entry.action_error = ''
                 entry.error = ''
+                entry.last_request_at = now
+                entry.retry_at = None
                 if sent:
                     entry.sent_at = now
                     entry.sent_amount = sent
-                    entry.next_refresh = now + REFRESH_SECONDS
                     entry.action_refresh_at = now + ACTION_REFRESH_SECONDS
-                else:
-                    entry.next_refresh = now + REFRESH_SECONDS

@@ -26,7 +26,8 @@ from ddm.bili_intimacy_bar import (
     CONTENT_GAP, IntimacyBar, IntimacyRowView, ROW_GAP, TEXT_PADDING,
 )
 from ddm.bili_intimacy_service import (
-    ACTION_REFRESH_SECONDS, REFRESH_SECONDS, RETRY_SECONDS, BiliIntimacyService,
+    ACTION_REFRESH_SECONDS, SHOW_REFRESH_MIN_SECONDS, RETRY_SECONDS,
+    BiliIntimacyService,
     summarize_progress,
 )
 from ddm.playback_badges import BADGE_HEIGHT, _badge_font
@@ -429,7 +430,7 @@ class IntimacyServiceTests(unittest.TestCase):
         self.assertEqual(view.action, '')
         self.assertFalse(view.action_enabled)
 
-    def test_overlay_visibility_controls_polling_and_refresh_interval(self):
+    def test_each_show_refreshes_without_periodic_polling(self):
         tile = self.add_tile(overlay=False)
         with patch.object(service_module, 'fetch_progress',
                           return_value=lit_progress()) as fetch:
@@ -442,15 +443,104 @@ class IntimacyServiceTests(unittest.TestCase):
             self.finish()
             self.service.tick()
             self.assertEqual(fetch.call_count, 1)
-            self.now += REFRESH_SECONDS - 1
+            self.now += SHOW_REFRESH_MIN_SECONDS + 25
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            tile._overlay_visible = False
+            self.service.tick()
+            tile._overlay_visible = True
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(fetch.call_count, 2)
+            tile.pip = True
+            self.service.tick()
+            self.now += SHOW_REFRESH_MIN_SECONDS + 1
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+            tile.pip = False
+            self.service.tick()
+            self.assertEqual(len(self.threads), 3)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(fetch.call_count, 3)
+
+    def test_reshow_within_five_seconds_waits_for_minimum_interval(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          return_value=lit_progress()) as fetch:
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(fetch.call_count, 1)
+            self.now += 2
+            tile._overlay_visible = False
+            self.service.tick()
+            tile._overlay_visible = True
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            self.now += SHOW_REFRESH_MIN_SECONDS - 2 - 0.1
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            self.now += 0.11
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(fetch.call_count, 2)
+            self.now += SHOW_REFRESH_MIN_SECONDS * 10
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+
+    def test_hidden_reshow_cancels_pending_refresh_until_shown_again(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          return_value=lit_progress()) as fetch:
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            self.now += 2
+            tile._overlay_visible = False
+            self.service.tick()
+            tile._overlay_visible = True
             self.service.tick()
             self.assertEqual(len(self.threads), 1)
             self.now += 1
+            tile._overlay_visible = False
+            self.service.tick()
+            self.now += SHOW_REFRESH_MIN_SECONDS
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            self.now += 1
+            tile._overlay_visible = True
             self.service.tick()
             self.assertEqual(len(self.threads), 2)
-            tile.pip = True
+            self.finish()
+            self.service.tick()
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_reshow_during_in_flight_load_refreshes_when_old_result_arrives(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          return_value=lit_progress()) as fetch:
+            self.service.configure(True)
+            self.assertEqual(len(self.threads), 1)
+            self.now += 2
+            tile._overlay_visible = False
+            self.service.tick()
+            tile._overlay_visible = True
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            self.now += SHOW_REFRESH_MIN_SECONDS - 2 + 0.1
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            self.finish(0)
             self.service.tick()
             self.assertEqual(len(self.threads), 2)
+            self.finish(1)
+            self.service.tick()
+            self.assertEqual(fetch.call_count, 2)
 
     def test_not_logged_in_shows_login_prompt_then_loads_after_login(self):
         tile = self.add_tile()
