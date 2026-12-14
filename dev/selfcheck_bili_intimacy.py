@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -17,17 +18,18 @@ from ddm import bili
 from ddm import bili_intimacy as intimacy
 from ddm import bili_intimacy_service as service_module
 from ddm.bili_intimacy import (
-    IntimacyError, IntimacyLikeTask, IntimacyProgress, IntimacyWatchTask,
+    IntimacyDanmakuTask, IntimacyError, IntimacyLikeTask, IntimacyProgress,
+    IntimacyWatchTask,
     parse_medal_info, send_likes,
 )
 from ddm.bili_intimacy_bar import (
-    IntimacyBar, IntimacyRowView, ROW_GAP, TEXT_PADDING,
+    CONTENT_GAP, IntimacyBar, IntimacyRowView, ROW_GAP, TEXT_PADDING,
 )
 from ddm.bili_intimacy_service import (
     CONFIRM_SECONDS, REFRESH_SECONDS, RETRY_SECONDS, BiliIntimacyService,
     summarize_progress,
 )
-from ddm.playback_badges import BADGE_HEIGHT
+from ddm.playback_badges import BADGE_HEIGHT, _badge_font
 from ddm.tile_widgets import Tile
 
 
@@ -35,7 +37,8 @@ COOKIES = {'SESSDATA': 'session-fixture', 'bili_jct': 'csrf-fixture',
            'buvid3': 'buvid-fixture'}
 
 
-def lit_progress(current=7, limit=10, watch_current=3, watch_limit=10):
+def lit_progress(current=7, limit=10, watch_current=3, watch_limit=10,
+                 danmaku_current=4, danmaku_limit=10):
     return IntimacyProgress(
         is_lighted=True,
         like=IntimacyLikeTask(
@@ -44,6 +47,9 @@ def lit_progress(current=7, limit=10, watch_current=3, watch_limit=10):
         watch=IntimacyWatchTask(
             done=watch_current >= watch_limit,
             current=watch_current, limit=watch_limit),
+        danmaku=IntimacyDanmakuTask(
+            done=danmaku_current >= danmaku_limit,
+            current=danmaku_current, limit=danmaku_limit),
     )
 
 
@@ -51,11 +57,14 @@ DONE_PROGRESS = IntimacyProgress(
     is_lighted=True,
     like=IntimacyLikeTask(done=True, current=10, limit=10, amount=None),
     watch=IntimacyWatchTask(done=True, current=10, limit=10),
+    danmaku=IntimacyDanmakuTask(done=True, current=10, limit=10),
 )
 UNLIT_PROGRESS = IntimacyProgress(
     is_lighted=False,
     like=IntimacyLikeTask(done=False, current=None, limit=30, amount=30,
                           lighting=True),
+    danmaku=IntimacyDanmakuTask(done=False, current=None, limit=10,
+                                lighting=True),
 )
 
 
@@ -74,13 +83,19 @@ class IntimacyParsingTests(unittest.TestCase):
         })
         self.assertTrue(progress.is_lighted)
         self.assertEqual((progress.watch.current, progress.watch.limit), (3, 10))
+        self.assertEqual((progress.danmaku.current, progress.danmaku.limit), (2, 10))
+        self.assertFalse(progress.danmaku.done)
+        self.assertFalse(progress.danmaku.lighting)
         self.assertEqual((progress.like.current, progress.like.limit), (7, 10))
         self.assertEqual(progress.like.amount, 90)
         self.assertTrue(progress.like.actionable)
         self.assertFalse(progress.like.lighting)
-        full, compact = summarize_progress(progress)
-        self.assertEqual(full, '亲密度任务  观看 3/10 轮 · 点赞 7/10 未完成')
-        self.assertEqual(compact, '观看 3/10 轮 · 点赞 7/10 未完成')
+        full, compact, tight = summarize_progress(progress)
+        self.assertEqual(
+            full, '亲密度任务  观看 3/10 轮 · 弹幕 2/10 轮 · 点赞 7/10 未完成')
+        self.assertEqual(
+            compact, '观看 3/10 轮 · 弹幕 2/10 轮 · 点赞 7/10 未完成')
+        self.assertEqual(tight, '观看 3/10 · 弹幕 2/10 · 点赞 未完成')
 
     def test_lit_done_and_full_round_do_not_offer_more_likes(self):
         done = parse_medal_info({
@@ -90,12 +105,16 @@ class IntimacyParsingTests(unittest.TestCase):
                  'is_done': True},
                 {'jump_type': 'like', 'title': '点赞30次',
                  'sub_title': '每日上限 10/10', 'is_done': True},
+                {'jump_type': 'sendDanmu', 'title': '发弹幕',
+                 'sub_title': '每日上限 10/10', 'is_done': True},
             ],
         })
         self.assertTrue(done.like.complete)
         self.assertFalse(done.like.actionable)
-        full, _ = summarize_progress(done)
-        self.assertEqual(full, '亲密度任务  观看 10/10 轮 · 点赞 已完成')
+        self.assertTrue(done.danmaku.done)
+        full = summarize_progress(done)[0]
+        self.assertEqual(
+            full, '亲密度任务  观看 10/10 轮 · 弹幕 10/10 轮 · 点赞 已完成')
 
         full_round = parse_medal_info({
             'is_lighted': True,
@@ -122,9 +141,28 @@ class IntimacyParsingTests(unittest.TestCase):
         self.assertEqual(progress.like.limit, 30)
         self.assertEqual(progress.like.amount, 30)
         self.assertTrue(progress.like.actionable)
-        full, compact = summarize_progress(progress)
-        self.assertEqual(full, '亲密度任务  粉丝牌未点亮 · 点赞 30 次可点亮')
-        self.assertEqual(compact, '未点亮 · 点赞 30 次可点亮')
+        self.assertTrue(progress.danmaku.lighting)
+        self.assertFalse(progress.danmaku.done)
+        self.assertEqual(progress.danmaku.limit, 10)
+        full, compact, tight = summarize_progress(progress)
+        self.assertEqual(
+            full, '亲密度任务  粉丝牌未点亮 · 点赞 30 次或发弹幕 10 次可点亮')
+        self.assertEqual(compact, '未点亮 · 点赞 30 次或发弹幕 10 次可点亮')
+        self.assertEqual(tight, '未点亮 · 点赞30次或发弹幕10次可点亮')
+
+    def test_unlit_danmaku_only_is_displayed_without_any_send_action(self):
+        progress = parse_medal_info({
+            'is_lighted': False,
+            'task_info': [{'jump_type': 'sendDanmu', 'title': '发弹幕5次',
+                           'sub_title': '仅点亮', 'is_done': False}],
+        })
+        self.assertIsNone(progress.like)
+        self.assertEqual(progress.danmaku.limit, 5)
+        self.assertTrue(progress.danmaku.lighting)
+        full, compact, tight = summarize_progress(progress)
+        self.assertEqual(full, '亲密度任务  粉丝牌未点亮 · 发弹幕 5 次可点亮')
+        self.assertEqual(compact, '未点亮 · 发弹幕 5 次可点亮')
+        self.assertEqual(tight, compact)
 
     def test_missing_done_and_malformed_values_are_safe(self):
         self.assertTrue(parse_medal_info({'is_lighted': True,
@@ -138,7 +176,7 @@ class IntimacyParsingTests(unittest.TestCase):
         self.assertIsNone(missing.like.amount)
         self.assertFalse(missing.like.actionable)
         self.assertEqual(summarize_progress(missing)[0],
-                         '亲密度任务  观看 — · 点赞 未完成')
+                         '亲密度任务  观看 — · 弹幕 — · 点赞 未完成')
         unlit_done = parse_medal_info({
             'is_lighted': False,
             'task_info': [{'jump_type': 'like', 'title': '点赞30次',
@@ -307,10 +345,29 @@ class IntimacyServiceTests(unittest.TestCase):
             self.service.tick()
         fetch.assert_called_once()
         view = tile.intimacy_bar.view
-        self.assertEqual(view.text, '亲密度任务  观看 3/10 轮 · 点赞 7/10 未完成')
+        self.assertEqual(view.text, '亲密度任务  观看 3/10 轮 · 弹幕 4/10 轮 · 点赞 7/10 未完成')
         self.assertEqual(view.action, '点赞')
         self.assertTrue(view.action_enabled)
         self.assertIn('90', view.action_tip)
+
+    def test_unfinished_danmaku_progress_never_adds_a_send_action(self):
+        tile = self.add_tile()
+        progress = IntimacyProgress(
+            is_lighted=True,
+            like=IntimacyLikeTask(done=True, current=10, limit=10, amount=None),
+            watch=IntimacyWatchTask(done=True, current=10, limit=10),
+            danmaku=IntimacyDanmakuTask(done=False, current=4, limit=10),
+        )
+        with patch.object(service_module, 'fetch_progress', return_value=progress):
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+        view = tile.intimacy_bar.view
+        self.assertIn('弹幕 4/10 轮', view.text)
+        self.assertIn('弹幕 4/10', view.tight_text)
+        self.assertIn('点赞 已完成', view.text)
+        self.assertEqual(view.action, '')
+        self.assertFalse(view.action_enabled)
 
     def test_overlay_visibility_controls_polling_and_refresh_interval(self):
         tile = self.add_tile(overlay=False)
@@ -418,7 +475,7 @@ class IntimacyServiceTests(unittest.TestCase):
             self.assertEqual(like.call_args.args[5], self.cookies)
             self.assertEqual(fetch.call_count, 3)
             self.assertEqual(tile.intimacy_bar.view.text,
-                             '亲密度任务  观看 10/10 轮 · 点赞 已完成')
+                             '亲密度任务  观看 10/10 轮 · 弹幕 10/10 轮 · 点赞 已完成')
             self.assertEqual(tile.intimacy_bar.view.action, '')
 
     def test_unlit_medal_like_completes_lighting_in_one_request(self):
@@ -432,7 +489,8 @@ class IntimacyServiceTests(unittest.TestCase):
             self.finish()
             self.service.tick()
             self.assertEqual(tile.intimacy_bar.view.action, '点赞点亮')
-            self.assertIn('30', tile.intimacy_bar.view.text)
+            self.assertIn('点赞 30 次或发弹幕 10 次可点亮',
+                          tile.intimacy_bar.view.text)
             self.service.request_like(tile)
             self.finish()
             self.service.tick()
@@ -446,7 +504,7 @@ class IntimacyServiceTests(unittest.TestCase):
             self.finish()
             self.service.tick()
             self.assertEqual(tile.intimacy_bar.view.text,
-                             '亲密度任务  观看 10/10 轮 · 点赞 已完成')
+                             '亲密度任务  观看 10/10 轮 · 弹幕 10/10 轮 · 点赞 已完成')
 
     def test_offline_tile_disables_like_and_never_spawns_like_worker(self):
         tile = self.add_tile(live=False)
@@ -460,7 +518,7 @@ class IntimacyServiceTests(unittest.TestCase):
             self.service.request_like(tile)
             self.assertEqual(len(self.threads), 1)
             self.assertEqual(tile.intimacy_bar.view.text,
-                             '亲密度任务  观看 3/10 轮 · 点赞 7/10 未完成')
+                             '亲密度任务  观看 3/10 轮 · 弹幕 4/10 轮 · 点赞 7/10 未完成')
 
     def test_like_failure_offers_manual_retry_and_never_auto_sends_again(self):
         tile = self.add_tile()
@@ -527,7 +585,7 @@ class IntimacyServiceTests(unittest.TestCase):
             self.finish()
             self.service.tick()
             self.assertEqual(tile.intimacy_bar.view.text,
-                             '亲密度任务  观看 10/10 轮 · 点赞 已完成')
+                             '亲密度任务  观看 10/10 轮 · 弹幕 10/10 轮 · 点赞 已完成')
 
 
 class IntimacyUiTests(unittest.TestCase):
@@ -550,10 +608,13 @@ class IntimacyUiTests(unittest.TestCase):
         self.bar = self.tile.intimacy_bar
         self.bar.set_enabled(True)
         self.view = IntimacyRowView(
-            text='亲密度任务  观看 3/10 轮 · 点赞 7/10 未完成',
-            short_text='观看 3/10 轮 · 点赞 7/10 未完成',
+            text='亲密度任务  观看 3/10 轮 · 弹幕 4/10 轮 · 点赞 7/10 未完成',
+            short_text='观看 3/10 轮 · 弹幕 4/10 轮 · 点赞 7/10 未完成',
+            tight_text='观看 3/10 · 弹幕 4/10 · 点赞 未完成',
             action='点赞', action_tip='一次补齐剩余 90 个赞',
-            action_enabled=True, tooltip='观看 3/10 轮；一次补齐剩余 90 个赞')
+            action_enabled=True,
+            tooltip='观看 3/10 轮 · 弹幕 4/10 轮 · 点赞 7/10 未完成；'
+                    '一次补齐剩余 90 个赞')
         self.assertTrue(self.bar.set_view(self.view))
         self.tile._layout_areas()
         self.tile._control_hover_timer.stop()
@@ -566,7 +627,9 @@ class IntimacyUiTests(unittest.TestCase):
         self.assertEqual(self.bar.x(), self.tile.stream_badge.x())
         self.assertEqual(self.bar.y(),
                          self.tile.stream_badge.y() + BADGE_HEIGHT + ROW_GAP)
-        self.assertEqual(self.bar._shown_text, self.view.text)
+        self.assertIn(self.bar._shown_text, (self.view.text, self.view.short_text))
+        for label in ('观看', '弹幕', '点赞'):
+            self.assertIn(label, self.bar._shown_text)
         self.assertEqual(self.bar.height(), BADGE_HEIGHT)
         self.assertTrue(self.bar.like_button.isVisible())
         self.assertTrue(self.bar.like_button.isEnabled())
@@ -589,7 +652,23 @@ class IntimacyUiTests(unittest.TestCase):
         self.tile.resize(620, 340)
         self.tile._layout_areas()
         self.tile._control_hover_timer.stop()
-        self.assertEqual(self.bar._shown_text, self.view.text)
+        self.assertIn(self.bar._shown_text, (self.view.text, self.view.short_text))
+
+    def test_text_variants_keep_all_three_tasks_at_tight_widths(self):
+        self.tile.set_controls_visible(True)
+        self.tile._control_hover_timer.stop()
+        metrics = QFontMetrics(_badge_font())
+        action_space = (self.bar._button_width_for(self.view.action)
+                        + CONTENT_GAP + 2 * TEXT_PADDING)
+        self.bar.set_max_width(
+            metrics.horizontalAdvance(self.view.short_text) + action_space + 2)
+        self.assertEqual(self.bar._shown_text, self.view.short_text)
+        self.bar.set_max_width(
+            metrics.horizontalAdvance(self.view.tight_text) + action_space + 2)
+        self.assertEqual(self.bar._shown_text, self.view.tight_text)
+        for label in ('观看', '弹幕', '点赞'):
+            self.assertIn(label, self.bar._shown_text)
+        self.assertTrue(self.bar.like_button.isVisible())
 
     def test_row_follows_overlay_visibility_and_hide_show(self):
         self.tile.set_controls_visible(True)
@@ -648,7 +727,7 @@ class IntimacyUiTests(unittest.TestCase):
     def test_room_change_clears_previous_progress_immediately(self):
         self.tile.set_controls_visible(True)
         self.tile._control_hover_timer.stop()
-        self.assertEqual(self.bar._shown_text, self.view.text)
+        self.assertIn(self.bar._shown_text, (self.view.text, self.view.short_text))
         self.tile.set_room({'room_id': '1002', 'uid': 35, 'uname': 'Other',
                             'title': 'Other title', 'live': True})
         self.assertEqual(self.bar._view, IntimacyRowView())

@@ -21,6 +21,7 @@ BUTTON_HEIGHT = 20
 class IntimacyRowView:
     text: str = ''
     short_text: str = ''
+    tight_text: str = ''
     action: str = ''
     action_tip: str = ''
     action_enabled: bool = False
@@ -216,14 +217,17 @@ class IntimacyBar(FullscreenBar):
         self._button_width = self._button_width_for(view.action)
         action_space = self._button_width + CONTENT_GAP if self._button_width else 0
         available_text = max(0, self._max_width - TEXT_PADDING * 2 - action_space)
-        full_width = metrics.horizontalAdvance(view.text)
-        chosen = view.text
-        if full_width > available_text:
-            # Drop the "亲密度任务" prefix first; never let the prefix crowd out
-            # the actual watch/like state when the tile gets narrow.
-            chosen = view.short_text or view.text
-            if metrics.horizontalAdvance(chosen) > available_text:
-                chosen = metrics.elidedText(chosen, Qt.ElideRight, available_text)
+        chosen = ''
+        for candidate in (view.text, view.short_text, view.tight_text):
+            if candidate and metrics.horizontalAdvance(candidate) <= available_text:
+                chosen = candidate
+                break
+        if not chosen:
+            # Drop the prefix and units before eliding; never let the title
+            # crowd out the actual watch/danmaku/like state on narrow tiles.
+            fallback = view.tight_text or view.short_text or view.text
+            chosen = (metrics.elidedText(fallback, Qt.ElideRight, available_text)
+                      if fallback else '')
         fitted = bool(self._enabled and self._max_width > 0 and chosen
                       and available_text >= 12)
         self._fitted = fitted

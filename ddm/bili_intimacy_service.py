@@ -38,42 +38,68 @@ def _error_text(error: Exception) -> str:
     return (text or type(error).__name__)[:220]
 
 
-def _watch_text(watch) -> str:
-    if watch is None:
-        return '观看 —'
-    if watch.current is not None and watch.limit is not None:
-        return f'观看 {watch.current}/{watch.limit} 轮'
-    if watch.done:
-        return '观看 已完成'
-    return '观看 —'
+def _round_text(label: str, task, *, tight: bool = False) -> str:
+    if task is None:
+        return f'{label} —'
+    if task.current is not None and task.limit is not None:
+        return f'{label} {task.current}/{task.limit}' + ('' if tight else ' 轮')
+    if task.done:
+        return f'{label} 已完成'
+    return f'{label} —'
 
 
-def summarize_progress(progress: IntimacyProgress) -> tuple[str, str]:
-    """Return (full text, compact text) for a loaded task snapshot."""
+def _like_text(like, *, tight: bool = False) -> str:
+    if like is None:
+        return '点赞 —'
+    if like.complete:
+        return '点赞 已完成'
+    if not tight and like.current is not None and like.limit is not None:
+        return f'点赞 {like.current}/{like.limit} 未完成'
+    return '点赞 未完成'
+
+
+def summarize_progress(progress: IntimacyProgress) -> tuple[str, str, str]:
+    """Return full, short and tight text for a loaded task snapshot.
+
+    The tight variant drops units and per-round like counts so watch, danmaku
+    and the like completion state still fit on narrower tiles.
+    """
     if not progress.is_lighted:
         like = progress.like
-        if like is None:
-            detail = '粉丝牌未点亮'
-        elif like.complete:
-            detail = '粉丝牌未点亮 · 点赞已提交'
-        elif like.limit:
-            detail = f'粉丝牌未点亮 · 点赞 {like.limit} 次可点亮'
+        danmaku = progress.danmaku
+        like_need = (f'点赞 {like.limit} 次'
+                     if like is not None and not like.complete and like.limit else None)
+        danmaku_need = (f'发弹幕 {danmaku.limit} 次'
+                        if danmaku is not None and not danmaku.done and danmaku.limit else None)
+        needs = [need for need in (like_need, danmaku_need) if need]
+        if needs:
+            wanted = '或'.join(needs)
+            detail = f'粉丝牌未点亮 · {wanted}可点亮'
+            short = detail.removeprefix('粉丝牌')
+            tight = (f'未点亮 · {"或".join(need.replace(" ", "") for need in needs)}可点亮'
+                     if len(needs) == 2 else short)
+        elif ((like is not None and like.complete)
+              or (danmaku is not None and danmaku.done)):
+            detail = '粉丝牌未点亮 · 点亮任务已提交'
+            short = '未点亮 · 点亮任务已提交'
+            tight = short
+        elif like is not None or danmaku is not None:
+            detail = '粉丝牌未点亮 · 暂不可点亮'
+            short = '未点亮 · 暂不可点亮'
+            tight = short
         else:
-            detail = '粉丝牌未点亮 · 暂不可点赞点亮'
-        short = detail.removeprefix('粉丝牌')
-        return f'亲密度任务  {detail}', short
-    watch = _watch_text(progress.watch)
-    like = progress.like
-    if like is None:
-        like_text = '点赞 —'
-    elif like.complete:
-        like_text = '点赞 已完成'
-    elif like.current is not None and like.limit is not None:
-        like_text = f'点赞 {like.current}/{like.limit} 未完成'
-    else:
-        like_text = '点赞 未完成'
-    detail = f'{watch} · {like_text}'
-    return f'亲密度任务  {detail}', detail
+            detail = short = tight = '粉丝牌未点亮'
+        return f'亲密度任务  {detail}', short, tight
+    watch = _round_text('观看', progress.watch)
+    danmaku = _round_text('弹幕', progress.danmaku)
+    like = _like_text(progress.like)
+    detail = f'{watch} · {danmaku} · {like}'
+    tight = ' · '.join((
+        _round_text('观看', progress.watch, tight=True),
+        _round_text('弹幕', progress.danmaku, tight=True),
+        _like_text(progress.like, tight=True),
+    ))
+    return f'亲密度任务  {detail}', detail, tight
 
 
 class BiliIntimacyService:
@@ -243,7 +269,7 @@ class BiliIntimacyService:
                 text='亲密度任务  点赞已发送，等待 B 站刷新',
                 short_text='点赞已发送，等待刷新',
                 tooltip=f'已向 B 站提交 {entry.sent_amount} 次点赞，正在等待任务状态刷新')
-        full, short = summarize_progress(progress)
+        full, short, tight = summarize_progress(progress)
         like = progress.like
         label = ''
         tip = ''
@@ -261,8 +287,9 @@ class BiliIntimacyService:
         if not can_act and like is not None and like.actionable:
             tooltip += '；B 站登录状态不完整，请重新登录'
         return IntimacyRowView(
-            text=full, short_text=short, action=label, action_tip=tip,
-            action_enabled=enabled, tooltip=tooltip)
+            text=full, short_text=short, tight_text=tight,
+            action=label, action_tip=tip,
+            action_enabled=bool(enabled and label), tooltip=tooltip)
 
     def _start_load(self, key: tuple[str, int], entry: _Entry,
                     cookies: dict) -> None:
