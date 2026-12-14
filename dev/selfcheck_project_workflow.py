@@ -128,6 +128,10 @@ class ProjectWorkflowTests(unittest.TestCase):
         self.assertIn('本轮遗漏核对', release)
         self.assertIn('集成提交 SHA', release)
         self.assertIn('按实际文件差异核对', release)
+        self.assertIn('git log --right-only --cherry-pick --no-merges --oneline <上游>...<日常>', release)
+        self.assertIn('git diff --name-status <上游> <日常>', release)
+        self.assertIn('业务代码与回归测试', release)
+        self.assertIn('docs/releases/README.md#本轮遗漏核对', template)
 
     def test_results_keep_only_final_deliverables(self):
         source = (ROOT / 'docs/development/workspace-maintenance.md').read_text(encoding='utf-8')
