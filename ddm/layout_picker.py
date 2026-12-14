@@ -367,7 +367,8 @@ class LayoutPicker(QFrame):
                     continue
                 item = layouts.BY_ID[key]
                 size = card.iconSize().toTuple()
-                card.setIcon(QIcon(layouts.thumbnail(item['spec'], size=size, danmaku=item.get('danmaku'), preset=True)))
+                card.setIcon(QIcon(layouts.thumbnail(item['spec'], size=size, danmaku=item.get('danmaku'),
+                                                     preset=True, aspect_grid=key == layouts.ASPECT_GRID)))
 
     def set_group(self, name: str) -> None:
         if name not in self._cards:

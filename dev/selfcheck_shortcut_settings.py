@@ -3,21 +3,23 @@ import os
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
-from PySide6.QtGui import QFontDatabase, QKeySequence
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QFontDatabase, QKeySequence, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 from ddm import theme
 from ddm.dialogs import SettingsDialog
 from ddm.settings_shortcuts import ShortcutSettingsPage
 from ddm.shortcut_actions import (
-    DEFAULT_SHORTCUTS, LAYOUT_WHEEL_SHORTCUTS, SHORTCUT_ACTIONS, WHEEL_SHORTCUTS, configured_shortcuts
+    DEFAULT_SHORTCUTS, LAYOUT_WHEEL_SHORTCUTS, SHORTCUT_ACTIONS, WHEEL_SHORTCUTS, configured_shortcuts,
+    layout_wheel_delta, volume_wheel_delta
 )
 
 APP = QApplication.instance() or QApplication([])
@@ -106,6 +108,23 @@ class ShortcutSettingsTests(unittest.TestCase):
         self.assertEqual(page.values()['audio_cycle'], 'E')
         page.reset()
         self.assertEqual(page.values(), {key: default for key, _label, default in SHORTCUT_ACTIONS})
+
+    def test_layout_wheel_uses_horizontal_angle_only_for_windows_alt(self):
+        def wheel(x, y=0, *, pixel_y=0, modifiers=Qt.AltModifier):
+            return QWheelEvent(QPointF(), QPointF(), QPoint(0, pixel_y), QPoint(x, y),
+                               Qt.NoButton, modifiers, Qt.NoScrollPhase, False)
+
+        with patch.object(sys, 'platform', 'win32'):
+            self.assertEqual(layout_wheel_delta(wheel(120)), 120)
+            self.assertEqual(layout_wheel_delta(wheel(-120, modifiers=Qt.ControlModifier | Qt.AltModifier)), -120)
+            self.assertEqual(layout_wheel_delta(wheel(120, -120)), -120)
+            self.assertEqual(layout_wheel_delta(wheel(120, pixel_y=-8)), -8)
+            for modifiers in (Qt.NoModifier, Qt.ControlModifier, Qt.ShiftModifier):
+                self.assertEqual(layout_wheel_delta(wheel(120, modifiers=modifiers)), 0)
+            self.assertEqual(volume_wheel_delta(wheel(120), shortcuts={'volume_up': 'Alt+WheelUp'}), 0)
+        with patch.object(sys, 'platform', 'linux'):
+            self.assertEqual(layout_wheel_delta(wheel(120)), 0)
+            self.assertEqual(layout_wheel_delta(wheel(0, 120)), 120)
 
     def test_custom_layout_gestures_are_searchable_editable_and_reset_as_a_group(self):
         page = self.page(width=500)

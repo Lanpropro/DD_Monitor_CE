@@ -185,9 +185,12 @@ def thumbnail_geometry(snapshot, area):
         return FreePage.from_state(snapshot['layout']['free']).geometry(area, layouts.is_portrait_layout(identifier))
     if size := layouts.snap_grid_size(identifier):
         occupied = {slot['cell'] for slot in snapshot['slots'] if slot['room_id']}
-        occupied.update(panel['cell'] for panel in snapshot['layout'].get('panels', ()))
+        chat = {panel['cell'] for panel in snapshot['layout'].get('panels', ())}
+        occupied.update(chat)
         cells = snapshot['layout']['ratios'].get('grid', layouts.even_cells(size, size))
-        rectangles = snap_grid.geometry(size, snap_grid.with_occupied(cells, occupied), area, 3)
+        cells = snap_grid.with_occupied(cells, occupied)
+        aspect = snap_grid.aspect_tracks(cells, occupied, chat) if identifier == layouts.ASPECT_GRID else None
+        rectangles = snap_grid.geometry(size, cells, area, 3, aspect=aspect)
         return {cell: rect for cell, rect in rectangles.items() if cell in occupied}
     ratios = partition_weights(identifier, snapshot['layout']['ratios'])
     def defaults(node, rect):

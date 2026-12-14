@@ -9,7 +9,7 @@ from .sidebar_hit_test import widget_at
 from .shortcut_actions import (
     DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
     LAYOUT_HEIGHT_SHORTCUTS, LAYOUT_RESIZE_SHORTCUTS, WHEEL_SHORTCUTS,
-    volume_wheel_delta, wheel_action_step
+    layout_wheel_delta, volume_wheel_delta, wheel_action_step
 )
 from .video_surface import VideoSurface
 
@@ -156,7 +156,7 @@ class AppShortcuts(QObject):
         in_pip = pip_window is not None and window is pip_window
         if not in_pip and window is not host and window is not host._fullscreen_tile:
             return False
-        delta = event.angleDelta().y() or event.pixelDelta().y()
+        delta = layout_wheel_delta(event)
         if not delta:
             return False
         modifiers = event.modifiers()
