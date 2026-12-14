@@ -595,6 +595,13 @@
 
 - `design/danmaku/sc-drawer-prototype.html`
 - `design/danmaku/sc-history-drawer.png`
+- `design/guide/README.md`
+- `design/guide/guide.css`
+- `design/guide/guide.js`
+- `design/guide/index.html`
+- `design/guide/preview.py`
+- `design/guide/steps.js`
+- `design/guide/test.mjs`
 - `docs/NOTICE.md`
 - `docs/README.md`
 - `docs/features/README.md`
