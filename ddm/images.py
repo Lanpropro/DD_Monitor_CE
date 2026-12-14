@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import requests
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QThread, Qt, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImage, QPixmap
 
 from . import bili
 from . import config as config_module
@@ -243,12 +243,12 @@ def _compact_avatar(pixmap, path, stamp, room=None):
     return prepared
 
 
-def _load_one(url: str, subdir: str, stamp=None, room=None) -> QPixmap | None:
+def _load_one(url: str, subdir: str, stamp=None, room=None, *, image_type=QPixmap) -> QPixmap | QImage | None:
     """单个 URL 的「读缓存，没有就下载并缓存」。"""
     path = _cache_path(url, subdir)
     stamp = image_cache.ticket() if stamp is None else stamp
     if os.path.isfile(path):
-        pixmap = QPixmap(path)
+        pixmap = image_type(path)
         if not pixmap.isNull():
             if subdir == 'avatars':
                 return _compact_avatar(pixmap, path, stamp, room)
@@ -271,7 +271,7 @@ def _load_one(url: str, subdir: str, stamp=None, room=None) -> QPixmap | None:
         response = requests.get(url, headers=headers, timeout=10)
         if response.status_code != 200 or not response.content:
             return None
-        pixmap = QPixmap()
+        pixmap = image_type()
         if not pixmap.loadFromData(response.content) or pixmap.isNull():
             return None                    # 解不开就别写缓存，省得下次读到一个坏文件
         if subdir == 'avatars':
@@ -290,25 +290,27 @@ def _load_one(url: str, subdir: str, stamp=None, room=None) -> QPixmap | None:
         return None
 
 
-def _load_emoticon(url: str, subdir: str, stamp=None) -> QPixmap | None:
+def load_chat_image(url: str, subdir: str, *, stamp=None) -> QImage | None:
+    """Decode chat artwork without creating a GUI pixmap on a pool thread."""
+    if subdir == 'sc-avatars':
+        return _load_one(url, subdir, stamp, image_type=QImage)
+    assert subdir == "emoticons"
     global _EMOTICON_BYTES
     with _EMOTICON_LOCK:
         cached = _EMOTICON_IMAGES.get(url)
         if cached is not None:
             _EMOTICON_IMAGES.move_to_end(url)
-            return QPixmap.fromImage(cached)
+            return cached
         pending = _EMOTICON_PENDING.get(url)
         owner = pending is None
         if owner:
             pending = _EMOTICON_PENDING[url] = Future()
     if not owner:
-        cached = pending.result()
-        return QPixmap.fromImage(cached) if cached is not None else None
+        return pending.result()
     decoded = None
     try:
-        pixmap = _load_one(url, subdir, stamp)
-        if pixmap is not None:
-            decoded = pixmap.toImage()
+        decoded = _load_one(url, subdir, stamp, image_type=QImage)
+        if decoded is not None:
             size = decoded.sizeInBytes()
             if size <= _EMOTICON_CACHE_LIMIT:
                 with _EMOTICON_LOCK:
@@ -317,7 +319,7 @@ def _load_emoticon(url: str, subdir: str, stamp=None) -> QPixmap | None:
                     while _EMOTICON_BYTES > _EMOTICON_CACHE_LIMIT or len(_EMOTICON_IMAGES) > 256:
                         _, evicted = _EMOTICON_IMAGES.popitem(last=False)
                         _EMOTICON_BYTES -= evicted.sizeInBytes()
-        return pixmap
+        return decoded
     finally:
         with _EMOTICON_LOCK:
             _EMOTICON_PENDING.pop(url, None)
@@ -342,7 +344,8 @@ def load_pixmap(url: str, subdir: str = "avatars",
             candidates.append(candidate)
     for candidate in candidates:
         if subdir == "emoticons":
-            pixmap = _load_emoticon(candidate, subdir, stamp)
+            image = load_chat_image(candidate, subdir, stamp=stamp)
+            pixmap = QPixmap.fromImage(image) if image is not None else None
         elif stamp is None:
             pixmap = _load_one(candidate, subdir)
         else:

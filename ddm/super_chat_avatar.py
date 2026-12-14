@@ -1,9 +1,8 @@
 """Super Chat avatar resource selection, lifetime and painting."""
 from __future__ import annotations
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QPainter, QTransform
-from PySide6.QtWidgets import QApplication
-from .images import AvatarLoader, load_cached_image
+from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap, QTransform
+from .image_workers import ChatImageRequests
 
 
 class SuperChatAvatar(QObject):
@@ -13,7 +12,7 @@ class SuperChatAvatar(QObject):
         super().__init__(parent)
         self.url = ''
         self.pixmap = None
-        self._loaders = {}
+        self._images = ChatImageRequests(self, 'sc-avatars', self._loaded)
         self._requested_url = ''
 
     def set_url(self, url, *, cached_only=False, pixmap=None):
@@ -21,6 +20,7 @@ class SuperChatAvatar(QObject):
         from .super_chat import load_cached_image
         url = str(url or '')
         if url != self.url:
+            self._images.cancel()
             self.url = url
             self._requested_url = ''
             self.pixmap = pixmap if pixmap is not None else (load_cached_image(url, 'sc-avatars') if url else None)
@@ -34,25 +34,15 @@ class SuperChatAvatar(QObject):
 
     def load_if_missing(self):
         """Request an uncached avatar once when its card needs to display it."""
-        from .super_chat import AvatarLoader
         url = self.url
         if not url or self.pixmap is not None or url == self._requested_url:
             return
         self._requested_url = url
-        if url in self._loaders:
-            return
-        app = QApplication.instance()
-        loader = AvatarLoader({url: url}, app, subdir='sc-avatars', diagnostic_source='sc-avatar')
-        self._loaders[url] = loader
-        loader.loaded.connect(self._loaded)
-        loader.finished.connect(lambda: self._loaders.pop(url, None))
-        loader.finished.connect(loader.deleteLater)
-        app.aboutToQuit.connect(loader.wait)
-        loader.start()
+        self._images.request(url)
 
-    def _loaded(self, url, pixmap):
-        if url == self.url and self.pixmap is None and not pixmap.isNull():
-            self.pixmap = pixmap
+    def _loaded(self, url, image):
+        if url == self.url and self.pixmap is None:
+            self.pixmap = QPixmap.fromImage(image)
             self.changed.emit()
 
 
