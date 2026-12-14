@@ -166,6 +166,20 @@ class ViewingPlaybackTests(unittest.TestCase):
         self.assertEqual(clock.seconds, 4)
         self.assertEqual(other_clock.seconds, 6)
 
+    def test_accumulated_clock_seconds_are_exposed_for_the_ui(self):
+        self.viewing.configure(True, 'all')
+        self.tile()
+        with patch.object(playback, 'monotonic', side_effect=[1, 2, 3]):
+            self.viewing.tick()
+            self.assertEqual(self.viewing.elapsed_seconds('101'), 0.0)
+            self.assertIsNone(self.viewing.elapsed_seconds('202'))
+            self.viewing.tick()
+            self.assertEqual(self.viewing.elapsed_seconds('101'), 1.0)
+            self.viewing.tick()
+            self.assertEqual(self.viewing.elapsed_seconds('101'), 2.0)
+        self.viewing.configure(False)
+        self.assertIsNone(self.viewing.elapsed_seconds('101'))
+
     def test_main_follows_layout_fullscreen_and_moved_pip(self):
         first, _ = self.tile()
         main, _ = self.tile('102')

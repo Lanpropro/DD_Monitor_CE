@@ -62,11 +62,33 @@ def _like_text(like, *, tight: bool = False) -> str:
     return '点赞 未完成'
 
 
-def summarize_progress(progress: IntimacyProgress) -> tuple[str, str, str]:
+_VIEWING_UNSET = object()
+
+
+def format_viewing_time(seconds: float | None) -> str:
+    """Format local eligible playback seconds for the diagnostic timer."""
+    if seconds is None:
+        return '—'
+    try:
+        total = max(0, int(seconds))
+    except (TypeError, ValueError, OverflowError):
+        return '—'
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f'{hours}:{minutes:02d}:{secs:02d}'
+    return f'{minutes:02d}:{secs:02d}'
+
+
+def summarize_progress(progress: IntimacyProgress, *,
+                       viewing_seconds=_VIEWING_UNSET) -> tuple[str, str, str]:
     """Return full, short and tight text for a loaded task snapshot.
 
     The tight variant drops per-round like counts so watch, danmaku
-    and the like completion state still fit on narrower tiles.
+    and the like completion state still fit on narrower tiles. When
+    ``viewing_seconds`` is supplied, a local playing-time clock follows
+    the watch task so reporting stalls can be distinguished from server
+    settlement delays.
     """
     if not progress.is_lighted:
         like = progress.like
@@ -95,11 +117,13 @@ def summarize_progress(progress: IntimacyProgress) -> tuple[str, str, str]:
             detail = short = tight = '粉丝牌未点亮'
         return f'亲密度任务  {detail}', short, tight
     watch = _round_text('观看', progress.watch)
+    if viewing_seconds is not _VIEWING_UNSET:
+        watch = f'{watch} · 计时 {format_viewing_time(viewing_seconds)}'
     danmaku = _round_text('弹幕', progress.danmaku)
     like = _like_text(progress.like)
     detail = f'{watch} · {danmaku} · {like}'
     tight = ' · '.join((
-        _round_text('观看', progress.watch),
+        watch,
         _round_text('弹幕', progress.danmaku),
         _like_text(progress.like, tight=True),
     ))
@@ -298,7 +322,12 @@ class BiliIntimacyService:
                 text='亲密度任务  点赞已发送，等待 B 站刷新',
                 short_text='点赞已发送，等待刷新',
                 tooltip=f'已向 B 站提交 {entry.sent_amount} 次点赞，正在等待任务状态刷新')
-        full, short, tight = summarize_progress(progress)
+        viewing = getattr(self.host, 'bili_viewing', None)
+        elapsed = getattr(viewing, 'elapsed_seconds', None)
+        viewing_seconds = (elapsed(str(tile.room.get('room_id') or ''))
+                           if callable(elapsed) else _VIEWING_UNSET)
+        full, short, tight = summarize_progress(
+            progress, viewing_seconds=viewing_seconds)
         like = progress.like
         label = ''
         tip = ''

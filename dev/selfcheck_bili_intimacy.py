@@ -98,6 +98,30 @@ class IntimacyParsingTests(unittest.TestCase):
             compact, '观看 3/10 · 弹幕 2/10 · 点赞 7/10 未完成')
         self.assertEqual(tight, '观看 3/10 · 弹幕 2/10 · 点赞 未完成')
 
+    def test_viewing_timer_follows_watch_and_keeps_other_states(self):
+        full, compact, tight = summarize_progress(lit_progress(), viewing_seconds=65.9)
+        self.assertEqual(
+            full, '亲密度任务  观看 3/10 · 计时 01:05 · 弹幕 4/10 · 点赞 7/10 未完成')
+        self.assertEqual(
+            compact, '观看 3/10 · 计时 01:05 · 弹幕 4/10 · 点赞 7/10 未完成')
+        self.assertEqual(tight, '观看 3/10 · 计时 01:05 · 弹幕 4/10 · 点赞 未完成')
+        self.assertEqual(
+            summarize_progress(lit_progress(), viewing_seconds=None)[0],
+            '亲密度任务  观看 3/10 · 计时 — · 弹幕 4/10 · 点赞 7/10 未完成')
+        self.assertEqual(
+            summarize_progress(lit_progress(), viewing_seconds=0)[0],
+            '亲密度任务  观看 3/10 · 计时 00:00 · 弹幕 4/10 · 点赞 7/10 未完成')
+        self.assertEqual(
+            summarize_progress(lit_progress(), viewing_seconds=3661.9)[0],
+            '亲密度任务  观看 3/10 · 计时 1:01:01 · 弹幕 4/10 · 点赞 7/10 未完成')
+        done = summarize_progress(DONE_PROGRESS, viewing_seconds=12.0)
+        self.assertEqual(
+            done[0], '亲密度任务  观看 已完成 · 计时 00:12 · 弹幕 已完成 · 点赞 已完成')
+        self.assertEqual(done[1], '观看 已完成 · 计时 00:12 · 弹幕 已完成 · 点赞 已完成')
+        self.assertEqual(done[2], done[1])
+        for text in summarize_progress(UNLIT_PROGRESS, viewing_seconds=65.9):
+            self.assertNotIn('计时', text)
+
     def test_lit_done_and_full_round_do_not_offer_more_likes(self):
         done = parse_medal_info({
             'is_lighted': True,
@@ -410,6 +434,32 @@ class IntimacyServiceTests(unittest.TestCase):
         self.assertEqual(view.action, '点赞')
         self.assertTrue(view.action_enabled)
         self.assertIn('90', view.action_tip)
+
+    def test_row_displays_local_eligibility_clock_after_watch_task(self):
+        tile = self.add_tile()
+        seconds = {'101': 65.0}
+        self.host.bili_viewing = SimpleNamespace(
+            elapsed_seconds=lambda room_id: seconds.get(room_id))
+        with patch.object(service_module, 'fetch_progress',
+                          return_value=lit_progress()) as fetch:
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            view = tile.intimacy_bar.view
+            self.assertEqual(
+                view.text, '亲密度任务  观看 3/10 · 计时 01:05 · 弹幕 4/10 · 点赞 7/10 未完成')
+            self.assertEqual(
+                view.short_text, '观看 3/10 · 计时 01:05 · 弹幕 4/10 · 点赞 7/10 未完成')
+            self.assertEqual(
+                view.tight_text, '观看 3/10 · 计时 01:05 · 弹幕 4/10 · 点赞 未完成')
+            seconds['101'] = 66.2
+            self.service.tick()
+            self.assertIn('计时 01:06', tile.intimacy_bar.view.text)
+            seconds.clear()
+            self.service.tick()
+            self.assertIn('计时 —', tile.intimacy_bar.view.text)
+            self.assertEqual(fetch.call_count, 1)
+            self.assertEqual(len(self.threads), 1)
 
     def test_unfinished_danmaku_progress_never_adds_a_send_action(self):
         tile = self.add_tile()
