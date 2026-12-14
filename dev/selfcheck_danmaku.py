@@ -18,7 +18,7 @@ os.environ.setdefault("DDM_NO_SAVE", "1")
 
 from ddm import bili, theme  # noqa: E402
 from ddm import app as app_module  # noqa: E402
-from ddm import danmaku_document  # noqa: E402
+from ddm import image_workers  # noqa: E402
 from ddm.app import MainWindow  # noqa: E402
 from ddm.danmaku import _Client, blivedm_ws_base  # noqa: E402
 
@@ -52,7 +52,7 @@ class FakeDanmakuClient(QThread):
         self._stop = True
 
 
-def skip_emoticon_download(_pool, _url):
+def skip_emoticon_download(_pool, _url, _kind):
     """测试里手动把图塞进去。"""
     future = Future()
     future.set_result(None)
@@ -172,7 +172,7 @@ def main() -> None:
     app_module.SuperChatSnapshot = FakeSuperChatSnapshot
     MainWindow.refresh_status = lambda self: None
     MainWindow.refresh_stats = lambda self: None
-    danmaku_document.queue_panel_emoticon = skip_emoticon_download
+    image_workers.queue_chat_image = skip_emoticon_download
     FakeDanmakuClient.instances = []
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.qss())
@@ -340,6 +340,9 @@ def main() -> None:
     assert scroll_bar.value() == scroll_bar.maximum(), "回到底部后应恢复自动跟随"
 
     print("\n=== 3. 换成普通布局：断开；切回弹幕布局：重新连，且不会重复连 ===")
+    # Only the chat panel should keep this fixture subscribed.
+    for tile in window.wall.tiles:
+        tile.danmaku_button.setChecked(False)
     window.wall.set_layout("2x2")
     window._refresh_meta()                       # noqa: SLF001
     settle(app, 0.4)
