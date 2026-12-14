@@ -507,8 +507,14 @@ class FollowImportUITests(unittest.TestCase):
                         rect = button.rect().translated(button.mapTo(tabs, QPoint()))
                         self.assertTrue(tabs.rect().contains(rect), (width, rect, tabs.rect()))
             self.assertTrue(dialog.windowFlags() & Qt.FramelessWindowHint)
-            self.assertTrue(dialog.testAttribute(Qt.WA_TranslucentBackground))
-            self.assertEqual(dialog.grab().toImage().pixelColor(0, 0).alpha(), 0)
+            self.assertEqual(dialog.testAttribute(Qt.WA_TranslucentBackground), sys.platform != 'win32')
+            if sys.platform == 'win32':
+                native_corners = getattr(dialog, '_native_corners', False)
+                self.assertEqual(dialog.mask().isEmpty(), native_corners)
+                if not native_corners:
+                    self.assertFalse(dialog.mask().contains(QPoint(0, 0)))
+            else:
+                self.assertEqual(dialog.grab().toImage().pixelColor(0, 0).alpha(), 0)
             self.assertEqual(account.name.text(), '测试账号')
             owner._accounts['bilibili']['uname'] = '很长的账号昵称' * 12
             dialog._update_platform_labels()

@@ -857,6 +857,11 @@ exit /b %errorlevel%
 :followImportCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_follow_import_ui
+if errorlevel 1 exit /b %errorlevel%
+set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_follow_import_ui.py" FollowImportUITests.test_first_browser_platform_keeps_visible_window_and_native_handle
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_platform_reauthentication.py"
 exit /b %errorlevel%
 
 :roomAddCheck

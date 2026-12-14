@@ -30,7 +30,8 @@ class AccountPlatformDialog(QDialog):
         self.owner = owner
         self.providers = {p.kind: p for p in providers.values()}
         self.import_follows = import_follows
-        self._opaque_login = sys.platform == "win32" and not import_follows
+        # A transparent Windows dialog can pass clicks through WebEngine to the window behind it.
+        self._opaque_login = sys.platform == "win32"
         self.setWindowFlag(Qt.FramelessWindowHint, True)
         if not self._opaque_login:
             self.setAttribute(Qt.WA_TranslucentBackground)
@@ -191,7 +192,6 @@ class AccountPlatformDialog(QDialog):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self._opaque_login:
-            # A layered Windows dialog can let native WebEngine clicks hit the window behind it.
             outline = continuous_path(QRectF(self.rect()), 22)
             self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
 
