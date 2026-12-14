@@ -38,7 +38,7 @@ const options={
   fill:['气泡材质',{solid:'纯色',trans:'半透明',glass:'毛玻璃'}],halo:['目标高亮',{edge:'描边',glow:'发光',wash:'填充'}],
   speed:['演示速度',{0.5:'0.5×',1:'1×',1.5:'1.5×'}]
 }
-const defaults={skin:'light',progress:'bars',fill:'solid',halo:'edge',speed:'1',actor:'star',shade:35}
+const defaults={skin:'light',progress:'dots',fill:'trans',halo:'edge',speed:'1',actor:'star',shade:35}
 let prefs={...defaults}, page='welcome', imported=[], chosen=new Set([0,1]), run
 const lesson=id=>lessons.find(s=>s.id===id)
 const name=i=>'主播 '+String.fromCharCode(65+i)
@@ -171,7 +171,7 @@ function bubble(s){
   const sub=inChapter.length>1?' · '+(inChapter.indexOf(s)+1)+'/'+inChapter.length:''
   $('dialog').innerHTML='<article class="bubble" id="bubble"><div class="overline">'+
     '<button data-do="prev" aria-label="上一步">'+icon('back')+'</button>'+chapters[s.chapter-1]+sub+'<span class="grow"></span>'+
-    (prefs.progress==='dots'?'':'第 '+s.chapter+' / 7 章')+'</div>'+dots+
+    (prefs.progress==='dots'?dots:'第 '+s.chapter+' / 7 章')+'</div>'+(prefs.progress==='bars'?dots:'')+
     '<h2>'+s.title+'</h2><p>'+s.body+'</p><div class="actions">'+btn('skip','跳过 '+icon('down'))+
     '<span class="grow"></span>'+btn('repeat',icon('reset')+'重看')+btn('next',s===lessons.at(-1)?'完成':'下一步','primary')+'</div>'+
     '<div id="skipMenu" hidden>'+btn('chapter','跳过当前章节')+btn('home','结束全部导览')+'</div></article>'
@@ -184,6 +184,17 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(x,b))
 function spotlight(){
   const s=lesson(page), W=$('mask').clientWidth,H=$('mask').clientHeight
   const targets=page==='overview'?['rail','list','wall']:s?s.target.split(','):[]
+  // 和 WorkspaceControls.toggle_popup 一样从按钮右侧展开，提前给弹窗留位。
+  let center
+  if(page==='functions'){
+    const anchor=rectOf($('functions'))
+    const left=anchor.x+anchor.w+7
+    const height=240
+    center={left,top:clamp(anchor.y,8,H-height-8),width:Math.min(352,W-left-8),height}
+    if($('mock'))Object.assign($('mock').style,{
+      left:left+'px',top:center.top+'px',width:center.width+'px',height:height+'px'
+    })
+  }
   if($('mock'))targets.push('mock')
   const areas=targets.map($).filter(Boolean).map(el=>{
     const r=rectOf(el)
@@ -207,6 +218,9 @@ function spotlight(){
       tag.style.top='16%'
     })
     x=(W-w)/2;y=H*.62
+  }else if(center){
+    x=center.left+center.width+22;y=center.top
+    if(x+w>W-10){x=(W-w)/2;y=center.top+center.height+18}
   }else if($('mock')){
     const m=areas.at(-1)
     x=m.x+m.w+22
@@ -240,11 +254,14 @@ function layouts(){
 }
 function popup(title,html){
   $('demo').innerHTML='<section class="mock" id="mock"><h3>'+title+'</h3>'+html+'</section>'
+  if(page==='functions')$('mock').classList.add('center')
   spotlight()
 }
 function popContent(id){
   switch(id){
-    case 'functions':return row('已安装的功能','管理')+row('插件入口','可固定到左栏')
+    case 'functions':return '<div class="search">'+icon('search')+'搜索功能、插件</div>'+
+      '<p class="small">1 / 1 个功能 · 可固定常用入口到侧栏</p>'+
+      row('示例插件','固定为常用')+action('插件商店 / 管理插件')
     case 'layout':case 'split':return layouts()
     case 'global':return row('整体音量','━━━●━━ 60%')+row('画质','自动')+row('弹幕','开启')
     case 'replay':return mockRoom(0)+row('缓存时长','5 分钟')+action('开始缓存')
@@ -306,7 +323,15 @@ function play(id){
   }
   const finish=t=>later(t,()=>pointer.remove())
   const pop=popContent(id)
-  if(pop){
+  if(id==='functions'){
+    later(1400,()=>move(id,650))
+    later(2300,()=>{
+      click()
+      $('follow').classList.remove('active')
+      popup(lesson(id).title,pop)
+    })
+    finish(2900)
+  }else if(pop){
     select(id==='split'?'layout':id,800,()=>popup(lesson(id).title,pop))
     if(id==='pip'){
       select('pick0',1780,()=>pick(0))

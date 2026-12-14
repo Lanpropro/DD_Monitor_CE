@@ -8,6 +8,7 @@ import {chapters,lessons,stages,afterChapter} from './steps.js'
 
 test('七章均能手动前进、跳章和到达完成页',()=>{
   assert.equal(chapters.length,7)
+  assert.deepEqual(lessons.slice(1,4).map(s=>s.title),['功能栏顶部','关注列表','功能中心'])
   assert.equal(new Set(stages).size,stages.length)
   assert.deepEqual([...new Set(lessons.map(s=>s.chapter))],[1,2,3,4,5,6,7])
   for(const step of lessons){
@@ -44,6 +45,41 @@ test('本地 Chrome 预览、模拟账号、逐页交互、取消动画及两种
     const doAction=k=>p.click('[data-do="'+k+'"]')
     const jump=id=>p.selectOption('#page',id)
     const current=()=>p.inputValue('#page')
+    const box=id=>p.locator(id).boundingBox()
+    const checkDefaults=async()=>{
+      assert.equal(await p.locator('html').getAttribute('data-fill'),'trans')
+      assert.equal(await p.locator('[data-value="dots"]').getAttribute('aria-pressed'),'true')
+    }
+    await checkDefaults()
+    await p.click('[data-value="solid"]')
+    await p.click('[data-value="bars"]')
+    await doAction('reset')
+    await checkDefaults()
+    await p.click('[data-go="overview"]')
+    await p.waitForFunction(()=>!document.querySelector('#bubble').getAnimations().length)
+    const line=await box('#bubble .overline'), dots=await box('#bubble .overline .dots')
+    assert.equal(await p.locator('.dots i').count(),7)
+    assert.ok(Math.abs(line.x+line.width-dots.x-dots.width)<1)
+    assert.ok(Math.abs(line.y+line.height/2-dots.y-dots.height/2)<1)
+    assert.match(await p.textContent('#bubble .overline'),/1\/15/)
+    await jump('functions')
+    const start=await p.evaluate(()=>performance.now())
+    await p.waitForFunction(()=>!document.querySelector('#bubble').getAnimations().length)
+    const before=await box('#bubble')
+    await p.waitForSelector('#mock.center')
+    assert.ok(await p.evaluate(()=>performance.now())-start>2000)
+    assert.deepEqual(await box('#bubble'),before)
+    for(const width of [1440,680]){
+      await p.setViewportSize({width,height:680})
+      // 让 ResizeObserver 完成这一轮定位。只改宽度时按钮纵坐标不会变化。
+      await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))))
+      const anchor=await box('#functions'), pop=await box('#mock'), tip=await box('#bubble')
+      assert.ok(Math.abs(pop.y-anchor.y)<1)
+      assert.ok(Math.abs(pop.x-anchor.x-anchor.width-7)<1)
+      assert.ok(width===1440?tip.x>pop.x+pop.width:tip.y>pop.y+pop.height)
+    }
+    await p.setViewportSize({width:1440,height:900})
+    await p.reload()
     for(const a of ['blue','scene','pink','star','none']){
       await p.selectOption('#actor',a)
       if(a==='none')assert.equal(await p.locator('.art').count(),0)
