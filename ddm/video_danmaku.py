@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 from . import config, motion, theme
 from .danmaku_content import content_runs, scaled_emoticon_height
 from .danmaku_raster import CommentRaster, CommentRasterJob
-from .images import AvatarLoader
+from .image_workers import ChatImageRequests
 from .badge_surface import BadgeSurface
 from .super_chat_avatar import SuperChatAvatar, paint_sc_avatar
 from .super_chat_animation import SuperChatPresentation
@@ -115,7 +115,7 @@ class VideoDanmaku(BadgeSurface):
         self.super_chat_overlay.dismissed.connect(self.superChatDismissed)
         self.super_chat_overlay.settingsChanged.connect(self.superChatSettingsChanged)
         self._images = {}
-        self._emoticon_loaders = {}
+        self.emoticons = ChatImageRequests(self, 'emoticons', self._on_emoticon_loaded)
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(16)
@@ -542,6 +542,7 @@ class VideoDanmaku(BadgeSurface):
         self.update()
 
     def clear_comments(self) -> None:
+        self.emoticons.cancel()
         self._set_hover(None)
         self._comment_resize_timer.stop()
         self._stop_timer()
@@ -681,6 +682,7 @@ class VideoDanmaku(BadgeSurface):
             self._stop_timer()
 
     def clear(self) -> None:
+        self.emoticons.cancel()
         self._set_hover(None)
         self._stop_timer()
         self.comments.clear()

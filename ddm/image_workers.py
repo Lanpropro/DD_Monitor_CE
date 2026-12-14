@@ -2,42 +2,75 @@
 from concurrent.futures import Future
 from functools import partial
 
-from PySide6.QtCore import QCoreApplication, QThread, QThreadPool, Signal
+from PySide6.QtCore import QCoreApplication, QThread, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
 from . import image_cache, qt_lifecycle
 
 
-def panel_emoticon_pool():
+def chat_image_pool():
     app = QCoreApplication.instance()
-    pool = getattr(app, '_panel_emoticon_pool', None)
+    pool = getattr(app, '_chat_image_pool', None)
     if pool is None:
-        pool = app._panel_emoticon_pool = QThreadPool(app)
+        pool = app._chat_image_pool = QThreadPool(app)
         pool.setMaxThreadCount(4)
         app.aboutToQuit.connect(pool.clear)
+        app.aboutToQuit.connect(pool.waitForDone)
     return pool
 
 
-def _load_panel_emoticon(future, url, stamp):
+def _load_chat_image(future, url, kind, stamp):
     if not future.set_running_or_notify_cancel():
         return
     from . import images
 
-    image = None
     try:
-        kind = 'emoticons'
-        if image_cache.begin(images.REPO, kind, {url: images._image_candidates(url, kind)}, stamp):
-            pixmap = images.load_pixmap(url, kind, stamp=stamp)
-            if pixmap is not None:
-                image = pixmap.toImage()
-    except Exception:  # noqa: BLE001 - failed downloads may be retried by later messages.
-        pass
+        image = images.load_chat_image(url, kind, stamp=stamp)
+    except Exception:  # noqa: BLE001 - later messages may retry failed downloads.
+        image = None
     future.set_result(image)
 
 
-def queue_panel_emoticon(pool, url):
+def queue_chat_image(pool, url, kind):
     future = Future()
-    pool.start(partial(_load_panel_emoticon, future, url, image_cache.ticket()))
+    pool.start(partial(_load_chat_image, future, url, kind, image_cache.ticket()))
     return future
+
+
+class ChatImageRequests:
+    """Workers only hold a future and data. The owner collects results on the GUI thread."""
+
+    def __init__(self, owner, kind, deliver):
+        self.pool = chat_image_pool()
+        self.kind = kind
+        self.deliver = deliver
+        self.pending = {}
+        self.timer = QTimer(owner)
+        self.timer.setInterval(40)
+        self.timer.timeout.connect(self._collect)
+        owner.destroyed.connect(self.cancel)
+        QCoreApplication.instance().aboutToQuit.connect(self.timer.stop)
+
+    def request(self, url):
+        if url not in self.pending:
+            self.pending[url] = queue_chat_image(self.pool, url, self.kind)
+            if not self.timer.isActive():
+                self.timer.start()
+
+    def cancel(self):
+        self.timer.stop()
+        for future in self.pending.values():
+            future.cancel()
+        self.pending.clear()
+
+    def _collect(self):
+        for url, future in tuple(self.pending.items()):
+            if future.done() and self.pending.get(url) is future:
+                del self.pending[url]
+                if not self.pending:
+                    self.timer.stop()
+                image = future.result()
+                if image is not None and not image.isNull():
+                    self.deliver(url, image)
 
 
 class FirstFrameCover(QThread):
