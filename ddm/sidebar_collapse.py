@@ -14,6 +14,9 @@ class SidebarCollapse:
     def wall_size_for(self, size, collapsed):
         host = self.host
         width, height = size
+        if host.side == 'left' and host._column.isHidden():
+            target = theme.SIDEBAR_RAIL_WIDTH if collapsed else theme.SIDEBAR_WIDTH
+            return max(1, width - target), height
         if host.collapsed == collapsed:
             return width, height
         if host.side != 'top':
@@ -38,6 +41,17 @@ class SidebarCollapse:
         if hasattr(toggle, "set_orientation"):
             toggle.set_orientation(host.side == "top", host.collapsed)
 
+    def set_follow_hidden(self, hidden: bool) -> None:
+        host = self.host
+        if host.side != 'left' or hidden == host._column.isHidden():
+            return
+        editor = getattr(host, 'room_add_panel', None)
+        if hidden and editor is not None:
+            editor.close_editor()
+        self._set_left_column(host.collapsed, hidden)
+        host.navigation.activate(host.navigation.follow_button)
+        host.followHiddenChanged.emit(hidden)
+
     def set_collapsed(self, collapsed: bool, animate: bool = True) -> None:
         """一次提交完整布局；保留 animate 参数供既有调用方使用。"""
         host = self.host
@@ -60,6 +74,11 @@ class SidebarCollapse:
             host.collapsedChanged.emit(collapsed)
             return
 
+        self._set_left_column(collapsed, host._column.isHidden())
+        host.collapsedChanged.emit(collapsed)
+
+    def _set_left_column(self, collapsed, hidden):
+        host = self.host
         updates_enabled = host.updatesEnabled()
         items = host._items
         host.setUpdatesEnabled(False)
@@ -70,14 +89,18 @@ class SidebarCollapse:
                 for item in items:
                     item.thumb.stop()
                     item.thumb.set_cover_hold(True)
-                host.collapsed = collapsed
-                host._apply_collapsed_controls()
-                host._finish_collapse(
-                    (theme.SIDEBAR_RAIL_WIDTH if collapsed else theme.SIDEBAR_WIDTH) + RAIL_WIDTH)
+                if host.collapsed != collapsed:
+                    host.collapsed = collapsed
+                    host._apply_collapsed_controls()
+                host._column.setVisible(not hidden)
+                width = theme.SIDEBAR_RAIL_WIDTH if collapsed else theme.SIDEBAR_WIDTH
+                host._finish_collapse(RAIL_WIDTH if hidden else RAIL_WIDTH + width)
             finally:
                 # 宽度确定后先重排画面墙，再准备可见封面并释放侧栏绘制。
                 host._collapse_animating = False
                 host.collapseAnimationChanged.emit(False)
+            if hidden:
+                return
             host._outer_layout.activate()
             host._layout.activate()
             host.list_box.relayout(animate=False)
@@ -93,7 +116,6 @@ class SidebarCollapse:
             for item in items:
                 item.thumb.set_cover_hold(False)
             host.setUpdatesEnabled(updates_enabled)
-        host.collapsedChanged.emit(collapsed)
 
     def apply_collapsed_controls(self) -> None:
         """在暂停绘制期间对齐控件与条目的最终显示状态。"""

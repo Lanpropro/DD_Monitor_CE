@@ -82,6 +82,42 @@ class PortraitUiTests(unittest.TestCase):
             self.assertTrue(scroll.isVisible())
             self.assertFalse(scroll.horizontal_only)
 
+    def test_find_reveals_hidden_follow_and_focuses_search(self):
+        sidebar = self.sidebar
+        sidebar.search.setText('示例主播2')
+        sidebar.set_collapsed(True, animate=False)
+        sidebar.navigation.follow_button.click()
+        settle()
+        self.assertTrue(sidebar._column.isHidden())
+        QTest.keyClick(self.host, Qt.Key_F, Qt.ControlModifier)
+        settle()
+        self.assertFalse(sidebar.collapsed)
+        self.assertTrue(sidebar.search.isVisible() and sidebar.search.hasFocus())
+        self.assertEqual(sidebar.search.selectedText(), '示例主播2')
+        self.assertIs(sidebar.navigation.active_button, sidebar.navigation.follow_button)
+
+    def test_hidden_follow_does_not_hide_the_portrait_toolbar(self):
+        sidebar, nav = self.sidebar, self.sidebar.navigation
+        nav.follow_button.click()
+        settle()
+        self.assertTrue(sidebar._column.isHidden())
+        self.portrait(480)
+        self.assertTrue(sidebar._bar_row.isVisible())
+        self.assertTrue(nav.follow_button.isVisible())
+        self.assertTrue(sidebar.workspace_controls.launcher.isVisible())
+        self.assertTrue(sidebar.scroll.isVisible())
+        sidebar.set_collapsed(True, animate=False)
+        self.assertTrue(sidebar._head_scroll.isVisible())
+        nav.follow_button.click()
+        settle()
+        self.assertFalse(sidebar.collapsed)
+        self.assertTrue(sidebar.search.hasFocus())
+        self.layout.build_arrangement('landscape')
+        self.host.resize(1200, 850)
+        settle()
+        self.assertTrue(nav.rail.isVisible())
+        self.assertIs(nav.follow_button.parentWidget(), nav.rail)
+
     def test_compact_header_keeps_essential_access_in_both_collapse_states(self):
         previous = dict(theme._preferences)
         self.addCleanup(theme.configure_appearance, previous)

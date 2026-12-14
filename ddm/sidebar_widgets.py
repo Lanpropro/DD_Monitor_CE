@@ -85,6 +85,7 @@ class Sidebar(QFrame):
     openBrowserRequested = Signal(str)
     deleteRequested = Signal(list)
     collapsedChanged = Signal(bool)
+    followHiddenChanged = Signal(bool)
     sideChanged = Signal(str)
     collapseAnimationChanged = Signal(bool)
     logoutRequested = Signal()
@@ -735,6 +736,10 @@ class Sidebar(QFrame):
 
     def toggle_collapsed(self) -> None:
         return self.presentation_control.toggle_collapsed()
+
+    def set_follow_hidden(self, hidden: bool) -> None:
+        """只隐藏横屏关注列，保留导航栏和原来的收展模式。"""
+        self.presentation_control.collapse.set_follow_hidden(hidden)
 
     def _sync_toggle_arrow(self) -> None:
         """收起键的箭头方向：横屏左右、竖屏上下（用户要求）。"""

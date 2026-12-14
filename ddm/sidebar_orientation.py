@@ -48,6 +48,7 @@ class SidebarOrientation:
                 host._apply_scroll_axis()
             return
         if side == 'top':
+            host.set_follow_hidden(False)
             host.navigation.release()
         host.side = side
         host.set_card_mode(host._effective_card_mode())

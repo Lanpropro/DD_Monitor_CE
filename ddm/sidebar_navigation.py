@@ -408,7 +408,8 @@ class SidebarNavigation(QObject):
 
     def activate(self, button, *, animate=False):
         if button is self.follow_button:
-            button = self.sidebar.workspace_controls.page_button() or button
+            button = self.sidebar.workspace_controls.page_button() or (
+                None if self.sidebar._column.isHidden() else button)
         changed = button is not self.active_button
         self.active_button = button
         for entry in self.buttons():
@@ -418,17 +419,27 @@ class SidebarNavigation(QObject):
                 entry.style().unpolish(entry)
                 entry.style().polish(entry)
                 entry.update()
-        if changed and animate:
+        if changed and animate and button is not None:
             attach(button).pulse()
 
     def show_follow(self):
-        self.sidebar.plugin_pages.select()
-        controls = self.sidebar.workspace_controls
+        sidebar = self.sidebar
+        controls = sidebar.workspace_controls
+        hide = (sidebar.side == 'left' and self.active_button is self.follow_button
+                and sidebar.plugin_pages.current is None
+                and (controls.pages is None or controls.pages.active is None))
         controls.popup.hide()
+        if hide:
+            sidebar.set_follow_hidden(True)
+            return
         if controls.pages is not None and not controls.pages.close_active():
             controls._sync_page_selection()
             return
-        self.sidebar.focus_search()
+        sidebar.plugin_pages.select()
+        if sidebar._column.isHidden():
+            sidebar.set_follow_hidden(False)
+            return
+        sidebar.focus_search()
         self.activate(self.follow_button)
 
     def eventFilter(self, watched, event):

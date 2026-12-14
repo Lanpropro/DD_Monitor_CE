@@ -2786,6 +2786,31 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertTrue(window.wall.isVisible())
         return tools
 
+    def test_live_drawer_restores_hidden_follow_column_on_exit(self):
+        host = self.host(1, '2x2')
+        sidebar = host.sidebar
+        self.assertEqual(sidebar.side, 'left')
+        sidebar.set_collapsed(True, animate=False)
+        QTest.mouseClick(sidebar.navigation.follow_button, Qt.LeftButton)
+        APP.processEvents()
+        self.assertTrue(sidebar._column.isHidden())
+        self.assertTrue(sidebar.collapsed)
+
+        editor = self.open_live_tools(host)
+        self.assertFalse(sidebar.collapsed)
+        self.assertTrue(editor.drawer.scroll.isVisible())
+        editor.drawer.toggle.click()
+        self.assertFalse(editor.drawer.scroll.isVisible())
+        editor.drawer.toggle.click()
+        self.assertTrue(editor.drawer.scroll.isVisible())
+        finish = next(button for button in editor.drawer.actions.findChildren(ActionButton)
+                      if button.text() == '退出绘制')
+        QTest.mouseClick(finish, Qt.LeftButton)
+        APP.processEvents()
+        self.assertIsNone(host.plugins._workspace_pages.active)
+        self.assertTrue(sidebar._column.isHidden())
+        self.assertTrue(sidebar.collapsed)
+
     def test_follow_drop_in_free_wall_gap_without_editor(self):
         from PySide6.QtGui import QPixmap
         host = self.host(1, '2x2')
