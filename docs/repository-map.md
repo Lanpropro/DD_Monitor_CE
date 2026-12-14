@@ -547,6 +547,7 @@
 - `dev/checks/bootstrap.py`
 - `dev/checks/build_native_crash.cmd`
 - `dev/checks/native_crash.cpp`
+- `dev/checks/selection.py`
 - `dev/checks/widget_cases.py`
 - `dev/checks/suites.json`
 - `dev/run-checks.cmd`

@@ -375,7 +375,13 @@ class AppearanceOptionsTests(unittest.TestCase):
                 self.assertTrue(control.buttons['c']._pointer_focus)
                 self.assertEqual(control.value(), 'c')
                 self.assertTrue(selection._timer.isActive())
-                QTest.qWait(40)
+                # Deliver a deterministic frame before interrupting the transition.
+                start = selection.rect
+                with patch.object(selection, '_frame_clock') as clock:
+                    clock.restart.return_value = 16
+                    selection._timer.timeout.emit()
+                self.assertNotEqual(selection.rect, start)
+                self.assertNotEqual(selection.rect, control._segment_rects()['c'])
                 interrupted = selection.rect
                 QTest.mousePress(control.buttons['a'], Qt.LeftButton)
                 self.assertEqual(selection.rect, interrupted)
