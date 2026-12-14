@@ -177,6 +177,8 @@ class RoomStatus:
                 continue
             was_live = tile_was_live[tile]
             tile.room["live_known"] = info.get("live_known", True)
+            if info.get("uid"):
+                tile.room["uid"] = info["uid"]
             tile.set_live(info["live"], info["viewers"])
             if info.get("uname") or info.get("title"):
                 tile.set_uname_title(info.get("uname", ""), info.get("title", ""))
