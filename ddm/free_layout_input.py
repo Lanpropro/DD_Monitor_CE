@@ -1,6 +1,6 @@
 """Pointer and delete handling for the live free-layout editor."""
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
-from PySide6.QtGui import QWindow
+from PySide6.QtGui import QCursor, QWindow
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox,
                                QLineEdit, QPlainTextEdit, QScrollBar, QSlider, QTextEdit, QWidget)
 
@@ -141,16 +141,26 @@ class DrawingWallInput(QObject):
             if QApplication.activePopupWidget() or QApplication.activeModalWidget():
                 return False
             focus = QApplication.focusWidget()
-            if isinstance(focus, (QLineEdit, QPlainTextEdit, QTextEdit)) and not focus.isReadOnly():
+            if isinstance(focus, (QLineEdit, QPlainTextEdit, QTextEdit, QAbstractSpinBox)) and not focus.isReadOnly():
                 return False
             action = self.editing.canvas._drawing_action(event)
+            grouping = action in ('drawing_group', 'drawing_ungroup')
             cancel = event.key() == Qt.Key_Escape and self.press is not None
-            if cancel or action in ('drawing_delete', 'drawing_delete_alt'):
+            restore = None
+            if event.key() == Qt.Key_Escape and not cancel and self.borders.zoom.layers:
+                restore = self.borders.zoom.owner_at(self.wall.mapFromGlobal(QCursor.pos()))
+            if cancel or restore is not None or grouping or action in ('drawing_delete', 'drawing_delete_alt'):
                 if kind == QEvent.KeyPress and not event.isAutoRepeat():
                     if cancel:
                         self.cancel()
+                    elif restore is not None:
+                        self.borders.zoom.reset(restore)
+                        self.editing.configure_canvas()
                     elif self.press is None and not self.editing.canvas.drag:
-                        self.editing.editor.delete_selected()
+                        if grouping:
+                            self.editing.editor.group_selection(action == 'drawing_group')
+                        else:
+                            self.editing.editor.delete_selected()
                 event.accept()
                 return True
         if (kind == QEvent.Drop and isinstance(watched, Tile) and watched.parentWidget() is self.wall

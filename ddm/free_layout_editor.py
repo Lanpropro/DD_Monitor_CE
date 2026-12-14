@@ -56,7 +56,8 @@ def capture_wall(wall):
     for i, panel in enumerate(panes.rendered(), 1):
         slot = panes.wall_widget(panel)
         if slot is not None and wall.isAncestorOf(slot) and slot.isVisibleTo(wall):
-            result.append(Pane('弹幕', i, bounds(slot), numbers.get(panes.target(panel), 0)))
+            result.append(Pane('弹幕', i, bounds(slot), numbers.get(panes.target(panel), 0),
+                               follow_main=panes.panel_cell(panel) in panes.sources.main_cells()))
     if reason := problem(result):
         raise ValueError(reason)
     if not result:
@@ -357,12 +358,15 @@ class FreeLayoutEditor(QDialog):
         self.preview.setCheckable(True)
         actions.addStretch()
         if live:
-            self.link_chat = self.button(actions, '＋ 关联弹幕', lambda: self.arm('弹幕'))
+            self.link_chat = self.button(actions, '＋ 关联弹幕', lambda: self.arm('弹幕', linked=True))
             self.link_chat.setToolTip('在空白处绘制弹幕栏，自动绑定到当前画面格')
         grouping = QHBoxLayout()
         side.addLayout(grouping)
         self.group_button = self.button(grouping, '组合', lambda: self.group_selection(True))
         self.ungroup = self.button(grouping, '解组', lambda: self.group_selection(False))
+        if live:
+            from .free_layout_template_control import LayoutTemplates
+            self.templates = LayoutTemplates(self, thumbnail, grouping)
         self.set_shortcuts(getattr(host, 'shortcuts', {}))
         if shortcut_control := getattr(host, 'shortcut_control', None):
             shortcut_control.bindingsChanged.connect(self.set_shortcuts)
@@ -411,7 +415,7 @@ class FreeLayoutEditor(QDialog):
             footer = QHBoxLayout()
             outer.addLayout(footer)
             footer.addWidget(self.hint, 1)
-        exit_label = '完成调整' if live else '取消编辑'
+        exit_label = '退出绘制' if live else '取消编辑'
         save_label = '另存为预设' if draft else '更新原预设' if live else '保存布局'
         finish = self.button(footer, exit_label, self.cancel)
         self.save_button = self.button(footer, save_label, self.save)
@@ -441,6 +445,7 @@ class FreeLayoutEditor(QDialog):
         if live:
             from .free_layout_live import LiveWallEditing
             self.live = LiveWallEditing(self)
+            finish.setToolTip('保留当前排布，回到普通观看。不会覆盖已保存的预设。')
             self.views.hide()
             self.name.setReadOnly(draft is None)
             self.preview.hide()
@@ -451,12 +456,12 @@ class FreeLayoutEditor(QDialog):
         super().showEvent(event)
         if self.on_wall:
             collapsed = self.host.sidebar.collapsed
-            if self.drawer.attach():
-                if self.live:
-                    self.live.shown()
-                else:
-                    self.expand_legacy_page()
-                    self.follow_sidebar_collapse(collapsed)
+            attached = self.drawer.attach()
+            if self.live:
+                self.live.shown()
+            elif attached:
+                self.expand_legacy_page()
+                self.follow_sidebar_collapse(collapsed)
             if self.cards is not None:
                 self.cards.sync_sources()
 
@@ -758,7 +763,7 @@ class FreeLayoutEditor(QDialog):
             chat_index = self.bind_index
             self.picking = False
             if index >= 0 and self.panes[index].kind == '画面':
-                self.change_pane(chat_index, source=self.panes[index].number)
+                self.change_pane(chat_index, source=self.panes[index].number, follow_main=False)
             else:
                 self.sync(chat_index)
                 self.hint.setText('请选择画面格作为弹幕来源')
@@ -787,13 +792,16 @@ class FreeLayoutEditor(QDialog):
         self.delete.setEnabled(bool(selected) and editable)
         self.convert_video.setEnabled(editable and (not multi or single_group) and primary is not None
                                       and primary.kind == '画面' and not primary.locked)
-        self.group_button.setVisible(multi)
+        self.group_button.setVisible(multi and not (self.live and single_group))
         self.group_button.setEnabled(editable and not single_group)
         self.ungroup.setVisible(bool(grouped - {0}))
         self.ungroup.setEnabled(editable)
+        if self.live:
+            self.templates.update(p)
         self.style_name.setVisible(multi and editable)
         self.save_style.setVisible(multi and editable)
         self.style_hint.setText('给选区命名，点「存为样式」，即可在其他布局插入。' if multi else
+                                '按住 Ctrl 点选格子，或按住 Ctrl 从空白处框选。' if self.live else
                                 '按住 Ctrl 点选至少两个格子，或从空白处框选，即可存为样式。')
         self.style_hint.setVisible(editable)
         chat = p is not None and p.kind == '弹幕' and not self.edit_collapsed
@@ -806,7 +814,8 @@ class FreeLayoutEditor(QDialog):
             for v in self.panes:
                 if v.kind == '画面':
                     self.source.addItem(v.label, v.number)
-            self.source.setCurrentIndex(self.source.findData(p.source))
+            self.source.addItem('跟随主画面', -1)
+            self.source.setCurrentIndex(self.source.findData(-1 if p.follow_main else p.source))
             self.overlay.setChecked(p.overlay)
         if self.live:
             self.live.selection_changed(index, p)
@@ -920,14 +929,14 @@ class FreeLayoutEditor(QDialog):
         placed[panes[index].number] = rid
         self.commit_edit(panes, index, placed)
 
-    def arm(self, kind):
+    def arm(self, kind, *, linked=False):
         if self.canvas.locked:
             return
         if self.canvas.tool and self.canvas.tool.kind == kind:
             self.sync(self.canvas.index, self.canvas.indices)
             return
         source = 0
-        if self.live and kind == '弹幕' and len(self.canvas.indices) == 1:
+        if linked and self.live and kind == '弹幕' and len(self.canvas.indices) == 1:
             selected = self.panes[self.canvas.index]
             if selected.kind == '画面':
                 source = selected.number
@@ -1065,11 +1074,13 @@ class FreeLayoutEditor(QDialog):
             return
         if self.live:
             try:
+                self.host.danmaku_lifecycle._check_pane_recording(self.host.wall.tiles[index])
                 self.host.wall.pane_danmaku.convert_free_video(index)
             except ValueError as error:
                 self.hint.setText(str(error))
             else:
                 self.sync(len(self.host.wall.free_page.panes) - 1)
+                self.host.wall.pane_danmaku.expand_picker(self.canvas.index)
             return
         direction, collapsed = self.direction, self.edit_collapsed
         video = self.panes[index]
@@ -1102,6 +1113,9 @@ class FreeLayoutEditor(QDialog):
 
     def group_selection(self, group):
         selected = self.canvas.indices
+        if self.live and not group:
+            from .free_layout import members
+            selected = members(self.panes, selected)
         if self.canvas.locked or len(selected) < 2:
             return
         groups = {self.panes[i].group for i in selected}
@@ -1175,7 +1189,11 @@ class FreeLayoutEditor(QDialog):
             self.change_pane(self.canvas.index, overlay=on)
 
     def bind_combo(self, i):
-        self.change_pane(self.canvas.index, source=self.source.itemData(i))
+        source = self.source.itemData(i)
+        if source == -1:
+            self.change_pane(self.canvas.index, follow_main=True)
+        else:
+            self.change_pane(self.canvas.index, source=source, follow_main=False)
 
     def pick_source(self):
         self.sync(self.canvas.index)

@@ -18,6 +18,7 @@ class LayoutPresets:
     def __init__(self, host, saved, overrides=None, free_pages=None):
         self.host = host
         self.free = FreeLayouts(free_pages)
+        self._closing_drawing = None
         self.overrides = {}
         for base, record in (overrides.items() if isinstance(overrides, dict) else ()):
             if base not in layouts.BY_ID or not isinstance(record, dict):
@@ -50,6 +51,57 @@ class LayoutPresets:
 
     def state(self):
         return deepcopy(list(self.items.values()))
+
+    def live_editor(self):
+        workspace = getattr(getattr(self.host, 'plugins', None), '_workspace_pages', None)
+        if workspace and workspace.active and workspace.active[0] == '自由布局':
+            editor = workspace.active[1]
+            if getattr(editor, 'live', None):
+                return editor
+        return None
+
+    def drawing_session(self):
+        if self._closing_drawing is not None:
+            return self._closing_drawing
+        editor = self.live_editor()
+        if editor is None or self.host.wall.free_page is None:
+            return {}
+        drawer = editor.drawer
+        return dict(layout=self.host.wall.layout_id, expanded=drawer.toggle.isChecked(),
+                    full=drawer.fully_open, extent=drawer.manual_extent)
+
+    def close_drawing(self):
+        editor = self.live_editor()
+        if editor is None:
+            return True
+        # Closing the workspace detaches the drawer before the final config save.
+        snapshot = self.drawing_session()
+        if not self.host.plugins._workspace_pages.close_active():
+            return False
+        self._closing_drawing = snapshot
+        return True
+
+    def restore_drawing(self):
+        host = self.host
+        session = (host.state.get('ui') or {}).get('drawing_session')
+        workspace = getattr(host.plugins, '_workspace_pages', None)
+        if (host._closing or not isinstance(session, dict) or session.get('layout') != host.wall.layout_id
+                or host.wall.free_page is None or workspace and workspace.active):
+            return
+        from .free_layout_editor import FreeLayoutEditor
+        collapsed = host.sidebar.collapsed
+        editor = FreeLayoutEditor.open_on_wall(host, live=True)
+        if editor is None:
+            return
+        drawer = editor.drawer
+        drawer.toggle.setChecked(session.get('expanded') is not False)
+        drawer.fully_open = session.get('full') is True
+        extent = session.get('extent')
+        if type(extent) is int and extent > 0:
+            drawer.manual_extent = min(extent, drawer.full_extent())
+        if collapsed:
+            host.sidebar.set_collapsed(True, animate=False)
+        drawer.sync()
 
     def override_state(self):
         state = deepcopy(self.overrides)

@@ -101,6 +101,8 @@ DEFAULT_SETTINGS = {
     "video_fit": False,
     "inherit_custom_grid_layout": False,
     "show_custom_grid_drag_dashes": True,
+    "free_layout_zoom_keep_ratio": True,
+    "pane_danmaku_follows_room": True,
     "default_volume": DEFAULT_VOLUME,
     "streamer_defaults": {},
     "streamer_defaults_merge_identical": False,

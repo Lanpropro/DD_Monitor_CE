@@ -202,7 +202,8 @@ class AppShortcuts(QObject):
 
     def _free_wheel(self, watched, point, step, height_only):
         wall = self.host.wall
-        if (wall.fullscreen_tile is not None or wall._fullscreen_layout_pending
+        if (not wall._border_interaction.drawing_active
+                or wall.fullscreen_tile is not None or wall._fullscreen_layout_pending
                 or wall.picture_in_picture_tiles is not None or wall._border_drag is not None
                 or QWidget.mouseGrabber() is not None or QApplication.activeModalWidget() is not None
                 or not (watched is wall or wall.isAncestorOf(watched))):

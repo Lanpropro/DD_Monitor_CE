@@ -111,6 +111,9 @@ class WallBorderTests(unittest.TestCase):
         key = 'free:' + 'a' * 32 + ':landscape'
         wall.free_layouts.applied[key] = FreePage('test', panes)
         wall.set_layout(key)
+        wall._border_interaction.drawing = SimpleNamespace(
+            editing_wall=lambda: True, target=None, canvas=LiveDrawingCanvas(wall))
+        self.addCleanup(setattr, wall._border_interaction, 'drawing', None)
         wall.wall = wall
         self.addCleanup(delattr, wall, 'wall')
         wall.picture_in_picture = SimpleNamespace(floating=None)
@@ -189,6 +192,9 @@ class WallBorderTests(unittest.TestCase):
     def test_free_wheel_ignores_other_surfaces_controls_popups_and_drags(self):
         wheel = self.free_wheel(Pane('画面', 1, (100, 100, 500, 500)))
         page = self.wall.free_page
+        with patch.object(self.wall._border_interaction, 'drawing', None):
+            self.assertFalse(wheel(0))
+            self.assertIs(self.wall.free_page, page)
         other = QWidget()
         self.assertFalse(wheel(0, receiver=other))
         self.assertFalse(wheel(0, buttons=Qt.LeftButton))

@@ -1,14 +1,15 @@
-"""Per-layout chat panes; bindings retain Tile identity when videos exchange places."""
+"""Per-layout chat panes, source selection and floating-panel lifecycle."""
 from dataclasses import dataclass
 import re
 from uuid import uuid4
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import QMenu
 
 from . import layouts
 from .danmaku_sources import is_live_danmaku_source
 from .pane_source_drag import PaneSourceDrag
+from .pane_source_rules import PaneSourceRules
 
 
 @dataclass
@@ -42,6 +43,10 @@ def validate_panels(value, count):
             raise ValueError('弹幕来源无效')
         seen.add(cell)
         entry = dict(cell=cell, source=source)
+        if type(item.get('follow_main', False)) is not bool:
+            raise ValueError('弹幕来源无效')
+        if item.get('follow_main'):
+            entry['follow_main'] = True
         if 'unassigned_group' in item:
             group = item['unassigned_group']
             if source != -1 or not isinstance(group, str) or not re.fullmatch(r'[0-9a-f]{32}', group):
@@ -51,10 +56,12 @@ def validate_panels(value, count):
     return sorted(result, key=lambda item: item['cell'])
 
 
-def encode_panels(bindings, source_index):
+def encode_panels(bindings, source_index, main_cells=()):
     result = []
     for cell, source in sorted(bindings.items()):
         item = dict(cell=cell, source=None if source is None else -1)
+        if cell in main_cells:
+            item['follow_main'] = True
         if isinstance(source, UnassignedGroup):
             item['unassigned_group'] = source.id
         elif source is not None:
@@ -69,7 +76,7 @@ def decode_panels(entries, resolve_source):
             None if item['source'] is None else resolve_source(item['source']) for item in entries}
 
 
-def join_adjacent_panes(areas, rectangles, gap):
+def join_adjacent_panes(areas, rectangles, gap, *, main_cells=()):
     """Join compatible adjacent panes when they cover no other cell."""
     changed = True
     while changed:
@@ -79,6 +86,8 @@ def join_adjacent_panes(areas, rectangles, gap):
                 continue
             for second in range(first + 1, len(areas)):
                 others, other, source = areas[second]
+                if (cells[0] in main_cells) != (others[0] in main_cells):
+                    continue
                 horizontal = (max(rect.top(), other.top()) <= min(rect.bottom(), other.bottom()) and
                     (rect.right() + gap + 1 == other.left() or other.right() + gap + 1 == rect.left()))
                 vertical = (max(rect.left(), other.left()) <= min(rect.right(), other.right()) and
@@ -111,6 +120,7 @@ class PaneDanmaku:
         self.rectangles = {}
         self.dividers = []
         self.source_drag = PaneSourceDrag(self)
+        self.sources = PaneSourceRules(self)
         self._saved = saved if isinstance(saved, dict) else {}
         for identifier, value in self._saved.items():
             if identifier not in layouts.BY_ID:
@@ -118,6 +128,7 @@ class PaneDanmaku:
             try:
                 entries = validate_panels(value, layouts.capacity(identifier))
                 self.settings[identifier] = decode_panels(entries, lambda index: index)
+                self.sources.restore(identifier, entries)
             except ValueError:
                 continue
 
@@ -136,7 +147,7 @@ class PaneDanmaku:
 
     def state(self):
         indexes = {tile: index for index, tile in enumerate(self.wall.tiles)}
-        return {identifier: encode_panels(bindings, indexes.get)
+        return {identifier: encode_panels(bindings, indexes.get, self.sources.main_by_layout.get(identifier, ()))
                 for identifier, bindings in self.settings.items()}
 
     def bindings(self):
@@ -258,6 +269,7 @@ class PaneDanmaku:
             self.return_all_floating()
         changed = identifier in self.settings
         self.settings.pop(identifier, None)
+        self.sources.main_by_layout.pop(identifier, None)
         if identifier == self.wall.layout_id:
             default = layouts.danmaku_cell(identifier)
             changed |= self.wall._danmaku_cell != default
@@ -287,7 +299,7 @@ class PaneDanmaku:
             merge_key = binding if isinstance(binding, UnassignedGroup) else room
             areas.append(([cell], QRect(rectangles[cell]), merge_key))
         gap = self.wall.grid.spacing() if gap is None else gap
-        join_adjacent_panes(areas, rectangles, gap)
+        join_adjacent_panes(areas, rectangles, gap, main_cells=self.sources.main_cells())
         self.groups = {}
         visible = dict(widgets)
         for cell, rect in rectangles.items():
@@ -623,6 +635,7 @@ class PaneDanmaku:
             wall.free_page = wall.free_page.rebind(bindings, wall.tiles)
             wall.free_layouts.applied[wall.layout_id] = wall.free_page
             wall._sync_danmaku_controls()
+            wall.layoutRatiosChanged.emit()
             return
         layout_changed = not self.custom or set(bindings) != set(previous)
         old = dict(self.cell_tiles())
@@ -646,6 +659,7 @@ class PaneDanmaku:
                 # Keep the visible message document when the clicked part was its original cell.
                 self.panels[remaining] = self.panels.pop(leader)
         self.settings[wall.layout_id] = dict(bindings)
+        self.sources.main_cells().intersection_update(bindings)
         self.prepare()
         if wall._fullscreen_layout_pending:
             # Keep the fullscreen visibility snapshot intact while changing sources.
@@ -658,14 +672,17 @@ class PaneDanmaku:
             widgets = self.arrange(self.rectangles, wall._preset_widgets())
             wall._sync_pane_borders(widgets, self.dividers)
 
-    def swap_sources(self, first, second):
+    def swap_sources(self, first, second, *, hot=False):
+        self.sources.swap(first, second, hot)
+        if hot:
+            return
         for floating in self.floating.values():
             if floating.source is first:
                 floating.source = second
             elif floating.source is second:
                 floating.source = first
         released = (floating.released for floating in self.floating.values())
-        for bindings in (*self.settings.values(), *released):
+        for bindings in released:
             for cell, tile in list(bindings.items()):
                 if tile is first:
                     bindings[cell] = second
@@ -682,6 +699,27 @@ class PaneDanmaku:
         tile.hide()
         wall.layout_control.commit_free_page(page)
         return self.panels.get(len(page.panes) - 1)
+
+    def convert_free_chat(self, cell):
+        wall = self.wall
+        if not wall.free_page or cell not in wall.free_page.sources:
+            return
+        try:
+            page = wall.free_page.chat_as_video(cell)
+        except ValueError as error:
+            wall.window()._show_notice(str(error), kind='warning')
+            return
+        wall._cancel_border_drag()
+        # commit_free_page shifts every chat by one for the newly added video slot.
+        self.remap_free_panels({i: i - int(i > cell) for i in wall.free_page.sources if i != cell})
+        wall.layout_control.commit_free_page(page)
+
+    def expand_picker(self, cell):
+        panel = self.panels.get(cell)
+        if panel is not None:
+            picker = panel.source_picker
+            QTimer.singleShot(0, picker, lambda: picker.set_expanded(True)
+                              if self.panels.get(cell) is panel and panel.isVisible() else None)
 
     def remap_free_panels(self, cells):
         for panel, entry in tuple(self.floating.items()):
@@ -730,6 +768,9 @@ class PaneDanmaku:
         if cell not in bindings or destination is None or destination in bindings:
             return
         source = bindings.pop(cell)
+        if cell in self.sources.main_cells():
+            self.sources.mark_main([cell], False)
+            self.sources.mark_main([destination], True)
         bindings[destination] = (self.target(self.panels[cell]) or -1) if source is None else source
         if len(self.cells_for(cell)) == 1:
             self.panels[destination] = self.panels.pop(cell)
@@ -827,6 +868,7 @@ class PaneDanmaku:
                         bindings.update(dict.fromkeys(joined, key))
 
         changed_cells = {cell for cell in bindings if bindings[cell] != before[cell]}
+        changed_cells.update(self.sources.mark_main(cells, False))
         if changed_cells:
             self.apply(bindings)
             changed_floats.update(panel for panel, group in docked_floats.items()
@@ -849,17 +891,29 @@ class PaneDanmaku:
     def create_menu(self, cell):
         menu = QMenu(self.wall)
         if (page := self.wall.free_page) is not None:
+            if cell in page.sources:
+                menu.addAction('切换为画面', lambda: self.convert_free_chat(cell))
             if cell in page.sources and not page.panes[cell].locked:
                 exchange = self.free_exchange_menu(cell, menu)
                 if not exchange.isEmpty():
                     menu.addMenu(exchange)
-            return menu
-        if cell not in range(len(self.wall._cells())):
-            return menu
-        if cell in self.bindings():
+        elif cell in range(len(self.wall._cells())) and cell in self.bindings():
             label = '移除弹幕格' if self.wall.snap_grid.size else '恢复直播画面'
             menu.addAction(label, lambda: self.request(cell, video=True))
+        if cell in self.bindings():
+            follow = menu.addAction('跟随主画面')
+            follow.setCheckable(True)
+            follow.setChecked(cell in self.sources.main_cells())
+            follow.triggered.connect(lambda enabled: self.follow_main(cell, enabled))
         return menu
+
+    def follow_main(self, cell, enabled):
+        if cell not in self.panels:
+            return
+        panel = self.panels[cell]
+        panel.source_picker.mix.selected = ()
+        self.sources.mark_main([cell], enabled)
+        self.wall.paneApplyRequested.emit({**self.bindings(), cell: self.target(panel) or -1})
 
     def free_exchange_menu(self, cell, parent):
         page = self.wall.layout_control.free_presentation(self.wall._corner_area())
@@ -880,6 +934,7 @@ class PaneDanmaku:
             bindings.pop(cell, None)
         else:
             cells = self.cells_for(cell) if cell in bindings else (cell,)
+            self.sources.mark_main(cells, False)
             for index in cells:
                 replaced = self.cell_tiles().get(index)
                 # A source replaced by a chat pane becomes unlinked, never silently retargeted.

@@ -26,7 +26,7 @@ def host_fixture():
     tile = Tile()
     wall = SimpleNamespace(layout_id='1x1', free_page=None, tiles=[tile], _layout_ratios={},
         _preset_dividers={}, _danmaku_cell=None,
-        pane_danmaku=SimpleNamespace(custom=False, settings={}, return_all_floating=Mock()),
+        pane_danmaku=SimpleNamespace(custom=False, settings={}, sources=Mock(), return_all_floating=Mock()),
         _cancel_border_drag=Mock(), set_layout=Mock(), relayout=Mock())
     host = SimpleNamespace(wall=wall, room_presets={'version': 1, 'items': []},
         _fullscreen_tile=None, _room_preset_fullscreen_layout=None,
@@ -166,6 +166,7 @@ class RoomPresetControlTests(unittest.TestCase):
         host.refresh_status.side_effect = lambda **_: order.append('status')
         self.assertTrue(host.room_preset_control.apply(key))
         host.wall.pane_danmaku.return_all_floating.assert_called_once_with()
+        host.wall.pane_danmaku.sources.restore.assert_called_once_with('1x1', ())
         self.assertIs(host.players[tile], player)
         player.release.assert_not_called()
         player.set_volume.assert_called_once_with(40)

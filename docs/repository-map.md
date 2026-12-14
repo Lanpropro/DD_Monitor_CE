@@ -456,6 +456,9 @@
 - `dev/selfcheck_sidebar_presentation.py`
 - `dev/selfcheck_dialog_modules.py`
 - `dev/selfcheck_wall_border.py`
+- `dev/selfcheck_wall_geometry.py`
+- `dev/selfcheck_wall_sources.py`
+- `dev/selfcheck_wall_templates.py`
 - `dev/selfcheck_workspace_controls.py`
 - `dev/selfcheck_continuous_corners.py`
 - `dev/selfcheck_workspace_pages.py`

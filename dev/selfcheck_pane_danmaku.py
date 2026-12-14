@@ -1516,7 +1516,7 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertEqual((backing.room, backing.volume, backing.muted), original)
         menu = panes.create_menu(1)
         self.addCleanup(menu.deleteLater)
-        self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面'])
+        self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面', '跟随主画面'])
         next(action for action in menu.actions() if action.text() == '恢复直播画面').trigger()
         self.assertFalse(panes.panels)
         self.assertTrue(backing.isVisible())
@@ -1691,6 +1691,8 @@ class PaneDanmakuTests(unittest.TestCase):
 
     def test_multiple_panes_share_clients_and_route_messages_status_and_sc(self):
         window = self.wall_window()
+        # This scenario routes a replacement stream into the same bound slot.
+        window.settings['pane_danmaku_follows_room'] = False
         wall, panes = window.wall, window.wall.pane_danmaku
         first, second = wall.tiles[:2]
         window.configure_wall_panes({2: first, 3: first})
@@ -2166,7 +2168,7 @@ class PaneDanmakuTests(unittest.TestCase):
                 def restore(cell, _point):
                     menu = panes.create_menu(cell)
                     self.addCleanup(menu.deleteLater)
-                    self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面'])
+                    self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面', '跟随主画面'])
                     menu.actions()[0].trigger()
 
                 with patch.object(panes, 'open_menu', side_effect=restore):
@@ -2373,6 +2375,7 @@ class PaneDanmakuTests(unittest.TestCase):
 
     def test_rectangular_merges_never_cover_unrelated_cells_and_follow_source_changes(self):
         window = self.wall_window()
+        window.settings['pane_danmaku_follows_room'] = False
         wall, panes = window.wall, window.wall.pane_danmaku
         window._on_layout_changed('3x3')
         first, second = wall.tiles[:2]

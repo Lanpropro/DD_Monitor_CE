@@ -188,6 +188,8 @@ class RoomPlacement:
             return False
         # 1) 两个格子换位置（房间里的一切跟着格子走：画质、取流结果、计时都还在）
         tiles[first_index], tiles[second_index] = tiles[second_index], tiles[first_index]
+        if panes := getattr(host.wall, 'pane_danmaku', None):
+            panes.swap_sources(source, target, hot=True)
         follows_room = self._audio_follows_room()
         if not follows_room:
             # 格子本身已换位。对调其音频设置，让声音留在原位置。
