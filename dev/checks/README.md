@@ -13,7 +13,7 @@
 | --- | --- |
 | [selfcheck_playback_account_ui](../selfcheck_playback_account_ui.py) | `offline`；隔离平台状态、账号切换、等待取消、侧栏退出以及已安装插件入口 |
 | [selfcheck_pending_room_follow](../selfcheck_pending_room_follow.py) | 离屏单项；用模拟平台和临时数据验证待识别房间的关注及刷新 |
-| [selfcheck_bili_builtin_recent](../selfcheck_bili_builtin_recent.py) | `smoke` / `offline`；用合成目录和替身发送验证内置表情最近使用 |
+| [selfcheck_bili_builtin_recent](../selfcheck_bili_builtin_recent.py) | `regression` / `offline`；用合成目录和替身发送验证内置表情最近使用 |
 | [selfcheck_match_dev_launch](../selfcheck_match_dev_launch.py) | 本机开发插件单项；验证已安装比赛二路开发副本的 Qt Quick 与 D3D11 入口，以临时宿主代替个人设置，阻断真实媒体及网络 |
 | [selfcheck_quick_child_occlusion](../selfcheck_quick_child_occlusion.py) | Windows 原生单项；检查 Qt Quick 子窗口遮挡区移动，使用合成区域，无视频或账号 |
 
@@ -38,14 +38,14 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | 脚本 | 执行分类 |
 | --- | --- |
 | [selfcheck_development_hang](../selfcheck_development_hang.py) | `offline`；本机开发入口的外部看门狗、只采调用栈、目标进程退出后结束；不作为真实卡死定位证据 |
-| [selfcheck_responsiveness](../selfcheck_responsiveness.py) | `smoke` / `offline` |
+| [selfcheck_responsiveness](../selfcheck_responsiveness.py) | `regression` / `offline` |
 | [selfcheck_diagnostic_session](../selfcheck_diagnostic_session.py) | `offline`；隔离进程验证未决专项启动、手动现场标记、列表快照与消息隐私，不替代真实故障复现 |
 | [selfcheck_sidebar_diagnostics](../selfcheck_sidebar_diagnostics.py) | `offline`；模型对照、旧动画目标、拖放恢复、原生窗口只读、环形与记录大小上限、隐私；Windows单项原生后端补查现有HWND，不作为真实故障复现 |
 | [selfcheck_host_mcp](../selfcheck_host_mcp.py) | `offline`；隔离窗口验证本体管道、手动布局计时及画面操作，设置 `DDM_MCP_PYTHON` 时附加 stdio 端到端检查 |
 | [selfcheck_release_startup_mcp](../selfcheck_release_startup_mcp.py) | `offline`；验证发布版采样目录、隔离数据、日志阶段及异常窗口识别 |
 | [selfcheck_on_demand_diagnostics](../selfcheck_on_demand_diagnostics.py) | `offline`；空闲不采集、即时错位快照、一次拖放/取消/超时后的清理、请求校验、Windows .NET/Qt 管道通信与诊断包内容；仅隔离夹具，不作为真实故障复现 |
 
-- 当前回归：`repository`、`smoke`、`offline`、`native`、`live` 中明确登记的脚本；其中 smoke 复用离屏回归并增加临时插件接口检查，每个 PR 自动运行。
+- 登记套件包含 `repository`、`smoke`、`regression`、`offline`、`native`、`live`。普通功能 PR 运行核心 smoke 和相关专项，发布前完整离屏回归使用 regression。相同模式下合并执行会自动去重。
 
 - 画中画生命周期与选择器涉及真实 HWND 和原生子窗口销毁，归入 native；CI 在 Windows 后端独立执行，避免在 offscreen 后端误触发已知销毁异常。
 - 待复核／历史诊断：下表标记“单项执行前核对”的脚本。这个标记表示尚未批准批量执行，不代表已废弃；再次使用前核对当前断言和隔离条件，通过后再纳入套件。
@@ -56,7 +56,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | 脚本 | 执行分类 |
 | --- | --- |
 | [selfcheck_appearance](../selfcheck_appearance.py) | 单项执行前核对 |
-| [selfcheck_appearance_options](../selfcheck_appearance_options.py) | `smoke`；主题色/字体/字号与布局保存重开、大字号与默认按钮、实时毛玻璃alpha/纯色回退、分段焦点/中断/键盘/减少动画、图库目录与遮罩、横图cover裁切／默认与导入同网格／真实临时文件导入和拖放契约、滚轮路由、静默重载的开关绘制及安静保存标题栏 |
+| [selfcheck_appearance_options](../selfcheck_appearance_options.py) | `regression`；主题色/字体/字号与布局保存重开、大字号与默认按钮、实时毛玻璃alpha/纯色回退、分段焦点/中断/键盘/减少动画、图库目录与遮罩、横图cover裁切／默认与导入同网格／真实临时文件导入和拖放契约、滚轮路由、静默重载的开关绘制及安静保存标题栏 |
 | [selfcheck_appearance_design](../selfcheck_appearance_design.py) | `repository` |
 | [selfcheck_appearance_playback](../selfcheck_appearance_playback.py) | 单项执行前核对 |
 | [selfcheck_badge_memory](../selfcheck_badge_memory.py) | `native` |
@@ -72,15 +72,15 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_native_control_hit](../selfcheck_native_control_hit.py) | Windows 屏外单项；可传本地视频，检查 libmpv 起播／重载、全屏往返后的原生命中和按钮信号；固定测试悬停状态，不移动系统鼠标 |
 | [selfcheck_sidebar_text_theme](../selfcheck_sidebar_text_theme.py) | `offline` |
 | [selfcheck_skins](../selfcheck_skins.py) | 单项执行前核对 |
-| [selfcheck_wall_border](../selfcheck_wall_border.py) | `smoke` / `offline`；单一拖动状态、预览与提交、取消/换布局/隐藏清理、父对象销毁和旧入口兼容；合成格子、无媒体/账号/外网 |
-| [selfcheck_dialog_modules](../selfcheck_dialog_modules.py) | `smoke` / `offline`；独立设置页/房间对话框模块、旧导出及共享快捷键身份、Qt类加载顺序、编解码/插件页旧工厂；离屏，无账号/媒体/网络/工作进程 |
-| [selfcheck_sidebar_presentation](../selfcheck_sidebar_presentation.py) | `smoke` / `offline`；账号菜单工厂/平台绑定/延迟与销毁、动作路由、横竖父对象往返、滚动/密度、收起提交/异常收尾及Qt销毁；隐藏真实控件、假账号，无浏览器/媒体/外网/系统鼠标 |
-| [selfcheck_sidebar_order](../selfcheck_sidebar_order.py) | `smoke` / `offline`；多选/过滤/批量删除、整组移动/置顶/文件夹边界、常看缓存、菜单Qt归属及刷新顺序；隐藏合成控件、临时数据，无账号/媒体/外网 |
+| [selfcheck_wall_border](../selfcheck_wall_border.py) | `regression` / `offline`；单一拖动状态、预览与提交、取消/换布局/隐藏清理、父对象销毁和旧入口兼容；合成格子、无媒体/账号/外网 |
+| [selfcheck_dialog_modules](../selfcheck_dialog_modules.py) | `regression` / `offline`；独立设置页/房间对话框模块、旧导出及共享快捷键身份、Qt类加载顺序、编解码/插件页旧工厂；离屏，无账号/媒体/网络/工作进程 |
+| [selfcheck_sidebar_presentation](../selfcheck_sidebar_presentation.py) | `regression` / `offline`；账号菜单工厂/平台绑定/延迟与销毁、动作路由、横竖父对象往返、滚动/密度、收起提交/异常收尾及Qt销毁；隐藏真实控件、假账号，无浏览器/媒体/外网/系统鼠标 |
+| [selfcheck_sidebar_order](../selfcheck_sidebar_order.py) | `regression` / `offline`；多选/过滤/批量删除、整组移动/置顶/文件夹边界、常看缓存、菜单Qt归属及刷新顺序；隐藏合成控件、临时数据，无账号/媒体/外网 |
 | [selfcheck_folder_stress](../selfcheck_folder_stress.py) | 独立 `run.cmd --check-folder-stress`；真实Qt合成规模报告、屏外封面恢复及真实bulk采集路由；不设耗时通过阈值，不进入默认smoke |
-| [selfcheck_sidebar_folder_control](../selfcheck_sidebar_folder_control.py) | `smoke` / `offline`；一键展开/折叠、单次刷新/保存、直播中/搜索过滤、智能副本、按钮、拖拽恢复、快照；两种收起模式/当前会话恢复、图标过滤、隐藏头像延后补同步；文件夹/筛选状态唯一归属、默认切换/移动/搜索、旧工厂、智能副本、标题拖动与Qt销毁；隐藏真实控件、临时数据，无账号/网络/播放器 |
-| [selfcheck_functional_modules](../selfcheck_functional_modules.py) | `smoke` / `offline`；职责模块的独立依赖、唯一宿主、工厂及Qt生命周期，逐用例进程、临时数据，无真实媒体/账号 |
-| [selfcheck_widget_modules](../selfcheck_widget_modules.py) | `smoke` / `offline`；独立职责模块导入、主窗口不依赖兼容入口、旧类与常量身份、完整Qt子类加载顺序；文件夹独立导入、共享卡片数据/操作、预览计时器隐藏及销毁清理；隐藏合成控件，无账号或媒体 |
-| [selfcheck_widget_lifetime](../selfcheck_widget_lifetime.py) | `offline` / `smoke`；真实 Qt 菜单进退、操作与异常收尾、背景主题槽销毁回收；离屏，无媒体／账号／外网；面板删除后跳过排队滚动恢复，避免访问已删除文本控件 |
+| [selfcheck_sidebar_folder_control](../selfcheck_sidebar_folder_control.py) | `regression` / `offline`；一键展开/折叠、单次刷新/保存、直播中/搜索过滤、智能副本、按钮、拖拽恢复、快照；两种收起模式/当前会话恢复、图标过滤、隐藏头像延后补同步；文件夹/筛选状态唯一归属、默认切换/移动/搜索、旧工厂、智能副本、标题拖动与Qt销毁；隐藏真实控件、临时数据，无账号/网络/播放器 |
+| [selfcheck_functional_modules](../selfcheck_functional_modules.py) | `regression` / `offline`；职责模块的独立依赖、唯一宿主、工厂及Qt生命周期，逐用例进程、临时数据，无真实媒体/账号 |
+| [selfcheck_widget_modules](../selfcheck_widget_modules.py) | `regression` / `offline`；独立职责模块导入、主窗口不依赖兼容入口、旧类与常量身份、完整Qt子类加载顺序；文件夹独立导入、共享卡片数据/操作、预览计时器隐藏及销毁清理；隐藏合成控件，无账号或媒体 |
+| [selfcheck_widget_lifetime](../selfcheck_widget_lifetime.py) | `regression` / `offline`；真实 Qt 菜单进退、操作与异常收尾、背景主题槽销毁回收；离屏，无媒体／账号／外网；面板删除后跳过排队滚动恢复，避免访问已删除文本控件 |
 | [selfcheck_smooth_edges](../selfcheck_smooth_edges.py) | `native` |
 | [selfcheck_theme_latency](../selfcheck_theme_latency.py) | `offline` |
 | [selfcheck_theme_native_reveal](../selfcheck_theme_native_reveal.py) | Windows屏幕外单项；默认检查原生裁剪和软件回退，`--render-thread` 检查圆形shader、视频透明孔、GUI暂停时继续渲染、反向切换及移动取消；不移动鼠标或激活窗口，不作为真实直播性能证据 |
@@ -127,16 +127,16 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_add_room_hints](../selfcheck_add_room_hints.py) | 单项执行前核对；多次主窗口构造有 Qt 类型异常记录，不作为本次主页识别通过的依据 |
 | [selfcheck_alt_tab_orientation](../selfcheck_alt_tab_orientation.py) | Windows 原生单项；空配置、禁用插件装载，最大化跟随屏幕，还原保留最大化前的窗口方向 |
 | [selfcheck_bili_2k_live](../selfcheck_bili_2k_live.py) | 单项执行前核对 |
-| [selfcheck_bili_plugin_boundary](../selfcheck_bili_plugin_boundary.py) | `offline`、`smoke`；含默认小表情紧凑网格、窄屏重排及普通表情包拖动排序 |
+| [selfcheck_bili_plugin_boundary](../selfcheck_bili_plugin_boundary.py) | `regression` / `offline`；含默认小表情紧凑网格、窄屏重排及普通表情包拖动排序 |
 | [selfcheck_bili_cookies](../selfcheck_bili_cookies.py) | `offline` |
 | [selfcheck_bili_request_policy](../selfcheck_bili_request_policy.py) | `offline`，覆盖限流冷却、并发恢复、验证确认与已取到的播放源 |
 | [selfcheck_cover_cache](../selfcheck_cover_cache.py) | 单项执行前核对 |
 | [selfcheck_drag_scroll](../selfcheck_drag_scroll.py) | 单项执行前核对 |
 | [selfcheck_drag_wheel](../selfcheck_drag_wheel.py) | `native`；合成视频与 60 次应用内拖放，报告 UI 心跳与抓起耗时；`--physical` 需交互桌面 |
-| [selfcheck_drag_lifecycle](../selfcheck_drag_lifecycle.py) | `offline` / `smoke`；首次快照准备在显示后完成、拖动中不补做；按视觉帧合并拖影、静止不重复移动、落点合并及拖放/取消恢复；另覆盖关注栏独立位移时钟、Qt共享时钟停走注入、连续反向收展和隐藏／删除清理 |
-| [selfcheck_sidebar_hit_test](../selfcheck_sidebar_hit_test.py) | `offline` / `smoke`；命中后端回退、透明遮挡、外部窗口、子控件与混合DPI坐标；CI另在Windows原生后端验证可见拖影下命中，不移动系统鼠标或激活测试窗口 |
+| [selfcheck_drag_lifecycle](../selfcheck_drag_lifecycle.py) | `regression` / `offline`；首次快照准备在显示后完成、拖动中不补做；按视觉帧合并拖影、静止不重复移动、落点合并及拖放/取消恢复；另覆盖关注栏独立位移时钟、Qt共享时钟停走注入、连续反向收展和隐藏／删除清理 |
+| [selfcheck_sidebar_hit_test](../selfcheck_sidebar_hit_test.py) | `regression` / `offline`；命中后端回退、透明遮挡、外部窗口、子控件与混合DPI坐标；CI另在Windows原生后端验证可见拖影下命中，不移动系统鼠标或激活测试窗口 |
 | [selfcheck_drag_diagnostics](../selfcheck_drag_diagnostics.py) | `native`；合成拖放、COM 变化、阶段耗时、左键状态与模拟主线程停顿，不执行真实 OLE 拖动；根 `run.cmd --check-sidebar-drag` 另以离屏/隔离后端验证每次拖动的有界耗时汇总 |
-| [selfcheck_room_placement](../selfcheck_room_placement.py) | `offline` / `smoke`；纯 Python 替身检查房间分配、换格、音频位置归属和启动去重，不导入 UI 或播放器 |
+| [selfcheck_room_placement](../selfcheck_room_placement.py) | `regression` / `offline`；纯 Python 替身检查房间分配、换格、音频位置归属和启动去重，不导入 UI 或播放器 |
 | [selfcheck_room_placement_native](../selfcheck_room_placement_native.py) | `native`；屏外合成窗口、双路本地视频，检查换格时 libmpv/HWND 保留、进度连续、位置音频和退出释放，无账号或外网 |
 | [selfcheck_duplicate_tile_controls](../selfcheck_duplicate_tile_controls.py) | 单项执行前核对 |
 | [selfcheck_encoders](../selfcheck_encoders.py) | 单项执行前核对 |
@@ -145,29 +145,29 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_folder_card_size](../selfcheck_folder_card_size.py) | `offline` |
 | [selfcheck_folder_drag](../selfcheck_folder_drag.py) | `offline` |
 | [selfcheck_folder_icons](../selfcheck_folder_icons.py) | 单项执行前核对 |
-| [selfcheck_general_settings](../selfcheck_general_settings.py) | `offline`、`smoke` |
+| [selfcheck_general_settings](../selfcheck_general_settings.py) | `smoke` / `regression` / `offline` |
 | [selfcheck_settings_performance](../selfcheck_settings_performance.py) | `offline`；设置采集契约、测量缓存及追加布局回归，使用临时配置，不作为真实性能测量 |
-| [selfcheck_settings_autosave](../selfcheck_settings_autosave.py) | `offline` / `smoke`；默认和临时数据，自动保存合并／滑块松手／回执与待保存关闭／失败重试及撤回旧值／插件有效组、真实主窗口应用且不重启、独立进程回执及显式迁移隔离；不读取真实账号、不联网 |
-| [selfcheck_settings_navigation](../selfcheck_settings_navigation.py) | `offline` / `smoke`；分组／拼音搜索、按钮收展、鼠标停留不自动变化、图标栏切页及编辑保持、键盘触发、过渡中断、隐藏重开与销毁；隔离窗口和鼠标位置输入，不读取账号 |
-| [selfcheck_settings_layout](../selfcheck_settings_layout.py) | `offline` / `smoke`；宽屏双列、窄屏纵排与滚动、常规页步进框统一宽度／不同宽度右对齐／选区清理、设置滑条160px和加粗数值、旧插件入框保留对齐／禁用边界／编解码独立卡片／下拉弹层几何稳定／独立卡高／保存取消和重置／旧 Show 插件注入、延后追加与嵌套布局入框及身份保持、无边框顶部搜索／关闭取消语义、Windows 原生系统材质和标题栏样式、SC 同卡片归组／曲线预览及宽窄排列与重建保值、菜单缩略图及已发布插件插入点；离屏且不保存配置 |
+| [selfcheck_settings_autosave](../selfcheck_settings_autosave.py) | `regression` / `offline`；默认和临时数据，自动保存合并／滑块松手／回执与待保存关闭／失败重试及撤回旧值／插件有效组、真实主窗口应用且不重启、独立进程回执及显式迁移隔离；不读取真实账号、不联网 |
+| [selfcheck_settings_navigation](../selfcheck_settings_navigation.py) | `regression` / `offline`；分组／拼音搜索、按钮收展、鼠标停留不自动变化、图标栏切页及编辑保持、键盘触发、过渡中断、隐藏重开与销毁；隔离窗口和鼠标位置输入，不读取账号 |
+| [selfcheck_settings_layout](../selfcheck_settings_layout.py) | `regression` / `offline`；宽屏双列、窄屏纵排与滚动、常规页步进框统一宽度／不同宽度右对齐／选区清理、设置滑条160px和加粗数值、旧插件入框保留对齐／禁用边界／编解码独立卡片／下拉弹层几何稳定／独立卡高／保存取消和重置／旧 Show 插件注入、延后追加与嵌套布局入框及身份保持、无边框顶部搜索／关闭取消语义、Windows 原生系统材质和标题栏样式、SC 同卡片归组／曲线预览及宽窄排列与重建保值、菜单缩略图及已发布插件插入点；离屏且不保存配置 |
 | [selfcheck_shortcut_settings](../selfcheck_shortcut_settings.py) | `offline`；快捷键页紧凑同行、中文/拼音/当前按键检索、禁用空值/键盘录入/鼠标组合、单项组全重置、自动保存及窄屏大字号；逐用例隔离Qt进程，不操作实际全局快捷键 |
-| [selfcheck_ui_polish](../selfcheck_ui_polish.py) | `offline` / `smoke`；角标透明边缘、底栏背景、历史按钮、控制点缩放曲线和菜单缩略图排序；Windows 原生 alpha 子项单独执行 |
-| [selfcheck_card_drop](../selfcheck_card_drop.py) | `offline` / `smoke`；原缓冲标识保持、短前奏限时与首帧立即清理、透明小窗口、墙内可见卡片抓取／取消／换格、元数据备用卡片、连续拖入、销毁、系统关闭动画及中性圆角来源图标；bootstrap 加 `--native` 用本地视频核对抓取期间进度、libmpv/HWND 保持；不读取账号、不移动系统鼠标 |
-| [selfcheck_audio_normalization](../selfcheck_audio_normalization.py) | `offline`、`smoke`；压低／保持／恢复时间、静音保持、参数边界、左右参数／曲线布局、下拉预设／拖动／关闭均衡时编辑与自动保存／重置、播放器暂停与退出生命周期；不读取账号、不联网 |
-| [selfcheck_startup_windows](../selfcheck_startup_windows.py) | `offline`、`smoke`；隔离配置与空插件，检查构建期间无独立小窗口和 HWND、底栏过滤范围、首次最大化、普通/最大化状态关闭落盘再开及普通还原尺寸、无效几何默认、横竖屏和隐藏重开；未开播格子初始化不重入窗口绘制，下一轮事件仍清空画面/状态（默认及1.5倍原生后端复查）；原生专项在实际绘制帧检查 Qt 与 Win32 客户区尺寸及完整画面墙，不作为真实冷启动耗时依据 |
+| [selfcheck_ui_polish](../selfcheck_ui_polish.py) | `regression` / `offline`；角标透明边缘、底栏背景、历史按钮、控制点缩放曲线和菜单缩略图排序；Windows 原生 alpha 子项单独执行 |
+| [selfcheck_card_drop](../selfcheck_card_drop.py) | `regression` / `offline`；原缓冲标识保持、短前奏限时与首帧立即清理、透明小窗口、墙内可见卡片抓取／取消／换格、元数据备用卡片、连续拖入、销毁、系统关闭动画及中性圆角来源图标；bootstrap 加 `--native` 用本地视频核对抓取期间进度、libmpv/HWND 保持；不读取账号、不移动系统鼠标 |
+| [selfcheck_audio_normalization](../selfcheck_audio_normalization.py) | `regression` / `offline`；压低／保持／恢复时间、静音保持、参数边界、左右参数／曲线布局、下拉预设／拖动／关闭均衡时编辑与自动保存／重置、播放器暂停与退出生命周期；不读取账号、不联网 |
+| [selfcheck_startup_windows](../selfcheck_startup_windows.py) | `regression` / `offline`；隔离配置与空插件，检查构建期间无独立小窗口和 HWND、底栏过滤范围、首次最大化、普通/最大化状态关闭落盘再开及普通还原尺寸、无效几何默认、横竖屏和隐藏重开；未开播格子初始化不重入窗口绘制，下一轮事件仍清空画面/状态（默认及1.5倍原生后端复查）；原生专项在实际绘制帧检查 Qt 与 Win32 客户区尺寸及完整画面墙，不作为真实冷启动耗时依据 |
 | [selfcheck_menu_drag](../selfcheck_menu_drag.py) | `offline`；菜单拖影、共享行让位、松手提交、取消不保存、相同落点不重启动画与系统动画关闭；合成控件，不做真实性能结论 |
-| [selfcheck_system_tray](../selfcheck_system_tray.py) | `offline` / `smoke`；托盘选项清洗/排序/显隐及动作复用、布局示意采集/绘制、最小化前快照保留与点击恢复、托盘画中画选中路恢复/关闭重暂停、托盘设置保存／重置、默认停止观看取流、恢复与手动暂停保留、录制保护、首次关闭选择及记忆、退出；隔离配置、无真实账号或鼠标操作 |
-| [selfcheck_settings_control](../selfcheck_settings_control.py) | `smoke` / `offline`；设置协调导入、旧对话框工厂、普通/独立入口、真实Qt信号、宿主页/更新页复用、保存取消异常清理、状态与应用顺序、SC预览；隔离替身、无窗口/进程/账号/网络 |
+| [selfcheck_system_tray](../selfcheck_system_tray.py) | `regression` / `offline`；托盘选项清洗/排序/显隐及动作复用、布局示意采集/绘制、最小化前快照保留与点击恢复、托盘画中画选中路恢复/关闭重暂停、托盘设置保存／重置、默认停止观看取流、恢复与手动暂停保留、录制保护、首次关闭选择及记忆、退出；隔离配置、无真实账号或鼠标操作 |
+| [selfcheck_settings_control](../selfcheck_settings_control.py) | `regression` / `offline`；设置协调导入、旧对话框工厂、普通/独立入口、真实Qt信号、宿主页/更新页复用、保存取消异常清理、状态与应用顺序、SC预览；隔离替身、无窗口/进程/账号/网络 |
 | [selfcheck_settings_process](../selfcheck_settings_process.py) | 单项执行；保存取消与主线程隔离；windows 下 `--native-zorder` 检查屏幕外独立设置窗口归属、遮挡及重开，不移动光标或激活窗口；`--embedded-native` 检查屏幕外跨页 HWND/DPI；`--footer-native` 检查首次进入插件、切页返回和同进程关闭重开时原生内容完整位于分配区域、取消／保存不被覆盖，等待实际嵌入完成、检查分层子窗口透明底板及清晰文字；`--coordinates-native` 使用可见、不抢焦点的临时原生窗口，检查首次显示、重绘、移动缩放、外观／录制／插件／软件更新切换与同进程重开；本机有非零坐标且启用缩放的副屏时也在副屏运行，不读取真实配置、不移动光标；`--cross-screen-native` 在双屏间往返移动同一隔离窗口，检查缩放、重绘边界、原生句柄和软件更新页滚轮；可由环境变量 `QT_SCREEN_SCALE_FACTORS` 覆盖测试进程的 Qt 缩放；`--restart-native` 检查安装/删除后的真实退出、隔离重启与无残留设置进程；`--native-focus` 会显示测试窗口并临时移动光标，须单独授权 |
 | [selfcheck_settings_occlusion](../selfcheck_settings_occlusion.py) | `native`；真实独立设置 HWND 与顶层 Quick 窗口，检查句柄交付前的显示屏障、反复抬升后的原生前后顺序、滞后设置矩形不留裁剪空洞、排序失败的原生裁剪回退、表面重建／呈现窗口切换，以及打开、移动、缩放、隐藏、最小化、重开、取消／退出／异常结束后的恢复；屏幕外窗口，不移动光标或激活窗口 |
-| [selfcheck_single_instance](../selfcheck_single_instance.py) | `offline` / `smoke`；隔离锁目录和真实子进程，检查重复／并发启动、启动中唤回、异常退出恢复、重启释放，以及第二实例在加载配置前退出 |
+| [selfcheck_single_instance](../selfcheck_single_instance.py) | `regression` / `offline`；隔离锁目录和真实子进程，检查重复／并发启动、启动中唤回、异常退出恢复、重启释放，以及第二实例在加载配置前退出 |
 | [check_settings_process_playback](../check_settings_process_playback.py) | 单项执行；需本机插件源码、双路合成媒体、libmpv、FFmpeg 和音频设备 |
 | [selfcheck_hls_proxy](../selfcheck_hls_proxy.py) | `offline`；仅本机 HTTP，清单/分片转发、连接复用、非阻塞停止与资源回收，无账号或外网 |
 | [selfcheck_live_alert](../selfcheck_live_alert.py) | 单项执行前核对 |
 | [selfcheck_live_alert_sort](../selfcheck_live_alert_sort.py) | 单项执行前核对 |
 | [selfcheck_localization](../selfcheck_localization.py) | 单项执行前核对 |
-| [selfcheck_main_notices](../selfcheck_main_notices.py) | `offline`、`smoke`；包含开播提醒满墙后的目标选择、替换、取消、空格优先与去重，以及多选删除关注后的房间状态和无新窗口回归；共享主窗口夹具使用空临时插件目录，不扫描本机安装清单；每个完整窗口用例独立Qt进程 |
-| [selfcheck_notification_center](../selfcheck_notification_center.py) | `smoke`、`offline` |
+| [selfcheck_main_notices](../selfcheck_main_notices.py) | `regression` / `offline`；包含开播提醒满墙后的目标选择、替换、取消、空格优先与去重，以及多选删除关注后的房间状态和无新窗口回归；共享主窗口夹具使用空临时插件目录，不扫描本机安装清单；每个完整窗口用例独立Qt进程 |
+| [selfcheck_notification_center](../selfcheck_notification_center.py) | `smoke` / `regression` / `offline` |
 | [selfcheck_offline_badges](../selfcheck_offline_badges.py) | 单项执行前核对 |
 | [selfcheck_orientation_work](../selfcheck_orientation_work.py) | 单项执行前核对 |
 | [selfcheck_overseas_playback_live](../selfcheck_overseas_playback_live.py) | 单项执行前核对 |
@@ -182,11 +182,11 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_continuous_corners](../selfcheck_continuous_corners.py) | `offline`；连续曲线边界、圆形/胶囊保留、输入编辑、样式状态与调色板切换、菜单和复选操作、开关自身绘制不被复选指示器叠画；仅隔离功能／绘制回归 |
 | [selfcheck_workspace_pages](../selfcheck_workspace_pages.py) | `offline`；嵌入页替换/返回、互斥切换、宿主隐藏/恢复和插件卸载；无账号或媒体 |
 | [selfcheck_sidebar_performance](../selfcheck_sidebar_performance.py) | `native`；60 张合成封面、完整布局切换与屏外封面恢复；`--players` 使用 FFmpeg 生成本地视频，`--background` 置于屏幕外且不激活；耗时仅作功能检查记录 |
-| [selfcheck_startup_scroll_diagnostics](../selfcheck_startup_scroll_diagnostics.py) | `offline` / `smoke`；实际离屏滚轮事件保持投递、每次滚动定长汇总、视频窗口/核心初始化阶段分开计时且排除后台线程；启动12秒内记录Qt慢事件与总量，并识别子控件慢绘制而不重复累计窗口耗时；保留返回/异常，以独立进程验证真实notify；仅验证采集机制 |
+| [selfcheck_startup_scroll_diagnostics](../selfcheck_startup_scroll_diagnostics.py) | `regression` / `offline`；实际离屏滚轮事件保持投递、每次滚动定长汇总、视频窗口/核心初始化阶段分开计时且排除后台线程；启动12秒内记录Qt慢事件与总量，并识别子控件慢绘制而不重复累计窗口耗时；保留返回/异常，以独立进程验证真实notify；仅验证采集机制 |
 | [selfcheck_smart_folder_sources](../selfcheck_smart_folder_sources.py) | 单项执行前核对 |
 | [selfcheck_smart_folders](../selfcheck_smart_folders.py) | 单项执行前核对 |
 | [selfcheck_sort_manager](../selfcheck_sort_manager.py) | `offline` |
-| [selfcheck_frequent_sort](../selfcheck_frequent_sort.py) | `offline`、`smoke`；主动观看计分、快照刷新、文件夹与持久化 |
+| [selfcheck_frequent_sort](../selfcheck_frequent_sort.py) | `regression` / `offline`；主动观看计分、快照刷新、文件夹与持久化 |
 | [selfcheck_tile_bottom_order](../selfcheck_tile_bottom_order.py) | `offline` |
 | [selfcheck_tile_overlay](../selfcheck_tile_overlay.py) | 单项执行前核对 |
 | [selfcheck_tile_ui](../selfcheck_tile_ui.py) | 单项执行前核对 |
@@ -213,8 +213,8 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_fullscreen_capture](../selfcheck_fullscreen_capture.py) | 离屏单项；几何事件上限与过滤器回收、采集边界、异步观察者清理、返回／异常及嵌套退出；无账号／外网，不是实际性能证据 |
 | [selfcheck_fullscreen_volume](../selfcheck_fullscreen_volume.py) | 离屏：全屏方向键音量、调音量解除静音、上下限、输入隔离及保存 |
 | [selfcheck_fullscreen_border](../selfcheck_fullscreen_border.py) | 单项执行前核对 |
-| [selfcheck_playback_badges](../selfcheck_playback_badges.py) | `smoke` / `offline`；浮标状态、主题绘制、加载动画与双行故障反馈恢复、缩放及 Qt 归属。根 `run.cmd --check-playback-feedback` 及 Windows CI 另测原生标题单层绘制与快照 |
-| [selfcheck_playback_controls](../selfcheck_playback_controls.py) | `smoke` / `offline`；独立导入、旧类身份、音量边界与信号、按键交互、刷新显隐与父对象销毁、深浅主题及多缩放绘制；无媒体／账号／外网 |
+| [selfcheck_playback_badges](../selfcheck_playback_badges.py) | `regression` / `offline`；浮标状态、主题绘制、加载动画与双行故障反馈恢复、缩放及 Qt 归属。根 `run.cmd --check-playback-feedback` 及 Windows CI 另测原生标题单层绘制与快照 |
+| [selfcheck_playback_controls](../selfcheck_playback_controls.py) | `smoke` / `regression` / `offline`；独立导入、旧类身份、音量边界与信号、按键交互、刷新显隐与父对象销毁、深浅主题及多缩放绘制；无媒体／账号／外网 |
 | [selfcheck_fullscreen_controls](../selfcheck_fullscreen_controls.py) | `offline`；全屏底栏动画、Qt 透明窗口、输入期间原生像素可见性、窗口跟随及隐藏／恢复回归；原生 Windows 下可用 `python dev/checks/bootstrap.py dev/selfcheck_fullscreen_controls.py --desktop` 检查实际桌面合成，会短暂显示测试窗口 |
 | [selfcheck_fullscreen_cursor](../selfcheck_fullscreen_cursor.py) | 单项执行前核对 |
 | [selfcheck_fullscreen_native_focus](../selfcheck_fullscreen_native_focus.py) | 单项执行前核对 |
@@ -227,8 +227,8 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_douyu_quality_order](../selfcheck_douyu_quality_order.py) | 离线替身；斗鱼 2K 菜单顺序和原生取流档位映射 |
 | [selfcheck_fullscreen_quality](../selfcheck_fullscreen_quality.py) | 离屏纯画质／取流逻辑；隔离原生呈现，窗口生命周期另见下项 |
 | [selfcheck_fullscreen_switch](../selfcheck_fullscreen_switch.py) | `native`，包含于根 `run.cmd --check-fullscreen-layers`；固定屏幕外且不接受焦点，验证进入先绘制重建底栏再显示全屏 HWND、退出先画好恢复的底栏再撤下全屏、共享弹幕及浮动 SC 转移、留言保留、零画面墙重排、原位置恢复、快捷键与 HWND 连续性；非 Windows 后端跳过，不是实际性能证据 |
-| [selfcheck_layout_16](../selfcheck_layout_16.py) | `offline`、`smoke`；十六分几何，以及九分／十六分／两分切换后的原房间、空位数量与提示 |
-| [selfcheck_window_layout](../selfcheck_window_layout.py) | `smoke` / `offline`；方向记忆/显式选择、布局扩缩与音频位置、异常恢复根布局、窗口限位、Qt父对象及原生子窗口身份；隐藏合成控件，无媒体/账户/桌面输入 |
+| [selfcheck_layout_16](../selfcheck_layout_16.py) | `regression` / `offline`；十六分几何，以及九分／十六分／两分切换后的原房间、空位数量与提示 |
+| [selfcheck_window_layout](../selfcheck_window_layout.py) | `smoke` / `regression` / `offline`；方向记忆/显式选择、布局扩缩与音频位置、异常恢复根布局、窗口限位、Qt父对象及原生子窗口身份；隐藏合成控件，无媒体/账户/桌面输入 |
 | [selfcheck_free_layout](../selfcheck_free_layout.py) | `offline`，覆盖自由绘制、16 格预设应用、横竖切换、抽屉收起、退出后限制、重启恢复和显式更新预设。直播、点播均使用离线夹具。 |
 | [selfcheck_wall_geometry](../selfcheck_wall_geometry.py) | `offline`，共边与独立缩放、局部让位、比例和位置锁、临时覆盖、恢复与静音。使用离线窗口和替代播放器。 |
 | [selfcheck_wall_templates](../selfcheck_wall_templates.py) | `offline`，套用模板、拆分、合并、组合与撤销，使用临时布局目录。 |
@@ -250,9 +250,9 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_resize_preview_cleanup](../selfcheck_resize_preview_cleanup.py) | 单项执行前核对 |
 | [selfcheck_resize_surface](../selfcheck_resize_surface.py) | `native`；无mpv输出时保留Qt遮罩且不构建原生裁剪区，播放器子窗口创建/替换、尺寸/DPI/遮罩更新与重试生命周期 |
 | [selfcheck_resize_widgets](../selfcheck_resize_widgets.py) | `native`；最新尺寸合并、最终提交、原生身份、遮罩与封面、拖动中合并重绘/直接置顶请求和松手后的完整浮层抬升／原生文字重绘 |
-| [selfcheck_pane_danmaku](../selfcheck_pane_danmaku.py) | `smoke` / `offline`；画面墙右键直接转换、顶部头像展开选择／收起／滚动／动效中断／缓存更新、多个弹幕栏、独立关联与共享连接、浮窗标签压缩及切换、换位／换台／清空、空主画面启动及关闭后的来源复位、录制保护、重启及组合恢复、横竖屏所有格位；默认每个完整窗口用例独立 Qt 进程，保留全部断言；`--native` 加本地静音 MP4 核心／HWND／进度检查，并覆盖两种全屏模式的右键打开、原生置顶、取消置顶和复用浮窗；根 `run.cmd --check-wall-panes` 统一执行 |
+| [selfcheck_pane_danmaku](../selfcheck_pane_danmaku.py) | `regression` / `offline`；画面墙右键直接转换、顶部头像展开选择／收起／滚动／动效中断／缓存更新、多个弹幕栏、独立关联与共享连接、浮窗标签压缩及切换、换位／换台／清空、空主画面启动及关闭后的来源复位、录制保护、重启及组合恢复、横竖屏所有格位；默认每个完整窗口用例独立 Qt 进程，保留全部断言；`--native` 加本地静音 MP4 核心／HWND／进度检查，并覆盖两种全屏模式的右键打开、原生置顶、取消置顶和复用浮窗；根 `run.cmd --check-wall-panes` 统一执行 |
 | [selfcheck_room_presets](../selfcheck_room_presets.py) | `offline` |
-| [selfcheck_room_preset_control](../selfcheck_room_preset_control.py) | `smoke` / `offline`；独立协调器导入、宿主状态唯一来源、组合管理、全屏快照、重复恢复、录制取消、异常收尾及播放器声音恢复；隔离替身、无媒体/账号 |
+| [selfcheck_room_preset_control](../selfcheck_room_preset_control.py) | `regression` / `offline`；独立协调器导入、宿主状态唯一来源、组合管理、全屏快照、重复恢复、录制取消、异常收尾及播放器声音恢复；隔离替身、无媒体/账号 |
 | [selfcheck_tile_fullscreen](../selfcheck_tile_fullscreen.py) | 单项执行前核对 |
 | [selfcheck_window_resize](../selfcheck_window_resize.py) | `native` |
 | [selfcheck_window_move_restore](../selfcheck_window_move_restore.py) | `native`；原生标题栏消息委托、无鼠标接管/替代窗口、同屏移动不隐藏且不重排、等尺寸最大化原生还原及双击、还原与交互进入两种消息顺序、缩放/菜单横竖细分记录及轮次上限；功能回归不代替真实鼠标与视觉验收 |
@@ -287,7 +287,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_video_danmaku](../selfcheck_video_danmaku.py) | `offline`；含后台尺寸重绘、最终像素／进度、两个尺寸缓存、旧结果丢弃与 GUI 事件交付；主窗口路由、设置和连接取消保留全部断言，在独立进程运行，隔离此前栅格／Quick夹具 |
 | [selfcheck_video_danmaku_controls](../selfcheck_video_danmaku_controls.py) | `offline`；含按格独立设置、全局隔离、SC 范围、全屏、换格、空格及重启恢复 |
 | [selfcheck_caption_interaction](../selfcheck_caption_interaction.py) | 单项执行前核对；字幕交互与位置预览功能检查，原生视频／输入层级待人工验收 |
-| [selfcheck_video_caption](../selfcheck_video_caption.py) | `smoke` / `offline`；独立字幕样式边界、逐行背景、PiP 隐藏、播放栏安全区域及插件接口生命周期 |
+| [selfcheck_video_caption](../selfcheck_video_caption.py) | `regression` / `offline`；独立字幕样式边界、逐行背景、PiP 隐藏、播放栏安全区域及插件接口生命周期 |
 | [selfcheck_caption_playback](../selfcheck_caption_playback.py) | `offline`，检查字幕同步播放租约、音频时钟、解码回退、原源恢复与 MCP 指标 |
 | [selfcheck_live_translate_acceptance](../selfcheck_live_translate_acceptance.py) | `offline`；根入口验收配置与插件副本隔离、摘要验证、已有改动拒绝覆盖，不加载模型或真实账号 |
 | [selfcheck_danmaku_color](../selfcheck_danmaku_color.py) | `offline`；根入口 `run.cmd --check-danmaku-color` 另验 Windows Quick RGB 纹理；合成文字，无直播连接 |
@@ -317,7 +317,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_close_release](../selfcheck_close_release.py) | 单项执行前核对 |
 | [selfcheck_download_retry](../selfcheck_download_retry.py) | 单项执行前核对 |
 | [selfcheck_fixed_exe_entry](../selfcheck_fixed_exe_entry.py) | 单项执行前核对 |
-| [selfcheck_app_updates](../selfcheck_app_updates.py) | `smoke` / `offline`；启动检查去重、宿主任务归属与Qt sender、旧任务/替换任务清理、已读/红点/通知动作及关闭迟到回调；合成响应、无窗口/账号/网络 |
+| [selfcheck_app_updates](../selfcheck_app_updates.py) | `regression` / `offline`；启动检查去重、宿主任务归属与Qt sender、旧任务/替换任务清理、已读/红点/通知动作及关闭迟到回调；合成响应、无窗口/账号/网络 |
 | [selfcheck_online](../selfcheck_online.py) | 合成响应；发布正文刷新、清单回退、下载校验及插件升级事务 |
 | [selfcheck_update_settings](../selfcheck_update_settings.py) | `offline`；更新页共享控件、源码/EXE状态、下载准备/失败重试/显式重启、固定标题与有界更新说明、宽窄/大字号及启动检查自动保存；临时数据与合成请求，无真实下载或安装 |
 | [selfcheck_update_download_progress](../selfcheck_update_download_progress.py) | `offline`；隔离插件目录和下载替身；按钮原位进度、成功色／勾号、字节／速度、独立重试及重启确认；卡片内详情无新窗口、折叠与重建、共享下载、13／20px文字高度及无横向溢出，不代表真实网络提速；软件更新左侧锚点、两列独立展开／收起、单一底部操作组及窄窗切换；异常类型分类、无需悬停的换行失败原因及重试清除；更新浮层底部双按钮横排与操作独立；窗口级鼠标命中设置中心／边角／按钮间隙和正文，不误触下载 |
@@ -335,10 +335,10 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_plugin_notices](../selfcheck_plugin_notices.py) | `offline` |
 | [selfcheck_plugins](../selfcheck_plugins.py) | 单项执行前核对 |
 | [selfcheck_plugin_worker](../selfcheck_plugin_worker.py) | `offline`；真实子进程及相邻模块导入、源码/冻结参数路由，不初始化主窗或账号；仅标准库与临时插件 |
-| [selfcheck_plugin_contract](../selfcheck_plugin_contract.py) | `smoke`；临时插件的装载、事件、平台注册与卸载 |
+| [selfcheck_plugin_contract](../selfcheck_plugin_contract.py) | `smoke` / `regression`；临时插件的装载、事件、平台注册与卸载 |
 | [selfcheck_plugin_replacements](../selfcheck_plugin_replacements.py) | 单项执行；临时插件与内存设置，组合包迁移、独立禁用、设置继承和失败清理，不读取真实账号 |
 | [selfcheck_release_metadata](../selfcheck_release_metadata.py) | `offline` |
-| [selfcheck_hotfix_updates](../selfcheck_hotfix_updates.py) | `smoke` / `offline`；同版本修订号、hotfix 标签、包校验与回滚；根入口 `run.cmd --check-hotfix-updates` |
+| [selfcheck_hotfix_updates](../selfcheck_hotfix_updates.py) | `regression` / `offline`；同版本修订号、hotfix 标签、包校验与回滚；根入口 `run.cmd --check-hotfix-updates` |
 | [selfcheck_update_install](../selfcheck_update_install.py) | 单项执行；临时更新目录验证增量重建、全量回退、图标变体、回滚、目标访问检查、有限重试和失败记录的版本归属；Windows 下只读检查运行中的 Python 映像并使用临时文件句柄验证占用；不操作真实安装。根目录 `run.cmd --check-update-install` 联合执行更新、安装脚本、更新页和设置进程回归 |
 | [selfcheck_legacy_cleanup](../selfcheck_legacy_cleanup.py) | `offline`；历史包哈希、备份迁移、用户数据及链接保护 |
 | [selfcheck_update_notifications](../selfcheck_update_notifications.py) | 单项执行前核对 |
@@ -353,12 +353,12 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_audio_cycle_shortcut](../selfcheck_audio_cycle_shortcut.py) | 单项执行前核对；`--folders-only` 仅使用临时配置、真实离屏编辑控件与宿主替身，检查文件夹快捷键默认/修改/禁用/重置和输入保护 |
 | [selfcheck_audio_hotplug](../selfcheck_audio_hotplug.py) | 单项执行前核对 |
 | [selfcheck_audio_owner](../selfcheck_audio_owner.py) | 单项执行前核对 |
-| [selfcheck_codec_control](../selfcheck_codec_control.py) | `offline` / `smoke`；全局继承/单格覆盖、重连延迟、原编码保留、旧对话框工厂/接线/状态及Qt销毁；不启动线程/媒体，不读账号 |
-| [selfcheck_stream_playback](../selfcheck_stream_playback.py) | `offline` / `smoke`；取流替换/迟到结果、暂停/关闭、播放器身份与动态接线、画质/登录失败、重连加载反馈及Qt父对象销毁；临时替身，不启动线程/媒体或联网 |
-| [selfcheck_media_sources](../selfcheck_media_sources.py) | `smoke`；私有媒体读取器的回环交付、独立消费者、取消/卸载及不阻塞界面；仅本机HTTP夹具，不读取账号或访问外网 |
-| [selfcheck_playback_recovery](../selfcheck_playback_recovery.py) | `offline` / `smoke`；退避、冻结、稳定播放、关闭收尾、主窗口兼容/插件事件、故障证据优先级及原因保留；临时替身 |
+| [selfcheck_codec_control](../selfcheck_codec_control.py) | `regression` / `offline`；全局继承/单格覆盖、重连延迟、原编码保留、旧对话框工厂/接线/状态及Qt销毁；不启动线程/媒体，不读账号 |
+| [selfcheck_stream_playback](../selfcheck_stream_playback.py) | `smoke` / `regression` / `offline`；取流替换/迟到结果、暂停/关闭、播放器身份与动态接线、画质/登录失败、重连加载反馈及Qt父对象销毁；临时替身，不启动线程/媒体或联网 |
+| [selfcheck_media_sources](../selfcheck_media_sources.py) | `regression`；私有媒体读取器的回环交付、独立消费者、取消/卸载及不阻塞界面；仅本机HTTP夹具，不读取账号或访问外网 |
+| [selfcheck_playback_recovery](../selfcheck_playback_recovery.py) | `regression` / `offline`；退避、冻结、稳定播放、关闭收尾、主窗口兼容/插件事件、故障证据优先级及原因保留；临时替身 |
 | [selfcheck_playback_feedback](../selfcheck_playback_feedback.py) | `offline`；真实格子的故障提示居中、尺寸与恢复/换台/下播清理、协调器错误接线，无媒体/账号。`--native-feedback` 使用 Windows 屏外窗口检查浮层上传，不激活窗口、不移动鼠标 |
-| [selfcheck_player_lifetime](../selfcheck_player_lifetime.py) | `offline` / `smoke`；构造、重绑、释放参数、音频设备刷新调度及错误反馈、各平台恢复任务去重与定时器回收。单项 Windows 原生用例检查普通格子延迟创建 GPU 输出、本地图片出帧与取消；窗口不激活、不移鼠标，静音且媒体无音轨，不读取账号或联网，不作为真实卡顿性能依据 |
+| [selfcheck_player_lifetime](../selfcheck_player_lifetime.py) | `regression` / `offline`；构造、重绑、释放参数、音频设备刷新调度及错误反馈、各平台恢复任务去重与定时器回收。单项 Windows 原生用例检查普通格子延迟创建 GPU 输出、本地图片出帧与取消；窗口不激活、不移鼠标，静音且媒体无音轨，不读取账号或联网，不作为真实卡顿性能依据 |
 | [selfcheck_mpv_com_lifetime](../selfcheck_mpv_com_lifetime.py) | `native`；Windows 本地静音 WAV、真实 WASAPI，反复刷新音频设备、终止/释放及预览清理，检查刷新后继续播放及 COM apartment 不变；不执行 OLE 拖动，属于功能回归，不代替真实故障采集 |
 | [selfcheck_audio_routing](../selfcheck_audio_routing.py) | 合成 PCM 验证音量、路由及均衡后的响度差/静音/关闭还原；以实际 Qt 计时与限速输出验证增益控制，需 FFmpeg、libmpv、numpy；不作为真实人声听感证据 |
 | [selfcheck_auto_quality](../selfcheck_auto_quality.py) | 单项执行前核对 |
@@ -367,7 +367,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_bili_codec](../selfcheck_bili_codec.py) | `offline`；含 B 站取流回退、大航海验权、普通失败回退及悬停提示 |
 | [selfcheck_bili_catchup](../selfcheck_bili_catchup.py) | `offline`，验证 B 站自动追帧默认关闭、设置跨重启、右键选择在刷新／换画质／重连后保留、结束后恢复默认值，以及画中画与缓冲速率 |
 | [selfcheck_bili_quality](../selfcheck_bili_quality.py) | 单项执行前核对 |
-| [selfcheck_bili_viewing](../selfcheck_bili_viewing.py) | `smoke`、`offline`，用替身检查 B 站观看上报协议、主画面与全部、同房间去重、缓冲计时及停止条件 |
+| [selfcheck_bili_viewing](../selfcheck_bili_viewing.py) | `smoke` / `regression` / `offline`，用替身检查 B 站观看上报协议、主画面与全部、同房间去重、缓冲计时及停止条件 |
 | [selfcheck_douyin_stream_fallback](../selfcheck_douyin_stream_fallback.py) | 单项执行前核对 |
 | [selfcheck_mpv](../selfcheck_mpv.py) | `native` |
 | [selfcheck_platform_preview](../selfcheck_platform_preview.py) | 单项执行前核对 |
@@ -416,9 +416,9 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_platform_offline_tiles](../selfcheck_platform_offline_tiles.py) | `offline` |
 | [selfcheck_platform_storage](../selfcheck_platform_storage.py) | 单项执行前核对 |
 | [selfcheck_room_status](../selfcheck_room_status.py) | `offline` |
-| [selfcheck_live_elapsed](../selfcheck_live_elapsed.py) | `offline` / `smoke`；开播时间后到／先到、关注栏缓存入墙、缺失时间、下播重开及悬停显示；根 `run.cmd --check-live-elapsed` |
-| [selfcheck_room_status_controller](../selfcheck_room_status_controller.py) | `offline` / `smoke`；合成信号检查轮询父对象、请求去重、平台参数、刷新排队、旧回调和关闭清理 |
-| [selfcheck_room_images](../selfcheck_room_images.py) | `offline` / `smoke`；合成加载器检查图片分流、横幅去重、回填和线程引用清理；临时缓存与真实 Qt 线程检查主线程回填及关闭，无账号或外网 |
+| [selfcheck_live_elapsed](../selfcheck_live_elapsed.py) | `regression` / `offline`；开播时间后到／先到、关注栏缓存入墙、缺失时间、下播重开及悬停显示；根 `run.cmd --check-live-elapsed` |
+| [selfcheck_room_status_controller](../selfcheck_room_status_controller.py) | `smoke` / `regression` / `offline`；合成信号检查轮询父对象、请求去重、平台参数、刷新排队、旧回调和关闭清理 |
+| [selfcheck_room_images](../selfcheck_room_images.py) | `regression` / `offline`；合成加载器检查图片分流、横幅去重、回填和线程引用清理；临时缓存与真实 Qt 线程检查主线程回填及关闭，无账号或外网 |
 
 ## 账号、登录与关注导入
 

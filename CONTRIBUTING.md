@@ -124,7 +124,28 @@ python -m compileall -q ddm blivedm main.py
 git diff --check
 ```
 
-GitHub Actions 执行以上基础检查，以及 `python dev/run_checks.py --suite smoke --timeout 180` 的离屏核心功能检查。smoke 使用开发依赖和 libmpv；CI 按 `ddm/assets/licenses/libmpv-SOURCE.json` 下载运行库并校验压缩包及 DLL 的 SHA256。这些检查不能替代原生播放和真实直播验收。
+### 按改动选择检查
+
+普通贡献在本地完成上面的基础检查，再从功能分支根目录运行下面的命令。将计划与必跑表对照，已通过的同一脚本无需再次单独运行。
+
+```powershell
+git fetch origin develop
+python dev/run_checks.py --changed origin/develop --plan
+python dev/run_checks.py --changed origin/develop
+```
+
+选择范围包含共同祖先以来的功能差异、已暂存、未暂存和未忽略的新文件。仅 Markdown 或文档截图会跳过图形测试。跨区域取并集，未知代码、公共入口、测试基础设施变动扩大至完整离屏回归并提示原生检查。缺少基线时先刷新，不能将选测失败当成通过。
+
+| 场景 | GitHub Actions |
+| --- | --- |
+| 功能分支推送 | 等待 PR，避免对同一次推送重复执行 |
+| 目标为 develop 的 PR | 基础检查；有功能改动时合并核心 smoke 和相关专项，按风险追加原生检查；新提交取消同一 PR 的旧运行 |
+| develop 推送 | 基础检查 |
+| 目标为 main 的发布 PR、main 推送、手动运行 | 基础检查、`regression` 完整离屏回归与 Windows 原生检查，保留画中画双渲染模式和多 DPI 验证 |
+
+正式发布前必须等最终候选完整回归通过。测试入口和依赖发生变化也要验证完整流程。CI 校验 libmpv 与 FFmpeg 下载内容。真实播放、跨屏和人工验收仍按下表执行。
+
+失败时保留首轮 `summary.json` 和日志，先用 `python dev/run_checks.py --script 脚本名` 带原参数单项复查。写明初次失败与复查结果，不用整套重跑覆盖失败。上游有新提交时核对新增差异，仅复测受影响区域及冲突解决。环境或依赖变化时重新评估覆盖范围。
 
 使用 `python dev/run_checks.py --list` 查看已审查的测试套件。完整命令、依赖与全部专项脚本的分类入口见[验证指南](docs/development/testing.md)。新增测试同步更新分类索引；确认隔离条件后再纳入批量套件。
 
@@ -141,7 +162,7 @@ $env:QT_QPA_PLATFORM = 'offscreen'
 
 ### 改动区域 → 必跑测试
 
-所有改动先运行 `repository` 套件、源码编译和 `git diff --check`。下表为在此基础上的最低要求；跨区域改动取并集。CI 自动运行 repository 和 smoke，其他专项由贡献者执行并在 PR 记录结果。
+所有改动先运行 `repository` 套件、源码编译和 `git diff --check`。下表为在此基础上的最低要求；跨区域改动取并集。核对选测计划，缺少的专项由贡献者补跑并在 PR 记录结果。
 
 | 改动区域 | 必跑功能检查 | 额外验收条件 |
 | --- | --- | --- |
@@ -154,7 +175,7 @@ $env:QT_QPA_PLATFORM = 'offscreen'
 | 插件接口、事件和装载 | `python dev/run_checks.py --script selfcheck_plugin_contract` | 安装／更新／启用交互需按插件主题索引选择专项，使用临时插件目录 |
 | 播放器、解码与原生窗口 | `python dev/run_checks.py --suite native` | 实际播放、音频听感及跨屏检查，必要时显式运行 live 单项 |
 | 录制、回放与退出收尾 | `python dev/selfcheck_recording.py`；`python dev/selfcheck_recording_shutdown.py` | 需 FFmpeg；隔离输出，核对生成文件、分段、回放和停止行为 |
-| CI、测试入口和工作流文档 | `python dev/selfcheck_check_runner.py`；`python dev/selfcheck_project_workflow.py` | 修改 smoke 选项或依赖时运行完整 smoke，并确认远端 CI |
+| CI、测试入口和工作流文档 | `python dev/selfcheck_check_runner.py`；`python dev/selfcheck_project_workflow.py` | 修改测试入口、选项或依赖时运行 regression，并确认远端完整 CI |
 
 未登记的专项先核对[分类索引](dev/checks/README.md)，确认不会读取真实账号配置、加载安装中的插件或产生外部写入后再执行。测试结果写明命令、退出码和未覆盖范围，不能以 smoke 通过代替改动区域的专项验收。
 
