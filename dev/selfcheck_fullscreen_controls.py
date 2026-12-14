@@ -721,8 +721,7 @@ def check_fullscreen_close_action(app, window, tile):
 
         page = GeneralSettingsPage(window.settings)
         assert page.values()['fullscreen_close_action'] == 'close_room'
-        action = page.fullscreen_close_action
-        action.setCurrentIndex(action.findData('exit_fullscreen'))
+        page.fullscreen_close_action.buttons['exit_fullscreen'].click()
         saved = page.values()['fullscreen_close_action']
         assert GeneralSettingsPage({'fullscreen_close_action': saved}).values()['fullscreen_close_action'] == 'exit_fullscreen'
         tile.set_room(room)
@@ -1032,7 +1031,7 @@ def main():
                         'A temporary presentation window is still covering the restored wall')
                     app.processEvents()
                     assert tile.bottom.isVisible() and not tile.bottom.isWindow()
-        page = GeneralSettingsPage({'fullscreen_auto_hide_controls': False})
+        page = AppearanceSettingsPage({'fullscreen_auto_hide_controls': False})
         assert not page.values()['fullscreen_auto_hide_controls']
         page.reset()
         assert page.values()['fullscreen_auto_hide_controls']
