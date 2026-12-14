@@ -113,6 +113,10 @@ class AppearanceSettingsPage(QWidget):
         previous = self.mode_control.blockSignals(True)
         self.mode_control.setValue(mode)
         self.mode_control.blockSignals(previous)
+        # Qt keeps the hidden popup's stylesheet palette across theme changes.
+        view = self.app_icon_control.view()
+        view.style().unpolish(view)
+        view.style().polish(view)
 
     def _choose(self, mode):
         self.sync(mode)
