@@ -475,6 +475,9 @@ class MainWindow(QMainWindow):
         from .bili_viewing_playback import BiliViewingPlayback
         self.bili_viewing = BiliViewingPlayback(self)
         self.bili_viewing.configure(self.settings['bili_viewing_report'], self.settings['bili_viewing_scope'])
+        from .bili_intimacy_service import BiliIntimacyService
+        self.bili_intimacy = BiliIntimacyService(self)
+        self.bili_intimacy.configure(self.settings['bili_viewing_report'])
         QTimer.singleShot(0, lambda: self.plugins.emit(plugin_api.EVENT_STARTED))
 
         QTimer.singleShot(0, self._start_startup_tiles)
@@ -894,6 +897,7 @@ class MainWindow(QMainWindow):
         # 先关闭独立设置界面；迟到回调不得访问正在释放的播放器。
         self._closing = True
         self.bili_viewing.configure(False)
+        self.bili_intimacy.configure(False)
         self.screen_awake.set_enabled(False)
         self.dpi_control.cancel()
         if getattr(self, "_settings_process", None) is not None:

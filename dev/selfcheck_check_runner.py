@@ -258,7 +258,7 @@ if __name__ == '__main__':
             'selfcheck_startup_scroll_diagnostics',
             'selfcheck_hotfix_updates', 'selfcheck_app_updates',
             'selfcheck_player_lifetime', 'selfcheck_playback_recovery', 'selfcheck_stream_playback',
-            'selfcheck_bili_viewing', 'selfcheck_codec_control',
+            'selfcheck_bili_viewing', 'selfcheck_bili_intimacy', 'selfcheck_codec_control',
             'selfcheck_main_notices', 'selfcheck_widget_lifetime',
             'selfcheck_notification_center', 'selfcheck_layout_16',
             'selfcheck_bili_plugin_boundary', 'selfcheck_bili_builtin_recent', 'selfcheck_plugin_contract', 'selfcheck_frequent_sort',

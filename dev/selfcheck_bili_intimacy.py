@@ -1,0 +1,672 @@
+"""Offline Bilibili intimacy task parsing, service state and top-row UI checks."""
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from PySide6.QtCore import QCoreApplication, QObject, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
+
+from ddm import bili
+from ddm import bili_intimacy as intimacy
+from ddm import bili_intimacy_service as service_module
+from ddm.bili_intimacy import (
+    IntimacyError, IntimacyLikeTask, IntimacyProgress, IntimacyWatchTask,
+    parse_medal_info, send_likes,
+)
+from ddm.bili_intimacy_bar import (
+    IntimacyBar, IntimacyRowView, ROW_GAP, TEXT_PADDING,
+)
+from ddm.bili_intimacy_service import (
+    CONFIRM_SECONDS, REFRESH_SECONDS, RETRY_SECONDS, BiliIntimacyService,
+    summarize_progress,
+)
+from ddm.playback_badges import BADGE_HEIGHT
+from ddm.tile_widgets import Tile
+
+
+COOKIES = {'SESSDATA': 'session-fixture', 'bili_jct': 'csrf-fixture',
+           'buvid3': 'buvid-fixture'}
+
+
+def lit_progress(current=7, limit=10, watch_current=3, watch_limit=10):
+    return IntimacyProgress(
+        is_lighted=True,
+        like=IntimacyLikeTask(
+            done=False, current=current, limit=limit,
+            amount=max(0, limit - current) * 30),
+        watch=IntimacyWatchTask(
+            done=watch_current >= watch_limit,
+            current=watch_current, limit=watch_limit),
+    )
+
+
+DONE_PROGRESS = IntimacyProgress(
+    is_lighted=True,
+    like=IntimacyLikeTask(done=True, current=10, limit=10, amount=None),
+    watch=IntimacyWatchTask(done=True, current=10, limit=10),
+)
+UNLIT_PROGRESS = IntimacyProgress(
+    is_lighted=False,
+    like=IntimacyLikeTask(done=False, current=None, limit=30, amount=30,
+                          lighting=True),
+)
+
+
+class IntimacyParsingTests(unittest.TestCase):
+    def test_lit_progress_keeps_round_counts_and_computes_remaining_likes(self):
+        progress = parse_medal_info({
+            'is_lighted': 1,
+            'task_info': [
+                {'jump_type': 'watchLive', 'title': '观看直播满15分钟',
+                 'sub_title': '每日上限 3/10', 'is_done': False},
+                {'jump_type': 'like', 'title': '点赞30次',
+                 'sub_title': '每日上限 7/10', 'is_done': False},
+                {'jump_type': 'sendDanmu', 'title': '发送弹幕',
+                 'sub_title': '每日上限 2/10', 'is_done': False},
+            ],
+        })
+        self.assertTrue(progress.is_lighted)
+        self.assertEqual((progress.watch.current, progress.watch.limit), (3, 10))
+        self.assertEqual((progress.like.current, progress.like.limit), (7, 10))
+        self.assertEqual(progress.like.amount, 90)
+        self.assertTrue(progress.like.actionable)
+        self.assertFalse(progress.like.lighting)
+        full, compact = summarize_progress(progress)
+        self.assertEqual(full, '亲密度任务  观看 3/10 轮 · 点赞 7/10 未完成')
+        self.assertEqual(compact, '观看 3/10 轮 · 点赞 7/10 未完成')
+
+    def test_lit_done_and_full_round_do_not_offer_more_likes(self):
+        done = parse_medal_info({
+            'is_lighted': True,
+            'task_info': [
+                {'jump_type': 'watchLive', 'sub_title': '每日上限 10/10',
+                 'is_done': True},
+                {'jump_type': 'like', 'title': '点赞30次',
+                 'sub_title': '每日上限 10/10', 'is_done': True},
+            ],
+        })
+        self.assertTrue(done.like.complete)
+        self.assertFalse(done.like.actionable)
+        full, _ = summarize_progress(done)
+        self.assertEqual(full, '亲密度任务  观看 10/10 轮 · 点赞 已完成')
+
+        full_round = parse_medal_info({
+            'is_lighted': True,
+            'task_info': [{'jump_type': 'like', 'title': '点赞30次',
+                           'sub_title': '每日上限 10/10', 'is_done': False}],
+        })
+        self.assertTrue(full_round.like.complete)
+        self.assertEqual(full_round.like.amount, 0)
+        self.assertFalse(full_round.like.actionable)
+
+    def test_unlit_medal_uses_like_title_count_for_lighting(self):
+        progress = parse_medal_info({
+            'is_lighted': False,
+            'task_info': [
+                {'jump_type': 'sendDanmu', 'title': '发弹幕10次',
+                 'sub_title': '仅点亮', 'is_done': False},
+                {'jump_type': 'like', 'title': '点赞30次',
+                 'sub_title': '仅点亮', 'is_done': False},
+            ],
+        })
+        self.assertFalse(progress.is_lighted)
+        self.assertIsNone(progress.watch)
+        self.assertTrue(progress.like.lighting)
+        self.assertEqual(progress.like.limit, 30)
+        self.assertEqual(progress.like.amount, 30)
+        self.assertTrue(progress.like.actionable)
+        full, compact = summarize_progress(progress)
+        self.assertEqual(full, '亲密度任务  粉丝牌未点亮 · 点赞 30 次可点亮')
+        self.assertEqual(compact, '未点亮 · 点赞 30 次可点亮')
+
+    def test_missing_done_and_malformed_values_are_safe(self):
+        self.assertTrue(parse_medal_info({'is_lighted': True,
+                                           'task_info': None}).like is None)
+        missing = parse_medal_info({
+            'is_lighted': True,
+            'task_info': [{'jump_type': 'like', 'title': '点赞',
+                           'sub_title': '暂无进度', 'is_done': False}, None],
+        })
+        self.assertIsNone(missing.like.current)
+        self.assertIsNone(missing.like.amount)
+        self.assertFalse(missing.like.actionable)
+        self.assertEqual(summarize_progress(missing)[0],
+                         '亲密度任务  观看 — · 点赞 未完成')
+        unlit_done = parse_medal_info({
+            'is_lighted': False,
+            'task_info': [{'jump_type': 'like', 'title': '点赞30次',
+                           'sub_title': '仅点亮', 'is_done': True}],
+        })
+        self.assertTrue(unlit_done.like.complete)
+        self.assertFalse(unlit_done.like.actionable)
+        with self.assertRaises(IntimacyError):
+            parse_medal_info([])
+
+    def test_fetch_uses_login_cookies_and_medal_query(self):
+        payload = {'code': 0, 'data': {'is_lighted': 1, 'task_info': [
+            {'jump_type': 'like', 'title': '点赞30次',
+             'sub_title': '每日上限 0/10', 'is_done': False}]}}
+        with patch.object(intimacy, 'request_json', return_value=payload) as request:
+            progress = intimacy.fetch_progress(34, dict(COOKIES))
+        self.assertEqual(progress.like.amount, 300)
+        args, kwargs = request.call_args
+        self.assertEqual(args[0], 'intimacy')
+        self.assertIs(args[1], intimacy.requests.get)
+        self.assertEqual(args[2], intimacy.MEDAL_INFO_URL)
+        self.assertEqual(kwargs['params'], {
+            'platform': 'pc', 'target_id': 34, 'web_location': '444.260'})
+        self.assertEqual(kwargs['cookies'], COOKIES)
+        self.assertEqual(kwargs['headers']['Referer'], 'https://live.bilibili.com/')
+        self.assertEqual(kwargs['timeout'], 10)
+
+    def test_fetch_maps_login_and_api_errors(self):
+        with patch.object(intimacy, 'request_json',
+                          return_value={'code': -101, 'message': 'not logged'}):
+            with self.assertRaisesRegex(IntimacyError, '登录已失效'):
+                intimacy.fetch_progress(34, dict(COOKIES))
+        with patch.object(intimacy, 'request_json',
+                          return_value={'code': -400, 'message': '参数错误'}):
+            with self.assertRaisesRegex(IntimacyError, '参数错误'):
+                intimacy.fetch_progress(34, dict(COOKIES))
+        with self.assertRaisesRegex(IntimacyError, 'UID'):
+            intimacy.fetch_progress(0, dict(COOKIES))
+        with patch.object(intimacy, 'request_json', return_value={'code': 0,
+                                                                 'data': []}):
+            with self.assertRaises(IntimacyError):
+                intimacy.fetch_progress(34, dict(COOKIES))
+
+    def test_send_likes_is_one_request_for_the_entire_remaining_amount(self):
+        with patch.object(intimacy, 'request_json',
+                          return_value={'code': 0, 'data': {}}) as request:
+            send_likes('101', 34, 42, 'csrf-fixture', 300, dict(COOKIES))
+        request.assert_called_once()
+        args, kwargs = request.call_args
+        self.assertEqual(args[:3], ('intimacy-like', intimacy.requests.post,
+                                    intimacy.LIKE_REPORT_URL))
+        self.assertEqual(kwargs['data'], {
+            'click_time': 300, 'room_id': 101, 'uid': 42,
+            'anchor_id': 34, 'csrf_token': 'csrf-fixture',
+            'csrf': 'csrf-fixture',
+        })
+        self.assertEqual(kwargs['cookies'], COOKIES)
+        self.assertEqual(kwargs['headers']['Content-Type'],
+                         'application/x-www-form-urlencoded')
+
+    def test_send_likes_rejects_bad_input_and_reports_refusals(self):
+        with patch.object(intimacy, 'request_json') as request:
+            for amount in (0, -1, True, 1.5, None):
+                with self.subTest(amount=amount):
+                    with self.assertRaises(IntimacyError):
+                        send_likes('101', 34, 42, 'csrf', amount)
+            with self.assertRaises(IntimacyError):
+                send_likes('101', 34, 42, '', 30)
+            request.assert_not_called()
+        with patch.object(intimacy, 'request_json',
+                          return_value={'code': -403, 'message': '账号异常'}):
+            with self.assertRaisesRegex(IntimacyError, '账号异常'):
+                send_likes('101', 34, 42, 'csrf', 30, dict(COOKIES))
+
+
+class FakeBar:
+    def __init__(self):
+        self.enabled = False
+        self.view = IntimacyRowView()
+        self.views = []
+
+    def set_enabled(self, enabled):
+        self.enabled = bool(enabled)
+
+    def set_view(self, view):
+        if view == self.view:
+            return False
+        self.view = view
+        self.views.append(view)
+        return True
+
+
+class IntimacyServiceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.cookies = dict(COOKIES)
+        self.now = 1000.0
+        cookies = patch.object(bili, '_cookies',
+                               side_effect=lambda: dict(self.cookies))
+        cookies.start()
+        self.addCleanup(cookies.stop)
+        clock = patch.object(service_module, 'time',
+                             SimpleNamespace(monotonic=lambda: self.now))
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.threads = []
+        thread = patch.object(service_module, 'Thread',
+                              side_effect=self._fake_thread)
+        thread.start()
+        self.addCleanup(thread.stop)
+        self.host = QObject()
+        self.host.wall = SimpleNamespace(tiles=[])
+        self.host._is_bili_tile = lambda tile: tile.bili
+        self.host.isVisible = lambda: True
+        self.host.isMinimized = lambda: False
+        self.service = BiliIntimacyService(self.host)
+        self.addCleanup(self.service.configure, False)
+
+    def _fake_thread(self, target, args, daemon=False):
+        thread = SimpleNamespace(target=target, args=args, daemon=daemon,
+                                 start=lambda: None)
+        self.threads.append(thread)
+        return thread
+
+    def add_tile(self, room_id='101', uid=34, *, live=True, bili_tile=True,
+                 visible=True, overlay=True, pip=False):
+        tile = SimpleNamespace(
+            room={'room_id': room_id, 'uid': uid, 'live': live},
+            bili=bili_tile, visible=visible, _overlay_visible=overlay, pip=pip,
+            intimacy_bar=FakeBar(),
+            presentation_control=SimpleNamespace(layout_status_badges=Mock()),
+        )
+        tile.isVisible = lambda: tile.visible
+        tile.property = lambda name: tile.pip if name == 'pictureInPicture' else None
+        self.host.wall.tiles.append(tile)
+        return tile
+
+    def finish(self, index=-1):
+        thread = self.threads[index]
+        thread.target(*thread.args)
+
+    def test_disabled_setting_keeps_rows_disabled_and_makes_no_requests(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress') as fetch:
+            self.service.tick()
+        fetch.assert_not_called()
+        self.assertFalse(tile.intimacy_bar.enabled)
+        self.assertFalse(self.service.timer.isActive())
+        self.assertEqual(self.threads, [])
+
+    def test_enabled_tile_loads_then_shows_progress_and_action(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          return_value=lit_progress()) as fetch:
+            self.service.configure(True)
+            self.assertTrue(self.service.timer.isActive())
+            self.assertTrue(tile.intimacy_bar.enabled)
+            self.assertEqual(len(self.threads), 1)
+            self.assertEqual(tile.intimacy_bar.view.text, '亲密度任务  读取中…')
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            self.finish()
+            self.service.tick()
+        fetch.assert_called_once()
+        view = tile.intimacy_bar.view
+        self.assertEqual(view.text, '亲密度任务  观看 3/10 轮 · 点赞 7/10 未完成')
+        self.assertEqual(view.action, '点赞')
+        self.assertTrue(view.action_enabled)
+        self.assertIn('90', view.action_tip)
+
+    def test_overlay_visibility_controls_polling_and_refresh_interval(self):
+        tile = self.add_tile(overlay=False)
+        with patch.object(service_module, 'fetch_progress',
+                          return_value=lit_progress()) as fetch:
+            self.service.configure(True)
+            self.assertTrue(tile.intimacy_bar.enabled)
+            self.assertEqual(self.threads, [])
+            tile._overlay_visible = True
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(fetch.call_count, 1)
+            self.now += REFRESH_SECONDS - 1
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            self.now += 1
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+            tile.pip = True
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+
+    def test_not_logged_in_shows_login_prompt_then_loads_after_login(self):
+        tile = self.add_tile()
+        self.cookies = {'buvid3': 'buvid-fixture'}
+        with patch.object(service_module, 'fetch_progress') as fetch:
+            self.service.configure(True)
+            self.assertEqual(self.threads, [])
+            self.assertEqual(tile.intimacy_bar.view.text, '亲密度任务  登录后查看')
+            self.assertEqual(tile.intimacy_bar.view.action, '')
+            self.cookies = dict(COOKIES)
+            fetch.return_value = lit_progress()
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(tile.intimacy_bar.view.action, '点赞')
+
+    def test_account_change_discards_old_result_and_refetches(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          return_value=lit_progress()) as fetch:
+            self.service.configure(True)
+            old = self.threads[0]
+            self.cookies = {'SESSDATA': 'other-session', 'bili_jct': 'other-csrf',
+                            'buvid3': 'other-buvid'}
+            self.service.tick()
+            self.assertEqual(len(self.threads), 2)
+            old.target(*old.args)
+            self.service.tick()
+            self.assertEqual(tile.intimacy_bar.view.text, '亲密度任务  读取中…')
+            self.assertEqual(self.threads[-1].args[2], self.cookies)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(tile.intimacy_bar.view.action, '点赞')
+
+    def test_load_error_shows_unavailable_and_retries_later(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          side_effect=RuntimeError('fixture network down')) as fetch:
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(tile.intimacy_bar.view.text, '亲密度任务  暂不可用')
+            self.assertIn('fixture network down', tile.intimacy_bar.view.tooltip)
+            self.assertEqual(fetch.call_count, 1)
+            self.now += RETRY_SECONDS
+            self.service.tick()
+            self.finish()
+            self.service.tick()
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_non_bili_and_missing_uid_tiles_stay_disabled(self):
+        other = self.add_tile(room_id='huya:1', bili_tile=False)
+        missing = self.add_tile(room_id='102', uid=0)
+        with patch.object(service_module, 'fetch_progress') as fetch:
+            self.service.configure(True)
+        fetch.assert_not_called()
+        self.assertFalse(other.intimacy_bar.enabled)
+        self.assertFalse(missing.intimacy_bar.enabled)
+        self.assertEqual(self.threads, [])
+
+    def test_like_submits_all_remaining_in_one_request_and_shows_done(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          side_effect=[lit_progress(), lit_progress(), DONE_PROGRESS]) as fetch, \
+                patch.object(service_module, 'send_likes') as like, \
+                patch.object(bili, 'my_uid', return_value=42):
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            self.service.request_like(tile)
+            self.assertEqual(len(self.threads), 2)
+            self.assertEqual(tile.intimacy_bar.view.text, '亲密度任务  正在点赞…')
+            self.service.request_like(tile)  # ignored while in flight
+            self.assertEqual(len(self.threads), 2)
+            self.finish()
+            self.service.tick()
+            like.assert_called_once()
+            self.assertEqual(like.call_args.args[:5],
+                             ('101', 34, 42, 'csrf-fixture', 90))
+            self.assertEqual(like.call_args.args[5], self.cookies)
+            self.assertEqual(fetch.call_count, 3)
+            self.assertEqual(tile.intimacy_bar.view.text,
+                             '亲密度任务  观看 10/10 轮 · 点赞 已完成')
+            self.assertEqual(tile.intimacy_bar.view.action, '')
+
+    def test_unlit_medal_like_completes_lighting_in_one_request(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          side_effect=[UNLIT_PROGRESS, UNLIT_PROGRESS,
+                                       lit_progress(), DONE_PROGRESS]), \
+                patch.object(service_module, 'send_likes') as like, \
+                patch.object(bili, 'my_uid', return_value=42):
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(tile.intimacy_bar.view.action, '点赞点亮')
+            self.assertIn('30', tile.intimacy_bar.view.text)
+            self.service.request_like(tile)
+            self.finish()
+            self.service.tick()
+            like.assert_called_once()
+            self.assertEqual(like.call_args.args[4], 30)
+            self.assertEqual(like.call_args.args[1], 34)
+            self.assertEqual(tile.intimacy_bar.view.text,
+                             '亲密度任务  点赞已发送，等待 B 站刷新')
+            self.now += CONFIRM_SECONDS + 0.1
+            self.service.tick()
+            self.finish()
+            self.service.tick()
+            self.assertEqual(tile.intimacy_bar.view.text,
+                             '亲密度任务  观看 10/10 轮 · 点赞 已完成')
+
+    def test_offline_tile_disables_like_and_never_spawns_like_worker(self):
+        tile = self.add_tile(live=False)
+        with patch.object(service_module, 'fetch_progress',
+                          return_value=lit_progress()):
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(tile.intimacy_bar.view.action, '点赞')
+            self.assertFalse(tile.intimacy_bar.view.action_enabled)
+            self.service.request_like(tile)
+            self.assertEqual(len(self.threads), 1)
+            self.assertEqual(tile.intimacy_bar.view.text,
+                             '亲密度任务  观看 3/10 轮 · 点赞 7/10 未完成')
+
+    def test_like_failure_offers_manual_retry_and_never_auto_sends_again(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          side_effect=[lit_progress(), lit_progress(), lit_progress()]), \
+                patch.object(service_module, 'send_likes',
+                             side_effect=IntimacyError('点赞失败：账号异常（-403）')) as like, \
+                patch.object(bili, 'my_uid', return_value=42):
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            self.service.request_like(tile)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(tile.intimacy_bar.view.action, '重试')
+            self.assertIn('点赞失败', tile.intimacy_bar.view.text)
+            like.assert_called_once()
+            self.now += RETRY_SECONDS + 1
+            self.service.tick()
+            self.finish()
+            self.service.tick()
+            like.assert_called_once()
+            self.assertEqual(tile.intimacy_bar.view.action, '重试')
+            self.service.request_like(tile)
+            self.assertEqual(len(self.threads), 4)
+            self.assertEqual(tile.intimacy_bar.view.text, '亲密度任务  正在点赞…')
+
+    def test_disabling_before_post_cancels_in_flight_like_work(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          side_effect=[lit_progress(), lit_progress()]), \
+                patch.object(service_module, 'send_likes') as like, \
+                patch.object(bili, 'my_uid', return_value=42):
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            self.service.request_like(tile)
+            self.service.configure(False)
+            self.finish()
+            like.assert_not_called()
+
+    def test_sent_like_waits_for_server_refresh_before_showing_action_again(self):
+        tile = self.add_tile()
+        with patch.object(service_module, 'fetch_progress',
+                          side_effect=[lit_progress(), lit_progress(),
+                                       lit_progress(), DONE_PROGRESS]), \
+                patch.object(service_module, 'send_likes') as like, \
+                patch.object(bili, 'my_uid', return_value=42):
+            self.service.configure(True)
+            self.finish()
+            self.service.tick()
+            self.service.request_like(tile)
+            self.finish()
+            self.service.tick()
+            like.assert_called_once()
+            self.assertEqual(tile.intimacy_bar.view.text,
+                             '亲密度任务  点赞已发送，等待 B 站刷新')
+            self.assertEqual(tile.intimacy_bar.view.action, '')
+            self.service.request_like(tile)
+            self.assertEqual(len(self.threads), 2)
+            self.now += CONFIRM_SECONDS + 0.1
+            self.service.tick()
+            self.assertEqual(len(self.threads), 3)
+            self.finish()
+            self.service.tick()
+            self.assertEqual(tile.intimacy_bar.view.text,
+                             '亲密度任务  观看 10/10 轮 · 点赞 已完成')
+
+
+class IntimacyUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.owner = QWidget()
+        self.owner.settings = {'windowed_transparent_controls': False}
+        self.owner.resize(640, 360)
+        self.owner.show()
+        self.addCleanup(self.owner.close)
+        self.tile = Tile({'room_id': '1001', 'uid': 34, 'uname': 'Fixture',
+                          'title': 'Fixture', 'live': True}, self.owner)
+        self.tile.resize(620, 340)
+        self.tile.show()
+        self.tile._control_hover_timer.stop()
+        self.tile._overlay_visible = False
+        self.bar = self.tile.intimacy_bar
+        self.bar.set_enabled(True)
+        self.view = IntimacyRowView(
+            text='亲密度任务  观看 3/10 轮 · 点赞 7/10 未完成',
+            short_text='观看 3/10 轮 · 点赞 7/10 未完成',
+            action='点赞', action_tip='一次补齐剩余 90 个赞',
+            action_enabled=True, tooltip='观看 3/10 轮；一次补齐剩余 90 个赞')
+        self.assertTrue(self.bar.set_view(self.view))
+        self.tile._layout_areas()
+        self.tile._control_hover_timer.stop()
+
+    def test_row_sits_under_top_info_and_keeps_button_inside_the_row(self):
+        self.assertTrue(self.bar.isHidden())
+        self.tile.set_controls_visible(True)
+        self.tile._control_hover_timer.stop()
+        self.assertTrue(self.bar.isVisible())
+        self.assertEqual(self.bar.x(), self.tile.stream_badge.x())
+        self.assertEqual(self.bar.y(),
+                         self.tile.stream_badge.y() + BADGE_HEIGHT + ROW_GAP)
+        self.assertEqual(self.bar._shown_text, self.view.text)
+        self.assertEqual(self.bar.height(), BADGE_HEIGHT)
+        self.assertTrue(self.bar.like_button.isVisible())
+        self.assertTrue(self.bar.like_button.isEnabled())
+        self.assertLessEqual(self.bar.like_button.geometry().right(),
+                             self.bar.width() - TEXT_PADDING)
+        self.assertLessEqual(self.bar.width(), self.bar._max_width)
+        self.assertLessEqual(self.bar.geometry().right(),
+                             self.tile.video.geometry().right())
+
+    def test_narrow_tile_drops_prefix_before_eliding_progress(self):
+        self.tile.set_controls_visible(True)
+        self.tile._control_hover_timer.stop()
+        self.tile.resize(200, 150)
+        self.tile._layout_areas()
+        self.tile._control_hover_timer.stop()
+        self.assertTrue(self.bar.fitted)
+        self.assertFalse(self.bar._shown_text.startswith('亲密度任务'))
+        self.assertTrue(self.bar._shown_text.startswith('观看'))
+        self.assertTrue(self.bar.like_button.isVisible())
+        self.tile.resize(620, 340)
+        self.tile._layout_areas()
+        self.tile._control_hover_timer.stop()
+        self.assertEqual(self.bar._shown_text, self.view.text)
+
+    def test_row_follows_overlay_visibility_and_hide_show(self):
+        self.tile.set_controls_visible(True)
+        self.tile._control_hover_timer.stop()
+        self.assertTrue(self.bar.isVisible())
+        self.tile.set_controls_visible(False)
+        self.assertTrue(self.bar.isHidden())
+        self.tile.set_controls_visible(True)
+        self.tile._control_hover_timer.stop()
+        self.assertTrue(self.bar.isVisible())
+        self.tile.hide()
+        self.assertTrue(self.bar.isHidden())
+        self.tile.show()
+        self.assertTrue(self.bar.isVisible())
+        self.tile.setProperty('pictureInPicture', True)
+        self.tile._layout_areas()
+        self.assertTrue(self.bar.isHidden())
+        self.tile.setProperty('pictureInPicture', False)
+        self.tile._layout_areas()
+        self.assertTrue(self.bar.isVisible())
+
+    def test_disabled_setting_hides_row_and_button_emits_tile_request(self):
+        self.tile.set_controls_visible(True)
+        self.tile._control_hover_timer.stop()
+        self.assertTrue(self.bar.isVisible())
+        self.bar.set_enabled(False)
+        self.assertTrue(self.bar.isHidden())
+        self.bar.set_enabled(True)
+        self.tile._layout_areas()
+        self.assertTrue(self.bar.isVisible())
+        service = Mock()
+        self.owner.bili_intimacy = service
+        emitted = []
+        self.bar.likeRequested.connect(lambda: emitted.append(True))
+        self.bar.like_button.click()
+        self.assertEqual(emitted, [True])
+        service.request_like.assert_called_once_with(self.tile)
+        self.bar.like_button.setEnabled(False)
+        self.bar.like_button.click()
+        self.assertEqual(emitted, [True])
+
+    def test_disabled_action_button_does_not_emit(self):
+        view = IntimacyRowView(text='亲密度任务  点赞 0/10 未完成',
+                               short_text='点赞 0/10 未完成', action='点赞',
+                               action_enabled=False)
+        self.bar.set_view(view)
+        self.tile.set_controls_visible(True)
+        self.tile._control_hover_timer.stop()
+        self.assertTrue(self.bar.like_button.isVisible())
+        self.assertFalse(self.bar.like_button.isEnabled())
+        emitted = []
+        self.bar.likeRequested.connect(lambda: emitted.append(True))
+        self.bar.like_button.click()
+        self.assertEqual(emitted, [])
+
+    def test_room_change_clears_previous_progress_immediately(self):
+        self.tile.set_controls_visible(True)
+        self.tile._control_hover_timer.stop()
+        self.assertEqual(self.bar._shown_text, self.view.text)
+        self.tile.set_room({'room_id': '1002', 'uid': 35, 'uname': 'Other',
+                            'title': 'Other title', 'live': True})
+        self.assertEqual(self.bar._view, IntimacyRowView())
+        self.assertEqual(self.bar._shown_text, '')
+        self.assertTrue(self.bar.isHidden())
+
+    def test_windowed_transparent_controls_keep_the_row_and_button_visible(self):
+        self.owner.settings['windowed_transparent_controls'] = True
+        self.tile._layout_areas()
+        self.tile._control_hover_timer.stop()
+        self.tile.set_controls_visible(True)
+        self.tile._control_hover_timer.stop()
+        self.assertTrue(self.bar.windowed_overlay)
+        self.assertTrue(self.bar.isVisible())
+        self.assertGreater(self.bar.width(), 0)
+        self.assertTrue(self.bar.like_button.isVisible())
+        self.assertTrue(self.bar.like_button.geometry().right() < self.bar.width())
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
