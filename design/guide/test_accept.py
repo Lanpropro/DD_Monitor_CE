@@ -15,7 +15,7 @@ runpy.run_path('main.py', run_name='bootstrap')
 
 from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from ddm import bili, config, plugins, theme
 from ddm.app import MainWindow
@@ -36,6 +36,7 @@ class HostTests(unittest.TestCase):
         stack.enter_context(patch.object(config, 'CONFIG_PATH', str(path / 'config.json')))
         stack.enter_context(patch.object(plugins, 'DEFAULT_PLUGINS_DIR', str(path / 'plugins')))
         stack.enter_context(patch.object(plugins.PluginManager, 'load'))
+        self.playback = stack.enter_context(patch.object(MainWindow, 'set_match_sync_playback'))
         for method in ('start_all', 'start_tile', 'refresh_status', 'refresh_stats',
                        'refresh_account', 'sync_danmaku', 'load_room_avatars', 'load_cached_covers',
                        'load_cached_avatars', '_check_startup_update', '_check_startup_plugins'):
@@ -80,7 +81,7 @@ class HostTests(unittest.TestCase):
         prior = host.current_state()
         self.click('跳过设置')
         self.click('开始导览')
-        self.assertTrue(host._match_sync_active)
+        self.playback.assert_not_called()
         for key in guide.steps:
             self.assertEqual(guide.page, key)
             s = guide.stage
@@ -88,20 +89,116 @@ class HostTests(unittest.TestCase):
             s.seek(3100)
             self.app.processEvents()
             self.assertTrue(s.rect().contains(guide.card.geometry()), key)
+            if s.step['chapter'] <= 2 or key == 'split':
+                self.assertTrue(s.transparent, key)
+                self.assertFalse(s.moves, key)
+                self.assertFalse(s.opened, key)
+                self.assertNotIn('popup', s.r)
             if key == 'functions':
                 launcher = host.sidebar.workspace_controls.launcher
                 self.assertTrue(s.anchors)
                 self.assertEqual(s.r[key].topLeft(), launcher.mapTo(host.centralWidget(), QPoint()))
-                self.assertEqual(s.r['popup'].top(), s.r[key].top())
-                self.assertFalse(guide.card.geometry().intersects(s.r['popup']))
+                self.assertFalse(guide.mask().contains(s.r[key].center()))
+            if key == 'double':
+                self.assertFalse(s.transparent)
+                self.assertIn('虚拟主播', guide.card.findChild(QLabel, 'copy').text())
             self.assertFalse(guide.grab().isNull())
             self.click('完成' if key == 'panel' else '下一步')
-        self.assertFalse(host._match_sync_active)
+        self.playback.assert_not_called()
         self.click('开始使用')
         self.assertIsNone(host.guide)
         self.assertEqual(host.current_state()['guide_step'], '')
         for k in ('rooms', 'wall', 'settings'):
             self.assertEqual(host.current_state().get(k), prior.get(k))
+
+    def test_real_controls_and_movement(self):
+        from ddm.user_notice import UserNoticeDialog
+        notice = UserNoticeDialog()
+        self.assertEqual(notice.window_header.row.contentsMargins().right(), 16)
+        notice.deleteLater()
+        g, bar = self.g, self.win.sidebar
+        self.assertEqual(g.windowModality(), Qt.NonModal)
+        g.go('overview')
+        origin = g.card.pos()
+        self.click('下一步')
+        QTest.qWait(110)
+        midway = g.card.pos()
+        QTest.qWait(350)
+        self.assertNotEqual(origin, midway)
+        self.assertNotEqual(midway, g.card.pos())
+        dock = g.card.pos()
+        for page in ('follow', 'functions', 'layout', 'global', 'replay', 'monitor', 'theme'):
+            g.go(page)
+            QTest.qWait(350)
+            self.assertEqual(g.card.pos(), dock, page)
+            self.assertFalse(g.mask().contains(g.stage.r[page].center()), page)
+            self.assertTrue(g.mask().contains(g.card.geometry().center()))
+        original = theme.is_light()
+        bar.appearance_button.click()
+        QTest.qWait(700)
+        self.assertNotEqual(theme.is_light(), original)
+        self.assertEqual(g.dark, not theme.is_light())
+        self.assertTrue(g.stage.transparent)
+        bar.appearance_button.click()
+        QTest.qWait(700)
+        g.go('functions')
+        center = bar.workspace_controls
+        center.popup.setAttribute(Qt.WA_DontShowOnScreen)
+        QTest.mouseClick(center.launcher, Qt.LeftButton)
+        self.assertTrue(center.popup.isVisible())
+        center.popup.hide()
+        self.click('跳过')
+        self.assertTrue(g.menu.isVisible())
+        QTest.mouseClick(g.card.findChild(QLabel, 'heading'), Qt.LeftButton)
+        self.assertFalse(g.menu.isVisible())
+        self.click('跳过')
+        QTest.mouseClick(self.win.wall, Qt.LeftButton)
+        self.assertFalse(g.menu.isVisible())
+        self.click('跳过')
+        self.click('跳过')
+        self.assertFalse(g.menu.isVisible())
+        self.click('跳过')
+        QTest.mouseClick(g.menu.findChildren(QPushButton)[0], Qt.LeftButton)
+        self.assertEqual(g.page, 'add')
+        self.assertFalse(g.menu.isVisible())
+        for b in g.card.findChildren(QPushButton, 'flat'):
+            b.setAttribute(Qt.WA_UnderMouse, True)
+            surface = b.grab().toImage()
+            self.assertLess(surface.pixelColor(0, 0).alpha(), surface.pixelColor(surface.width() // 2, 5).alpha())
+
+    def test_live_follow_uses_real_wall(self):
+        bar, g = self.win.sidebar, self.g
+        bar.add_room(dict(room_id='101', uname='测试', live=True, title='', face=''))
+        QTest.qWait(130)
+        for page in g.steps:
+            g.go(page)
+            self.assertTrue(g.stage.transparent, page)
+            self.assertFalse(g.stage.timer.isActive())
+            self.playback.assert_not_called()
+            if page in ('double', 'drag'):
+                pos = bar.items()[0].mapTo(self.win.centralWidget(), bar.items()[0].rect().center())
+                self.assertFalse(g.mask().contains(pos))
+                self.assertFalse(g.mask().contains(g.stage.r['tile0'].center()))
+        self.assertFalse(any(tile.room.get('room_id') for tile in self.win.wall.tiles))
+        bar.add_room(dict(room_id='102', uname='第二位', live=True, title='', face=''))
+        QTest.qWait(400)
+        g.go('double')
+        for item in bar.items():
+            pos = item.mapTo(self.win.centralWidget(), item.rect().center())
+            self.assertFalse(g.mask().contains(pos))
+        QTest.mouseDClick(bar.items()[0], Qt.LeftButton)
+        QTest.qWait(350)
+        self.assertIsNotNone(self.win._tile_of('101'))
+        self.assertEqual(g.page, 'double')
+        self.click('下一步')
+        self.assertEqual(g.page, 'drag')
+        self.assertTrue(g.stage.transparent)
+        self.assertIsNotNone(self.win._tile_of('101'))
+        slot = self.win.wall.visible_tiles()[1]
+        self.assertFalse(g.mask().contains(slot.mapTo(self.win.centralWidget(), slot.rect().center())))
+        g.go('full')
+        self.assertFalse(g.mask().contains(g.stage.r['tile0'].center()))
+        self.playback.assert_not_called()
 
     def test_account_choices(self):
         with patch.object(self.win, 'open_login') as login, patch.object(self.win, 'open_import_follows') as choose:
@@ -123,7 +220,7 @@ class HostTests(unittest.TestCase):
         self.g.go('drag')
         QTest.keyClick(self.g, Qt.Key_Escape)
         self.assertEqual(self.win.current_state()['guide_step'], 'drag')
-        self.assertFalse(self.win._match_sync_active)
+        self.playback.assert_not_called()
         dialog = self.win._create_settings_dialog()
         dialog.setAttribute(Qt.WA_DontShowOnScreen)
         entry = dialog.findChild(HelpButton)
@@ -140,9 +237,10 @@ class HostTests(unittest.TestCase):
         self.assertIsNotNone(self.g)
         self.click('继续上次')
         self.assertEqual(self.g.page, 'drag')
-        self.assertTrue(self.win._match_sync_active)
+        self.assertFalse(self.g.stage.transparent)
+        self.playback.assert_not_called()
         self.g.close()
-        self.assertFalse(self.win._match_sync_active)
+        self.playback.assert_not_called()
 
     def test_real_account_and_import_dialogs(self):
         from ddm.account_dialog import AccountPlatformDialog
@@ -155,7 +253,7 @@ class HostTests(unittest.TestCase):
 
         def display(dialog):
             dialog.setAttribute(Qt.WA_DontShowOnScreen)
-            shown.append(dialog.import_follows)
+            shown.append((dialog.import_follows, bool(dialog.findChild(QLabel, 'guideImportHint'))))
 
             def choose():
                 page = dialog.page
@@ -185,10 +283,13 @@ class HostTests(unittest.TestCase):
             self.assertEqual(self.g.page, 'import')
             self.assertEqual(self.win.sidebar.rooms(), [])
             self.click('选择关注')
-            self.assertEqual(shown, [False, True])
+            self.assertEqual(shown, [(False, False), (True, True)])
             self.assertEqual(self.g.page, 'invite')
             self.assertEqual(self.win.current_state()['rooms'], ['102'])
             self.click('开始导览')
+            self.assertTrue(self.g.stage.transparent)
+            self.g.go('double')
+            self.assertFalse(self.g.stage.transparent)
             self.g.close()
             self.assertEqual(self.win.current_state()['rooms'], ['102'])
 

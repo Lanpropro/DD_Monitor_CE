@@ -2,7 +2,7 @@
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtQml import QJSEngine
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
@@ -72,7 +72,7 @@ def styles(dark):
         border-radius:9px;padding:6px 10px;min-height:20px;font-size:13px;}}
     QComboBox {{padding-right:20px;}}
     QAbstractItemView {{background:{base};color:{fg};selection-background-color:#007fae;selection-color:white;}}
-    QPushButton#flat {{background:transparent;color:{muted};padding:6px;}}
+    QPushButton#flat {{background:transparent;color:{muted};padding:6px;border-radius:9px;}}
     QPushButton#back {{color:{accent};font-size:18px;min-height:20px;max-height:20px;
         min-width:20px;padding:0;border-radius:6px;}}
     QPushButton:hover, QPushButton#flat:hover, QCheckBox:hover {{background:rgba(0,155,211,38);color:{accent};}}
@@ -84,6 +84,25 @@ def styles(dark):
     """
 
 
+class SkipMenu(QFrame):
+    def showEvent(self, event):
+        QApplication.instance().installEventFilter(self)
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        QApplication.instance().removeEventFilter(self)
+        super().hideEvent(event)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.ApplicationDeactivate:
+            self.hide()
+        elif event.type() == QEvent.MouseButtonPress and isinstance(watched, QWidget):
+            if watched is not self and not self.isAncestorOf(watched) and watched is not self.trigger:
+                self.hide()
+                return True
+        return False
+
+
 class Guide(QWidget):
     screens = SCREENS
 
@@ -92,7 +111,6 @@ class Guide(QWidget):
         self.host = host
         if host is not None:
             self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
-            self.setWindowModality(Qt.WindowModal)
             self.setAttribute(Qt.WA_TranslucentBackground)
             self.setAttribute(Qt.WA_DeleteOnClose)
         self.chapters, self.steps = lessons()
@@ -152,7 +170,7 @@ class Guide(QWidget):
         layout.addWidget(self.stage, 1)
         self.stage.resized.connect(self.position)
         self.stage.switchTheme.connect(self.palette_for_demo)
-        self.menu = QFrame(self.stage)
+        self.menu = SkipMenu(self.stage)
         self.menu.setObjectName('skipMenu')
         options = QVBoxLayout(self.menu)
         options.setContentsMargins(6, 6, 6, 6)
@@ -267,6 +285,9 @@ class Guide(QWidget):
         copy.setObjectName('copy')
         copy.setWordWrap(True)
         copy.setFixedWidth(width - 2 * pad - 2)
+        if step and self.host is not None:
+            # 两行与三行正文翻页时，下方的「下一步」留在同一位置。
+            copy.setMinimumHeight(84)
         box.addWidget(copy)
         if page == 'import' and self.host is None:
             for i in range(3):
@@ -279,7 +300,8 @@ class Guide(QWidget):
         buttons.setSpacing(6)
         box.addLayout(buttons)
         if step:
-            buttons.addWidget(button('跳过 ﹀', self.toggle_menu, 'flat'))
+            self.menu.trigger = button('跳过 ﹀', self.toggle_menu, 'flat')
+            buttons.addWidget(self.menu.trigger)
             buttons.addStretch()
             buttons.addWidget(button('↻  重看', lambda: self.go(page), 'flat'))
             buttons.addWidget(button('完成' if page == self.pages[-3] else '下一步',

@@ -84,18 +84,18 @@ class Stage(QWidget):
 
     def sync_sidebar(self):
         self.anchors = {}
-        host = self.parentWidget().host
-        if host and self.step.get('chapter') in (1, 2) and self.page != 'theme':
-            self.anchors = self.parentWidget().sidebar_anchors()
-        self.transparent = host is not None and not self.step
+        guide = self.parentWidget()
+        self.transparent = guide.host is not None and not guide.demo
+        if self.transparent and self.step:
+            self.anchors = guide.host_anchors()
         for tool in self.tools.values():
-            tool.setVisible(not self.transparent and not self.anchors)
+            tool.setVisible(not self.transparent)
 
     def start(self, page, step, speed):
         self.page, self.step, self.speed = page, step, speed
         self.sync_sidebar()
-        self.moves = MOVES.get(page, [(1270, page)] if page in PANELS or
-                               page in ('clear', 'theme', 'volume', 'pause', 'chat') else [])
+        click = page in PANELS or page in ('clear', 'theme', 'volume', 'pause', 'chat')
+        self.moves = [] if self.transparent else MOVES.get(page, [(1270, page)] if click else [])
         self.clock.start()
         self.seek(0)
         if self.transparent:
@@ -110,7 +110,7 @@ class Stage(QWidget):
 
     def seek(self, ms):
         old, self.ms = self.ms, ms
-        if self.page == 'theme' and (1270 <= old < 3200) != (1270 <= ms < 3200):
+        if not self.transparent and self.page == 'theme' and (1270 <= old < 3200) != (1270 <= ms < 3200):
             self.switchTheme.emit(1270 <= ms < 3200)
         self.arrange()
         self.update()
@@ -122,6 +122,11 @@ class Stage(QWidget):
         self.resized.emit()
 
     def arrange(self):
+        if self.transparent:
+            self.r = self.anchors
+            self.opened = False
+            self.split = False
+            return
         w, h = self.width(), self.height()
         side = min(246, max(182, int(w * .21)))
         rail = RAIL_WIDTH
@@ -138,11 +143,6 @@ class Stage(QWidget):
         self.tools['follow'].setChecked(self.page != 'functions' or self.ms < 2300)
         self.tools['functions'].setChecked(not self.tools['follow'].isChecked())
         r['add'] = QRect(rail + side - 64, 12, 28, 28)
-        if self.anchors:
-            r.update(self.anchors)
-            for i, group in enumerate(GROUPS):
-                r['area' + str(i + 1)] = r[group[0]].united(r[group[-1]])
-            r['wall'] = QRect(r['list'].right() + 1, 0, w - r['list'].right() - 1, h)
         for i in range(6):
             pitch = min(70, (h - 160) // 6)
             r[f'room{i}'] = QRect(rail + 10, 155 + i * pitch, side - 20, pitch - 6)
@@ -186,11 +186,13 @@ class Stage(QWidget):
         keys = self.step['target'].split(',')
         if self.page == 'overview':
             keys = ['rail', 'list', 'wall']
+        elif 'extra' in self.r:
+            keys.append('extra')
         elif self.opened:
             keys.append('popup')
         elif self.page == 'split' and self.split:
             keys = ['tile0', 'tile1']
-        return keys
+        return [key for key in keys if key in self.r and not self.r[key].isEmpty()]
 
     def tip_position(self, width, height):
         r = self.r
@@ -221,9 +223,8 @@ class Stage(QWidget):
             return
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            p.fillRect(self.r['wall'] if self.anchors else self.rect(), QColor(self.bg))
-            if not self.anchors:
-                self.sidebar(p)
+            p.fillRect(self.rect(), QColor(self.bg))
+            self.sidebar(p)
             self.wall(p)
             if self.opened:
                 self.popup(p)
@@ -382,7 +383,9 @@ class Overlay(QWidget):
                 p.drawPath(hole)
             p.fillPath(mask, QColor(5, 11, 23, 89))
             if s.page == 'overview':
-                for key, title in zip(s.highlights(), ['① 功能栏', '② 关注列表', '③ 画面墙']):
+                for key, title in zip(('rail', 'list', 'wall'), ['① 功能栏', '② 关注列表', '③ 画面墙']):
+                    if key not in s.highlights():
+                        continue
                     box = QRect(max(3, s.r[key].center().x() - 48), self.height() // 6, 96, 31)
                     if key == 'list':
                         box.moveLeft(max(103, box.x()))
