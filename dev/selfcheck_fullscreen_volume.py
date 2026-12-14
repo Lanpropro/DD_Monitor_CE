@@ -14,7 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QPushButton, QVBoxLayout
 from ddm.app import MainWindow
 from ddm.settings_general import GeneralSettingsPage
-from ddm.settings_shortcuts import ShortcutSettingsPage
+from ddm.settings_categories import VolumeWheelSettings
 
 
 def wheel_over(widget, *, delta=120, modifiers=Qt.NoModifier):
@@ -45,15 +45,15 @@ def main():
             first, second = window.wall.tiles[:2]
             empty = window.wall.tiles[2]
             page = GeneralSettingsPage(window.settings)
-            shortcuts = ShortcutSettingsPage(window.shortcuts, settings=window.settings)
+            wheel_settings = VolumeWheelSettings(window.settings)
             assert not page.values()['audio_follows_room']
-            assert not shortcuts.settings_values()['hover_wheel_volume']
+            assert not wheel_settings.values()['hover_wheel_volume']
             page._checks['audio_follows_room'].setChecked(True)
-            shortcuts.hover_wheel_volume.setChecked(True)
+            wheel_settings.hover_wheel_volume.setChecked(True)
             wheel_over(first.video)
             assert first.volume == 42
             window.settings.update(page.values())
-            window.settings.update(shortcuts.settings_values())
+            window.settings.update(wheel_settings.values())
             assert window.current_state()['settings']['hover_wheel_volume']
             assert window.current_state()['settings']['audio_follows_room']
             wheel_over(first.video)
