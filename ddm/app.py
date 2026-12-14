@@ -1728,6 +1728,19 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     except Exception:  # noqa: BLE001
         pass
     app = QApplication(argv)
+    guide_accept = not getattr(sys, 'frozen', False) and '--guide-accept' in argv
+    window_class = MainWindow
+    if guide_accept:
+        from PySide6.QtCore import QLockFile
+        from design.guide.accept import AcceptanceWindow
+        profile = Path(config_module.REPO) / 'work' / 'guide-profile'
+        if Path(config_module.data_root()) != profile:
+            raise RuntimeError('Guide acceptance requires an isolated profile')
+        lock = QLockFile(str(profile / 'guide.lock'))
+        if not lock.tryLock(0):
+            QMessageBox.information(None, '引导验收', '验收版正在运行，请切换到已打开的窗口。')
+            return 0
+        window_class = AcceptanceWindow
     instance = None
     if getattr(sys, "frozen", False):
         try:
@@ -1751,6 +1764,7 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         except (OSError, ValueError) as error:
             backup_error = str(error)
     saved_settings = state.get("settings") or {}
+    show_welcome = guide_accept and not state
     app_icon.apply_icon(saved_settings.get("app_icon_style"))
     theme.apply(saved_settings.get("appearance_mode", "dark"))
     from .user_notice import confirm_user_notice
@@ -1785,7 +1799,7 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     print(f"[播放器] libmpv {TilePlayer.backend_version()} 解码方式={decode_mode}",
           file=sys.stderr, flush=True)
 
-    window = MainWindow(sidebar, wall,
+    window = window_class(sidebar, wall,
                         layout_id=(state.get("ui") or {}).get("layout") or "",
                         state=state)
     window.startup_diagnostics = startup_diagnostics
@@ -1802,9 +1816,11 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     ticker.timeout.connect(watchdog.tick)
     ticker.start()
     window.show_initial_maximized()
+    if show_welcome:
+        QTimer.singleShot(0, window, window.open_guide)
     from .legacy_cleanup import start_legacy_cleanup
     start_legacy_cleanup(config_module.REPO)
-    if not os.environ.get("DDM_NO_SAVE"):
+    if not guide_accept and not os.environ.get("DDM_NO_SAVE"):
         QTimer.singleShot(0, window, window.notice_control.check_official_announcement)
     if instance is not None:
         window._single_instance = instance
@@ -1860,6 +1876,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     except Exception:  # noqa: BLE001
         pass
     diagnostics.close()
+    if guide_accept:
+        lock.unlock()
     if instance is not None:
         instance.close()
     from .restart_handoff import exit_after_cleanup

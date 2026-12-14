@@ -12,7 +12,10 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 from ddm import theme
-from qt_stage import Stage
+if __package__:
+    from .qt_stage import Stage
+else:
+    from qt_stage import Stage
 
 
 SCREENS = {
@@ -82,16 +85,25 @@ def styles(dark):
 
 
 class Guide(QWidget):
-    def __init__(self):
-        super().__init__()
+    screens = SCREENS
+
+    def __init__(self, host=None):
+        super().__init__(host)
+        self.host = host
+        if host is not None:
+            self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+            self.setWindowModality(Qt.WindowModal)
+            self.setAttribute(Qt.WA_TranslucentBackground)
+            self.setAttribute(Qt.WA_DeleteOnClose)
         self.chapters, self.steps = lessons()
         self.pages = ['welcome', 'login', 'import', 'invite', *self.steps, 'end', 'home']
         self.setWindowTitle('DD 监控室 CE · 新手导览 · Qt 原型')
         self.setWindowIcon(QIcon(str(HERE.parents[1] / 'favicon.ico')))
-        self.setMinimumSize(840, 620)
+        if host is None:
+            self.setMinimumSize(840, 620)
         screen = self.screen().availableGeometry()
         self.resize(min(1230, screen.width() - 50), min(795, screen.height() - 80))
-        self.dark = False
+        self.dark = not theme.is_light() if host else False
         self.card = None
         self.chosen = {0, 1}
         self.page = 'welcome'
@@ -135,6 +147,7 @@ class Guide(QWidget):
         bar.addWidget(self.toggle)
         bar.addWidget(button('重新体验', self.reset))
         layout.addWidget(header)
+        header.setVisible(host is None)
         self.stage = Stage(self)
         layout.addWidget(self.stage, 1)
         self.stage.resized.connect(self.position)
@@ -155,7 +168,7 @@ class Guide(QWidget):
 
     def palette_for_demo(self, invert):
         dark = self.dark != invert
-        if theme.is_light() == dark:
+        if self.host is None and theme.is_light() == dark:
             theme.apply('dark' if dark else 'light')
         self.setStyleSheet(styles(dark))
         self.toggle.setText('浅色' if self.dark else '深色')
@@ -236,7 +249,7 @@ class Guide(QWidget):
                 tag += f' · {group.index(page) + 1}/{len(group)}'
             title, body = step['title'], step['body']
         else:
-            tag, title, body, actions = SCREENS[page]
+            tag, title, body, actions = self.screens[page]
         label = QLabel(tag)
         label.setObjectName('section')
         row.addWidget(label)
@@ -255,7 +268,7 @@ class Guide(QWidget):
         copy.setWordWrap(True)
         copy.setFixedWidth(width - 2 * pad - 2)
         box.addWidget(copy)
-        if page == 'import':
+        if page == 'import' and self.host is None:
             for i in range(3):
                 check = QCheckBox('主播 ' + chr(65 + i))
                 check.setChecked(i in self.chosen)

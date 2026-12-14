@@ -5,7 +5,10 @@ from PySide6.QtWidgets import QWidget
 
 from ddm.notification_center import _draw_bell
 from ddm.sidebar_navigation import NavigationButton, RAIL_WIDTH
-from qt_art import AVATARS, circle, landscape, rounded, text
+if __package__:
+    from .qt_art import AVATARS, circle, landscape, rounded, text
+else:
+    from qt_art import AVATARS, circle, landscape, rounded, text
 
 
 GROUPS = [('follow', 'functions'), ('layout', 'clear', 'global', 'replay', 'pip'),
@@ -50,6 +53,8 @@ class Stage(QWidget):
         super().__init__(parent)
         self.page = 'welcome'
         self.step = {}
+        self.transparent = False
+        self.anchors = {}
         self.imported = []
         self.ms = 0
         self.speed = 1
@@ -77,13 +82,26 @@ class Stage(QWidget):
             ('#f4f6f9', '#ffffff', '#ebeef3', '#202630', '#617187', '#009bd3'))
         self.update()
 
+    def sync_sidebar(self):
+        self.anchors = {}
+        host = self.parentWidget().host
+        if host and self.step.get('chapter') in (1, 2) and self.page != 'theme':
+            self.anchors = self.parentWidget().sidebar_anchors()
+        self.transparent = host is not None and not self.step
+        for tool in self.tools.values():
+            tool.setVisible(not self.transparent and not self.anchors)
+
     def start(self, page, step, speed):
         self.page, self.step, self.speed = page, step, speed
+        self.sync_sidebar()
         self.moves = MOVES.get(page, [(1270, page)] if page in PANELS or
                                page in ('clear', 'theme', 'volume', 'pause', 'chat') else [])
         self.clock.start()
         self.seek(0)
-        self.timer.start()
+        if self.transparent:
+            self.timer.stop()
+        else:
+            self.timer.start()
 
     def tick(self):
         self.seek(int(self.clock.elapsed() * self.speed))
@@ -120,6 +138,11 @@ class Stage(QWidget):
         self.tools['follow'].setChecked(self.page != 'functions' or self.ms < 2300)
         self.tools['functions'].setChecked(not self.tools['follow'].isChecked())
         r['add'] = QRect(rail + side - 64, 12, 28, 28)
+        if self.anchors:
+            r.update(self.anchors)
+            for i, group in enumerate(GROUPS):
+                r['area' + str(i + 1)] = r[group[0]].united(r[group[-1]])
+            r['wall'] = QRect(r['list'].right() + 1, 0, w - r['list'].right() - 1, h)
         for i in range(6):
             pitch = min(70, (h - 160) // 6)
             r[f'room{i}'] = QRect(rail + 10, 155 + i * pitch, side - 20, pitch - 6)
@@ -151,7 +174,7 @@ class Stage(QWidget):
             anchor = r[self.panel]
             width = 352 if page == 'functions' else 322
             height = 60 + 45 * len(PANELS[self.panel])
-            x = anchor.right() + 8
+            x = min(w - width - 8, anchor.right() + 8)
             y = max(9, min(anchor.top(), h - height - 10))
             r['popup'] = QRect(x, y, width, height)
             for i in range(len(PANELS[self.panel])):
@@ -194,10 +217,13 @@ class Stage(QWidget):
         return max(10, min(x, w - width - 10)), max(10, min(y, h - height - 10))
 
     def paintEvent(self, event):
+        if self.transparent:
+            return
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            p.fillRect(self.rect(), QColor(self.bg))
-            self.sidebar(p)
+            p.fillRect(self.r['wall'] if self.anchors else self.rect(), QColor(self.bg))
+            if not self.anchors:
+                self.sidebar(p)
             self.wall(p)
             if self.opened:
                 self.popup(p)
