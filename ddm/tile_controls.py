@@ -2,7 +2,7 @@
 import time
 from PySide6.QtCore import QEvent, QObject, QPoint, QTimer, Qt
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 from . import motion
 from .fullscreen_cursor import set_native_cursor
 from .widget_support import TILE_BAR_HEIGHT, _repolish
@@ -57,6 +57,12 @@ class TileControls:
 
     def volume_clicked(self) -> None:
         host = self.host
+        # Windows can restore the bar's last editor when its tool window activates.
+        focus = QApplication.focusWidget()
+        if isinstance(focus, QLineEdit) and host.bottom.isAncestorOf(focus):
+            host.setFocus(Qt.MouseFocusReason)
+            if host.bottom.isWindow():
+                host.activateWindow()
         host._toggle_mute()
 
     def _fullscreen_close_keeps_room(self) -> bool:
