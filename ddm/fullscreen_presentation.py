@@ -290,7 +290,14 @@ class FullscreenPresentation(QObject):
                 content.setGeometry(self._content_geometry)
                 content.layout().activate()
                 self._content_geometry = None
-                self.window.centralWidget().layout().setEnabled(self._root_layout_enabled)
+                # Qt can still report the fullscreen height for the central
+                # widget after the native client has returned to maximized size.
+                # Keep the restored controls inside the client before peers show.
+                root = self.window.centralWidget()
+                size = root.size().boundedTo(self.window.contentsRect().size())
+                if root.size() != size:
+                    root.resize(size)
+                root.layout().setEnabled(self._root_layout_enabled)
             for pane, visible in self._visible:
                 if pane is tile:
                     pane.setVisible(visible)

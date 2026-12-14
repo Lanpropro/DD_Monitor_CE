@@ -307,6 +307,69 @@ assert not any(name in sys.modules for name in (
                 self.assertEqual(changes(control, 120, Qt.AltModifier), 7)
         tile.bottom.set_fullscreen(False)
 
+    def test_volume_click_releases_only_its_own_bar_editor_and_keeps_draft(self):
+        from PySide6.QtWidgets import QLineEdit
+        from ddm.plugins import PluginManager, TileControl
+        from ddm.tile_widgets import Tile
+
+        class Composer(TileControl):
+            def __init__(self, ctx):
+                super().__init__(QLineEdit(ctx.parent), minimum_width=90)
+
+            def focus_input(self):
+                self.widget.setFocus(Qt.ShortcutFocusReason)
+                return True
+
+        manager = PluginManager()
+        self.addCleanup(manager.unload)
+        manager.register_tile_control('test', 'composer', Composer)
+        tile = Tile({'room_id': '1001', 'muted': False}, self.owner)
+        self.owner.layout().addWidget(tile)
+        manager.attach_tile(tile)
+        edit = tile._plugin_controls.entries[0].control.widget
+        edit.setText('unsent draft')
+        sent = []
+        edit.returnPressed.connect(lambda: sent.append(True))
+        other = QLineEdit(self.owner)
+        self.owner.layout().addWidget(other)
+        self.owner.resize(990, 500)
+        self.owner.show()
+        self.owner.activateWindow()
+        for overlay in (False, True):
+            self.owner.settings = {'windowed_transparent_controls': overlay}
+            tile._layout_areas()
+            tile.set_controls_visible(True)
+            QTest.qWait(50)
+            for muted in (True, False):
+                with self.subTest(overlay=overlay, muted=muted):
+                    tile.focus_danmaku_input()
+                    QTest.qWait(40)
+                    self.assertTrue(edit.hasFocus())
+                    if tile.bottom.isWindow():
+                        # Activating the tool bar restores its last editor before the click.
+                        self.owner.activateWindow()
+                        tile.setFocus()
+                        QTest.qWait(40)
+                        self.assertFalse(edit.hasFocus())
+                        tile.bottom.activateWindow()
+                        QTest.qWait(40)
+                        self.assertTrue(edit.hasFocus())
+                    QTest.mouseClick(tile.volume_button, Qt.LeftButton)
+                    QTest.qWait(40)
+                    self.assertEqual(tile.muted, muted)
+                    self.assertIs(QApplication.focusWidget(), tile)
+                    self.assertEqual(edit.text(), 'unsent draft')
+                    self.assertFalse(sent)
+            if not overlay:
+                other.setFocus()
+                QTest.mouseClick(tile.volume_button, Qt.LeftButton)
+                self.assertTrue(other.hasFocus())
+                tile.set_muted(False)
+        tile.focus_danmaku_input()
+        QTest.qWait(40)
+        self.assertTrue(edit.hasFocus())
+        self.assertFalse(sent)
+
     def test_volume_icon_right_click_cycles_only_its_tile_without_a_menu(self):
         from ddm.tile_widgets import Tile
 
