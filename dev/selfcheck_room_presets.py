@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QInputMethodEvent, QKeySequence, QPalette
 from PySide6.QtWidgets import QApplication, QDialog, QKeySequenceEdit, QMessageBox, QPushButton
 from PySide6.QtTest import QTest
@@ -83,6 +83,14 @@ def check_portrait_preset_cards():
         assert chosen == ['portrait_main2'] and not picker.isVisible()
     finally:
         picker.close()
+
+
+def close_grid_window(window):
+    # Hidden main windows still receive application-wide style changes in later cases.
+    window.close()
+    window.deleteLater()
+    QApplication.sendPostedEvents(window, QEvent.DeferredDelete)
+    QApplication.processEvents()
 
 
 def check_layout_only_presets(app, directory):
@@ -291,8 +299,7 @@ def check_layout_only_presets(app, directory):
         finally:
             reopened.close()
     finally:
-        window.close()
-        app.processEvents()
+        close_grid_window(window)
 
 
 def check_snap_grid_and_other_presets(app):
@@ -711,8 +718,7 @@ def check_snap_grid_and_other_presets(app):
             else:
                 raise AssertionError('Damaged grid must be rejected')
     finally:
-        window.close()
-        app.processEvents()
+        close_grid_window(window)
 
 
 def check_custom_grid_entry_and_double_click_order(app):
@@ -743,8 +749,7 @@ def check_custom_grid_entry_and_double_click_order(app):
         window.layout_presets.select_builtin(layout)
         assert window.wall.layout_control.cell_of(tiles[1]) == defaults[0]
     finally:
-        window.close()
-        app.processEvents()
+        close_grid_window(window)
 
     window = MainWindow(rooms, rooms[:3], layout_id='corner', state=deepcopy(state))
     window.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -771,8 +776,7 @@ def check_custom_grid_entry_and_double_click_order(app):
         assert not removed.room.get('room_id')
         assert wall.snap_grid.cells() == saved
     finally:
-        window.close()
-        app.processEvents()
+        close_grid_window(window)
     print('PASS: first custom 4x4 entry, saved grid geometry and visual double-click order')
 
 
@@ -828,8 +832,7 @@ def check_custom_grid_inheritance(app):
             assert saved['ui']['layout_preset_overrides'][base]['grid_edited'] is True
         finally:
             page.close()
-            window.close()
-            app.processEvents()
+            close_grid_window(window)
         reopened_states = [(saved, cells)]
         automatic['settings'][key] = False
         reopened_states.append((automatic, layouts.even_cells(size, size)))
@@ -856,8 +859,7 @@ def check_custom_grid_inheritance(app):
                     restored.layout_presets.select_builtin(base)
                     assert restored.wall.snap_grid.cells()[:6] == source[2]
             finally:
-                restored.close()
-                app.processEvents()
+                close_grid_window(restored)
     print('PASS: inherited geometry, compact reset, setting persistence and editor precedence for custom grids')
 
 
@@ -1011,8 +1013,7 @@ def check_aspect_grid_wall(app):
         assert panes.dock_floating_tab(panel, point)
         assert panel.geometry() == expected and set(panes.bindings()) == {grid.cells().index((0, 3, 1, 1))}
     finally:
-        window.close()
-        app.processEvents()
+        close_grid_window(window)
 
 
 def check_snap_grid_collision_geometry():
@@ -1073,8 +1074,7 @@ def check_full_snap_grid_swaps(app):
                 assert source.geometry() == destination_rect and destination.geometry() == source_rect
                 assert grid.cells() == before
         finally:
-            window.close()
-            app.processEvents()
+            close_grid_window(window)
 
 
 def check_auto_portrait_owner_on_layout_switch(app):
@@ -1103,8 +1103,7 @@ def check_auto_portrait_owner_on_layout_switch(app):
             saved = json.loads(json.dumps(window.current_state()))
             assert saved['ui']['snap_grid_auto_portraits'] == {layout: {'0': '801'}}
         finally:
-            window.close()
-            app.processEvents()
+            close_grid_window(window)
 
         for legacy in (False, True):
             state = deepcopy(saved)
@@ -1123,8 +1122,7 @@ def check_auto_portrait_owner_on_layout_switch(app):
                 assert wall.layout_control.cell_of(second) == (0, 1, 2, 1)
                 assert not wall.snap_grid.auto_portrait_state()
             finally:
-                restored.close()
-                app.processEvents()
+                close_grid_window(restored)
     print('PASS: automatic tall cells follow their owners; manual and legacy sizes survive layout changes')
 
 
@@ -1264,8 +1262,7 @@ def check_portrait_live_defaults(app):
             assert all(action.data() != 'portrait_footprint' for action in menu.actions())
             menu.deleteLater()
         finally:
-            window.close()
-            app.processEvents()
+            close_grid_window(window)
 
         room = dict(room_id='811', uname='竖屏直播', live=True, live_start_ts=123)
         window = MainWindow([room], [], layout_id=layout_id, state={
@@ -1386,8 +1383,7 @@ def check_portrait_live_defaults(app):
         finally:
             release.set()
             session.cancel()
-            window.close()
-            app.processEvents()
+            close_grid_window(window)
 
 
 def main():
