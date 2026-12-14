@@ -4,6 +4,10 @@ from dataclasses import replace
 from .free_layout_adjust import intersects, projected
 
 
+def is_wall_covered(tile):
+    return getattr(tile, '_wall_covered', False) is True
+
+
 class WallZoom:
     def __init__(self, wall):
         self.wall = wall
@@ -34,6 +38,8 @@ class WallZoom:
             player = host.players.get(widget)
             if player is not None:
                 player.set_muted(covered or widget.muted or bool(getattr(host, '_match_sync_active', False)))
+            if review := getattr(widget, '_replay_view', None):
+                review.sync_audio()
             if not covered and widget in widgets.values():
                 widget.show()
         for widget in hidden:
