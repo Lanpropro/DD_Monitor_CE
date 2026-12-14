@@ -2587,6 +2587,19 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertIn(key.replace('landscape', 'portrait'), w.layout_presets.free.applied)
             w.sidebar._picker.close()
 
+    def test_smaller_preset_keeps_visible_main_then_top_video_instead_of_slot_numbers(self):
+        host = self.host(4, '2x2')
+        key, _, _ = self.save_design(host, [
+            Pane('画面', 1, (650, 660, 1000, 1000)),
+            Pane('画面', 2, (650, 0, 1000, 330)),
+            Pane('画面', 3, (650, 330, 1000, 660)),
+            Pane('画面', 4, (0, 0, 650, 1000)),
+        ])
+        self.assertTrue(host.layout_presets.apply(key))
+        first, second, third, main = host.wall.tiles
+        host._on_layout_changed('1x2')
+        self.assertEqual(host.wall.tiles, [main, second])
+
     def test_saved_menu_applies_sixteen_players_and_linked_chat(self):
         w = self.host(16, '4x4')
         wall = w.wall

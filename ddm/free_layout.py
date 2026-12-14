@@ -76,6 +76,14 @@ def primary_video(panes):
             return winner
 
 
+def visual_order(panes, occupied=None):
+    """Prefer an unambiguous main video, then read rows without using hidden slot IDs."""
+    main = primary_video(panes)
+    return sorted(range(len(panes)), key=lambda i: (
+        occupied is not None and panes[i].kind == '画面' and panes[i].number not in occupied,
+        i != main, panes[i].box[1], panes[i].box[0]))
+
+
 def blank():
     return {direction: [] for direction in DIRECTIONS}
 

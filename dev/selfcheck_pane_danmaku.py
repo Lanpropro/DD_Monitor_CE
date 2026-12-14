@@ -1691,6 +1691,8 @@ class PaneDanmakuTests(unittest.TestCase):
 
     def test_multiple_panes_share_clients_and_route_messages_status_and_sc(self):
         window = self.wall_window()
+        # This scenario routes a replacement stream into the same bound slot.
+        window.settings['pane_danmaku_follows_room'] = False
         wall, panes = window.wall, window.wall.pane_danmaku
         first, second = wall.tiles[:2]
         window.configure_wall_panes({2: first, 3: first})
@@ -2373,6 +2375,7 @@ class PaneDanmakuTests(unittest.TestCase):
 
     def test_rectangular_merges_never_cover_unrelated_cells_and_follow_source_changes(self):
         window = self.wall_window()
+        window.settings['pane_danmaku_follows_room'] = False
         wall, panes = window.wall, window.wall.pane_danmaku
         window._on_layout_changed('3x3')
         first, second = wall.tiles[:2]

@@ -4,7 +4,7 @@ from dataclasses import replace
 from PySide6.QtCore import QRect, QSize
 
 from . import layouts, resize_layout, room_presets, snap_grid
-from .free_layout import MIN_EDGE, SIZE, Pane, new_numbers, primary_video
+from .free_layout import MIN_EDGE, SIZE, Pane, new_numbers, visual_order
 
 
 def preset_shape(base, ratios):
@@ -25,13 +25,6 @@ def preset_shape(base, ratios):
             for index, r in cells.items()]
 
 
-def _order(panes, occupied=None):
-    main = primary_video(panes)
-    return sorted(range(len(panes)), key=lambda i: (
-        occupied is not None and panes[i].kind == '画面' and panes[i].number not in occupied,
-        i != main, panes[i].box[1], panes[i].box[0]))
-
-
 def _fit(box, area, lock):
     left, top, right, bottom = area
     x, y, r, b = tuple(origin + round(value * extent / SIZE)
@@ -46,7 +39,7 @@ def _fit(box, area, lock):
 def arrange(panes, selected, shape, area, *, typed=False, occupied=None):
     """Keep stable pane numbers so surviving video widgets never change rooms."""
     source = [p for i, p in enumerate(panes) if i in selected]
-    available = [source[i] for i in _order(source, occupied)]
+    available = [source[i] for i in visual_order(source, occupied)]
     fresh = new_numbers(panes, shape)
     last_group = max((p.group for p in panes), default=0)
     saved_groups = sorted({p.group for p in shape if typed and p.group})
@@ -54,7 +47,7 @@ def arrange(panes, selected, shape, area, *, typed=False, occupied=None):
     default_group = last_group + 1 if len(shape) > 1 and not groups else 0
     placed = []
     bindings = {}
-    for index in _order(shape):
+    for index in visual_order(shape):
         slot = shape[index]
         old = next((p for p in available if not typed or p.kind == slot.kind), None)
         if old:
