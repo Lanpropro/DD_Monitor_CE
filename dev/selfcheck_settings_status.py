@@ -728,6 +728,7 @@ def main() -> None:
     assert edits["solo"].keySequence().toString() == "Alt+M"
 
     target, other = window.wall.tiles[0], window.wall.tiles[1]
+    target.set_video_active(True)
     target.set_muted(False)
     other.set_muted(True)
 
@@ -747,13 +748,12 @@ def main() -> None:
         other.set_muted(False)
         press(Qt.Key_M, Qt.AltModifier)
         assert other.muted is True, "Alt+M 每次都要把别的路压成静音"
-    # 鼠标不在任何格子上：Alt+M 等于「全部静音」
+    # 鼠标不在任何格子上时，Alt+M 保留各路原有声音。
     with mock.patch.object(window, "_tile_under_cursor", return_value=None):
         target.set_muted(False)
         other.set_muted(False)
         press(Qt.Key_M, Qt.AltModifier)
-        print(f"  鼠标不在画面上按 Alt+M：全静音={target.muted and other.muted}")
-        assert target.muted is True and other.muted is True
+        assert not target.muted and not other.muted
 
     print("\n=== 9b. 鼠标压在画面上时，也要认得出是哪一格 ===")
     # 画面区是 VLC 的原生窗口，不是 Qt 控件：以前用 QApplication.widgetAt 找格子，

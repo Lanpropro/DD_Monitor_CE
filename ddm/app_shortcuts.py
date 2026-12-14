@@ -431,18 +431,12 @@ class AppShortcuts(QObject):
             target.cycle_audio()
 
     def toggle_solo_audio(self) -> None:
-        """Alt+M：只让鼠标悬停的那一路有声，其他格子一律静音。
-
-        鼠标不在任何格子上时等于「全部静音」——这也是想安静下来时最顺手的按法。
-        """
+        """Alt+M 只保留指针下画面的声音。没有画面时保留各路原有状态。"""
         host = self.host
         target = host._tile_under_cursor()
-        if target is not None and not target.room.get("room_id"):
-            target = None
+        if target is None or not target.room.get("room_id") or not target._player_active:
+            return
         for tile in host.wall.tiles:
             tile.set_muted(tile is not target)
-        if target is not None:
-            print(f"[快捷键] 只保留 {target.room.get('uname')} 的声音",
-                  file=sys.stderr, flush=True)
-        else:
-            print("[快捷键] 全部静音", file=sys.stderr, flush=True)
+        print(f"[快捷键] 只保留 {target.room.get('uname')} 的声音",
+              file=sys.stderr, flush=True)
