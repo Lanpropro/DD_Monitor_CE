@@ -132,6 +132,15 @@ class ProjectWorkflowTests(unittest.TestCase):
         self.assertIn('git diff --name-status <上游> <日常>', release)
         self.assertIn('业务代码与回归测试', release)
         self.assertIn('docs/releases/README.md#本轮遗漏核对', template)
+        for guide in (agents, contributing, template):
+            self.assertIn('仅进日常版或 PR 未合并时标为「待集成」', guide)
+            self.assertIn('远端合入 SHA', guide)
+        self.assertIn('git worktree list', release)
+        self.assertIn('import_follows=True', release)
+        runner = (ROOT / 'run.cmd').read_text(encoding='utf-8')
+        follow = runner.split('\n:followImportCheck\n', 1)[1].split('\n:', 1)[0]
+        self.assertLess(follow.index('QT_QPA_PLATFORM=windows'),
+                        follow.index('selfcheck_platform_reauthentication.py'))
 
     def test_results_keep_only_final_deliverables(self):
         source = (ROOT / 'docs/development/workspace-maintenance.md').read_text(encoding='utf-8')
