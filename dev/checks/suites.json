@@ -15,7 +15,21 @@
   },
   "smoke": {
     "mode": "offline",
-    "description": "轻量功能冒烟：设置、通知、布局、弹幕发送与插件接口；离屏、隔离数据",
+    "description": "普通 PR 核心离屏检查，另按改动选择专项",
+    "scripts": [
+      "selfcheck_general_settings",
+      "selfcheck_window_layout",
+      "selfcheck_playback_controls",
+      "selfcheck_stream_playback",
+      "selfcheck_room_status_controller",
+      "selfcheck_notification_center",
+      "selfcheck_bili_viewing",
+      "selfcheck_plugin_contract"
+    ]
+  },
+  "regression": {
+    "mode": "offline",
+    "description": "发布前完整离屏回归，保留原有功能和诊断覆盖",
     "scripts": [
       "selfcheck_general_settings",
       "selfcheck_media_sources",

@@ -93,9 +93,9 @@ def check_preview_alignment(app):
 def main():
     app = QApplication(sys.argv)
 
-    def wait_panel_downloads(panel):
+    def wait_downloads(owner):
         deadline = time.monotonic() + 5
-        while panel.document_control._emoticon_downloads:
+        while owner.emoticons.pending:
             assert time.monotonic() < deadline
             QTest.qWait(20)
 
@@ -318,23 +318,14 @@ def main():
             assert renderer._image_heights[0] == renderer._image_heights[1] < 112
         # Exercise both real worker paths without network, including retry after failure.
         failed = "https://example.invalid/retry.png"
-        with patch("ddm.images.load_pixmap", return_value=None):
-            overlay._ensure_emoticon(failed)
-            worker = overlay._emoticon_loaders[failed]
-            assert worker.wait(2000)
-            QTest.qWait(30)
-            assert failed not in overlay._emoticon_loaders
-            panel._ensure_emoticon(failed)
-            wait_panel_downloads(panel)
-            assert failed not in panel._images
-        with patch("ddm.images.load_pixmap", return_value=pixmap):
-            overlay._ensure_emoticon(failed)
-            assert overlay._emoticon_loaders[failed].wait(2000)
-            QTest.qWait(30)
-            assert failed in overlay._images
-            panel._ensure_emoticon(failed)
-            wait_panel_downloads(panel)
-            assert failed in panel._images
+        for result in (None, pixmap.toImage()):
+            with patch("ddm.images.load_chat_image", return_value=result):
+                overlay._ensure_emoticon(failed)
+                panel._ensure_emoticon(failed)
+                wait_downloads(overlay)
+                wait_downloads(panel.document_control)
+                assert (failed in overlay._images) == (result is not None)
+                assert (failed in panel._images) == (result is not None)
     finally:
         host.close()
     print("PASS: parser, Unicode, inline/single emotes, fallback, HTML escaping, both views, resize and clear")

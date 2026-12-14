@@ -282,7 +282,7 @@ def check_quick_occlusion(app):
 def check_quick_surface_recovery(app):
     from ddm.video_danmaku_quick import QuickDanmakuLayer
 
-    parent = Mock()
+    parent = Mock(spec=QWidget)
     parent.width.return_value, parent.height.return_value = 800, 450
     parent.mapToGlobal.return_value = QPoint(120, 80)
     parent.isVisible.return_value = True
@@ -486,11 +486,11 @@ def check_initial_background_raster(app):
     original = CommentRaster._render_content
     entered, release = threading.Event(), threading.Event()
     threads = []
-    def blocked(renderer, *args):
+    def blocked(renderer, *args, **kwargs):
         threads.append(QThread.currentThread())
         entered.set()
         assert release.wait(5), 'Initial raster worker timed out'
-        return original(renderer, *args)
+        return original(renderer, *args, **kwargs)
     def wait_entered():
         deadline = time.perf_counter() + 3
         while not entered.is_set():
@@ -602,9 +602,9 @@ def check_resize_rebuild_coalescing(app):
         progress = (overlay.width()-comment.x)/(overlay.width()+comment.image.width()/comment.image.devicePixelRatioF())
         threads = []
         original = CommentRaster._render_content
-        def paint(renderer, *args):
+        def paint(renderer, *args, **kwargs):
             threads.append(QThread.currentThread())
-            return original(renderer, *args)
+            return original(renderer, *args, **kwargs)
         with patch.object(CommentRaster, '_render_content', paint), \
                 patch.object(overlay, '_render_content', wraps=overlay._render_content) as gui_render:
             for width, height in ((720, 420), (1200, 800), (1000, 700), (960, 540)):
@@ -632,10 +632,10 @@ def check_resize_rebuild_coalescing(app):
             assert render.call_count == 1, 'Explicit settings must consume pending resize work'
         # A completed old job must not overwrite a newer size or block GUI events.
         entered, release = threading.Event(), threading.Event()
-        def blocked(renderer, *args):
+        def blocked(renderer, *args, **kwargs):
             entered.set()
             assert release.wait(5), 'Worker release timed out'
-            return original(renderer, *args)
+            return original(renderer, *args, **kwargs)
         with patch.object(CommentRaster, '_render_content', blocked):
             overlay.resize(1100, 650)
             app.processEvents()
@@ -682,11 +682,11 @@ def check_resize_rebuild_coalescing(app):
         overlay.set_paused(True)
         entered.clear()
         release.clear()
-        def blocked_rich(renderer, *args):
+        def blocked_rich(renderer, *args, **kwargs):
             if QThread.currentThread() != app.thread():
                 entered.set()
                 assert release.wait(5)
-            return original(renderer, *args)
+            return original(renderer, *args, **kwargs)
         with patch.object(CommentRaster, '_render_content', blocked_rich):
             overlay.resize(1200, 700)
             app.processEvents()

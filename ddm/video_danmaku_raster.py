@@ -1,10 +1,9 @@
 """video danmaku raster; VideoDanmaku retains comment state, timers and Qt ownership."""
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPixmap, QRegion
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtWidgets import QPushButton, QWidget
 from .danmaku_content import has_unicode_emoji, uses_emoji_scale
 from .danmaku_raster import CommentRaster, CommentRasterJob
-from .images import AvatarLoader
 
 
 class VideoDanmakuRaster:
@@ -53,17 +52,8 @@ class VideoDanmakuRaster:
 
     def ensure_emoticon(self, url: str) -> None:
         host = self.host
-        if url in host._images or url in host._emoticon_loaders or len(host._emoticon_loaders) >= 16:
-            return
-        # The app owns downloads so removing a tile cannot destroy a running thread.
-        app = QApplication.instance()
-        loader = AvatarLoader({url: url}, app, subdir="emoticons", diagnostic_source="video-emoticon")
-        host._emoticon_loaders[url] = loader
-        loader.loaded.connect(host._on_emoticon_loaded)
-        loader.finished.connect(lambda: host._emoticon_loaders.pop(url, None))
-        loader.finished.connect(loader.deleteLater)
-        app.aboutToQuit.connect(loader.wait)
-        loader.start()
+        if url not in host._images and len(host.emoticons.pending) < 16:
+            host.emoticons.request(url)
 
     def on_emoticon_loaded(self, url: str, pixmap) -> None:
         host = self.host
@@ -71,7 +61,7 @@ class VideoDanmakuRaster:
             return
         if len(host._images) >= 128 and url not in host._images:
             host._images.pop(next(iter(host._images)))
-        host._images[url] = pixmap.toImage()
+        host._images[url] = pixmap if isinstance(pixmap, QImage) else pixmap.toImage()
         if any(url == image_url for comment in host.comments for _, image_url in comment.runs):
             host._queue_comment_raster()
 

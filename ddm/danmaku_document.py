@@ -12,7 +12,7 @@ from PySide6.QtGui import (
 from . import motion, theme
 from .danmaku_content import EMOJI_FONT, content_html, content_runs, scaled_emoticon_height, uses_emoji_scale
 from .danmaku_format import (_brightness, _medal_chip, _escape)
-from .image_workers import panel_emoticon_pool, queue_panel_emoticon
+from .image_workers import ChatImageRequests
 
 
 def _text_ink_center(font):
@@ -82,12 +82,7 @@ class DanmakuDocument:
         self._inline_images = None
         self._loaded_emoticons = set()
         self._emoticon_blocks = {}
-        self._emoticon_pool = panel_emoticon_pool()
-        self._emoticon_downloads = {}
-        self._emoticon_results = QTimer(host)
-        self._emoticon_results.setInterval(40)
-        self._emoticon_results.timeout.connect(self._collect_emoticon_results)
-        host.destroyed.connect(self._cancel_emoticon_downloads)
+        self.emoticons = ChatImageRequests(host, 'emoticons', self.on_emoticon_loaded)
         self._emoticon_refresh = QTimer(host)
         self._emoticon_refresh.setSingleShot(True)
         self._emoticon_refresh.setInterval(16)
@@ -333,24 +328,8 @@ class DanmakuDocument:
         host._restore_scroll_state(scroll_state)
 
     def ensure_emoticon(self, url: str) -> None:
-        if url in self.host._images or url in self._emoticon_downloads:
-            return
-        self._emoticon_downloads[url] = queue_panel_emoticon(self._emoticon_pool, url)
-        if not self._emoticon_results.isActive():
-            self._emoticon_results.start()
-
-    def _collect_emoticon_results(self) -> None:
-        for url, future in tuple(self._emoticon_downloads.items()):
-            if future.done():
-                del self._emoticon_downloads[url]
-                self.on_emoticon_loaded(url, future.result())
-        if not self._emoticon_downloads:
-            self._emoticon_results.stop()
-
-    def _cancel_emoticon_downloads(self) -> None:
-        for future in self._emoticon_downloads.values():
-            future.cancel()
-        self._emoticon_downloads.clear()
+        if url not in self.host._images:
+            self.emoticons.request(url)
 
     def on_emoticon_loaded(self, url: str, image) -> None:
         host = self.host
