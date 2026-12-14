@@ -171,7 +171,7 @@ class AppShortcuts(QObject):
                 if free:
                     handled = (not event.buttons() and
                                self._free_wheel(watched, point, step, bool(height_step)))
-                elif height_step and snap_grid.resize_danmaku_at(point, height_step):
+                elif height_step and snap_grid.resize_danmaku_at(point, -height_step):
                     handled = True
                 else:
                     tile = next((tile for tile in host.wall.visible_tiles() if tile.geometry().contains(point)), None)

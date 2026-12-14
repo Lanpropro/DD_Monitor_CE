@@ -937,9 +937,9 @@ def check_aspect_grid_wall(app):
         assert preview._rectangles(base)[0] == video.geometry()
         assert preview._rectangles(preview.defaults)[2] == units[2]
         preview.deleteLater()
-        alt_wheel(panel, 120)
-        assert snap_grid_moves.bounds([grid.cells()[i] for i in members]) == (0, 2, 3, 1)
         alt_wheel(panel, -120)
+        assert snap_grid_moves.bounds([grid.cells()[i] for i in members]) == (0, 2, 3, 1)
+        alt_wheel(panel, 120)
         assert all(grid.cells()[i] == base[i] for i in (0, *members))
         # The drop itself makes this column ineligible. Its preview must use the new widths.
         mime = QMimeData()
@@ -978,10 +978,12 @@ def check_aspect_grid_wall(app):
         bottom = grid.cells().index((3, 0, 1, 1))
         window.configure_wall_panes({bottom: -1})
         single, = panes.rendered()
-        alt_wheel(single, 120)
-        assert grid.cells()[bottom][2:] == (2, 1)
+        original = single.geometry()
         alt_wheel(single, -120)
-        assert grid.cells()[bottom][2:] == (1, 1)
+        assert grid.cells()[bottom] == (2, 0, 2, 1)
+        alt_wheel(single, 120)
+        assert grid.cells()[bottom] == (3, 0, 1, 1)
+        assert single.geometry() == original
         window.configure_wall_panes({})
         assert grid.drag_units()[0].top() > wall._corner_area().top()
         window.settings['inherit_custom_grid_layout'] = True

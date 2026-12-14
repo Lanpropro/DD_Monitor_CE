@@ -1985,11 +1985,20 @@ class PaneDanmakuTests(unittest.TestCase):
                     self.app.sendEvent(panel, event)
                     self.assertTrue(event.isAccepted())
 
-                wheel(120)
+                before = [grid.cells()[i] for i in members]
+                wheel(-120)
                 expected = [(0, chat_column, 2, 1), (2, chat_column, 1, 1)] if size == 3 else [
                     (1, chat_column, 1, 1), (2, chat_column, 2, 1)]
                 self.assertEqual([grid.cells()[i] for i in members], expected)
-                wheel(-120)
+                if size == 4:
+                    # Lower edge is full. Grow from the top and retrace both steps.
+                    wheel(-120)
+                    self.assertEqual([grid.cells()[i] for i in members],
+                                     [(0, chat_column, 2, 1), (2, chat_column, 2, 1)])
+                    wheel(120)
+                    self.assertEqual([grid.cells()[i] for i in members], expected)
+                wheel(120)
+                self.assertEqual([grid.cells()[i] for i in members], before)
                 self.assertEqual(snap_grid.validate(size, grid.cells()), grid.cells())
                 self.assertEqual(panes.rendered(), [panel])
                 self.assertIs(panes.target(panel), video)

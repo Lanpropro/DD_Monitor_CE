@@ -47,6 +47,7 @@ class WallSnapGrid:
         self._pending_drops = {}
         self._auto_portraits = {}
         self._resize_steps = defaultdict(snap_grid.ResizeSteps)
+        self._chat_growth = defaultdict(dict)
         if isinstance(auto_portraits, dict):
             for base, owners in auto_portraits.items():
                 size = layouts.snap_grid_size(base)
@@ -63,6 +64,7 @@ class WallSnapGrid:
     def clear_resize_state(self, base):
         self._auto_portraits.pop(base, None)
         self._resize_steps.pop(base, None)
+        self._chat_growth.pop(base, None)
 
     def set_cells(self, cells):
         base = self.wall.layout_id
@@ -73,6 +75,10 @@ class WallSnapGrid:
         self.wall._layout_ratios[base] = {'grid': list(cells)}
         if steps := self._resize_steps.get(base):
             steps.retain(cells)
+        history = self._chat_growth.get(base, {})
+        for members, path in list(history.items()):
+            if any(cells[i] != rect for i, rect in path[-1].items()):
+                del history[members]
 
     def restore_vacated_portrait_cells(self):
         """An automatically tall slot belongs to the room that earned that shape."""
@@ -315,7 +321,22 @@ class WallSnapGrid:
                 continue
             cells = self.cells()
             members = panes.cells_for(index)
-            resized = snap_grid_moves.resize_chat(self.size, cells, members, step, self.occupied())
+            # Growth can use either edge. Undo only this group's last footprint,
+            # preserving other rooms and the individual cells of a merged panel.
+            history = self._chat_growth[self.wall.layout_id]
+            current = {i: cells[i] for i in members}
+            path = history.get(members)
+            if not path or path[-1] != current:
+                path = [current]
+            occupied = self.occupied()
+            if step < 0 and len(path) > 1:
+                result = snap_grid_moves.apply(self.size, cells, path[-2], occupied)
+                if result is not None:
+                    self._commit(result)
+                    if len(path) > 2:
+                        history[members] = path[:-1]
+                return True
+            resized = snap_grid_moves.resize_chat(self.size, cells, members, step, occupied)
             if resized is not None:
                 result, removed = resized
                 if removed:
@@ -328,6 +349,8 @@ class WallSnapGrid:
                     self.wall.paneConfigurationChanged.emit()
                 else:
                     self._commit(result)
+                    if step > 0:
+                        history[members] = [*path, {i: result[i] for i in members}]
             return True
         return False
 

@@ -218,8 +218,10 @@ class WallLayout:
         if cell in zoom.layers:
             return True
         panel = wall.pane_danmaku.panels.get(cell)
-        if panel is not None and (not height_only or panel in wall.pane_danmaku.floating):
-            return False
+        if panel is not None:
+            if not height_only or panel in wall.pane_danmaku.floating:
+                return False
+            step = -step  # Chat extends on wheel-down, opposite to video height.
         area = wall._corner_area()
         previous = wall.free_page
         page = self.free_presentation(area)

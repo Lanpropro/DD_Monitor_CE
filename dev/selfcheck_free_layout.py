@@ -3008,6 +3008,28 @@ class PlaybackWallTests(unittest.TestCase):
         editor.cancel()
         self.assertEqual(path.read_bytes(), original)
 
+    def test_live_chat_wheel_down_grows_and_up_restores_bottom_edge(self):
+        host = self.host(1, '2x2')
+        panes = [Pane('画面', 1, (0, 0, 600, 1000)), Pane('弹幕', 1, (600, 500, 1000, 1000), 1)]
+        key, _, _ = self.save_design(host, panes)
+        self.assertTrue(host.layout_presets.apply(key))
+        editor = self.open_live_tools(host)
+        panel, = host.wall.pane_danmaku.rendered()
+        original = panel.geometry()
+        for delta in (-120, 120):
+            body = panel.body.viewport()
+            point = body.rect().center()
+            event = QWheelEvent(QPointF(point), QPointF(body.mapToGlobal(point)), QPoint(), QPoint(0, delta),
+                                Qt.NoButton, Qt.AltModifier, Qt.NoScrollPhase, False)
+            self.assertTrue(APP.sendEvent(body, event) and event.isAccepted())
+            self.assertEqual(panel.width(), original.width())
+            if delta < 0:
+                self.assertLess(panel.geometry().top(), original.top())
+                self.assertEqual(panel.geometry().bottom(), original.bottom())
+            else:
+                self.assertEqual(panel.geometry(), original)
+        editor.cancel()
+
     def test_live_windows_alt_wheel_changes_only_landscape_video_height(self):
         host = self.host(1, '2x2')
         pane = Pane('画面', 1, (100, 100, 700, 500))
