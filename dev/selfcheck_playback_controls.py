@@ -246,6 +246,50 @@ assert not any(name in sys.modules for name in (
         self.assertIn('声道：右', button.toolTip())
         self.assertIn('取消静音', button.toolTip())
 
+    def test_solo_audio_requires_a_playing_tile_under_the_cursor(self):
+        from ddm import snap_grid
+        from ddm.app_shortcuts import AppShortcuts
+        from ddm.wall_widgets import WallGrid
+
+        owner = self.owner
+        owner.settings = {}
+        owner._fullscreen_tile = None
+        rooms = [dict(room_id=str(i + 1), uname=f'fixture {i}', live=i != 2) for i in range(3)]
+        wall = owner.wall = WallGrid(rooms, 'custom_grid16', owner)
+        owner.layout().addWidget(wall)
+        owner.resize(1400, 850)
+        owner.show()
+        first, second, offline = wall.tiles[:3]
+        wall.pane_danmaku.apply({9: first})
+        first.set_video_active(True)
+        second.set_video_active(True)
+        QApplication.processEvents()
+        router = AppShortcuts(owner)
+        owner._tile_under_cursor = router.tile_under_cursor
+        cells = snap_grid.geometry(wall.snap_grid.size, wall._cells(), wall._corner_area(), wall.grid.spacing())
+        gap = QPoint(first.geometry().right() + 1, first.geometry().center().y())
+        panel = wall.pane_danmaku.panels[9]
+        first.set_muted(False)
+        second.set_muted(True)
+        changes = []
+        for tile in wall.tiles:
+            tile.muteToggled.connect(lambda room, muted: changes.append(muted))
+        for case, point in [('empty', cells[3].center()), ('gap', gap),
+                            ('chat', panel.geometry().center()), ('offline', offline.geometry().center()),
+                            ('outside', QPoint(-1, -1))]:
+            with self.subTest(case=case), patch('ddm.app_shortcuts.QCursor.pos', return_value=wall.mapToGlobal(point)):
+                router.toggle_solo_audio()
+                self.assertEqual(changes, [])
+                self.assertEqual((first.muted, second.muted), (False, True))
+
+        with patch('ddm.app_shortcuts.QCursor.pos', return_value=second.mapToGlobal(second.rect().center())):
+            second.set_video_active(False)
+            router.toggle_solo_audio()
+            self.assertEqual(changes, [])
+            second.set_video_active(True)
+            router.toggle_solo_audio()
+            self.assertEqual((first.muted, second.muted), (True, False))
+
     def test_playback_wheel_steps_follow_settings_across_windows(self):
         from ddm.app_shortcuts import AppShortcuts
         from ddm.picture_in_picture_audio import AudioRow

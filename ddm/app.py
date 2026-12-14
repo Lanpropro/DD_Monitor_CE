@@ -1689,10 +1689,6 @@ class MainWindow(QMainWindow):
         return self.shortcut_control.cycle_audio_under_cursor()
 
     def _toggle_solo_audio(self) -> None:
-        """Alt+M：只让鼠标悬停的那一路有声，其他格子一律静音。
-
-        鼠标不在任何格子上时等于「全部静音」——这也是想安静下来时最顺手的按法。
-        """
         return self.shortcut_control.toggle_solo_audio()
 
 
