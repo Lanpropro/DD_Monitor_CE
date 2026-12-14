@@ -51,6 +51,11 @@ class IntimacyWatchTask:
     current: int | None
     limit: int | None
 
+    @property
+    def complete(self) -> bool:
+        return self.done or (self.current is not None and self.limit is not None
+                             and self.current >= self.limit)
+
 
 @dataclass(frozen=True)
 class IntimacyDanmakuTask:
@@ -58,6 +63,11 @@ class IntimacyDanmakuTask:
     current: int | None
     limit: int | None
     lighting: bool = False
+
+    @property
+    def complete(self) -> bool:
+        return self.done or (self.current is not None and self.limit is not None
+                             and self.current >= self.limit)
 
 
 @dataclass(frozen=True)

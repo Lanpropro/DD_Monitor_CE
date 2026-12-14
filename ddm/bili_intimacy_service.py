@@ -39,13 +39,13 @@ def _error_text(error: Exception) -> str:
     return (text or type(error).__name__)[:220]
 
 
-def _round_text(label: str, task, *, tight: bool = False) -> str:
+def _round_text(label: str, task) -> str:
     if task is None:
         return f'{label} —'
-    if task.current is not None and task.limit is not None:
-        return f'{label} {task.current}/{task.limit}' + ('' if tight else ' 轮')
-    if task.done:
+    if task.complete:
         return f'{label} 已完成'
+    if task.current is not None and task.limit is not None:
+        return f'{label} {task.current}/{task.limit}'
     return f'{label} —'
 
 
@@ -62,7 +62,7 @@ def _like_text(like, *, tight: bool = False) -> str:
 def summarize_progress(progress: IntimacyProgress) -> tuple[str, str, str]:
     """Return full, short and tight text for a loaded task snapshot.
 
-    The tight variant drops units and per-round like counts so watch, danmaku
+    The tight variant drops per-round like counts so watch, danmaku
     and the like completion state still fit on narrower tiles.
     """
     if not progress.is_lighted:
@@ -96,8 +96,8 @@ def summarize_progress(progress: IntimacyProgress) -> tuple[str, str, str]:
     like = _like_text(progress.like)
     detail = f'{watch} · {danmaku} · {like}'
     tight = ' · '.join((
-        _round_text('观看', progress.watch, tight=True),
-        _round_text('弹幕', progress.danmaku, tight=True),
+        _round_text('观看', progress.watch),
+        _round_text('弹幕', progress.danmaku),
         _like_text(progress.like, tight=True),
     ))
     return f'亲密度任务  {detail}', detail, tight
