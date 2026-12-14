@@ -519,8 +519,12 @@ def check_snap_grid_and_other_presets(app):
                 assert (guide.units, guide.source, guide.action) == ((), None, 'outside')
                 assert guide.accessibleName() == '外部换位'
                 assert guide._action_timer.isActive()
-                QTest.qWait(420)
+                for _ in range(100):
+                    if not guide._action_timer.isActive():
+                        break
+                    QTest.qWait(10)
                 assert not guide._action_timer.isActive()
+                assert guide.isVisible() and guide._action_offset == 0
             image, scale = guide.grab().toImage(), guide.devicePixelRatioF()
             capsule = QPoint(expected.center().x(), expected.top() + 20)
             assert image.pixelColor(round(capsule.x() * scale), round(capsule.y() * scale)).alpha() > 200
