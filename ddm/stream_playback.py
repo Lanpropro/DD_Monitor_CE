@@ -12,6 +12,10 @@ from .tile_widgets import Tile
 from .wall_quality import WallQualityRequest, allows_wall_quality
 
 
+def _wall_covered(tile):
+    return getattr(tile, '_wall_covered', False) is True
+
+
 class StreamPlayback:
     def __init__(self, host):
         self.host = host
@@ -401,7 +405,7 @@ class StreamPlayback:
         player.set_volume_normalization(bool(host.settings.get("volume_normalization", False)), host.settings.get('volume_normalization_curve'))
         player.set_volume(int(tile.volume))
         player.set_audio_channel(int(tile.audio_channel))
-        player.set_muted(tile.muted or bool(getattr(host, "_match_sync_active", False)))
+        player.set_muted(tile.muted or _wall_covered(tile) or bool(getattr(host, "_match_sync_active", False)))
         player.set_live_catchup_enabled(tile.state_control.live_catchup_enabled(host.settings))
         # 把这一路的取流结果记在格子和播放器上：插件（录像等）要拿它去拉同一路流；
         # 播放器上那份是给「秒切」用的 —— 画面搬走时取流结果跟着一起走。
@@ -675,7 +679,7 @@ class StreamPlayback:
             if host._closing:
                 return
             for tile, player in host.players.items():
-                player.set_muted(tile.muted)
+                player.set_muted(tile.muted or _wall_covered(tile))
             for tile, (room_id, paused) in saved.items():
                 if (tile.isVisible() and room_id == str(tile.room.get("room_id") or "")
                         and tile.room.get("live")):
@@ -699,7 +703,7 @@ class StreamPlayback:
             if getattr(host, "_match_sync_active", False):
                 continue
             player = host.players.get(tile)
-            if tile.isVisible():
+            if tile.isVisible() or _wall_covered(tile):
                 if start_visible and player is None and tile.room.get("live"):
                     host.start_tile(tile)
             else:
@@ -817,7 +821,7 @@ class StreamPlayback:
         tile = host._sender_tile() or host._tile_of(str(room.get("room_id")))
         player = host.players.get(tile) if tile is not None else None
         if player is not None:
-            player.set_muted(muted or bool(getattr(host, "_match_sync_active", False)))
+            player.set_muted(muted or _wall_covered(tile) or bool(getattr(host, "_match_sync_active", False)))
         host._save_timer.start()       # 静音也是格子状态，和音量一起记住
 
     def audit_audio(self) -> None:
@@ -827,7 +831,8 @@ class StreamPlayback:
         for tile in host.wall.tiles:
             player = host.players.get(tile)
             if player is not None and tile.room.get("room_id"):
-                player.sync_audio(int(tile.volume), bool(tile.muted or suspended), int(tile.audio_channel))
+                player.sync_audio(int(tile.volume), bool(tile.muted or suspended or _wall_covered(tile)),
+                                  int(tile.audio_channel))
 
     def on_reload(self, room: dict) -> None:
         host = self.host

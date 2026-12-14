@@ -478,6 +478,8 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, lambda: self.plugins.emit(plugin_api.EVENT_STARTED))
 
         QTimer.singleShot(0, self._start_startup_tiles)
+        if layout_ui.get('drawing_session'):
+            QTimer.singleShot(0, self, self.layout_presets.restore_drawing)
         # 封面和头像都先用本地留的那张顶上去（纯读文件、不联网），别让卡片空着
         # 等状态轮询 —— 收起的关注栏整条只剩一个头像，更等不得
         QTimer.singleShot(120, self.load_cached_covers)
@@ -828,6 +830,7 @@ class MainWindow(QMainWindow):
                 "layout_picker_size": self.sidebar.presentation_control.layout_picker.size_state(),
                 "custom_layout_presets": self.layout_presets.state(),
                 "layout_preset_overrides": self.layout_presets.override_state(),
+                "drawing_session": self.layout_presets.drawing_session(),
                 "free_layout_pages": self.layout_presets.free.state((
                     self.wall.layout_id, self._saved_layout("landscape"), self._saved_layout("portrait"))),
                 "room_add_followed_live_only": self.room_placement.catalog.followed_live_only,
@@ -871,9 +874,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         if self._tray.handle_close(event):
             return
-        workspace = getattr(self.plugins, '_workspace_pages', None)
-        if (workspace is not None and workspace.active is not None
-                and getattr(workspace.active[1], 'drawing_draft', False) and not workspace.close_active()):
+        if not self.layout_presets.close_drawing():
             event.ignore()
             return
         instance = getattr(self, '_single_instance', None)

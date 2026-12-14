@@ -9,6 +9,7 @@ from . import theme
 from .free_layout import Pane, grid_marks
 from .free_layout_canvas import LayoutCanvas
 from .free_layout_input import DrawingWallInput
+from .free_layout_template_control import TemplateUndo
 from .tile_widgets import Tile
 from .ui import ActionButton
 
@@ -20,6 +21,7 @@ class LiveDrawingCanvas(LayoutCanvas):
         super().__init__(wall)
         self.setParent(wall)
         self.setObjectName('LiveDrawingCanvas')
+        self.expand_groups = False
         self.setMinimumSize(0, 0)
         self.setAttribute(Qt.WA_NativeWindow)
         self.setAcceptDrops(True)
@@ -45,11 +47,14 @@ class LiveDrawingCanvas(LayoutCanvas):
         region = QRegion(self.frame().toAlignedRect())
         for pane in self.panes:
             region -= QRegion(self.tile_rect(pane.box).toAlignedRect())
+        for layer in self.wall._border_interaction.zoom.layers.values():
+            region -= QRegion(self.tile_rect(layer.box).toAlignedRect())
         self.setMask(region)
         return not region.isEmpty()
 
     def mousePressEvent(self, event):
         if (event.button() == Qt.LeftButton and not self.locked and not self.tool
+                and not event.modifiers() & Qt.ControlModifier
                 and not self.style_panes and not self.pick_video and self.mask().contains(event.position().toPoint())):
             self.gap_press = event.position()
             number = max((p.number for p in self.panes if p.kind == '画面'), default=0) + 1
@@ -104,6 +109,7 @@ class LiveDrawingCanvas(LayoutCanvas):
                 for pane in self.candidate[len(self.panes):]:
                     painter.drawRoundedRect(self.tile_rect(pane.box).adjusted(1, 1, -1, -1), 5, 5)
             self.guides.paint(painter)
+            self.paint_marquee(painter)
             if self.drop_preview:
                 self.paint_drop_preview(painter)
 
@@ -139,6 +145,8 @@ class LiveWallEditing(QObject):
         self.target = None
         self.draft_tiles = ()
         self.last_page = wall.free_page
+        draft = editor.drawing_draft
+        editor.name.setText(draft.name if draft else wall.free_page.name)
         editor.pane_actions.addWidget(editor.delete)
         self.exchange = editor.button(editor.drawer.commands, '与画面格换位', self.open_exchange_menu)
         editor.pick.setText('点选画面格作为来源')
@@ -162,7 +170,7 @@ class LiveWallEditing(QObject):
                 and self.wall.picture_in_picture_tiles is None)
 
     def drag_hint(self):
-        return '拖画面移动，拖边角缩放。按住 Alt 暂停吸附。空白处可画格或拖入关注卡。'
+        return '拖画面移动或换位，拖边角缩放。Ctrl 拖边角临时放大，指向画面按 Esc 恢复。Alt 暂停吸附。'
 
     def begin_drag(self):
         # Put the grid behind the native players. A moving cutout would expose
@@ -181,7 +189,7 @@ class LiveWallEditing(QObject):
     def restore_brush(self, brush):
         if not self.editing_wall():
             return
-        if brush is not None:
+        if brush is not None and brush.kind != '模板':
             self.editor.set_brush(brush)
         elif not self.canvas.isVisible():
             self.configure_canvas()
@@ -206,12 +214,13 @@ class LiveWallEditing(QObject):
     def shown(self):
         self.wall._border_interaction.drawing = self
         QApplication.instance().installEventFilter(self.input)
-        draft = self.editor.drawing_draft
-        self.editor.name.setText(draft.name if draft else self.wall.free_page.name)
+        self.editor.host._save_timer.start()
         self.refresh()
 
     def detach(self):
         QApplication.instance().removeEventFilter(self.input)
+        if not self.editor.host._closing:
+            self.editor.host._save_timer.start()
         self.hidden()
         if self.wall._border_interaction.drawing is self:
             self.wall._border_interaction.drawing = None
@@ -219,8 +228,12 @@ class LiveWallEditing(QObject):
     def hidden(self):
         self.input.cancel()
         self.wall._cancel_border_drag()
+        self.wall._border_interaction.zoom.reset()
+        self.wall._border_interaction.displaced.clear()
         self.canvas.reset_gesture()
         self.set_handle_target(None)
+        for border in self.wall._pane_borders.values():
+            border.update()
 
     def presentation_changed(self):
         if not self.editor.isVisible():
@@ -233,6 +246,7 @@ class LiveWallEditing(QObject):
             self.hidden()
 
     def drawer_toggled(self, expanded):
+        self.editor.host._save_timer.start()
         if self.editor.isVisible() and not expanded and self.canvas.tool:
             # A hidden brush should not keep drawing chat panes on ordinary drags.
             self.refresh()
@@ -241,8 +255,10 @@ class LiveWallEditing(QObject):
         if not self.editor.isVisible() or self.wall.free_page is None:
             return
         page = self.wall.free_page
-        if page != self.last_page:
-            # Only undo edits that leave the same slots and their players in place.
+        if self.editor.templates.applying:
+            # A main-view source rebind is part of the same template undo step.
+            self.last_page = page
+        elif page != self.last_page:
             previous, self.last_page = self.last_page, page
             if [(p.kind, p.number) for p in page.panes] == [(p.kind, p.number) for p in previous.panes]:
                 self.editor.history.append(previous)
@@ -266,12 +282,14 @@ class LiveWallEditing(QObject):
             self.canvas.selected.emit(index)
             return
         selection = {index}
-        if QApplication.keyboardModifiers() & Qt.ControlModifier:
+        if not self.input.press and QApplication.keyboardModifiers() & Qt.ControlModifier:
             selection ^= self.canvas.indices
         self.editor.sync(index, selection)
 
     def selection_changed(self, index, pane):
         editor = self.editor
+        for border in self.wall._pane_borders.values():
+            border.update()
         for switch, state in ((editor.position_lock, pane and pane.locked),
                               (editor.aspect_lock, pane and pane.ratio_locked)):
             with QSignalBlocker(switch):
@@ -382,6 +400,8 @@ class LiveWallEditing(QObject):
         page = wall.free_page
         if editor.edit_collapsed:
             return
+        if self.canvas.template and len(panes) > len(page.panes) and room is None:
+            return editor.templates.commit(panes, len(self.canvas.template))
         proposed = {(p.kind, p.number): p for p in panes}
         for p in page.panes:
             if not p.allows_box(proposed[p.kind, p.number].box):
@@ -409,6 +429,9 @@ class LiveWallEditing(QObject):
             if page.collapsed is not None and candidate.collapsed is None:
                 message = '格子已加入当前墙。关注栏收起时自动排布。'
             editor.hint.setText(message)
+            if (len(candidate.panes) == len(page.panes) + 1 and primary >= 0
+                    and candidate.panes[primary].kind == '弹幕' and not candidate.panes[primary].source):
+                wall.pane_danmaku.expand_picker(primary)
         return True
 
     def delete_selected(self):
@@ -426,6 +449,9 @@ class LiveWallEditing(QObject):
 
     def undo(self):
         if not self.editor.history or self.input.press is not None:
+            return
+        if isinstance(self.editor.history[-1], TemplateUndo):
+            self.editor.templates.undo(self.editor.history[-1])
             return
         self.last_page = self.editor.history.pop()
         self.wall.layout_control.commit_free_page(self.last_page)
@@ -456,4 +482,5 @@ class LiveWallEditing(QObject):
         except (OSError, ValueError) as error:
             editor.show_save_error(f'保存预设失败 · {error}')
         else:
+            editor.templates.populate()
             editor.hint.setText('已另存为新预设' if editor.drawing_draft else '已保存当前排布到预设')

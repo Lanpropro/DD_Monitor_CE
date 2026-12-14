@@ -107,7 +107,13 @@ exit /b %errorlevel%
 
 :freeLayoutCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
-"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_free_layout
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_free_layout --timeout 300
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_wall_geometry
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_wall_templates
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_wall_sources
 exit /b %errorlevel%
 
 :liveElapsedCheck

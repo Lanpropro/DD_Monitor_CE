@@ -165,6 +165,8 @@ class GeneralSettingsPage(QWidget):
         ("default_muted", "新建格子初始静音"),
         ("audio_follows_room", "交换时声音跟随主播"),
         ("danmaku_follows_room", "交换时画面弹幕跟随主播"),
+        ("pane_danmaku_follows_room", "独立弹幕栏跟随主播"),
+        ("free_layout_zoom_keep_ratio", "临时放大遵守比例锁定"),
         ("fullscreen_solo_audio", "全屏时独享声音"),
         ("volume_normalization", "音量均衡（减小直播间音量差异）"),
         ("keep_screen_awake", "防熄屏"),
@@ -236,6 +238,10 @@ class GeneralSettingsPage(QWidget):
             box.setChecked(bool(settings.get(key, DEFAULT_SETTINGS[key])))
             if key == "danmaku_follows_room":
                 box.setToolTip("交换画面时，弹幕开关和独立样式随主播移动。关闭时，设置留在原格位。")
+            if key == "pane_danmaku_follows_room":
+                box.setToolTip("关闭后跟随格子。单独选择「跟随主画面」的弹幕栏不受影响。")
+            if key == "free_layout_zoom_keep_ratio":
+                box.setToolTip("自由绘制时按住 Ctrl 拖动边角临时放大。关闭后允许临时改变锁定的比例。")
             if key == "volume_normalization":
                 box.setToolTip("自动调整偏轻或偏响的声音；保存后应用于所有播放格子，仍可独立调节音量。")
             if key == "bili_live_catchup":
@@ -355,8 +361,10 @@ class GeneralSettingsPage(QWidget):
             ('codecs', '播放与解码', (volume_row + 1, rows['bili_live_catchup']), False),
             ('normalization', '音量均衡', (rows['volume_normalization'], row), True),
             ('display', '画面显示', (rows['wall_seamless'], rows['video_fit']), False),
-            ('exchange', '格子交换', (rows['audio_follows_room'], rows['danmaku_follows_room']), False),
-            ('custom', '自定义布局', (rows['inherit_custom_grid_layout'], rows['show_custom_grid_drag_dashes']), False),
+            ('exchange', '格子交换', (rows['audio_follows_room'], rows['danmaku_follows_room'],
+                                     rows['pane_danmaku_follows_room']), False),
+            ('custom', '自定义布局', (rows['inherit_custom_grid_layout'], rows['show_custom_grid_drag_dashes'],
+                                       rows['free_layout_zoom_keep_ratio']), False),
             ('fullscreen', '全屏行为', (), False),
             ('following', '关注列表', (0, rows['sidebar_auto_compact'], rows['sidebar_auto_compact'] + 1), False),
             ('preview', '关注卡片与预览', (rows['preview_on_hover'], rows['sidebar_compact_background']), False),
@@ -473,7 +481,8 @@ class GeneralSettingsPage(QWidget):
                 combo.setCurrentIndex(combo.findData(defaults[key]))
         if category in (None, 'wall'):
             reset_checks('wall_seamless', 'video_fit', 'audio_follows_room', 'danmaku_follows_room',
-                         'inherit_custom_grid_layout', 'show_custom_grid_drag_dashes')
+                         'inherit_custom_grid_layout', 'show_custom_grid_drag_dashes',
+                         'pane_danmaku_follows_room', 'free_layout_zoom_keep_ratio')
             self.fullscreen_close_action.setValue(defaults["fullscreen_close_action"])
         if category in (None, 'streamer_defaults'):
             reset_checks('sidebar_auto_compact', 'sidebar_compact_background', 'preview_on_hover',

@@ -1516,7 +1516,7 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertEqual((backing.room, backing.volume, backing.muted), original)
         menu = panes.create_menu(1)
         self.addCleanup(menu.deleteLater)
-        self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面'])
+        self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面', '跟随主画面'])
         next(action for action in menu.actions() if action.text() == '恢复直播画面').trigger()
         self.assertFalse(panes.panels)
         self.assertTrue(backing.isVisible())
@@ -2166,7 +2166,7 @@ class PaneDanmakuTests(unittest.TestCase):
                 def restore(cell, _point):
                     menu = panes.create_menu(cell)
                     self.addCleanup(menu.deleteLater)
-                    self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面'])
+                    self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面', '跟随主画面'])
                     menu.actions()[0].trigger()
 
                 with patch.object(panes, 'open_menu', side_effect=restore):

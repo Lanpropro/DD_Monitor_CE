@@ -199,12 +199,13 @@ def main() -> None:
     settle(app, 0.5)
     tabs = list(picker._tabs)
     print(f"  子菜单: {tabs} 当前={picker.group()}")
-    assert tabs == ["普通布局", "弹幕布局", "竖屏布局", "自定义布局"], tabs
-    assert picker.group() == "弹幕布局", "当前布局在弹幕组里，默认应该停在这一栏"
+    assert tabs == ["普通布局", "竖屏布局", "自定义布局"], tabs
+    assert picker.group() == "普通布局"
     compact_size = picker.size()
-    visible = [card.text() for card in picker._cards["弹幕布局"] if card.isVisible()]
-    print(f"  弹幕布局可见: {len(visible)} 个 -> {visible[:3]} …")
-    assert len(visible) == len(layouts.DANMAKU_LAYOUTS)
+    assert any(card.property("layoutId") == "dm_main3" and card.isChecked()
+               for card in picker._cards["普通布局"])
+    picker.set_group("竖屏布局")
+    settle(app, 0.3)
     assert not any(card.isVisible() for card in picker._cards["普通布局"])
 
     picker.set_group("普通布局")
@@ -212,13 +213,11 @@ def main() -> None:
     visible = [card.text() for card in picker._cards["普通布局"] if card.isVisible()]
     print(f"  切到普通布局：{len(visible)} 个可见，尺寸={picker.width()}x{picker.height()}"
           f"（切栏前后尺寸保持一致）")
-    assert len(visible) == len(layouts.LAYOUTS)
-    assert not any(card.isVisible() for card in picker._cards["弹幕布局"])
+    assert len(visible) == len(layouts.LAYOUTS) + 1
+    assert not any(card.isVisible() for card in picker._cards["竖屏布局"])
     assert picker._tabs["普通布局"].isChecked()
     assert picker.size() == compact_size, "切换到普通布局时弹层不能突然向屏幕外增长"
-    # 普通布局和弹幕布局沿用统一卡片尺寸，竖屏布局使用放大的竖向卡片。
-    sizes = {(card.width(), card.height())
-             for group in ("普通布局", "弹幕布局") for card in picker._cards[group]}
+    sizes = {(card.width(), card.height()) for card in picker._cards["普通布局"]}
     row_tops = sorted({card.y() for card in picker._cards["普通布局"]})
     row_heights = {card.y(): card.height() for card in picker._cards["普通布局"]}
     print(f"  卡片尺寸: {sizes} 各行 y={row_tops} 行高={sorted(set(row_heights.values()))}")

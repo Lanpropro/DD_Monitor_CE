@@ -371,7 +371,7 @@ def check_snap_grid_and_other_presets(app):
             assert len(wall.snap_grid.guide.units) == 16
 
     try:
-        for group, base in (('弹幕布局', 'dm_pair'), ('竖屏布局', 'portrait_dm2')):
+        for group, base in (('普通布局', 'main_side'), ('竖屏布局', 'portrait_bottom2')):
             editor = open_from(group, base)
             assert wall.layout_id == 'corner'
             view = editor.preview

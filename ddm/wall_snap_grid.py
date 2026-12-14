@@ -241,7 +241,8 @@ class WallSnapGrid:
             self._auto_portraits[wall.layout_id][index] = room_id
         wall._relayout_preset(apply_visibility=True)
         wall.layoutRatiosChanged.emit()
-        if any(not tile.isHidden() for tile in hidden):
+        if (any(not tile.isHidden() for tile in hidden) or
+                wall.pane_danmaku.sources.main_cells() and wall.pane_danmaku.sources.refresh()):
             wall.paneConfigurationChanged.emit()
 
     def _room_cell(self, tile):
@@ -652,3 +653,4 @@ class WallSnapGrid:
             if result != cells:
                 self._commit(result)
             self.wall.pane_danmaku.request(index, -1)
+            self.wall.pane_danmaku.expand_picker(index)

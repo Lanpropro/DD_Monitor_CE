@@ -1,5 +1,6 @@
 """Pane-border widgets and one wall's hover/drag session; layout models stay with the wall."""
 import sys
+from dataclasses import replace
 from time import perf_counter
 
 from PySide6.QtCore import QObject, QRect, QRectF, QTimer, Qt, Signal
@@ -9,6 +10,9 @@ from PySide6.QtWidgets import QApplication, QWidget
 from . import resize_layout
 from .badge_surface import BadgeSurface
 from .corner_geometry import continuous_path
+from .free_layout import SIZE
+from .free_layout_adjust import adjust, restore_vacated, shared_side, zoomed
+from .free_layout_zoom import WallZoom
 
 
 class WallPaneBorder(BadgeSurface):
@@ -37,7 +41,7 @@ class WallPaneBorder(BadgeSurface):
         free = self.wall.free_page is not None
         if getattr(self, '_free_tooltip', False) != free:
             self._free_tooltip = free
-            self.setToolTip('拖动边或角调整自由布局；按住 Shift 保持比例' if free else
+            self.setToolTip('拖动公共边界调整分隔。自由绘制中可拖边角缩放，Ctrl 临时放大，Shift 保持比例' if free else
                             '拖动边框调整大小；拖动角落等比例缩放；双击恢复相邻区域比例')
         self.targets = targets
         if not self.underMouse():
@@ -157,7 +161,8 @@ class WallPaneBorder(BadgeSurface):
 
     def _selected_for_drawing(self):
         drawing = self.wall._border_interaction.drawing
-        return drawing is not None and drawing.target is self.parentWidget()
+        return (drawing is not None and drawing.editing_wall()
+                and self.targets.get('left', (None,))[0] in drawing.canvas.indices)
 
     def _render_badge(self, painter):
         painter.setRenderHint(QPainter.Antialiasing)
@@ -247,6 +252,8 @@ class WallBorderInteraction(QObject):
         self.hover_edges = {}
         self.drag = None
         self.drawing = None
+        self.displaced = {}
+        self.zoom = WallZoom(wall)
         self.move_capture = None
         self.pending = None
         self.timer = QTimer(self)
@@ -308,13 +315,19 @@ class WallBorderInteraction(QObject):
             return
         self.cancel()
         displayed = wall.layout_control.free_presentation(area)
-        self.freePaneSelected.emit(cell)
-        if not displayed.panes[cell].can_drag(edges):
-            return
         drawing = self.drawing_active
+        if not drawing and (len(edges) != 1 or not shared_side(displayed.panes, cell, next(iter(edges)))):
+            return
+        if not displayed.panes[cell].can_drag(edges) or cell in self.zoom.layers and edges == 'move':
+            return
+        selection = self.drawing.canvas.indices if drawing else set()
+        group = set(selection) if len(selection) > 1 and cell in selection else set()
+        if not group:
+            self.freePaneSelected.emit(cell)
         self.drag = dict(border=owner, edges=edges, origin=position, cell=cell, page=displayed,
                          collapsed=displayed is not wall.free_page, area=area,
-                         candidate=None, proportional=False, bypass=False, drawing=drawing)
+                         candidate=None, proportional=False, bypass=False, drawing=drawing, group=group,
+                         zooming=cell in self.zoom.layers, layers=self.zoom.layers.copy())
         if drawing:
             self.drawing.begin_drag()
         if edges == 'move':
@@ -350,6 +363,41 @@ class WallBorderInteraction(QObject):
         if self.drag is not None and 'page' in self.drag:
             self.drag['proportional'] = bool(modifiers & Qt.ShiftModifier)
             self.drag['bypass'] = bool(modifiers & Qt.AltModifier)
+            if (self.drag['drawing'] and self.drag['edges'] != 'move'
+                    and not self.drag['group'] and modifiers & Qt.ControlModifier):
+                self.drag['zooming'] = True
+
+    def live_candidate(self, state, delta, portrait):
+        page, area, cell = state['page'], state['area'], state['cell']
+        board = page.board(area, portrait, page.aspect) if page.fitted else area
+        dx = round(delta.x() * SIZE / board.width())
+        dy = round(delta.y() * SIZE / board.height())
+        gesture = 'move' if state['edges'] == 'move' else ''.join(edge[0] for edge in state['edges'])
+        if state['zooming']:
+            keep = self.wall.window().settings.get('free_layout_zoom_keep_ratio', True)
+            panes, layer = zoomed(page.panes, state['layers'], cell, gesture, dx, dy, keep,
+                                  state['proportional'], contact=state.get('contact'))
+            self.zoom.layers = state['layers'].copy()
+            if layer is None:
+                self.zoom.layers.pop(cell, None)
+            else:
+                state.setdefault('contact', panes)
+                self.zoom.layers[cell] = layer
+        else:
+            panes, state['displaced'] = adjust(page.panes, cell, gesture, dx, dy, state['proportional'],
+                                               history=self.displaced, group=state['group'])
+        return replace(page, panes=panes)
+
+    def swap_target(self, state, point):
+        if state['edges'] != 'move' or state['group'] or not state['drawing']:
+            return None
+        cell, page = state['cell'], state['page']
+        if cell >= page.video_count:
+            return None
+        for i, tile in enumerate(self.wall.tiles[:page.video_count]):
+            if (i != cell and not page.panes[i].locked and i not in self.zoom.layers
+                    and tile.isVisible() and tile.geometry().contains(self.wall.mapFromGlobal(point))):
+                return tile
 
     def move(self, position):
         if self.drag is None:
@@ -373,19 +421,31 @@ class WallBorderInteraction(QObject):
             started = perf_counter() if capture is not None else 0
             cell, edges = state['cell'], state['edges']
             delta = position - state['origin']
-            if state['drawing']:
-                from .free_layout_snap import retain_matches, snap_drag
+            if state['drawing'] and not state['zooming'] and not state['group']:
+                from .free_layout_snap import snap_drag
                 delta = snap_drag(self.drawing.canvas, page, cell, edges, delta, state['area'],
                                   portrait, state['proportional'], state['bypass'])
-            candidate = page.resized(cell, edges, delta, state['area'], portrait, state['proportional'],
-                                     clamp=True, crossing=show_guides)
+            previous_layers = self.zoom.layers
+            if state['drawing'] and (edges != 'move' or state['group']):
+                candidate = self.live_candidate(state, delta, portrait)
+            else:
+                candidate = page.resized(cell, edges, delta, state['area'], portrait, state['proportional'],
+                                         clamp=True, crossing=show_guides)
+                if edges == 'move' and self.displaced and not show_guides and candidate:
+                    panes, state['displaced'] = restore_vacated(candidate.panes, cell, self.displaced)
+                    candidate = replace(candidate, panes=panes)
+            if (self.zoom.layers and not state['zooming'] and not (edges == 'move' and show_guides)
+                    and candidate and next(self.zoom.conflicts(candidate), None) is not None):
+                candidate = page
             state['candidate'] = candidate
             if not show_guides:
                 return
             if state['drawing']:
+                from .free_layout_snap import retain_matches
                 retain_matches(self.drawing.canvas, candidate.panes[cell].box if candidate else None)
             before_layout = perf_counter() if capture is not None else 0
-            changed = bool(candidate and candidate != state.get('preview_page', page))
+            changed = bool(candidate and (candidate != state.get('preview_page', page)
+                                          or previous_layers != self.zoom.layers))
             if changed:
                 state['preview_page'] = candidate
                 self.wall.layout_control.relayout_free(page=candidate, moving_cell=cell if edges == 'move' else None)
@@ -424,8 +484,15 @@ class WallBorderInteraction(QObject):
             capture = state.get('capture')
             started = perf_counter() if capture is not None else 0
             page = state['candidate']
-            if page and page != state['page']:
+            target = self.swap_target(state, position)
+            if target is not None:
+                self.restore_move(state)
+                self.wall.tilePairSwapRequested.emit(self.wall.tiles[state['cell']], target)
+            elif page and page != state['page']:
+                self.displaced = state.get('displaced', {})
                 self.wall.layout_control.commit_free_geometry(page, collapsed=state['collapsed'])
+            elif self.zoom.layers != state['layers']:
+                self.wall.layout_control.relayout_free()
             else:
                 self.restore_move(state)
             self.end_free(state)
@@ -456,6 +523,8 @@ class WallBorderInteraction(QObject):
         if state is not None:
             capture = state.get('capture')
             started = perf_counter() if capture is not None else 0
+            if 'page' in state:
+                self.zoom.layers = state['layers']
             self.restore_move(state)
             if 'page' in state:
                 self.end_free(state)

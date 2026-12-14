@@ -195,6 +195,8 @@ class LayoutCanvas(QWidget):
         self.indices = set()
         self.marquee = None
         self.style_panes = None
+        self.template = None
+        self.expand_groups = True
         self.wall_margins = None
         self.fitted = False
         self.frame_aspect = None
@@ -256,7 +258,7 @@ class LayoutCanvas(QWidget):
         self.drag_axis = None
         self.guides.show_matches([None, None])
         self.drag = self.candidate = self.tool = None
-        self.marquee = self.style_panes = None
+        self.marquee = self.style_panes = self.template = None
         self.outside = self.last_drag_pos = None
         self.from_margin = False
         self.pick_video = False
@@ -265,7 +267,7 @@ class LayoutCanvas(QWidget):
         self.update()
 
     def select(self, indices, primary=-1):
-        self.indices = members(self.panes, indices)
+        self.indices = members(self.panes, indices) if self.expand_groups else set(indices)
         self.index = primary if primary in self.indices else min(self.indices, default=-1)
         self.selected.emit(self.index)
         self.update()
@@ -330,17 +332,20 @@ class LayoutCanvas(QWidget):
                 for a in (rect.topLeft(), rect.topRight(), rect.bottomLeft(), rect.bottomRight()):
                     p.drawEllipse(a, 3, 3)
         self.guides.paint(p)
-        if self.marquee:
-            start, end, _ = self.marquee
-            p.setPen(QPen(QColor(theme.ACCENT), 1, Qt.DashLine))
-            p.setBrush(QColor(0, 161, 214, 38))
-            p.drawRect(QRectF(start, end).normalized())
+        self.paint_marquee(p)
         if self.drop_preview:
             self.paint_drop_preview(p)
         elif not self.locked and not panes and not self.drag:
             p.setPen(theme.qcolor(theme.TEXT2))
             hint = '拖入关注卡或原墙画面，或选择工具绘制空格' if self.room_info else '选择添加工具，在画布上拖出一个格子'
             p.drawText(frame, Qt.AlignCenter, hint)
+
+    def paint_marquee(self, painter):
+        if self.marquee:
+            start, end, _ = self.marquee
+            painter.setPen(QPen(QColor(theme.ACCENT), 1, Qt.DashLine))
+            painter.setBrush(QColor(0, 161, 214, 38))
+            painter.drawRect(QRectF(start, end).normalized())
 
     def paint_drop_preview(self, painter):
         rect = self.tile_rect(self.drop_preview).adjusted(2, 2, -2, -2)
@@ -536,7 +541,9 @@ class LayoutCanvas(QWidget):
             board_ratio = board.width() / board.height()
             # Convert a visible aspect to the draft's square coordinate system.
             ratio = self.creation_ratio
-            if ratio is not None:
+            if self.template:
+                ratio = None
+            elif ratio is not None:
                 ratio /= board_ratio
             elif shift:
                 ratio = 1 / board_ratio
@@ -554,7 +561,11 @@ class LayoutCanvas(QWidget):
                              ay if sy < 0 else SIZE - ay)
                 x, y = ax + sx * round(height * ratio), ay + sy * round(height)
             box = (min(ax, x), min(ay, y), max(ax, x), max(ay, y))
-            result = [*self.panes, replace(self.tool, box=box)]
+            if self.template:
+                from .free_layout_templates import arrange
+                result = arrange(self.panes, set(), self.template, box, typed=True)
+            else:
+                result = [*self.panes, replace(self.tool, box=box)]
         else:
             l, t, r, b = bounds([self.panes[i] for i in self.indices])
             dx, dy = x - ox, y - oy

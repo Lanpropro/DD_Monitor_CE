@@ -32,8 +32,6 @@ class SidebarDrag(QObject):
         self.on_finished = None
         self.area = None
         self.snap_grid = None
-        self.free_move = None
-        self.over_gap = False
         self.timer = QTimer(self)
         self.timer.setInterval(16)
         self.timer.timeout.connect(self._tick)
@@ -83,11 +81,6 @@ class SidebarDrag(QObject):
         QApplication.instance().installEventFilter(self)
         source.destroyed.connect(self.cancel)
         try:
-            if (self.snap_grid is not None and mime.hasFormat(TILE_MIME) and getattr(wall, 'free_page', None)
-                    and source in wall.tiles and not wall._border_interaction.drawing_active):
-                interaction = wall._border_interaction
-                interaction.begin_free(source, wall.tiles.index(source), 'move', source.mapToGlobal(hotspot))
-                self.free_move = interaction.drag
             if mime.hasFormat(FOLDER_MIME):
                 self.sidebar.start_folder_drag()
             elif mime.hasFormat(NAV_MIME):
@@ -205,24 +198,6 @@ class SidebarDrag(QObject):
         widget = widget_at(self.position)
         grid = self.snap_grid
         grid_drag = False
-        if self.free_move is not None:
-            wall = grid.wall
-            interaction = wall._border_interaction
-            if interaction.drag is not self.free_move:
-                self._leave()
-                self.over_gap = False
-                return
-            self.over_gap = False
-            if widget is not None and (widget is wall or wall.isAncestorOf(widget)):
-                # The moving player is now under the pointer. Hit-test the other
-                # original slots instead so the video cannot swallow its own drop.
-                point = wall.mapFromGlobal(self.position)
-                widget = next((pane for pane in reversed(tuple(wall._preset_widgets().values()))
-                               if pane and pane is not self.source and pane.isVisible()
-                               and pane.geometry().contains(point)), None)
-                self.over_gap = widget is None and wall._corner_area().contains(point)
-                interaction.move(self.position)
-                interaction.flush()
         if grid is not None:
             wall = grid.wall
             if widget is not None and (widget is wall or wall.isAncestorOf(widget)):
@@ -253,9 +228,7 @@ class SidebarDrag(QObject):
             self.target = candidate
         if self.target is not None:
             QApplication.sendEvent(self.target, self._event(QDragMoveEvent, self.target))
-        if self.free_move is not None and self.target is None:
-            grid.hide_drag_guide()
-        elif self.wall_pane_drag:
+        if self.wall_pane_drag:
             grid.show_wall_pane_drag(self.source, grid.wall if grid_drag else self.target, self.mime, self.position)
         viewport = self.sidebar.scroll.viewport()
         if not viewport.rect().contains(viewport.mapFromGlobal(self.position)):
@@ -273,17 +246,11 @@ class SidebarDrag(QObject):
             target = self.target
             drop = self._event(QDropEvent, target) if target is not None else None
             self._release_input()  # Playback callbacks must not run with mouse capture held.
-            if self.free_move is not None:
-                interaction = self.snap_grid.wall._border_interaction
-                if interaction.drag is not self.free_move:
-                    return False
-                if self.over_gap:
-                    interaction.finish(self.source, self.position)
-                    return True
-                interaction.cancel()
-                if target in self.snap_grid.wall.tiles:
-                    self.snap_grid.wall.tilePairSwapRequested.emit(self.source, target)
-                    return True
+            if (self.snap_grid is not None and self.mime.hasFormat(TILE_MIME)
+                    and self.snap_grid.wall.free_page is not None and target in self.snap_grid.wall.tiles
+                    and self.source in self.snap_grid.wall.tiles and target is not self.source):
+                self.snap_grid.wall.tilePairSwapRequested.emit(self.source, target)
+                return True
             if target is not None and isValid(target):
                 QApplication.sendEvent(target, drop)
             accepted = drop is not None and drop.isAccepted()
@@ -315,10 +282,6 @@ class SidebarDrag(QObject):
     def _cleanup(self):
         source, self.source = self.source, None
         try:
-            state, self.free_move = self.free_move, None
-            if state is not None and self.snap_grid.wall._border_interaction.drag is state:
-                self.snap_grid.wall._border_interaction.cancel()
-            self.over_gap = False
             self._leave()
         finally:
             if source is not None and isValid(source):

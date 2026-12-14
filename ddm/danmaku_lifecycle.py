@@ -43,6 +43,8 @@ class DanmakuLifecycle:
             return                     # 插件装载完成后 _sync_platform_rooms 会再次同步
         wall = host.wall
         panes = wall.pane_danmaku
+        if panes.sources.refresh():
+            wall._sync_danmaku_controls()
         if wall.has_danmaku and not wall.free_page and wall.fullscreen_tile is None and wall.picture_in_picture_tiles is None:
             widgets = panes.arrange(panes.rectangles, wall._preset_widgets())
             wall._sync_pane_borders(widgets, panes.dividers)
@@ -297,8 +299,7 @@ class DanmakuLifecycle:
             panes.request(cell, -1)
             panel = panes.panels.get(cell)
         if panel is not None:
-            picker = panel.source_picker
-            QTimer.singleShot(0, picker, lambda: picker.set_expanded(True))
+            panes.expand_picker(panes.panel_cell(panel))
 
     def apply_pane_menu(self, bindings):
         host = self.host

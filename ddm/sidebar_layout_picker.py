@@ -46,7 +46,8 @@ class SidebarLayoutPicker(QObject):
         workspace = getattr(getattr(host, 'workspace_controls', None), 'pages', None)
         if workspace is not None and workspace.active is not None:
             from .free_layout_editor import FreeLayoutEditor
-            if isinstance(workspace.active[1], FreeLayoutEditor) and not workspace.close_active():
+            editor = workspace.active[1]
+            if isinstance(editor, FreeLayoutEditor) and not editor.live and not workspace.close_active():
                 return
         # 收起时「布局预设」按钮是藏起来的，改从头像那个位置弹出来
         source = host.account_row if host.collapsed else host.layout_button

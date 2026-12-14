@@ -71,13 +71,23 @@ class LayoutPicker(QFrame):
         self.current_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.header.addWidget(self.current_label, 1)
         if self.layout_presets is not None:
-            self.live_edit = ActionButton('继续编辑' if current_free else '调整布局', self)
-            self.live_edit.setToolTip('编辑当前画面墙，保留正在看的房间。点「完成」不会覆盖原预设。')
+            editing = self.layout_presets.live_editor() is not None
+            self.live_edit = ActionButton('退出绘制' if editing else '自由绘制', self)
+            self.live_edit.setToolTip('保留当前排布，回到普通观看。' if editing else
+                                      '在当前画面墙上移动、缩放或绘制格子，保留正在看的房间。')
             self.live_edit.clicked.connect(self._open_free_live_tools)
             self.header.addWidget(self.live_edit)
         outer.addLayout(self.header)
 
         groups = [(name, group) for name, group in layouts.GROUPS if group]
+        # A saved shortcut or divider edit must remain reachable after removing
+        # the separate chat category. A fresh installation shows only shapes.
+        saved = self.layout_presets.overrides if self.layout_presets else {}
+        for name, legacy in (('普通布局', layouts.DANMAKU_LAYOUTS),
+                             ('竖屏布局', layouts.PORTRAIT_DANMAKU_LAYOUTS)):
+            extra = [item for item in legacy if item['id'] in saved or item['id'] == current]
+            if extra:
+                groups = [(tab, group + extra if tab == name else group) for tab, group in groups]
         active = next((name for name, group in groups if any(item['id'] == current for item in group)), groups[0][0])
         keys = [name for name, _group in groups]
         if current_free:
@@ -407,7 +417,11 @@ class LayoutPicker(QFrame):
     def _open_free_live_tools(self):
         from .free_layout_editor import FreeLayoutEditor
         self.close()
-        FreeLayoutEditor.open_on_wall(self.layout_presets.host, live=True)
+        editor = self.layout_presets.live_editor()
+        if editor is not None:
+            editor.cancel()
+        else:
+            FreeLayoutEditor.open_on_wall(self.layout_presets.host, live=True)
 
     def group(self) -> str:
         return self._group

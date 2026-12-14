@@ -1036,11 +1036,12 @@ class LayoutTests(unittest.TestCase):
         chat.setGeometry(400, 0, 200, 300)
         wall.tiles = [tile]
         wall.pane_danmaku = SimpleNamespace(rendered=lambda: [chat], wall_widget=lambda p: p,
-                                            target=lambda p: tile)
+                                            target=lambda p: tile, panel_cell=lambda p: 1,
+                                            sources=SimpleNamespace(main_cells=lambda: {1}))
         direction, panes = capture_wall(wall)
         self.assertEqual(direction, '横屏')
         self.assertEqual(panes, [Pane('画面', 1, (0, 0, 667, 1000)),
-                                 Pane('弹幕', 1, (667, 0, 1000, 1000), 1)])
+                                 Pane('弹幕', 1, (667, 0, 1000, 1000), 1, follow_main=True)])
         host.close()
 
 
@@ -2093,6 +2094,42 @@ class PlaybackWallTests(unittest.TestCase):
                 self.assertEqual(overlay.call_args.args[0]['text'], '绘制过程中')
             self.assertEqual([event['text'] for event in panel._blocks[-2:]], ['进入绘制前', '绘制过程中'])
             editor.cancel()
+
+    def test_live_session_reopens_with_folded_drawer_and_exits_without_overwriting(self):
+        from ddm.app import MainWindow
+        host = self.host(2, '2x2')
+        editor = self.open_live_tools(host)
+        editor.position_lock.click()
+        editor.drawer.finish_drag(0)
+        self.assertFalse(editor.drawer.toggle.isChecked())
+        self.assertTrue(host.wall._border_interaction.drawing_active)
+        host.sidebar.open_layout_picker()
+        host.sidebar._picker.close()
+        APP.processEvents()
+        self.assertIs(host.plugins._workspace_pages.active[1], editor)
+        page = host.wall.free_page
+        key = host.wall.layout_id
+        self.assertTrue(host.close())
+        state = host.current_state()
+        self.assertEqual(state['ui']['drawing_session']['layout'], key)
+        rooms = [dict(room_id=str(i + 101), live=True) for i in range(2)]
+        restored = MainWindow(rooms, rooms, state=state)
+        restored.layout_presets.free.directory = self.directory
+        self.addCleanup(self.fixture.close_window, restored)
+        restored.move(-10000, -10000)
+        restored.show()
+        APP.processEvents()
+        tools = restored.plugins._workspace_pages.active[1]
+        self.assertTrue(restored.wall._border_interaction.drawing_active)
+        self.assertEqual(restored.wall.free_page, page)
+        self.assertFalse(tools.drawer.toggle.isChecked())
+        self.assertFalse(tools.canvas.tool)
+        tools.cancel()
+        APP.processEvents()
+        self.assertFalse(restored.current_state()['ui']['drawing_session'])
+        self.assertFalse(restored.wall._border_interaction.drawing_active)
+        self.assertEqual(restored.wall.free_page, page)
+        self.assertEqual(list(self.directory.glob('*.json')), [])
 
     def test_exit_application_preserves_the_edit_and_its_room(self):
         host = self.host(1, '2x2')
@@ -3259,7 +3296,7 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertEqual(pane.ratio_locked, editor.aspect_lock.isChecked())
         self.assertTrue(pane.ratio_locked and not pane.locked)
 
-    def test_finished_layout_keeps_live_moves_swap_and_editing_without_overwriting_template(self):
+    def test_finished_layout_locks_positions_until_reopened_without_overwriting_template(self):
         from PySide6.QtGui import QPixmap
         from ddm.sidebar_drag import TILE_MIME
         host = self.host(2, '2x2')
@@ -3282,29 +3319,12 @@ class PlaybackWallTests(unittest.TestCase):
         mime = QMimeData()
         mime.setData(TILE_MIME, str(first.room['room_id']).encode())
 
-        def begin(destination):
+        with patch('ddm.sidebar_drag.widget_at', return_value=wall):
             self.assertTrue(session.start(first, mime, QPixmap(), first.rect().center(),
-                                          wall.mapToGlobal(destination)))
-            self.assertTrue(first.geometry().contains(destination))
-
-        # The native moving pane itself is the topmost window at the cursor.
-        with patch('ddm.sidebar_drag.widget_at', return_value=first.video):
-            begin(gap)
-            self.assertIs(wall.free_page, initial)
-            session.cancel()
-            self.assertEqual(first.geometry(), start)
-            self.assertIs(wall.free_page, initial)
-            begin(gap)
-            before_release = first.geometry()
-            self.assertTrue(session.finish())
-            self.assertEqual(first.geometry(), before_release)
-            moved_page = wall.free_page
-            self.assertNotEqual(moved_page, initial)
-            self.assertEqual(moved_page.panes[1], panes[1])
-            begin(second.geometry().center())
-            self.assertTrue(session.finish())
-        self.assertEqual(wall.tiles, [second, first])
-        self.assertIs(wall.free_page, moved_page)
+                                          wall.mapToGlobal(gap)))
+            self.assertFalse(session.finish())
+        self.assertEqual(first.geometry(), start)
+        self.assertIs(wall.free_page, initial)
         self.assertEqual(host.players, players)
         menu = first.build_menu()
         action = next(a for a in menu.actions() if a.data() == 'edit_free_layout')
@@ -3312,8 +3332,11 @@ class PlaybackWallTests(unittest.TestCase):
         APP.processEvents()
         menu.deleteLater()
         tools = host.plugins._workspace_pages.active[1]
-        self.assertEqual(tools.canvas.index, 1)
-        self.assertIs(wall.free_page, moved_page)
+        self.assertEqual(tools.canvas.index, 0)
+        self.assertIs(wall.free_page, initial)
+        tools.position_lock.click()
+        moved_page = wall.free_page
+        self.assertNotEqual(moved_page, initial)
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(tools.save_button.text(), '更新原预设')
         tools.save_button.click()
