@@ -746,6 +746,42 @@ class IntimacyUiTests(unittest.TestCase):
         self.assertTrue(self.bar.like_button.isVisible())
         self.assertTrue(self.bar.like_button.geometry().right() < self.bar.width())
 
+    def test_cold_start_status_restores_uid_and_enables_intimacy_row(self):
+        import os
+        import tempfile
+        from ddm import config
+        from ddm import app as app_module
+
+        state = {
+            'version': config.STATE_VERSION,
+            'plugins_enabled': [],
+            'settings': {'close_behavior': 'exit', 'bili_viewing_report': True},
+            'rooms': ['1001'],
+            'wall': [{'room_id': '1001'}],
+        }
+        with tempfile.TemporaryDirectory(prefix='ddm-cold-intimacy-') as directory, \
+                patch.object(config, 'CONFIG_PATH', str(Path(directory) / 'config.json')), \
+                patch.dict(os.environ, {'DDM_NO_SAVE': ''}), \
+                patch.object(app_module.QTimer, 'singleShot'):
+            rooms, wall = config.build_rooms(state)
+            self.assertNotIn('uid', wall[0])
+            window = app_module.MainWindow(rooms, wall, layout_id='1x1', state=state)
+            try:
+                tile = window.wall.tiles[0]
+                self.assertFalse(tile.intimacy_bar.enabled)
+                window.room_status.apply_status({'1001': {
+                    'live': False, 'live_known': False, 'viewers': '',
+                    'title': '', 'uname': '', 'face': '', 'uid': 34,
+                }})
+                self.assertEqual(tile.room.get('uid'), 34)
+                window.bili_intimacy.tick()
+                self.assertTrue(tile.intimacy_bar.enabled)
+            finally:
+                window._closing = True
+                window.bili_intimacy.configure(False)
+                window.close()
+            QApplication.processEvents()
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
