@@ -767,6 +767,8 @@ class IntimacyUiTests(unittest.TestCase):
             self.assertNotIn('uid', wall[0])
             window = app_module.MainWindow(rooms, wall, layout_id='1x1', state=state)
             try:
+                window._load_room_banners = Mock()
+                window._start_avatar_loader = Mock()
                 tile = window.wall.tiles[0]
                 self.assertFalse(tile.intimacy_bar.enabled)
                 window.room_status.apply_status({'1001': {
