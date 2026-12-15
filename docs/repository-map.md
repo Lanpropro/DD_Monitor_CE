@@ -601,6 +601,7 @@
 - `design/guide/guide.js`
 - `design/guide/host_targets.py`
 - `design/guide/index.html`
+- `design/guide/practice.py`
 - `design/guide/preview.py`
 - `design/guide/qt_art.py`
 - `design/guide/qt_guide.py`

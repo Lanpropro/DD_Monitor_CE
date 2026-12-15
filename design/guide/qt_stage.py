@@ -85,7 +85,7 @@ class Stage(QWidget):
     def sync_sidebar(self):
         self.anchors = {}
         guide = self.parentWidget()
-        self.transparent = guide.host is not None and not guide.demo
+        self.transparent = guide.host is not None
         if self.transparent and self.step:
             self.anchors = guide.host_anchors()
         for tool in self.tools.values():
@@ -184,7 +184,7 @@ class Stage(QWidget):
         if not self.step:
             return []
         if self.transparent:
-            for key in ('search', 'import', 'select', 'selected', 'undo', 'choices', 'source', 'linked', 'noSource'):
+            for key in ('store', 'search', 'import', 'select', 'selected', 'undo', 'choices', 'source', 'linked', 'noSource'):
                 if key in self.r:
                     return [key]
         keys = self.step['target'].split(',')
@@ -408,7 +408,8 @@ class Overlay(QWidget):
                         box.moveLeft(max(103, box.x()))
                     rounded(p, box, '#007fae', 14)
                     text(p, box, title, 'white', 13, True)
-            self.pointer(p, s)
+            if not s.transparent:
+                self.pointer(p, s)
 
     def pointer(self, p, s):
         ms = s.ms

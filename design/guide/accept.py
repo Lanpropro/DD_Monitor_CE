@@ -6,13 +6,14 @@ from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QStyleO
 from ddm import bili, theme
 from ddm.app import MainWindow
 from .host_targets import card_position, guide_panel, host_anchors
+from .practice import PracticeRooms
 from .qt_guide import Guide, SCREENS
 
 
-IMPORT_HINT = '试着勾选几位喜欢的主播，点击「添加」后继续。要是没人开播，我们会用虚拟主播演示。'
+IMPORT_HINT = '勾选喜欢的主播，点击「添加」后继续。没人开播时，可以用临时的虚拟主播练习。'
 PRACTICE = {
     'overview': '先看看功能栏、关注列表和画面墙。接下来可以点亮框里的按钮试一试，也可以直接点「下一步」。',
-    'functions': '请点击左上角爱心下方的四格按钮，打开功能中心。这里可以搜索功能和插件。也可以直接下一步。',
+    'functions': '点击左上角爱心下方的四格按钮，打开功能中心。这里集中显示插件提供的功能，也可以进入插件商店。',
     'add': '点击关注列表上方的「＋」，打开添加面板。你可以粘贴房间号或直播间链接，每行一个。',
     'layout': '点这里查看布局预设，选择后会改变当前画面墙。只想看看，点菜单外即可收起。',
     'area2': '这一组可以调整布局、移除选中的画面、统一设置音量和画质，也能打开直播回放与画中画。',
@@ -34,7 +35,8 @@ OPEN_CONTROLS = {
     'select': '点击有主播的格子来勾选或取消。下方也可批量选择未开播或全部直播。点「移除所选」才会移除。',
     'selected': '核对带勾的格子。点「取消选择」可全部取消。点「移除所选」会停止所选画面，之后可撤回上次移除。',
     'undo': '点击「撤回上次移除」可恢复上次移除的画面和位置，录制不会自动重启。点面板外收起。',
-    'search': '试试在搜索框里输入功能或插件名。常用功能可以固定到侧栏。点击面板外收起，再继续导览。',
+    'store': '这里还没有可用功能。以后可以从下方的「插件商店 / 管理插件」安装插件。现在直接点「下一步」即可。',
+    'search': '输入功能或插件名可以筛选已安装的功能。常用功能可以固定到侧栏。点「下一步」继续导览。',
     'import': '看左下方分组旁的人形箭头按钮。点击「导入关注」，可以从已登录的平台勾选主播，确认后才会添加。',
     'choices': '点击弹幕格上方的主播头像，选择要看的弹幕。这里列出的是画面墙上的直播间。',
     'source': '点击弹幕格右上方的头像，展开主播列表，再点击一位主播的头像来关联弹幕。',
@@ -46,10 +48,10 @@ PANEL_HINTS = {
     'layout': '点击预设会立即更换布局。只想看看时，点面板外收起。',
     'split': '找到「左右两分」并点击即可切换布局。想保留现在的布局，点面板外收起。',
     'global': '在这里统一调整音量、画质和弹幕。更改会应用到画面墙，点菜单外收起。',
-    'replay': '选择要回看的直播，设置缓存时长。积累缓存后才能回看。关闭面板后继续。',
-    'pip': '勾选要放入小窗的直播，再选择排列方式。只想看看时，关闭面板即可。',
-    'monitor': '查看主播的监控和录制状态。进入「主播监控设置」可调整规则，关闭面板后继续。',
-    'notice': '在这里查看本次启动收到的提醒。收起通知中心后可继续导览。',
+    'replay': '选择要回看的直播，设置缓存时长。积累缓存后才能回看。只想了解功能时，直接点「下一步」。',
+    'pip': '勾选要放入小窗的直播，再选择排列方式。只想看看时，直接点「下一步」。',
+    'monitor': '查看主播的监控和录制状态。进入「主播监控设置」可调整规则。',
+    'notice': '这里保留本次启动收到的提醒。错过开播消息时，可以来这里查看。',
 }
 
 
@@ -122,7 +124,7 @@ class AcceptanceWindow(MainWindow):
 
 class HostedGuide(Guide):
     def __init__(self, host, replay):
-        self.demo = False
+        self.practice = None
         self.destination = None
         self.motion = None
         self.travelling = None
@@ -133,16 +135,16 @@ class HostedGuide(Guide):
                       '登录后可以导入关注。登录状态仅保存在验收版，日常版不受影响。',
                       [('connect', '登录 B 站'), ('invite', '暂不登录')]),
             'import': ('快速设置 · 2 / 2', '导入关注',
-                       '可以选几位喜欢的主播放到关注列表里，跟着导览试试。没人开播也没关系，我们会用虚拟主播演示。',
+                       '可以选几位喜欢的主播放到关注列表里。没人开播时，关注栏会临时显示两位虚拟主播，供你练习。',
                        [('choose', '选择关注'), ('invite', '跳过')]),
             'invite': ('准备就绪', '要看看怎么用吗？',
-                       '可以亲手试试高亮的功能，也可以直接下一步。操作会在验收版生效。没人开播时，用虚拟主播演示观看操作。',
+                       '可以亲手试试高亮的功能，也可以直接下一步。操作会在验收版生效。没人开播时，可以用虚拟主播练习。',
                        [('overview', '开始导览  ›'), ('home', '自己探索')]),
         })
         if replay:
             actions = [('overview', '从头观看'), ('login', '快速设置'), ('home', '关闭')]
             self.screens['welcome'] = ('使用指南', '新手导览',
-                                       '可以试用高亮的真实功能，也可以直接下一步。操作会在验收版生效。没人开播时，用虚拟主播演示观看操作。',
+                                       '可以试用高亮的真实功能，也可以直接下一步。操作会在验收版生效。没人开播时，可以用虚拟主播练习。',
                                        actions)
         super().__init__(host)
         self.motion_elapsed = QElapsedTimer()
@@ -171,7 +173,7 @@ class HostedGuide(Guide):
         self.stage.overlay.update()
 
     def refresh_targets(self):
-        if not self.stage.step or self.demo:
+        if not self.stage.step:
             return
         anchors = self.host_anchors()
         if anchors != self.stage.anchors:
@@ -181,11 +183,15 @@ class HostedGuide(Guide):
             self.position()
 
     def host_anchors(self):
-        return host_anchors(self.host, self.page)
+        if self.practice:
+            self.practice.sync()
+        return host_anchors(self.host, self.page, self.practice)
 
     def sync_instruction(self):
         anchors = self.stage.anchors
         default = self.stage.step['body']
+        if self.practice:
+            default = self.practice.instruction(self.page, default)
         if 'flyout' in anchors:
             default = PANEL_HINTS.get(self.page, default)
         body = next((text for key, text in OPEN_CONTROLS.items() if key in anchors),
@@ -196,7 +202,7 @@ class HostedGuide(Guide):
             copy.setText(content)
             self.card.adjustSize()
         # 独立工具窗和菜单在主遮罩上方，描边跟随面板内的操作位置。
-        target = next((anchors[k] for k in ('import', 'search', 'select', 'selected', 'undo')
+        target = next((anchors[k] for k in ('import', 'store', 'search', 'select', 'selected', 'undo')
                        if k in anchors), None)
         if not target:
             self.remove_panel_ring()
@@ -217,8 +223,32 @@ class HostedGuide(Guide):
             self.panel_ring.deleteLater()
             self.panel_ring = None
 
+    def panel_click(self, event):
+        # Qt.Popup 会把面板外的按下事件交给弹窗，工具窗也可能吞掉它。
+        # 只接管落在当前可见导览按钮上的一次左击，其他点击照常处理。
+        card = self.travelling or self.card
+        if event.button() != Qt.LeftButton or not card or self.menu.isVisible():
+            return False
+        button = card.childAt(card.mapFromGlobal(event.globalPosition().toPoint()))
+        if not isinstance(button, QPushButton) or not button.isEnabled():
+            return False
+        panel = guide_panel(self.host, self.page)
+        if not panel or not panel.isVisible() or self.page == 'add':
+            return False
+        if panel.windowType() == Qt.Popup:
+            panel.setAttribute(Qt.WA_NoMouseReplay)
+        panel.close()
+        button.click()
+        return True
+
     def eventFilter(self, watched, event):
         kind = event.type()
+        if kind == QEvent.MouseButtonPress and 'flyout' in self.stage.anchors:
+            return self.panel_click(event)
+        if (kind == QEvent.ShowToParent and isinstance(watched, QWidget) and watched.isWindow()
+                and watched is guide_panel(self.host, self.page)):
+            # 布局面板等在 showEvent 中注册了自己的外部点击过滤器。
+            QApplication.instance().installEventFilter(self)
         if kind not in (QEvent.Resize, QEvent.Move, QEvent.Show, QEvent.Hide, QEvent.EnabledChange):
             return False
         if watched is self.menu:
@@ -242,7 +272,7 @@ class HostedGuide(Guide):
 
     def update_mask(self):
         # 让高亮区域的鼠标、滚轮和拖放直接交给下方的原生控件。
-        if self.demo or not self.stage.step or self.page == 'overview':
+        if not self.stage.step or self.page == 'overview':
             self.clearMask()
             return
         mask = QRegion(self.rect())
@@ -386,16 +416,19 @@ class HostedGuide(Guide):
         elif not teaching:
             self.reveal_card()
         self.remove_panel_ring()
-        self.demo = False
+        if not teaching or self.steps[page]['chapter'] < 3:
+            self.end_practice()
         if teaching:
             step = self.original_steps[page]
-            self.demo = (step['chapter'] in (3, 5, 6, 7) and page not in ('divider', 'panel')
-                         and not any(t.room.get('room_id') for t in self.host.wall.visible_tiles())
-                         and not any(room.get('live') for room in self.host.sidebar.rooms()))
-            body = ('虚拟主播演示 · ' + step['body'] if self.demo
-                    else PRACTICE.get(page, step['body']))
-            self.steps[page] = dict(step, body=body)
-        if teaching and not self.demo:
+            if page in ('double', 'drag') or self.practice:
+                live = any(room.get('live') for room in self.host.sidebar.rooms())
+                if live or any(t.room.get('live') or t._player_active for t in self.host.wall.visible_tiles()):
+                    self.end_practice()
+                elif not self.practice:
+                    self.practice = PracticeRooms(self)
+            if self.practice and page != 'full':
+                self.practice.zoom = None
+            self.steps[page] = dict(step, body=PRACTICE.get(page, step['body']))
             self.tracker.start()
         elif self.page in self.steps:
             self.tracker.stop()
@@ -407,11 +440,19 @@ class HostedGuide(Guide):
             self.card.hide()
 
     def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and self.practice and self.practice.zoom and not self.menu.isVisible():
+            self.practice.toggle_zoom(self.practice.zoom)
+            return
         if (event.key() == Qt.Key_Escape and self.page == 'full' and
                 not self.menu.isVisible() and self.host._fullscreen_tile is not None):
             self.host._exit_fullscreen()
             return
         super().keyPressEvent(event)
+
+    def end_practice(self):
+        if self.practice:
+            self.practice.dispose()
+            self.practice = None
 
     def close_add_hint(self):
         self.remove_panel_ring()
@@ -423,6 +464,7 @@ class HostedGuide(Guide):
         if self.page == 'add':
             self.close_add_hint()
         QApplication.instance().removeEventFilter(self)
+        self.end_practice()
         self.stop_motion()
         self.remove_panel_ring()
         self.tracker.stop()

@@ -15,7 +15,7 @@ runpy.run_path('main.py', run_name='bootstrap')
 
 from PySide6.QtCore import QAbstractAnimation, QPoint, QRect, Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QToolButton
 
 from ddm import bili, config, plugins, theme
 from ddm.app import MainWindow
@@ -178,8 +178,57 @@ class HostTests(unittest.TestCase):
                 self.win.sidebar.layout_button.click()
             picker = self.win.sidebar._picker
             self.assert_panel_clear(picker)
-            picker.hide()
-            self.assertNotIn('flyout', self.g.stage.r)
+            self.advance_from_panel(picker)
+
+    def advance_from_panel(self, panel):
+        # 弹窗抓取鼠标时，导览外部点击的接收者是弹窗本身。
+        g = self.g
+        expected = g.pages[g.pages.index(g.page) + 1]
+        button = g.card.findChild(QPushButton, 'primary')
+        point = button.mapToGlobal(button.rect().center())
+        window = (panel if panel.windowType() == Qt.Popup else g).windowHandle()
+        QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, window.mapFromGlobal(point))
+        self.app.processEvents()
+        self.assertEqual(g.page, expected)
+        self.assertNotIn('flyout', g.stage.r)
+        self.wait_for_card()
+
+    def test_center_and_toolbar_single_click(self):
+        from ddm.wall_replay_dialog import ReplaySelection
+        from ddm.wall_removal import RemovalMenu
+        g, bar = self.g, self.win.sidebar
+        center = bar.workspace_controls
+        center.popup.setAttribute(Qt.WA_DontShowOnScreen)
+        for installed in (False, True):
+            if installed:
+                center.add('example', 'guide', QToolButton())
+            g.go('functions')
+            center.launcher.click()
+            self.assert_panel_clear(center.popup)
+            text = g.card.findChild(QLabel, 'copy').text()
+            if installed:
+                self.assertIn('search', g.stage.highlights())
+                self.assertIn('筛选', text)
+            else:
+                self.assertIn('store', g.stage.highlights())
+                self.assertIn('插件商店', text)
+                self.assertNotIn('搜索', text)
+            self.advance_from_panel(center.popup)
+        g.go('clear')
+        with patch.object(RemovalMenu, 'show', self.show_hidden):
+            bar.clear_wall_button.click()
+        self.advance_from_panel(self.win.wall_removal.menu)
+        g.go('replay')
+        with patch.object(ReplaySelection, 'show', self.show_hidden):
+            bar.replay_button.click()
+        self.advance_from_panel(self.win.wall_replay.dialog)
+        for page, button, panel in (('monitor', bar.navigation.monitor_button, bar.navigation.monitor_menu),
+                                    ('notice', bar.notification_button, bar.notification_button.center)):
+            g.go(page)
+            panel.setAttribute(Qt.WA_DontShowOnScreen)
+            button.click()
+            self.assert_panel_clear(panel)
+            self.advance_from_panel(panel)
 
     def test_tutorial_on_real_window(self):
         host, guide = self.win, self.g
@@ -210,8 +259,10 @@ class HostTests(unittest.TestCase):
                 self.assertTrue(s.anchors)
                 self.assertEqual(s.r[key].topLeft(), launcher.mapTo(host.centralWidget(), QPoint()))
                 self.assertFalse(guide.mask().contains(s.r[key].center()))
+            self.assertTrue(s.transparent, key)
+            self.assertFalse(s.moves, key)
+            self.assertFalse(s.timer.isActive(), key)
             if key == 'double':
-                self.assertFalse(s.transparent)
                 self.assertIn('虚拟主播', guide.card.findChild(QLabel, 'copy').text())
             self.assertFalse(guide.grab().isNull())
             self.click('完成' if key == 'panel' else '下一步')
@@ -264,7 +315,7 @@ class HostTests(unittest.TestCase):
         QTest.mouseClick(center.launcher, Qt.LeftButton)
         self.assertTrue(center.popup.isVisible())
         self.assert_panel_clear(center.popup)
-        self.assertIn('搜索框', g.card.findChild(QLabel, 'copy').text())
+        self.assertIn('插件商店', g.card.findChild(QLabel, 'copy').text())
         self.assertFalse(g.card.geometry().intersects(g.stage.r['flyout']))
         center.popup.hide()
         g.refresh_targets()
@@ -287,12 +338,91 @@ class HostTests(unittest.TestCase):
             surface = b.grab().toImage()
             self.assertLess(surface.pixelColor(0, 0).alpha(), surface.pixelColor(surface.width() // 2, 5).alpha())
 
+    def test_practice_uses_empty_slots_only(self):
+        g, host = self.g, self.win
+        bar, wall = host.sidebar, host.wall
+        bar.add_room(dict(room_id='101', uname='已关注', title='', live=False, face=''))
+        before = host.current_state()
+        g.go('double')
+        self.wait_for_card()
+        practice = g.practice
+        first, second = practice.cards
+        self.assertTrue(bar.items()[0].isVisible())
+        self.assertTrue(first.isVisible())
+        self.assertFalse(practice.players)
+        self.assertFalse(g.mask().contains(g.stage.r['room0'].center()))
+        one, two = wall.visible_tiles()[:2]
+        QTest.mouseDClick(first, Qt.LeftButton)
+        self.assertIs(practice.players[one].card, first)
+        self.click('下一步')
+        self.wait_for_card()
+        self.assertEqual(g.page, 'drag')
+
+        def drag(widget, slot):
+            point = widget.mapFromGlobal(slot.mapToGlobal(slot.rect().center()))
+            QTest.mousePress(widget, Qt.LeftButton)
+            QTest.mouseMove(widget, point)
+            QTest.mouseRelease(widget, Qt.LeftButton, Qt.NoModifier, point)
+
+        drag(second, two)
+        self.assertIs(practice.players[two].card, second)
+        g.go('swap')
+        drag(practice.players[one].video, two)
+        self.assertIs(practice.players[two].card, first)
+        self.assertIs(practice.players[one].card, second)
+        player = practice.players[one]
+        g.go('pause')
+        player.pause_button.click()
+        self.assertTrue(player.paused)
+        g.go('full')
+        player.fullscreen_button.click()
+        self.assertIs(practice.zoom, player)
+        QTest.keyClick(g, Qt.Key_Escape)
+        self.assertIsNone(practice.zoom)
+        self.assertIs(host.guide, g)
+        g.go('chat')
+        player.danmaku_button.click()
+        self.assertTrue(player.danmaku_button.isChecked())
+        self.assertFalse(any(t.room.get('room_id') for t in wall.tiles))
+        self.assertEqual([r['room_id'] for r in bar.rooms()], ['101'])
+        for key in ('wall', 'rooms'):
+            self.assertEqual(before[key], host.current_state()[key])
+        g.go('add')
+        self.assertIsNone(g.practice)
+        self.assertFalse(player.isVisible())
+        self.assertFalse(first.isVisible())
+        g.go('drag')
+        self.assertFalse(g.practice.players)
+        g.close()
+        self.assertIsNone(g.practice)
+        self.playback.assert_not_called()
+
+    def test_practice_preserves_occupied_slots(self):
+        g, host = self.g, self.win
+        for number, tile in enumerate(host.wall.visible_tiles()):
+            tile.set_room(dict(room_id=str(200 + number), uname='离线', live=False))
+        before = host.current_state()['wall']
+        g.go('double')
+        self.wait_for_card()
+        self.assertIn('没有空位', g.card.findChild(QLabel, 'copy').text())
+        QTest.mouseDClick(g.practice.cards[0], Qt.LeftButton)
+        self.assertFalse(g.practice.players)
+        self.assertEqual(host.current_state()['wall'], before)
+        host.wall.visible_tiles()[0].set_room(None)
+        QTest.mouseDClick(g.practice.cards[0], Qt.LeftButton)
+        self.assertEqual(len(g.practice.players), 1)
+        host.sidebar.add_room(dict(room_id='101', uname='刚开播', live=True, title='', face=''))
+        g.go('drag')
+        self.assertIsNone(g.practice)
+        self.playback.assert_not_called()
+
     def test_live_follow_uses_real_wall(self):
         bar, g = self.win.sidebar, self.g
         bar.add_room(dict(room_id='101', uname='测试', live=True, title='', face=''))
         QTest.qWait(130)
         for page in g.steps:
             g.go(page)
+            self.assertIsNone(g.practice)
             self.assertTrue(g.stage.transparent, page)
             self.assertFalse(g.stage.timer.isActive())
             self.playback.assert_not_called()
@@ -436,7 +566,8 @@ class HostTests(unittest.TestCase):
         self.assertIsNotNone(self.g)
         self.click('继续上次')
         self.assertEqual(self.g.page, 'drag')
-        self.assertFalse(self.g.stage.transparent)
+        self.assertTrue(self.g.stage.transparent)
+        self.assertIsNotNone(self.g.practice)
         self.playback.assert_not_called()
         self.g.close()
         self.playback.assert_not_called()
@@ -488,7 +619,8 @@ class HostTests(unittest.TestCase):
             self.click('开始导览')
             self.assertTrue(self.g.stage.transparent)
             self.g.go('double')
-            self.assertFalse(self.g.stage.transparent)
+            self.assertTrue(self.g.stage.transparent)
+            self.assertIsNotNone(self.g.practice)
             self.g.close()
             self.assertEqual(self.win.current_state()['rooms'], ['102'])
 

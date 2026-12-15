@@ -23,7 +23,7 @@ def guide_panel(host, page):
     }.get(page)
 
 
-def host_anchors(host, page):
+def host_anchors(host, page, practice=None):
     area, bar, wall = host.centralWidget(), host.sidebar, host.wall
     nav = bar.navigation
 
@@ -45,7 +45,11 @@ def host_anchors(host, page):
     if panel is not None and panel.isVisible():
         r['flyout'] = bounds(panel)
         if page == 'functions':
-            r['search'] = bounds(bar.workspace_controls.search)
+            center = bar.workspace_controls
+            if center.entries:
+                r['search'] = bounds(center.search)
+            else:
+                r['store'] = bounds(center.store_button)
         elif page == 'add':
             r['import'] = bounds(panel.import_button)
         elif page == 'clear':
@@ -65,12 +69,18 @@ def host_anchors(host, page):
         r[f'area{i}'] = region
 
     tiles = wall.visible_tiles()
+    if practice:
+        tiles = [practice.players.get(tile, tile) for tile in practice.slots()]
+        if practice.zoom:
+            tiles = [practice.zoom]
     playing = [tile for tile in tiles if tile.room.get('room_id')]
     empty = [tile for tile in tiles if not tile.room.get('room_id')]
     order = empty + playing if page in ('double', 'drag') else playing + empty
     r['tile0'] = bounds(order[0]) if order else r['wall']
     r['tile1'] = bounds(order[1]) if len(order) > 1 else r['tile0']
-    if page == 'panel':
+    if practice and not tiles:
+        r['tile0'] = r['tile1'] = QRect()
+    if page == 'panel' and not practice:
         # 视频格切换后会从 visible_tiles 消失，接下来跟踪弹幕格自己的选择器。
         panes = wall.pane_danmaku
         panels = [p for p in panes.panels.values() if p.isVisible() and p not in panes.floating]
@@ -90,13 +100,19 @@ def host_anchors(host, page):
                 r['linked'] = bounds(picker.anchor)
         elif empty:
             r['tile1'] = bounds(empty[0])
-    if page in ('double', 'drag'):
-        cards = [item for item in bar.items() if item.room.get('live') and item.isVisible()
+    if practice and page == 'panel':
+        r['tile1'] = bounds(empty[0]) if empty else QRect()
+    if page in ('double', 'drag') or (practice and page in ('swap', 'volume', 'pause', 'chat', 'full')):
+        items = practice.cards if practice else bar.items()
+        cards = [item for item in items if item.room.get('live') and item.isVisible()
                  and not item.visibleRegion().isEmpty()]
         cards.sort(key=lambda item: bool(item.property('onWall')))
         for i, item in enumerate(cards):
             r[f'live{i}'] = bounds(item).intersected(r['list'])
         r['room0'] = r['room1'] = r.get('live0', r['list'])
+        if practice and page == 'double' and practice.players:
+            r['tile0'] = bounds(playing[0])
+            r['room0'] = bounds(playing[0].card)
         if page == 'drag':
             r['tile1'] = r['tile0']
             for i, tile in enumerate(empty):
