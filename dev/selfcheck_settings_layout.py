@@ -1096,6 +1096,8 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertFalse(switch.isChecked())
         label, = [item for item in page.video_parameters.findChildren(QLabel) if item.buddy() is switch]
         self.assertEqual(label.text(), 'OBS 窗口采集兼容')
+        hint, = [item for item in page.video_parameters.findChildren(QLabel)
+                 if 'OBS' in item.text() and 'GPU' in item.text() and 'CPU' in item.text()]
         self.assertIn(label.text(), dict(CATALOG['danmaku'])['画面弹幕'].split('|'))
         for width in (1200, 760):
             self.dialog.resize(width, 850)
@@ -1103,6 +1105,7 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertTrue(switch.isVisible() and switch.isEnabled())
             self.assertLess(label.geometry().right(), switch.x())
             self.assertTrue(page.video_parameters.rect().contains(switch.geometry()))
+            self.assertGreaterEqual(hint.height(), hint.heightForWidth(hint.width()))
         requested = []
         self.dialog.auto_save.start()
         self.dialog.auto_save.requested.connect(requested.append)
