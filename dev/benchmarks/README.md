@@ -7,6 +7,7 @@
 | [benchmark_notice_motion.py](benchmark_notice_motion.py) | 屏幕外连续三批、每批三张开播提醒。记录首绘、入退场进度、位置、收回时间与界面线程单核占用 |
 | [benchmark_danmaku_frames.py](benchmark_danmaku_frames.py) | 可见四格弹幕绘制间隔与定时精度对照，会显示窗口 |
 | [benchmark_video_danmaku_render.py](benchmark_video_danmaku_render.py) | 本地生成测试视频，对照 raster 与 Quick 的帧回调和进程 CPU 时间 |
+| [OBS 窗口采集兼容](obs_danmaku/README.md) | 在已有视频子窗口上合成滚动文字，用 Windows 窗口采集逐格验证像素、跨屏与全屏，并对照原生绘制负载 |
 
 ```powershell
 python dev/benchmarks/benchmark_notice_motion.py

@@ -785,7 +785,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertIn('屏蔽词', [label.text() for label in
                                 page.sections.section('blocking').findChildren(QLabel)])
         self.assertEqual(page.block_edit.placeholderText(), '每行输入一个屏蔽词')
-        self.assertEqual([label.text() for label in page.video_parameters.findChildren(QLabel)],
+        self.assertEqual([label.text() for label in page.video_parameters.findChildren(QLabel)][:2],
                          ['弹幕随画面缩放', '随画面高度调整弹幕大小。关闭后保留曲线。'])
         self.assertEqual([label.text() for label in page.sc_preview.findChildren(QLabel)],
                          ['同步画面与弹幕栏的 SC 位置'])
@@ -1160,6 +1160,41 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertIn('拖动线条新增节点', graph.toolTip())
             self.assertIn('右键删除节点', graph.toolTip())
             self.assertIn('720 px / 100%', graph.toolTip())
+
+    def test_obs_danmaku_switch_is_global_searchable_and_autosaved(self):
+        from ddm.settings_danmaku import DanmakuSettingsPage
+        from ddm.settings_search import CATALOG
+
+        key = 'danmaku_obs_capture'
+        page = self.page('danmaku')
+        self.assertFalse(config.DEFAULT_SETTINGS[key])
+        self.assertNotIn(key, config.VIDEO_DANMAKU_SETTING_KEYS)
+        switch = page.obs_capture
+        self.assertFalse(switch.isChecked())
+        label, = [item for item in page.video_parameters.findChildren(QLabel) if item.buddy() is switch]
+        self.assertEqual(label.text(), 'OBS 窗口采集兼容')
+        hint, = [item for item in page.video_parameters.findChildren(QLabel)
+                 if 'OBS' in item.text() and 'GPU' in item.text() and 'CPU' in item.text()]
+        self.assertIn(label.text(), dict(CATALOG['danmaku'])['画面弹幕'].split('|'))
+        for width in (1200, 760):
+            self.dialog.resize(width, 850)
+            settle()
+            self.assertTrue(switch.isVisible() and switch.isEnabled())
+            self.assertLess(label.geometry().right(), switch.x())
+            self.assertTrue(page.video_parameters.rect().contains(switch.geometry()))
+            self.assertGreaterEqual(hint.height(), hint.heightForWidth(hint.width()))
+        requested = []
+        self.dialog.auto_save.start()
+        self.dialog.auto_save.requested.connect(requested.append)
+        switch.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested, [{'settings': {key: True}}])
+        self.dialog.auto_save.acknowledge()
+        reopened = DanmakuSettingsPage(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertTrue(reopened.obs_capture.isChecked())
+        reopened.reset()
+        self.assertFalse(reopened.values()[key])
 
     def test_video_danmaku_curve_hint_is_fully_visible_at_multiple_widths(self):
         page = self.page('danmaku')

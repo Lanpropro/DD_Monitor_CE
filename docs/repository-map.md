@@ -518,6 +518,12 @@
 - `dev/benchmarks/benchmark_danmaku_frames.py`
 - `dev/benchmarks/benchmark_notice_motion.py`
 - `dev/benchmarks/benchmark_video_danmaku_render.py`
+- `dev/benchmarks/obs_danmaku/README.md`
+- `dev/benchmarks/obs_danmaku/capture.cpp`
+- `dev/build_danmaku_composition.cmd`
+- `tools/danmaku_composition/layer.cpp`
+- `dev/benchmarks/obs_danmaku/load.py`
+- `dev/benchmarks/obs_danmaku/probe.py`
 
 ### 构建、维护与复现工具
 

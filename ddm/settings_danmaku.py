@@ -408,7 +408,7 @@ class DanmakuSettingsPage(QWidget):
         self.video_danmaku_scale_curve.setMinimumHeight(0)
         reset_curve.setText('返回默认')
         reset_curve.setToolTip('恢复默认曲线')
-        video = SettingsSection('画面弹幕缩放', heading_action=reset_curve)
+        video = SettingsSection('画面弹幕', heading_action=reset_curve)
         self.video_columns = SettingsColumns(respect_preference=False)
         self.video_parameters, self.video_preview = QWidget(), QWidget()
         parameters, preview = QVBoxLayout(self.video_parameters), QVBoxLayout(self.video_preview)
@@ -422,6 +422,15 @@ class DanmakuSettingsPage(QWidget):
         row.addWidget(self.video_danmaku_scale)
         parameters.addLayout(row)
         parameters.addWidget(_hint('随画面高度调整弹幕大小。关闭后保留曲线。'))
+        capture_row = QHBoxLayout()
+        capture_label = QLabel('OBS 窗口采集兼容')
+        self.obs_capture = ToggleSwitch(capture_label.text())
+        self.obs_capture.setChecked(settings.get('danmaku_obs_capture') is True)
+        capture_label.setBuddy(self.obs_capture)
+        capture_row.addWidget(capture_label, 1)
+        capture_row.addWidget(self.obs_capture)
+        parameters.addLayout(capture_row)
+        parameters.addWidget(_hint('让 OBS 采到滚动弹幕。优先用 GPU 合成，失败时自动改用 CPU 绘制。'))
         parameters.addStretch(1)
         self.video_danmaku_scale_curve.setEnabled(self.video_danmaku_scale.isChecked())
         self.video_danmaku_scale.toggled.connect(self.video_danmaku_scale_curve.setEnabled)
@@ -652,6 +661,7 @@ class DanmakuSettingsPage(QWidget):
         self.super_chat_scale_with_video.setChecked(config_module.DEFAULT_SETTINGS['super_chat_scale_with_video'])
         self.super_chat_scale_curve.reset()
         self.video_danmaku_scale.setChecked(config_module.DEFAULT_SETTINGS['video_danmaku_scale'])
+        self.obs_capture.setChecked(config_module.DEFAULT_SETTINGS['danmaku_obs_capture'])
         self.video_danmaku_scale_curve.reset()
         self.super_chat_placement.apply_settings(config_module.DEFAULT_SETTINGS)
         self.super_chat_placement.scale_curve = self.super_chat_scale_curve.curve()
@@ -698,6 +708,7 @@ class DanmakuSettingsPage(QWidget):
             "super_chat_panel_opacity": self.super_chat_placement.values()['super_chat_panel_opacity'],
             "super_chat_collapse_delay": self.super_chat_collapse_delay.value(),
             "video_danmaku_scale": self.video_danmaku_scale.isChecked(),
+            "danmaku_obs_capture": self.obs_capture.isChecked(),
             "video_danmaku_scale_curve": self.video_danmaku_scale_curve.curve(),
             **self.super_chat_placement.values(),
             "super_chat_scale_curve": self.super_chat_scale_curve.curve(),
