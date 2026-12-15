@@ -274,7 +274,9 @@ class RoomStatusTests(unittest.TestCase):
 
     def test_empty_follow_refresh_restores_feedback_and_failure_is_visible(self):
         host = Host()
+        host.bili_intimacy = Mock()
         host.room_status.refresh_follow()
+        host.bili_intimacy.refresh_queue.assert_called_once_with()
         host.sidebar.refresh_frequent_order.assert_called_once_with()
         host.load_room_avatars.assert_called_once_with()
         host.refresh_status.assert_called_once_with(force=True)
@@ -342,7 +344,9 @@ class RoomStatusTests(unittest.TestCase):
         host._start_avatar_loader = Mock()
         host.room_status.apply_status({'2002': {
             'live': False, 'viewers': '', 'title': '', 'uname': '', 'live_known': True,
+            'uid': 5678,
         }})
+        self.assertEqual(wall_room['uid'], 5678)
         host.sidebar.resort.assert_called_once_with()
         host._sync_replay_scope.assert_called_once_with()
         host.sync_danmaku.assert_called_once_with()

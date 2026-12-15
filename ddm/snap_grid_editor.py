@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from . import layouts, snap_grid, theme
 from .corner_geometry import continuous_path
 from .layout_preset_editor import LayoutDraftPreview
-from .shortcut_actions import LAYOUT_HEIGHT_SHORTCUTS, LAYOUT_RESIZE_SHORTCUTS, wheel_action_step
+from .shortcut_actions import LAYOUT_HEIGHT_SHORTCUTS, LAYOUT_RESIZE_SHORTCUTS, layout_wheel_delta, wheel_action_step
 
 
 class SnapGridPreview(LayoutDraftPreview):
@@ -35,8 +35,12 @@ class SnapGridPreview(LayoutDraftPreview):
     def ratios(self):
         return {'grid': self.draft} if self.draft != self.defaults else {}
 
-    def _rectangles(self, cells):
-        return snap_grid.geometry(self.count, cells, self.wall._corner_area(), self.wall.grid.spacing())
+    def _rectangles(self, cells, *, layout=None):
+        aspect = None
+        if self.base == layouts.ASPECT_GRID:
+            aspect = snap_grid.aspect_tracks(layout or self.draft, self.occupied, self.chat_cells)
+        return snap_grid.geometry(self.count, cells, self.wall._corner_area(), self.wall.grid.spacing(),
+                                  aspect=aspect)
 
     def _hit(self, point):
         for index, rect in self._rectangles(self.draft).items():
@@ -75,11 +79,23 @@ class SnapGridPreview(LayoutDraftPreview):
             return
         index, start, original = self.drag
         row, col, height, width = original[index]
-        area = self.wall._corner_area()
-        gap = self.wall.grid.spacing()
-        delta = event.position() - start
-        dx = round(delta.x() * self.count / max(1, area.width() + gap))
-        dy = round(delta.y() * self.count / max(1, area.height() + gap))
+        if self.base == layouts.ASPECT_GRID:
+            # Keep the press-time tracks throughout the drag, even as chat tracks change size.
+            units = self._rectangles(self.defaults, layout=original)
+
+            def unit_at(point):
+                index = snap_grid.nearest_unit(units, point.toPoint())
+                return self.defaults[index][:2]
+
+            y, x = unit_at(event.position())
+            sy, sx = unit_at(start)
+            dx, dy = x - sx, y - sy
+        else:
+            area = self.wall._corner_area()
+            gap = self.wall.grid.spacing()
+            delta = event.position() - start
+            dx = round(delta.x() * self.count / max(1, area.width() + gap))
+            dy = round(delta.y() * self.count / max(1, area.height() + gap))
         row = max(0, min(self.count - height, row + dy))
         col = max(0, min(self.count - width, col + dx))
         self.draft = snap_grid.place(self.count, original, index, (row, col, height, width), self.occupied)
@@ -87,7 +103,7 @@ class SnapGridPreview(LayoutDraftPreview):
 
     def wheelEvent(self, event):
         index = self._hit(event.position().toPoint())
-        delta = event.angleDelta().y() or event.pixelDelta().y()
+        delta = layout_wheel_delta(event)
         if self.drag is not None or not delta or index is None or index in self.chat_cells:
             return super().wheelEvent(event)
         previous = self.draft
@@ -96,6 +112,9 @@ class SnapGridPreview(LayoutDraftPreview):
         modifiers = event.modifiers()
         height_step = wheel_action_step(shortcuts, LAYOUT_HEIGHT_SHORTCUTS, modifiers, delta)
         if height_step:
+            if not self.wall.snap_grid.is_portrait_video(self.wall.tiles[index]):
+                event.accept()
+                return
             target = snap_grid.resize_height(self.count, cell, height_step)
             self.draft = snap_grid.place(self.count, previous, index, target, self.occupied)
         elif step := wheel_action_step(shortcuts, LAYOUT_RESIZE_SHORTCUTS, modifiers, delta):

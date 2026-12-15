@@ -210,6 +210,7 @@ def check_controls(app):
             def inspect_settings(dialog):
                 assert dialog.nav.currentRow() == dialog.PAGE_INDEX['danmaku']
                 assert dialog.stack.currentWidget() is dialog.danmaku_page
+                assert not dialog.danmaku_page.float_send_bar.isChecked()
                 return QDialog.Rejected
             with patch("ddm.app.SettingsDialog.exec", inspect_settings):
                 assert window.open_settings("danmaku") is False

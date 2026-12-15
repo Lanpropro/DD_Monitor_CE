@@ -35,6 +35,8 @@ class SettingsDialog(SettingsWindow):
     pageCreated = Signal(int, object)
     navigationRequested = Signal(str, str, str)
     streamerQualityRequested = Signal(str, str)
+    medalsRequested = Signal(str)
+    medalsReady = Signal(str, dict, str)
     externalSettingsOpenRequested = Signal(object)
     """设置总窗口：左边选类别，右边改内容，不再弹二级菜单。"""
 
@@ -99,7 +101,10 @@ class SettingsDialog(SettingsWindow):
             from .settings_host_general import HostedGeneralPage
             self.general_page = HostedGeneralPage(settings)
         else:
-            self.general_page = GeneralSettingsPage(settings)
+            self.general_page = GeneralSettingsPage(settings, streamer_rooms=streamer_rooms)
+            viewing = self.general_page.viewing_options
+            viewing.medalsRequested.connect(self.medalsRequested)
+            self.medalsReady.connect(viewing.medalsReady)
             self.navigationRequested.connect(self._navigate_setting)
             interface = self.general_page.interface
             interface.wheel_speed.currentIndexChanged.connect(

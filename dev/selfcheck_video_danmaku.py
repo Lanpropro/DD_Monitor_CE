@@ -1062,8 +1062,8 @@ def check_settings(app):
         assert not {"滚动速度", "顶部显示区域"}.intersection(labels)
         assert {box.accessibleName() or box.text() for box in page.findChildren(QCheckBox)} == {
             '显示弹幕栏字号滑块', '联动调整', '显示消息来源的主播头像', '按来源为发言者昵称着色',
-            '显示醒目留言', 'SC 随画面缩放', '同步画面与弹幕栏的 SC 位置', '弹幕随画面缩放',
-            '关闭后保留直播格', '浮窗毛玻璃', '启用 SC 抽屉', '仅展开时保留过期 SC', '隐藏未佩戴本房粉丝牌',
+            '显示醒目留言', 'SC 随画面缩放', '同步画面与弹幕栏的 SC 位置', '弹幕随画面缩放', 'OBS 窗口采集兼容',
+            '关闭后保留直播格', '浮窗毛玻璃', '浮窗弹幕发送栏', '启用 SC 抽屉', '仅展开时保留过期 SC', '隐藏未佩戴本房粉丝牌',
             '本房粉丝牌过滤', '直播荣耀过滤'}, \
             'Global danmaku settings expose the supported switches'
         page.super_chat_enabled.setChecked(False)
@@ -1194,6 +1194,45 @@ def check_qt_picture_surface(app):
     print('PASS: Quick-enabled launcher restores visible scrolling comments on Qt plugin pictures')
 
 
+def check_obs_gpu_updates():
+    from ddm.video_danmaku import _Comment
+    from ddm.video_danmaku_composition import Composition
+
+    overlay = VideoDanmaku()
+    image = QPixmap(120, 28)
+    image.fill(Qt.white)
+    first = _Comment(image, 42, 0, 20, 'first', QColor(Qt.white), [])
+    second = _Comment(image, 50, 1, 20, 'second', QColor(Qt.white), [])
+    overlay.comments = [first]
+    with patch('ddm.video_danmaku_composition._library') as library:
+        dll = library.return_value
+        scene = Composition(1)
+        scene.sync(overlay)
+        assert dll.set_text.call_args.args[2] and dll.set_text.call_count == 1
+        first.x -= 1
+        scene.sync(overlay)
+        assert dll.commit_canvas.call_count == dll.set_text.call_count == 1
+        overlay.comments.append(second)
+        scene.sync(overlay)
+        assert dll.set_text.call_count == 2
+        first.held = True
+        scene.sync(overlay)
+        assert dll.set_text.call_count == 3 and dll.set_text.call_args.args[2] is None
+        assert dll.set_text.call_args.args[-1] == 0
+        overlay.settings['video_danmaku_opacity'] = 55
+        overlay.comments.remove(second)
+        scene.sync(overlay)
+        dll.remove_text.assert_called_once_with(scene.handle, id(second))
+        dll.commit_canvas.assert_called_with(scene.handle, .55)
+        first.image = QPixmap(130, 28)
+        scene.sync(overlay)
+        assert dll.set_text.call_count == 4 and dll.set_text.call_args.args[2]
+        overlay.comments.clear()
+        scene.sync(overlay)
+        assert not scene.items and dll.remove_text.call_count == 2
+    overlay.close()
+
+
 def check_shared_canvas_interval():
     overlay = VideoDanmaku()
     with patch.object(overlay, 'screen', return_value=Mock(refreshRate=lambda: 240)):
@@ -1238,6 +1277,7 @@ def main():
     check_initial_background_raster(app)
     check_resize_rebuild_coalescing(app)
     check_qt_picture_surface(app)
+    check_obs_gpu_updates()
     check_shared_canvas_interval()
     check_quick_occlusion(app)
     check_quick_controller_mask()

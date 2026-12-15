@@ -63,6 +63,51 @@ class SettingsLayoutTests(unittest.TestCase):
                     heading = page.sections.section('live').layout().itemAt(0).widget()
                     self.assertLess(heading.height(), heading.fontMetrics().height() * 2)
 
+    def test_viewing_options_expand_and_collapse_in_the_visible_general_page(self):
+        page = self.page(0)
+        page.bili_viewing_report.setChecked(True)
+        scope = page.bili_viewing_scope
+        options = page.viewing_options
+        card = page.sections.section('viewing')
+        footer = card.grid.itemAtPosition(3, 0).widget()
+        scroll = self.dialog.general_scroll
+
+        def check_expanded():
+            settle()
+            self.assertTrue(options.isVisible())
+            self.assertLess(scope.geometry().bottom(), options.y())
+            rows = (options.order, options.strategy, options.edit, options.hint)
+            for upper, lower in zip(rows, rows[1:]):
+                self.assertLess(upper.geometry().bottom(), lower.y())
+            self.assertLess(options.hint.geometry().bottom(), options.height())
+            self.assertLess(options.geometry().bottom(), footer.y())
+            for label in (options.hint, footer):
+                self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+            scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+            settle()
+            self.assertLess(footer.mapTo(scroll.viewport(), footer.rect().bottomLeft()).y(),
+                            scroll.viewport().height())
+
+        for width, height in ((1200, 800), (760, 650)):
+            with self.subTest(width=width):
+                self.dialog.resize(width, height)
+                settle()
+                collapsed = card.height()
+                scope.buttons['all'].click()
+                check_expanded()
+                self.assertGreater(card.height(), collapsed)
+                options.order.setCurrentIndex(options.order.findData('remaining'))
+                options.strategy.buttons['round'].click()
+                check_expanded()
+                scope.buttons['main'].click()
+                settle()
+                self.assertFalse(options.isVisible())
+                self.assertEqual(card.height(), collapsed)
+                scope.buttons['all'].click()
+                check_expanded()
+                scope.buttons['main'].click()
+                options.restore({})
+
     def test_narrow_pages_stack_without_horizontal_scroll_and_keep_edits(self):
         for index in (0, 'danmaku', 'recording', 'notifications', 'shortcuts'):
             page = self.page(index)
@@ -740,7 +785,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertIn('屏蔽词', [label.text() for label in
                                 page.sections.section('blocking').findChildren(QLabel)])
         self.assertEqual(page.block_edit.placeholderText(), '每行输入一个屏蔽词')
-        self.assertEqual([label.text() for label in page.video_parameters.findChildren(QLabel)],
+        self.assertEqual([label.text() for label in page.video_parameters.findChildren(QLabel)][:2],
                          ['弹幕随画面缩放', '随画面高度调整弹幕大小。关闭后保留曲线。'])
         self.assertEqual([label.text() for label in page.sc_preview.findChildren(QLabel)],
                          ['同步画面与弹幕栏的 SC 位置'])
@@ -806,6 +851,38 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertTrue(keep_hint.isHidden())
         self.dialog.auto_save.flush()
         self.dialog.auto_save.acknowledge()
+
+    def test_danmaku_float_send_bar_autosaves_independently_and_resets(self):
+        from ddm.settings_danmaku import DanmakuSettingsPage
+
+        key = 'danmaku_float_send_bar'
+        page = self.page('danmaku')
+        card = page.sections.section('danmaku_float')
+        switch = page.float_send_bar
+        label, = [item for item in card.findChildren(QLabel) if item.buddy() is switch]
+        self.assertEqual(label.text(), '浮窗弹幕发送栏')
+        self.assertEqual(switch.accessibleName(), label.text())
+        self.assertFalse(config.DEFAULT_SETTINGS[key])
+        self.assertFalse(switch.isChecked())
+        for width in (1200, 760):
+            self.dialog.resize(width, 800)
+            settle()
+            self.assertTrue(switch.isVisible() and switch.isEnabled())
+            self.assertTrue(card.rect().contains(switch.geometry()))
+            self.assertLess(label.geometry().right(), switch.x())
+            self.assertEqual(switch.geometry().right(), page.float_glass.geometry().right())
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        switch.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested, [{'settings': {key: True}}])
+        self.dialog.auto_save.acknowledge()
+        reopened = DanmakuSettingsPage(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertTrue(reopened.float_send_bar.isChecked())
+        reopened.reset()
+        self.assertFalse(reopened.values()[key])
 
     def test_danmaku_large_font_and_single_column_keep_controls_in_bounds(self):
         page = self.page('danmaku')
@@ -1083,6 +1160,41 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertIn('拖动线条新增节点', graph.toolTip())
             self.assertIn('右键删除节点', graph.toolTip())
             self.assertIn('720 px / 100%', graph.toolTip())
+
+    def test_obs_danmaku_switch_is_global_searchable_and_autosaved(self):
+        from ddm.settings_danmaku import DanmakuSettingsPage
+        from ddm.settings_search import CATALOG
+
+        key = 'danmaku_obs_capture'
+        page = self.page('danmaku')
+        self.assertFalse(config.DEFAULT_SETTINGS[key])
+        self.assertNotIn(key, config.VIDEO_DANMAKU_SETTING_KEYS)
+        switch = page.obs_capture
+        self.assertFalse(switch.isChecked())
+        label, = [item for item in page.video_parameters.findChildren(QLabel) if item.buddy() is switch]
+        self.assertEqual(label.text(), 'OBS 窗口采集兼容')
+        hint, = [item for item in page.video_parameters.findChildren(QLabel)
+                 if 'OBS' in item.text() and 'GPU' in item.text() and 'CPU' in item.text()]
+        self.assertIn(label.text(), dict(CATALOG['danmaku'])['画面弹幕'].split('|'))
+        for width in (1200, 760):
+            self.dialog.resize(width, 850)
+            settle()
+            self.assertTrue(switch.isVisible() and switch.isEnabled())
+            self.assertLess(label.geometry().right(), switch.x())
+            self.assertTrue(page.video_parameters.rect().contains(switch.geometry()))
+            self.assertGreaterEqual(hint.height(), hint.heightForWidth(hint.width()))
+        requested = []
+        self.dialog.auto_save.start()
+        self.dialog.auto_save.requested.connect(requested.append)
+        switch.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested, [{'settings': {key: True}}])
+        self.dialog.auto_save.acknowledge()
+        reopened = DanmakuSettingsPage(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertTrue(reopened.obs_capture.isChecked())
+        reopened.reset()
+        self.assertFalse(reopened.values()[key])
 
     def test_video_danmaku_curve_hint_is_fully_visible_at_multiple_widths(self):
         page = self.page('danmaku')

@@ -49,6 +49,9 @@ class TileState:
         host.volume_feedback.hide()
         self.live_catchup_override = None
         host.room = dict(room or {})
+        bar = getattr(host, 'intimacy_bar', None)
+        if bar is not None:
+            bar.clear_view()
         volume = host.room.pop('_streamer_initial_volume', None)
         if volume is not None:
             host.volume = volume
@@ -151,6 +154,7 @@ class TileState:
         host = self.host
         if settings is not None:
             host._video_danmaku_global_settings = dict(settings)
+            host.video_danmaku.surface_control.set_obs_capture(settings.get('danmaku_obs_capture') is True)
         effective = {**host._video_danmaku_global_settings, **(host.video_danmaku_overrides or {})}
         host.video_danmaku.apply_settings(effective)
         menu = host._danmaku_settings_menu

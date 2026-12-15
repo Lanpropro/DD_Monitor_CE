@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dev.sc_simulator import ScSimulator, config, theme
 from ddm import motion
 from ddm.super_chat import SC_PRICE_TIERS, sc_message_document, super_chat_palette
-from PySide6.QtGui import QColor, QImage, QPainter, QWheelEvent
+from PySide6.QtGui import QColor, QImage, QPainter, QRegion, QWheelEvent
 from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtCore import QObject, QPoint, QRect, Qt, Signal
 from PySide6.QtTest import QTest
@@ -70,6 +70,65 @@ class NativeSurfaceTests(unittest.TestCase):
         with patch.object(layer, 'clips_sc_window', return_value=False):
             tile._update_quick_danmaku_mask()
             self.assertTrue(owner._quick_mask_signature[-2].contains(owner.mapFromGlobal(host.mapToGlobal(new))))
+
+    def test_stacked_sc_drag_reuses_pixels_and_lands_at_release(self):
+        from ddm.video_danmaku import VideoDanmaku
+
+        host = QWidget()
+        host.setAttribute(Qt.WA_ShowWithoutActivating)
+        host.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
+        host.setGeometry(-10000, -10000, 1400, 860)
+        self.addCleanup(host.deleteLater)
+        self.addCleanup(host.close)
+        host.show()
+        owner = VideoDanmaku(host)
+        owner.setGeometry(host.rect())
+        owner.enabled = owner.active = True
+        owner.settings['super_chat_position'] = [.1, .1]
+        now = int(time.time())
+        owner.set_super_chats([dict(kind='super_chat', id=str(i), uname='Local', price=1000,
+                                    message='Drag', start_time=now, end_time=now + 300) for i in range(3)])
+        sc = owner.super_chat_overlay
+        sc.presentation.expand()
+        APP.processEvents()
+        start = QPoint(70, 20)
+        QTest.mousePress(sc, Qt.LeftButton, pos=start)
+        QTest.mouseMove(sc, start + QPoint(80, 40))
+        APP.processEvents()
+        first = sc.render_image()
+        before = sc.pos()
+        buttons = [button.geometry() for button in sc.close_buttons]
+        mask = sc.mask()
+        gap_y = round(sc.card_rects()[0].bottom()) + 4 - sc._content_origin.y()
+        self.assertFalse(mask.contains(QPoint(60, gap_y)))
+        with patch.object(sc, 'card_rects', wraps=sc.card_rects) as layout, \
+                patch.object(owner, '_paint_super_chat', wraps=owner._paint_super_chat) as paint:
+            QTest.mouseMove(sc, start + QPoint(70, 25), delay=0)
+            APP.processEvents()
+            self.assertNotEqual(before, sc.pos())
+            self.assertEqual(sc.render_image(), first)
+            layout.assert_not_called()
+            paint.assert_not_called()
+        self.assertEqual(mask, sc.mask())
+        self.assertEqual(buttons, [button.geometry() for button in sc.close_buttons])
+        # Clipping must follow the moving window and restore the original gaps.
+        owner.setMask(QRegion(sc._content_origin.x() + 95, 0, owner.width(), owner.height()))
+        QTest.mouseMove(sc, start + QPoint(16, 0), delay=0)
+        self.assertFalse(sc.mask().contains(start))
+        self.assertTrue(sc.mask().contains(start + QPoint(24, 0)))
+        QTest.mouseMove(sc, start + QPoint(100, 0), delay=0)
+        self.assertEqual(mask, sc.mask())
+        owner.clearMask()
+        sc.presentation.collapse('1')
+        self.assertLess(sc.render_image().height(), first.height())
+        self.assertTrue(all(button.isVisible() for button in sc.close_buttons))
+        before = sc.pos()
+        saved = []
+        sc.settingsChanged.connect(saved.append)
+        QTest.mouseRelease(sc, Qt.LeftButton, pos=start + QPoint(45, 0))
+        self.assertAlmostEqual(sc.x() - before.x(), 45, delta=1)
+        self.assertEqual(saved, [{'super_chat_position': owner.settings['super_chat_position']}])
+        self.assertEqual(sc.pos(), owner.mapToGlobal(sc._content_origin))
 
     def test_left_card_pixels_and_owner_lifecycle(self):
         from ddm.widgets import Tile

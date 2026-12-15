@@ -43,6 +43,7 @@
 
 - `docs/features/image-cache.md`
 - `docs/features/picture-in-picture.md`
+- `docs/features/bili-intimacy-tasks.md`
 - `docs/development/ui-components.md`
 
 ### 应用图标图稿
@@ -160,6 +161,7 @@
 - `dev/selfcheck_bili_plugin_boundary.py`
 - `dev/selfcheck_bili_quality.py`
 - `dev/selfcheck_bili_viewing.py`
+- `dev/selfcheck_bili_intimacy.py`
 - `dev/selfcheck_brand_assets.py`
 - `dev/selfcheck_button_feedback.py`
 - `dev/selfcheck_button_focus.py`
@@ -337,6 +339,7 @@
 - `dev/selfcheck_platform_quality_live.py`
 - `dev/selfcheck_platform_storage.py`
 - `dev/selfcheck_plugin_cache.py`
+- `dev/selfcheck_signed_plugin_catalog.py`
 - `dev/selfcheck_plugin_controls.py`
 - `dev/selfcheck_plugin_credentials.py`
 - `dev/selfcheck_plugin_notices.py`
@@ -513,7 +516,14 @@
 
 - `dev/benchmarks/README.md`
 - `dev/benchmarks/benchmark_danmaku_frames.py`
+- `dev/benchmarks/benchmark_notice_motion.py`
 - `dev/benchmarks/benchmark_video_danmaku_render.py`
+- `dev/benchmarks/obs_danmaku/README.md`
+- `dev/benchmarks/obs_danmaku/capture.cpp`
+- `dev/build_danmaku_composition.cmd`
+- `tools/danmaku_composition/layer.cpp`
+- `dev/benchmarks/obs_danmaku/load.py`
+- `dev/benchmarks/obs_danmaku/probe.py`
 
 ### 构建、维护与复现工具
 

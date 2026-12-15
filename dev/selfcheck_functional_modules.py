@@ -261,7 +261,8 @@ class FunctionalModulesTests(unittest.TestCase):
                     expected.update(motion_flush_timer=None, pending_motion_damage=None,
                                     joined_motion_updates=0, standalone_motion_updates=0)
                 if name == 'surface_control':
-                    expected['windowed_occluders'] = None
+                    expected.update(windowed_occluders=None, _obs_capture=False,
+                                    composition=None, _composition_failed=False)
                 self.assertEqual(vars(control), expected)
         self.assertIs(VideoDanmaku._paint_super_chat, _paint_super_chat)
         self.assertIs(video.timer.parent(), video)

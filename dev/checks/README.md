@@ -324,6 +324,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_update_preview](../selfcheck_update_preview.py) | `offline`；本机 HTTP 真实传输、断流与错误摘要、半成品清理，以及验收窗口复用正式通知／设置控件但不安装本体或加载测试插件；不作为公网提速证据 |
 | [selfcheck_online_ui](../selfcheck_online_ui.py) | 离屏合成数据；64 项商店与 16 项已安装紧凑列表、固定搜索／状态筛选／排序／详情与目录变化、深浅主题及长文本、已安装和商店共用卡片玻璃材质；刷新／页签／保存区边界、列表末尾留白、未保存选择与隐藏条目重建清理；下载期间筛选与滚动、详情更新及待重启、关闭/重开普通及独立设置、后台完成/退出收尾、当前版本正文及更新保存衔接 |
 | [selfcheck_parallel_plugin_downloads](../selfcheck_parallel_plugin_downloads.py) | 单项执行前核对 |
+| [selfcheck_signed_plugin_catalog](../selfcheck_signed_plugin_catalog.py) | `regression` / `offline`，临时密钥和合成请求验证双通道目录、签名、镜像、防回退、缓存、额度冷却和取消 |
 | [selfcheck_plugin_cache](../selfcheck_plugin_cache.py) | `offline`；合成 Release 与临时 ZIP；覆盖插件发现、商店元数据及缓存、增量重建、全量回退、重启替换回滚、官方来源及完整性、条件查询与离线保留；不读取账号或执行插件代码 |
 | [selfcheck_plugin_drop_restart](../selfcheck_plugin_drop_restart.py) | 单项执行前核对 |
 | [selfcheck_plugin_rename](../selfcheck_plugin_rename.py) | 单项执行前核对 |
@@ -367,7 +368,8 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_bili_codec](../selfcheck_bili_codec.py) | `offline`；含 B 站取流回退、大航海验权、普通失败回退及悬停提示 |
 | [selfcheck_bili_catchup](../selfcheck_bili_catchup.py) | `offline`，验证 B 站自动追帧默认关闭、设置跨重启、右键选择在刷新／换画质／重连后保留、结束后恢复默认值，以及画中画与缓冲速率 |
 | [selfcheck_bili_quality](../selfcheck_bili_quality.py) | 单项执行前核对 |
-| [selfcheck_bili_viewing](../selfcheck_bili_viewing.py) | `smoke` / `regression` / `offline`，用替身检查 B 站观看上报协议、主画面与全部、同房间去重、缓冲计时及停止条件 |
+| [selfcheck_bili_viewing](../selfcheck_bili_viewing.py) | `smoke` / `regression` / `offline`，用替身检查 B 站观看上报协议、主画面与全部、点亮门槛、优先队列与按轮切换、心跳计数、冷启动、限流退避和无增长复核、同房间去重、缓冲计时、界面读取本地有效播放秒数及停止条件 |
+| [selfcheck_bili_intimacy](../selfcheck_bili_intimacy.py) | `regression` / `offline`，用替身检查亲密度任务解析（含发送弹幕进度只展示不发送、完成态「已完成」与去单位文案）、未点亮点赞、单请求补齐、后台队列与悬停共用缓存、认证暂停、空闲与跨日补查、开关/可见性门控、每次显示读取与 5 秒最小间隔、错误重试、操作后 1 秒刷新和第二行布局/按钮 |
 | [selfcheck_douyin_stream_fallback](../selfcheck_douyin_stream_fallback.py) | 单项执行前核对 |
 | [selfcheck_mpv](../selfcheck_mpv.py) | `native` |
 | [selfcheck_platform_preview](../selfcheck_platform_preview.py) | 单项执行前核对 |

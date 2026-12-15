@@ -61,11 +61,12 @@ def snapped_position(frame, work_area, neighbors, distance=12, *, companions=())
     # Align along the shared side, using the contact window even when a group is moving.
     if side_pair is not None and stack_pair is None:
         member, other = side_pair
-        aligned = ((other.top() - member.top(), Qt.TopEdge, None),
-                   (other.bottom() - member.bottom(), Qt.BottomEdge, None))
-        shift, edge, _ = closest((match for match in aligned if clears_neighbors(dx, match[0])), min_y, max_y)
-        if edge:
-            dy, y_edge = shift, edge
+        # Prefer a shared top edge when the two windows have different heights.
+        for shift, edge in ((other.top() - member.top(), Qt.TopEdge),
+                            (other.bottom() - member.bottom(), Qt.BottomEdge)):
+            if min_y <= shift <= max_y and clears_neighbors(dx, shift):
+                dy, y_edge = shift, edge
+                break
     elif stack_pair is not None and side_pair is None:
         member, other = stack_pair
         aligned = ((other.left() - member.left(), Qt.LeftEdge, None),

@@ -17,7 +17,7 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `open_settings_page` | 按分类 ID 打开或切页。默认走侧栏设置入口。传入 `entry="monitor", page="streamer_defaults"` 可走主播监控面板的设置请求。 |
 | `close_settings` | 通过设置窗口原有的关闭流程收起窗口。 |
 | `get_state` | 读取布局、横竖屏、画中画和从 1 开始的墙内格位。playing 统计墙内播放器状态为 playing 且未暂停的路数。 |
-| `capture_diagnostics` | 在指定 PID 的运行中本体采集斗鱼取流、全屏、通知关闭、播放、文件夹、拖放或功能栏高亮。 |
+| `capture_diagnostics` | 在指定 PID 的运行中本体采集斗鱼取流、全屏、通知关闭、SC 拖动与开播提醒动效、播放、文件夹、拖放或功能栏高亮。 |
 | `list_startup_diagnostics` | 列出当前源码目录可用的启动专项。 |
 | `prepare_startup_diagnostics` | 为当前源码目录登记一次启动采集。 |
 | `measure_release_startup` | 按 `build` 选择主工作区 `work/release-builds/<build>/DD监控室CE` 下的 Windows 发布版，启动一次并关闭本次实例。 |
@@ -50,12 +50,15 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `douyu` | 播放或重载出问题的斗鱼房间。在原有连接上记录播放、取流与恢复事件，以及定时播放器状态。详情在 `logs/douyu-on-demand.jsonl`，另有同名的 `-responsiveness.jsonl` 心跳日志。 |
 | `fullscreen` | 对目标直播格进入或退出全屏。记录过渡阶段、键盘消息延迟、布局、控制栏与播放器观察值。详情在 `logs/fullscreen-on-demand.jsonl`。 |
 | `notices` | 点击当前通知的关闭按钮或通知列表的删除按钮。记录按钮、动画、定时器、窗口可见状态等。详情在 `logs/on-demand.jsonl`。 |
+| `overlay-motion` | 拖动画面上的 SC，或观察开播提醒弹出、补位和收起。默认 30 秒，可选 1–60 秒。结束时在返回结果与 `logs/on-demand.jsonl` 各提供一次数值汇总，不记录文字、图像、账号或指针位置。 |
 | `folders` | 立即读取当前文件夹和卡片几何。 |
 | `drag` | 尝试拖放一张卡片。完成一次操作或等待最多 60 秒。 |
 | `playback` | 观察最多四路播放器及缓存、进度等数据，默认 60 秒。 |
 | `dock-hover` | 将鼠标划过功能栏，在最长 60 秒内记录指针和高亮状态。 |
 
 斗鱼、全屏和通知默认 30 秒，与播放模式都支持 1–60 秒。在结果的 `specialty-start` 中可以找到日志名和会话标识；通用播放的记录在结果里，也可按会话查 `logs/on-demand.jsonl`。
+
+`overlay-motion` 记录中的 `timings_ms` 按类别给出总次数与最近 4096 次的中位数、P95 和最大值（毫秒）。`heartbeat` 是 GUI 线程 16 毫秒定时器的实际间隔，`sc.drag`、`sc.sync`、`sc.paint` 与 `quick.occlusion` 是各方法耗时。`notice.first_paint` 从开始显示到首次绘制完成，`notice.entry`、`notice.exit` 和 `notice.reflow` 分别跟踪入场、退场与补位，`.gap` 是同一对象连续回调的间隔。没有观测到的类别不返回。这些数据不能代替屏幕实际呈现帧率，也不能证明 GPU 负载水平。
 
 ## 发布版主窗口启动时间
 

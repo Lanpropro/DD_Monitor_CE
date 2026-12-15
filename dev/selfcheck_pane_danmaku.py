@@ -221,6 +221,7 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertEqual([entry['room_id'] for entry in panel._blocks], ['1001', '1002'])
             self.assertTrue(picker.send_targets.buttons['1002'].isChecked())
             self.assertEqual(picker.mix.active, ('1002',))
+            window._on_video_danmaku_settings_changed({'danmaku_float_send_bar': True})
             with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
                 panel.float_button.click()
             self.assertIn(panel, panes.floating)
@@ -324,6 +325,103 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertIn(source,panel.source_picker.buttons)
         self.assertIn('1001', window._danmaku_clients)
 
+    def test_mixed_floating_chat_sends_only_to_selected_room(self):
+        host = self.wall_window()
+        panes = host.wall.pane_danmaku
+        first, second, third = host.wall.tiles[:3]
+        original = first.bottom.findChild(DanmakuComposer)
+        original.edit.setText('画面草稿')
+        with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
+            panes.open_for_tile(first)
+        panel, = panes.floating
+        window = panes.floating[panel].window
+        picker = panel.source_picker
+        self.assertIsNone(panel._tile_controls)
+        self.assertTrue(panel.composer_bar.isHidden())
+        picker.mix_button.click()
+        picker.buttons[second].click()
+        picker.buttons[third].click()
+        picker.mix_button.click()
+        window.resize(360, 480)
+        self.app.processEvents()
+        self.assertTrue(panel.composer_bar.isHidden() and picker.send_targets.isHidden())
+        self.assertIsNone(panel.composer_bar.findChild(DanmakuComposer))
+
+        def active_composer():
+            self.app.processEvents()
+            composer, = [item for item in panel.composer_bar.findChildren(DanmakuComposer)
+                         if item.edit.isVisible()]
+            return composer
+
+        host._on_video_danmaku_settings_changed({'danmaku_float_send_bar': True})
+        a = active_composer()
+        self.assertIsNot(a, original)
+        self.assertEqual(a.edit.text(), '')
+        self.assertTrue(picker.send_targets.isVisible())
+        a.edit.setText('第一路草稿')
+        picker.send_targets.buttons['1002'].click()
+        b = active_composer()
+        self.assertTrue(b.send_button.isVisible())
+        self.assertEqual(b._room_id, '1002')
+        self.assertEqual(b.edit.text(), '')
+        self.assertIs(second._plugin_controls.widget.parentWidget(), second.bottom)
+        b.edit.setText('第二路草稿')
+        with patch.object(DanmakuComposer, '_send', autospec=True) as send:
+            QTest.keyClick(b.edit, Qt.Key_Return)
+            send.assert_called_once_with(b, '第二路草稿', 0)
+            send.reset_mock()
+            point = b.send_button.mapTo(window, b.send_button.rect().center())
+            self.assertIs(window.childAt(point), b.send_button)
+            QTest.mouseClick(window.windowHandle(), Qt.LeftButton, Qt.NoModifier, point)
+            send.assert_called_once_with(b, '第二路草稿', 0)
+        picker.send_targets.buttons['1001'].click()
+        self.assertIs(active_composer(), a)
+        self.assertEqual(a.edit.text(), '第一路草稿')
+        self.assertEqual(original.edit.text(), '画面草稿')
+        picker.send_targets.buttons['1002'].click()
+        self.assertEqual(active_composer().edit.text(), '第二路草稿')
+        host._on_video_danmaku_settings_changed({'danmaku_float_send_bar': False})
+        window.resize(240, 480)
+        self.app.processEvents()
+        self.assertTrue(panel.composer_bar.isHidden() and picker.send_targets.isHidden())
+        host._on_video_danmaku_settings_changed({'danmaku_float_send_bar': True})
+        self.assertIs(active_composer(), b)
+        self.assertEqual(b.edit.text(), '第二路草稿')
+        picker.send_targets.buttons['1001'].click()
+        picker.mix_button.click()
+        picker.buttons[second].click()
+        self.assertTrue(b._closing)
+        picker.buttons[third].click()
+        self.assertIs(active_composer(), a)
+        self.assertEqual(a._room_id, '1001')
+        self.assertTrue(picker.send_targets.isHidden())
+        self.assertIs(first._plugin_controls.widget.parentWidget(), first.bottom)
+        panes.return_floating(panel)
+        self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.assertEqual(original.edit.text(), '画面草稿')
+
+    def test_float_send_bar_toggle_updates_all_windows_and_preserves_video_editors(self):
+        host = self.wall_window()
+        panes = host.wall.pane_danmaku
+        first, second = host.wall.tiles[:2]
+        with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
+            panes.open_for_tile(first)
+            host._on_video_danmaku_settings_changed({'danmaku_float_send_bar': True})
+            panes.open_for_tile(second)
+        self.app.processEvents()
+        self.assertEqual(len(panes.floating), 2)
+        for panel in panes.floating:
+            source = panes.target(panel)
+            edit = panel.composer_bar.findChild(DanmakuComposer)
+            self.assertTrue(edit.edit.isVisible())
+            self.assertEqual(edit._room_id, source.room['room_id'])
+            self.assertIsNot(edit, source.bottom.findChild(DanmakuComposer))
+            self.assertIsNone(panel._tile_controls)
+        host._on_video_danmaku_settings_changed({'danmaku_float_send_bar': False})
+        for panel in panes.floating:
+            self.assertTrue(panel.composer_bar.isHidden())
+            self.assertIs(panel._linked_controls, panes.target(panel)._plugin_controls)
+        panes.return_all_floating()
     def test_float_uses_the_same_panel_and_returns_the_composer_to_video(self):
         window = self.wall_window()
         wall, panes = window.wall, window.wall.pane_danmaku
@@ -753,12 +851,60 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertEqual(second.pos(), starts[1] + QPoint(0, 6))
             self.assertEqual((first.pos(), third.pos()), (starts[0], starts[2]))
 
+    @unittest.skipUnless(NATIVE and os.environ.get('DDM_CHECK_FLOAT_COMPOSITION') == '1',
+                         'requires an interactive Windows desktop for compositor sampling')
+    def test_float_glass_does_not_blur_the_background_outside_its_corners(self):
+        from PySide6.QtGui import QPainter
+        from types import SimpleNamespace
+
+        class Stripes(QWidget):
+            def paintEvent(self, event):
+                painter = QPainter(self)
+                painter.fillRect(self.rect(), Qt.black)
+                for x in range(0, self.width(), 6):
+                    painter.fillRect(x, 0, 3, self.height(), Qt.white)
+
+        screen = self.app.primaryScreen()
+        area = screen.availableGeometry()
+        pad = Stripes(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.addCleanup(pad.close)
+        pad.setAttribute(Qt.WA_ShowWithoutActivating)
+        pad.setGeometry(area.right() - 279, area.bottom() - 205, 260, 182)
+        pad.show()
+        pad.settings = {'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 45}
+        floating = DanmakuFloatWindow(pad, SimpleNamespace(), pad.geometry().adjusted(20, 20, -20, -20))
+        self.addCleanup(floating.close)
+        floating.setAttribute(Qt.WA_ShowWithoutActivating)
+        floating.show()
+
+        def sample():
+            QTest.qWait(100)
+            image = screen.grabWindow(0, *floating.geometry().getRect()).toImage()
+            self.assertFalse(image.isNull())
+            corners = [image.pixelColor(x, y).red() for x in (0, image.width() - 1)
+                       for y in (0, image.height() - 1)]
+            center = [image.pixelColor(image.width() // 2 + x, image.height() // 2).red() for x in range(24)]
+            return corners, max(center) - min(center)
+
+        if not floating._native_glass:
+            self.skipTest('native blur unavailable')
+        before = sample()
+        floating._suspend_drag_glass(True)
+        during = sample()
+        floating._suspend_drag_glass(False)
+        after = sample()
+        self.assertGreater(during[1], 80)
+        for corners, contrast in (before, after):
+            self.assertLess(contrast, 30, 'Interior should be blurred')
+            for actual, plain in zip(corners, during[0]):
+                self.assertAlmostEqual(actual, plain, delta=20, msg='Blur leaked outside the rounded frame')
+
     def test_floating_window_snaps_on_release_and_independent_move_skips_snapping(self):
         area = QRect(-1200, -600, 1200, 570)
         other = QRect(-800, -450, 260, 230)
         frame = QRect(-531, -420, 240, 200)
         self.assertEqual(snapped_position(frame, area, [other]),
-                         (QPoint(-540, -420), Qt.LeftEdge | Qt.BottomEdge))
+                         (QPoint(-540, -450), Qt.LeftEdge | Qt.TopEdge))
         self.assertEqual(snapped_position(frame.translated(0, 215), area, [other]),
                          (QPoint(-531, -205), Qt.Edge(0)))
         corner = QRect(-1194, -595, 240, 200)
@@ -974,6 +1120,30 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertFalse(floating._native_glass)
             self.assertEqual(alpha(), 255)
 
+    def test_float_glass_falls_back_to_translucent_client_corners(self):
+        host = self.wall_window()
+        panes = host.wall.pane_danmaku
+        with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
+            panes.open_for_tile(host.wall.tiles[0])
+        floating, = panes.floating_windows()
+        for supported in (False, True):
+            with self.subTest(corners=supported), patch('ddm.danmaku_float_window.blur_available', return_value=True), \
+                    patch('ddm.danmaku_float_window.set_window_corners',
+                          side_effect=lambda _, enabled: supported and enabled) as corners, \
+                    patch('ddm.danmaku_float_window.apply_blur', return_value=False) as blur:
+                floating.set_material({'danmaku_float_glass_enabled': True, 'danmaku_float_glass_opacity': 60})
+                if supported:
+                    blur.assert_called_once_with(floating, True)
+                    corners.assert_called_with(floating, False)
+                else:
+                    blur.assert_not_called()
+                self.assertFalse(floating._native_glass)
+                self.assertFalse(floating._native_corners)
+                image = floating.grab().toImage()
+                self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+                self.assertEqual(image.pixelColor(QPoint(4, 42) * image.devicePixelRatio()).alpha(), 153)
+                floating.set_material({'danmaku_float_glass_enabled': False})
+
     def test_float_glass_settings_update_the_background_without_tinting_foreground(self):
         host = self.wall_window()
         panes = host.wall.pane_danmaku
@@ -1023,11 +1193,16 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertLess(pixel(image, scrim_top + QPoint(0, 2)).alpha(),
                             pixel(image, scrim_top + QPoint(0, 14)).alpha(),
                             'The text scrim should fade in below the header')
-            for x in (0, image.width() - 1):
-                for y in (0, image.height() - 1):
-                    self.assertEqual(image.pixelColor(x, y).alpha(), 0, (x, y))
-            self.assertTrue(any(0 < image.pixelColor(x, y).alpha() < 153
-                                for x in range(1, 14) for y in range(1, 14)))
+            if floating._native_corners:
+                # QWidget.grab() precedes the compositor: the tint must reach the DWM edge.
+                self.assertEqual(image.pixelColor(0, 0).alpha(), 153)
+                self.assertAlmostEqual(image.pixelColor(0, image.height() - 1).alpha(), 183, delta=1)
+            else:
+                for x in (0, image.width() - 1):
+                    for y in (0, image.height() - 1):
+                        self.assertEqual(image.pixelColor(x, y).alpha(), 0, (x, y))
+                self.assertTrue(any(0 < image.pixelColor(x, y).alpha() < 153
+                                    for x in range(1, 14) for y in range(1, 14)))
         self.assertFalse(panel.body.viewport().autoFillBackground())
         floating.set_material({**saved, 'danmaku_float_glass_opacity': 18})
         self.app.processEvents()
@@ -1039,40 +1214,34 @@ class PaneDanmakuTests(unittest.TestCase):
                             for x in range(80) for y in range(28)), 'Text should stay opaque')
         self.assertEqual(floating.windowOpacity(), 1.0)
         self.assertEqual(int(floating.winId()), handle)
-        from ddm.settings_backdrop import blur_available
-        if blur_available():
+        if floating._native_corners:
             import ctypes
             from ctypes import wintypes
-            user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
-            user32.GetWindowRgn.argtypes = (wintypes.HWND, wintypes.HRGN)
-            gdi32.CreateRectRgn.argtypes = (ctypes.c_int,) * 4
-            gdi32.CreateRectRgn.restype = wintypes.HRGN
-            gdi32.PtInRegion.argtypes = (wintypes.HRGN, ctypes.c_int, ctypes.c_int)
-            gdi32.GetRgnBox.argtypes = (wintypes.HRGN, ctypes.POINTER(wintypes.RECT))
-            gdi32.DeleteObject.argtypes = (wintypes.HANDLE,)
-            region = gdi32.CreateRectRgn(0, 0, 0, 0)
-            self.addCleanup(gdi32.DeleteObject, region)
             self.assertTrue(floating._native_glass)
-            self.assertTrue(floating.mask().isEmpty(), 'Do not cut the antialiased Qt surface with a logical mask')
+            self.assertTrue(floating.mask().isEmpty())
             floating.resize(floating.width() + 17, floating.height() + 13)
             self.app.processEvents()
-            scale = floating.devicePixelRatioF()
-            self.assertGreater(user32.GetWindowRgn(handle, region), 0)
-            self.assertFalse(gdi32.PtInRegion(region, 0, 0))
-            self.assertTrue(gdi32.PtInRegion(region, round(point.x() * scale), round(point.y() * scale)))
-            bounds = wintypes.RECT()
-            gdi32.GetRgnBox(region, ctypes.byref(bounds))
-            sized = floating.grab()
-            self.assertEqual((bounds.right, bounds.bottom),
-                             (sized.width(), sized.height()))
+            preference = wintypes.DWORD()
+            result = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                wintypes.HWND(handle), 33, ctypes.byref(preference), ctypes.sizeof(preference))
+            self.assertEqual((result, preference.value), (0, 2))
+            self.assertEqual(ctypes.windll.user32.GetWindowRgnBox(
+                wintypes.HWND(handle), ctypes.byref(wintypes.RECT())), 0)
+        grip = floating.grip
+        self.assertIs(floating.childAt(grip.geometry().center()), grip)
+        grip.hide()
+        without_grip = floating.grab(grip.geometry()).toImage()
+        grip.show()
+        self.assertEqual(floating.grab(grip.geometry()).toImage(), without_grip)
         with patch.object(config, 'save'):
             page.reset()
             self.assertTrue(dialog.auto_save.flush())
         self.assertFalse(floating.property('danmakuFloatGlass'))
         self.assertEqual(page.float_glass_opacity.value(), 75)
         self.assertFalse(panel.property('customControlSurface'))
-        if blur_available():
-            self.assertEqual(user32.GetWindowRgn(handle, region), 0)
+        self.assertFalse(floating._native_glass)
+        self.assertFalse(floating._native_corners)
+        self.assertEqual(floating.grab().toImage().pixelColor(0, 0).alpha(), 0)
 
     def test_reuse_float_cell_only_reclaims_an_empty_video_slot(self):
         window = self.wall_window()
@@ -1969,7 +2138,8 @@ class PaneDanmakuTests(unittest.TestCase):
                 source.set_room(None)
                 grid.sync_visibility()
                 if layout == 'custom_grid16':
-                    self.assertTrue(grid.resize_tile(target, 1, height_only=True))
+                    with patch.object(grid, 'is_portrait_video', return_value=True):
+                        self.assertTrue(grid.resize_tile(target, 1, height_only=True))
                     self.assertEqual(wall.layout_control.cell_of(target)[2], 2)
                     host.settings['show_custom_grid_drag_dashes'] = False
                 host.settings.update(windowed_transparent_controls=True, windowed_auto_hide_controls=True)
@@ -2243,11 +2413,20 @@ class PaneDanmakuTests(unittest.TestCase):
                     self.app.sendEvent(panel, event)
                     self.assertTrue(event.isAccepted())
 
-                wheel(120)
+                before = [grid.cells()[i] for i in members]
+                wheel(-120)
                 expected = [(0, chat_column, 2, 1), (2, chat_column, 1, 1)] if size == 3 else [
                     (1, chat_column, 1, 1), (2, chat_column, 2, 1)]
                 self.assertEqual([grid.cells()[i] for i in members], expected)
-                wheel(-120)
+                if size == 4:
+                    # Lower edge is full. Grow from the top and retrace both steps.
+                    wheel(-120)
+                    self.assertEqual([grid.cells()[i] for i in members],
+                                     [(0, chat_column, 2, 1), (2, chat_column, 2, 1)])
+                    wheel(120)
+                    self.assertEqual([grid.cells()[i] for i in members], expected)
+                wheel(120)
+                self.assertEqual([grid.cells()[i] for i in members], before)
                 self.assertEqual(snap_grid.validate(size, grid.cells()), grid.cells())
                 self.assertEqual(panes.rendered(), [panel])
                 self.assertIs(panes.target(panel), video)

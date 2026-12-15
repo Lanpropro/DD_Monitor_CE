@@ -123,6 +123,9 @@ class RoomStatus:
                 QMessageBox.StandardButton.No)
             if reply == QMessageBox.StandardButton.Yes:
                 policy.resume_verified()
+        intimacy = getattr(host, 'bili_intimacy', None)
+        if intimacy is not None:
+            intimacy.refresh_queue()
         host.sidebar.refresh_frequent_order()
         host.sidebar.set_refreshing(True)
         host.refresh_status(force=True)
@@ -177,6 +180,8 @@ class RoomStatus:
                 continue
             was_live = tile_was_live[tile]
             tile.room["live_known"] = info.get("live_known", True)
+            if info.get("uid"):
+                tile.room["uid"] = info["uid"]
             tile.set_live(info["live"], info["viewers"])
             if info.get("uname") or info.get("title"):
                 tile.set_uname_title(info.get("uname", ""), info.get("title", ""))

@@ -215,7 +215,7 @@ class WallGrid(QWidget):
         self._cancel_border_drag()
         self._preset_dividers = {}
         self._applied_preset_viewport = None
-        if self.free_page and not page:
+        if (self.free_page or self.layout_id == layouts.ASPECT_GRID) and not page:
             for tile in self.tiles:
                 tile.setMinimumSize(*Tile.WALL_MINIMUM)
         if self.free_page or page:
@@ -502,6 +502,11 @@ class WallGrid(QWidget):
             if target is not None:
                 target.set_panel(panel)
                 target.layout_panel()
+        for panel, floating in panes.floating.items():
+            controls = floating.sync_sender(panel, panes.send_target(panel))
+            if controls is not None:
+                panel._linked_controls = controls
+            panel.set_composer_controls_visible(controls is not None)
 
     # ---- 其余预设：分区树只计算几何，视频始终是 WallGrid 的直接子窗口 ----
     def layout_ratios(self) -> dict:

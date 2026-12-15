@@ -4,7 +4,7 @@ from itertools import accumulate, pairwise
 import math
 from PySide6.QtCore import QRect, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QRegion
-from . import layouts, resize_layout, snap_grid, theme
+from . import layouts, resize_layout, theme
 from .free_layout import CollapsedLayout
 from .tile_widgets import Tile
 
@@ -218,8 +218,10 @@ class WallLayout:
         if cell in zoom.layers:
             return True
         panel = wall.pane_danmaku.panels.get(cell)
-        if panel is not None and (not height_only or panel in wall.pane_danmaku.floating):
-            return False
+        if panel is not None:
+            if not height_only or panel in wall.pane_danmaku.floating:
+                return False
+            step = -step  # Chat extends on wheel-down, opposite to video height.
         area = wall._corner_area()
         previous = wall.free_page
         page = self.free_presentation(area)
@@ -507,8 +509,9 @@ class WallLayout:
         # 顶层窗口尺寸变更可能在下一次事件循环才完成，计算区域也遵守最小尺寸。
         area.setWidth(max(area.width(), minimum.width()))
         area.setHeight(max(area.height(), minimum.height()))
-        if size := host.snap_grid.size:
-            leaves = snap_grid.geometry(size, host.snap_grid.cells(), area, gap)
+        if host.snap_grid.size:
+            cells = host.snap_grid.cells()
+            leaves = host.snap_grid.geometry(cells, layout=cells, area=area)
             dividers = []
         else:
             leaves, dividers = resize_layout.geometry(
@@ -518,6 +521,9 @@ class WallLayout:
             widget = widgets.get(cell)
             if widget is None:
                 continue
+            if host.layout_id == layouts.ASPECT_GRID and isinstance(widget, Tile):
+                # At the minimum wall width a 200 px video is only 112 or 113 px tall.
+                widget.setMinimumHeight(Tile.WALL_MINIMUM[0] * 9 // 16)
             same_size = widget.size() == rect.size()
             widget.setGeometry(rect)
             if isinstance(widget, Tile) and same_size:

@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from PySide6.QtCore import QObject, QTimer
 
 
-SPECIALTIES = ('douyu', 'fullscreen', 'notices')
+SPECIALTIES = ('douyu', 'fullscreen', 'notices', 'overlay-motion')
 
 
 def replace_hook(cleanup, owner, name, replacement):
@@ -30,7 +30,12 @@ class LiveDiagnostics(QObject):
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(seconds * 1000)
-        self.timer.timeout.connect(lambda: self.done('timeout'))
+        self.timer.timeout.connect(self.finish)
+
+    def finish(self):
+        if self.mode == 'overlay-motion':
+            self.emit('overlay-motion', timings_ms=self.motion.summary())
+        self.done('timeout')
 
     def start(self):
         if self.mode == 'douyu':
@@ -44,6 +49,10 @@ class LiveDiagnostics(QObject):
             probe = install(self.directory / name, window=self.window, cleanup=self.cleanup,
                             profile_calls=True, native_windows=True)
             self.emit('specialty-start', log=name, log_session=probe.session)
+        elif self.mode == 'overlay-motion':
+            from .overlay_motion_diagnostics import OverlayMotion
+            self.motion = OverlayMotion(self.window, self.cleanup)
+            self.emit('specialty-start', log='on-demand.jsonl')
         else:
             from .notice_diagnostics import NoticeCloseTrace
             trace = NoticeCloseTrace(self.directory / 'on-demand.jsonl', emit=self.emit)

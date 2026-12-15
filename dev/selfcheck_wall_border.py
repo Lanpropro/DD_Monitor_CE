@@ -155,12 +155,12 @@ class WallBorderTests(unittest.TestCase):
         wheel = self.free_wheel(tile, chat)
         wheel(0, 120, Qt.AltModifier)
         self.assertEqual(self.wall.free_page.panes, (tile, chat))
-        self.assertTrue(wheel(1, 120, Qt.AltModifier))
+        self.assertTrue(wheel(1, -120, Qt.AltModifier))
         first, second = self.wall.free_page.panes
         self.assertEqual(first, tile)
         self.assertEqual(second.box[:3], chat.box[:3])
         self.assertGreater(second.box[3], chat.box[3])
-        wheel(1, -120, Qt.AltModifier)
+        wheel(1, 120, Qt.AltModifier)
         self.assertEqual(self.wall.free_page.panes, (tile, chat))
         wheel(0, -120)
         self.assertEqual(self.wall.free_page.panes[0].box[:2], tile.box[:2])
@@ -216,7 +216,7 @@ class WallBorderTests(unittest.TestCase):
         self.assertFalse(wheel(1))  # Ctrl over chat must not reach the underlying video.
         compact = FreePage('test', (tile, chat), fitted=True, aspect=1.5)
         with patch.object(self.wall.layout_control, 'free_presentation', return_value=compact):
-            self.assertTrue(wheel(1, 120, Qt.AltModifier))
+            self.assertTrue(wheel(1, -120, Qt.AltModifier))
         current = self.wall.free_page
         self.assertEqual(current.panes, (tile, chat))
         first, second = current.collapsed.apply(current.panes)

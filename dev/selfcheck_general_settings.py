@@ -76,7 +76,7 @@ def check_bili_viewing_report(app):
         assert section.isAncestorOf(toggle)
         assert section.grid.getItemPosition(section.grid.indexOf(toggle))[0] == 0
         assert section.grid.getItemPosition(section.grid.indexOf(page.bili_viewing_scope))[0] == 1
-        assert toggle.accessibleName() == 'B 站观看时长上报'
+        assert toggle.accessibleName() == 'B站亲密度任务'
         assert page.values()[key] is False
         assert page.values()[scope_key] == 'main'
         requests = []
@@ -86,7 +86,85 @@ def check_bili_viewing_report(app):
         toggle.click()
         dialog.auto_save.flush()
         assert requests[-1]['settings'] == {key: True, scope_key: 'all'}
+        dialog.auto_save.acknowledge()
+        options = page.viewing_options
+        assert not options.isHidden()
+        options.order.setCurrentIndex(options.order.findData('remaining'))
+        assert '剩余轮数' in options.hint.text()
+        assert page.values()['bili_viewing_order'] == 'remaining'
+        options.order.setCurrentIndex(options.order.findData('frequent'))
+        options.strategy.buttons['round'].click()
+        from ddm.settings_viewing import PriorityDialog
+        medal_requests = []
+        dialog.medalsRequested.connect(medal_requests.append)
+
+        def choose(picker):
+            from PySide6.QtCore import Qt
+            cards = picker.picker
+            def matches():
+                return [card.room_id for row in cards.model.rows if isinstance(row, list) for card in row]
+
+            assert len(medal_requests) == 1 and not matches()
+            assert not picker.save.isEnabled() and not picker.listing.count()
+            dialog.medalsReady.emit('stale', {'103': True}, '')
+            assert not matches()
+            dialog.medalsReady.emit(medal_requests[0], {}, '请先登录 B 站')
+            assert '登录' in cards.empty.text() and not picker.save.isEnabled()
+            cards.medal.setCurrentIndex(cards.medal.findData('lit'))
+            assert len(medal_requests) == 2
+            dialog.medalsReady.emit(medal_requests[1], {'101': False, '102': True}, '')
+            assert matches() == ['102'] and picker.save.isEnabled()
+            cards.medal.setCurrentIndex(cards.medal.findData('unlit'))
+            assert matches() == ['101']
+            cards.medal.setCurrentIndex(0)
+            assert matches() == ['101', '102']
+            picker.add('103')
+            assert not picker.priority
+            cards.live_only.setChecked(True)
+            assert matches() == ['101']
+            cards.search.setText('Beta')
+            assert not matches()
+            cards.live_only.setChecked(False)
+            assert matches() == ['102'] and len(medal_requests) == 2
+            cards.search.clear()
+            picker.picker.selected.emit('101')
+            assert matches() == ['102']
+            assert picker.listing.item(0).data(Qt.UserRole) == '101'
+            assert 'Alpha' in picker.listing.item(0).text()
+            assert not picker.up.isEnabled() and not picker.down.isEnabled()
+            assert all(not b.text() and b.accessibleName() and b.toolTip()
+                       for b in (picker.up, picker.down, picker.remove))
+            picker.picker.selected.emit('102')
+            picker.add('101')
+            picker.add('other:1')
+            picker.up.click()
+            assert picker.priority == ['102', '101']
+            picker.remove.click()
+            assert picker.priority == ['101']
+            return True
+        options.rooms = {'101': {'name': 'Alpha', 'live': True}, '102': {'name': 'Beta'},
+                         '103': {'name': 'Gamma'}, 'other:1': {}}
+        saved = PriorityDialog(options.rooms, ['101', '103', '102'])
+        try:
+            saved.picker.load()
+            saved.picker.receive_medals(saved.picker.pending, {'101': False, '102': True}, '')
+            assert saved.listing.count() == 2
+            assert '未点亮' in saved.listing.item(0).text() and '已点亮' in saved.listing.item(1).text()
+            saved.down.click()
+            assert saved.priority == ['102', '103', '101']
+            saved.remove.click()
+            assert saved.priority == ['102', '103']
+        finally:
+            close_window(saved)
+        with patch.object(PriorityDialog, 'exec', choose):
+            options.edit.click()
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == {'bili_viewing_order': 'frequent',
+                                             'bili_viewing_strategy': 'round',
+                                             'bili_viewing_priority': ['101']}
         page.reset()
+        assert options.isHidden() and not options.priority
+        assert options.order.currentData() == 'wall' and options.strategy.value() == 'single'
         assert page.values()[key] is False
         assert page.values()[scope_key] == 'main'
     finally:
@@ -105,8 +183,10 @@ def check_bili_viewing_report(app):
         try:
             assert window.bili_viewing.timer.isActive()
             assert window.bili_viewing.scope == 'all'
+            assert window.bili_intimacy.timer.isActive()
             window._remote_settings_saved({'settings': {key: False, scope_key: 'main'}})
             assert not window.bili_viewing.timer.isActive()
+            assert not window.bili_intimacy.timer.isActive()
             assert config.load()['settings'][key] is False
             assert config.load()['settings'][scope_key] == 'main'
         finally:
@@ -607,6 +687,7 @@ def main():
         return
     check_entry_quality(app)
     check_custom_grid_drag_dashes()
+    check_bili_viewing_report(app)
     assert config.DEFAULT_SETTINGS['video_fit'] is False
     fit_page = GeneralSettingsPage({})
     fit = fit_page._checks['video_fit']

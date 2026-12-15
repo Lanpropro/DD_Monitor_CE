@@ -96,7 +96,7 @@ class _FollowedRoomDelegate(QStyledItemDelegate):
         painter.restore()
 
     @staticmethod
-    def _paint_card(painter, option, entry):
+    def _paint_card(painter, option, entry, caption=""):
         rect = option.rect.adjusted(3, 3, -3, -3)
         focused = bool(option.state & QStyle.State_HasFocus)
         highlighted = option.state & (QStyle.State_MouseOver | QStyle.State_Selected)
@@ -125,7 +125,11 @@ class _FollowedRoomDelegate(QStyledItemDelegate):
         name = rect.adjusted(4, 34, -4, -2)
         if entry.platform:
             from .room_artwork import room_platform
-            icon = QRect(rect.center().x() - 8, rect.bottom() - 19, 16, 16)
+            extra = option.fontMetrics.horizontalAdvance(caption) + 5 if caption else 0
+            icon = QRect(rect.center().x() - 8 - extra // 2, rect.bottom() - 19, 16, 16)
+            if caption:
+                painter.setPen(theme.qcolor(theme.TEXT2))
+                painter.drawText(icon.adjusted(21, -3, extra, 3), Qt.AlignCenter, caption)
             _platform_icon(room_platform({'room_id': entry.room_id})).paint(painter, icon)
             name.setBottom(icon.top() - 1)
         painter.setPen(theme.qcolor(theme.TEXT1))

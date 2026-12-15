@@ -157,7 +157,9 @@ Super Chat 单独存储与展示。发送能力由插件实现，本体只调用
 
 **更新**：检查（`release_repository` / `online`）→ 下载并校验 SHA-256（`verified_download`）→ 暂存 →
 退出后由更新助手替换 → 失败保留原程序。插件更新与本体更新相互独立。
-插件商店由 `plugin_catalog_api` 从官方仓库正式 Release ZIP 发现候选，沿用 `plugin_packages` 验证包结构并只读清单，不执行候选代码；该模块负责元数据缓存与兼容判定，不维护插件 ID 白名单。
+插件商店与后台更新共用 `plugin_catalog_api.cached_plugin_catalog`。插件仓库只汇总已公开的官方 Release，生成独立的正式目录和包含正式候选的预览目录。作者仓库和审核草稿不参与客户端发现。发布、撤回和归档后应核对对应目录，网站部署时镜像同一批签名文件。
+
+`signed_plugin_catalog.py` 依次读取插件仓库 `store-catalog` 分支和官网 `/catalog/` 下的 `stable.json` 或 `preview.json`，用内置 Ed25519 公钥验证原文、来源、通道、时间、附件和增量元数据。在线目录最多 4 MiB，有效期 14 天，允许时钟快 10 分钟，拒绝覆盖已验证的更新批次。缓存保留签名原文，读取时重新验签并按本体版本选择兼容候选。两处读取失败时继续显示已验证的缓存。仅在从未获取签名目录且两处均明确返回 404 时，沿用旧版官方 Releases 接口和限流等待。下载仍校验官方地址、大小与 SHA-256，安装继续由 `plugin_packages` 校验包结构和清单。
 
 ## 8. 扩展点
 
@@ -189,7 +191,9 @@ Super Chat 单独存储与展示。发送能力由插件实现，本体只调用
 `ddm/layout_presets.py` 按内置预设 ID 保存分隔线比例和快捷键，兼容此前已保存的自定义条目。`ddm/layout_preset_editor.py` 在画面墙上预览和编辑临时比例，确认后经现有布局流程应用。当前直播间及格子顺序由画面墙保管。
 
 `ddm/snap_grid.py` 校验自定义网格占位并计算吸附后的矩形。`ddm/snap_grid_editor.py` 在蒙版上编辑占位，播放墙复用同一几何，配置用空占位表示被跨格画面覆盖的底格。`ddm/sidebar_drag.py` 将自定义网格内画面及其独立透明控制栏的拖放统一交给播放墙。`ddm/wall_snap_grid.py` 对预览和松手使用同一落点判定。墙内画面拖到内置弹幕格时，先由 `PaneDanmaku.tile_drop_swaps` 按当前所属读取设置。关联或更换主播时，整块弹幕栏显示链条图标，松手调用 `choose_source` 更新所属，保留网格占位。选择交换位置时沿用网格规则，画面格中央一半面积用于内部交换，外围用于外部换位。`ddm/snap_grid_guide.py` 用双箭头和四向箭头分别提示两种操作。从关注栏拖入直播时，`ddm/sidebar_drag.py` 将透明控制栏归回所属画面，`ddm/wall_snap_grid.py` 按实际接收替换的画面整格显示四向箭头。松手仍由该格接收房间，空位按原有横竖屏规则预览和放入。
-`ddm/snap_grid_moves.py` 计算整块换位、多个阻挡格联合避让和弹幕高度变化。`ddm/wall_snap_grid.py` 将播放墙的拖放与滚轮操作转换为这些几何变更，并同步弹幕绑定与布局保存。
+`ddm/snap_grid_moves.py` 计算整块换位、多个阻挡格联合避让和弹幕高度变化。`ddm/wall_snap_grid.py` 将播放墙的拖放与滚轮操作转换为这些几何变更，并同步弹幕绑定与布局保存。弹幕格的高度步进与直播格相反。网格按组暂存每次延长前的成员位置，收缩时只还原本组，成员几何变化或布局重置时丢弃失效记录。自由绘制复用已有的连续滚轮回退记录。
+
+`ddm/snap_grid.py` 根据逻辑网格、视频占位和弹幕绑定计算等比十六格的可伸展行列。播放墙、预设编辑器和直播间组合缩略图共用这套像素坐标计算，预览按落地后的占位计算，保存时只记录逻辑格。`ddm/shortcut_actions.py` 统一读取布局滚轮的方向，`ddm/wall_snap_grid.py` 根据当前视频比例或同场直播的方向预查结果判断能否单独调高。
 
 更新协调由 `ddm/app_updates.py` 的 `AppUpdates` 管理：启动软件/插件检查、结果回填、已读筛选、红点及通知；在线协议、任务和页面仍在 `online`/`online_ui`。主窗口唯一持有任务、检查标志、候选版本、启动定时器和通知，任务Qt父对象及连接的旧回调不变，关闭时仍由主窗口中断和等待。旧方法保留薄委托，控制器仅引用宿主。
 
@@ -289,7 +293,7 @@ SC 展示细分：`super_chat_layout.py` 为测量/位置/画笔原语及可读�
 
 SelectControl由组合框继续持有唯一模型和选中值，关闭时仅绘制控件表面；定制列表、代理及弹窗样式在首次展开或显式view/setView访问时创建，仍由原Qt父子树管理。尺寸缓存、外部自定义view以及字体选择器的搜索接线沿用原入口，不复制选项或选择状态。
 
-在线协议细分：`release_repository.py` 为官方仓库 HTTP/ETag/清单与产物校验；`app_release_api.py` 为本体版本及发布说明；`plugin_catalog_api.py` 从正式 Release ZIP 清单发现插件，负责兼容性和持久缓存，复用安装器验证结构而不执行插件；`verified_download.py` 为取消/大小/hash校验/有限重试下载。online 保留公开 API 导出及既有替换点，不再维护插件 ID 白名单，缓存状态仍由调用者传入。
+在线协议细分：`release_repository.py` 为官方仓库 HTTP/ETag/清单与产物校验；`app_release_api.py` 为本体版本及发布说明；`plugin_catalog_api.py` 协调签名目录、版本兼容和持久缓存，首次发布前兼容旧版 Release 查询；`verified_download.py` 为取消/大小/hash校验/有限重试下载。online 保留公开 API 导出及既有替换点，不再维护插件 ID 白名单，缓存状态仍由调用者传入。
 
 ### 诊断中心与崩溃证据
 
@@ -319,9 +323,11 @@ SelectControl由组合框继续持有唯一模型和选中值，关闭时仅绘�
 
 录制开关、即时回放范围与额度、录制前画质锁定/恢复及录制计时集中在 `ddm/capture_control.py`；主窗口保留原方法入口，继续持有会话、待开始任务、画质记录和退出流程。FFmpeg 执行仍在 `ddm/recording.py`，录制源解析及通知入口保留在主窗口。
 
+B 站弹幕发送栏的表情和礼物按钮共用 `TileCtrl` 背景与交互高亮。`ddm/bili_interaction/emoticons.py` 中的 `EmoticonButton` 只绘制笑脸图标。视频透明底栏的按钮在常态、禁用和仅获焦时都透出底栏背景。
+
 画面墙右键的格子类型、多个弹幕栏及来源绑定由 `ddm/pane_danmaku.py` 管理，关联跟随画面换位，并随布局与直播间组合保存。`ddm/pane_source_picker.py` 管理信号图标左侧的头像来源条、从右向左展开／收起、溢出滚动和缓存头像更新。
 
-`ddm/danmaku_float_window.py` 提供弹幕浮窗和墙内收回按钮。`PaneDanmaku` 管理面板的移出和归位。直播画面右键可唤起已关联的面板，或打开无墙内格位的独立面板。接收由 `DanmakuLifecycle` 按房间共享，浮窗的发送控件由关联直播格底栏承接。Windows 的 Qt Quick 画面弹幕通过原生窗口层级保持在弹幕浮窗下方。
+`ddm/danmaku_float_window.py` 提供弹幕浮窗和墙内收回按钮。`PaneDanmaku` 管理面板的移出和归位。直播画面右键可唤起已关联的面板，或打开无墙内格位的独立面板。接收由 `DanmakuLifecycle` 按房间共享。浮窗默认仅在关联直播格底栏发送弹幕。开启「浮窗弹幕发送栏」后，`FloatingPane` 按选中房间复用平台的输入控件工厂，在浮窗内独立保存草稿，视频底栏仍可输入。混合弹幕只向底栏选中的单个房间发送。关闭开关隐藏发送栏和目标头像，取消接收来源或收回浮窗时释放对应控件。Windows 的 Qt Quick 画面弹幕通过原生窗口层级保持在弹幕浮窗下方。
 
 Windows 弹幕浮窗的边缘和右下角由 `ddm/danmaku_float_resize.py` 统一处理。每个窗口持有自己的手势和单次定时器，按 16 毫秒合并指针位置，松手立即应用最后的位置。Esc 恢复原始几何。浮窗本身负责暂停和恢复原生模糊及圆角裁剪，Qt 继续绘制透明背景。
 
@@ -331,11 +337,15 @@ Windows 弹幕浮窗的边缘和右下角由 `ddm/danmaku_float_resize.py` 统�
 
 预设和自定义网格中，`PaneDanmaku` 按主房间与多选的有效房间组成的集合合并相邻弹幕格。选择顺序和发送目标不参与比较。合并区域不能覆盖其他格子。编辑合并栏的接收来源时整组更新，`DanmakuLifecycle` 仅向显示的面板分发消息，并同步清理隐藏成员中失效的选择。自由布局仍按绘制的格子独立显示。
 
+`ddm/settings_backdrop.py` 为设置窗口和弹幕浮窗设置 Windows 系统圆角。开启浮窗毛玻璃时，DWM 统一裁切底色、文字衬底和模糊层。拖动和缩放仅暂停模糊，系统圆角保持不变。无法启用系统圆角或原生模糊时，由 Qt 绘制半透明圆角。窗口区域和控件截图均无法验证桌面合成结果。需要在交互桌面上检查时，设置 `DDM_CHECK_FLOAT_COMPOSITION=1` 并运行 `selfcheck_pane_danmaku.py --native PaneDanmakuTests.test_float_glass_does_not_blur_the_background_outside_its_corners`，对比条纹底板上的角点和内部对比度。
+
 `PaneDanmaku` 按弹幕栏是否已关联主播应用画面拖放设置。交换位置沿用原播放格和来源绑定。合并栏的换位和右键恢复直播画面按鼠标位置选取其中一格，剩余弹幕格继续显示原消息。
 
 弹幕连接共享、按需订阅及连接/SC 快照线程退役集中在 `ddm/danmaku_lifecycle.py`。主窗口保留旧入口与回调、按调用时构造器创建线程，继续拥有 Qt 对象、连接状态和退出等待；消息分发、账号凭据与 SC 展示策略保持原归属。
 
-播放状态浮标（LIVE/时长/标题/加载提示/暂停图标）集中在 `ddm/playback_badges.py`，只依赖 Qt、主题与 `BadgeSurface`，不依赖播放器、Tile、WallGrid 或 Sidebar。Windows 上可见的原生 LIVE 人数、标题和时长浮标共用 `_TopBadge`，只通过 `BadgeSurface` 上传透明图层，避免在 Qt 窗口底图重复绘制。控件快照仍单独绘制。透明模式下 LIVE 和时长沿用控制栏底色，标题使用加深的 `VIDEO_TITLE_BACKING`。`PauseIndicator` 是静态透明图形，保留 Tile 原有状态驱动与鼠标穿透。`ddm/widgets.py` 兼容导出旧类名、尺寸常量与字体辅助入口；加载动画生命周期不变。
+播放状态浮标（LIVE/时长/标题/加载提示/暂停图标）集中在 `ddm/playback_badges.py`，只依赖 Qt、主题与 `BadgeSurface`，不依赖播放器、Tile、WallGrid 或 Sidebar。Windows 上可见的原生 LIVE 人数、标题和时长浮标共用 `_TopBadge`，只通过 `BadgeSurface` 上传透明图层，避免在 Qt 窗口底图重复绘制。控件快照仍单独绘制。透明模式下 LIVE 和时长沿用控制栏底色，标题使用加深的 `VIDEO_TITLE_BACKING`。`PauseIndicator` 是静态透明图形，保留 Tile 原有状态驱动与鼠标穿透。`ddm/widgets.py` 兼容导出旧类名、尺寸常量与字体辅助入口；加载动画生命周期不变。顶部的第二行亲密度任务由 `ddm/bili_intimacy_bar.py` 绘制，沿用顶部控制层的显隐和原生叠层，不参与标题浮标布局；`ddm/bili_intimacy_service.py` 按当前可见的 B 站格在后台读取任务，`ddm/bili_intimacy.py` 负责非官方任务的解析、单请求点赞和错误映射。该行只在 B 站观看时长上报开启时启用，点赞仍由用户点击触发。
+
+`ddm/settings_viewing.py` 负责「全部」模式的排序、切换方式与优先名单。`ddm/bili_medals.py` 在宿主后台调用 `ddm/bili_intimacy.py` 分页读取账号粉丝牌。悬停与优先名单共用正在进行的请求，换号、跨日和手动刷新时丢弃旧结果。设置进程仅接收已关注且持牌的房间 ID 和点亮状态，按请求标识匹配。浮窗按播放房间的持牌情况判断，只显示未完成的任务或未点亮提示，手动点亮入口保留。范围切换或说明换行时，常规页在下一次事件处理中重算选项高度，仅刷新「B 站直播」卡片，滚动范围随内容变化。`ddm/bili_viewing_queue.py` 保留上墙次序、当前轮基准和已轮过的房间，仅依据任务快照选出一个房间。`ddm/bili_viewing_playback.py` 在主线程采样播放状态，等待旧工作线程退出后再打开下一路，进房及心跳仍由 `ddm/bili_viewing.py` 负责。工作线程只累计成功回执并向播放协调器报告错误。协调器在 Qt 主线程处理防抖、退避、有效播放时间与无增长复查，任务服务按心跳、开播、侧栏手动刷新和跨日事件合并请求。队列与悬停任务行共用 `ddm/bili_intimacy_service.py` 的异步读取和缓存，账号或北京时间日期变化时丢弃旧结果。
 
 多画面画中画由 `ddm/picture_in_picture.py` 管理全局入口、选流与独立小窗，WallGrid复用原播放格及共享弹幕层。说明见 `docs/features/picture-in-picture.md`，隔离回归为 `dev/selfcheck_picture_in_picture.py`。
 

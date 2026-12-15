@@ -8,7 +8,7 @@ AREAS = (
     ('settings appearance theme ui/ motion', 'general_settings settings_autosave settings_layout appearance_options', False),
     ('app_notices notice notification live_alert', 'main_notices notification_center', False),
     ('system_tray', 'system_tray', False),
-    ('bili_viewing', 'bili_viewing', False),
+    ('bili_viewing bili_intimacy', 'bili_viewing bili_intimacy', False),
     ('bili_', 'bili_plugin_boundary bili_request_policy', False),
     ('image_workers images super_chat_avatar', 'functional_modules room_images video_danmaku pane_danmaku', True),
     ('danmaku pane_ video_danmaku live_danmaku global_danmaku super_chat',

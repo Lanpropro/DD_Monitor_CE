@@ -227,7 +227,7 @@ class DanmakuFloatTabs(QTabBar):
                 if self._move_ghost(panel, start, point):
                     local = self._dock_point(point)
                     if local is not None:
-                        controller.show_floating_dock(local)
+                        controller.show_floating_dock(panel, local)
                     else:
                         controller.wall.snap_grid.hide_drag_guide()
                 return True

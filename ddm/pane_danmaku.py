@@ -1,5 +1,5 @@
 """Per-layout chat panes, source selection and floating-panel lifecycle."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from uuid import uuid4
 
@@ -10,6 +10,7 @@ from . import layouts
 from .danmaku_sources import is_live_danmaku_source
 from .pane_source_drag import PaneSourceDrag
 from .pane_source_rules import PaneSourceRules
+from .plugin_controls import TileControls
 
 
 @dataclass
@@ -20,6 +21,29 @@ class FloatingPane:
     released: dict
     source: object
     reserved: tuple = ()
+    senders: dict = field(default_factory=dict)
+
+    def sync_sender(self, panel, target):
+        """Keep one independent draft per selected room, created on first use."""
+        picker = panel.source_picker
+        if not picker.float_send_enabled():
+            target = None
+        if target is None and not self.senders:
+            return None
+        room_id = str(target.room['room_id']) if target is not None else ''
+        active = set(picker.mix.active)
+        primary = picker.controller.target(panel)
+        if primary is not None:
+            active.add(str(primary.room['room_id']))
+        for key, controls in tuple(self.senders.items()):
+            selected = target if key == room_id else None
+            if key not in active or not controls.sync_floating_input(key, selected):
+                self.senders.pop(key).shutdown()
+        if target is not None and room_id not in self.senders:
+            controls = TileControls.floating_input(target, panel.composer_bar)
+            if controls is not None:
+                self.senders[room_id] = controls
+        return self.senders.get(room_id)
 
 
 @dataclass(frozen=True)
@@ -518,12 +542,21 @@ class PaneDanmaku:
                     return target
         return None
 
-    def show_floating_dock(self, point):
+    def _released_cells(self, panel):
+        return {index for index in self.floating[panel].reserved
+                if self.panels.get(index) is panel or self.panels.get(index) not in self.floating}
+
+    def show_floating_dock(self, panel, point):
         grid = self.wall.snap_grid
         target = self._floating_dock_target(point)
         if target is not None or grid.interactive():
-            grid.present_drag_guide(grid.drag_units() if grid.interactive() else (),
-                                    target[1] if target is not None else None)
+            rect = target[1] if target is not None else None
+            if target is not None and self.wall.layout_id == layouts.ASPECT_GRID:
+                cell, _, planned = target
+                chat = (set(self.bindings()) - self._released_cells(panel)) | {cell}
+                cells = planned or grid.cells()
+                rect = grid.geometry([cells[cell]], layout=cells, chat=chat)[0]
+            grid.present_drag_guide(grid.drag_units() if grid.interactive() else (), rect)
         else:
             grid.hide_drag_guide()
 
@@ -535,11 +568,9 @@ class PaneDanmaku:
         source = self.target(panel) or -1
         scroll = panel.scroll_control.scroll_state()
         bindings = dict(self.bindings())
-        for index in self.floating[panel].reserved:
-            resident = self.panels.get(index)
-            if resident is None or resident is panel or resident not in self.floating:
-                bindings.pop(index, None)
-                self.panels.pop(index, None)
+        for index in self._released_cells(panel):
+            bindings.pop(index, None)
+            self.panels.pop(index, None)
         self._detach_window(panel)
         if panel is not self.wall.danmaku and panel not in self.extra:
             self.extra.append(panel)
@@ -577,6 +608,9 @@ class PaneDanmaku:
 
     def _detach_window(self, panel):
         floating = self.floating.pop(panel)
+        for controls in floating.senders.values():
+            controls.shutdown()
+        panel.set_composer_controls_visible(False)
         self._pending_returns.discard(panel)
         floating.window.release_panel(panel, self.wall)
         self._set_float_button(panel, False)

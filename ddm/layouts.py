@@ -65,11 +65,14 @@ LAYOUTS: list[dict] = [
 
 
 CUSTOM_GRID_GROUP = "自定义布局"
+ASPECT_GRID = "custom_grid16_169"
 CUSTOM_GRID_LAYOUTS: list[dict] = [
     {"id": "custom_grid9", "name": "自定义九格", "spec": (3, 3, even_cells(3, 3)),
      "snap_grid": 3, "section": CUSTOM_GRID_GROUP},
     {"id": "custom_grid16", "name": "自定义十六格", "spec": (4, 4, even_cells(4, 4)),
      "snap_grid": 4},
+    {"id": ASPECT_GRID, "name": "等比十六格", "spec": (4, 4, even_cells(4, 4)),
+     "snap_grid": 4, "hint": "等比十六格 · 横屏画面保持 16:9，弹幕行列可自动伸展"},
 ]
 
 _SIDE_PAIR = (1, 5, [(0, 0, 1, 4), (0, 4, 1, 1)])
@@ -247,7 +250,7 @@ def danmaku_cell(layout_id: str) -> int | None:
     return None if not layout else layout.get("danmaku")
 
 
-def thumbnail(spec, size=(52, 34), danmaku: int | None = None, *, preset=False) -> QPixmap:
+def thumbnail(spec, size=(52, 34), danmaku: int | None = None, *, preset=False, aspect_grid=False) -> QPixmap:
     """把布局画成缩略图。spec 为 None 时画成虚线自动网格，danmaku 是弹幕格下标。"""
     width, height = size
     pixmap = QPixmap(width, height)
@@ -312,5 +315,14 @@ def thumbnail(spec, size=(52, 34), danmaku: int | None = None, *, preset=False) 
             pen = QPen(theme.qcolor(theme.ACCENT), 1, Qt.DashLine)
             painter.setPen(pen)
         painter.drawRoundedRect(QRectF(x, y, w, h), 2.0, 2.0)
+    if preset and aspect_grid:
+        badge = QRectF((width - 34) / 2, (height - 16) / 2, 34, 16)
+        painter.fillPath(continuous_path(badge, 4), theme.qcolor(theme.mix(ink, theme.ACCENT, .45)))
+        font = painter.font()
+        font.setPixelSize(11)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(theme.qcolor(base))
+        painter.drawText(badge, Qt.AlignCenter, '16:9')
     painter.end()
     return pixmap

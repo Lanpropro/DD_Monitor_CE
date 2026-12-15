@@ -107,7 +107,7 @@ New-Item -ItemType Directory -Force -Path $app | Out-Null
 # ---- 1) 源码：**只打包 git 跟踪的文件** ----
 # 不是简单拷目录：未跟踪的草稿/私有残留（比如 dev/mock_portrait.py 这种本地
 # 试做文件）不能进发布包 —— 用户要求上传/发布前不能带他自己的测试数据。
-& git -C $repo diff --quiet HEAD -- ddm blivedm assets main.py requirements.txt dev/build_release.ps1 dev/pyi_rth_pyside6_paths.py tools/diagnostics dev/build_diagnostics.ps1 tools/native_diagnostics dev/build_native_diagnostics.cmd
+& git -C $repo diff --quiet HEAD -- ddm blivedm assets main.py requirements.txt dev/build_release.ps1 dev/pyi_rth_pyside6_paths.py tools/diagnostics dev/build_diagnostics.ps1 tools/native_diagnostics dev/build_native_diagnostics.cmd tools/danmaku_composition dev/build_danmaku_composition.cmd
 if ($LASTEXITCODE -ne 0) { throw "请先提交开发源码，再从同一提交打包" }
 $snapshot = Join-Path $OutDir "source-snapshot.zip"
 & git -C $repo archive --format=zip --output=$snapshot HEAD
@@ -193,6 +193,12 @@ foreach ($nativeFile in @("DDMonitorNativeCapture.dll", "DDMonitorCrashWatcher.e
     Copy-Item -LiteralPath (Join-Path $nativeBuild $nativeFile) -Destination (Join-Path $app "native-diagnostics") -Force
 }
 
+$compositionBuild = Join-Path $repo "work\danmaku-composition-release"
+& (Join-Path $app "dev\build_danmaku_composition.cmd") $compositionBuild
+if ($LASTEXITCODE -ne 0) { throw "GPU 弹幕合成组件构建失败" }
+New-Item -ItemType Directory -Force (Join-Path $app "danmaku-composition") | Out-Null
+Copy-Item -LiteralPath (Join-Path $compositionBuild "DDMonitorDanmaku.dll") -Destination (Join-Path $app "danmaku-composition") -Force
+
 # ---- 4) exe 便携版（默认做；Q:\-SourceOnly 可跳过）----
 if (-not $SourceOnly) {
     $deps = if ($DependencyRoot) { [System.IO.Path]::GetFullPath($DependencyRoot) } else { Join-Path $repo "work\deps" }
@@ -228,6 +234,7 @@ if (-not $SourceOnly) {
         --distpath $OutDir --workpath $build --specpath $build `
         --runtime-hook (Join-Path $repo "dev\pyi_rth_pyside6_paths.py") `
         --add-binary ((Join-Path $app "native-diagnostics\DDMonitorNativeCapture.dll") + ";native-diagnostics") `
+        --add-binary ((Join-Path $app "danmaku-composition\DDMonitorDanmaku.dll") + ";danmaku-composition") `
         --add-binary ((Join-Path $app "native-diagnostics\DDMonitorCrashWatcher.exe") + ";native-diagnostics") `
         --collect-all streamlink `
         --collect-all pypinyin `

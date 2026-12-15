@@ -9,6 +9,7 @@
 | [深浅色模式与文件夹图标](appearance-design.md) | 当前行为、实现边界及验证入口 |
 | [皮肤与美化包](skins.md) | 当前行为、实现边界及验证入口 |
 | [多画面画中画](picture-in-picture.md) | 当前行为、实现边界及验证入口 |
+| [亲密度任务进度](bili-intimacy-tasks.md) | 显示条件、点赞补齐、点亮与数据边界 |
 | [直播间组合预设](room-presets-design.md) | 当前行为、实现边界及验证入口 |
 | [窗口缩放性能](resize-performance.md) | 当前行为、实现边界及验证入口 |
 | [头像与封面缓存](image-cache.md) | 当前行为、实现边界及验证入口 |

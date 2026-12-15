@@ -47,6 +47,8 @@ class SuperChatOverlay(BadgeSurface):
         self._video_danmaku = None
         self._content_origin = QPoint()
         self._gesture = None
+        self._drag_region = None
+        self._drag_layer = None
         self._moved = False
         self._paint_scale = 1.0
         self._body_offsets = {}
@@ -129,6 +131,7 @@ class SuperChatOverlay(BadgeSurface):
     def sync(self, owner):
         if self._video_danmaku is not owner:
             return
+        self._drag_region = self._drag_layer = None
         self.presentation.set_compact(sc_compact_viewport(owner.width(), owner.height()))
         rects = self.card_rects()
         if not rects:
@@ -152,15 +155,13 @@ class SuperChatOverlay(BadgeSurface):
         region &= QRegion(bounds)
         if self._stack_maximum:
             region &= QRegion(viewport)
-        video = owner._quick_video_mask if getattr(owner, '_quick_requested', False) else owner.mask()
-        if not video.isEmpty():
-            region &= video
         region.translate(-self._content_origin)
-        if self.qt_composited and self._settings_process is not None:
-            region -= QRegion(self._settings_process.occlusion.translated(-position))
-        self._surface_occluded = region.isEmpty()
-        if region != self.mask():
-            self.setMask(region)
+        if (self.qt_composited and self._gesture == 'drag' and self._moved
+                and self._paper is None and self.presentation.progress == 1.0):
+            # Keep the unoccluded local shape, including gaps and the scroll viewport.
+            self._drag_region = QRegion(region)
+            self._drag_inset = self._stack_viewport.topLeft() - self._content_origin
+        self._clip_surface(owner, region, position)
         scale = self._paint_scale
         for index, button in enumerate(self.close_buttons):
             button.setFixedSize(max(12, round(22 * scale)), max(12, round(22 * scale)))
@@ -173,6 +174,16 @@ class SuperChatOverlay(BadgeSurface):
             button.setVisible(index < len(rects) and self.presentation.progress == 1.0
                               and (not self._stack_maximum
                                    or viewport.contains(button.geometry().translated(self._content_origin))))
+
+    def _clip_surface(self, owner, region, position):
+        video = owner._quick_video_mask if getattr(owner, '_quick_requested', False) else owner.mask()
+        if not video.isEmpty():
+            region &= video.translated(-self._content_origin)
+        if self.qt_composited and self._settings_process is not None:
+            region -= QRegion(self._settings_process.occlusion.translated(-position))
+        self._surface_occluded = region.isEmpty()
+        if region != self.mask():
+            self.setMask(region)
 
     def set_chats(self, chats, opacity):
         if self._paper is not None:
@@ -214,15 +225,15 @@ class SuperChatOverlay(BadgeSurface):
             parent = owner.parentWidget() or owner
             visible = (visible and parent.isVisible() and not parent.window().isMinimized()
                        and QApplication.activeModalWidget() is None)
-        translate = (drag_origin is not None and self.qt_composited
-                     and len(self.chats) == 1 and not self._stack_maximum)
-        if self.chats:
-            if translate:
-                # A single card that fits exactly occupies the stack viewport.
-                self._stack_viewport.moveTopLeft(drag_origin)
-                self._position_surface(owner, [self._stack_viewport])
-            else:
-                self.sync(owner)
+        translate = drag_origin is not None and self._drag_region is not None
+        if translate:
+            self._stack_viewport.moveTopLeft(drag_origin)
+            self._content_origin = (drag_origin - self._drag_inset).toPoint()
+            position = owner.mapToGlobal(self._content_origin)
+            self.move(position)
+            self._clip_surface(owner, QRegion(self._drag_region), position)
+        elif self.chats:
+            self.sync(owner)
             style = sc_close_button_style(self._paint_scale)
             for button in self.close_buttons[:len(self.chats)]:
                 if style != button.styleSheet():
@@ -230,9 +241,11 @@ class SuperChatOverlay(BadgeSurface):
         self.setVisible(visible and not self._surface_occluded)
         if visible and not was_visible:
             self.raise_()
-        self._refresh_quick_mask()
-        # Qt moves the translucent tool window with its existing pixels. Content
-        # changes (including entrance, expiry and resize) still request a repaint.
+        # Quick tracks this top-level window's Move events. Keep per-tile masking
+        # for surfaces without native clipping and for visibility transitions.
+        clips = getattr(owner._quick_layer, 'clips_sc_window', None)
+        if not (translate and was_visible and self.isVisible() and clips and clips(self)):
+            self._refresh_quick_mask()
         if not translate:
             self.update()
 
@@ -330,6 +343,9 @@ class SuperChatOverlay(BadgeSurface):
                     'super_chat_scale': self._video_danmaku.settings['super_chat_scale'],
                     'super_chat_video_scale': self._video_danmaku.settings['super_chat_video_scale']})
             else:
+                # Native input can coalesce the last Move before the button release.
+                self._place_at(self._start_origin + (event.globalPosition() - self._press_global))
+                self._refresh()
                 self.settingsChanged.emit({'super_chat_position': self._video_danmaku.settings['super_chat_position']})
         else:
             self._activate(self._press_point)
@@ -438,11 +454,7 @@ class SuperChatOverlay(BadgeSurface):
         if refresh is not None:
             refresh()
 
-    def _render_layered(self, painter):
-        owner = self._video_danmaku
-        if owner is None:
-            return
-        scale = self.devicePixelRatioF()
+    def _paint_stack(self, owner, scale):
         layer = QImage(round(self.width() * scale), round(self.height() * scale), QImage.Format_ARGB32_Premultiplied)
         layer.setDevicePixelRatio(scale)
         layer.fill(Qt.transparent)
@@ -467,6 +479,20 @@ class SuperChatOverlay(BadgeSurface):
             for length in (4, 7):
                 content.drawLine(corner + QPointF(0, -length), corner + QPointF(length, 0))
         content.end()
+        return layer
+
+    def _render_layered(self, painter):
+        owner = self._video_danmaku
+        if owner is None:
+            return
+        # Windows may still request a paint on a pure move. Only retain the
+        # card pixels during the gesture; a full sync invalidates the layer.
+        scale = self.devicePixelRatioF()
+        layer = self._drag_layer
+        if layer is None or layer.devicePixelRatio() != scale:
+            layer = self._paint_stack(owner, scale)
+            if self._drag_region is not None:
+                self._drag_layer = layer
         painter.save()
         painter.setOpacity(self.opacity * self.presentation.progress)
         painter.translate(0, 6 * (1 - self.presentation.progress))
@@ -511,6 +537,7 @@ class SuperChatOverlay(BadgeSurface):
 
     def hideEvent(self, event):
         self._gesture = None
+        self._drag_region = self._drag_layer = None
         super().hideEvent(event)
 
 

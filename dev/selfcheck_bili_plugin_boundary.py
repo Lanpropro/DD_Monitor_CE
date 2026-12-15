@@ -20,7 +20,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPixmap, QTextCharFormat
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
+from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QWidget
 from ddm import bili, config, plugins
 from ddm.app import MainWindow
 from ddm.bili_interaction import bili_api
@@ -297,47 +297,102 @@ class BiliPluginBoundaryTests(unittest.TestCase):
                     self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
                     self.assertEqual(image.pixelColor(image.width() // 2, 4).alpha(), expected)
 
-    def test_emoticon_trigger_has_a_readable_resting_surface_over_video(self):
+    def test_danmaku_focus_follows_accent_and_video_backing(self):
+        from ddm import theme
+        original = theme.mode(), theme._preferences['appearance_accent']
+        self.addCleanup(theme.apply, original[0])
+        self.addCleanup(theme.configure_appearance, {'appearance_accent': original[1]})
+        bar = QWidget(objectName='TileBottom')
+        bar.setProperty('overVideo', True)
+        self.addCleanup(bar.deleteLater)
+        self.addCleanup(bar.close)
+        session = self.window.wall.tiles[0].bottom.findChild(DanmakuComposer).session
+        composer = DanmakuComposer(session, bar)
+        self.addCleanup(composer.shutdown)
+        composer.set_room('1001')
+        composer.setFixedWidth(260)
+        bar.show()
+        bar.activateWindow()
+        edit = composer.edit
+        edit.setFocus()
+        for mode, accent in (('dark', '#ff6699'), ('light', '#007baa')):
+            with self.subTest(mode=mode):
+                theme.configure_appearance({'appearance_accent': accent})
+                theme.apply(mode)
+                APP.processEvents()
+                self.assertTrue(edit.hasFocus())
+                edit.setText('ABC')
+                # A real cursor move restarts the visible blink phase on both themes.
+                edit.setCursorPosition(0)
+                edit.setCursorPosition(3)
+                color = QColor(theme.ACCENT)
+                image = QImage(composer.size(), QImage.Format_ARGB32_Premultiplied)
+                image.fill(Qt.transparent)
+                composer.render(image)
+                point = edit.cursorRect().center()
+                self.assertEqual(image.pixelColor(point + QPoint(1, 0)), color)
+                self.assertEqual(edit.text(), 'ABC')
+                self.assertEqual(edit.palette().text().color(), QColor('white'))
+                self.assertEqual(image.pixelColor(edit.width() // 2, 0), color)
+                # The video backing and focus stroke turn together at both left corners.
+                for y in (2, edit.height() - 3):
+                    edge = image.pixelColor(3, y)
+                    self.assertLess(max(abs(a - b) for a, b in zip(edge.getRgb(), color.getRgb())), 25)
+                self.assertEqual(edit.geometry().topLeft(), QPoint())
+                self.assertEqual(edit.height(), composer.height())
+                edit.selectAll()
+                APP.processEvents()
+                self.assertEqual(edit.selectedText(), 'ABC')
+                self.assertFalse(edit._caret_visible)
+                edit.deselect()
+                self.assertTrue(edit._caret_visible)
+
+    def test_video_emoticon_uses_the_gift_button_surface(self):
+        from ddm import theme
         tile = self.window.wall.tiles[0]
         composer, = tile.bottom.findChildren(DanmakuComposer)
-        button = composer.emote_button
         self.window.show()
-        APP.processEvents()
+        self.addCleanup(theme.apply, theme.mode())
 
-        def render(backdrop):
+        def render(button, backdrop, state):
+            button.setEnabled(state != 'disabled')
+            button.setAttribute(Qt.WA_UnderMouse, False)
+            button.setProperty('hovered', state in ('hover', 'pressed'))
+            button.setDown(state == 'pressed')
+            if state == 'focus':
+                button.setFocus()
+            else:
+                button.clearFocus()
+            button.style().unpolish(button)
+            button.style().polish(button)
             image = QImage(button.size(), QImage.Format_ARGB32_Premultiplied)
-            image.fill(QColor(backdrop))
+            image.fill(backdrop)
             painter = QPainter(image)
             button.render(painter, QPoint())
             painter.end()
             return image
 
-        fill = QPoint(button.width() // 2, 3)
-        edge = QPoint(button.width() // 2, 1)
-        glyph = QPoint(button.width() // 2, 5)
-        for fullscreen, windowed in ((True, False), (False, True)):
-            with self.subTest(fullscreen=fullscreen):
-                tile.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed)
-                self.assertIs(button.property('overVideo'), True)
-                button.clearFocus()
-                button.setAttribute(Qt.WA_UnderMouse, False)
-                button.setProperty('hovered', False)
-                for backdrop in ('#ffffff', '#101010'):
-                    image = render(backdrop)
-                    self.assertEqual(image.pixelColor(0, 0), QColor(backdrop))
-                    self.assertEqual(image.pixelColor(fill), QColor('#303944'))
-                    self.assertGreater(image.pixelColor(glyph).lightness(), 200)
-                    if backdrop == '#101010':
-                        self.assertLessEqual(image.pixelColor(edge).lightness(),
-                                             image.pixelColor(fill).lightness())
-                button.setProperty('hovered', True)
-                for pressed, backing in ((False, '#e7ebf0'), (True, '#cbd2da')):
-                    button.setDown(pressed)
-                    image = render('#101010')
-                    self.assertEqual(image.pixelColor(fill), QColor(backing))
-                    self.assertLessEqual(image.pixelColor(edge).lightness(),
-                                         image.pixelColor(fill).lightness())
-                button.setDown(False)
+        edge = QPoint(composer.emote_button.width() // 2, 2)
+        glyph = QPoint(edge.x(), 5)
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            for fullscreen in (True, False):
+                tile.bottom.set_fullscreen(fullscreen, windowed_overlay=not fullscreen)
+                APP.processEvents()
+                self.assertIs(composer.emote_button.property('overVideo'), True)
+                for state in ('idle', 'disabled', 'focus', 'hover', 'pressed'):
+                    for backdrop in (QColor('#ffffff'), QColor('#101010')):
+                        with self.subTest(theme=mode, fullscreen=fullscreen, state=state, bg=backdrop.name()):
+                            gift = render(composer.gift_button, backdrop, state)
+                            face = render(composer.emote_button, backdrop, state)
+                            self.assertEqual(face.pixelColor(edge), gift.pixelColor(edge))
+                            if state in ('idle', 'disabled', 'focus'):
+                                self.assertEqual(face.pixelColor(edge), backdrop)
+                                self.assertEqual(face.pixelColor(12, 12), backdrop)
+                            else:
+                                self.assertNotEqual(face.pixelColor(edge), backdrop)
+                            if state == 'idle':
+                                self.assertGreater(face.pixelColor(glyph).lightness(), 200)
         tile.bottom.set_fullscreen(False)
 
     def test_super_chat_from_gift_picker_requires_explicit_confirmation(self):

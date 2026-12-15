@@ -2614,7 +2614,7 @@ class PlaybackWallTests(unittest.TestCase):
         picker = w.sidebar._picker
         QTest.mouseClick(picker.tabs.buttons[layouts.CUSTOM_GRID_GROUP], Qt.LeftButton)
         APP.processEvents()
-        self.assertEqual(picker.card_ids(), ['custom_grid9', 'custom_grid16', DRAFT_CARD, key])
+        self.assertEqual(picker.card_ids(), ['custom_grid9', 'custom_grid16', layouts.ASPECT_GRID, DRAFT_CARD, key])
         QTest.mouseClick(picker._cards[picker.group()][-1], Qt.LeftButton)
         self.assertFalse(picker.isVisible())
         self.assertEqual(wall.layout_id, key)
@@ -3032,6 +3032,55 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertFalse(editor.undo_button.isEnabled())
         editor.cancel()
         self.assertEqual(path.read_bytes(), original)
+
+    def test_live_chat_wheel_down_grows_and_up_restores_bottom_edge(self):
+        host = self.host(1, '2x2')
+        panes = [Pane('画面', 1, (0, 0, 600, 1000)), Pane('弹幕', 1, (600, 500, 1000, 1000), 1)]
+        key, _, _ = self.save_design(host, panes)
+        self.assertTrue(host.layout_presets.apply(key))
+        editor = self.open_live_tools(host)
+        panel, = host.wall.pane_danmaku.rendered()
+        original = panel.geometry()
+        for delta in (-120, 120):
+            body = panel.body.viewport()
+            point = body.rect().center()
+            event = QWheelEvent(QPointF(point), QPointF(body.mapToGlobal(point)), QPoint(), QPoint(0, delta),
+                                Qt.NoButton, Qt.AltModifier, Qt.NoScrollPhase, False)
+            self.assertTrue(APP.sendEvent(body, event) and event.isAccepted())
+            self.assertEqual(panel.width(), original.width())
+            if delta < 0:
+                self.assertLess(panel.geometry().top(), original.top())
+                self.assertEqual(panel.geometry().bottom(), original.bottom())
+            else:
+                self.assertEqual(panel.geometry(), original)
+        editor.cancel()
+
+    def test_live_windows_alt_wheel_changes_only_landscape_video_height(self):
+        host = self.host(1, '2x2')
+        pane = Pane('画面', 1, (100, 100, 700, 500))
+        key, _, _ = self.save_design(host, [pane])
+        self.assertTrue(host.layout_presets.apply(key))
+        editor = self.open_live_tools(host)
+        tile, = host.wall.tiles
+        original = tile.geometry()
+        player = Mock()
+        player._prop.return_value = {'w': 1920, 'h': 1080}
+
+        def wheel(delta):
+            point = tile.video.rect().center()
+            event = QWheelEvent(QPointF(point), QPointF(tile.video.mapToGlobal(point)), QPoint(), QPoint(delta, 0),
+                                Qt.NoButton, Qt.AltModifier, Qt.NoScrollPhase, False)
+            self.assertTrue(APP.sendEvent(tile.video, event) and event.isAccepted())
+            self.assertEqual(tile.width(), original.width())
+
+        with patch.dict(host.players, {tile: player}), patch('ddm.shortcut_actions.sys.platform', 'win32'):
+            wheel(120)
+            self.assertGreater(tile.height(), original.height())
+            wheel(-120)
+            self.assertEqual(tile.geometry(), original)
+            wheel(-120)
+            self.assertLess(tile.height(), original.height())
+        editor.cancel()
 
     def test_live_tools_move_resize_lock_and_save_the_actual_wall(self):
         w = self.host(1, '2x2')

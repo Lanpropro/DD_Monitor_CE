@@ -77,10 +77,13 @@ async def check_tools(pid, root):
         assert folders['reason'] == 'snapshot-finished' and folders['records'][1]['stage'] == 'folder-snapshot'
         playback = await call('capture_diagnostics', pid=pid, mode='playback', seconds=1)
         assert playback['reason'] == 'limit' and playback['records'][1]['limit_seconds'] == 1
-        for mode in ('douyu', 'fullscreen', 'notices'):
+        for mode in ('douyu', 'fullscreen', 'notices', 'overlay-motion'):
             capture = await call('capture_diagnostics', pid=pid, mode=mode, seconds=1)
             assert capture['mode'] == mode and capture['reason'] == 'timeout'
             assert capture['records'][1]['stage'] == 'specialty-start'
+            if mode == 'overlay-motion':
+                summary = next(row for row in capture['records'] if row['stage'] == mode)
+                assert summary['timings_ms']['heartbeat']['calls'] > 0
         sidebar = await call('measure_sidebar_interactions', pid=pid, seconds=1)
         assert sidebar['pid'] == pid and sidebar['heartbeat']['idle']['intervals'] > 0
         assert not sidebar['phases'] and not sidebar['scroll'] and not any(sidebar['drag_outcomes'].values())

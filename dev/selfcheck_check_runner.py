@@ -254,7 +254,8 @@ if __name__ == '__main__':
                          'selfcheck_plugin_contract', 'selfcheck_general_settings'} <= core < full)
         self.assertLessEqual(len(core), 12)
         self.assertTrue({'selfcheck_main_notices', 'selfcheck_startup_scroll_diagnostics',
-                         'selfcheck_appearance_options', 'selfcheck_pane_danmaku'} <= full - core)
+                         'selfcheck_appearance_options', 'selfcheck_pane_danmaku',
+                         'selfcheck_signed_plugin_catalog'} <= full - core)
         self.assertEqual(runner.load_suites()['regression']['mode'], 'offline')
 
     def test_changed_scope_and_combined_suites(self):
