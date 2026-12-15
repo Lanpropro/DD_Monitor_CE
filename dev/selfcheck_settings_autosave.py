@@ -402,13 +402,16 @@ app.shutdown()
         with patch.object(settings_process, 'worker_command', return_value=(sys.executable, [str(Path(__file__).resolve()), '--worker'])), \
                 patch.object(settings_process, '_allow_foreground'):
             try:
-                client.open({**config.DEFAULT_SETTINGS, 'app_icon_style': 'f'}, {})
+                from ddm.feature_marks import FeatureMarks
+                marks = FeatureMarks(None, {}).snapshot()
+                client.open({**config.DEFAULT_SETTINGS, 'app_icon_style': 'f', 'feature_marks': marks}, {})
                 until = time.monotonic() + 12
                 while not any(message['kind'] == 'result' for message in messages) and time.monotonic() < until:
                     APP.processEvents()
                     QTest.qWait(10)
                 self.assertTrue(any(message['kind'] == 'result' for message in messages), messages)
-                self.assertEqual(persisted, [{'settings': {'default_volume': 17, 'app_icon_style': 'b'}}])
+                self.assertEqual(persisted, [{'settings': {'default_volume': 17, 'app_icon_style': 'b',
+                                                           'feature_marks': dict(marks, read=['appearance'])}}])
                 icon_states = [(message['style'], message['matches']) for message in messages
                                if message['kind'] == 'worker-icon']
                 self.assertEqual(icon_states, [('f', True), ('b', True)])

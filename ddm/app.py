@@ -755,13 +755,18 @@ class MainWindow(QMainWindow):
     def set_appearance(self, mode: str) -> None:
         return self.settings_control.set_appearance(mode)
 
-    def open_guide(self, replay=False):
+    def open_guide(self, replay=False, action=None):
         if self._closing or self.guide is not None:
             return
         from design.guide.accept import HostedGuide
         self.hover_preview.stop()
         self.guide = HostedGuide(self, replay)
         self.guide.align_to_host()
+        if action == 'resume':
+            step = self.state.get('guide_step')
+            self.guide.go(step if step in self.guide.steps else 'overview')
+        elif action in ('overview', 'login'):
+            self.guide.go(action)
         self.guide.show()
         self.guide.raise_()
         self.guide.activateWindow()
@@ -822,6 +827,7 @@ class MainWindow(QMainWindow):
             "room_danmaku_switches": dict(self.wall.room_danmaku_switches),
             "user_notice_accepted": bool(self.state.get("user_notice_accepted", False)),
             "guide_step": self.state.get("guide_step", ""),
+            "guide_completed": bool(self.state.get("guide_completed")),
             "official_announcement_id": self.state.get("official_announcement_id", ""),
             "suspended_platform_rooms": self.state.get("suspended_platform_rooms", {}),
             "sessdata": cookies.get("SESSDATA", ""),
@@ -1827,6 +1833,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
                         state=state)
     if guide_accept:
         window.setWindowTitle(window.windowTitle() + '  ·  引导验收版')
+    from .feature_mark_ui import install
+    install(window)
     window.startup_diagnostics = startup_diagnostics
     from .on_demand_diagnostics import DiagnosticEndpoint
     window._on_demand_diagnostics = DiagnosticEndpoint(

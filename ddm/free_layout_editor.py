@@ -360,6 +360,9 @@ class FreeLayoutEditor(QDialog):
         if live:
             self.link_chat = self.button(actions, '＋ 关联弹幕', lambda: self.arm('弹幕', linked=True))
             self.link_chat.setToolTip('在空白处绘制弹幕栏，自动绑定到当前画面格')
+            if hasattr(self.host, 'feature_marks'):
+                from .feature_mark_ui import mark_button
+                mark_button(self.link_chat, self.host.feature_marks, 'link')
         grouping = QHBoxLayout()
         side.addLayout(grouping)
         self.group_button = self.button(grouping, '组合', lambda: self.group_selection(True))

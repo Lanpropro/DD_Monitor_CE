@@ -62,7 +62,7 @@ class Dialog(QObject):
 
 class Process(QObject):
     saved = Signal(dict)
-    guideRequested = Signal()
+    guideRequested = Signal(str)
     autoSaveRequested = Signal(dict)
     hostRequest = Signal(dict)
     closed = Signal()
@@ -149,15 +149,15 @@ class SettingsControlTests(unittest.TestCase):
         dialog.finished.emit(Dialog.Rejected)
         self.app.processEvents()
         host.open_guide.assert_not_called()
-        dialog.setProperty('guideRequested', True)
+        dialog.setProperty('guideRequested', 'login')
         dialog.finished.emit(Dialog.Rejected)
         self.app.processEvents()
-        host.open_guide.assert_called_once_with(replay=True)
+        host.open_guide.assert_called_once_with(replay=True, action='login')
         host.open_guide.reset_mock()
         with patch('ddm.settings_process.SettingsProcess', Process):
-            host._get_settings_process().guideRequested.emit()
+            host._get_settings_process().guideRequested.emit('login')
         self.app.processEvents()
-        host.open_guide.assert_called_once_with(replay=True)
+        host.open_guide.assert_called_once_with(replay=True, action='login')
 
     def test_sidebar_entry_preserves_normal_and_process_modes(self):
         host = self.host
