@@ -47,6 +47,36 @@ def dispose(widget):
 
 
 class AppearanceOptionsTests(unittest.TestCase):
+    def test_app_icon_popup_tracks_text_and_selection_across_theme_changes(self):
+        from PySide6.QtGui import QPalette
+        from ddm.settings_appearance import AppearanceSettingsPage
+
+        previous = theme.mode()
+        self.addCleanup(theme.apply, previous)
+        theme.apply('dark')
+        page = AppearanceSettingsPage(dict(config.DEFAULT_SETTINGS))
+        self.addCleanup(dispose, page)
+        page.setAttribute(Qt.WA_DontShowOnScreen)
+        page.resize(650, 800)
+        page.show()
+        settle()
+        combo = page.app_icon_control
+        combo.setCurrentIndex(2)
+        popup = combo.view().window()
+        popup.setAttribute(Qt.WA_DontShowOnScreen)
+        for mode in ('dark', 'light', 'dark', 'light'):
+            theme.apply(mode)
+            combo.showPopup()
+            try:
+                settle()
+                view = combo.view()
+                self.assertEqual(view.palette().color(QPalette.Text), theme.qcolor(theme.TEXT1))
+                self.assertEqual(view.palette().color(QPalette.HighlightedText), theme.qcolor(theme.ACCENT))
+                self.assertEqual(combo.currentData(), 'f')
+                self.assertTrue(all(not combo.itemIcon(i).isNull() for i in range(3)))
+            finally:
+                combo.hidePopup()
+
     def test_embedded_native_wheels_reach_appearance_and_update_pages_repeatedly(self):
         if sys.platform != 'win32':
             self.skipTest('Windows native messages')
