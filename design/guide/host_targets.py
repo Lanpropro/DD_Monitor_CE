@@ -94,10 +94,12 @@ def host_anchors(host, page, practice=None):
                 for button in picker.buttons.values():
                     r['choices'] |= bounds(button).intersected(bounds(picker.scroll.viewport()))
                 r['tray'] = bounds(picker.tray)
-            elif panes.target(panel) is None:
-                r['source'] = bounds(picker.anchor)
+                if r['choices'].isEmpty():
+                    r['choices'] = bounds(picker) or bounds(panel.header)
             else:
-                r['linked'] = bounds(picker.anchor)
+                # 收起动画结束才会显示头像，期间选择器仍占据标题栏中的原位。
+                key = 'source' if panes.target(panel) is None else 'linked'
+                r[key] = bounds(picker.anchor) or bounds(picker) or bounds(panel.header)
         elif empty:
             r['tile1'] = bounds(empty[0])
     if practice and page == 'panel':

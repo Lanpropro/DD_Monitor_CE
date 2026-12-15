@@ -13,6 +13,7 @@ else:
 
 GROUPS = [('follow', 'functions'), ('layout', 'clear', 'global', 'replay', 'pip'),
           ('monitor', 'notice', 'theme', 'settings')]
+PANEL_TARGETS = ('store', 'search', 'import', 'select', 'selected', 'undo')
 PANELS = {
     'functions': ['搜索功能、插件', '1 / 1 个功能 · 可固定常用入口到侧栏', '示例插件                     固定为常用', '插件商店 / 管理插件'],
     'layout': ['左右两分', '上下两分', '四分'],
@@ -184,7 +185,7 @@ class Stage(QWidget):
         if not self.step:
             return []
         if self.transparent:
-            for key in ('store', 'search', 'import', 'select', 'selected', 'undo', 'choices', 'source', 'linked', 'noSource'):
+            for key in (*PANEL_TARGETS, 'choices', 'source', 'linked', 'noSource'):
                 if key in self.r:
                     return [key]
         keys = self.step['target'].split(',')
@@ -197,6 +198,13 @@ class Stage(QWidget):
         elif self.page == 'split' and self.split:
             keys = ['tile0', 'tile1']
         return [key for key in keys if key in self.r and not self.r[key].isEmpty()]
+
+    def overlay_highlights(self):
+        # 弹窗内的描边和分隔线由各自的控件绘制，避免在遮罩上重复显示。
+        for key in self.highlights():
+            if self.transparent and (key == 'divide' or key in PANEL_TARGETS):
+                continue
+            yield key
 
     def cue(self):
         if not self.transparent or 'flyout' in self.r:
@@ -385,9 +393,7 @@ class Overlay(QWidget):
             p.setRenderHint(QPainter.Antialiasing)
             mask = QPainterPath()
             mask.addRect(QRectF(self.rect()))
-            for key in s.highlights():
-                if s.transparent and key == 'divide':
-                    continue  # 由可拖动的分隔线自行绘制。
+            for key in s.overlay_highlights():
                 pad = -2 if key in ('rail', 'list', 'wall', 'tile0', 'tile1') else 3
                 rect = QRectF(s.r[key]).adjusted(-pad, -pad, pad, pad)
                 hole = QPainterPath()

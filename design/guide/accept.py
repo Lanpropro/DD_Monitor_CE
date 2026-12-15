@@ -2,6 +2,7 @@
 from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPoint, QPropertyAnimation, QRect, Qt, QTimer
 from PySide6.QtGui import QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QStyleOptionViewItem, QWidget
+from shiboken6 import isValid
 
 from ddm import bili, theme
 from ddm.app import MainWindow
@@ -9,6 +10,7 @@ from .divider import GuideDivider
 from .host_targets import card_position, guide_panel, host_anchors
 from .practice import PracticeRooms
 from .qt_guide import Guide, SCREENS
+from .qt_stage import PANEL_TARGETS
 
 
 IMPORT_HINT = '勾选喜欢的主播，点击「添加」后继续。没人开播时，可以用临时的虚拟主播练习。'
@@ -128,6 +130,7 @@ class HostedGuide(Guide):
         self.practice = None
         self.destination = None
         self.motion = None
+        self.opening_panel = None
         self.travelling = None
         self.panel_ring = None
         self.screens = dict(SCREENS)
@@ -209,8 +212,7 @@ class HostedGuide(Guide):
             copy.setText(content)
             self.card.adjustSize()
         # 独立工具窗和菜单在主遮罩上方，描边跟随面板内的操作位置。
-        target = next((anchors[k] for k in ('import', 'store', 'search', 'select', 'selected', 'undo')
-                       if k in anchors), None)
+        target = next((anchors[k] for k in PANEL_TARGETS if k in anchors), None)
         if not target:
             self.remove_panel_ring()
             return
@@ -256,6 +258,9 @@ class HostedGuide(Guide):
                 and watched is guide_panel(self.host, self.page)):
             # 布局面板等在 showEvent 中注册了自己的外部点击过滤器。
             QApplication.instance().installEventFilter(self)
+            if watched is self.opening_panel:
+                # 系统主题在 Show 时重新应用弹窗圆角。
+                self.update_mask()
         if kind not in (QEvent.Resize, QEvent.Move, QEvent.Show, QEvent.Hide, QEvent.EnabledChange):
             return False
         if watched is self.menu:
@@ -277,6 +282,38 @@ class HostedGuide(Guide):
                     self.refresh_targets()
         return False
 
+    def reveal_panel(self, bounds):
+        # 沿气泡离开的方向展开弹窗，避免首帧跳到远端或压住按钮。
+        panel = self.opening_panel
+        if not isValid(panel):
+            return bounds
+        card = self.card.geometry().adjusted(-12, -12, 12, 12)
+        dest = QRect(self.destination, self.card.size())
+        visible = QRect(bounds)
+        if dest.left() > bounds.right():
+            visible.setRight(min(bounds.right(), card.left() - 1))
+        elif dest.right() < bounds.left():
+            visible.setLeft(max(bounds.left(), card.right() + 1))
+        elif dest.top() > bounds.bottom():
+            visible.setBottom(min(bounds.bottom(), card.top() - 1))
+        else:
+            visible.setTop(max(bounds.top(), card.bottom() + 1))
+        if visible == bounds:
+            self.restore_panel()
+        else:
+            origin = self.stage.mapFromGlobal(panel.mapToGlobal(QPoint()))
+            # Qt 将空蒙版解释为整个窗口可见。
+            clip = QRegion(visible.translated(-origin))
+            if not self.panel_shape.isEmpty():
+                clip &= self.panel_shape
+            panel.setMask(clip if not clip.isEmpty() else QRegion(-2, -2, 1, 1))
+        return visible
+
+    def restore_panel(self):
+        panel, self.opening_panel = self.opening_panel, None
+        if panel is not None and isValid(panel):
+            panel.setMask(self.panel_shape)
+
     def update_mask(self):
         # 让高亮区域的鼠标、滚轮和拖放直接交给下方的原生控件。
         if not self.stage.step or self.page == 'overview':
@@ -285,12 +322,12 @@ class HostedGuide(Guide):
         mask = QRegion(self.rect())
         # 放行可选卡片、悬停唤出的控制栏、来源选择器和原生弹窗。
         for key, rect in self.stage.r.items():
+            if key == 'flyout' and self.opening_panel is not None:
+                rect = self.reveal_panel(rect)
             if key.startswith(('live', 'drop')) or key in ('flyout', 'tray', 'player'):
                 mask -= QRegion(rect)
         # 保留描边，避免整块放行时连按钮的高亮一起裁掉。
-        for key in self.stage.highlights():
-            if key == 'divide':
-                continue  # 导览层的拖动手柄需要接收鼠标。
+        for key in self.stage.overlay_highlights():
             rect = self.stage.r[key]
             if 'player' in self.stage.r or key == 'choices':
                 mask |= QRegion(rect.adjusted(-5, -5, 5, 5))
@@ -318,6 +355,7 @@ class HostedGuide(Guide):
         self.update_mask()
 
     def stop_motion(self):
+        self.restore_panel()
         if self.motion:
             self.motion_clock.stop()
             self.motion.stop()
@@ -350,13 +388,17 @@ class HostedGuide(Guide):
         path = QRect(start, self.card.size()).united(QRect(dest, self.card.size()))
         blocked = path.intersects(panel)
         if self.motion:
-            if dest == previous and not blocked:
+            if dest == previous and (not blocked or self.opening_panel is not None):
                 self.update_mask()
                 return
             self.stop_motion()
         self.destination = dest
-        if blocked or (turning and dest == start):
-            # 弹窗出现的当帧就让出整块空间，同位置翻页也保留短过渡。
+        if blocked and start != dest and not QRect(dest, self.card.size()).intersects(panel):
+            popup = guide_panel(self.host, self.page)
+            if popup is not None:
+                self.opening_panel = popup
+                self.panel_shape = popup.mask()
+        if (blocked and self.opening_panel is None) or (turning and dest == start):
             start = dest
             for dy in (14, -14):
                 box = QRect(dest + QPoint(0, dy), self.card.size())
@@ -370,8 +412,10 @@ class HostedGuide(Guide):
         else:
             self.card.move(start)
             self.motion = QPropertyAnimation(self.card, b'pos', self.card)
-            self.motion.setDuration(196 if turning and not blocked else 104)
-            self.motion.setEasingCurve(QEasingCurve.OutQuad)
+            opening = self.opening_panel is not None
+            duration = 196 if turning and not blocked else 104
+            self.motion.setDuration(160 if opening else duration)
+            self.motion.setEasingCurve(QEasingCurve.InOutQuad if opening else QEasingCurve.OutQuad)
             self.motion.setStartValue(start)
             self.motion.setEndValue(dest)
             self.motion.valueChanged.connect(self.move_frame)

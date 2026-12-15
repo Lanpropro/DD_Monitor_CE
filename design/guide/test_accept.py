@@ -80,7 +80,12 @@ class HostTests(unittest.TestCase):
             self.assertEqual(g.stage.r['flyout'], bounds.intersected(area.rect()))
             card = g.travelling or g.card
             self.assertTrue(card.isVisible())
-            self.assertFalse(card.geometry().intersects(bounds), (frame, card.geometry(), bounds))
+            visible = panel.mask()
+            if visible.isEmpty():
+                self.assertFalse(card.geometry().intersects(bounds), (frame, card.geometry(), bounds))
+            else:
+                origin = area.mapFromGlobal(panel.mapToGlobal(QPoint()))
+                self.assertFalse(visible.intersects(card.geometry().translated(-origin)), frame)
             QTest.qWait(16)
 
     def wait_for_card(self):
@@ -179,6 +184,34 @@ class HostTests(unittest.TestCase):
             picker = self.win.sidebar._picker
             self.assert_panel_clear(picker)
             self.advance_from_panel(picker)
+
+    def test_removal_bubble_continuous(self):
+        from ddm.wall_removal import RemovalMenu
+        g = self.g
+        self.win.move(0, 0)
+        self.win.resize(2560, 1440)
+        g.go('clear')
+        self.wait_for_card()
+        start = g.card.pos()
+        with patch.object(RemovalMenu, 'show', self.show_hidden):
+            QTest.mouseClick(self.win.sidebar.clear_wall_button, Qt.LeftButton)
+        menu = self.win.wall_removal.menu
+        distance = g.destination.x() - start.x()
+        self.assertGreater(distance, 150)
+        self.assertLess(g.card.x() - start.x(), distance // 2)
+        self.assertFalse(list(g.stage.overlay_highlights()))
+        self.assertTrue(g.mask().contains(g.stage.r['select'].center()))
+        self.assert_panel_clear(menu)
+        self.wait_for_card()
+        shape = menu.mask()
+        self.assertTrue(shape.isEmpty() or shape.boundingRect() == menu.rect())
+        self.assertFalse(g.card.geometry().intersects(g.stage.r['flyout']))
+        menu.hide()
+        self.wait_for_card()
+        with patch.object(RemovalMenu, 'show', self.show_hidden):
+            self.win.sidebar.clear_wall_button.click()
+        self.advance_from_panel(menu)
+        self.assertEqual(menu.mask(), shape)
 
     def advance_from_panel(self, panel):
         # 弹窗抓取鼠标时，导览外部点击的接收者是弹窗本身。
@@ -585,6 +618,12 @@ class HostTests(unittest.TestCase):
         source = host._tile_of('102')
         check_target(picker.buttons[source])
         QTest.mouseClick(picker.buttons[source], Qt.LeftButton)
+        # 头像正在收起时，已关联的按钮可能尚未重新显示。
+        picker.anchor.hide()
+        g.refresh_targets()
+        self.assertFalse(g.stage.r['linked'].isEmpty())
+        self.assertGreater(g.destination.x(), host.width() // 2)
+        picker.anchor.show()
         QTest.qWait(500)
         self.assertIs(panes.target(panel), source)
         self.assertIn('已关联', g.card.findChild(QLabel, 'copy').text())
