@@ -242,6 +242,8 @@ class SettingsControlTests(unittest.TestCase):
     def test_medals_read_on_demand_without_passing_account_to_settings(self):
         host = self.host
         host._platform_info_running = set()
+        from ddm.bili_intimacy_service import BiliIntimacyService
+        host.bili_intimacy = BiliIntimacyService(host)
         client = host._settings_process = Mock(visible=True, closing=False)
         host.sidebar.rooms = lambda: [{'room_id': '101'}, {'room_id': '102'}]
         message = {'kind': 'viewing-medals', 'token': 'fixture'}
@@ -249,12 +251,21 @@ class SettingsControlTests(unittest.TestCase):
             host.settings_control.settings_host_request(message)
         self.assertIn('登录', client._send.call_args.args[0]['error'])
         with patch('ddm.bili._cookies', return_value={'SESSDATA': 'secret'}), \
-                patch('ddm.bili_intimacy.fetch_my_medals', return_value={'101': False, '999': True}):
+                patch('ddm.bili_intimacy.fetch_my_medals', return_value={'101': False, '999': True}) as fetch:
+            service = host.bili_intimacy
+            cookies = {'SESSDATA': 'secret'}
+            service.sync_account(cookies)
+            service.medals.request(cookies)
             host.settings_control.settings_host_request(message)
             for _ in range(100):
                 if not host._platform_info_running:
                     break
                 QTest.qWait(10)
+            self.assertEqual(service.medals.rooms, {'101': False, '999': True})
+            service.medals.request(cookies)
+            fetch.assert_called_once()
+            service.sync_account({'SESSDATA': 'different'})
+            self.assertIsNone(service.medals.rooms)
         self.assertFalse(host._platform_info_running)
         self.assertEqual(client._send.call_args.args[0], {
             'kind': 'viewing-medals-result', 'token': 'fixture', 'medals': {'101': False}, 'error': ''})

@@ -13,6 +13,7 @@ from .bili_intimacy import (
     IntimacyError, IntimacyProgress, LoginRequired, fetch_progress, send_likes,
 )
 from .bili_intimacy_bar import IntimacyRowView
+from .bili_medals import MedalCatalog
 
 
 SHOW_REFRESH_MIN_SECONDS = 5.0
@@ -48,20 +49,12 @@ def _error_text(error: Exception) -> str:
 
 
 def _round_text(label: str, task) -> str:
-    if task is None:
-        return f'{label} —'
-    if task.complete:
-        return f'{label} 已完成'
     if task.current is not None and task.limit is not None:
         return f'{label} {task.current}/{task.limit}'
     return f'{label} —'
 
 
 def _like_text(like, *, tight: bool = False) -> str:
-    if like is None:
-        return '点赞 —'
-    if like.complete:
-        return '点赞 已完成'
     if not tight and like.current is not None and like.limit is not None:
         return f'点赞 {like.current}/{like.limit} 未完成'
     return '点赞 未完成'
@@ -121,18 +114,20 @@ def summarize_progress(progress: IntimacyProgress, *,
         else:
             detail = short = tight = '粉丝牌未点亮'
         return f'亲密度任务  {detail}', short, tight
-    watch = _round_text('观看', progress.watch)
-    if viewing_seconds is not _VIEWING_UNSET and viewing_seconds is not None:
-        watch = f'{watch} · 计时 {format_viewing_time(viewing_seconds)}'
-    danmaku = _round_text('弹幕', progress.danmaku)
-    like = _like_text(progress.like)
-    detail = f'{watch} · {danmaku} · {like}'
-    tight = ' · '.join((
-        watch,
-        _round_text('弹幕', progress.danmaku),
-        _like_text(progress.like, tight=True),
-    ))
-    return f'亲密度任务  {detail}', detail, tight
+    parts = []
+    if progress.watch and not progress.watch.complete:
+        watch = _round_text('观看', progress.watch)
+        if viewing_seconds is not _VIEWING_UNSET and viewing_seconds is not None:
+            watch = f'{watch} · 计时 {format_viewing_time(viewing_seconds)}'
+        parts.append(watch)
+    if progress.danmaku and not progress.danmaku.complete:
+        parts.append(_round_text('弹幕', progress.danmaku))
+    tight = parts.copy()
+    if progress.like and not progress.like.complete:
+        parts.append(_like_text(progress.like))
+        tight.append(_like_text(progress.like, tight=True))
+    detail = ' · '.join(parts)
+    return ('亲密度任务  ' + detail if detail else '', detail, ' · '.join(tight))
 
 
 class BiliIntimacyService:
@@ -140,6 +135,7 @@ class BiliIntimacyService:
 
     def __init__(self, host):
         self.host = host
+        self.medals = MedalCatalog(host)
         self.enabled = False
         self.login_required = False
         self._day_checks = []
@@ -170,6 +166,7 @@ class BiliIntimacyService:
             self.tick()
             return
         self.timer.stop()
+        self.medals.reset()
         for tile in self._tiles():
             bar = getattr(tile, 'intimacy_bar', None)
             if bar is not None and bar.enabled:
@@ -230,6 +227,7 @@ class BiliIntimacyService:
                                     for name in ('SESSDATA', 'bili_jct', 'buvid3')))
         verification = bili_request_policy.policy.verification_required()
         if credentials != self._credentials or verification != self._verification:
+            self.medals.reset()
             old = self._credentials
             self._credentials = credentials
             self._verification = verification
@@ -242,9 +240,20 @@ class BiliIntimacyService:
             self.entries.clear()
             self._jobs.clear()
 
+    def request_medals(self, reply):
+        cookies = bili._cookies()
+        self.sync_account(cookies)
+        if not cookies.get('SESSDATA') or self.login_required:
+            reply({}, '请先登录 B 站再查看粉丝牌')
+        elif self._verification:
+            reply({}, '请先完成 B 站网页验证')
+        else:
+            self.medals.request(cookies, reply)
+
     def refresh_queue(self):
         # Explicit sidebar refresh can discover medals lit on another device.
         if self.enabled and not self.login_required:
+            self.medals.reset()
             for entry in self.entries.values():
                 entry.refresh_pending = True
 
@@ -322,30 +331,22 @@ class BiliIntimacyService:
             if bar is None:
                 continue
             identity = self._identity(tile) if self._is_bili_tile(tile) else None
-            wanted_enabled = identity is not None
-            if bar.enabled != wanted_enabled:
-                bar.set_enabled(wanted_enabled)
-                self._sync_layout(tile)
-            if identity is None:
-                continue
-            if self.login_required or self._verification:
-                message = ('请在官网验证后点击侧栏刷新' if self._verification else '登录已失效，请重新登录')
-                if bar.set_view(IntimacyRowView(text=message, short_text=message, tooltip=message)):
-                    self._sync_layout(tile)
-                continue
-            if not logged_in:
-                if bar.set_view(IntimacyRowView(
-                        text='亲密度任务  登录后查看', short_text='登录后查看',
-                        tooltip='登录 B 站后可查看亲密度任务')):
-                    self._sync_layout(tile)
+            visible = self._pollable(tile)
+            if not logged_in or self.login_required or self._verification:
+                identity = None
+            if identity:
+                used_keys.add(identity)
+                if visible:
+                    self.medals.request(cookies)
+            if identity is None or identity[0] not in (self.medals.rooms or {}):
+                if bar.enabled:
+                    self._display(tile, bar, IntimacyRowView())
+                if identity in self.entries:
+                    self.entries[identity].visible = False
+                    self.entries[identity].action_refresh_at = None
                 continue
             key = identity
-            used_keys.add(key)
-            entry = self.entries.get(key)
-            if entry is None:
-                entry = _Entry(target_uid=key[1])
-                self.entries[key] = entry
-            visible = self._pollable(tile)
+            entry = self.entries.setdefault(key, _Entry(target_uid=key[1]))
             if visible and not entry.visible:
                 entry.show_refresh_pending = True
             elif not visible:
@@ -374,16 +375,30 @@ class BiliIntimacyService:
                 if visible and entry.show_refresh_pending:
                     entry.show_refresh_pending = False
             view = self._view_for(tile, entry, cookies, now, can_act)
-            if bar.set_view(view):
-                self._sync_layout(tile)
+            self._display(tile, bar, view)
         for key in list(self.entries):
             if key not in used_keys:
                 entry = self.entries[key]
                 if not entry.loading and not entry.liking:
                     del self.entries[key]
 
+    def _display(self, tile, bar, view):
+        enabled = bool(view.text)
+        changed = bar.set_view(view)
+        if bar.enabled != enabled:
+            bar.set_enabled(enabled)
+            changed = True
+        if changed:
+            self._sync_layout(tile)
+
     def _view_for(self, tile, entry: _Entry, cookies: dict, now: float,
                   can_act: bool) -> IntimacyRowView:
+        progress = entry.progress
+        if progress is None:
+            return IntimacyRowView()
+        if progress.is_lighted and not any(task and not task.complete
+                                            for task in (progress.watch, progress.danmaku, progress.like)):
+            return IntimacyRowView()
         if entry.action_error:
             detail = entry.action_error
             if not detail.startswith('点赞失败'):
@@ -403,17 +418,6 @@ class BiliIntimacyService:
         rid = str(tile.room.get('room_id') or '')
         status_for = getattr(viewing, 'queue_status', None)
         status = status_for(rid) if callable(status_for) else ''
-        progress = entry.progress
-        if progress is None:
-            if status:
-                return IntimacyRowView(text=f'{status} · 等待任务更新', short_text=status,
-                                       tooltip=entry.error or status)
-            if entry.error:
-                return IntimacyRowView(
-                    text='亲密度任务  暂不可用', short_text='暂不可用',
-                    tooltip=entry.error)
-            return IntimacyRowView(
-                text='亲密度任务  读取中…', short_text='读取中…')
         if (entry.sent_at is not None
                 and now - entry.sent_at < ACTION_REFRESH_SECONDS
                 and not (progress.like is not None and progress.like.complete)):
@@ -425,7 +429,7 @@ class BiliIntimacyService:
         viewing_seconds = elapsed(rid) if callable(elapsed) else _VIEWING_UNSET
         full, short, tight = summarize_progress(
             progress, viewing_seconds=viewing_seconds)
-        if status and progress.is_lighted:
+        if status and progress.is_lighted and progress.watch and not progress.watch.complete:
             tight = f"{status} · {_round_text('观看', progress.watch)}"
             short = tight
             if viewing_seconds is not None and viewing_seconds is not _VIEWING_UNSET:
@@ -433,7 +437,12 @@ class BiliIntimacyService:
                 count_for = getattr(viewing, 'report_count', None)
                 if callable(count_for):
                     short += f' · 已上报 {count_for(rid)} 次'
-            full = f"{short} · {_round_text('弹幕', progress.danmaku)} · {_like_text(progress.like)}"
+            parts = [short]
+            if progress.danmaku and not progress.danmaku.complete:
+                parts.append(_round_text('弹幕', progress.danmaku))
+            if progress.like and not progress.like.complete:
+                parts.append(_like_text(progress.like))
+            full = ' · '.join(parts)
         like = progress.like
         label = ''
         tip = ''
@@ -484,7 +493,9 @@ class BiliIntimacyService:
         if not self.enabled or self.login_required or bili_request_policy.policy.verification_required():
             return
         identity = self._identity(tile)
-        if identity is None:
+        cookies = dict(bili._cookies())
+        self.sync_account(cookies)
+        if identity is None or identity[0] not in (self.medals.rooms or {}):
             return
         entry = self.entries.get(identity)
         if entry is None or entry.loading or entry.liking:
@@ -493,7 +504,6 @@ class BiliIntimacyService:
         if (progress is None or progress.like is None
                 or not progress.like.actionable or not tile.room.get('live')):
             return
-        cookies = dict(bili._cookies())
         if not (cookies.get('SESSDATA') and cookies.get('bili_jct')):
             return
         if (entry.sent_at is not None
@@ -518,7 +528,7 @@ class BiliIntimacyService:
         if not self.enabled:
             return
         room_id = str(room_id or '')
-        if not room_id:
+        if room_id not in (self.medals.rooms or {}):
             return
         now = time.monotonic()
         for tile in self._tiles():

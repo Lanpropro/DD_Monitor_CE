@@ -12,13 +12,25 @@ from . import theme
 from .bili_viewing_queue import priority_ids
 from .avatar_widgets import AVATAR_COLORS, circular_pixmap
 from .motion import AnimatedDialog
+from .room_add_followed import _FollowedRoomDelegate
 from .room_artwork import platform_icon
 from .settings_streamer_picker import StreamerPicker
 from .ui import ActionButton, SegmentedControl, SelectControl
 
 
+def _medal_state(lit):
+    return '已点亮' if lit else '未点亮'
+
+
+class _MedalCard(_FollowedRoomDelegate):
+    def _paint_card(self, painter, option, entry):
+        lit = self.parent().medals[entry.room_id]
+        super()._paint_card(painter, option, entry, _medal_state(lit))
+
+
 class PriorityPicker(StreamerPicker):
     medalsRequested = Signal(str)
+    loaded = Signal()
 
     def __init__(self, rooms):
         self.mode = 'all'
@@ -26,43 +38,47 @@ class PriorityPicker(StreamerPicker):
         self.pending = ''
         self.error = ''
         super().__init__(rooms)
+        self.scroll.setItemDelegate(_MedalCard(self))
         self.medal = SelectControl()
         self.medal.setAccessibleName('粉丝牌')
-        for key, text in (('all', '全部'), ('owned', '有粉丝牌'), ('lit', '已点亮')):
+        for key, text in (('all', '全部'), ('lit', '已点亮'), ('unlit', '未点亮')):
             self.medal.addItem(text, key)
         self.medal.currentIndexChanged.connect(self._filter)
         self.filters.insertWidget(1, QLabel('粉丝牌'))
         self.filters.insertWidget(2, self.medal)
 
-    def _filter(self):
-        self.mode = self.medal.currentData()
-        if self.mode != 'all' and self.medals is None and not self.pending:
+    def load(self):
+        if not self.pending:
             self.pending = uuid4().hex
             self.error = ''
+            self._arrange()
             self.medalsRequested.emit(self.pending)
-        self._arrange()
+
+    def _filter(self):
+        self.mode = self.medal.currentData()
+        if self.error:
+            self.load()
+        else:
+            self._arrange()
 
     def receive_medals(self, token, medals, error):
         if token and token == self.pending:
             self.pending = ''
             self.error = error
             self.medals = None if error else medals
-            self._arrange()
+            self.loaded.emit()
 
     def _matches(self, card, query):
-        if self.mode != 'all':
-            if not self.medals or card.room_id not in self.medals:
-                return False
-            if self.mode == 'lit' and not self.medals[card.room_id]:
-                return False
+        if not self.medals or card.room_id not in self.medals:
+            return False
+        if self.mode != 'all' and self.medals[card.room_id] != (self.mode == 'lit'):
+            return False
         return super()._matches(card, query)
 
     def _empty_text(self, query):
-        if self.mode != 'all':
-            if self.pending:
-                return '正在读取粉丝牌…'
-            return self.error or '没有符合筛选条件的关注主播'
-        return super()._empty_text(query)
+        if self.pending:
+            return '正在读取粉丝牌…'
+        return self.error or '没有符合条件的持牌主播'
 
 
 class _PriorityButton(ActionButton):
@@ -128,7 +144,7 @@ class _PriorityRow(QStyledItemDelegate):
             painter.setPen(Qt.white)
             painter.drawText(avatar, Qt.AlignCenter, name[:1])
         self.platform.paint(painter, QRect(avatar.right() + 12, rect.center().y() - 8, 16, 16))
-        detail = 'ID ' + rid
+        detail = _medal_state(index.data(Qt.UserRole + 1)) + '    ID ' + rid
         painter.setPen(theme.qcolor(theme.TEXT2))
         painter.drawText(rect.adjusted(0, 0, -12, 0), Qt.AlignVCenter | Qt.AlignRight, detail)
         text = rect.adjusted(104, 0, -28 - option.fontMetrics.horizontalAdvance(detail), 0)
@@ -149,14 +165,16 @@ class PriorityDialog(AnimatedDialog):
                 info = dict(room) if isinstance(room, dict) else {'name': room}
                 info['name'] = info.get('name') or rid
                 info.setdefault('followed', True)
+                info['platform'] = 'B 站'
                 self.rooms[rid] = info
         self.priority = list(priority)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
-        layout.addWidget(QLabel('点击关注主播加入名单，名单外按基础顺序继续排队。', objectName='SettingsHint'))
+        layout.addWidget(QLabel('仅显示已拥有粉丝牌的关注主播。未点亮时不参与上报。', objectName='SettingsHint'))
         self.picker = PriorityPicker(self.rooms)
         self.picker.selected.connect(self.add)
+        self.picker.loaded.connect(self._refresh)
         self.picker.search.returnPressed.connect(self.picker.select_first)
         layout.addWidget(self.picker)
         tools = QHBoxLayout()
@@ -185,7 +203,7 @@ class PriorityDialog(AnimatedDialog):
         buttons = QHBoxLayout()
         buttons.addStretch()
         cancel = ActionButton('取消')
-        save = QPushButton('确定', objectName='PrimaryButton')
+        self.save = save = QPushButton('确定', objectName='PrimaryButton')
         for button in (cancel, save):
             button.setMinimumWidth(80)
             button.setAutoDefault(False)
@@ -197,44 +215,56 @@ class PriorityDialog(AnimatedDialog):
 
     def _selection(self, row):
         self.up.setEnabled(row > 0)
-        self.down.setEnabled(0 <= row < len(self.priority) - 1)
+        self.down.setEnabled(0 <= row < self.listing.count() - 1)
         self.remove.setEnabled(row >= 0)
 
-    def _refresh(self, row):
+    def _refresh(self, row=0):
+        medals = self.picker.medals
+        self.save.setEnabled(medals is not None)
         self.picker.set_occupied(self.priority)
         self.listing.clear()
-        self.empty.setVisible(not self.priority)
-        self.label.setText(f'优先顺序 · {len(self.priority)} 人')
-        for index, rid in enumerate(self.priority, 1):
+        visible = [rid for rid in self.priority if medals and rid in medals and rid in self.rooms
+                   and self.rooms[rid]['followed']]
+        self.empty.setVisible(not visible and medals is not None)
+        self.label.setText(f'优先顺序 · {len(visible)} 人')
+        for index, rid in enumerate(visible, 1):
             room = self.rooms.get(rid, {})
             name = room.get('name') or '未关注主播'
-            item = QListWidgetItem(f'{index}.  {name}  ·  B 站  ·  ID {rid}', self.listing)
+            state = _medal_state(medals[rid])
+            item = QListWidgetItem(f'{index}.  {name}  ·  B 站  ·  {state}  ·  ID {rid}', self.listing)
             item.setData(Qt.UserRole, rid)
+            item.setData(Qt.UserRole + 1, medals[rid])
             item.setToolTip(item.text())
             if room.get('avatar'):
                 face = QPixmap(room['avatar'])
                 if not face.isNull():
                     item.setIcon(QIcon(circular_pixmap(face, 56)))
-        self.listing.setCurrentRow(min(row, len(self.priority) - 1))
+        self.listing.setCurrentRow(min(row, len(visible) - 1))
         if self.listing.currentItem() is not None:
             self.listing.scrollToItem(self.listing.currentItem())
         self._selection(self.listing.currentRow())
 
     def add(self, rid):
-        if rid in self.rooms and rid not in self.priority:
+        if (rid in (self.picker.medals or {}) and self.rooms.get(rid, {}).get('followed')
+                and rid not in self.priority):
             self.priority.append(rid)
-            self._refresh(len(self.priority) - 1)
+            self._refresh(self.listing.count())
 
     def _move_selected(self):
         self.move_item(self.sender().step)
 
     def move_item(self, step):
         row = self.listing.currentRow()
-        if row < 0 or not 0 <= row + step < len(self.priority):
+        if row < 0 or not 0 <= row + step < self.listing.count():
             return
-        rid = self.priority.pop(row)
+        # Hidden slots belong to a different account or a no-longer-followed room.
+        rid = self.listing.item(row).data(Qt.UserRole)
         if step:
-            self.priority.insert(row + step, rid)
+            other = self.listing.item(row + step).data(Qt.UserRole)
+            a, b = self.priority.index(rid), self.priority.index(other)
+            self.priority[a], self.priority[b] = other, rid
+        else:
+            self.priority.remove(rid)
         self._refresh(row + step)
 
 
@@ -287,6 +317,7 @@ class ViewingOptions(QWidget):
         dialog = PriorityDialog(self.rooms, self.priority, self)
         dialog.picker.medalsRequested.connect(self.medalsRequested)
         self.medalsReady.connect(dialog.picker.receive_medals)
+        dialog.picker.load()
         if dialog.exec():
             self._set_priority(dialog.priority)
             self.changed.emit()
@@ -294,7 +325,7 @@ class ViewingOptions(QWidget):
 
     def _set_priority(self, value):
         self.priority = priority_ids(value)
-        self.edit.setText(f'管理名单（{len(self.priority)}）' if self.priority else '添加优先主播')
+        self.edit.setText('管理优先名单' if self.priority else '添加优先主播')
 
     def restore(self, settings):
         self.order.setCurrentIndex(max(0, self.order.findData(settings.get('bili_viewing_order'))))

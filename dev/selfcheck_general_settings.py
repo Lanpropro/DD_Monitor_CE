@@ -95,34 +95,37 @@ def check_bili_viewing_report(app):
         options.order.setCurrentIndex(options.order.findData('frequent'))
         options.strategy.buttons['round'].click()
         from ddm.settings_viewing import PriorityDialog
+        medal_requests = []
+        dialog.medalsRequested.connect(medal_requests.append)
+
         def choose(picker):
             from PySide6.QtCore import Qt
             cards = picker.picker
-            requests = []
-            dialog.medalsRequested.connect(requests.append)
             def matches():
                 return [card.room_id for row in cards.model.rows if isinstance(row, list) for card in row]
 
-            assert not requests and matches() == ['101', '102', '103']
-            cards.medal.setCurrentIndex(cards.medal.findData('owned'))
-            assert len(requests) == 1 and not matches()
+            assert len(medal_requests) == 1 and not matches()
+            assert not picker.save.isEnabled() and not picker.listing.count()
             dialog.medalsReady.emit('stale', {'103': True}, '')
             assert not matches()
-            dialog.medalsReady.emit(requests[0], {}, '请先登录 B 站')
-            assert '登录' in cards.empty.text()
-            cards.medal.setCurrentIndex(0)
+            dialog.medalsReady.emit(medal_requests[0], {}, '请先登录 B 站')
+            assert '登录' in cards.empty.text() and not picker.save.isEnabled()
             cards.medal.setCurrentIndex(cards.medal.findData('lit'))
-            assert len(requests) == 2
-            dialog.medalsReady.emit(requests[1], {'101': False, '102': True}, '')
-            assert matches() == ['102']
-            cards.medal.setCurrentIndex(cards.medal.findData('owned'))
+            assert len(medal_requests) == 2
+            dialog.medalsReady.emit(medal_requests[1], {'101': False, '102': True}, '')
+            assert matches() == ['102'] and picker.save.isEnabled()
+            cards.medal.setCurrentIndex(cards.medal.findData('unlit'))
+            assert matches() == ['101']
+            cards.medal.setCurrentIndex(0)
             assert matches() == ['101', '102']
+            picker.add('103')
+            assert not picker.priority
             cards.live_only.setChecked(True)
             assert matches() == ['101']
             cards.search.setText('Beta')
             assert not matches()
             cards.live_only.setChecked(False)
-            assert matches() == ['102'] and len(requests) == 2
+            assert matches() == ['102'] and len(medal_requests) == 2
             cards.search.clear()
             picker.picker.selected.emit('101')
             assert matches() == ['102']
@@ -141,6 +144,18 @@ def check_bili_viewing_report(app):
             return True
         options.rooms = {'101': {'name': 'Alpha', 'live': True}, '102': {'name': 'Beta'},
                          '103': {'name': 'Gamma'}, 'other:1': {}}
+        saved = PriorityDialog(options.rooms, ['101', '103', '102'])
+        try:
+            saved.picker.load()
+            saved.picker.receive_medals(saved.picker.pending, {'101': False, '102': True}, '')
+            assert saved.listing.count() == 2
+            assert '未点亮' in saved.listing.item(0).text() and '已点亮' in saved.listing.item(1).text()
+            saved.down.click()
+            assert saved.priority == ['102', '103', '101']
+            saved.remove.click()
+            assert saved.priority == ['102', '103']
+        finally:
+            close_window(saved)
         with patch.object(PriorityDialog, 'exec', choose):
             options.edit.click()
         dialog.auto_save.flush()

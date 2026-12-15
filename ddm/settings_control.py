@@ -16,14 +16,18 @@ class SettingsControl:
         from .streamer_settings_catalog import room_choices
         return room_choices(self.host)
 
-    def _catalog(self):
+    def request_streamer_quality(self, room_id, reply):
         if getattr(self, '_streamer_catalog', None) is None:
             from .streamer_settings_catalog import StreamerSettingsCatalog
             self._streamer_catalog = StreamerSettingsCatalog(self.host)
-        return self._streamer_catalog
+        self._streamer_catalog.request(room_id, reply)
 
-    def request_streamer_quality(self, room_id, reply):
-        self._catalog().request(room_id, reply)
+    def _request_medals(self, reply):
+        def followed_only(medals, error):
+            followed = {str(room.get('room_id')) for room in self.host.sidebar.rooms()}
+            reply({rid: lit for rid, lit in medals.items() if rid in followed}, error)
+
+        self.host.bili_intimacy.request_medals(followed_only)
 
     def _open_process(self, page):
         host = self.host
@@ -111,7 +115,7 @@ class SettingsControl:
                     if client.visible and not client.closing:
                         client._send({'kind': 'viewing-medals-result', 'token': token,
                                       'medals': medals, 'error': error})
-                self._catalog().request_medals(send_medals)
+                self._request_medals(send_medals)
             return
         if message['kind'] == 'streamer-quality':
             room_id, token = message.get('room_id'), message.get('token')
@@ -201,7 +205,7 @@ class SettingsControl:
                 if isValid(dialog):
                     dialog.medalsReady.emit(token, medals, error)
 
-            self._catalog().request_medals(reply)
+            self._request_medals(reply)
 
         dialog.medalsRequested.connect(request_medals)
         dialog.streamerQualityRequested.connect(request_streamer_quality)
