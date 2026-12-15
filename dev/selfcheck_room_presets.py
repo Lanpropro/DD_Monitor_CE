@@ -495,14 +495,14 @@ def check_snap_grid_and_other_presets(app):
             begin_wall_drag(units[5].center())
             guide = wall.snap_grid.guide
             assert guide.source == first.geometry() and guide.target is None
-            session.position = wall.mapToGlobal(units[6].center())
+            session.position = wall.mapToGlobal(units[6].bottomRight())
             session._update_target()
             assert guide.target == units[1].united(units[6]) and guide.action == 'outside'
             assert session.finish() and not guide.isVisible()
             assert first.geometry() == units[1].united(units[6])
 
             begin_wall_drag(units[6].center())
-            session.position = wall.mapToGlobal(units[12].center())
+            session.position = wall.mapToGlobal(units[12].bottomLeft())
             session._update_target()
             assert guide.target == units[8].united(units[13]) and guide.action == 'outside'
             outside = QPoint(units[12].center().x(), wall.rect().bottom() + 1)
@@ -1036,6 +1036,69 @@ def check_snap_grid_collision_geometry():
     assert snap_grid_moves.small_tile_exchange_areas(source, (1, 1, 2, 2), diagonal) is None
 
 
+def check_vacant_grid_drop(app):
+    from PySide6.QtCore import QMimeData
+    from PySide6.QtGui import QPixmap
+    from PySide6.QtTest import QSignalSpy
+    from ddm import snap_grid
+    from ddm.sidebar_drag import TILE_MIME
+
+    for base in ('custom_grid9', 'custom_grid16', layouts.ASPECT_GRID):
+        size = layouts.snap_grid_size(base)
+        span = size - 1
+        rooms = [dict(room_id=str(701 + i), uname=str(i), live=False) for i in range(size)]
+        window = MainWindow(rooms, deepcopy(rooms), layout_id=base,
+                            state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
+        window.resize(2100, 900)
+        window.show()
+        app.processEvents()
+        wall, session = window.wall, window.sidebar.drag_session
+        grid, video = wall.snap_grid, wall.tiles[0]
+        try:
+            # Large video, chat on its right, small videos below, only bottom right vacant.
+            cells = [(0, 0, span, span)] + [(span, col, 1, 1) for col in range(span)]
+            cells.extend([(0, span, span, 1), (span, span, 1, 1)])
+            cells.extend([None] * (size * size - len(cells)))
+            grid._commit(cells)
+            window.configure_wall_panes({size: video})
+            app.processEvents()
+            panel, = wall.pane_danmaku.rendered()
+            unit = grid.drag_units()[-1]
+            center, edge = unit.center(), unit.bottomRight()
+            press = video.rect().center()
+            mime = QMimeData()
+            mime.setData(TILE_MIME, b'701')
+            assert grid.mark_drag(mime, video, press)
+            video.state_control.pending_grid_aspect = base
+            saved = QSignalSpy(wall.layoutRatiosChanged)
+            with patch('ddm.sidebar_drag.widget_at', return_value=wall):
+                assert session.start(video, mime, QPixmap(), press, video.mapToGlobal(press))
+                for point in (edge, center, edge, center):
+                    session.position = wall.mapToGlobal(point)
+                    session._update_target()
+                    guide = grid.guide
+                    if point == center:
+                        assert guide.action == 'inside' and not guide.secondary, (base, guide.action)
+                        expected = guide.target
+                        assert expected.width() <= unit.width() + 1
+                    else:
+                        assert guide.action == 'outside' and guide.secondary
+                        assert guide.target.width() >= span * grid.drag_units()[0].width() - 1
+                    assert grid.cells() == cells and saved.count() == 0
+                assert session.finish() and not guide.isVisible()
+            after = grid.cells()
+            assert after[0] == (span, span, 1, 1) and video.geometry() == expected
+            assert video.state_control.pending_grid_aspect is None
+            assert after[1:size + 1] == cells[1:size + 1]
+            assert grid.vacant_unit_at(grid.drag_units()[0].center()) == (0, 0, 1, 1)
+            assert wall.pane_danmaku.target(panel) is video
+            assert saved.count() == 1 and snap_grid.validate(size, after) == after
+            assert window.room_preset_snapshot()['layout']['ratios']['grid'] == after
+        finally:
+            session.cancel()
+            close_grid_window(window)
+
+
 def check_full_snap_grid_swaps(app):
     from PySide6.QtCore import QMimeData, QPointF
     from PySide6.QtGui import QDragEnterEvent, QDropEvent
@@ -1332,9 +1395,9 @@ def check_portrait_live_defaults(app):
 
                 move = QMimeData()
                 move.setData(TILE_MIME, b'811')
-                grid.show_drag_guide(move, units[0].center())
+                grid.show_drag_guide(move, units[0].topLeft())
                 assert grid.guide.target == units[0].united(units[size])
-                assert grid.drop(move, units[0].center())
+                assert grid.drop(move, units[0].topLeft())
                 grid.hide_drag_guide()
                 if size == 4:
                     resize_with_wheel(tile, 120)
@@ -1416,6 +1479,7 @@ def main():
         check_aspect_grid_geometry()
         check_aspect_grid_wall(app)
         check_snap_grid_collision_geometry()
+        check_vacant_grid_drop(app)
         check_full_snap_grid_swaps(app)
         check_portrait_live_defaults(app)
         check_auto_portrait_owner_on_layout_switch(app)
