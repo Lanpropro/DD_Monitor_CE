@@ -1536,6 +1536,14 @@ class MainNoticesTests(unittest.TestCase):
         self.assertEqual(center.rows[entry].action.text(), '替换')
         self.assertEqual([tile.room['room_id'] for tile in window.wall.tiles], ['1', '2', '3', '4'])
 
+    def hover_live_replacement(self, window, widget, point=None):
+        from PySide6.QtGui import QMouseEvent
+        point = point if point is not None else widget.rect().center()
+        self.app.sendEvent(widget, QMouseEvent(QEvent.MouseMove, point, widget.mapToGlobal(point),
+                                                Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        self.assertIsNotNone(window.wall.snap_grid.guide)
+        return window.wall.snap_grid.guide
+
     def test_live_notice_selects_one_replacement_without_expanding_full_wall(self):
         window = self.window([{'room_id': str(index), 'live': False} for index in range(1, 5)])
         original = [dict(tile.room) for tile in window.wall.tiles]
@@ -1548,6 +1556,15 @@ class MainNoticesTests(unittest.TestCase):
             self.assertFalse(notice.isVisible())
             self.assertEqual([tile.room for tile in window.wall.tiles], original)
             target = window.wall.tiles[2]
+            guide = self.hover_live_replacement(window, window.wall.tiles[0].video)
+            self.assertTrue(guide.isVisible())
+            self.assertEqual(guide.target, window.wall.tiles[0].geometry())
+            self.hover_live_replacement(window, target.video)
+            self.assertEqual(guide.target, target.geometry())
+            self.assertEqual(guide.action, 'replace')
+            self.assertEqual(guide.accessibleName(), '替换直播间')
+            self.assertTrue(guide.testAttribute(Qt.WA_TransparentForMouseEvents))
+            self.assertEqual([tile.room for tile in window.wall.tiles], original)
             window.start_tile.reset_mock()
             with patch.object(window, '_room_dict', side_effect=AssertionError('No network lookup')), \
                     patch.object(window.recorder, 'stop') as stop:
@@ -1555,6 +1572,7 @@ class MainNoticesTests(unittest.TestCase):
                 self.app.processEvents()
                 stop.assert_called_once_with(target)
             self.assertEqual(target.room['room_id'], '999')
+            self.assertFalse(guide.isVisible())
             self.assertEqual([tile.room['room_id'] for tile in window.wall.tiles], ['1', '2', '999', '4'])
             window.start_tile.assert_called_once_with(target)
             self.assertFalse(window.room_placement.replacement.replacement_rooms)
@@ -1567,14 +1585,20 @@ class MainNoticesTests(unittest.TestCase):
         window.settings['close_behavior'] = 'exit'
         target = window.wall.tiles[2]
         window._place_live_notice_rooms([{'room_id': '999'}])
+        # The offline fixture skips player startup, which normally creates the native surface.
+        target.video.winId()
         handle = target.video.windowHandle()
         self.assertIsNotNone(handle)
+        guide = self.hover_live_replacement(window, target.video)
+        self.assertTrue(guide.isVisible())
+        self.assertEqual(guide.target, target.geometry())
         with patch.object(window.recorder, 'stop') as stop:
             # Real Windows clicks visit QWidgetWindow before Qt dispatches to QWidget.
             QTest.mouseClick(handle, Qt.LeftButton, pos=target.video.rect().center())
             self.app.processEvents()
             self.assertEqual(target.room['room_id'], '999')
             stop.assert_called_once_with(target)
+        self.assertFalse(guide.isVisible())
         self.assertFalse(window.room_placement.replacement.replacement_rooms)
         self.assertIsNone(QApplication.overrideCursor())
 
@@ -1602,8 +1626,15 @@ class MainNoticesTests(unittest.TestCase):
                 self.assertFalse(center.isVisible())
                 selection = window.room_placement.replacement
                 self.assertTrue(selection.replacement_rooms)
+                guide = self.hover_live_replacement(window, wall, target)
+                self.assertTrue(guide.isVisible())
+                self.assertEqual((guide.action, guide.target), ('move', units[size + 1]))
+                self.hover_live_replacement(window, panel)
+                self.assertFalse(guide.isVisible())
                 QTest.mouseClick(panel, Qt.LeftButton, pos=panel.rect().center())
                 QTest.mousePress(wall, Qt.LeftButton, pos=units[2].center())
+                self.hover_live_replacement(window, wall, target)
+                self.assertFalse(guide.isVisible())
                 QTest.mouseRelease(wall, Qt.LeftButton, pos=target)
                 self.app.processEvents()
                 self.assertIsNone(window._tile_of('999'))
@@ -1624,8 +1655,13 @@ class MainNoticesTests(unittest.TestCase):
                 self.assertIsNone(QApplication.overrideCursor())
 
                 window._place_live_notice_rooms([{'room_id': '998'}])
+                window.settings['show_custom_grid_drag_dashes'] = False
+                self.hover_live_replacement(window, added.video)
+                self.assertTrue(guide.isVisible())
+                self.assertEqual((guide.units, guide.action, guide.target), ((), 'replace', added.geometry()))
                 QTest.mouseClick(added.video, Qt.LeftButton, pos=added.video.rect().center())
                 self.app.processEvents()
+                self.assertFalse(guide.isVisible())
                 self.assertIs(window._tile_of('998'), added)
                 self.assertEqual(added.geometry(), units[size + 1])
 
@@ -1652,14 +1688,25 @@ class MainNoticesTests(unittest.TestCase):
         original = [dict(tile.room) for tile in window.wall.tiles]
         window._place_live_notice_rooms([{'room_id': '999'}])
         selection = window.room_placement.replacement
+        guide = self.hover_live_replacement(window, window.wall.tiles[0].video)
+        self.assertTrue(guide.isVisible())
+        self.hover_live_replacement(window, window.sidebar)
+        self.assertFalse(guide.isVisible())
         window.sidebar.roomSelected.emit(window.sidebar.items()[0].room)
         self.assertTrue(selection.replacement_rooms)
+        self.hover_live_replacement(window, window.wall.tiles[1].video)
+        self.app.sendEvent(window.wall, QEvent(QEvent.Leave))
+        self.assertFalse(guide.isVisible())
+        self.hover_live_replacement(window, window.wall.tiles[1].video)
         QTest.keyClick(window, Qt.Key_Escape)
+        self.assertFalse(guide.isVisible())
         self.assertFalse(selection.replacement_rooms)
         self.assertEqual([tile.room for tile in window.wall.tiles], original)
         self.assertIsNone(QApplication.overrideCursor())
         window._place_live_notice_rooms([{'room_id': '998'}])
+        self.hover_live_replacement(window, window.wall.tiles[0].video)
         window.hide()
+        self.assertFalse(guide.isVisible())
         self.assertFalse(selection.replacement_rooms)
         self.assertIsNone(QApplication.overrideCursor())
 

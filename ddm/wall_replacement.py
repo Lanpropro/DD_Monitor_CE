@@ -36,14 +36,56 @@ class WallReplacement(QObject):
 
     def cancel_replacement(self):
         if self.replacement_rooms:
+            self._clear_preview()
             QApplication.instance().removeEventFilter(self)
             QApplication.restoreOverrideCursor()
         self.replacement_rooms = []
         self._replacement_target = None
 
+    def _target_at(self, watched, position):
+        wall = self.host.wall
+        if watched is wall:
+            return wall.snap_grid.vacant_unit_at(wall.mapFromGlobal(position))
+        return next((tile for tile in wall.visible_tiles()
+                     if (watched is tile or tile.isAncestorOf(watched))
+                     and tile.video.rect().contains(tile.video.mapFromGlobal(position))), None)
+
+    def _clear_preview(self):
+        if not self.host.sidebar.drag_session.active:
+            self.host.wall.snap_grid.hide_drag_guide()
+
+    def _preview(self, watched, position):
+        wall = self.host.wall
+        if self.host.sidebar.drag_session.active:
+            return
+        # An ignored move also reaches the wall and its parents. Keep the
+        # original video target instead of treating that move as a vacancy.
+        if watched is wall or watched.isAncestorOf(wall):
+            point = wall.mapFromGlobal(position)
+            if not wall.rect().contains(point):
+                self._clear_preview()
+                return
+            watched = wall.childAt(point) or wall
+        target = self._target_at(watched, position)
+        if target is None or (self._replacement_target is not None
+                              and self._replacement_target != (wall.layout_id, target)):
+            self._clear_preview()
+            return
+        grid = wall.snap_grid
+        units = grid.drag_units() if grid.interactive() else ()
+        if isinstance(target, tuple):
+            grid.present_drag_guide(units, units[wall._cells().index(target)], action='move')
+        else:
+            grid.present_drag_guide(units, target.geometry(), action='replace')
+
     def eventFilter(self, watched, event):
         if not self.replacement_rooms:
             return False
+        if event.type() == QEvent.MouseMove and isinstance(watched, QWidget):
+            self._preview(watched, event.globalPosition().toPoint())
+            return False
+        if watched is self.host.wall and event.type() in (QEvent.Leave, QEvent.Hide, QEvent.Resize, QEvent.Move):
+            self._clear_preview()
         if event.type() == QEvent.ShortcutOverride and event.key() == Qt.Key_Escape:
             event.accept()
             return True
@@ -60,11 +102,7 @@ class WallReplacement(QObject):
             return False
         position = event.globalPosition().toPoint()
         wall = self.host.wall
-        target = next((tile for tile in wall.visible_tiles()
-                       if (watched is tile or tile.isAncestorOf(watched))
-                       and tile.video.rect().contains(tile.video.mapFromGlobal(position))), None)
-        if target is None and watched is wall:
-            target = wall.snap_grid.vacant_unit_at(wall.mapFromGlobal(position))
+        target = self._target_at(watched, position)
         if event.type() == QEvent.MouseButtonPress:
             self._replacement_target = (wall.layout_id, target) if target is not None else None
             return target is not None
@@ -77,7 +115,10 @@ class WallReplacement(QObject):
                 self.cancel_replacement()
             else:
                 self.replacement_rooms.pop(0)
+                self._clear_preview()
             QTimer.singleShot(0, self, lambda: self._place_at_target(pressed, room))
+        else:
+            self._clear_preview()
         return True
 
     def _place_at_target(self, selection, room):
