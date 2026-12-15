@@ -18,6 +18,9 @@ test('七章均能手动前进、跳章和到达完成页',()=>{
     else assert.equal(next.chapter,step.chapter+1)
   }
   assert.ok(!JSON.stringify(lessons).includes('直播间组合'))
+  const full=lessons.find(step=>step.id==='full')
+  assert.match(full.body,/右下角的全屏.*右上角的 ×/)
+  assert.doesNotMatch(full.body,/双击/)
   assert.deepEqual(stages.slice(-2),['end','home'])
 })
 test('界面文件和已选的本地角色均存在',()=>{

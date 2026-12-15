@@ -35,7 +35,7 @@ MOVES = {
     'drag': [(1350, 'room1'), (2940, 'tile1')],
     'swap': [(1350, 'tile0'), (2940, 'tile1')],
     'divider': [(1270, 'divide'), (2250, 'divide')],
-    'full': [(1300, 'tile0'), (1460, 'tile0'), (2650, 'tile0'), (2810, 'tile0')],
+    'full': [(1300, 'full')],
     'panel': [(1270, 'tile1'), (2290, 'tile1'), (3200, 'tile1')],
 }
 
@@ -148,7 +148,7 @@ class Stage(QWidget):
             r[f'room{i}'] = QRect(rail + 10, 155 + i * pitch, side - 20, pitch - 6)
         page, ms = self.page, self.ms
         self.split = self.step.get('chapter', 0) >= 5 or (page == 'split' and ms >= 3050)
-        self.zoom = page == 'full' and 1460 <= ms < 2810
+        self.zoom = page == 'full' and 1300 <= ms < 2810
         wall = r['wall'].adjusted(9, 9, -9, -9)
         if self.split:
             ratio = .5 + (.15 * ease((ms - 1270) / 980) if page == 'divider' else 0)
@@ -164,7 +164,7 @@ class Stage(QWidget):
                                       round(span * dx) - 7, round(span * dy) - 7)
         t = r['tile0']
         for name, x, width in [('pause', 5, 54), ('volume', 62, 78),
-                               ('chat', 143, 26), ('full', t.width() - 58, 53)]:
+                               ('chat', 143, 26), ('full', t.width() - 36, 32)]:
             r[name] = QRect(t.x() + x, t.bottom() - 32, width, 30)
         self.panel = 'layout' if page == 'split' else page
         self.opened = self.panel in PANELS and ms >= (2300 if page == 'functions' else 1270)
@@ -183,6 +183,10 @@ class Stage(QWidget):
     def highlights(self):
         if not self.step:
             return []
+        if self.transparent:
+            for key in ('search', 'import', 'choices', 'source', 'linked', 'noSource'):
+                if key in self.r:
+                    return [key]
         keys = self.step['target'].split(',')
         if self.page == 'overview':
             keys = ['rail', 'list', 'wall']
@@ -193,6 +197,14 @@ class Stage(QWidget):
         elif self.page == 'split' and self.split:
             keys = ['tile0', 'tile1']
         return [key for key in keys if key in self.r and not self.r[key].isEmpty()]
+
+    def cue(self):
+        if not self.transparent or 'flyout' in self.r:
+            return None
+        if self.page in ('functions', 'add') and not self.r[self.page].isEmpty():
+            button = self.r[self.page]
+            return QRect(button.right() + 12, button.center().y() - 15, 94, 30), '← 点击打开'
+        return None
 
     def tip_position(self, width, height):
         r = self.r
@@ -320,7 +332,8 @@ class Stage(QWidget):
                 text(p, QRect(x + 62, bar.y(), 78, 35), '静音' if muted else '音量  ━●─', 'white', 12)
                 text(p, QRect(x + 143, bar.y(), 26, 35), '弹',
                      '#60e4ff' if page == 'chat' and ms >= 1270 else 'white', 13, True)
-            text(p, QRect(tile.right() - 57, bar.y(), 53, 35), '⛶   ×', 'white', 15)
+            text(p, QRect(tile.right() - 35, bar.y(), 32, 35), '⛶', 'white', 15)
+            text(p, QRect(tile.right() - 35, y + 3, 32, 28), '×', 'white', 15)
         if self.split and not self.zoom:
             rect = self.r['divide']
             rounded(p, QRect(rect.x() + 2, rect.center().y() - 23, 4, 46), '#8d9aaa', 2)
@@ -382,6 +395,10 @@ class Overlay(QWidget):
                 p.setBrush(Qt.NoBrush)
                 p.drawPath(hole)
             p.fillPath(mask, QColor(5, 11, 23, 89))
+            if cue := s.cue():
+                box, caption = cue
+                rounded(p, box, '#007fae', 14)
+                text(p, box, caption, 'white', 13, True)
             if s.page == 'overview':
                 for key, title in zip(('rail', 'list', 'wall'), ['① 功能栏', '② 关注列表', '③ 画面墙']):
                     if key not in s.highlights():

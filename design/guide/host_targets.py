@@ -11,15 +11,23 @@ def host_anchors(host, page):
     def bounds(widget):
         if not widget.isVisible():
             return QRect()
-        return QRect(widget.mapTo(area, QPoint()), widget.size()).intersected(area.rect())
+        origin = area.mapFromGlobal(widget.mapToGlobal(QPoint()))
+        return QRect(origin, widget.size()).intersected(area.rect())
 
     controls = dict(rail=nav.rail, follow=nav.follow_button, functions=bar.workspace_controls.launcher,
                     layout=bar.layout_button, clear=bar.clear_wall_button, replay=bar.replay_button,
                     pip=bar.picture_in_picture_button, monitor=nav.monitor_button,
                     notice=bar.notification_button, theme=bar.appearance_button, settings=bar.settings_button,
-                    add=nav.add_button, wall=wall)
+                    add=nav.collapsed_add_button if bar.collapsed else nav.add_button, wall=wall)
     controls['global'] = bar.wall_settings_button
     r = {key: bounds(widget) for key, widget in controls.items()}
+    if page == 'functions' and bar.workspace_controls.popup.isVisible():
+        r['flyout'] = bounds(bar.workspace_controls.popup)
+        r['search'] = bounds(bar.workspace_controls.search)
+    editor = getattr(bar, 'room_add_panel', None)
+    if page == 'add' and editor is not None and editor.isVisible():
+        r['flyout'] = bounds(editor)
+        r['import'] = bounds(editor.import_button)
     r['list'] = bounds(bar)
     if bar.side == 'left':
         r['list'].setLeft(r['rail'].right() + 1)
@@ -35,6 +43,26 @@ def host_anchors(host, page):
     order = empty + playing if page in ('double', 'drag') else playing + empty
     r['tile0'] = bounds(order[0]) if order else r['wall']
     r['tile1'] = bounds(order[1]) if len(order) > 1 else r['tile0']
+    if page == 'panel':
+        # 视频格切换后会从 visible_tiles 消失，接下来跟踪弹幕格自己的选择器。
+        panes = wall.pane_danmaku
+        panels = [p for p in panes.panels.values() if p.isVisible() and p not in panes.floating]
+        if panels:
+            panel = max(panels, key=lambda p: (p.source_picker.expanded, panes.target(p) is None))
+            picker = panel.source_picker
+            if not picker.wall_sources() and panes.target(panel) is None:
+                r['noSource'] = r['list']
+            elif picker.expanded:
+                r['choices'] = QRect()
+                for button in picker.buttons.values():
+                    r['choices'] |= bounds(button).intersected(bounds(picker.scroll.viewport()))
+                r['tray'] = bounds(picker.tray)
+            elif panes.target(panel) is None:
+                r['source'] = bounds(picker.anchor)
+            else:
+                r['linked'] = bounds(picker.anchor)
+        elif empty:
+            r['tile1'] = bounds(empty[0])
     if page in ('double', 'drag'):
         cards = [item for item in bar.items() if item.room.get('live') and item.isVisible()
                  and not item.visibleRegion().isEmpty()]
@@ -51,10 +79,12 @@ def host_anchors(host, page):
         r['divide'] = line.translated(wall.mapTo(area, QPoint())) if line.isValid() else r['wall']
     if page in ('volume', 'pause', 'chat', 'full'):
         r[page] = r['tile0']
-        if playing and page != 'full':
+        if playing:
+            r['player'] = bounds(playing[0])
             tile = playing[0]
             controls = dict(volume=[tile.volume_button, tile.volume_slider],
-                            pause=[tile.pause_button, tile.reload_button], chat=[tile.danmaku_button])
+                            pause=[tile.pause_button, tile.reload_button], chat=[tile.danmaku_button],
+                            full=[tile.fullscreen_button, tile.close_button])
             for i, control in enumerate(controls[page]):
                 if control.isVisible():
                     r[page if i == 0 else 'extra'] = bounds(control)
@@ -62,19 +92,49 @@ def host_anchors(host, page):
 
 
 def card_position(stage, size, previous):
-    """留在同一位置，除非遮住当前目标或越过窗边。"""
+    """气泡靠近当前目标。同组相邻按钮只做小范围移动时保留原位。"""
     w, h = size.width(), size.height()
     right, bottom = max(12, stage.width() - w - 18), max(12, stage.height() - h - 18)
+
+    def clamp(x, y):
+        return QPoint(max(12, min(right, x)), max(12, min(bottom, y)))
+
     if stage.page == 'overview':
-        return QPoint(right // 2, min(bottom, int(stage.height() * .61)))
-    avoid = []
-    for key in stage.highlights():
-        rect = stage.r[key]
-        if key.startswith('tile') or key == 'wall' or rect == stage.r.get('tile0'):
-            rect = QRect(rect.center() - QPoint(42, 35), rect.center() + QPoint(42, 35))
-        avoid.append(rect.adjusted(-12, -12, 12, 12))
-    dock = QPoint(min(right, max(424, stage.r['list'].right() + 24)), max(12, bottom // 2))
-    candidates = [dock, QPoint(right, bottom), QPoint(right, 18), QPoint(18, bottom), QPoint(18, 18)]
+        return clamp((stage.width() - w) // 2, int(stage.height() * .61))
+    r = stage.r
+    targets = [r[key] for key in stage.highlights()]
+    anchor = r.get('flyout') or (targets[0] if targets else r['wall'])
+    if stage.page == 'follow' and not r['list'].isEmpty():
+        anchor = r['list']
+    if stage.page in ('double', 'drag') and len(targets) > 1:
+        anchor = targets[-1]
+    gap = 20
+    x = anchor.center().x() - w // 2
+    y = anchor.center().y() - h // 2
+    if stage.page == 'follow':
+        y = 18
+    cue = stage.cue()
+    if cue:
+        anchor = anchor.united(cue[0])
+    candidates = [clamp(anchor.right() + gap, y), clamp(anchor.left() - w - gap, y),
+                  clamp(x, anchor.bottom() + gap), clamp(x, anchor.top() - h - gap)]
+    if 'player' in r:
+        tile = r['player']
+        candidates.extend([clamp(tile.right() + gap, y), clamp(x, tile.bottom() + gap),
+                           clamp(tile.left() - w - gap, y), clamp(x, tile.top() - h - gap)])
     if previous is not None:
-        candidates.insert(0, QPoint(min(previous.x(), right), min(previous.y(), bottom)))
-    return min(candidates, key=lambda p: sum(QRect(p, size).intersects(rect) for rect in avoid))
+        candidates.insert(0, clamp(previous.x(), previous.y()))
+
+    def score(pos):
+        box = QRect(pos, size).adjusted(-10, -10, 10, 10)
+        overlap = sum(box.intersects(rect) for rect in targets)
+        obstruct = any(box.intersects(r[k]) for k in ('flyout', 'player') if k in r)
+        if cue and box.intersects(cue[0]):
+            overlap += 1
+        # 对齐目标边缘时距离最小，允许上一个位置在 90 像素内保持不变。
+        center = box.center()
+        dx = max(abs(center.x() - anchor.center().x()) - (anchor.width() + w) // 2, 0)
+        dy = max(abs(center.y() - anchor.center().y()) - (anchor.height() + h) // 2, 0)
+        return overlap, obstruct, dx + dy - (90 if previous == pos else 0)
+
+    return min(candidates, key=score)

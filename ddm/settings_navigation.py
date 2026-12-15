@@ -19,6 +19,7 @@ GROUPS = ((0, PAGE_INDEX['playback'], '基础偏好'),
           (PAGE_INDEX['streamer_defaults'], PAGE_INDEX['plugins'], '管理与操作'),
           (PAGE_INDEX['plugins'], len(SETTINGS_PAGES), '系统与扩展'))
 ICONS = {
+    'guide': '<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>',
     'playback': '<circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4Z"/>',
     'wall': '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 12h18M12 3v18"/>',
     'general': PATHS['settings'],
@@ -95,9 +96,13 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
                               10 if heading and index.row() else 0))
 
     def paint(self, painter, option, index):
+        heading = self.navigation.heading(index.row())
+        header = 28 if heading and not self.navigation.collapsed else 10 if heading and index.row() else 0
+        self.paint_entry(painter, option, index.data(Qt.UserRole), index.data(),
+                         heading, header, index.data(Qt.UserRole+1))
+
+    def paint_entry(self, painter, option, key, label, heading=None, header=0, badge=False):
         nav = self.navigation
-        heading = nav.heading(index.row())
-        header = 28 if heading and not nav.collapsed else 10 if heading and index.row() else 0
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         # Own the complete row, including the group heading, so a selected first
@@ -129,14 +134,14 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
         icon_rect = QRectF(rect.left()+10, rect.center().y()-10, 20, 20)
         if nav.collapsed:
             icon_rect.moveCenter(rect.center())
-        _icon(painter, index.data(Qt.UserRole), icon_rect, color)
+        _icon(painter, key, icon_rect, color)
         if not nav.collapsed:
             font.setPixelSize(theme.FONT_CONTROL + 1)
             font.setWeight(QFont.DemiBold if selected else QFont.Normal)
             painter.setFont(font)
             painter.setPen(color)
-            painter.drawText(rect.adjusted(42, 0, -20, 0), Qt.AlignVCenter, index.data())
-        if index.data(Qt.UserRole+1):
+            painter.drawText(rect.adjusted(42, 0, -20, 0), Qt.AlignVCenter, label)
+        if badge:
             painter.setPen(Qt.NoPen)
             painter.setBrush(theme.qcolor(theme.ERROR))
             painter.drawEllipse(QRectF(rect.right()-11, rect.top()+5, 6, 6) if nav.collapsed else

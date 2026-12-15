@@ -126,11 +126,17 @@ class HostTests(unittest.TestCase):
         QTest.qWait(350)
         self.assertNotEqual(origin, midway)
         self.assertNotEqual(midway, g.card.pos())
-        dock = g.card.pos()
+        top = g.card.pos()
         for page in ('follow', 'functions', 'layout', 'global', 'replay', 'monitor', 'theme'):
             g.go(page)
             QTest.qWait(350)
-            self.assertEqual(g.card.pos(), dock, page)
+            if page == 'functions':
+                self.assertLess(g.card.y(), 90)
+                self.assertLess(g.card.x(), 200)
+                self.assertIn('左上角', g.card.findChild(QLabel, 'copy').text())
+            if page == 'theme':
+                self.assertGreater(g.card.y(), top.y() + 200)
+                self.assertLess(g.card.x(), 200)
             self.assertFalse(g.mask().contains(g.stage.r[page].center()), page)
             self.assertTrue(g.mask().contains(g.card.geometry().center()))
         original = theme.is_light()
@@ -146,7 +152,11 @@ class HostTests(unittest.TestCase):
         center.popup.setAttribute(Qt.WA_DontShowOnScreen)
         QTest.mouseClick(center.launcher, Qt.LeftButton)
         self.assertTrue(center.popup.isVisible())
+        QTest.qWait(690)
+        self.assertIn('搜索框', g.card.findChild(QLabel, 'copy').text())
+        self.assertFalse(g.card.geometry().intersects(g.stage.r['flyout']))
         center.popup.hide()
+        g.refresh_targets()
         self.click('跳过')
         self.assertTrue(g.menu.isVisible())
         QTest.mouseClick(g.card.findChild(QLabel, 'heading'), Qt.LeftButton)
@@ -197,8 +207,79 @@ class HostTests(unittest.TestCase):
         slot = self.win.wall.visible_tiles()[1]
         self.assertFalse(g.mask().contains(slot.mapTo(self.win.centralWidget(), slot.rect().center())))
         g.go('full')
-        self.assertFalse(g.mask().contains(g.stage.r['tile0'].center()))
+        tile = self.win._tile_of('101')
+        QTest.qWait(430)
+        self.assertFalse(g.mask().contains(tile.close_button.mapTo(self.win.centralWidget(),
+                                                                  tile.close_button.rect().center())))
+        tile.set_controls_visible(True)
+        g.refresh_targets()
+        self.assertIn('extra', g.stage.highlights())
+        body = g.card.findChild(QLabel, 'copy').text()
+        self.assertNotIn('双击', body)
+        self.assertIn('右上角', body)
+        for button in (tile.fullscreen_button, tile.close_button):
+            point = button.mapTo(self.win.centralWidget(), button.rect().center())
+            self.assertFalse(g.mask().contains(point))
+            self.assertTrue(any(g.stage.r[key].contains(point) for key in g.stage.highlights()))
         self.playback.assert_not_called()
+
+    def test_add_panel_import_guide(self):
+        from ddm.room_add_panel import RoomAddPanel
+        g, bar = self.g, self.win.sidebar
+        g.go('add')
+        with patch.object(RoomAddPanel, 'show', self.show_hidden):
+            bar.navigation.add_button.click()
+        panel = bar.room_add_panel
+        QTest.qWait(700)
+        self.assertTrue(panel.isVisible())
+        self.assertIn('导入关注', g.card.findChild(QLabel, 'copy').text())
+        self.assertFalse(g.card.geometry().intersects(g.stage.r['flyout']))
+        self.assertFalse(g.mask().contains(g.stage.r['import'].center()))
+        with patch.object(self.win.account_control, 'open_import_follows') as show:
+            QTest.mouseClick(panel.import_button, Qt.LeftButton)
+            self.assertTrue(show.called)
+        g.refresh_targets()
+        self.assertNotIn('import', g.stage.r)
+        self.assertEqual(g.page, 'add')
+
+    def test_panel_follows_real_picker(self):
+        host, g = self.win, self.g
+        for room_id in ('101', '102'):
+            room = dict(room_id=room_id, uname='测试' + room_id, live=True, title='', face='')
+            host.sidebar.add_room(room)
+            host.add_to_wall(room)
+        g.go('panel')
+        panes = host.wall.pane_danmaku
+        empty = host.wall.visible_tiles()[2]
+        self.assertEqual(g.stage.r['tile1'].topLeft(), empty.mapTo(host.centralWidget(), QPoint()))
+        cell = panes.cell_for_tile(empty)
+        host.switch_tile_to_danmaku(cell)
+        QTest.qWait(720)
+        panel = panes.panels[cell]
+        picker = panel.source_picker
+        self.assertTrue(picker.expanded)
+        self.assertIn('头像', g.card.findChild(QLabel, 'copy').text())
+        self.assertNotIn('tile1', g.stage.highlights())
+        def check_target(button):
+            point = button.mapTo(host.centralWidget(), button.rect().center())
+            self.assertFalse(g.mask().contains(point))
+            self.assertTrue(any(g.stage.r[k].contains(point) for k in g.stage.highlights()))
+            self.assertFalse(g.card.geometry().contains(point))
+        for button in picker.buttons.values():
+            check_target(button)
+        picker.set_expanded(False, animate=False)
+        g.refresh_targets()
+        check_target(picker.anchor)
+        QTest.mouseClick(picker.anchor, Qt.LeftButton)
+        QTest.qWait(450)
+        source = host._tile_of('102')
+        check_target(picker.buttons[source])
+        QTest.mouseClick(picker.buttons[source], Qt.LeftButton)
+        QTest.qWait(500)
+        self.assertIs(panes.target(panel), source)
+        self.assertIn('已关联', g.card.findChild(QLabel, 'copy').text())
+        self.click('完成')
+        self.assertEqual(g.page, 'end')
 
     def test_account_choices(self):
         with patch.object(self.win, 'open_login') as login, patch.object(self.win, 'open_import_follows') as choose:
@@ -225,6 +306,8 @@ class HostTests(unittest.TestCase):
         dialog.setAttribute(Qt.WA_DontShowOnScreen)
         entry = dialog.findChild(HelpButton)
         self.assertEqual(entry.accessibleName(), '使用指南')
+        self.assertEqual(entry.height(), 44)
+        self.assertFalse(entry.grab().isNull())
         dialog.navigation.set_collapsed(True, animate=False)
         QTimer.singleShot(100, entry.click)
         QTimer.singleShot(1800, dialog, dialog.reject)

@@ -128,7 +128,7 @@ function scene(i,mini=false){
 function content(i,n){
   if(i==null)return '<span class="empty">'+icon('plus')+'添加直播间</span>'
   const target=n===0
-  return scene(i)+'<div class="livebar"><i></i>'+name(i)+'</div><div class="ctl"><span '+(target?'id="pause"':'')+'>'+icon('pause')+icon('reset')+'</span><span '+(target?'id="volume"':'')+'>'+icon('volume')+'<em></em></span><b '+(target?'id="chat"':'')+'>弹</b><span class="grow"></span><span class="secondary">录制</span><span '+(target?'id="full"':'')+'>'+icon('full')+icon('close')+'</span></div>'
+  return scene(i)+'<div class="livebar"><i></i>'+name(i)+'<span class="grow"></span>'+icon('close')+'</div><div class="ctl"><span '+(target?'id="pause"':'')+'>'+icon('pause')+icon('reset')+'</span><span '+(target?'id="volume"':'')+'>'+icon('volume')+'<em></em></span><b '+(target?'id="chat"':'')+'>弹</b><span class="grow"></span><span class="secondary">录制</span><span '+(target?'id="full"':'')+'>'+icon('full')+'</span></div>'
 }
 function wall(rooms,split=false){
   $('wall').className=split?'split':''
@@ -380,8 +380,7 @@ function play(id){
   }else if(id==='pause'){
     select('pause',800,()=>{$('pause').innerHTML=icon('play')+icon('reset');$('tile0').querySelector('.drift').style.animationPlayState='paused'});finish(1750)
   }else if(id==='full'){
-    later(800,()=>move('tile0'))
-    later(1300,()=>{click();later(160,()=>{click();$('tile0').style.gridColumn='1/3';$('tile1').hidden=true;$('tile1').style.display='none';spotlight()})})
+    select('full',800,()=>{$('tile0').style.gridColumn='1/3';$('tile1').hidden=true;$('tile1').style.display='none';spotlight()})
     later(2900,()=>{wall([1,0],true);spotlight()});finish(3100)
   }else if(id==='chat'){
     select('chat',800,()=>{
