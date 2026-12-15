@@ -397,6 +397,74 @@ class HostTests(unittest.TestCase):
         self.assertIsNone(g.practice)
         self.playback.assert_not_called()
 
+    def test_guide_divider_drag(self):
+        g, wall = self.g, self.win.wall
+        wall.set_layout('1x2')
+        g.go('double')
+        for card in g.practice.cards:
+            QTest.mouseDClick(card, Qt.LeftButton)
+        self.assertEqual(len(g.practice.players), 2)
+        for layout, delta in (('1x2', QPoint(95, 0)), ('2x1', QPoint(0, -60)), ('corner', QPoint(-80, 0))):
+            wall.set_layout(layout)
+            g.go('divider')
+            self.wait_for_card()
+            line = g.stage.r['divide']
+            self.assertFalse(g.card.geometry().intersects(line))
+            self.assertTrue(g.mask().contains(line.center()))
+            original = wall.visible_tiles()[0].geometry()
+            start = line.center()
+            window = g.windowHandle()
+            QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+            self.assertIsNotNone(wall._border_drag)
+            self.assertEqual(wall._border_drag['origin'], start)
+            QTest.mouseMove(window, start + delta)
+            QTest.qWait(100)
+            self.assertTrue(wall._border_preview.isVisible())
+            self.assertEqual(g.divider.geometry().center(), start + delta)
+            self.assertFalse(g.card.isVisible())
+            QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, start + delta)
+            self.assertIsNone(wall._border_drag)
+            self.assertFalse(wall._border_preview.isVisible())
+            self.assertTrue(g.card.isVisible())
+            resized = wall.visible_tiles()[0].geometry()
+            self.assertEqual(resized.bottomRight() - original.bottomRight(), delta)
+            self.assertEqual(g.stage.r['divide'].center(), start + delta)
+            self.assertFalse(g.card.geometry().intersects(g.divider.geometry()))
+            for slot, player in g.practice.players.items():
+                self.assertEqual(slot.geometry(), player.geometry())
+        wall.set_layout('1x1')
+        g.refresh_targets()
+        self.assertFalse(g.stage.highlights())
+        self.assertIn('没有可调整', g.card.findChild(QLabel, 'copy').text())
+        self.playback.assert_not_called()
+
+    def test_guide_divider_cancel(self):
+        g, wall = self.g, self.win.wall
+        wall.set_layout('1x2')
+        g.go('swap')
+        self.wait_for_card()
+        g.go('divider')
+        window = g.windowHandle()
+        line = g.stage.r['divide']
+        original = wall.visible_tiles()[0].geometry()
+        start = line.center() + QPoint(14, 0)
+        end = start + QPoint(-70, 0)
+        QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start)
+        QTest.mouseMove(window, end)
+        QTest.qWait(280)
+        self.assertTrue(wall._border_preview.isVisible())
+        self.assertFalse(g.card.isVisible())
+        self.assertIsNone(g.travelling)
+        QTest.keyClick(window, Qt.Key_Escape)
+        QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, end)
+        self.assertIsNone(wall._border_drag)
+        self.assertFalse(wall._border_preview.isVisible())
+        self.assertEqual(g.divider.geometry(), line)
+        self.assertEqual(wall.visible_tiles()[0].geometry(), original)
+        self.assertTrue(g.card.isVisible())
+        self.click('下一步')
+        self.assertFalse(g.divider.isVisible())
+
     def test_practice_preserves_occupied_slots(self):
         g, host = self.g, self.win
         for number, tile in enumerate(host.wall.visible_tiles()):

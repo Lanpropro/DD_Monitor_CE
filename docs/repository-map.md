@@ -597,6 +597,7 @@
 - `design/danmaku/sc-history-drawer.png`
 - `design/guide/README.md`
 - `design/guide/accept.py`
+- `design/guide/divider.py`
 - `design/guide/guide.css`
 - `design/guide/guide.js`
 - `design/guide/host_targets.py`

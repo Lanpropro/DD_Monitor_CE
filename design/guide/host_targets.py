@@ -117,9 +117,6 @@ def host_anchors(host, page, practice=None):
             r['tile1'] = r['tile0']
             for i, tile in enumerate(empty):
                 r[f'drop{i}'] = bounds(tile)
-    if page == 'divider':
-        line = next(iter(wall._divider_rects.values()), QRect())
-        r['divide'] = line.translated(wall.mapTo(area, QPoint())) if line.isValid() else r['wall']
     if page in ('volume', 'pause', 'chat', 'full'):
         r[page] = r['tile0']
         if playing:

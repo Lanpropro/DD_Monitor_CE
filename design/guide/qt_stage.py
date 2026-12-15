@@ -386,6 +386,8 @@ class Overlay(QWidget):
             mask = QPainterPath()
             mask.addRect(QRectF(self.rect()))
             for key in s.highlights():
+                if s.transparent and key == 'divide':
+                    continue  # 由可拖动的分隔线自行绘制。
                 pad = -2 if key in ('rail', 'list', 'wall', 'tile0', 'tile1') else 3
                 rect = QRectF(s.r[key]).adjusted(-pad, -pad, pad, pad)
                 hole = QPainterPath()

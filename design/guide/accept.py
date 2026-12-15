@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QStyleO
 
 from ddm import bili, theme
 from ddm.app import MainWindow
+from .divider import GuideDivider
 from .host_targets import card_position, guide_panel, host_anchors
 from .practice import PracticeRooms
 from .qt_guide import Guide, SCREENS
@@ -24,7 +25,7 @@ PRACTICE = {
     'drag': '把正在直播的主播卡片拖到想看的空格里，松开鼠标即可。也可以直接点「下一步」。',
     'split': '点布局按钮，试试「左右两分」。不想改变现在的布局，可以直接点「下一步」。',
     'swap': '有两路直播时，把其中一路拖到另一格，松开后交换位置。也可以直接点「下一步」。',
-    'divider': '试着拖动两格之间的分隔线，给其中一路留出更多空间。单格布局可以直接跳过。',
+    'divider': '按住蓝色分隔线中间的双向箭头，沿箭头方向拖动。松开鼠标后，两边的画面会一起调整大小。',
     'volume': '将鼠标移到直播画面上，拖动音量滑块，或点扬声器静音。还没播放时可以直接下一步。',
     'pause': '将鼠标移到直播上，点暂停可以停住画面，再点一次继续。播放异常时可点刷新重新连接。',
     'chat': '将鼠标移到直播上，点控制栏的「弹」打开画面弹幕，再点一次即可关闭。',
@@ -147,6 +148,7 @@ class HostedGuide(Guide):
                                        '可以试用高亮的真实功能，也可以直接下一步。操作会在验收版生效。没人开播时，可以用虚拟主播练习。',
                                        actions)
         super().__init__(host)
+        self.divider = GuideDivider(self)
         self.motion_elapsed = QElapsedTimer()
         self.motion_clock = QTimer(self, interval=16, timerType=Qt.PreciseTimer)
         self.motion_clock.timeout.connect(self.advance_motion)
@@ -185,11 +187,16 @@ class HostedGuide(Guide):
     def host_anchors(self):
         if self.practice:
             self.practice.sync()
-        return host_anchors(self.host, self.page, self.practice)
+        anchors = host_anchors(self.host, self.page, self.practice)
+        if self.page == 'divider':
+            anchors['divide'] = self.divider.sync()
+        return anchors
 
     def sync_instruction(self):
         anchors = self.stage.anchors
         default = self.stage.step['body']
+        if self.page == 'divider' and anchors['divide'].isEmpty():
+            default = '当前布局没有可调整的分隔线。可以返回布局预设选择「左右两分」，或直接点「下一步」。'
         if self.practice:
             default = self.practice.instruction(self.page, default)
         if 'flyout' in anchors:
@@ -282,10 +289,12 @@ class HostedGuide(Guide):
                 mask -= QRegion(rect)
         # 保留描边，避免整块放行时连按钮的高亮一起裁掉。
         for key in self.stage.highlights():
+            if key == 'divide':
+                continue  # 导览层的拖动手柄需要接收鼠标。
             rect = self.stage.r[key]
             if 'player' in self.stage.r or key == 'choices':
                 mask |= QRegion(rect.adjusted(-5, -5, 5, 5))
-            mask -= QRegion(rect if key == 'divide' else rect.adjusted(2, 2, -2, -2))
+            mask -= QRegion(rect.adjusted(2, 2, -2, -2))
         mask |= QRegion(self.card.geometry().adjusted(-16, -12, 16, 18))
         if self.menu.isVisible():
             mask |= QRegion(self.menu.geometry())
@@ -373,13 +382,19 @@ class HostedGuide(Guide):
             self.advance_motion()
         self.update_mask()
 
-    def toggle_menu(self):
+    def finish_motion(self):
         if self.motion:
             self.motion.setCurrentTime(self.motion.duration())
             self.stop_motion()
+
+    def toggle_menu(self):
+        self.finish_motion()
         super().toggle_menu()
 
     def go(self, page):
+        if self.page == 'divider':
+            self.divider.cancel()
+            self.divider.hide()
         if self.page == 'add' and page != 'add':
             self.close_add_hint()
         if page == 'home':
@@ -440,6 +455,9 @@ class HostedGuide(Guide):
             self.card.hide()
 
     def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape and self.divider.drag:
+            self.divider.cancel()
+            return
         if event.key() == Qt.Key_Escape and self.practice and self.practice.zoom and not self.menu.isVisible():
             self.practice.toggle_zoom(self.practice.zoom)
             return
@@ -461,6 +479,7 @@ class HostedGuide(Guide):
             editor.close_editor()
 
     def closeEvent(self, event):
+        self.divider.cancel()
         if self.page == 'add':
             self.close_add_hint()
         QApplication.instance().removeEventFilter(self)
