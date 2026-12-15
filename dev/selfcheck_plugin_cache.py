@@ -128,7 +128,8 @@ class DiscoveryTests(unittest.TestCase):
         self.assertNotIn('delta', legacy)
 
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            # Windows TEMP may contain an 8.3 alias. The delta baseline requires a canonical path.
+            root = Path(directory).resolve()
             manager = PluginManager(plugins_dir=str(root / 'plugins'), enabled=[])
             initial = root / 'old.zip'
             initial.write_bytes(package(files={'runtime.exe': native}))
