@@ -208,7 +208,8 @@ def check_controls(app):
                 menu.actions()[-1].trigger()
                 advanced.assert_called_once_with("danmaku")
             def inspect_settings(dialog):
-                assert dialog.nav.currentRow() == 2
+                assert dialog.nav.currentRow() == dialog.PAGE_INDEX['danmaku']
+                assert dialog.stack.currentWidget() is dialog.danmaku_page
                 return QDialog.Rejected
             with patch("ddm.app.SettingsDialog.exec", inspect_settings):
                 assert window.open_settings("danmaku") is False
@@ -568,6 +569,7 @@ def check_independent_settings(app):
 
 def check_recording_subscriptions():
     panes = MagicMock()
+    panes.sources.refresh.return_value = False  # No bound panes changed in this recording fixture.
     panes.rendered.return_value = []
     panes.all_panels.return_value = []
     panes.floating = []
