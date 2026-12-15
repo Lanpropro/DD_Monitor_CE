@@ -8,7 +8,9 @@ from . import motion, theme
 from .sidebar_navigation import PATHS
 
 
+_REPLACE_ICON = '<path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/>'
 DROP_ICONS = {
+    'replace': ('替换直播间', _REPLACE_ICON),
     'swap': ('交换位置', PATHS['replace']),
     'move': ('移到这里', '<path d="M4 12h15m-5-5 5 5-5 5"/>'),
     'inside': ('内部交换', ''),
