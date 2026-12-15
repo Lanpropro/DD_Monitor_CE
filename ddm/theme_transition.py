@@ -37,7 +37,8 @@ def ui_snapshot(window, caption=None):
         painter.translate(0, top)
     window.render(painter, QPoint(), region, QWidget.DrawWindowBackground | QWidget.DrawChildren)
     for tile in getattr(getattr(window, 'wall', None), 'tiles', []):
-        for badge in (tile.stream_badge, tile.title_badge, tile.time_badge, tile.controls):
+        for badge in (tile.stream_badge, tile.title_badge, tile.time_badge,
+                      tile.controls, tile.intimacy_bar):
             if badge.isVisible():
                 painter.drawPixmap(badge.mapTo(window, QPoint()), badge.grab())
     painter.end()

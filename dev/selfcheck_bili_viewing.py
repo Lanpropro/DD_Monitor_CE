@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QCoreApplication, QObject
 
 from ddm import bili_viewing_playback as playback
+from ddm.bili_intimacy import IntimacyProgress, IntimacyWatchTask
 from ddm.bili_viewing import TRACE, ViewingClient, ViewingError
 
 
@@ -57,8 +58,23 @@ class ViewingReportTests(unittest.TestCase):
                 self.client.request('POST', f'{TRACE}/E')
             self.assertIs(request.call_args.kwargs['allow_redirects'], False)
 
+    def test_viewing_respects_retry_after_and_explicit_login_rejection(self):
+        limits = playback.bili_request_policy
+        reply = Mock(status_code=429, headers={'Retry-After': '120'})
+        with patch.object(limits, 'policy', limits.RequestPolicy()), \
+                patch.object(self.client.http, 'request', return_value=reply) as send:
+            for _ in range(2):
+                with self.assertRaises(limits.RequestPaused) as caught:
+                    self.client.request('POST', TRACE)
+                self.assertGreater(caught.exception.remaining, 100)
+            send.assert_called_once()
+        with patch.object(self.client.http, 'request', return_value=Mock(
+                status_code=200, json=lambda: {'code': -101})):
+            with self.assertRaises(playback.ViewingLoginRequired):
+                self.client.request('POST', TRACE)
+
     def test_report_loop_updates_delay_and_does_not_retry_errors(self):
-        clock = Mock(stopped=self.stop)
+        clock = Mock(stopped=self.stop, reports=0)
         clock.wait.side_effect = [False, True]
         with patch.object(playback, 'ViewingClient') as factory:
             client = factory.return_value
@@ -67,6 +83,7 @@ class ViewingReportTests(unittest.TestCase):
             playback.report_session('101', COOKIES, clock)
             self.assertEqual([call.args for call in clock.wait.call_args_list], [(30,), (60,)])
             client.heartbeat.assert_called_once_with(1, client.enter.return_value)
+            self.assertEqual(clock.reports, 2)
             client.http.close.assert_called_once()
             client.reset_mock()
             client.enter.side_effect = ViewingError('B站状态码 -101')
@@ -103,11 +120,259 @@ class ViewingPlaybackTests(unittest.TestCase):
         self.host._fullscreen_tile = None
         self.host.picture_in_picture = SimpleNamespace(moves_main_wall=False)
         self.host._is_bili_tile = lambda tile: tile.room['room_id'].isdigit()
+        self.host.settings = {}
+        self.tasks = {rid: self.watch(0) for rid in ('101', '102', '103')}
+        self.enterContext(patch.object(playback, 'SETTLE_SECONDS', 0, create=True))
+        self.host.bili_intimacy = SimpleNamespace(day=lambda: 1, watch_tasks=lambda *args: self.tasks,
+                                                   login_required=False, sync_account=lambda cookies: None)
         self.viewing = playback.BiliViewingPlayback(self.host)
         self.addCleanup(self.viewing.configure, False)
         self.thread = self.enterContext(patch.object(playback, 'Thread'))
         self.thread.return_value.is_alive.return_value = False
         self.cookies = self.enterContext(patch.object(playback.bili, '_cookies', return_value=COOKIES))
+
+    @staticmethod
+    def watch(current):
+        return IntimacyProgress(True, watch=IntimacyWatchTask(False, current, 10))
+
+    def test_all_requires_lit_medal_and_valid_unfinished_platform_task(self):
+        self.tile()
+        self.viewing.configure(True, 'all')
+        for rejected in (None, IntimacyProgress(False, watch=self.watch(2).watch),
+                         IntimacyProgress(True), self.watch(None), self.watch(10),
+                         IntimacyProgress(True, watch=IntimacyWatchTask(True, 1, 10))):
+            self.tasks['101'] = rejected
+            self.viewing.tick()
+            self.thread.assert_not_called()
+        self.viewing.configure(True, 'main')
+        self.assertIn('101', self.viewing.sessions)
+
+    def test_priority_and_frequent_ties_do_not_preempt_active_or_reorder_swaps(self):
+        self.host.settings.update(bili_viewing_order='frequent', bili_viewing_priority=['103', '101'])
+        self.host.sidebar = SimpleNamespace(watch_history=Mock())
+        self.host.sidebar.watch_history.scores.return_value = {'102': 3, '101': 1}
+        first, _ = self.tile()
+        self.tile('102')
+        self.viewing.configure(True, 'all')
+        self.viewing.tick()
+        self.tile('103')
+        self.host.players[first] = self.host.players.pop(first)
+        self.host.wall.tiles.reverse()
+        self.viewing.tick()
+        self.assertEqual(list(self.viewing.sessions), ['101'])
+        self.assertEqual(self.viewing.queue.position('103'), 2)
+        self.host.settings['bili_viewing_priority'] = []
+        self.tasks['101'] = self.watch(1)
+        self.viewing.tick()
+        self.assertEqual(list(self.viewing.sessions), ['101'])
+        self.tasks['101'] = self.watch(10)
+        self.viewing.tick()
+        self.assertEqual(list(self.viewing.sessions), ['102'])
+        self.host.sidebar.watch_history.scores.return_value = {}
+        self.tasks['101'] = self.watch(0)
+        self.tasks['102'] = self.watch(10)
+        self.viewing.tick()
+        self.assertEqual(list(self.viewing.sessions), ['101'])
+
+    def test_round_waits_for_platform_and_previous_worker_then_repeats(self):
+        self.host.settings['bili_viewing_strategy'] = 'round'
+        self.tile()
+        self.tile('102')
+        self.viewing.configure(True, 'all')
+        del self.tasks['101']
+        self.viewing.tick()
+        self.thread.assert_not_called()
+        self.tasks['101'] = self.watch(4)
+        self.viewing.tick()
+        old = self.viewing.sessions['101']
+        old.clock.advance(1800)
+        self.viewing.tick()
+        self.assertIs(self.viewing.sessions['101'], old)
+        old.worker.is_alive.return_value = True
+        self.tasks['101'] = self.watch(5)
+        self.viewing.tick()
+        self.assertTrue(old.clock.stopped.is_set())
+        self.assertFalse(self.viewing.sessions)
+        old.worker.is_alive.return_value = False
+        self.viewing.tick()
+        self.assertEqual(list(self.viewing.sessions), ['102'])
+        self.tasks['102'] = self.watch(1)
+        self.viewing.tick()
+        self.assertEqual(list(self.viewing.sessions), ['101'])
+        self.tasks['101'] = IntimacyProgress(False)
+        self.viewing.tick()
+        self.assertEqual(list(self.viewing.sessions), ['102'])
+
+    def test_account_queue_waits_for_cold_start_and_orders_by_remaining_then_start(self):
+        self.host.settings['bili_viewing_order'] = 'remaining'
+        self.host.bili_intimacy.watch_tasks = Mock(return_value=self.tasks)
+        self.tile()[0].room['live_start_ts'] = 10
+        self.viewing.configure(True, 'all')
+        with patch.object(playback, 'SETTLE_SECONDS', 5), patch.object(playback, 'monotonic') as now:
+            now.return_value = 0
+            self.viewing.tick()
+            now.return_value = 4
+            self.tile('102')[0].room['live_start_ts'] = 20
+            self.tile('103')[0].room['live_start_ts'] = 15
+            self.tasks.update({'102': self.watch(9), '103': self.watch(9)})
+            self.viewing.tick()
+            now.return_value = 8
+            self.viewing.tick()
+            self.host.bili_intimacy.watch_tasks.assert_not_called()
+            now.return_value = 9
+            self.viewing.tick()
+            self.assertEqual(list(self.viewing.sessions), ['103'])
+            self.host.settings['bili_viewing_priority'] = ['101']
+            self.viewing.tick()
+            self.assertIn('103', self.viewing.sessions)
+            self.tasks['103'] = self.watch(10)
+            self.viewing.tick()
+            self.assertIn('101', self.viewing.sessions)
+
+    def test_transient_read_failure_does_not_release_current_or_complete_round(self):
+        self.tile()
+        self.tile('102')
+        self.host.settings['bili_viewing_strategy'] = 'round'
+        self.viewing.configure(True, 'all')
+        self.viewing.tick()
+        old = self.viewing.sessions['101']
+        for value in (None, IntimacyProgress(True), self.watch(None)):
+            self.tasks['101'] = value
+            self.viewing.tick()
+            self.assertIs(self.viewing.sessions['101'], old)
+        self.tasks['101'] = self.watch(1)
+        self.viewing.tick()
+        self.assertIn('102', self.viewing.sessions)
+
+    def test_five_failed_first_heartbeats_back_off_then_release_for_ten_minutes(self):
+        self.tile()
+        self.tile('102')
+        self.viewing.configure(True, 'all')
+        with patch.object(playback, 'monotonic') as now:
+            now.return_value = 1
+            self.viewing.tick()
+            for delay in (5, 10, 20, 40):
+                clock = self.viewing.sessions['101'].clock
+                self.assertEqual(clock.reports, 0)
+                clock.reports = 1
+                clock.failed.set()
+                self.viewing.tick()
+                self.assertFalse(self.viewing.sessions)
+                self.assertIn('重试', self.viewing.queue_status('101'))
+                now.return_value += delay - 1
+                self.viewing.tick()
+                self.assertFalse(self.viewing.sessions)
+                now.return_value += 1
+                self.viewing.tick()
+            self.viewing.sessions['101'].clock.failed.set()
+            self.viewing.tick()
+            self.assertEqual(list(self.viewing.sessions), ['102'])
+            self.assertIn('暂停上报', self.viewing.queue_status('101'))
+            now.return_value += 600
+            self.viewing.tick()
+            self.assertEqual(list(self.viewing.sessions), ['102'])
+            self.assertEqual(self.viewing.queue.position('101'), 2)
+
+    def test_heartbeat_refresh_and_stall_need_a_new_snapshot_before_reentry(self):
+        self.tile()
+        self.tile('102')
+        self.viewing.configure(True, 'all')
+        service = self.host.bili_intimacy
+        service.watch_tasks = Mock(return_value=self.tasks)
+        service.confirmed_since = Mock(return_value=False)
+        self.viewing.tick()
+        for attempt in range(2):
+            clock = self.viewing.sessions['101'].clock
+            clock.reports = 2
+            clock.entered.set()
+            self.viewing.tick()
+            self.assertIn('101', service.watch_tasks.call_args.args[3])
+            clock.advance(1200)
+            self.viewing.tick()
+            self.assertIn('确认', self.viewing.queue_status('101'))
+            self.viewing.tick()
+            self.assertFalse(clock.stopped.is_set())
+            service.confirmed_since.return_value = True
+            self.viewing.tick()
+            self.assertTrue(clock.stopped.is_set())
+            service.confirmed_since.return_value = False
+        self.assertIn('102', self.viewing.sessions)
+        self.assertIn('暂停上报', self.viewing.queue_status('101'))
+
+    def test_successful_heartbeat_resets_backoff_and_stale_progress_timer(self):
+        self.tile()
+        self.viewing.configure(True, 'all')
+        with patch.object(playback, 'monotonic') as now:
+            now.return_value = 5
+            self.viewing.tick()
+            clock = self.viewing.sessions['101'].clock
+            clock.failed.set()
+            self.viewing.tick()
+            now.return_value = 10
+            self.viewing.tick()
+            clock = self.viewing.sessions['101'].clock
+            clock.reports = 2
+            clock.advance(1201)
+            self.tasks['101'] = self.watch(1)
+            self.viewing.tick()
+            self.assertIsNone(self.viewing.sessions['101'].confirm_after)
+            self.assertEqual(self.viewing.report_count('101'), 2)
+            clock.failed.set()
+            self.viewing.tick()
+            self.assertEqual(self.viewing.recovery.retry_at, 15)
+
+    def test_completed_cooldown_does_not_wake_an_idle_queue(self):
+        self.tile()
+        self.tasks['101'] = self.watch(10)
+        self.viewing.configure(True, 'all')
+        self.viewing.tick()
+        self.viewing.queue.retry_after['101'] = playback.monotonic() + 600
+        self.viewing.tick()
+        self.assertNotIn('101', self.viewing.queue.retry_after)
+        self.thread.assert_not_called()
+
+    def test_remaining_order_waits_for_refresh_when_current_finishes(self):
+        self.host.settings['bili_viewing_order'] = 'remaining'
+        for rid in self.tasks:
+            self.tile(rid)
+        self.viewing.configure(True, 'all')
+        self.viewing.tick()
+        self.assertIn('101', self.viewing.sessions)
+        self.tasks['101'] = self.watch(10)
+        del self.tasks['103']
+        self.viewing.tick()
+        self.assertFalse(self.viewing.sessions)
+        self.tasks['103'] = self.watch(9)
+        self.viewing.tick()
+        self.assertIn('103', self.viewing.sessions)
+
+    def test_main_skips_queue_but_refreshes_on_heartbeat(self):
+        self.tile()
+        self.host.bili_intimacy.watch_tasks = Mock()
+        self.viewing.configure(True, 'main')
+        self.viewing.tick()
+        self.host.bili_intimacy.watch_tasks.assert_not_called()
+        self.viewing.sessions['101'].clock.reports = 2
+        self.viewing.tick()
+        self.viewing.tick()
+        self.host.bili_intimacy.watch_tasks.assert_called_once_with(['101'], '101', COOKIES, {'101'})
+
+    def test_auth_failure_stops_until_credentials_change(self):
+        self.tile()
+        self.tile('102')
+        self.viewing.configure(True, 'all')
+        self.viewing.tick()
+        clock = self.viewing.sessions['101'].clock
+        clock.auth_failed = True
+        clock.failed.set()
+        self.viewing.tick()
+        self.viewing.tick()
+        self.assertFalse(self.viewing.sessions)
+        self.assertTrue(self.host.bili_intimacy.login_required)
+        self.cookies.return_value = dict(COOKIES, SESSDATA='other')
+        self.host.bili_intimacy.login_required = False
+        self.viewing.tick()
+        self.assertIn('101', self.viewing.sessions)
 
     def tile(self, rid='101', *, state='playing'):
         tile = Mock(room={'room_id': rid, 'live': True}, paused=False, _replay_view=None)
@@ -149,7 +414,7 @@ class ViewingPlaybackTests(unittest.TestCase):
         with patch.object(playback, 'monotonic', side_effect=[1, 2, 3, 4, 5, 6, 15, 16]):
             self.viewing.tick()
             clock = self.viewing.sessions['101'].clock
-            other_clock = self.viewing.sessions['102'].clock
+            self.assertIsNone(self.viewing.elapsed_seconds('102'))
             self.viewing.tick()
             player._prop.return_value = True
             self.viewing.tick()
@@ -161,10 +426,23 @@ class ViewingPlaybackTests(unittest.TestCase):
             self.viewing.tick()
             self.viewing.tick()
             self.viewing.tick()
-        self.assertEqual(self.thread.call_count, 2)
-        self.assertEqual(set(self.viewing.sessions), {'101', '102'})
+        self.thread.assert_called_once()
+        self.assertEqual(set(self.viewing.sessions), {'101'})
         self.assertEqual(clock.seconds, 4)
-        self.assertEqual(other_clock.seconds, 6)
+
+    def test_accumulated_clock_seconds_are_exposed_for_the_ui(self):
+        self.viewing.configure(True, 'all')
+        self.tile()
+        with patch.object(playback, 'monotonic', side_effect=[1, 2, 3]):
+            self.viewing.tick()
+            self.assertEqual(self.viewing.elapsed_seconds('101'), 0.0)
+            self.assertIsNone(self.viewing.elapsed_seconds('202'))
+            self.viewing.tick()
+            self.assertEqual(self.viewing.elapsed_seconds('101'), 1.0)
+            self.viewing.tick()
+            self.assertEqual(self.viewing.elapsed_seconds('101'), 2.0)
+        self.viewing.configure(False)
+        self.assertIsNone(self.viewing.elapsed_seconds('101'))
 
     def test_main_follows_layout_fullscreen_and_moved_pip(self):
         first, _ = self.tile()
@@ -193,11 +471,16 @@ class ViewingPlaybackTests(unittest.TestCase):
         self.viewing.configure(True, 'all')
         self.viewing.tick()
         main = self.viewing.sessions['101']
-        secondary = self.viewing.sessions['102']
+        self.assertNotIn('102', self.viewing.sessions)
         self.viewing.configure(True, 'main')
         self.assertEqual(self.viewing.sessions, {'101': main})
         self.assertFalse(main.clock.stopped.is_set())
+        self.host.settings['bili_viewing_priority'] = ['102']
+        self.viewing.configure(True, 'all')
+        secondary = self.viewing.sessions['102']
+        self.viewing.configure(True, 'main')
         self.assertTrue(secondary.clock.stopped.is_set())
+        self.assertEqual(list(self.viewing.sessions), ['101'])
 
     def test_duplicate_cannot_restart_until_its_previous_worker_returns(self):
         tile, _ = self.tile()

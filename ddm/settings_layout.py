@@ -31,6 +31,15 @@ class SettingsSection(SettingsSurface):
         box.addStretch(1)
 
 
+def refresh_grid_item(grid, widget):
+    # Qt caches the item's height for a given width across inline changes.
+    # Replace just that item, preserving the widget, position and alignment.
+    index = grid.indexOf(widget)
+    position = grid.getItemPosition(index)
+    item = grid.takeAt(index)
+    grid.addWidget(widget, *position, item.alignment())
+
+
 class SettingsColumns(QWidget):
     """Use two columns when both cards have useful space, otherwise stack them."""
     BREAKPOINT = 760
@@ -72,12 +81,7 @@ class SettingsColumns(QWidget):
         card = self.section(key)
         card.layout().invalidate()
         card.updateGeometry()
-        index = self.grid.indexOf(card)
-        position = self.grid.getItemPosition(index)
-        item = self.grid.takeAt(index)
-        # Qt caches this item's height hint across inline visibility changes.
-        # Replace only that item, keeping every neighbouring card in place.
-        self.grid.addWidget(card, *position, item.alignment())
+        refresh_grid_item(self.grid, card)
         self.grid.activate()
         self.updateGeometry()
 

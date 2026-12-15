@@ -59,6 +59,7 @@ def run_worker():
             self.painted = False
             super().__init__(snapshot['settings'], snapshot['shortcuts'], preview=True,
                              streamer_rooms=snapshot.get('streamer_rooms'))
+            self.medalsRequested.connect(lambda token: send({'kind': 'viewing-medals', 'token': token}))
             self.streamerQualityRequested.connect(lambda room_id, token: send({
                 'kind': 'streamer-quality', 'room_id': room_id, 'token': token}))
             self.set_host_layout(bool(snapshot.get('portrait', False)), snapshot.get('work_area'))
@@ -302,6 +303,8 @@ def run_worker():
                 self.dialog.done(self.dialog.pending_close_result)
             elif kind == 'auto-saved' and self.dialog is not None:
                 self.dialog.auto_save.acknowledge(message.get('error', ''))
+            elif kind == 'viewing-medals-result' and self.dialog is not None:
+                self.dialog.medalsReady.emit(message['token'], message['medals'], message.get('error', ''))
             elif kind == 'streamer-quality-result' and self.dialog is not None:
                 self.dialog.receive_streamer_quality(message['room_id'], message['token'],
                                                     message['options'], message.get('error', ''))

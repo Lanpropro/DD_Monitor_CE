@@ -42,6 +42,7 @@ if /i "%~1"=="--check-playback-feedback" goto playbackFeedbackCheck
 if /i "%~1"=="--check-playback-controls" goto playbackControlsCheck
 if /i "%~1"=="--check-tile-screenshot" goto tileScreenshotCheck
 if /i "%~1"=="--check-live-elapsed" goto liveElapsedCheck
+if /i "%~1"=="--check-bili-intimacy" goto biliIntimacyCheck
 if /i "%~1"=="--check-functional-modules" goto functionalModulesCheck
 if /i "%~1"=="--check-widget-boundaries" goto widgetBoundariesCheck
 if /i "%~1"=="--check-room-add" goto roomAddCheck
@@ -882,4 +883,9 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_add_entry
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_add_inline
+exit /b %errorlevel%
+
+:biliIntimacyCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_bili_intimacy
 exit /b %errorlevel%

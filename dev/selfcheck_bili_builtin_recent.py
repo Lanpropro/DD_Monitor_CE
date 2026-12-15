@@ -176,6 +176,21 @@ class RecentTests(unittest.TestCase):
             settle(lambda: not _active_requests)
         self.assertEqual(self.recent.keys, [])
 
+    def test_successful_send_reports_room_and_failed_send_does_not(self):
+        widget = self.composer("101")
+        sent = []
+        widget.danmakuSent.connect(sent.append)
+        widget.edit.setText("hello")
+        with patch.object(bili, "send_danmaku", return_value={}):
+            widget.send_text()
+            settle(lambda: not widget.busy)
+        self.assertEqual(sent, ["101"])
+        widget.edit.setText("again")
+        with patch.object(bili, "send_danmaku", side_effect=ValueError("failed")):
+            widget.send_text()
+            settle(lambda: not widget.busy)
+        self.assertEqual(sent, ["101"])
+
     def test_bounded_and_deduplicated_across_repeated_sends(self):
         self.recent.record([f"id:{n}" for n in range(50)])
         self.recent.record(["id:20", "id:49", "id:20"])

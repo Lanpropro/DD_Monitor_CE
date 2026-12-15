@@ -92,6 +92,10 @@ def child(action):
                 return
             if action == 'streamer-defaults':
                 from PySide6.QtCore import Qt
+                viewing = self.general_page.viewing_options
+                medals = []
+                viewing.medalsReady.connect(lambda *result: medals.append(result))
+                viewing.medalsRequested.emit('medal-check')
                 index = self.PAGE_INDEX['streamer_defaults']
                 self.nav.setCurrentRow(index)
                 page = self._loaded_pages[index]
@@ -104,9 +108,10 @@ def child(action):
                     picker.scroll.clicked.emit(index)
 
                 def configure():
-                    if page.requests:
+                    if page.requests or not medals:
                         QTimer.singleShot(5, page, configure)
                         return
+                    assert medals == [('medal-check', {'1001': False}, '')]
                     for room_id, volume in (('1001', 57), ('fixture:7', 62)):
                         card = page.cards[(room_id,)]
                         wanted = (15000, 400) if room_id == '1001' else (2, 1)
@@ -366,7 +371,11 @@ def check_worker(app, action):
     client.saved.connect(saves.append)
     client.autoSaveRequested.connect(lambda message: saves.append(message['changes']))
     def host_request(message):
-        if message['kind'] == 'streamer-quality':
+        if message['kind'] == 'viewing-medals':
+            assert message == {'kind': 'viewing-medals', 'token': 'medal-check'}
+            client._send({'kind': 'viewing-medals-result', 'token': message['token'],
+                          'medals': {'1001': False}})
+        elif message['kind'] == 'streamer-quality':
             room_id = message['room_id']
             options = ([{'qn': 15000, 'label': '2K'}, {'qn': 400, 'label': '蓝光'}]
                        if room_id == '1001' else [{'qn': 2, 'label': '超清'}, {'qn': 1, 'label': '原画'}])

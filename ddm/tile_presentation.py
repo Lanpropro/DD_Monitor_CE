@@ -4,7 +4,9 @@ from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QPainterPath, QPainterPathStroker, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
 from . import layouts, theme
+from .bili_intimacy_bar import ROW_GAP
 from .corner_geometry import continuous_path
+from .playback_badges import BADGE_HEIGHT
 from .widget_support import TILE_BAR_HEIGHT, _repolish, rounded_pixmap
 
 
@@ -156,7 +158,8 @@ class TilePresentation:
             if not visible_only or corner.isVisible():
                 corner.raise_()
         for widget in (host.controls, host.stream_badge, host.title_badge,
-                       host.time_badge, host.spinner, host.pause_overlay, host.bottom):
+                       host.time_badge, host.intimacy_bar, host.spinner,
+                       host.pause_overlay, host.bottom):
             if not visible_only or widget.isVisible():
                 widget.raise_()
         if host.volume_feedback.isVisible():
@@ -205,6 +208,8 @@ class TilePresentation:
         # Qt-composited top buttons sit above the Quick window in native z-order.
         if host.controls.isVisible() and not host.controls.qt_composited:
             paths.extend((host.controls, path) for path in self.top_control_paths())
+        if host.intimacy_bar.isVisible():
+            paths.append((host.intimacy_bar, host.intimacy_bar.shape_path()))
         if host.state_control.ad_preview is not None:
             widgets += (host.state_control.ad_preview.button,)
         if host.bottom.controls_exposed():
@@ -299,7 +304,8 @@ class TilePresentation:
         host._move_repaint_pending = host._interactive_resize
         queued = queued or host._interactive_resize
         for widget in (host.video_danmaku, host.stream_badge, host.title_badge, host.time_badge,
-                       host.controls, host.spinner, host.pause_overlay, host.volume_feedback, host.bottom):
+                       host.controls, host.intimacy_bar, host.spinner,
+                       host.pause_overlay, host.volume_feedback, host.bottom):
             if widget.isVisible():
                 widget.update() if queued else widget.repaint()
         self.refresh_fitted_corners()
@@ -371,6 +377,8 @@ class TilePresentation:
             host.bottom.hide()
             host.controls.hide()
             host.controls.set_fullscreen(False)
+            host.intimacy_bar.hide()
+            host.intimacy_bar.set_fullscreen(False)
             host.volume_feedback.set_over_video(True)
             host.video.setGeometry(host.rect())
             if host.volume_feedback.isVisible():
@@ -394,6 +402,7 @@ class TilePresentation:
             host.bottom.hide()
         host.bottom.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
         host.controls.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
+        host.intimacy_bar.set_fullscreen(fullscreen, windowed_overlay=windowed_overlay)
         overlay = fullscreen or windowed_overlay
         for badge in (host.stream_badge, host.title_badge, host.time_badge):
             if bool(badge.property('transparentPlaybackBadge')) != overlay:
@@ -493,6 +502,20 @@ class TilePresentation:
         if show_time:
             host.time_badge.move(x, row_y)
         host.time_badge.setVisible(show_time)
+        self.layout_intimacy_bar(row_y, video_right)
+
+    def layout_intimacy_bar(self, row_y, video_right) -> None:
+        host = self.host
+        bar = host.intimacy_bar
+        origin = host.video.pos() if host.property('videoAdapted') else host.rect().topLeft()
+        x = origin.x() + 10
+        bar.set_max_width(video_right - 10 - x)
+        wanted = bool(bar.enabled and host._overlay_visible
+                      and not host.property('pictureInPicture')
+                      and host.room.get('room_id') and bar.fitted)
+        bar.set_tile_geometry(x, row_y + BADGE_HEIGHT + ROW_GAP,
+                              bar.width(), BADGE_HEIGHT)
+        bar.set_wanted(wanted)
 
     def sync_stream_badge(self) -> bool:
         """收窄 / 显隐 LIVE 浮标，让它和右上角的控制条在同一行站得下。
@@ -627,7 +650,7 @@ class TilePresentation:
         host = self.host
         host._video_mask_key = host._controls_mask_key = host._cover_key = None
         for widget in (host.video, host.video_danmaku, host.controls, host.stream_badge,
-                       host.title_badge, host.time_badge):
+                       host.title_badge, host.time_badge, host.intimacy_bar):
             mask = widget.mask()
             widget.clearMask()
             if not mask.isEmpty():

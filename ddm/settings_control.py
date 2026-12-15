@@ -22,6 +22,13 @@ class SettingsControl:
             self._streamer_catalog = StreamerSettingsCatalog(self.host)
         self._streamer_catalog.request(room_id, reply)
 
+    def _request_medals(self, reply):
+        def followed_only(medals, error):
+            followed = {str(room.get('room_id')) for room in self.host.sidebar.rooms()}
+            reply({rid: lit for rid, lit in medals.items() if rid in followed}, error)
+
+        self.host.bili_intimacy.request_medals(followed_only)
+
     def _open_process(self, page):
         host = self.host
         session = getattr(host, '_settings_host', None)
@@ -104,6 +111,16 @@ class SettingsControl:
     def settings_host_request(self, message):
         host = self.host
         if getattr(host, '_closing', False):
+            return
+        if message['kind'] == 'viewing-medals':
+            client = host._settings_process
+            token = message.get('token')
+            if isinstance(token, str) and token:
+                def send_medals(medals, error):
+                    if client.visible and not client.closing:
+                        client._send({'kind': 'viewing-medals-result', 'token': token,
+                                      'medals': medals, 'error': error})
+                self._request_medals(send_medals)
             return
         if message['kind'] == 'streamer-quality':
             room_id, token = message.get('room_id'), message.get('token')
@@ -189,6 +206,16 @@ class SettingsControl:
 
             self.request_streamer_quality(room_id, reply)
 
+        def request_medals(token):
+            from shiboken6 import isValid
+
+            def reply(medals, error):
+                if isValid(dialog):
+                    dialog.medalsReady.emit(token, medals, error)
+
+            self._request_medals(reply)
+
+        dialog.medalsRequested.connect(request_medals)
         dialog.streamerQualityRequested.connect(request_streamer_quality)
         dialog.updatesViewed.connect(host._remember_updates)
         dialog.appearanceChanged.connect(host.set_appearance)
@@ -289,12 +316,15 @@ class SettingsControl:
                                        'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
                                        'free_layout_zoom_keep_ratio', 'pane_danmaku_follows_room',
-                                       'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit'})
+                                       'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit',
+                                       'bili_viewing_priority', 'bili_viewing_order', 'bili_viewing_strategy'})
         host.settings.update(updated_settings)
         if 'pane_danmaku_follows_room' in changed_keys:
             host.sync_danmaku()
         if changed_keys & {'bili_viewing_report', 'bili_viewing_scope'}:
             host.bili_viewing.configure(host.settings['bili_viewing_report'], host.settings['bili_viewing_scope'])
+        if 'bili_viewing_report' in changed_keys:
+            host.bili_intimacy.configure(host.settings['bili_viewing_report'])
         if 'keep_screen_awake' in changed_keys:
             host.screen_awake.set_enabled(host.settings['keep_screen_awake'])
         if 'bili_live_catchup' in changed_keys:

@@ -63,6 +63,51 @@ class SettingsLayoutTests(unittest.TestCase):
                     heading = page.sections.section('live').layout().itemAt(0).widget()
                     self.assertLess(heading.height(), heading.fontMetrics().height() * 2)
 
+    def test_viewing_options_expand_and_collapse_in_the_visible_general_page(self):
+        page = self.page(0)
+        page.bili_viewing_report.setChecked(True)
+        scope = page.bili_viewing_scope
+        options = page.viewing_options
+        card = page.sections.section('viewing')
+        footer = card.grid.itemAtPosition(3, 0).widget()
+        scroll = self.dialog.general_scroll
+
+        def check_expanded():
+            settle()
+            self.assertTrue(options.isVisible())
+            self.assertLess(scope.geometry().bottom(), options.y())
+            rows = (options.order, options.strategy, options.edit, options.hint)
+            for upper, lower in zip(rows, rows[1:]):
+                self.assertLess(upper.geometry().bottom(), lower.y())
+            self.assertLess(options.hint.geometry().bottom(), options.height())
+            self.assertLess(options.geometry().bottom(), footer.y())
+            for label in (options.hint, footer):
+                self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+            scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+            settle()
+            self.assertLess(footer.mapTo(scroll.viewport(), footer.rect().bottomLeft()).y(),
+                            scroll.viewport().height())
+
+        for width, height in ((1200, 800), (760, 650)):
+            with self.subTest(width=width):
+                self.dialog.resize(width, height)
+                settle()
+                collapsed = card.height()
+                scope.buttons['all'].click()
+                check_expanded()
+                self.assertGreater(card.height(), collapsed)
+                options.order.setCurrentIndex(options.order.findData('remaining'))
+                options.strategy.buttons['round'].click()
+                check_expanded()
+                scope.buttons['main'].click()
+                settle()
+                self.assertFalse(options.isVisible())
+                self.assertEqual(card.height(), collapsed)
+                scope.buttons['all'].click()
+                check_expanded()
+                scope.buttons['main'].click()
+                options.restore({})
+
     def test_narrow_pages_stack_without_horizontal_scroll_and_keep_edits(self):
         for index in (0, 'danmaku', 'recording', 'notifications', 'shortcuts'):
             page = self.page(index)

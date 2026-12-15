@@ -53,6 +53,7 @@ class DanmakuEdit(QLineEdit):
 
 class DanmakuComposer(QWidget):
     deviceCookieReady = Signal()
+    danmakuSent = Signal(str)
     HEIGHT = 26
 
     def __init__(self, session, parent=None, *, coordinator=None, catalog_cache=None, notifier=None,
@@ -307,6 +308,7 @@ class DanmakuComposer(QWidget):
             if dm_type == 0 and revision == self._revision:
                 self.edit.clear()
             self._feedback("")
+            self.danmakuSent.emit(self._room_id)
 
     def _send_failed(self, context, error):
         self.deviceCookieReady.emit()
