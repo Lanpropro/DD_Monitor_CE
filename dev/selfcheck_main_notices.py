@@ -1777,6 +1777,31 @@ class MainNoticesTests(unittest.TestCase):
     def status(self, live, **values):
         return dict(live=live, viewers='', title='', uname='', face='', **values)
 
+    def test_follow_hiding_is_temporary_but_restart_keeps_the_column_width(self):
+        window = self.window([], offscreen=True)
+        sidebar = window.sidebar
+        for collapsed in (False, True):
+            with self.subTest(collapsed=collapsed):
+                sidebar.set_collapsed(collapsed, animate=False)
+                width = sidebar.width()
+                wall_width = window.wall.width()
+                sidebar.navigation.follow_button.click()
+                self.assertTrue(sidebar._column.isHidden())
+                self.assertEqual(window.wall.width(), wall_width + width - sidebar.width())
+                state = json.loads(json.dumps(window.current_state()))
+                self.assertEqual(state['ui']['sidebar_collapsed'], collapsed)
+                restored = MainWindow([], [], state=state)
+                self.addCleanup(self.close_window, restored)
+                restored.show()
+                self.app.processEvents()
+                self.assertFalse(restored.sidebar._column.isHidden())
+                self.assertTrue(restored.sidebar.scroll.isVisible())
+                self.assertEqual(restored.sidebar.search.isVisible(), not collapsed)
+                self.assertEqual(restored.sidebar.collapsed, collapsed)
+                self.assertEqual(restored.sidebar.width(), width)
+                self.assertTrue(restored.sidebar.navigation.follow_button.property('dockActive'))
+                sidebar.navigation.follow_button.click()
+
     def test_sidebar_icon_order_saves_and_restores_independent_groups(self):
         from ddm.plugins import PluginContext
         from PySide6.QtWidgets import QToolButton

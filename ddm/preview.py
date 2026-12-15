@@ -66,6 +66,7 @@ class HoverPreview(QObject):
         sidebar._head_scroll.horizontalScrollBar().valueChanged.connect(  # noqa: SLF001
             self._update_popup_position)
         sidebar.collapsedChanged.connect(self.cancel)
+        sidebar.followHiddenChanged.connect(self.cancel)
         self._delay = QTimer(self)
         self._delay.setSingleShot(True)
         self._delay.setInterval(self.DELAY_MS)

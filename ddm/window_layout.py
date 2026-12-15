@@ -87,9 +87,9 @@ class WindowLayout:
             host.orientation = orientation
             portrait = orientation == "portrait"
 
-            # 竖屏不再强制「收起」：顶部横栏本来就只占一条，横屏的收起语义（60px 窄条）
-            # 混进来会在拖回横屏时留下一堆隐藏控件。竖屏保持展开（头像排 + 按钮行）。
-            host.sidebar.set_collapsed(False, animate=False)
+            # 首次横屏排版保留已恢复的头像模式。竖屏及从竖屏切回时仍展开。
+            if portrait or (changed and not first):
+                host.sidebar.set_collapsed(False, animate=False)
 
             saved = host._saved_layout(orientation)
             # 调用方显式指定的布局：只认和当前方向匹配的那次，认完就清掉
