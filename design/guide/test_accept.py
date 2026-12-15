@@ -13,7 +13,7 @@ from unittest.mock import patch
 os.environ['DDM_NO_SAVE'] = '1'
 runpy.run_path('main.py', run_name='bootstrap')
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer
+from PySide6.QtCore import QAbstractAnimation, QPoint, QRect, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
@@ -83,18 +83,41 @@ class HostTests(unittest.TestCase):
             self.assertFalse(card.geometry().intersects(bounds), (frame, card.geometry(), bounds))
             QTest.qWait(16)
 
+    def wait_for_card(self):
+        g = self.g
+        for _ in range(50):
+            if g.card.pos() == g.destination and g.travelling is None:
+                break
+            QTest.qWait(15)
+        self.assertEqual(g.card.pos(), g.destination, g.page)
+        self.assertIsNone(g.travelling)
+        self.assertTrue(g.card.isVisible())
+        self.assertEqual(g.card.findChild(QLabel, 'heading').text(), g.steps[g.page]['title'])
+
+    def test_steps_without_shared_animation_ticks(self):
+        g = self.g
+        g.go('invite')
+        for index, page in enumerate(list(g.steps)[:7], 1):
+            self.click('开始导览' if index == 1 else '下一步')
+            self.assertEqual(g.page, page)
+            # 故障注入只暂停共享动画，不代替界面推进时间或切换文字。
+            if g.motion and g.motion.state() == QAbstractAnimation.Running:
+                g.motion.pause()
+            self.wait_for_card()
+            self.assertIn(f'{index}/15', g.card.findChild(QLabel, 'section').text())
+
     def test_interrupted_page_motion(self):
         g = self.g
         g.go('overview')
         self.assertNotEqual(g.card.pos(), g.destination)
-        g.motion.setCurrentTime(g.motion.duration())
+        self.wait_for_card()
         for page in ('area1', 'follow', 'functions'):
             start = g.card.pos()
             self.click('下一步')
             self.assertEqual(g.page, page)
             self.assertNotEqual(start, g.card.pos())
             self.assertNotEqual(g.card.pos(), g.destination)
-            g.motion.setCurrentTime(g.motion.duration())
+            self.wait_for_card()
             self.assertTrue(g.card.isVisible())
         self.click('下一步')
         self.assertEqual(g.page, 'area2')
@@ -150,7 +173,7 @@ class HostTests(unittest.TestCase):
         from ddm.layout_picker import LayoutPicker
         for page in ('layout', 'split'):
             self.g.go(page)
-            self.g.motion.setCurrentTime(self.g.motion.duration())
+            self.wait_for_card()
             with patch.object(LayoutPicker, 'show', self.show_hidden):
                 self.win.sidebar.layout_button.click()
             picker = self.win.sidebar._picker
@@ -171,8 +194,7 @@ class HostTests(unittest.TestCase):
         self.playback.assert_not_called()
         for key in guide.steps:
             self.assertEqual(guide.page, key)
-            if guide.motion:
-                guide.motion.setCurrentTime(guide.motion.duration())
+            self.wait_for_card()
             s = guide.stage
             s.timer.stop()
             s.seek(3100)
@@ -316,7 +338,7 @@ class HostTests(unittest.TestCase):
         from ddm.room_add_panel import RoomAddPanel
         g, bar = self.g, self.win.sidebar
         g.go('add')
-        g.motion.setCurrentTime(g.motion.duration())
+        self.wait_for_card()
         with patch.object(RoomAddPanel, 'show', self.show_hidden):
             bar.navigation.add_button.click()
         panel = bar.room_add_panel

@@ -1,5 +1,5 @@
 """仅在隔离验收入口装配真实监控室和新手导览。"""
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPoint, QPropertyAnimation, QRect, Qt, QTimer
 from PySide6.QtGui import QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QStyleOptionViewItem, QWidget
 
@@ -145,6 +145,9 @@ class HostedGuide(Guide):
                                        '可以试用高亮的真实功能，也可以直接下一步。操作会在验收版生效。没人开播时，用虚拟主播演示观看操作。',
                                        actions)
         super().__init__(host)
+        self.motion_elapsed = QElapsedTimer()
+        self.motion_clock = QTimer(self, interval=16, timerType=Qt.PreciseTimer)
+        self.motion_clock.timeout.connect(self.advance_motion)
         self.steps['clear']['title'] = '移除画面'
         self.original_steps = self.steps.copy()
         theme.signals().changed.connect(self.sync_theme)
@@ -275,6 +278,21 @@ class HostedGuide(Guide):
                 self.travelling.move(point)
         self.update_mask()
 
+    def stop_motion(self):
+        if self.motion:
+            self.motion_clock.stop()
+            self.motion.stop()
+            self.motion.deleteLater()
+            self.motion = None
+
+    def advance_motion(self):
+        # 与画面控制栏一样，用界面定时器推进，避免共享动画时钟停住时一直显示旧页。
+        duration = self.motion.duration()
+        elapsed = self.motion_elapsed.elapsed() + self.motion_clock.interval()
+        self.motion.setCurrentTime(min(elapsed, duration))
+        if elapsed >= duration:
+            self.stop_motion()
+
     def position(self):
         if not self.card:
             return
@@ -296,9 +314,7 @@ class HostedGuide(Guide):
             if dest == previous and not blocked:
                 self.update_mask()
                 return
-            self.motion.stop()
-            self.motion.deleteLater()
-            self.motion = None
+            self.stop_motion()
         self.destination = dest
         if blocked or (turning and dest == start):
             # 弹窗出现的当帧就让出整块空间，同位置翻页也保留短过渡。
@@ -321,12 +337,16 @@ class HostedGuide(Guide):
             self.motion.setEndValue(dest)
             self.motion.valueChanged.connect(self.move_frame)
             self.motion.start()
-            self.motion.setCurrentTime(16)
+            self.motion.pause()
+            self.motion_elapsed.start()
+            self.motion_clock.start()
+            self.advance_motion()
         self.update_mask()
 
     def toggle_menu(self):
         if self.motion:
             self.motion.setCurrentTime(self.motion.duration())
+            self.stop_motion()
         super().toggle_menu()
 
     def go(self, page):
@@ -359,9 +379,7 @@ class HostedGuide(Guide):
                 return
         teaching = page in self.steps
         self.menu.hide()
-        if self.motion:
-            self.motion.stop()
-            self.motion = None
+        self.stop_motion()
         self.start_point = self.card.pos() if self.card else None
         if teaching and self.page in self.steps and not self.travelling:
             self.travelling, self.card = self.card, None
@@ -405,6 +423,7 @@ class HostedGuide(Guide):
         if self.page == 'add':
             self.close_add_hint()
         QApplication.instance().removeEventFilter(self)
+        self.stop_motion()
         self.remove_panel_ring()
         self.tracker.stop()
         self.host.guide = None
