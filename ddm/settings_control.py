@@ -281,12 +281,14 @@ class SettingsControl:
                                        'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
                                        'free_layout_zoom_keep_ratio', 'pane_danmaku_follows_room',
-                                       'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit'})
+                                       'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit',
+                                       'bili_viewing_priority', 'bili_viewing_order', 'bili_viewing_strategy'})
         host.settings.update(updated_settings)
         if 'pane_danmaku_follows_room' in changed_keys:
             host.sync_danmaku()
         if changed_keys & {'bili_viewing_report', 'bili_viewing_scope'}:
             host.bili_viewing.configure(host.settings['bili_viewing_report'], host.settings['bili_viewing_scope'])
+        if 'bili_viewing_report' in changed_keys:
             host.bili_intimacy.configure(host.settings['bili_viewing_report'])
         if 'keep_screen_awake' in changed_keys:
             host.screen_awake.set_enabled(host.settings['keep_screen_awake'])

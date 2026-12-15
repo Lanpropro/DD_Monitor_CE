@@ -406,6 +406,64 @@ class IntimacyServiceTests(unittest.TestCase):
         thread = self.threads[index]
         thread.target(*thread.args)
 
+    def test_queue_reuses_hidden_progress_and_invalidates_old_account_and_day(self):
+        tile = self.add_tile(overlay=False)
+        self.host.bili_viewing = SimpleNamespace(queue_status=lambda rid: '上报中',
+                                                 elapsed_seconds=lambda rid: 32)
+        self.service.configure(True)
+        def snapshot():
+            return self.service.watch_tasks(['101'], '101', self.cookies)
+        with patch.object(service_module, 'fetch_progress', return_value=lit_progress()):
+            self.assertEqual(snapshot(), {})
+            self.finish()
+            self.assertEqual(snapshot()['101'], lit_progress())
+            tile._overlay_visible = True
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+            view = tile.intimacy_bar.view
+            self.assertEqual(view.tight_text, '上报中 · 观看 3/10')
+            self.assertEqual(view.short_text, '上报中 · 观看 3/10 · 计时 00:32')
+            self.host.bili_viewing = SimpleNamespace(queue_status=lambda rid: '排队第 2',
+                                                     elapsed_seconds=lambda rid: None)
+            self.service.tick()
+            self.assertEqual(tile.intimacy_bar.view.short_text, '排队第 2 · 观看 3/10')
+            tile._overlay_visible = False
+            self.now += 31
+            snapshot()
+            self.assertEqual(len(self.threads), 2)
+            self.cookies['SESSDATA'] = 'another'
+            self.finish()
+            self.assertEqual(snapshot(), {})
+            self.finish()
+            self.assertEqual(snapshot()['101'], lit_progress())
+            with patch.object(self.service, 'day', return_value='tomorrow'):
+                self.assertEqual(snapshot(), {})
+
+    def test_stale_waiting_room_is_rechecked_before_handoff(self):
+        self.add_tile(overlay=False)
+        self.service.configure(True)
+        with patch.object(service_module, 'fetch_progress', side_effect=[lit_progress(), DONE_PROGRESS]):
+            self.service.watch_tasks(['101'], '102', self.cookies)
+            self.finish()
+            self.service.tick()
+            self.now += 31
+            self.assertIn('101', self.service.watch_tasks(['101'], '102', self.cookies))
+            self.assertNotIn('101', self.service.watch_tasks(['101'], None, self.cookies))
+            self.finish()
+            self.assertTrue(self.service.watch_tasks(['101'], None, self.cookies)['101'].watch.complete)
+
+    def test_hidden_wall_limits_background_loads_and_skips_missing_uid(self):
+        for n in range(5):
+            self.add_tile(str(n), n, overlay=False)
+        self.service.configure(True)
+        order = ['0', '1', '2', '3', '4']
+        self.assertEqual(self.service.watch_tasks(order, None, self.cookies), {'0': None})
+        self.assertEqual(len(self.threads), 2)
+        with patch.object(service_module, 'fetch_progress', side_effect=ValueError('offline')):
+            self.finish(0)
+        self.assertIsNone(self.service.watch_tasks(order, None, self.cookies)['1'])
+        self.assertEqual(len(self.threads), 3)
+
     def test_disabled_setting_keeps_rows_disabled_and_makes_no_requests(self):
         tile = self.add_tile()
         with patch.object(service_module, 'fetch_progress') as fetch:

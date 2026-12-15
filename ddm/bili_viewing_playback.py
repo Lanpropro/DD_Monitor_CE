@@ -1,4 +1,4 @@
-"""Count eligible live playback and drive one Bilibili viewing session per room."""
+"""Count eligible live playback and drive a single Bilibili viewing session."""
 
 from dataclasses import dataclass
 from itertools import count
@@ -11,6 +11,7 @@ from PySide6.QtCore import QTimer
 
 from . import bili
 from .bili_viewing import ViewingClient, ViewingError
+from .bili_viewing_queue import ViewingQueue
 
 
 def primary_tile(host):
@@ -51,6 +52,8 @@ def viewing_rooms(host, scope):
 class PlaybackClock:
     def __init__(self):
         self.stopped = Event()
+        self.entered = Event()
+        self.failed = Event()
         self.changed = Condition()
         self.seconds = 0.0
 
@@ -75,6 +78,7 @@ def report_session(room_id, cookies, clock):
     client = ViewingClient(room_id, cookies, clock.stopped)
     try:
         reply = client.enter()
+        clock.entered.set()
         for sequence in count(1):
             if clock.wait(reply[3]):
                 break
@@ -84,6 +88,8 @@ def report_session(room_id, cookies, clock):
             detail = str(error) if isinstance(error, ViewingError) else type(error).__name__
             logging.getLogger(__name__).info('B 站观看上报已停止：%s', detail)
     finally:
+        if not clock.stopped.is_set():
+            clock.failed.set()
         client.http.close()
 
 
@@ -107,6 +113,8 @@ class BiliViewingPlayback:
         self.host = host
         self.credentials = None
         self.scope = 'main'
+        self.queue = ViewingQueue()
+        self.day = None
         self.sessions: dict[str, RoomSession] = {}
         self.retiring: dict[str, Thread] = {}
         self.timer = QTimer(host)
@@ -114,6 +122,8 @@ class BiliViewingPlayback:
         self.timer.timeout.connect(self.tick)
 
     def configure(self, enabled, scope='main'):
+        if self.scope != scope or enabled is not True:
+            self.queue = ViewingQueue()
         self.scope = 'all' if scope == 'all' else 'main'
         if enabled is True:
             if self.timer.isActive():
@@ -141,26 +151,55 @@ class BiliViewingPlayback:
                          if worker.is_alive()}
         cookies = bili._cookies()
         credentials = (cookies.get('SESSDATA'), cookies.get('bili_jct'))
-        if self.credentials != credentials:
+        service = getattr(self.host, 'bili_intimacy', None)
+        day = service.day() if self.scope == 'all' else None
+        if self.credentials != credentials or (day is not None and self.day not in (None, day)):
+            self.queue = ViewingQueue()
             self.stop_sessions()
             if self.retiring:
                 return
             self.credentials = credentials
+        self.day = day
         if not all(credentials):
             return
         rooms = viewing_rooms(self.host, self.scope)
+        now = monotonic()
+        if self.scope == 'all':
+            for rid, session in self.sessions.items():
+                if session.clock.failed.is_set():
+                    self.queue.retry_after[rid] = now + 60
+            order = self.queue.ordered(self.host, rooms)
+            previous = self.queue.active
+            tasks = service.watch_tasks(order, previous, cookies)
+            selected = self.queue.select(order, rooms, tasks,
+                                         self.host.settings.get('bili_viewing_strategy'), now)
+            if selected and selected != previous and previous is not None:
+                if selected not in service.watch_tasks([selected], None, cookies):
+                    self.queue.active = selected = None
+            rooms = {selected: rooms[selected]} if selected else {}
         for room_id in self.sessions.keys() - rooms.keys():
             self.stop_session(room_id)
-        now = monotonic()
         for room_id, playing in rooms.items():
             if (session := self.sessions.get(room_id)) is not None:
                 session.sample(playing, now)
-            elif (playing and room_id not in self.retiring
-                  and (self.scope == 'all' or not self.retiring)):
+            elif playing and not self.retiring:
                 clock = PlaybackClock()
                 worker = Thread(target=report_session, args=(room_id, cookies, clock), daemon=True)
                 self.sessions[room_id] = RoomSession(clock, worker, now)
                 worker.start()
+
+    def queue_status(self, rid):
+        if self.scope != 'all':
+            return ''
+        if rid in self.queue.retry_after:
+            return '上报失败，稍后重试'
+        if rid == self.queue.active:
+            session = self.sessions.get(rid)
+            if not session or not session.clock.entered.is_set():
+                return '连接中'
+            return '上报中' if session.last_picture is not None else '缓冲中'
+        position = self.queue.position(rid)
+        return f'排队第 {position}' if position else ''
 
     def elapsed_seconds(self, room_id: str) -> float | None:
         """Return accumulated eligible playback seconds for an active session."""

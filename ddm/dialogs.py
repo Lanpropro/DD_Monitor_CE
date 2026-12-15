@@ -98,7 +98,7 @@ class SettingsDialog(SettingsWindow):
             from .settings_host_general import HostedGeneralPage
             self.general_page = HostedGeneralPage(settings)
         else:
-            self.general_page = GeneralSettingsPage(settings)
+            self.general_page = GeneralSettingsPage(settings, streamer_rooms=streamer_rooms)
             self.navigationRequested.connect(self._navigate_setting)
             interface = self.general_page.interface
             interface.wheel_speed.currentIndexChanged.connect(

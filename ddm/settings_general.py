@@ -181,7 +181,7 @@ class GeneralSettingsPage(QWidget):
         ("video_fit", "视频适应"),
     ]
 
-    def __init__(self, settings: dict, parent=None):
+    def __init__(self, settings: dict, parent=None, *, streamer_rooms=None):
         super().__init__(parent)
         self.setObjectName("SettingsPage")
         self._checks: dict[str, QCheckBox] = {}
@@ -345,7 +345,7 @@ class GeneralSettingsPage(QWidget):
         grid.addWidget(quality_hint, hint_row, 0, 1, 2)
 
         viewing_row = grid.rowCount()
-        self._add_bili_viewing_controls(grid, viewing_row, settings)
+        self._add_bili_viewing_controls(grid, viewing_row, settings, streamer_rooms)
         from .settings_categories import CategoryPage, InterfacePreferences, VolumeWheelSettings, WindowPreferences
         self.playback = CategoryPage('播放与声音', self)
         self.wall = CategoryPage('画面墙', self)
@@ -355,7 +355,7 @@ class GeneralSettingsPage(QWidget):
         self.interface = InterfacePreferences(settings)
         self.wheel = VolumeWheelSettings(settings)
         self.sections = section_grid(grid, (
-            ('viewing', 'B 站观看时长', range(viewing_row, viewing_row + 3), False),
+            ('viewing', 'B 站观看时长', range(viewing_row, viewing_row + 4), False),
             ('entry_quality', '直播起播画质', quality_rows, False),
             ('playback', '默认声音', (rows['default_muted'], volume_row, rows['fullscreen_solo_audio']), False),
             ('codecs', '播放与解码', (volume_row + 1, rows['bili_live_catchup']), False),
@@ -427,7 +427,8 @@ class GeneralSettingsPage(QWidget):
         self.following.section('preview').grid.addWidget(self.bilibili_logo, 2, 0, 1, 2)
         self.contributions.collect()
 
-    def _add_bili_viewing_controls(self, grid, row, settings):
+    def _add_bili_viewing_controls(self, grid, row, settings, streamer_rooms):
+        from .settings_viewing import ViewingOptions
         viewing_label = QLabel('B 站观看时长上报')
         self.bili_viewing_report = ToggleSwitch(viewing_label.text())
         self.bili_viewing_report.setChecked(settings.get('bili_viewing_report') is True)
@@ -445,11 +446,16 @@ class GeneralSettingsPage(QWidget):
         grid.addWidget(scope_label, row + 1, 0)
         grid.addWidget(self.bili_viewing_scope, row + 1, 1, Qt.AlignRight)
 
-        hint = QLabel('登录后向 B 站上报实际播放时长。同一房间只计一次，亲密度由 B 站结算。'
-                      '开启后会在画面控制栏下方显示亲密度任务，并允许用点赞完成任务。')
+        self.viewing_options = ViewingOptions(settings, streamer_rooms or {})
+        grid.addWidget(self.viewing_options, row + 2, 0, 1, 2)
+        self.viewing_options.setVisible(scope == 'all')
+        self.bili_viewing_scope.valueChanged.connect(self.viewing_options.set_scope)
+
+        hint = QLabel('登录后按实际播放时长上报，悬停画面查看亲密度任务和进度。'
+                      '进度由 B 站结算，点赞需手动点击。')
         hint.setObjectName('SettingsHint')
         hint.setWordWrap(True)
-        grid.addWidget(hint, row + 2, 0, 1, 2)
+        grid.addWidget(hint, row + 3, 0, 1, 2)
 
     def _show_folder_collapse_hint(self, mode):
         self.folder_collapse_hint.setVisible(mode == 'previous')
@@ -470,6 +476,7 @@ class GeneralSettingsPage(QWidget):
             reset_checks('keep_screen_awake')
             self.bili_viewing_report.setChecked(defaults['bili_viewing_report'])
             self.bili_viewing_scope.setValue(defaults['bili_viewing_scope'])
+            self.viewing_options.restore(defaults)
         if category in (None, 'playback'):
             from .audio_normalization import normalize_curve
             reset_checks('default_muted', 'fullscreen_solo_audio', 'volume_normalization', 'bili_live_catchup')
@@ -506,6 +513,7 @@ class GeneralSettingsPage(QWidget):
             "fullscreen_close_action": self.fullscreen_close_action.value(),
             "bili_viewing_report": self.bili_viewing_report.isChecked(),
             "bili_viewing_scope": self.bili_viewing_scope.value(),
+            **self.viewing_options.values(),
             "volume_normalization_curve": self.normalization_editor.values(),
             "sidebar_compact_threshold": int(self.compact_threshold_spin.value()),
             "folder_collapse_mode": self.folder_collapse_mode.value(),

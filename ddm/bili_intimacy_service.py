@@ -1,5 +1,6 @@
 """Fetch intimacy task progress on demand and drive the explicit like action."""
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from itertools import count
 from queue import Empty, SimpleQueue
 from threading import Thread
@@ -24,6 +25,7 @@ TICK_MS = 250
 class _Entry:
     target_uid: int
     last_request_at: float | None = None
+    loaded_at: float | None = None
     visible: bool = False
     show_refresh_pending: bool = False
     retry_at: float | None = None
@@ -213,18 +215,60 @@ class BiliIntimacyService:
             return False
         return True
 
-    def tick(self) -> None:
-        """Drain results, refresh rows shown again and update their views."""
-        if not self.enabled:
-            return
-        self._drain_results()
-        cookies = dict(bili._cookies())
-        credentials = tuple(cookies.get(name, '')
-                            for name in ('SESSDATA', 'bili_jct', 'buvid3'))
+    @staticmethod
+    def day():
+        return datetime.now(timezone(timedelta(hours=8))).date()
+
+    def _sync_account(self, cookies):
+        credentials = (self.day(), *(cookies.get(name, '')
+                                    for name in ('SESSDATA', 'bili_jct', 'buvid3')))
         if credentials != self._credentials:
             self._credentials = credentials
             self.entries.clear()
             self._jobs.clear()
+
+    def watch_tasks(self, order, active, cookies):
+        """Use the same snapshots as the overlay, even when controls are hidden."""
+        if not self.enabled:
+            return {}
+        self._sync_account(cookies)
+        self._drain_results()
+        keys = {key[0]: key for tile in self._tiles()
+                if self._is_bili_tile(tile) and (key := self._identity(tile))}
+        tasks = {}
+        now = time.monotonic()
+        # Avoid launching a thread per tile when the wall is restored.
+        slots = 2 - sum(entry.loading for entry in self.entries.values())
+        for rid in order:
+            key = keys.get(rid)
+            if not key:
+                tasks[rid] = None
+                continue
+            entry = self.entries.setdefault(key, _Entry(target_uid=key[1]))
+            interval = 30 if rid == active or active is None else 180
+            due = (entry.last_request_at is None or now - entry.last_request_at >= interval)
+            if entry.retry_at is not None:
+                due = now >= entry.retry_at
+            if (due and slots > 0 and not entry.loading and not entry.liking
+                    and entry.action_refresh_at is None):
+                self._start_load(key, entry, cookies)
+                slots -= 1
+            if entry.retry_at is not None:
+                tasks[rid] = None
+            elif active is None and (entry.loaded_at is None or now - entry.loaded_at >= 30):
+                # Recheck a stale waiting room before handing over the session.
+                continue
+            elif entry.progress is not None:
+                tasks[rid] = entry.progress
+        return tasks
+
+    def tick(self) -> None:
+        """Drain results, refresh rows shown again and update their views."""
+        if not self.enabled:
+            return
+        cookies = dict(bili._cookies())
+        self._sync_account(cookies)
+        self._drain_results()
         logged_in = bool(cookies.get('SESSDATA'))
         can_act = logged_in and bool(cookies.get('bili_jct'))
         now = time.monotonic()
@@ -328,6 +372,14 @@ class BiliIntimacyService:
                            if callable(elapsed) else _VIEWING_UNSET)
         full, short, tight = summarize_progress(
             progress, viewing_seconds=viewing_seconds)
+        status_for = getattr(viewing, 'queue_status', None)
+        status = status_for(str(tile.room['room_id'])) if callable(status_for) else ''
+        if status and progress.is_lighted and progress.watch and not progress.watch.complete:
+            tight = f"{status} · {_round_text('观看', progress.watch)}"
+            short = tight
+            if viewing_seconds is not None and viewing_seconds is not _VIEWING_UNSET:
+                short += f' · 计时 {format_viewing_time(viewing_seconds)}'
+            full = f"{short} · {_round_text('弹幕', progress.danmaku)} · {_like_text(progress.like)}"
         like = progress.like
         label = ''
         tip = ''
@@ -478,9 +530,12 @@ class BiliIntimacyService:
                 entry.loading = False
                 if error:
                     entry.error = error
+                    entry.progress = None
+                    entry.loaded_at = None
                     entry.retry_at = now + RETRY_SECONDS
                 else:
                     entry.progress = progress
+                    entry.loaded_at = now
                     entry.error = ''
                     entry.retry_at = None
                     if (entry.action_error
@@ -492,6 +547,7 @@ class BiliIntimacyService:
             entry.liking = False
             if progress is not None:
                 entry.progress = progress
+                entry.loaded_at = now
             if error:
                 entry.action_error = error
                 entry.retry_at = now + RETRY_SECONDS

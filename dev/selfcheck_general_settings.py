@@ -86,7 +86,32 @@ def check_bili_viewing_report(app):
         toggle.click()
         dialog.auto_save.flush()
         assert requests[-1]['settings'] == {key: True, scope_key: 'all'}
+        dialog.auto_save.acknowledge()
+        options = page.viewing_options
+        assert not options.isHidden()
+        options.order.buttons['frequent'].click()
+        options.strategy.buttons['round'].click()
+        from ddm.settings_viewing import PriorityDialog
+        def choose(picker):
+            picker.picker.selected.emit('101')
+            picker.picker.selected.emit('102')
+            picker.add('101')
+            picker.add('other:1')
+            picker.up.click()
+            assert picker.priority == ['102', '101']
+            picker.remove.click()
+            assert picker.priority == ['101']
+            return True
+        options.rooms = {'101': {'name': 'Alpha'}, '102': {'name': 'Beta'}, 'other:1': {}}
+        with patch.object(PriorityDialog, 'exec', choose):
+            options.edit.click()
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == {'bili_viewing_order': 'frequent',
+                                             'bili_viewing_strategy': 'round',
+                                             'bili_viewing_priority': ['101']}
         page.reset()
+        assert options.isHidden() and not options.priority
+        assert options.order.value() == 'wall' and options.strategy.value() == 'single'
         assert page.values()[key] is False
         assert page.values()[scope_key] == 'main'
     finally:
@@ -609,6 +634,7 @@ def main():
         return
     check_entry_quality(app)
     check_custom_grid_drag_dashes()
+    check_bili_viewing_report(app)
     assert config.DEFAULT_SETTINGS['video_fit'] is False
     fit_page = GeneralSettingsPage({})
     fit = fit_page._checks['video_fit']
