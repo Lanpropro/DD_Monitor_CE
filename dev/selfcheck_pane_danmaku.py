@@ -1872,10 +1872,117 @@ class PaneDanmakuTests(unittest.TestCase):
                     else:
                         self.assertIs(panes.cell_tiles()[1], video)
 
-    def test_custom_grid9_video_layout_drag_exchanges_geometry(self):
+    def test_sidebar_room_replacement_marks_the_entire_offline_grid_tile(self):
+        from ddm.sidebar_drag import ROOM_MIME
+
+        for layout in ('custom_grid9', 'custom_grid16'):
+            rooms = [dict(room_id=str(i), uname=f'主播 {i}', live=i == 1) for i in (1, 2)]
+            with self.subTest(layout=layout), closing(self.window(rooms, offscreen=True, layout_id=layout)) as host:
+                wall, session = host.wall, host.sidebar.drag_session
+                grid = wall.snap_grid
+                source, target = wall.tiles[:2]
+                source.set_room(None)
+                grid.sync_visibility()
+                if layout == 'custom_grid16':
+                    self.assertTrue(grid.resize_tile(target, 1, height_only=True))
+                    self.assertEqual(wall.layout_control.cell_of(target)[2], 2)
+                    host.settings['show_custom_grid_drag_dashes'] = False
+                host.settings.update(windowed_transparent_controls=True, windowed_auto_hide_controls=True)
+                target._layout_areas()
+                if self.app.platformName() != 'windows':
+                    for bar in (target.controls, target.bottom):
+                        bar.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+                before = grid.cells()
+                item = next(item for item in host.sidebar.items() if item.room['room_id'] == '1')
+                mime = QMimeData()
+                mime.setData(ROOM_MIME, b'1')
+                position = target.mapToGlobal(target.rect().center())
+                with patch('ddm.sidebar_drag.widget_at', return_value=target.video) as hit, \
+                        patch.dict(grid._orientation_checks, {'1': object()}):
+                    try:
+                        self.assertTrue(session.start(item, mime, QPixmap(), QPoint(), position))
+                        for widget, point in ((target.video, target.rect().center()),
+                                              (target.close_button, target.rect().topRight() + QPoint(-7, 7)),
+                                              (target.fullscreen_button, target.rect().bottomRight() - QPoint(7, 7))):
+                            hit.return_value = widget
+                            session.position = target.mapToGlobal(point)
+                            session._update_target()
+                            self.assertIs(session.target, target)
+                            self.assertTrue(grid.guide.isVisible())
+                            self.assertEqual((grid.guide.target, grid.guide.action), (target.geometry(), 'outside'))
+                            self.assertFalse(target.property('dropActive'))
+                            self.assertEqual(target.room['room_id'], '2')
+                        hit.return_value = host.sidebar
+                        session._update_target()
+                        self.assertFalse(grid.guide.isVisible())
+                        hit.return_value = target.fullscreen_button
+                        self.assertTrue(session.finish())
+                    finally:
+                        session.cancel()
+                self.assertFalse(grid.guide.isVisible())
+                self.assertIs(host._tile_of('1'), target)
+                self.assertEqual(grid.cells(), before)
+                with patch('ddm.sidebar_drag.widget_at', return_value=target.video):
+                    try:
+                        self.assertTrue(session.start(item, mime, QPixmap(), QPoint(), position))
+                        self.assertFalse(grid.guide.isVisible() and grid.guide.target is not None)
+                        self.assertFalse(target.property('dropActive'))
+                    finally:
+                        session.cancel()
+                self.assertFalse(grid.guide.isVisible())
+
+    def test_custom_grid_drag_keeps_the_wall_target_over_windowed_controls(self):
+        for layout in ('custom_grid9', 'custom_grid16'):
+            rooms = [dict(room_id=str(i), uname=f'主播 {i}', live=i == 1) for i in (1, 2)]
+            with self.subTest(layout=layout), closing(self.window(rooms, offscreen=True, layout_id=layout)) as host:
+                wall, session = host.wall, host.sidebar.drag_session
+                source, target = wall.tiles[:2]
+                host.settings.update(windowed_transparent_controls=True, windowed_auto_hide_controls=True)
+                target._layout_areas()
+                for bar in (target.controls, target.bottom):
+                    if self.app.platformName() != 'windows':
+                        # Reproduce the separate Windows tool window on the offscreen backend.
+                        bar.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+                    self.assertFalse(wall.isAncestorOf(bar))
+                grid = wall.snap_grid
+                before = grid.cells()
+                normal_swaps = QSignalSpy(wall.tileSwapped)
+                internal_swaps = QSignalSpy(wall.tilePairSwapRequested)
+                mime = QMimeData()
+                mime.setData(TILE_MIME, source.room['room_id'].encode())
+                self.assertTrue(grid.mark_drag(mime, source, source.rect().center()))
+                rect = target.rect()
+                bottom = rect.bottomRight() - QPoint(7, 7)
+                top = rect.topRight() + QPoint(-7, 7)
+                with patch('ddm.sidebar_drag.widget_at', return_value=source.video) as hit:
+                    try:
+                        self.assertTrue(session.start(source, mime, QPixmap(), QPoint(),
+                                                      source.mapToGlobal(source.rect().center())))
+                        for widget, point, action in ((target.video, rect.center(), 'inside'),
+                                                      (target.video, bottom, 'outside'),
+                                                      (target.bottom, bottom, 'outside'),
+                                                      (target.fullscreen_button, bottom, 'outside'),
+                                                      (target.close_button, top, 'outside'),
+                                                      (target.video, rect.center(), 'inside')):
+                            hit.return_value = widget
+                            session.position = target.mapToGlobal(point)
+                            session._update_target()
+                            self.assertIs(session.target, wall)
+                            self.assertEqual(grid.guide.action, action)
+                            self.assertEqual(grid.cells(), before)
+                        # Release on the overlay before the next throttled preview.
+                        hit.return_value = target.fullscreen_button
+                        session.position = target.mapToGlobal(bottom)
+                        self.assertTrue(session.finish())
+                    finally:
+                        session.cancel()
+                self.assertEqual(grid.cells()[0], before[1])
+                self.assertEqual((normal_swaps.count(), internal_swaps.count()), (0, 0))
+
+    def test_custom_grid9_video_drag_respects_pane_settings(self):
         self.check_custom_grid_video_drag('custom_grid9')
 
-    def test_custom_grid16_video_layout_drag_exchanges_geometry(self):
+    def test_custom_grid16_video_drag_respects_pane_settings(self):
         self.check_custom_grid_video_drag('custom_grid16')
 
     def check_custom_grid_video_drag(self, layout):
@@ -1908,15 +2015,80 @@ class PaneDanmakuTests(unittest.TestCase):
                             self.assertIs(session.target, wall)
                             hit.return_value = original.body.viewport()
                             session.position = wall.mapToGlobal(panes.rectangles[cell].center())
+                            session._update_target()
+                            self.assertEqual(grid.guide.action, 'outside' if swap else 'link')
+                            self.assertEqual(grid.guide.target, original.geometry())
+                            self.assertEqual(panes.bindings(), {cell: source})
                             self.assertTrue(session.finish())
                         finally:
                             session.cancel()
                     expected = list(cells_before)
-                    expected[source_cell], expected[cell] = expected[cell], expected[source_cell]
+                    if swap:
+                        expected[source_cell], expected[cell] = expected[cell], expected[source_cell]
                     self.assertEqual(grid.cells(), expected)
-                    self.assertEqual(panes.bindings(), {cell: source})
+                    self.assertEqual(panes.bindings(), {cell: source if swap else video})
                     self.assertIs(panes.cell_tiles()[source_cell], video)
                     self.assertIs(panes.panels[cell], original)
+
+    def test_custom_grid16_large_video_links_only_the_hovered_pane(self):
+        from ddm import snap_grid
+
+        rooms = [dict(room_id='1001', uname='主播', live=True)]
+        window = self.window(rooms, offscreen=True, layout_id='custom_grid16')
+        window.settings.update(danmaku_drag_unlinked_swap=False, danmaku_drag_linked_swap=True)
+        wall, session = window.wall, window.sidebar.drag_session
+        panes, grid, video = wall.pane_danmaku, wall.snap_grid, wall.tiles[0]
+        base = snap_grid.place(4, layouts.even_cells(4, 4), 0, (2, 0, 2, 2), {0})
+        grid._commit(base)
+        upper, lower = (base.index((row, 2, 1, 1)) for row in (2, 3))
+        window.configure_wall_panes({upper: -1, lower: -1})
+        panel = panes.panels[upper]
+        mime = QMimeData()
+        mime.setData(TILE_MIME, b'1001')
+        press = video.mapFrom(wall, grid.drag_units()[9].center())
+        self.assertTrue(grid.mark_drag(mime, video, press))
+        with patch('ddm.sidebar_drag.widget_at', return_value=video) as hit:
+            try:
+                self.assertTrue(session.start(video, mime, QPixmap(), QPoint(), video.mapToGlobal(press)))
+                rect = panel.geometry()
+                for widget, point in ((panel.body.viewport(), rect.center()),
+                                      (panel.header, QPoint(rect.center().x(), rect.top() + 4))):
+                    hit.return_value = widget
+                    session.position = wall.mapToGlobal(point)
+                    session._update_target()
+                    self.assertEqual((grid.guide.action, grid.guide.target), ('link', rect))
+                    self.assertFalse(grid.guide.secondary)
+                    self.assertEqual(panes.bindings(), {upper: -1, lower: -1})
+                self.assertTrue(session.finish())
+            finally:
+                session.cancel()
+        self.assertEqual(grid.cells(), base)
+        self.assertEqual(panes.bindings(), {upper: video, lower: -1})
+        self.assertFalse(grid.guide.isVisible())
+
+    def test_custom_grid_source_change_targets_the_whole_merged_pane(self):
+        window = self.wall_window()
+        window._on_layout_changed('custom_grid9')
+        window.settings['danmaku_drag_linked_swap'] = False
+        wall = window.wall
+        panes, grid = wall.pane_danmaku, wall.snap_grid
+        owner, video = wall.tiles[:2]
+        window.configure_wall_panes({5: owner, 8: owner})
+        panel, = panes.rendered()
+        before = grid.cells()
+        point = panes.rectangles[8].center()
+        mime = QMimeData()
+        mime.setData(TILE_MIME, video.room['room_id'].encode())
+        self.assertTrue(grid.mark_drag(mime, video, video.rect().center()))
+        with patch.dict(video.room, supports_live_danmaku=False):
+            self.assertFalse(grid.can_drop(mime, point))
+            self.assertFalse(grid.drop(mime, point))
+            self.assertEqual(panes.bindings(), {5: owner, 8: owner})
+        grid.show_drag_guide(mime, point)
+        self.assertEqual((grid.guide.action, grid.guide.target), ('link', panel.geometry()))
+        self.assertTrue(grid.drop(mime, point))
+        self.assertEqual(panes.bindings(), {5: video, 8: video})
+        self.assertEqual(grid.cells(), before)
 
     def test_custom_grid_merged_chat_moves_avoids_and_resizes_as_one_panel(self):
         from ddm import snap_grid
@@ -1931,6 +2103,7 @@ class PaneDanmakuTests(unittest.TestCase):
                 base = snap_grid.place(size, layouts.even_cells(size, size), 0, (0, 0, 2, 2), {0})
                 grid._commit(base)
                 members = tuple(base.index(rect) for rect in ((0, 2, 1, 1), (1, 2, 1, 1)))
+                window.settings['danmaku_drag_linked_swap'] = True
                 window.configure_wall_panes(dict.fromkeys(members, video))
                 panel, = panes.rendered()
                 leader = panes.panel_cell(panel)
