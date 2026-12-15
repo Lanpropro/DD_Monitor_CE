@@ -331,6 +331,8 @@ Windows 弹幕浮窗的边缘和右下角由 `ddm/danmaku_float_resize.py` 统�
 
 预设和自定义网格中，`PaneDanmaku` 按主房间与多选的有效房间组成的集合合并相邻弹幕格。选择顺序和发送目标不参与比较。合并区域不能覆盖其他格子。编辑合并栏的接收来源时整组更新，`DanmakuLifecycle` 仅向显示的面板分发消息，并同步清理隐藏成员中失效的选择。自由布局仍按绘制的格子独立显示。
 
+`ddm/settings_backdrop.py` 为设置窗口和弹幕浮窗设置 Windows 系统圆角。开启浮窗毛玻璃时，DWM 统一裁切底色、文字衬底和模糊层。拖动和缩放仅暂停模糊，系统圆角保持不变。无法启用系统圆角或原生模糊时，由 Qt 绘制半透明圆角。窗口区域和控件截图均无法验证桌面合成结果。需要在交互桌面上检查时，设置 `DDM_CHECK_FLOAT_COMPOSITION=1` 并运行 `selfcheck_pane_danmaku.py --native PaneDanmakuTests.test_float_glass_does_not_blur_the_background_outside_its_corners`，对比条纹底板上的角点和内部对比度。
+
 `PaneDanmaku` 按弹幕栏是否已关联主播应用画面拖放设置。交换位置沿用原播放格和来源绑定。合并栏的换位和右键恢复直播画面按鼠标位置选取其中一格，剩余弹幕格继续显示原消息。
 
 弹幕连接共享、按需订阅及连接/SC 快照线程退役集中在 `ddm/danmaku_lifecycle.py`。主窗口保留旧入口与回调、按调用时构造器创建线程，继续拥有 Qt 对象、连接状态和退出等待；消息分发、账号凭据与 SC 展示策略保持原归属。
