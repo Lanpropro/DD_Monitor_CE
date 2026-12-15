@@ -1585,6 +1585,8 @@ class MainNoticesTests(unittest.TestCase):
         window.settings['close_behavior'] = 'exit'
         target = window.wall.tiles[2]
         window._place_live_notice_rooms([{'room_id': '999'}])
+        # The offline fixture skips player startup, which normally creates the native surface.
+        target.video.winId()
         handle = target.video.windowHandle()
         self.assertIsNotNone(handle)
         guide = self.hover_live_replacement(window, target.video)
