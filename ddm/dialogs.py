@@ -78,6 +78,7 @@ class SettingsDialog(SettingsWindow):
         from .settings_navigation import SettingsNavigation
         from .online_ui import AppUpdatePage
         self.navigation = SettingsNavigation(self.PAGES, self)
+        self.navigation.set_footer_icon(settings.get('app_icon_style'))
         self.nav = self.navigation.nav
         self.window_header.set_search(self.navigation.search)
         self.navigation.search.resultChosen.connect(self._open_search_result)
@@ -290,6 +291,8 @@ class SettingsDialog(SettingsWindow):
             placeholder.deleteLater()
             self._add_setting_links(self.PAGES[index][0], page)
             if index == PAGE_INDEX['appearance']:
+                page.app_icon_control.currentIndexChanged.connect(
+                    lambda: self.navigation.set_footer_icon(page.app_icon_control.currentData()))
                 page.modeChanged.connect(self.appearanceChanged)
                 page.materialChanged.connect(self._preview_material)
             elif index == PAGE_INDEX['plugins'] and not self._preview_only:
