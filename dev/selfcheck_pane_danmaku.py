@@ -2138,7 +2138,8 @@ class PaneDanmakuTests(unittest.TestCase):
                 source.set_room(None)
                 grid.sync_visibility()
                 if layout == 'custom_grid16':
-                    self.assertTrue(grid.resize_tile(target, 1, height_only=True))
+                    with patch.object(grid, 'is_portrait_video', return_value=True):
+                        self.assertTrue(grid.resize_tile(target, 1, height_only=True))
                     self.assertEqual(wall.layout_control.cell_of(target)[2], 2)
                     host.settings['show_custom_grid_drag_dashes'] = False
                 host.settings.update(windowed_transparent_controls=True, windowed_auto_hide_controls=True)
