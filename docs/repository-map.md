@@ -513,6 +513,7 @@
 
 - `dev/benchmarks/README.md`
 - `dev/benchmarks/benchmark_danmaku_frames.py`
+- `dev/benchmarks/benchmark_notice_motion.py`
 - `dev/benchmarks/benchmark_video_danmaku_render.py`
 
 ### 构建、维护与复现工具
