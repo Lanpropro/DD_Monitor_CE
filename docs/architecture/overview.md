@@ -157,7 +157,9 @@ Super Chat 单独存储与展示。发送能力由插件实现，本体只调用
 
 **更新**：检查（`release_repository` / `online`）→ 下载并校验 SHA-256（`verified_download`）→ 暂存 →
 退出后由更新助手替换 → 失败保留原程序。插件更新与本体更新相互独立。
-插件商店由 `plugin_catalog_api` 从官方仓库正式 Release ZIP 发现候选，沿用 `plugin_packages` 验证包结构并只读清单，不执行候选代码；该模块负责元数据缓存与兼容判定，不维护插件 ID 白名单。
+插件商店与后台更新共用 `plugin_catalog_api.cached_plugin_catalog`。插件仓库只汇总已公开的官方 Release，生成独立的正式目录和包含正式候选的预览目录。作者仓库和审核草稿不参与客户端发现。发布、撤回和归档后应核对对应目录，网站部署时镜像同一批签名文件。
+
+`signed_plugin_catalog.py` 依次读取插件仓库 `store-catalog` 分支和官网 `/catalog/` 下的 `stable.json` 或 `preview.json`，用内置 Ed25519 公钥验证原文、来源、通道、时间、附件和增量元数据。在线目录最多 4 MiB，有效期 14 天，允许时钟快 10 分钟，拒绝覆盖已验证的更新批次。缓存保留签名原文，读取时重新验签并按本体版本选择兼容候选。两处读取失败时继续显示已验证的缓存。仅在从未获取签名目录且两处均明确返回 404 时，沿用旧版官方 Releases 接口和限流等待。下载仍校验官方地址、大小与 SHA-256，安装继续由 `plugin_packages` 校验包结构和清单。
 
 ## 8. 扩展点
 
@@ -288,7 +290,7 @@ SC 展示细分：`super_chat_layout.py` 为测量/位置/画笔原语及可读�
 
 SelectControl由组合框继续持有唯一模型和选中值，关闭时仅绘制控件表面；定制列表、代理及弹窗样式在首次展开或显式view/setView访问时创建，仍由原Qt父子树管理。尺寸缓存、外部自定义view以及字体选择器的搜索接线沿用原入口，不复制选项或选择状态。
 
-在线协议细分：`release_repository.py` 为官方仓库 HTTP/ETag/清单与产物校验；`app_release_api.py` 为本体版本及发布说明；`plugin_catalog_api.py` 从正式 Release ZIP 清单发现插件，负责兼容性和持久缓存，复用安装器验证结构而不执行插件；`verified_download.py` 为取消/大小/hash校验/有限重试下载。online 保留公开 API 导出及既有替换点，不再维护插件 ID 白名单，缓存状态仍由调用者传入。
+在线协议细分：`release_repository.py` 为官方仓库 HTTP/ETag/清单与产物校验；`app_release_api.py` 为本体版本及发布说明；`plugin_catalog_api.py` 协调签名目录、版本兼容和持久缓存，首次发布前兼容旧版 Release 查询；`verified_download.py` 为取消/大小/hash校验/有限重试下载。online 保留公开 API 导出及既有替换点，不再维护插件 ID 白名单，缓存状态仍由调用者传入。
 
 ### 诊断中心与崩溃证据
 

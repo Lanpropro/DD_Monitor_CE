@@ -41,12 +41,12 @@ def complete_http_clear(root, token):
             _path(root, 'cache', _REQUEST).unlink(missing_ok=True)
 
 
-def store_catalog(path, data, stamp):
+def store_catalog(path, data, stamp, *, accept):
     """Preserve the catalog API's custom paths while coordinating the canonical cache."""
     path = Path(path).absolute()
     root = path.parent.parent if path.parent.name == 'cache' else path.parent
     with image_cache._state(root) as db:
-        if not image_cache._valid(db, 'plugin-catalog', stamp):
+        if not image_cache._valid(db, 'plugin-catalog', stamp) or not accept():
             return False
         image_cache._write(image_cache._inside(root, path), data)
     return True

@@ -62,6 +62,10 @@ def published(items, etag='first'):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise pre-publication Release discovery in isolation.
+        self.enterContext(patch('ddm.signed_plugin_catalog.fetch', return_value=None))
+
     def test_cancel_during_package_read_stops_before_next_offer_and_preserves_cache(self):
         cancelled = False
         def chunks():
@@ -377,6 +381,10 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class CacheTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise pre-publication Release discovery in isolation.
+        self.enterContext(patch('ddm.signed_plugin_catalog.fetch', return_value=None))
+
     def test_rate_limit_preserves_verified_cache_and_waits_until_reset(self):
         content = package()
         with tempfile.TemporaryDirectory() as temporary, patch('time.time', return_value=1_000) as clock:

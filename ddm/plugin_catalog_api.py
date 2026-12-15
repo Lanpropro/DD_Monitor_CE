@@ -8,7 +8,7 @@ import time
 import zipfile
 from types import SimpleNamespace
 import requests
-from . import image_cache, plugin_delta
+from . import image_cache, plugin_delta, signed_plugin_catalog
 from .cache_cleanup import store_catalog
 from .update_version import PLUGIN_VERSION_PATTERN, plugin_version_key, version_key
 from .plugin_manifest import PLUGIN_ID, UNLISTED_STORE_PLUGINS, read_manifest
@@ -164,13 +164,24 @@ def _compatible_offers(offers, current_version):
     return result
 
 
-def load_plugin_cache(path):
+def load_plugin_cache(path, *, current_version=None, remember_signed=False):
     from . import online as api
+    data = None
     try:
         path = Path(path)
-        if path.stat().st_size > 4 * 1024 * 1024:
+        if path.stat().st_size > signed_plugin_catalog.MAX_BYTES + 1024:
             return {}
         data = json.loads(path.read_text(encoding='utf-8'))
+        if isinstance(data, dict) and 'signed' in data:
+            from .version import VERSION
+            preview = data['include_preview']
+            if type(preview) is not bool or not isinstance(data['checked_at'], (int, float)):
+                raise ValueError('签名目录缓存时间或通道无效')
+            issued, entries = signed_plugin_catalog.verify(data['signed'], preview)
+            current = current_version or VERSION
+            offers = _compatible_offers(signed_plugin_catalog.select(entries, current), current)
+            return dict(signed=data['signed'], generated_at=issued, include_preview=preview,
+                        checked_at=data['checked_at'], offers=offers)
         if (not isinstance(data, dict) or data.get('repository') != api.PLUGIN_REPOSITORY
                 or data.get('catalog_version') != CATALOG_CACHE_VERSION
                 or not isinstance(data['checked_at'], (int, float)) or not isinstance(data['offers'], list)):
@@ -190,7 +201,9 @@ def load_plugin_cache(path):
                                 or not isinstance(data[key].get('etag', ''), str)):
                 return {}
         return data
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError):
+        if remember_signed and isinstance(data, dict) and 'signed' in data:
+            return {'signed': None}
         return {}
 
 
@@ -200,17 +213,63 @@ def plugin_catalog_path(root, include_preview=False):
 
 
 def plugin_catalog_retry_at(path, cache):
+    if 'signed' in cache:
+        return 0
     saved = cache.get('retry_at', 0)
     if not isinstance(saved, (int, float)) or not math.isfinite(saved):
         saved = 0
     return max(saved, _retry_deadlines.get(Path(path).absolute().parent, 0))
 
 
+def _save_catalog(path, snapshot, stamp, current_version, issued=0):
+    # A settings refresh and a background check can run in separate processes.
+    # Recheck the winner under the same SQLite write lock as the atomic replacement.
+    winner = None
+
+    def accept():
+        nonlocal winner
+        current = load_plugin_cache(path, current_version=current_version, remember_signed=True)
+        if 'signed' in current and (not issued or current.get('generated_at', 0) > issued
+                or (current.get('generated_at') == issued and current['signed'] != snapshot['signed'])):
+            winner = current.get('offers')
+            return False
+        return True
+
+    try:
+        store_catalog(path, json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')).encode(),
+                      stamp, accept=accept)
+    except OSError:
+        pass
+    return winner
+
+
 def cached_plugin_catalog(client, current_version, path, force=False, *, include_preview=False, cancelled=lambda: False):
     from . import online as api
     stamp = image_cache.ticket()
-    cache = api.load_plugin_cache(path)
+    cache = api.load_plugin_cache(path, current_version=current_version, remember_signed=True)
+    if 'offers' in cache and cache.get('include_preview', False) != include_preview:
+        cache = {'signed': None} if 'signed' in cache else {}
     now = time.time()
+    if (not force and 'checked_at' in cache and not cache.get('retry_at')
+            and 0 <= now - cache['checked_at'] < api.CATALOG_CHECK_SECONDS):
+        return api._compatible_offers(cache['offers'], current_version)
+    try:
+        signed = signed_plugin_catalog.fetch(client, include_preview, cache, cancelled)
+    except ValueError:
+        if not cache.get('offers'):
+            raise
+        return [dict(offer, cached=True) for offer in _compatible_offers(cache['offers'], current_version)]
+    if signed is not None:
+        envelope, issued, entries = signed
+        if cancelled():
+            raise InterruptedError('插件目录查询已取消')
+        snapshot = dict(signed=envelope, include_preview=include_preview, checked_at=now)
+        winner = _save_catalog(path, snapshot, stamp, current_version, issued)
+        if winner is not None:
+            return winner
+        return _compatible_offers(signed_plugin_catalog.select(entries, current_version), current_version)
+
+    # Before initial publication only, the old API and its rate limit still apply.
     retry_at = plugin_catalog_retry_at(path, cache)
     if retry_at > now:
         saved = [offer for offer in cache.get('offers', []) if include_preview or not offer.get('prerelease')]
@@ -218,9 +277,6 @@ def cached_plugin_catalog(client, current_version, path, force=False, *, include
         if not saved:
             raise GitHubRateLimit(retry_at)
         return [dict(offer, cached=True) for offer in saved]
-    if (not force and cache and not cache.get('retry_at') and cache.get('include_preview', False) == include_preview
-            and 0 <= now - cache['checked_at'] < api.CATALOG_CHECK_SECONDS):
-        return api._compatible_offers(cache['offers'], current_version)
     cache.pop('retry_at', None)
     offers = None
     try:
@@ -236,8 +292,7 @@ def cached_plugin_catalog(client, current_version, path, force=False, *, include
                          include_preview=include_preview)
             cache.setdefault('checked_at', 0)
             cache.setdefault('offers', [])
-            try:
-                store_catalog(path, json.dumps(cache, ensure_ascii=False).encode('utf-8'), stamp)
-            except OSError:
-                pass
+            winner = _save_catalog(path, cache, stamp, current_version)
+            if winner is not None:
+                offers = winner
     return offers
