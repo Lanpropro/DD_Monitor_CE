@@ -222,7 +222,7 @@ if __name__ == '__main__':
 
     def test_catalog_has_explicit_modes_and_a_dependency_free_default(self):
         suites = runner.load_suites()
-        self.assertEqual(set(suites), {'repository', 'smoke', 'offline', 'native', 'live'})
+        self.assertEqual(set(suites), {'repository', 'smoke', 'regression', 'offline', 'native', 'live'})
         self.assertEqual(suites['repository']['scripts'], [
             'selfcheck_repository_files', 'selfcheck_project_workflow',
             'selfcheck_repository_map', 'selfcheck_check_runner',
@@ -237,8 +237,9 @@ if __name__ == '__main__':
                     self.assertFalse((node.module or '').startswith('PySide6'))
 
     def test_registered_checks_do_not_force_successful_process_exit(self):
-        for suite in runner.load_suites().values():
-            for script in suite['scripts']:
+        scripts = {name for suite in runner.load_suites().values() for name in suite['scripts']}
+        for script in sorted(scripts):
+            with self.subTest(script=script):
                 tree = ast.parse((runner.ROOT / 'dev' / (script + '.py')).read_text(encoding='utf-8-sig'))
                 for node in ast.walk(tree):
                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
@@ -247,27 +248,79 @@ if __name__ == '__main__':
     def test_smoke_covers_core_areas_with_offline_isolation(self):
         suite = runner.load_suites()['smoke']
         self.assertEqual(suite['mode'], 'offline')
-        self.assertEqual(suite['scripts'], [
-            'selfcheck_general_settings', 'selfcheck_media_sources', 'selfcheck_settings_autosave', 'selfcheck_appearance_options', 'selfcheck_settings_control', 'selfcheck_audio_normalization', 'selfcheck_startup_windows',
-            'selfcheck_single_instance', 'selfcheck_drag_lifecycle', 'selfcheck_sidebar_hit_test',
-            'selfcheck_room_placement', 'selfcheck_room_preset_control', 'selfcheck_window_layout', 'selfcheck_pane_danmaku',
-            'selfcheck_video_caption',
-            'selfcheck_room_status_controller', 'selfcheck_live_elapsed', 'selfcheck_room_images',
-            'selfcheck_playback_badges', 'selfcheck_ui_polish', 'selfcheck_card_drop', 'selfcheck_settings_navigation', 'selfcheck_settings_layout', 'selfcheck_playback_controls',
-            'selfcheck_widget_modules', 'selfcheck_functional_modules', 'selfcheck_sidebar_folder_control', 'selfcheck_sidebar_order', 'selfcheck_sidebar_presentation', 'selfcheck_dialog_modules', 'selfcheck_wall_border', 'selfcheck_responsiveness',
-            'selfcheck_startup_scroll_diagnostics',
-            'selfcheck_hotfix_updates', 'selfcheck_app_updates',
-            'selfcheck_player_lifetime', 'selfcheck_playback_recovery', 'selfcheck_stream_playback',
-            'selfcheck_bili_viewing', 'selfcheck_codec_control',
-            'selfcheck_main_notices', 'selfcheck_widget_lifetime',
-            'selfcheck_notification_center', 'selfcheck_layout_16',
-            'selfcheck_bili_plugin_boundary', 'selfcheck_bili_builtin_recent', 'selfcheck_plugin_contract', 'selfcheck_frequent_sort',
-            'selfcheck_system_tray'])
-        workflow = (runner.ROOT / '.github/workflows/repository-checks.yml').read_text(encoding='utf-8')
-        for text in ('name: Functional smoke', 'python -m pip install -r requirements.txt',
-                     'libmpv-SOURCE.json', '$source.sha256', '$source.dll_sha256',
-                     'python dev/run_checks.py --suite smoke --timeout 300'):
-            self.assertIn(text, workflow)
+        core = set(suite['scripts'])
+        full = set(runner.load_suites()['regression']['scripts'])
+        self.assertTrue({'selfcheck_stream_playback', 'selfcheck_window_layout',
+                         'selfcheck_plugin_contract', 'selfcheck_general_settings'} <= core < full)
+        self.assertLessEqual(len(core), 12)
+        self.assertTrue({'selfcheck_main_notices', 'selfcheck_startup_scroll_diagnostics',
+                         'selfcheck_appearance_options', 'selfcheck_pane_danmaku'} <= full - core)
+        self.assertEqual(runner.load_suites()['regression']['mode'], 'offline')
+
+    def test_changed_scope_and_combined_suites(self):
+        suites = runner.load_suites()
+        def plan(*args):
+            with contextlib.redirect_stdout(io.StringIO()) as output, patch.object(runner, 'run_script') as run:
+                self.assertEqual(runner.main([*args, '--plan']), 0)
+                run.assert_not_called()
+                return json.loads(output.getvalue())
+        with patch.object(runner, 'changed_paths', return_value=['docs/guide.md']):
+            self.assertEqual(plan('--changed', 'base')['scripts'], [])
+        with patch.object(runner, 'changed_paths', return_value=['ddm/bili_viewing.py', 'ddm/system_tray.py']):
+            result = plan('--changed', 'base', '--suite', 'smoke')
+            self.assertIn('selfcheck_system_tray', result['scripts'])
+            self.assertEqual(result['scripts'].count('selfcheck_bili_viewing'), 1)
+            self.assertNotIn('selfcheck_pane_danmaku', result['scripts'])
+            self.assertFalse(result['native'])
+        result = plan('--suite', 'smoke', '--suite', 'regression', '--suite', 'offline')
+        expected = set(suites['offline']['scripts']) | set(suites['regression']['scripts'])
+        self.assertCountEqual(result['scripts'], expected)
+        for paths in (['dev/run_checks.py'], ['unknown.py'], ['ddm/app.py'], ['.github/workflows/repository-checks.yml']):
+            with patch.object(runner, 'changed_paths', return_value=paths):
+                result = plan('--changed', 'base')
+                self.assertTrue(result['native'])
+                self.assertEqual(result['scripts'], suites['regression']['scripts'])
+
+    def test_changed_paths_include_working_tree_and_both_sides_of_renames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def git(*args):
+                subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+
+            git('init', '-q')
+            (root / 'old.py').write_text('pass')
+            (root / 'edit.py').write_text('pass')
+            git('add', 'old.py', 'edit.py')
+            git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+                '-c', 'commit.gpgSign=false', 'commit', '-qm', 'base')
+            git('mv', 'old.py', 'new.md')
+            (root / 'edit.py').write_text('changed')
+            (root / 'new file.py').write_text('new')
+            self.assertCountEqual(runner.changed_paths(root, 'HEAD'),
+                                  ['old.py', 'new.md', 'edit.py', 'new file.py'])
+
+    def test_selection_rules_reference_only_registered_offline_checks(self):
+        from dev.checks.selection import AREAS, select_checks
+        suites = runner.load_suites()
+        for prefixes, checks, native in AREAS:
+            for prefix in prefixes.split():
+                result, windows = select_checks(suites, ['ddm/' + prefix + '_fixture.py'])
+                self.assertTrue({'selfcheck_' + s for s in checks.split()} <= set(result))
+                self.assertEqual(native, windows)
+        result, _ = select_checks(suites, ['ddm/recording.py', 'requirements.txt'])
+        self.assertIn('selfcheck_recording_service', result)
+        self.assertTrue(set(suites['regression']['scripts']) <= set(result))
+
+    def test_changed_tests_respect_isolation(self):
+        with patch.object(runner, 'changed_paths', return_value=[
+                'dev/selfcheck_video_danmaku.py', 'dev/selfcheck_pip_picker.py']), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(runner.main(['--changed', 'base', '--plan']), 0)
+            result = json.loads(output.getvalue())
+            self.assertTrue(result['native'])
+            self.assertIn('selfcheck_video_danmaku', result['scripts'])
+            self.assertNotIn('selfcheck_pip_picker', result['scripts'])
 
     def test_shared_scripts_require_the_same_isolation_mode(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -368,7 +421,7 @@ if __name__ == '__main__':
             self.assertEqual([item['exit_code'] for item in json.loads(summary.read_text())], [3, 0])
 
     def test_invalid_or_implicit_live_selection_never_runs(self):
-        for arguments in (['--suite', 'missing'], ['--script', 'missing'],
+        for arguments in (['--suite', 'missing'], ['--suite', 'smoke', '--suite', 'live'], ['--script', 'missing'],
                           ['--suite', 'live'], ['--script', 'check_live_restore'],
                           ['--timeout', '0'], ['--suite', 'offline', '--', 'extra']):
             with self.subTest(arguments=arguments), patch.object(runner.sys, 'platform', 'win32'), \
@@ -429,7 +482,7 @@ if __name__ == '__main__':
         with tempfile.TemporaryDirectory(prefix='ddm runner spaces ') as temp:
             root = Path(temp)
             (root / 'dev/checks').mkdir(parents=True)
-            for name in ('run-checks.cmd', 'run_checks.py'):
+            for name in ('run-checks.cmd', 'run_checks.py', 'checks/selection.py'):
                 shutil.copyfile(runner.ROOT / 'dev' / name, root / 'dev' / name)
             (root / 'dev/checks/suites.json').write_text(json.dumps({
                 'repository': {'mode': 'repository', 'description': 'fixture', 'scripts': []}}), encoding='utf-8')
