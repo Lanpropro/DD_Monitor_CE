@@ -5,7 +5,7 @@ from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QFont, QPainter, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListWidget,
-                              QListWidgetItem, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
+                              QListWidgetItem, QPushButton, QStyle, QStyleOptionViewItem, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from . import motion, theme
 from .corner_geometry import continuous_path
@@ -153,6 +153,24 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+class HelpButton(QPushButton):
+    def __init__(self, nav):
+        super().__init__(nav)
+        self.setProperty('customControlSurface', True)
+        self.setFixedHeight(44)
+        self.setAttribute(Qt.WA_Hover)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, event):
+        view = self.parentWidget().nav
+        option = QStyleOptionViewItem()
+        option.initFrom(self)
+        option.font = view.font()
+        option.rect.setWidth(view.viewport().width())
+        with QPainter(self) as painter:
+            view.itemDelegate().paint_entry(painter, option, 'guide', self.accessibleName())
+
+
 class SettingsNavigation(QWidget):
     EXPANDED_WIDTH = 224
     COMPACT_WIDTH = 58
@@ -197,6 +215,23 @@ class SettingsNavigation(QWidget):
         self.animation.setDuration(200)
         self.animation.setEasingCurve(motion.THEME_WAVE_EASING)
         self.animation.valueChanged.connect(self._set_width)
+
+    def add_guide_entry(self, dialog):
+        entry = HelpButton(self)
+        entry.setAccessibleName('使用指南')
+        entry.setToolTip('使用指南 · 重看新手导览')
+        entry.setAutoDefault(False)
+        divider = QFrame(self)
+        divider.setObjectName('SettingsRelatedDivider')
+        divider.setFixedHeight(1)
+        self.layout().insertWidget(self.layout().indexOf(self.footer), divider)
+        self.layout().insertWidget(self.layout().indexOf(self.footer), entry)
+
+        def request():
+            dialog.setProperty('guideRequested', True)
+            dialog.reject()
+
+        entry.clicked.connect(request)
 
     def heading(self, row):
         for start, end, name in GROUPS:

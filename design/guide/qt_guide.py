@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
                                QPushButton, QVBoxLayout, QWidget)
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1]))
+if not __package__:
+    sys.path.insert(0, str(HERE.parents[1]))
 from ddm import theme
 if __package__:
     from .qt_stage import Stage

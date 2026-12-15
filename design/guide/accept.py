@@ -1,11 +1,10 @@
-"""仅在隔离验收入口装配真实监控室和新手导览。"""
+"""将新手导览连接到监控室的实际控件。"""
 from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPoint, QPropertyAnimation, QRect, Qt, QTimer
-from PySide6.QtGui import QPainter, QRegion
-from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QStyleOptionViewItem, QWidget
+from PySide6.QtGui import QRegion
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QWidget
 from shiboken6 import isValid
 
 from ddm import bili, theme
-from ddm.app import MainWindow
 from .divider import GuideDivider
 from .host_targets import card_position, guide_panel, host_anchors
 from .practice import PracticeRooms
@@ -21,7 +20,7 @@ PRACTICE = {
     'layout': '点这里查看布局预设，选择后会改变当前画面墙。只想看看，点菜单外即可收起。',
     'area2': '这一组可以调整布局、移除选中的画面、统一设置音量和画质，也能打开直播回放与画中画。',
     'clear': '点击垃圾桶图标，打开「移除画面」。打开面板不会关闭直播。只想看看时，点面板外收起即可。',
-    'theme': '点这里切换深浅色，试试哪一种看得更舒服。验收版会保留你的选择，再点一次可以切回。',
+    'theme': '点这里切换深浅色，试试哪一种看得更舒服。会保留你的选择，再点一次可以切回。',
     'settings': '可以打开设置查看播放、画面墙和弹幕选项。关掉设置继续导览，之后也能从「使用指南」重看。',
     'double': '试着双击一张正在直播的主播卡片，直播会在空格中播放。也可以直接点「下一步」。',
     'drag': '把正在直播的主播卡片拖到想看的空格里，松开鼠标即可。也可以直接点「下一步」。',
@@ -58,73 +57,6 @@ PANEL_HINTS = {
 }
 
 
-class HelpButton(QPushButton):
-    def __init__(self, nav):
-        super().__init__(nav)
-        self.setProperty('customControlSurface', True)
-        self.setFixedHeight(44)
-        self.setAttribute(Qt.WA_Hover)
-        self.setCursor(Qt.PointingHandCursor)
-
-    def paintEvent(self, event):
-        view = self.parentWidget().nav
-        option = QStyleOptionViewItem()
-        option.initFrom(self)
-        option.font = view.font()
-        option.rect.setWidth(view.viewport().width())
-        with QPainter(self) as painter:
-            view.itemDelegate().paint_entry(painter, option, 'guide', self.accessibleName())
-
-
-class AcceptanceWindow(MainWindow):
-    guide = None
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.setWindowTitle(self.windowTitle() + '  ·  引导验收版')
-
-    def current_state(self):
-        state = super().current_state()
-        state['guide_step'] = self.state.get('guide_step', '')
-        return state
-
-    def _create_settings_dialog(self, *args, **kwargs):
-        dialog = super()._create_settings_dialog(*args, **kwargs)
-        nav = dialog.navigation
-        entry = HelpButton(nav)
-        entry.setAccessibleName('使用指南')
-        entry.setToolTip('使用指南 · 重看新手导览')
-        entry.setAutoDefault(False)
-        divider = QFrame(nav)
-        divider.setObjectName('SettingsRelatedDivider')
-        divider.setFixedHeight(1)
-        nav.layout().insertWidget(nav.layout().indexOf(nav.footer), divider)
-        nav.layout().insertWidget(nav.layout().indexOf(nav.footer), entry)
-
-        def request():
-            dialog.setProperty('guideRequested', True)
-            dialog.reject()
-
-        def finished():
-            if dialog.property('guideRequested'):
-                QTimer.singleShot(0, self, lambda: self.open_guide(replay=True))
-
-        entry.clicked.connect(request)
-        dialog.finished.connect(finished)
-        return dialog
-
-    def open_guide(self, replay=False):
-        if self._closing or self.guide is not None:
-            return
-        self.hover_preview.stop()
-        self.guide = HostedGuide(self, replay)
-        self.guide.align_to_host()
-        self.guide.show()
-        self.guide.raise_()
-        self.guide.activateWindow()
-        self.guide.setFocus()
-
-
 class HostedGuide(Guide):
     def __init__(self, host, replay):
         self.practice = None
@@ -136,21 +68,24 @@ class HostedGuide(Guide):
         self.screens = dict(SCREENS)
         self.screens.update({
             'login': ('快速设置 · 1 / 2', '登录 B 站账号',
-                      '登录后可以导入关注。登录状态仅保存在验收版，日常版不受影响。',
+                      '登录后可以选择要导入的关注。也可以跳过，稍后再登录。',
                       [('connect', '登录 B 站'), ('invite', '暂不登录')]),
             'import': ('快速设置 · 2 / 2', '导入关注',
                        '可以选几位喜欢的主播放到关注列表里。没人开播时，关注栏会临时显示两位虚拟主播，供你练习。',
                        [('choose', '选择关注'), ('invite', '跳过')]),
             'invite': ('准备就绪', '要看看怎么用吗？',
-                       '可以亲手试试高亮的功能，也可以直接下一步。操作会在验收版生效。没人开播时，可以用虚拟主播练习。',
+                       '可以亲手试试高亮的功能，也可以直接下一步。操作会实际生效。没人开播时，可以用虚拟主播练习。',
                        [('overview', '开始导览  ›'), ('home', '自己探索')]),
         })
         if replay:
             actions = [('overview', '从头观看'), ('login', '快速设置'), ('home', '关闭')]
             self.screens['welcome'] = ('使用指南', '新手导览',
-                                       '可以试用高亮的真实功能，也可以直接下一步。操作会在验收版生效。没人开播时，可以用虚拟主播练习。',
+                                       '可以试用高亮的真实功能，也可以直接下一步。操作会实际生效。没人开播时，可以用虚拟主播练习。',
                                        actions)
+        self.screens['end'] = ('新手导览 · 完成', '准备好开始观看了！',
+                               '以后可以在「设置 → 使用指南」中重看导览。', [('home', '开始使用')])
         super().__init__(host)
+        self.setWindowTitle('使用指南')
         self.divider = GuideDivider(self)
         self.motion_elapsed = QElapsedTimer()
         self.motion_clock = QTimer(self, interval=16, timerType=Qt.PreciseTimer)

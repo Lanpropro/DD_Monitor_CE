@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 os.environ['DDM_NO_SAVE'] = '1'
+os.environ.pop('DDM_SETTINGS_PROCESS', None)
 runpy.run_path('main.py', run_name='bootstrap')
 
 from PySide6.QtCore import QAbstractAnimation, QPoint, QRect, Qt, QTimer
@@ -19,7 +20,8 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QToolButton
 
 from ddm import bili, config, plugins, theme
 from ddm.app import MainWindow
-from .accept import AcceptanceWindow, HelpButton, HostedGuide
+from ddm.settings_navigation import HelpButton
+from .accept import HostedGuide
 
 
 class HostTests(unittest.TestCase):
@@ -41,7 +43,7 @@ class HostTests(unittest.TestCase):
                        'refresh_account', 'sync_danmaku', 'load_room_avatars', 'load_cached_covers',
                        'load_cached_avatars', '_check_startup_update', '_check_startup_plugins'):
             stack.enter_context(patch.object(MainWindow, method))
-        self.win = AcceptanceWindow([], [], state={'plugins_enabled': [], 'user_notice_accepted': True,
+        self.win = MainWindow([], [], state={'plugins_enabled': [], 'user_notice_accepted': True,
                                     'settings': {'close_behavior': 'exit', 'auto_update': False}})
         self.win.setAttribute(Qt.WA_DontShowOnScreen)
         self.win.resize(1160, 760)
@@ -646,6 +648,28 @@ class HostTests(unittest.TestCase):
             self.click('自己探索')
             self.assertIsNone(self.win.guide)
 
+    def test_settings_worker_guide(self):
+        from ddm import settings_process
+        self.g.go('drag')
+        self.g.close()
+        client = self.win._get_settings_process()
+        worker = [sys.executable, ['-m', 'design.guide.test_accept', '--settings-probe']]
+        with patch.object(settings_process, 'worker_command', return_value=worker), \
+                patch.dict(os.environ, DDM_SETTINGS_PROCESS='1'), \
+                patch.object(HostedGuide, 'show', self.show_hidden):
+            try:
+                self.win._open_sidebar_settings()
+                for _ in range(400):
+                    if self.win.guide is not None:
+                        break
+                    QTest.qWait(40)
+                self.assertFalse(client.visible)
+                self.assertIsNotNone(self.win.guide)
+                self.assertTrue(any(b.text() == '继续上次' for b in self.win.guide.findChildren(QPushButton)))
+            finally:
+                client.stop()
+                client.finish()
+
     def test_settings_resume(self):
         self.g.go('drag')
         QTest.keyClick(self.g, Qt.Key_Escape)
@@ -741,7 +765,11 @@ def startup_probe(directory):
     shutil.copyfile('main.py', entry)
     config.REPO = str(root)
     plugins.DEFAULT_PLUGINS_DIR = str(root / 'plugins_user')
-    sys.argv = [str(entry), '--guide-accept']
+    isolated = '--isolated' in sys.argv
+    sys.argv = [str(entry)] + (['--guide-accept'] if isolated else [])
+    expected = root / 'work/guide-profile' if isolated else root
+    config.DATA_ROOT = str(root)
+    config.CONFIG_PATH = str(root / 'utils/config.json')
     os.environ.pop('DDM_NO_SAVE', None)
     sys.addaudithook(lambda event, args: require_local_network(event, args, []))
     phase = 'second' if (root / 'first').exists() else 'first'
@@ -758,7 +786,8 @@ def startup_probe(directory):
 
         def verify():
             try:
-                assert Path(config.CONFIG_PATH) == root / 'work/guide-profile/utils/config.json'
+                assert Path(config.CONFIG_PATH) == expected / 'utils/config.json'
+                assert ('引导验收版' in host.windowTitle()) == isolated
                 assert host.state['user_notice_accepted']
                 if phase == 'first':
                     assert host.guide.page == 'welcome'
@@ -774,22 +803,40 @@ def startup_probe(directory):
         QTimer.singleShot(250, host, verify)
 
     with patch.object(user_notice.UserNoticeDialog, 'exec', notice), \
-            patch.object(AcceptanceWindow, 'show_initial_maximized', show), \
+            patch.object(config, 'initialize_paths'), \
+            patch('ddm.app_notices.AppNotices.check_official_announcement'), \
+            patch.object(MainWindow, 'show_initial_maximized', show), \
             patch.object(HostedGuide, 'show', HostTests.show_hidden):
         runpy.run_path(str(entry), run_name='__main__')
 
 
 class StartupTests(unittest.TestCase):
     def test_two_launches(self):
+        self.check_launches('--isolated')
+
+    def test_normal_startup(self):
+        self.check_launches()
+
+    def check_launches(self, *options):
         with TemporaryDirectory() as temp:
             for phase in ('first', 'second'):
-                result = subprocess.run([sys.executable, '-m', 'design.guide.test_accept', '--boot', temp],
+                result = subprocess.run([sys.executable, '-m', 'design.guide.test_accept', '--boot', temp, *options],
                                         capture_output=True, timeout=50)
                 self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace')[-1000:])
                 self.assertTrue((Path(temp) / phase).exists())
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--settings-probe']:
+        from ddm import settings_process, settings_worker
+
+        def click_guide(dialog):
+            dialog.setAttribute(Qt.WA_DontShowOnScreen)
+            dialog.show()
+            QTimer.singleShot(0, dialog.findChild(HelpButton).click)
+
+        with patch.object(settings_process, '_activate_dialog', click_guide):
+            sys.exit(settings_worker.run_worker())
     if sys.argv[1:2] == ['--boot']:
         startup_probe(sys.argv[2])
     unittest.main(verbosity=2)

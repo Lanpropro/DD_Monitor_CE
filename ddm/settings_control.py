@@ -56,6 +56,10 @@ class SettingsControl:
                                        video.super_chat_overlay.presentation)
         return context
 
+    def replay_guide(self):
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self.host, lambda: self.host.open_guide(replay=True))
+
     def get_settings_process(self):
         host = self.host
         if getattr(host, "_settings_process", None) is None:
@@ -66,6 +70,7 @@ class SettingsControl:
             host._settings_process.autoSaveRequested.connect(lambda message: handle_request(host, message))
             host._settings_process.hostRequest.connect(host._settings_host_request)
             host._settings_process.closed.connect(host._close_settings_host)
+            host._settings_process.guideRequested.connect(self.replay_guide)
             host._settings_process.reopenRequested.connect(host._open_sidebar_settings)
             host._settings_process.occlusionChanged.connect(self._sync_settings_occlusion)
             host._settings_process.failed.connect(lambda message: host._show_notice(
@@ -154,6 +159,9 @@ class SettingsControl:
                                 **({'hosted': True} if hosted else {}))
         from .settings_process import host_layout_context
         dialog.set_host_layout(**host_layout_context(host))
+        if not hosted:
+            dialog.navigation.add_guide_entry(dialog)
+            dialog.finished.connect(lambda: self.replay_guide() if dialog.property('guideRequested') else None)
 
         def page_created(index, widget):
             key = dialog.PAGES[index][0]
