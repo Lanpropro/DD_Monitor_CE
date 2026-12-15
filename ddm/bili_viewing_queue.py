@@ -52,6 +52,10 @@ class ViewingQueue:
     def select(self, order, rooms, tasks, strategy, now):
         # A missing key is pending. A known negative result is safe to skip.
         self.retry_after = {rid: until for rid, until in self.retry_after.items() if now < until}
+        for rid in tuple(self.retry_after):
+            progress = tasks.get(rid)
+            if progress and progress.watch and progress.watch.complete:
+                del self.retry_after[rid]
         candidates = {}
         for rid in order:
             if rid in self.retry_after or not (rooms[rid] or rid == self.active):

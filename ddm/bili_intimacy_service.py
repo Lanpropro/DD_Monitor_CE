@@ -298,6 +298,9 @@ class BiliIntimacyService:
                 slots -= 1
             if entry.retry_at is not None:
                 tasks[rid] = None
+            elif rid != active and (entry.loading or entry.refresh_pending):
+                # A queued read can still be waiting for one of the two load slots.
+                continue
             elif progress is not None and not stale:
                 tasks[rid] = progress
         return tasks

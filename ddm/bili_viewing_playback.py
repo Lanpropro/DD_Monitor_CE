@@ -209,9 +209,6 @@ class BiliViewingPlayback:
         self.added.clear()
         refresh.update(rid for rid, until in self.queue.retry_after.items() if now >= until)
         tasks = service.watch_tasks(list(rooms), previous, cookies, refresh)
-        if (not previous and self.host.settings.get('bili_viewing_order') == 'remaining'
-                and any(rid not in tasks for rid in rooms)):
-            return None
         order = self.queue.ordered(self.host, rooms, tasks)
         strategy = self.host.settings.get('bili_viewing_strategy')
         selected = self.queue.select(order, rooms, tasks, strategy, now)
@@ -221,6 +218,10 @@ class BiliViewingPlayback:
             if (task and task.current is not None and task.limit is not None
                     and self._stalled(selected, task, service, cookies, now)):
                 selected = self.queue.select(order, rooms, tasks, strategy, now)
+        if (selected != previous and self.host.settings.get('bili_viewing_order') == 'remaining'
+                and any(rid not in tasks for rid in rooms)):
+            self.queue.active = None
+            return None
         if selected and selected != previous and previous is not None:
             fresh = service.watch_tasks([selected], None, cookies)
             if not fresh.get(selected) or fresh[selected] != tasks[selected]:

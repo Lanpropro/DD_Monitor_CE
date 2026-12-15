@@ -321,6 +321,31 @@ class ViewingPlaybackTests(unittest.TestCase):
             self.viewing.tick()
             self.assertEqual(self.viewing.recovery.retry_at, 15)
 
+    def test_completed_cooldown_does_not_wake_an_idle_queue(self):
+        self.tile()
+        self.tasks['101'] = self.watch(10)
+        self.viewing.configure(True, 'all')
+        self.viewing.tick()
+        self.viewing.queue.retry_after['101'] = playback.monotonic() + 600
+        self.viewing.tick()
+        self.assertNotIn('101', self.viewing.queue.retry_after)
+        self.thread.assert_not_called()
+
+    def test_remaining_order_waits_for_refresh_when_current_finishes(self):
+        self.host.settings['bili_viewing_order'] = 'remaining'
+        for rid in self.tasks:
+            self.tile(rid)
+        self.viewing.configure(True, 'all')
+        self.viewing.tick()
+        self.assertIn('101', self.viewing.sessions)
+        self.tasks['101'] = self.watch(10)
+        del self.tasks['103']
+        self.viewing.tick()
+        self.assertFalse(self.viewing.sessions)
+        self.tasks['103'] = self.watch(9)
+        self.viewing.tick()
+        self.assertIn('103', self.viewing.sessions)
+
     def test_main_skips_queue_but_refreshes_on_heartbeat(self):
         self.tile()
         self.host.bili_intimacy.watch_tasks = Mock()

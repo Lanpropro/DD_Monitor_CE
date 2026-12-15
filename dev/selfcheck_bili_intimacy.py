@@ -481,6 +481,29 @@ class IntimacyServiceTests(unittest.TestCase):
             self.service.tick()
             self.assertEqual(len(self.threads), 1)
 
+    def test_waiting_snapshots_are_unavailable_throughout_batched_manual_refresh(self):
+        order = ['101', '102', '103', '104']
+        for rid in order:
+            self.add_tile(rid, int(rid), overlay=False)
+        self.service.configure(True)
+        def poll():
+            return self.service.watch_tasks(order, '101', self.cookies)
+        with patch.object(service_module, 'fetch_progress', return_value=lit_progress()):
+            for n in (0, 2):
+                poll()
+                self.finish(n)
+                self.finish(n + 1)
+            self.assertEqual(set(poll()), set(order))
+        self.service.refresh_queue()
+        with patch.object(service_module, 'fetch_progress', return_value=DONE_PROGRESS):
+            self.assertEqual(set(poll()), {'101'})
+            self.finish(4)
+            self.finish(5)
+            self.assertEqual(set(poll()), {'101', '102'})
+            self.finish(6)
+            self.finish(7)
+            self.assertTrue(all(p.watch.complete for p in poll().values()))
+
     def test_unlit_rechecks_end_then_sidebar_refresh_wakes_idle_queue(self):
         self.add_tile(overlay=False)
         self.service.configure(True)
