@@ -453,9 +453,7 @@ class SourcePicker(QWidget):
         if self.mix_button.isChecked():
             self._choose_mixed(tile)
             return
-        if self.mix.selected:
-            self.mix.selected = ()
-            self.controller.wall.window().sync_danmaku()
+        self.mix.selected = ()
         self.controller.choose_source(self.panel, tile)
         self.refresh()
         if self.controller.target(self.panel) is tile:
@@ -477,8 +475,7 @@ class SourcePicker(QWidget):
         else:
             extras.append(room_id)
         self.mix.selected = tuple(extras)
-        if primary is not current:
-            self.controller.choose_source(self.panel, primary)
+        self.controller.choose_source(self.panel, primary, mixed=True)
         self.controller.wall.window().sync_danmaku()
 
     def choose_send_target(self, room_id):

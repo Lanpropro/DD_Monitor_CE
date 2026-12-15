@@ -69,6 +69,9 @@ class DanmakuLifecycle:
             picker = panel.source_picker
             room = targets.get(panel)
             if room is None:
+                # Hidden members of a merged pane lose unavailable sources along with the leader.
+                if picker.mix.selected and panel in panes.panels.values():
+                    picker.mix.retain_available(picker.available_rooms())
                 picker.mix.active = ()
                 continue
             room_id = str(room.get('room_id') or '')

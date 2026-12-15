@@ -290,13 +290,23 @@ class PaneDanmaku:
         previous = set(self.rendered())
         bindings = self.bindings()
         areas = []
+        primary_ids = {}
+        available = None
         for cell, panel in self.panels.items():
             if cell not in rectangles:
                 continue
             tile = self.target(panel)
             room = str(tile.room.get('room_id') or '') if tile is not None else ''
+            primary_ids[cell] = room
+            # Subscriptions refresh after layout and hidden members have no active rooms.
+            rooms = {room} if room else set()
+            selected = panel.source_picker.mix.selected
+            if selected:
+                if available is None:
+                    available = panel.source_picker.available_rooms()
+                rooms.update(available.keys() & selected)
             binding = bindings.get(cell)
-            merge_key = binding if isinstance(binding, UnassignedGroup) else room
+            merge_key = frozenset(rooms) or (binding if isinstance(binding, UnassignedGroup) else None)
             areas.append(([cell], QRect(rectangles[cell]), merge_key))
         gap = self.wall.grid.spacing() if gap is None else gap
         join_adjacent_panes(areas, rectangles, gap, main_cells=self.sources.main_cells())
@@ -305,11 +315,10 @@ class PaneDanmaku:
         for cell, rect in rectangles.items():
             if cell in self.panels:
                 self.wall_widget(self.panels[cell]).setGeometry(rect)
-        for cells, rect, merge_key in areas:
+        for cells, rect, _ in areas:
             # Keep an existing message document when an adjacent pane is added.
-            room = merge_key if isinstance(merge_key, str) else ''
             keeping = [cell for cell in cells if self.panels[cell] in previous and
-                       getattr(self.panels[cell], '_linked_room_id', '') == room]
+                       getattr(self.panels[cell], '_linked_room_id', '') == primary_ids[cell]]
             docked = next((cell for cell in cells if self.panels[cell] is self._docking_panel), None)
             leader = (docked if docked is not None else
                       max(keeping or cells, key=lambda cell: (rectangles[cell].bottom(), rectangles[cell].right())))
@@ -347,6 +356,10 @@ class PaneDanmaku:
             if panel not in self.panels.values() and panel in self.floating and panel not in unavailable:
                 self._detach_window(panel)
             if panel not in self.panels.values() and panel not in self.floating:
+                # Recycled widgets no longer own a cell's room selection.
+                mix = panel.source_picker.mix
+                mix.selected = mix.active = ()
+                mix.send_room_id = ''
                 panel.hide()
 
     def _install_panel_menu(self, panel):
@@ -657,6 +670,8 @@ class PaneDanmaku:
                               and bindings[cell] is previous[cell]), None)
             if remaining is not None:
                 # Keep the visible message document when the clicked part was its original cell.
+                # The surviving cell may use a different primary for the same room set.
+                panel.source_picker.mix.selected = self.panels[remaining].source_picker.mix.selected
                 self.panels[remaining] = self.panels.pop(leader)
         self.settings[wall.layout_id] = dict(bindings)
         self.sources.main_cells().intersection_update(bindings)
@@ -806,8 +821,20 @@ class PaneDanmaku:
             return
         self.choose_source(panel, source)
 
-    def choose_source(self, panel, source):
-        if source != -1 and not is_live_danmaku_source(source.room):
+    def _sync_group_selection(self, panel, source):
+        # A merged pane has one visible picker, even if its cells had different primaries.
+        cell = self.panel_cell(panel)
+        members = [self.panels[i] for i in self.cells_for(cell)] if cell is not None else [panel]
+        extras = panel.source_picker.mix.selected if source != -1 else ()
+        for member in members:
+            member.source_picker.mix.selected = extras
+        return members
+
+    def choose_source(self, panel, source, *, mixed=False):
+        if source not in (None, -1) and not is_live_danmaku_source(source.room):
+            return
+        members = self._sync_group_selection(panel, source)
+        if mixed and all(self.target(member) is source for member in members):
             return
         floating = self.floating.get(panel)
         if floating is not None and (floating.cell is None or floating.released):
@@ -830,6 +857,7 @@ class PaneDanmaku:
         changed_floats = set()
         docked_floats = {}
         for panel in targets:
+            self._sync_group_selection(panel, source)
             floating = self.floating.get(panel)
             if floating is not None and (floating.cell is None or floating.released):
                 if floating.source != source:
