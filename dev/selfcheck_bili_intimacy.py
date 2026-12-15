@@ -70,6 +70,25 @@ UNLIT_PROGRESS = IntimacyProgress(
 
 
 class IntimacyParsingTests(unittest.TestCase):
+    def test_my_medals_reads_pages_and_preserves_unlit_members(self):
+        def page(number, items):
+            return dict(code=0, data=dict(items=items, page_info=dict(cur_page=number, total_page=2)))
+        pages = [page(1, [dict(roomid=101, is_lighted=0)]),
+                 page(2, [dict(roomid='102', is_lighted='1'), dict(roomid=0, is_lighted=1)])]
+        with patch.object(intimacy, 'request_json', side_effect=pages) as request:
+            self.assertEqual(intimacy.fetch_my_medals({'SESSDATA': 'fixture'}, lambda: False),
+                             {'101': False, '102': True})
+            self.assertEqual([call.kwargs['params']['page'] for call in request.call_args_list], [1, 2])
+        with patch.object(intimacy, 'request_json', side_effect=[pages[0], dict(code=-101)]):
+            with self.assertRaises(intimacy.LoginRequired):
+                intimacy.fetch_my_medals({'SESSDATA': 'fixture'}, lambda: False)
+        with patch.object(intimacy, 'request_json', return_value=dict(code=0, data={})):
+            with self.assertRaises(IntimacyError):
+                intimacy.fetch_my_medals({'SESSDATA': 'fixture'}, lambda: False)
+        with patch.object(intimacy, 'request_json') as request:
+            self.assertEqual(intimacy.fetch_my_medals({'SESSDATA': 'fixture'}, lambda: True), {})
+            request.assert_not_called()
+
     def test_watch_duration_parses_minutes_not_rounds(self):
         for title, expected in [('观看直播满 8 分钟', 8), ('每日 5 轮', 15), ('0分钟', 15)]:
             info = parse_medal_info({'is_lighted': 1, 'task_info': [

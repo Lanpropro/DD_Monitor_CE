@@ -327,7 +327,7 @@ SelectControl由组合框继续持有唯一模型和选中值，关闭时仅绘�
 
 播放状态浮标（LIVE/时长/标题/加载提示/暂停图标）集中在 `ddm/playback_badges.py`，只依赖 Qt、主题与 `BadgeSurface`，不依赖播放器、Tile、WallGrid 或 Sidebar。Windows 上可见的原生 `TitleBadge` 只通过 `BadgeSurface` 上传透明图层，避免同一标题在 Qt 窗口底图重复绘制。控件快照仍单独绘制标题。`PauseIndicator` 是静态透明图形，保留 Tile 原有状态驱动与鼠标穿透。`ddm/widgets.py` 兼容导出旧类名、尺寸常量与字体辅助入口；加载动画生命周期不变。顶部的第二行亲密度任务由 `ddm/bili_intimacy_bar.py` 绘制，沿用顶部控制层的显隐和原生叠层，不参与标题浮标布局；`ddm/bili_intimacy_service.py` 按当前可见的 B 站格在后台读取任务，`ddm/bili_intimacy.py` 负责非官方任务的解析、单请求点赞和错误映射。该行只在 B 站观看时长上报开启时启用，点赞仍由用户点击触发。
 
-`ddm/settings_viewing.py` 负责「全部」模式的排序、切换方式与优先名单。范围切换或说明换行时，常规页在下一次事件处理中重算选项高度，仅刷新「B 站直播」卡片，滚动范围随内容变化。`ddm/bili_viewing_queue.py` 保留上墙次序、当前轮基准和已轮过的房间，仅依据任务快照选出一个房间。`ddm/bili_viewing_playback.py` 在主线程采样播放状态，等待旧工作线程退出后再打开下一路，进房及心跳仍由 `ddm/bili_viewing.py` 负责。工作线程只累计成功回执并向播放协调器报告错误。协调器在 Qt 主线程处理防抖、退避、有效播放时间与无增长复查，任务服务按心跳、开播、侧栏手动刷新和跨日事件合并请求。队列与悬停任务行共用 `ddm/bili_intimacy_service.py` 的异步读取和缓存，账号或北京时间日期变化时丢弃旧结果。
+`ddm/settings_viewing.py` 负责「全部」模式的排序、切换方式与优先名单。名单按需发起粉丝牌查询，`ddm/streamer_settings_catalog.py` 在宿主后台调用 `ddm/bili_intimacy.py` 分页读取，设置进程仅接收关注房间 ID 和点亮状态。结果按请求标识匹配，只在本次名单窗口内复用。范围切换或说明换行时，常规页在下一次事件处理中重算选项高度，仅刷新「B 站直播」卡片，滚动范围随内容变化。`ddm/bili_viewing_queue.py` 保留上墙次序、当前轮基准和已轮过的房间，仅依据任务快照选出一个房间。`ddm/bili_viewing_playback.py` 在主线程采样播放状态，等待旧工作线程退出后再打开下一路，进房及心跳仍由 `ddm/bili_viewing.py` 负责。工作线程只累计成功回执并向播放协调器报告错误。协调器在 Qt 主线程处理防抖、退避、有效播放时间与无增长复查，任务服务按心跳、开播、侧栏手动刷新和跨日事件合并请求。队列与悬停任务行共用 `ddm/bili_intimacy_service.py` 的异步读取和缓存，账号或北京时间日期变化时丢弃旧结果。
 
 多画面画中画由 `ddm/picture_in_picture.py` 管理全局入口、选流与独立小窗，WallGrid复用原播放格及共享弹幕层。说明见 `docs/features/picture-in-picture.md`，隔离回归为 `dev/selfcheck_picture_in_picture.py`。
 

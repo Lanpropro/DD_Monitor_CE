@@ -193,6 +193,32 @@ def _live_headers(room_id=None) -> dict:
     return {**bili.HEADERS, 'Origin': LIVE_ORIGIN, 'Referer': referer}
 
 
+def fetch_my_medals(cookies, cancelled):
+    """Return owned room IDs and lighting state, including offline anchors."""
+    medals = {}
+    for page in range(1, 101):
+        if cancelled():
+            return {}
+        payload = request_json(
+            'intimacy', requests.get, 'https://api.live.bilibili.com/xlive/app-ucenter/v1/user/GetMyMedals',
+            params={'page': page, 'page_size': 10}, headers=_live_headers(), cookies=cookies, timeout=10)
+        data = _checked_data(payload, '读取粉丝牌')
+        items, info = data.get('items'), data.get('page_info')
+        if not isinstance(items, list) or not isinstance(info, dict):
+            raise IntimacyError('粉丝牌列表格式异常')
+        if int(info['cur_page']) != page or int(info['total_page']) < 0:
+            raise IntimacyError('粉丝牌页码异常')
+        for item in items:
+            rid = str(item.get('roomid', ''))
+            if rid.isdigit() and int(rid) > 0:
+                if item.get('is_lighted') not in (0, 1, '0', '1'):
+                    raise IntimacyError('无法确认粉丝牌状态')
+                medals[rid] = _flag(item['is_lighted'])
+        if page >= int(info['total_page']):
+            return medals
+    raise IntimacyError('粉丝牌列表未读取完整')
+
+
 def fetch_progress(target_uid: int, cookies: dict | None = None, *,
                    timeout: float = 10) -> IntimacyProgress:
     """Read the logged-in account's current daily intimacy tasks for an anchor."""

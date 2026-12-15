@@ -16,11 +16,14 @@ class SettingsControl:
         from .streamer_settings_catalog import room_choices
         return room_choices(self.host)
 
-    def request_streamer_quality(self, room_id, reply):
+    def _catalog(self):
         if getattr(self, '_streamer_catalog', None) is None:
             from .streamer_settings_catalog import StreamerSettingsCatalog
             self._streamer_catalog = StreamerSettingsCatalog(self.host)
-        self._streamer_catalog.request(room_id, reply)
+        return self._streamer_catalog
+
+    def request_streamer_quality(self, room_id, reply):
+        self._catalog().request(room_id, reply)
 
     def _open_process(self, page):
         host = self.host
@@ -99,6 +102,16 @@ class SettingsControl:
     def settings_host_request(self, message):
         host = self.host
         if getattr(host, '_closing', False):
+            return
+        if message['kind'] == 'viewing-medals':
+            client = host._settings_process
+            token = message.get('token')
+            if isinstance(token, str) and token:
+                def send_medals(medals, error):
+                    if client.visible and not client.closing:
+                        client._send({'kind': 'viewing-medals-result', 'token': token,
+                                      'medals': medals, 'error': error})
+                self._catalog().request_medals(send_medals)
             return
         if message['kind'] == 'streamer-quality':
             room_id, token = message.get('room_id'), message.get('token')
@@ -181,6 +194,16 @@ class SettingsControl:
 
             self.request_streamer_quality(room_id, reply)
 
+        def request_medals(token):
+            from shiboken6 import isValid
+
+            def reply(medals, error):
+                if isValid(dialog):
+                    dialog.medalsReady.emit(token, medals, error)
+
+            self._catalog().request_medals(reply)
+
+        dialog.medalsRequested.connect(request_medals)
         dialog.streamerQualityRequested.connect(request_streamer_quality)
         dialog.updatesViewed.connect(host._remember_updates)
         dialog.appearanceChanged.connect(host.set_appearance)

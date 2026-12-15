@@ -1,4 +1,4 @@
-"""Host-side followed-room snapshot and asynchronous platform quality lookup."""
+"""Host-side followed rooms, platform quality and Bilibili medal lookup."""
 from PySide6.QtCore import QObject
 
 from .images import room_avatar_path
@@ -68,9 +68,39 @@ class StreamerSettingsCatalog(QObject):
             from .bili import room_quality_options
             return native_quality_options(room_quality_options(room_id, codec))
 
+        self._start(room_id, load, reply)
+
+    def request_medals(self, reply):
+        from . import bili
+        from .bili_intimacy import fetch_my_medals, LoginRequired
+
+        cookies = bili._cookies()
+        if not cookies.get('SESSDATA'):
+            reply({}, '请先登录 B 站再筛选粉丝牌')
+            return
+
+        def load(cancelled, _progress):
+            try:
+                return fetch_my_medals(cookies, lambda: cancelled() or bili._cookies() != cookies), ''
+            except LoginRequired:
+                return {}, 'B 站登录已失效，请重新登录'
+
+        def deliver(result, error):
+            if bili._cookies() != cookies:
+                reply({}, '登录状态已变化，请重新筛选')
+            elif error:
+                reply({}, error)
+            else:
+                medals, message = result
+                followed = {str(room['room_id']) for room in self.host.sidebar.rooms()}
+                reply({rid: lit for rid, lit in medals.items() if rid in followed}, message)
+
+        self._start(None, load, deliver)
+
+    def _start(self, room_id, load, reply):
         task = OnlineTask(load, None, self)
         self.tasks[task] = (room_id, [reply])
-        host._platform_info_running.add(task)
+        self.host._platform_info_running.add(task)
         task.succeeded.connect(self._loaded)
         task.failed.connect(self._failed)
         task.finished.connect(self._finished)
@@ -82,7 +112,10 @@ class StreamerSettingsCatalog(QObject):
 
     def _failed(self, payload):
         task, _error = payload
-        self._deliver(task, [], '画质读取失败，重新展开可重试')
+        if self.tasks[task][0] is None:
+            self._deliver(task, {}, '粉丝牌读取失败，请重新筛选')
+        else:
+            self._deliver(task, [], '画质读取失败，重新展开可重试')
 
     def _deliver(self, task, options, error):
         if not self.host._closing:

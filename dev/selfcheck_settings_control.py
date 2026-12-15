@@ -35,6 +35,7 @@ class Dialog(QObject):
     PAGE_INDEX = {key: index for index, (key, _) in enumerate(PAGES)}
     pageCreated = Signal(int, object)
     streamerQualityRequested = Signal(str, str)
+    medalsRequested = Signal(str)
     updatesViewed = Signal(dict)
     appearanceChanged = Signal(str)
     occlusionChanged = Signal()
@@ -237,6 +238,26 @@ class SettingsControlTests(unittest.TestCase):
         rooms = self.host.settings_control.streamer_rooms()
         self.assertEqual((rooms['1002']['folder_id'], rooms['1002']['folder_order']), ('music', 0))
         self.assertEqual((rooms['1001']['folder'], rooms['1001']['folder_order']), ('关注', 1))
+
+    def test_medals_read_on_demand_without_passing_account_to_settings(self):
+        host = self.host
+        host._platform_info_running = set()
+        client = host._settings_process = Mock(visible=True, closing=False)
+        host.sidebar.rooms = lambda: [{'room_id': '101'}, {'room_id': '102'}]
+        message = {'kind': 'viewing-medals', 'token': 'fixture'}
+        with patch('ddm.bili._cookies', return_value={}):
+            host.settings_control.settings_host_request(message)
+        self.assertIn('登录', client._send.call_args.args[0]['error'])
+        with patch('ddm.bili._cookies', return_value={'SESSDATA': 'secret'}), \
+                patch('ddm.bili_intimacy.fetch_my_medals', return_value={'101': False, '999': True}):
+            host.settings_control.settings_host_request(message)
+            for _ in range(100):
+                if not host._platform_info_running:
+                    break
+                QTest.qWait(10)
+        self.assertFalse(host._platform_info_running)
+        self.assertEqual(client._send.call_args.args[0], {
+            'kind': 'viewing-medals-result', 'token': 'fixture', 'medals': {'101': False}, 'error': ''})
 
     def test_streamer_quality_reads_platform_in_worker_and_reuses_visible_tiers(self):
         host = self.host
