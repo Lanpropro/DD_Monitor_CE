@@ -114,6 +114,40 @@ class SystemTrayTests(unittest.TestCase):
         dialog.remember.isChecked.return_value = remember
         return patch.object(system_tray, 'CloseWindowDialog', return_value=dialog)
 
+    def test_close_choice_rows_and_contrast(self):
+        from ddm import theme
+
+        self.addCleanup(theme.apply, theme.mode())
+        self.addCleanup(theme.configure_appearance, {'appearance_font_size': theme.FONT_CONTROL})
+        for mode, size in (('dark', 13), ('light', 13), ('light', 20)):
+            theme.configure_appearance({'appearance_font_size': size})
+            theme.apply(mode)
+            dialog = system_tray.CloseWindowDialog()
+            dialog.show()
+            dialog.resize(1, 1)
+            self.app.processEvents()
+            detail = dialog.findChild(QObject, 'NavSub')
+            text = detail.palette().windowText().color()
+            background = dialog.palette().window().color()
+            self.assertGreater(abs(text.lightness() - background.lightness()), 100)
+            self.assertEqual(len(detail.text().splitlines()), 2)
+            self.assertGreaterEqual(detail.width(), detail.sizeHint().width())
+            self.assertGreaterEqual(detail.height(), detail.sizeHint().height())
+            remember = dialog.remember.geometry()
+            hide, leave = dialog.hide_button.geometry(), dialog.exit_button.geometry()
+            self.assertEqual(remember.left(), detail.x())
+            self.assertGreater(remember.top(), detail.geometry().bottom())
+            self.assertGreater(hide.top(), remember.bottom())
+            self.assertEqual(hide.left(), detail.x())
+            self.assertEqual(leave.right(), detail.geometry().right())
+            self.assertEqual(hide.top(), leave.top())
+            self.assertEqual(hide.height(), leave.height())
+            self.assertEqual(hide.width(), leave.width())
+            self.assertGreater(leave.left(), hide.right())
+            self.assertTrue(dialog.hide_button.isDefault())
+            dialog.reject()
+            dialog.deleteLater()
+
     def test_dialog_buttons_and_default_settings(self):
         self.assertEqual(config.DEFAULT_SETTINGS['close_behavior'], 'ask')
         for action in ('tray', 'exit'):
