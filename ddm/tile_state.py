@@ -151,6 +151,7 @@ class TileState:
         host = self.host
         if settings is not None:
             host._video_danmaku_global_settings = dict(settings)
+            host.video_danmaku.surface_control.set_obs_capture(settings.get('danmaku_obs_capture') is True)
         effective = {**host._video_danmaku_global_settings, **(host.video_danmaku_overrides or {})}
         host.video_danmaku.apply_settings(effective)
         menu = host._danmaku_settings_menu

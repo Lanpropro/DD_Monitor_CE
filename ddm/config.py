@@ -176,6 +176,7 @@ DEFAULT_SETTINGS = {
     "danmaku_font": "",       # 空 = 弹幕栏使用微软雅黑 UI，画面弹幕使用内置思源黑体
     "danmaku_font_size": 13,  # 弹幕字号（面板上也能拖滑块实时改）
     "danmaku_font_slider_visible": False,
+    "danmaku_obs_capture": False,
     "danmaku_emoticon_scale": 100,
     "danmaku_official_emoticon_scale": 100,
     "danmaku_emoticon_scales_linked": True,

@@ -308,7 +308,7 @@ class VideoDanmaku(BadgeSurface):
         self._sync_visible()
 
     def set_native_video(self, native: bool, *, allow_quick: bool = True, per_pixel: bool = False) -> None:
-        """Select the backing surface before the overlay is first shown."""
+        """Select the backing surface with motion stopped."""
         was_quick = self._quick_requested
         self.native_video = bool(native)
         self.native_alpha = per_pixel and self._native_layered()
@@ -472,11 +472,7 @@ class VideoDanmaku(BadgeSurface):
         if lane is None:
             return False  # 满轨道时丢弃，不积压过时的弹幕。
         if self._quick_requested and self._quick_layer is None:
-            tile = self.parentWidget()
-            wall = tile.parentWidget() if tile is not None else None
-            ensure_layer = getattr(wall, "ensure_quick_danmaku_layer", None)
-            if ensure_layer is not None:
-                self.attach_quick_layer(ensure_layer())
+            self.surface_control.ensure_quick_layer()
         comment = _Comment(image, float(self.width()), lane, speed, text, color, runs,
                            self_sent=self_sent, message=str(event.get('text') or ''), event=dict(event))
         comment.raster_key = key

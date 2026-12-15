@@ -19,7 +19,7 @@ from PySide6.QtGui import QColor, QCursor, QImage, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
 from PySide6.QtTest import QTest
 
-from ddm import config, theme
+from ddm import theme
 from ddm.auto_quality import AUTO_QUALITY
 from ddm.app import MainWindow
 from ddm.player import TilePlayer
@@ -170,6 +170,9 @@ def check_raster_fallback(app):
         owner.show()
         settle(app, .05)
         assert not overlay._quick_requested and overlay.mask() == region
+        overlay.surface_control.set_obs_capture(True)
+        overlay.surface_control.set_obs_capture(False)
+        assert not overlay._quick_requested and overlay.mask() == region
         user32 = ctypes.windll.user32
         user32.GetLayeredWindowAttributes.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD),
                                                     ctypes.POINTER(wintypes.BYTE), ctypes.POINTER(wintypes.DWORD)]
@@ -210,17 +213,28 @@ def check_quick_controller_surface(tile):
             gdi32.DeleteObject(client_region)
 
 
+def caption_images(tile):
+    # Inspect the actual child-window uploads. QWidget.grab() on a native
+    # TitleBadge can crash Qt while inspecting the redirected paint device.
+    images = []
+    for badge in (tile.stream_badge, tile.title_badge):
+        with patch.object(badge, '_copy_layered_pixels', wraps=badge._copy_layered_pixels) as upload:
+            badge._paint_layered()
+            upload.assert_called_once()
+            images.append(upload.call_args.args[0])
+    return images
+
+
 def check_quick_toggle_badges(tile):
     visible = tile._overlay_visible
     tile.set_controls_visible(True)
-    badges = (tile.stream_badge, tile.title_badge, tile.controls)
-    images = [badge.grab().toImage() for badge in badges]
+    images = caption_images(tile) + [tile.controls.grab().toImage()]
     try:
         for _ in range(3):
             tile.video_danmaku.set_enabled(False)
             tile.video_danmaku.set_enabled(True)
             check_quick_controller_surface(tile)
-            assert images == [badge.grab().toImage() for badge in badges], \
+            assert images == caption_images(tile) + [tile.controls.grab().toImage()], \
                 'Opening Quick danmaku must not darken badge backgrounds or lose caption glyphs'
     finally:
         tile.set_controls_visible(visible)
@@ -237,7 +251,7 @@ def check_native_swap_submission(app, owner, layer):
     first._control_hover_timer.stop()
     first._controls_hide_timer.stop()
     settle(app)
-    caption_images = [badge.grab().toImage() for badge in (first.stream_badge, first.title_badge)]
+    before = caption_images(first)
     submitted = []
     original = layer.set_group_geometry
     user32 = ctypes.windll.user32
@@ -277,7 +291,7 @@ def check_native_swap_submission(app, owner, layer):
                     tiles[1].video_danmaku._quick_group} <= set(submitted)
             assert not layer.window._move_regions, 'Fresh frames must restore all moved groups'
             assert live_repaint.called and title_repaint.called, 'Moved captions must request a fresh native repaint'
-            assert caption_images == [badge.grab().toImage() for badge in (first.stream_badge, first.title_badge)], \
+            assert before == caption_images(first), \
                 'Caption glyphs and backgrounds must remain intact after native moves'
     finally:
         first.set_controls_visible(overlay_visible)
@@ -347,13 +361,11 @@ def main():
                        for player in players), "本地 libmpv 测试视频必须持续播放"
             assert window.wall._quick_danmaku_layer is None, "无弹幕消息时不应创建 Quick 窗口"
 
+            window.settings.update(video_danmaku_scale=False, video_danmaku_size=32,
+                                   video_danmaku_area=100, video_danmaku_opacity=100)
+            window.apply_danmaku_settings()
             for index, tile in enumerate(window.wall.tiles):
                 overlay = tile.video_danmaku
-                overlay.apply_settings(dict(config.DEFAULT_SETTINGS,
-                                            video_danmaku_scale=False,
-                                            video_danmaku_size=32,
-                                            video_danmaku_area=100,
-                                            video_danmaku_opacity=100))
                 if index == 0:
                     emote_url = "https://example.invalid/quick-emote.png"
                     emote = QPixmap(32, 16)
@@ -387,6 +399,24 @@ def main():
             target = window.wall.tiles[0]
             overlay = target.video_danmaku
             held = overlay.comments[0]
+            # Switch all live tiles in place, preserving paused comments and video surfaces.
+            handles = [int(tile.video.winId()) for tile in window.wall.tiles]
+            window.settings['danmaku_obs_capture'] = True
+            window.apply_danmaku_settings()
+            settle(app)
+            assert not layer.groups and not layer.items and not layer.window.isVisible()
+            for tile in window.wall.tiles:
+                surface = tile.video_danmaku
+                assert not surface._quick_requested and surface._quick_layer is None
+                assert not surface.mask().intersected(surface.rect()).isEmpty()
+                assert surface.paused and not surface.timer.isActive()
+            assert overlay.comments[0] is held
+            window.settings['danmaku_obs_capture'] = False
+            window.apply_danmaku_settings()
+            settle(app)
+            assert len(layer.items) == 4 and layer.window.isVisible()
+            assert overlay.comments[0] is held and held.render_id in layer.items
+            assert handles == [int(tile.video.winId()) for tile in window.wall.tiles]
             with patch.object(overlay, '_poll_hover'):
                 overlay.set_paused(False)
                 overlay._set_hover(held)
@@ -691,6 +721,23 @@ def main():
                                      f"总帧={len(frames)}，末帧延迟="
                                      f"{(frames[-1] - idle_start) / 1e6 if frames else None}ms")
             assert not layer.window.isVisible(), "Clearing all comments must hide the shared window"
+            window.settings['danmaku_obs_capture'] = True
+            window.apply_danmaku_settings()
+            assert not layer.groups and not overlay._quick_requested
+            overlay.set_paused(False)
+            assert overlay.add_event({"text": "native motion"})
+            wait_comment_raster(app, overlay)
+            moving = overlay.comments[0]
+            start = moving.x
+            settle(app, .1)
+            assert moving.x < start and not layer.window.isVisible()
+            window.settings['danmaku_obs_capture'] = False
+            window.apply_danmaku_settings()
+            position = moving.x
+            settle(app, .15)
+            assert moving.x < position and moving.render_id in layer.items
+            assert overlay._quick_group in layer.group_masks
+            overlay.clear()
             assert overlay.add_event({"text": "resume after empty scene"})
             wait_comment_raster(QApplication.instance(), overlay)
             settle(app, .15)
