@@ -2,6 +2,7 @@
 import time
 
 from . import layouts
+from .danmaku_float_mcp import change_float, float_state
 from .settings_pages import PAGE_INDEX, SETTINGS_PAGES
 
 
@@ -39,12 +40,16 @@ def dispatch(host, request):
     fields = {'state': (), 'layouts': (), 'set_layout': ('layout',),
               'settings_state': (), 'settings_pages': (), 'settings_open': ('page', 'entry'),
               'settings_close': (), 'pip_picker': ('visible',), 'open_pip': ('slots',),
+              'danmaku_floats': (), 'danmaku_float_open': ('slot',), 'danmaku_float_return': ('slot',),
+              'danmaku_float_move': ('slot', 'x', 'y'), 'danmaku_float_resize': ('slot', 'width', 'height'),
               'close_pip': (), 'remove': ('slot',)}
     if (type(operation) is not str or operation not in fields
             or request.keys() != {'protocol', 'mode', 'action', *fields[operation]}):
         raise ValueError('invalid-request')
     if operation == 'state':
         return wall_state(host)
+    if operation == 'danmaku_floats':
+        return float_state(host.wall)
     if operation == 'settings_state':
         return settings_state(host)
     if operation == 'settings_pages':
@@ -80,6 +85,10 @@ def dispatch(host, request):
         return dict(accepted=True)
     started = time.perf_counter()
     pip = host.picture_in_picture
+    if operation.startswith('danmaku_float_'):
+        if pip.active:
+            raise ValueError('host-busy')
+        return change_float(host.wall, request)
     if operation == 'pip_picker':
         visible = request['visible']
         if type(visible) is not bool:

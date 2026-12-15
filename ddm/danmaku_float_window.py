@@ -137,6 +137,9 @@ class DanmakuFloatWindow(QWidget):
                        max(available.top(), min(anchor.y(), available.bottom() - size.height() + 1)))
         self.setGeometry(QRect(point, size))
         self.set_material(getattr(owner, 'settings', {}))
+        if QApplication.platformName() == 'windows':
+            from .danmaku_float_resize import FloatResize
+            self._resize = FloatResize(self)
         owner.installEventFilter(self)
         theme.signals().changed.connect(self.update)
 
@@ -229,6 +232,9 @@ class DanmakuFloatWindow(QWidget):
         if self.property('danmakuFloatGlass'):
             if self.isVisible():
                 self._sync_glass()
+            # Only legacy HWND clipping needs a region reset. DWM owns native corners.
+            if suspended and getattr(self, '_glass_clip', None) is not None:
+                self._sync_glass_clip()
             self.update()
 
     def attach_panel(self, panel, index=-1):
@@ -538,7 +544,7 @@ class DanmakuFloatWindow(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         color = theme.qcolor(theme.CONTENT)
-        glass = self.property('danmakuFloatGlass') and not self._glass_suspended
+        glass = self.property('danmakuFloatGlass')
         if glass:
             color.setAlpha(max(1, round(255 * self._glass_opacity / 100)))
         outline = continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self.CORNER_RADIUS)

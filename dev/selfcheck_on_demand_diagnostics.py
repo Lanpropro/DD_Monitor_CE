@@ -103,6 +103,123 @@ class OnDemandTests(unittest.TestCase):
         self.wait(lambda: self.endpoint.active is None)
         self.assertTrue(observer.closed)
 
+    def test_floating_chat_motion_and_qt_timings_for_current_and_new_windows(self):
+        from PySide6.QtCore import QRect
+        from ddm.danmaku_float_window import DanmakuFloatWindow
+        from ddm.danmaku_widgets import DanmakuPanel
+
+        def floating(owner):
+            window = DanmakuFloatWindow(owner, SimpleNamespace(), QRect(20, 20, 400, 300))
+            panel = DanmakuPanel(window)
+            panel.body.setPlainText('PRIVATE_MESSAGE\n' * 13)
+            window.stack.addWidget(panel)
+            window.show()
+            self.addCleanup(window.close)
+            self.app.processEvents()
+            return window
+
+        first = floating(self.window)
+        socket = self.connect(b'{"protocol":1,"mode":"danmaku-float","seconds":5}\n')
+        self.assertEqual(self.reply(socket)['timeout_seconds'], 5)
+        observer = self.endpoint.active['observer']
+        self.wait(lambda: observer.heartbeat.count > 0)
+        second = floating(self.window)
+        other_owner = QWidget()
+        self.addCleanup(other_owner.close)
+        unrelated = floating(other_owner)
+        unrelated.resize(450, 400)
+        observer.beat.stop()
+        with patch('ddm.danmaku_float_diagnostics.perf_counter', return_value=1.0) as clock:
+            first.move(40, 40)
+            second.move(80, 50)
+            clock.return_value = 1.02
+            first.move(60, 60)
+            clock.return_value = 2.0
+            first.move(70, 60)
+            first.resize(420, 300)
+            second.resize(400, 350)
+            clock.return_value = 2.03
+            with patch.object(first, '_resize', SimpleNamespace(press=True), create=True):
+                first.setGeometry(60, 60, 430, 300)
+            second.resize(400, 380)
+            first.resize(410, 280)
+            self.app.processEvents()
+        observer.finish()
+        report = self.reply(socket)['records'][-2]
+        self.assertEqual(report['stage'], 'danmaku-float-summary')
+        self.assertEqual(report['windows_seen'], 2)
+        self.assertEqual(report['max_blocks'], 14)
+        self.assertGreater(report['heartbeat_ms']['count'], 0)
+        self.assertEqual(report['phases']['resize-commit']['count'], 1)
+        self.assertNotIn('event', vars(first))
+        self.assertNotIn('viewportEvent', vars(second.stack.currentWidget().body))
+        motion = report['motion']
+        self.assertEqual({k: v['changes'] for k, v in motion.items()},
+                         dict(move=4, horizontal=2, vertical=2, both=1))
+        self.assertEqual(motion['move']['idle_breaks'], 1)
+        self.assertEqual(motion['move']['interval_ms']['count'], 1)
+        self.assertEqual(motion['move']['interval_ms']['max'], 20)
+        self.assertEqual(motion['horizontal']['interval_ms']['max'], 30)
+        self.assertEqual(motion['vertical']['interval_ms']['max'], 30)
+        for name in ('float-resize', 'float-paint', 'viewport-resize', 'viewport-paint',
+                     'panel-resize', 'header-layout'):
+            self.assertGreater(report['phases'][name]['count'], 0)
+        self.assertNotIn('PRIVATE_', json.dumps(report))
+
+    def test_floating_chat_idle_and_disconnect_uninstall_hooks(self):
+        from ddm.danmaku_float_window import DanmakuFloatWindow
+        original = DanmakuFloatWindow.__init__
+        for abort in (True, False):
+            socket = self.request('danmaku-float')
+            self.assertEqual(self.reply(socket)['status'], 'armed')
+            observer = self.endpoint.active['observer']
+            self.assertTrue(observer.timer.isActive())
+            self.assertIsNot(DanmakuFloatWindow.__init__, original)
+            if abort:
+                window = DanmakuFloatWindow(self.window, SimpleNamespace(), self.window.rect())
+                self.addCleanup(window.close)
+                self.assertIn('event', vars(window))
+                socket.abort()
+                self.wait(lambda: self.endpoint.active is None)
+                self.assertNotIn('event', vars(window))
+                self.assertNotIn('setGeometry', vars(window))
+            else:
+                observer.timer.start(10)
+                report = self.reply(socket)['records'][-2]
+                self.assertEqual(report['windows_seen'], 0)
+                self.assertFalse(report['phases'])
+                self.assertFalse(any(item['changes'] for item in report['motion'].values()))
+            self.assertIs(DanmakuFloatWindow.__init__, original)
+
+    def test_floating_chat_deleted_during_capture_does_not_break_timeout_cleanup(self):
+        from PySide6.QtCore import QEvent
+        from shiboken6 import isValid
+        from ddm.danmaku_float_window import DanmakuFloatWindow
+        from ddm.danmaku_widgets import DanmakuPanel
+
+        original = DanmakuFloatWindow.__init__
+        socket = self.request('danmaku-float')
+        self.assertEqual(self.reply(socket)['status'], 'armed')
+        observer = self.endpoint.active['observer']
+        window = DanmakuFloatWindow(self.window, SimpleNamespace(), self.window.rect())
+        panel = DanmakuPanel(window)
+        window.stack.addWidget(panel)
+        window.show()
+        self.assertIn('viewportEvent', vars(panel.body))
+        with self.assertNoLogs(level='ERROR'):
+            window.close()
+            window.deleteLater()
+            self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.assertFalse(isValid(window))
+            self.assertFalse(isValid(panel))
+            observer.timer.start(10)
+            report = self.reply(socket)['records'][-2]
+        self.assertEqual(report['windows_seen'], 1)
+        self.assertIsNone(self.endpoint.active)
+        self.assertIs(DanmakuFloatWindow.__init__, original)
+        self.assertFalse(observer.frames)
+        self.assertFalse(observer.panels)
+
     def test_folder_snapshot_preserves_wrong_geometry_without_layout_or_screenshot(self):
         item = self.window.sidebar._items[0]
         item.move(item.pos() + QPoint(0, 300))
@@ -219,6 +336,7 @@ class OnDemandTests(unittest.TestCase):
     def test_invalid_and_oversized_requests_never_start_capture(self):
         for request in (b'{"protocol":1,"mode":"execute"}\n', b'[]\n',
                         b'{"protocol":1,"mode":"folders","path":"private"}\n',
+                        b'{"protocol":1,"mode":"danmaku-float","seconds":61}\n',
                         b'{"protocol":1,"mode":"sidebar-performance","seconds":61}\n'):
             self.assertEqual(self.reply(self.connect(request))['status'], 'error')
         socket = self.connect(b'x' * 4097)
