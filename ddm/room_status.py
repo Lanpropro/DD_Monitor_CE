@@ -123,6 +123,9 @@ class RoomStatus:
                 QMessageBox.StandardButton.No)
             if reply == QMessageBox.StandardButton.Yes:
                 policy.resume_verified()
+        intimacy = getattr(host, 'bili_intimacy', None)
+        if intimacy is not None:
+            intimacy.refresh_queue()
         host.sidebar.refresh_frequent_order()
         host.sidebar.set_refreshing(True)
         host.refresh_status(force=True)

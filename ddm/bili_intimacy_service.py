@@ -8,9 +8,9 @@ import time
 
 from PySide6.QtCore import QTimer
 
-from . import bili
+from . import bili, bili_request_policy
 from .bili_intimacy import (
-    IntimacyError, IntimacyProgress, fetch_progress, send_likes,
+    IntimacyError, IntimacyProgress, LoginRequired, fetch_progress, send_likes,
 )
 from .bili_intimacy_bar import IntimacyRowView
 
@@ -26,6 +26,9 @@ class _Entry:
     target_uid: int
     last_request_at: float | None = None
     loaded_at: float | None = None
+    refresh_pending: bool = False
+    failures: int = 0
+    unlit_checks: int = 0
     visible: bool = False
     show_refresh_pending: bool = False
     retry_at: float | None = None
@@ -119,7 +122,7 @@ def summarize_progress(progress: IntimacyProgress, *,
             detail = short = tight = '粉丝牌未点亮'
         return f'亲密度任务  {detail}', short, tight
     watch = _round_text('观看', progress.watch)
-    if viewing_seconds is not _VIEWING_UNSET:
+    if viewing_seconds is not _VIEWING_UNSET and viewing_seconds is not None:
         watch = f'{watch} · 计时 {format_viewing_time(viewing_seconds)}'
     danmaku = _round_text('弹幕', progress.danmaku)
     like = _like_text(progress.like)
@@ -138,6 +141,9 @@ class BiliIntimacyService:
     def __init__(self, host):
         self.host = host
         self.enabled = False
+        self.login_required = False
+        self._day_checks = []
+        self._verification = False
         self.entries: dict[tuple[str, int], _Entry] = {}
         self._credentials = None
         self._jobs: dict[int, tuple[str, tuple[str, int]]] = {}
@@ -155,9 +161,9 @@ class BiliIntimacyService:
         """
         enabled = enabled is True
         self.enabled = enabled
+        self._day_checks.clear()
         self.entries.clear()
         self._jobs.clear()
-        self._credentials = None
         if enabled:
             if not self.timer.isActive():
                 self.timer.start()
@@ -219,25 +225,50 @@ class BiliIntimacyService:
     def day():
         return datetime.now(timezone(timedelta(hours=8))).date()
 
-    def _sync_account(self, cookies):
+    def sync_account(self, cookies):
         credentials = (self.day(), *(cookies.get(name, '')
                                     for name in ('SESSDATA', 'bili_jct', 'buvid3')))
-        if credentials != self._credentials:
+        verification = bili_request_policy.policy.verification_required()
+        if credentials != self._credentials or verification != self._verification:
+            old = self._credentials
             self._credentials = credentials
+            self._verification = verification
+            if old is None or old[1:] != credentials[1:]:
+                self.login_required = False
+                self._day_checks.clear()
+            elif old[0] != credentials[0]:
+                now = time.monotonic()
+                self._day_checks = [now + 60, now + 300]
             self.entries.clear()
             self._jobs.clear()
 
-    def watch_tasks(self, order, active, cookies):
-        """Use the same snapshots as the overlay, even when controls are hidden."""
+    def refresh_queue(self):
+        # Explicit sidebar refresh can discover medals lit on another device.
+        if self.enabled and not self.login_required:
+            for entry in self.entries.values():
+                entry.refresh_pending = True
+
+    def confirmed_since(self, rid, since):
+        return any(key[0] == rid and entry.loaded_at is not None and not entry.loading
+                   and entry.last_request_at is not None and entry.last_request_at >= since
+                   and entry.loaded_at >= entry.last_request_at
+                   for key, entry in self.entries.items())
+
+    def watch_tasks(self, order, active, cookies, refresh=()):
+        """Coalesce heartbeat, wall and rollover reads with visible task rows."""
         if not self.enabled:
             return {}
-        self._sync_account(cookies)
+        self.sync_account(cookies)
         self._drain_results()
+        if self.login_required or self._verification:
+            return {}
         keys = {key[0]: key for tile in self._tiles()
                 if self._is_bili_tile(tile) and (key := self._identity(tile))}
         tasks = {}
         now = time.monotonic()
-        # Avoid launching a thread per tile when the wall is restored.
+        rollover = bool(self._day_checks and now >= self._day_checks[0])
+        if rollover:
+            self._day_checks = [due for due in self._day_checks if due > now]
         slots = 2 - sum(entry.loading for entry in self.entries.values())
         for rid in order:
             key = keys.get(rid)
@@ -245,21 +276,30 @@ class BiliIntimacyService:
                 tasks[rid] = None
                 continue
             entry = self.entries.setdefault(key, _Entry(target_uid=key[1]))
-            interval = 30 if rid == active or active is None else 180
-            due = (entry.last_request_at is None or now - entry.last_request_at >= interval)
+            progress = entry.progress
+            age = now - entry.loaded_at if entry.loaded_at is not None else 0
+            unfinished = (progress and progress.is_lighted and progress.watch
+                          and not progress.watch.complete and progress.watch.current is not None
+                          and progress.watch.limit is not None)
+            stale = active is None and unfinished and age >= 30
+            if rollover or rid in refresh or (stale and not entry.loading):
+                entry.refresh_pending = True
+            if (progress and not entry.loading and not progress.is_lighted and entry.unlit_checks < 2
+                    and age >= (60, 300)[entry.unlit_checks]):
+                entry.refresh_pending = True
+            due = entry.last_request_at is None or entry.refresh_pending
             if entry.retry_at is not None:
-                due = now >= entry.retry_at
+                due = now >= entry.retry_at and (entry.failures < 3 or entry.refresh_pending)
             if (due and slots > 0 and not entry.loading and not entry.liking
                     and entry.action_refresh_at is None):
+                if progress and not progress.is_lighted:
+                    entry.unlit_checks += 1
                 self._start_load(key, entry, cookies)
                 slots -= 1
             if entry.retry_at is not None:
                 tasks[rid] = None
-            elif active is None and (entry.loaded_at is None or now - entry.loaded_at >= 30):
-                # Recheck a stale waiting room before handing over the session.
-                continue
-            elif entry.progress is not None:
-                tasks[rid] = entry.progress
+            elif progress is not None and not stale:
+                tasks[rid] = progress
         return tasks
 
     def tick(self) -> None:
@@ -267,7 +307,7 @@ class BiliIntimacyService:
         if not self.enabled:
             return
         cookies = dict(bili._cookies())
-        self._sync_account(cookies)
+        self.sync_account(cookies)
         self._drain_results()
         logged_in = bool(cookies.get('SESSDATA'))
         can_act = logged_in and bool(cookies.get('bili_jct'))
@@ -284,6 +324,11 @@ class BiliIntimacyService:
                 bar.set_enabled(wanted_enabled)
                 self._sync_layout(tile)
             if identity is None:
+                continue
+            if self.login_required or self._verification:
+                message = ('请在官网验证后点击侧栏刷新' if self._verification else '登录已失效，请重新登录')
+                if bar.set_view(IntimacyRowView(text=message, short_text=message, tooltip=message)):
+                    self._sync_layout(tile)
                 continue
             if not logged_in:
                 if bar.set_view(IntimacyRowView(
@@ -317,7 +362,7 @@ class BiliIntimacyService:
                                 or now - entry.last_request_at
                                 >= SHOW_REFRESH_MIN_SECONDS):
                             due = True
-                    elif entry.retry_at is not None and now >= entry.retry_at:
+                    elif entry.retry_at is not None and now >= entry.retry_at and entry.failures < 3:
                         due = True
             if due:
                 self._start_load(key, entry, cookies)
@@ -351,8 +396,15 @@ class BiliIntimacyService:
             return IntimacyRowView(
                 text='亲密度任务  正在点赞…', short_text='正在点赞…',
                 tooltip='正在向 B 站发送点赞请求，请稍候')
+        viewing = getattr(self.host, 'bili_viewing', None)
+        rid = str(tile.room.get('room_id') or '')
+        status_for = getattr(viewing, 'queue_status', None)
+        status = status_for(rid) if callable(status_for) else ''
         progress = entry.progress
         if progress is None:
+            if status:
+                return IntimacyRowView(text=f'{status} · 等待任务更新', short_text=status,
+                                       tooltip=entry.error or status)
             if entry.error:
                 return IntimacyRowView(
                     text='亲密度任务  暂不可用', short_text='暂不可用',
@@ -366,19 +418,18 @@ class BiliIntimacyService:
                 text='亲密度任务  点赞已发送，等待 B 站刷新',
                 short_text='点赞已发送，等待刷新',
                 tooltip=f'已向 B 站提交 {entry.sent_amount} 次点赞，正在等待任务状态刷新')
-        viewing = getattr(self.host, 'bili_viewing', None)
         elapsed = getattr(viewing, 'elapsed_seconds', None)
-        viewing_seconds = (elapsed(str(tile.room.get('room_id') or ''))
-                           if callable(elapsed) else _VIEWING_UNSET)
+        viewing_seconds = elapsed(rid) if callable(elapsed) else _VIEWING_UNSET
         full, short, tight = summarize_progress(
             progress, viewing_seconds=viewing_seconds)
-        status_for = getattr(viewing, 'queue_status', None)
-        status = status_for(str(tile.room['room_id'])) if callable(status_for) else ''
-        if status and progress.is_lighted and progress.watch and not progress.watch.complete:
+        if status and progress.is_lighted:
             tight = f"{status} · {_round_text('观看', progress.watch)}"
             short = tight
             if viewing_seconds is not None and viewing_seconds is not _VIEWING_UNSET:
                 short += f' · 计时 {format_viewing_time(viewing_seconds)}'
+                count_for = getattr(viewing, 'report_count', None)
+                if callable(count_for):
+                    short += f' · 已上报 {count_for(rid)} 次'
             full = f"{short} · {_round_text('弹幕', progress.danmaku)} · {_like_text(progress.like)}"
         like = progress.like
         label = ''
@@ -404,6 +455,7 @@ class BiliIntimacyService:
     def _start_load(self, key: tuple[str, int], entry: _Entry,
                     cookies: dict) -> None:
         entry.last_request_at = time.monotonic()
+        entry.refresh_pending = False
         entry.retry_at = None
         entry.loading = True
         entry.error = ''
@@ -416,7 +468,7 @@ class BiliIntimacyService:
         try:
             progress = fetch_progress(target_uid, cookies)
         except Exception as error:  # A worker must report every failure to the GUI.
-            self._results.put(('load', request_id, None, _error_text(error)))
+            self._results.put(('load', request_id, None, error))
         else:
             self._results.put(('load', request_id, progress, None))
 
@@ -426,7 +478,7 @@ class BiliIntimacyService:
         No-op when disabled, loading, already liking, offline, signed out, or when
         the latest server snapshot has no actionable like task.
         """
-        if not self.enabled:
+        if not self.enabled or self.login_required or bili_request_policy.policy.verification_required():
             return
         identity = self._identity(tile)
         if identity is None:
@@ -494,8 +546,8 @@ class BiliIntimacyService:
             if not like.actionable:
                 raise IntimacyError('无法计算本次点赞数量，请稍后重试')
             amount = like.amount
-            if not self.enabled:
-                raise IntimacyError('观看时长上报已关闭，未发送点赞')
+            if not self.enabled or self.login_required:
+                raise IntimacyError('亲密度任务已暂停，未发送点赞')
             current = bili._cookies()
             if any(current.get(name, '') != cookies.get(name, '')
                    for name in ('SESSDATA', 'bili_jct', 'buvid3')):
@@ -508,7 +560,7 @@ class BiliIntimacyService:
             sent = amount
             self._results.put(('like', request_id, progress, sent, None))
         except Exception as error:  # report, never automatically retry a like request
-            self._results.put(('like', request_id, progress, sent, _error_text(error)))
+            self._results.put(('like', request_id, progress, sent, error))
 
     def _drain_results(self) -> None:
         while True:
@@ -525,15 +577,24 @@ class BiliIntimacyService:
             if entry is None:
                 continue
             now = time.monotonic()
+            if isinstance(item[-1], LoginRequired):
+                self.login_required = True
+                self.entries.clear()
+                self._jobs.clear()
+                continue
             if kind == 'load':
                 _, _, progress, error = item
                 entry.loading = False
                 if error:
-                    entry.error = error
+                    entry.error = _error_text(error)
+                    entry.failures += 1
                     entry.progress = None
                     entry.loaded_at = None
-                    entry.retry_at = now + RETRY_SECONDS
+                    entry.retry_at = now + max(RETRY_SECONDS, getattr(error, 'remaining', 0))
                 else:
+                    entry.failures = 0
+                    if progress.is_lighted:
+                        entry.unlit_checks = 0
                     entry.progress = progress
                     entry.loaded_at = now
                     entry.error = ''
@@ -549,7 +610,7 @@ class BiliIntimacyService:
                 entry.progress = progress
                 entry.loaded_at = now
             if error:
-                entry.action_error = error
+                entry.action_error = _error_text(error)
                 entry.retry_at = now + RETRY_SECONDS
             else:
                 entry.action_error = ''

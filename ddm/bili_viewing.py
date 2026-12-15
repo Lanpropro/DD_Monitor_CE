@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import requests
 
-from . import bili
+from . import bili, bili_request_policy
 
 
 LIVE = 'https://live.bilibili.com'
@@ -20,6 +20,10 @@ SIGNATURES = (hashlib.md5, hashlib.sha1, hashlib.sha256, hashlib.sha224,
 
 class ViewingError(ValueError):
     pass
+
+
+class ViewingLoginRequired(ViewingError):
+    """The server explicitly rejected the current session."""
 
 
 def compact(value):
@@ -42,11 +46,17 @@ class ViewingClient:
     def request(self, method, url, **kwargs):
         if self.stopped.is_set():
             raise ViewingError('停止')
-        response = self.http.request(method, url, timeout=8, allow_redirects=False, **kwargs)
-        if response.status_code != 200:
-            raise ViewingError(f'HTTP {response.status_code}')
-        reply = response.json()
+        policy = bili_request_policy.policy
+        with policy.slot('viewing'):
+            response = self.http.request(method, url, timeout=8, allow_redirects=False, **kwargs)
+            if response.status_code != 200:
+                policy.inspect('viewing', response.status_code, response.headers)
+                raise ViewingError(f'HTTP {response.status_code}')
+            reply = response.json()
+            policy.inspect('viewing', payload=reply)
         code = reply.get('code') if isinstance(reply, dict) else None
+        if code == -101:
+            raise ViewingLoginRequired('B 站登录已失效')
         if code != 0:
             raise ViewingError(f'B站状态码 {code}' if type(code) is int else '响应缺少状态码')
         return reply.get('data') or {}

@@ -355,7 +355,7 @@ class GeneralSettingsPage(QWidget):
         self.interface = InterfacePreferences(settings)
         self.wheel = VolumeWheelSettings(settings)
         self.sections = section_grid(grid, (
-            ('viewing', 'B 站观看时长', range(viewing_row, viewing_row + 4), False),
+            ('viewing', 'B 站直播', range(viewing_row, viewing_row + 4), False),
             ('entry_quality', '直播起播画质', quality_rows, False),
             ('playback', '默认声音', (rows['default_muted'], volume_row, rows['fullscreen_solo_audio']), False),
             ('codecs', '播放与解码', (volume_row + 1, rows['bili_live_catchup']), False),
@@ -429,7 +429,7 @@ class GeneralSettingsPage(QWidget):
 
     def _add_bili_viewing_controls(self, grid, row, settings, streamer_rooms):
         from .settings_viewing import ViewingOptions
-        viewing_label = QLabel('B 站观看时长上报')
+        viewing_label = QLabel('B站亲密度任务')
         self.bili_viewing_report = ToggleSwitch(viewing_label.text())
         self.bili_viewing_report.setChecked(settings.get('bili_viewing_report') is True)
         viewing_label.setBuddy(self.bili_viewing_report)
@@ -451,7 +451,7 @@ class GeneralSettingsPage(QWidget):
         self.viewing_options.setVisible(scope == 'all')
         self.bili_viewing_scope.valueChanged.connect(self.viewing_options.set_scope)
 
-        hint = QLabel('登录后按实际播放时长上报，悬停画面查看亲密度任务和进度。'
+        hint = QLabel('登录后按实际播放时长上报。悬停画面查看进度和成功上报次数。'
                       '进度由 B 站结算，点赞需手动点击。')
         hint.setObjectName('SettingsHint')
         hint.setWordWrap(True)

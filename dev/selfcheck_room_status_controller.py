@@ -274,7 +274,9 @@ class RoomStatusTests(unittest.TestCase):
 
     def test_empty_follow_refresh_restores_feedback_and_failure_is_visible(self):
         host = Host()
+        host.bili_intimacy = Mock()
         host.room_status.refresh_follow()
+        host.bili_intimacy.refresh_queue.assert_called_once_with()
         host.sidebar.refresh_frequent_order.assert_called_once_with()
         host.load_room_avatars.assert_called_once_with()
         host.refresh_status.assert_called_once_with(force=True)

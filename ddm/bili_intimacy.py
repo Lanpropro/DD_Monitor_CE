@@ -22,6 +22,10 @@ class IntimacyError(ValueError):
     """The task response is invalid, or Bilibili refused the operation."""
 
 
+class LoginRequired(IntimacyError):
+    """An explicit invalid login response requires new credentials."""
+
+
 @dataclass(frozen=True)
 class IntimacyLikeTask:
     done: bool
@@ -50,6 +54,7 @@ class IntimacyWatchTask:
     done: bool
     current: int | None
     limit: int | None
+    minutes: int = 15
 
     @property
     def complete(self) -> bool:
@@ -124,7 +129,9 @@ def _parse_watch(item: dict) -> IntimacyWatchTask:
     done = _flag(item.get('is_done'))
     if progress is None:
         return IntimacyWatchTask(done=done, current=None, limit=None)
-    return IntimacyWatchTask(done=done, current=progress[0], limit=progress[1])
+    duration = re.search(r'(\d+)\s*分钟', str(item.get('title') or ''))
+    minutes = int(duration.group(1)) if duration else 15
+    return IntimacyWatchTask(done, *progress, minutes=minutes or 15)
 
 
 def _parse_danmaku(item: dict, lighted: bool) -> IntimacyDanmakuTask:
@@ -143,6 +150,8 @@ def parse_medal_info(data: dict) -> IntimacyProgress:
     """Parse GetActivatedMedalInfo's data into watch, danmaku and like tasks."""
     if not isinstance(data, dict):
         raise IntimacyError('亲密度任务数据格式异常')
+    if data.get('is_lighted') is None:
+        raise IntimacyError('无法确认粉丝牌状态')
     lighted = _flag(data.get('is_lighted'))
     raw_tasks = data.get('task_info')
     tasks = raw_tasks if isinstance(raw_tasks, list) else []
@@ -168,7 +177,7 @@ def _checked_data(payload, action: str) -> dict:
     if code != 0:
         message = str(payload.get('message') or '').strip()
         if code == -101:
-            raise IntimacyError('B 站登录已失效，请重新登录')
+            raise LoginRequired('B 站登录已失效，请重新登录')
         if code == -111:
             raise IntimacyError('B 站登录校验失败，请重新登录')
         raise IntimacyError(

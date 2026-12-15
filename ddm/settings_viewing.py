@@ -8,7 +8,7 @@ from . import theme
 from .bili_viewing_queue import priority_ids
 from .motion import AnimatedDialog
 from .settings_streamer_picker import StreamerPicker
-from .ui import ActionButton, SegmentedControl
+from .ui import ActionButton, SegmentedControl, SelectControl
 
 
 class PriorityDialog(AnimatedDialog):
@@ -96,7 +96,9 @@ class ViewingOptions(QWidget):
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setVerticalSpacing(12)
-        self.order = SegmentedControl([('wall', '上墙先后'), ('frequent', '常看优先')])
+        self.order = SelectControl()
+        for key, text in (('wall', '上墙先后'), ('frequent', '常看优先'), ('remaining', '即将完成优先')):
+            self.order.addItem(text, key)
         self.strategy = SegmentedControl([('single', '单个完成'), ('round', '轮次完成')])
         self.edit = ActionButton()
         self.edit.clicked.connect(self._edit)
@@ -109,7 +111,7 @@ class ViewingOptions(QWidget):
         self.hint = QLabel(objectName='SettingsHint')
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint, 3, 0, 1, 2)
-        self.order.valueChanged.connect(self._hint)
+        self.order.currentIndexChanged.connect(self._hint)
         self.strategy.valueChanged.connect(self._hint)
         self.restore(settings)
 
@@ -119,8 +121,9 @@ class ViewingOptions(QWidget):
     def _hint(self):
         when = ('每间观看进度增加一次就换下一间，轮完再从头开始。'
                 if self.strategy.value() == 'round' else '当前房间今日观看任务完成后再切换。')
-        order = ('常看沿用本机已有记录，同分按上墙先后。'
-                 if self.order.value() == 'frequent' else '交换格子不影响上墙顺序。')
+        order = {'frequent': '常看沿用本机记录，同分按上墙先后。',
+                 'remaining': '剩余轮数少的先上报，同轮数时开播早的优先。'
+                 }.get(self.order.currentData(), '交换格子不影响上墙顺序。')
         self.hint.setText('只排已点亮粉丝牌且观看任务未满的在播房间。'
                           '名单内优先。' + order + when)
 
@@ -136,12 +139,12 @@ class ViewingOptions(QWidget):
         self.edit.setText(f'管理名单（{len(self.priority)}）' if self.priority else '添加优先主播')
 
     def restore(self, settings):
-        self.order.setValue('frequent' if settings.get('bili_viewing_order') == 'frequent' else 'wall')
+        self.order.setCurrentIndex(max(0, self.order.findData(settings.get('bili_viewing_order'))))
         self.strategy.setValue('round' if settings.get('bili_viewing_strategy') == 'round' else 'single')
         self._set_priority(settings.get('bili_viewing_priority'))
         self._hint()
 
     def values(self):
-        return {'bili_viewing_order': self.order.value(),
+        return {'bili_viewing_order': self.order.currentData(),
                 'bili_viewing_strategy': self.strategy.value(),
                 'bili_viewing_priority': list(self.priority)}

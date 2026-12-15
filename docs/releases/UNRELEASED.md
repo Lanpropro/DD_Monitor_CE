@@ -2,6 +2,11 @@
 
 > 类型：记录 ｜ 状态：维护中 ｜ 适用版本：日常开发版 ｜ 更新：2026-12-14 ｜ 读者：维护者
 
+## B站亲密度任务的排序与异常恢复（待集成、待人工验收）
+
+- [草稿 PR #368](https://github.com/Lanpropro/DD_Monitor_CE/pull/368) 保留主画面和全部两种范围，开关沿用 `bili_viewing_report`。新增即将完成优先、成功上报次数、心跳后复查、退避重试和无进展恢复。
+- 本轮只调度实际播放的房间。跨实例协调和主播监控不在本次范围内。详见[亲密度任务说明](../features/bili-intimacy-tasks.md)。
+
 ## B 站全部模式按粉丝牌观看进度排队（待集成、待人工验收）
 
 - 在 `function/viewing-queue` 保留 [#363](https://github.com/Lanpropro/DD_Monitor_CE/pull/363) 作者提交至 `9236b3ab`，适配分级回归。下方 #363 的提交及验收记录来自原贡献分支。

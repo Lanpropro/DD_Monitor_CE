@@ -76,7 +76,7 @@ def check_bili_viewing_report(app):
         assert section.isAncestorOf(toggle)
         assert section.grid.getItemPosition(section.grid.indexOf(toggle))[0] == 0
         assert section.grid.getItemPosition(section.grid.indexOf(page.bili_viewing_scope))[0] == 1
-        assert toggle.accessibleName() == 'B 站观看时长上报'
+        assert toggle.accessibleName() == 'B站亲密度任务'
         assert page.values()[key] is False
         assert page.values()[scope_key] == 'main'
         requests = []
@@ -89,7 +89,10 @@ def check_bili_viewing_report(app):
         dialog.auto_save.acknowledge()
         options = page.viewing_options
         assert not options.isHidden()
-        options.order.buttons['frequent'].click()
+        options.order.setCurrentIndex(options.order.findData('remaining'))
+        assert '剩余轮数' in options.hint.text()
+        assert page.values()['bili_viewing_order'] == 'remaining'
+        options.order.setCurrentIndex(options.order.findData('frequent'))
         options.strategy.buttons['round'].click()
         from ddm.settings_viewing import PriorityDialog
         def choose(picker):
@@ -111,7 +114,7 @@ def check_bili_viewing_report(app):
                                              'bili_viewing_priority': ['101']}
         page.reset()
         assert options.isHidden() and not options.priority
-        assert options.order.value() == 'wall' and options.strategy.value() == 'single'
+        assert options.order.currentData() == 'wall' and options.strategy.value() == 'single'
         assert page.values()[key] is False
         assert page.values()[scope_key] == 'main'
     finally:

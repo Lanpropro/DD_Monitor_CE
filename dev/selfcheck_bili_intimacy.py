@@ -70,6 +70,12 @@ UNLIT_PROGRESS = IntimacyProgress(
 
 
 class IntimacyParsingTests(unittest.TestCase):
+    def test_watch_duration_parses_minutes_not_rounds(self):
+        for title, expected in [('观看直播满 8 分钟', 8), ('每日 5 轮', 15), ('0分钟', 15)]:
+            info = parse_medal_info({'is_lighted': 1, 'task_info': [
+                {'jump_type': 'watchLive', 'title': title, 'sub_title': '3/5'}]})
+            self.assertEqual(info.watch.minutes, expected)
+
     def test_lit_progress_keeps_round_counts_and_computes_remaining_likes(self):
         progress = parse_medal_info({
             'is_lighted': 1,
@@ -107,7 +113,7 @@ class IntimacyParsingTests(unittest.TestCase):
         self.assertEqual(tight, '观看 3/10 · 计时 01:05 · 弹幕 4/10 · 点赞 未完成')
         self.assertEqual(
             summarize_progress(lit_progress(), viewing_seconds=None)[0],
-            '亲密度任务  观看 3/10 · 计时 — · 弹幕 4/10 · 点赞 7/10 未完成')
+            '亲密度任务  观看 3/10 · 弹幕 4/10 · 点赞 7/10 未完成')
         self.assertEqual(
             summarize_progress(lit_progress(), viewing_seconds=0)[0],
             '亲密度任务  观看 3/10 · 计时 00:00 · 弹幕 4/10 · 点赞 7/10 未完成')
@@ -271,6 +277,8 @@ class IntimacyParsingTests(unittest.TestCase):
         self.assertFalse(unlit_done.like.actionable)
         with self.assertRaises(IntimacyError):
             parse_medal_info([])
+        with self.assertRaises(IntimacyError):
+            parse_medal_info({})
 
     def test_fetch_uses_login_cookies_and_medal_query(self):
         payload = {'code': 0, 'data': {'is_lighted': 1, 'task_info': [
@@ -423,6 +431,9 @@ class IntimacyServiceTests(unittest.TestCase):
             view = tile.intimacy_bar.view
             self.assertEqual(view.tight_text, '上报中 · 观看 3/10')
             self.assertEqual(view.short_text, '上报中 · 观看 3/10 · 计时 00:32')
+            self.host.bili_viewing.report_count = lambda rid: 2
+            self.service.tick()
+            self.assertIn('已上报 2 次', tile.intimacy_bar.view.short_text)
             self.host.bili_viewing = SimpleNamespace(queue_status=lambda rid: '排队第 2',
                                                      elapsed_seconds=lambda rid: None)
             self.service.tick()
@@ -430,6 +441,8 @@ class IntimacyServiceTests(unittest.TestCase):
             tile._overlay_visible = False
             self.now += 31
             snapshot()
+            self.assertEqual(len(self.threads), 1)
+            self.service.watch_tasks(['101'], '101', self.cookies, {'101'})
             self.assertEqual(len(self.threads), 2)
             self.cookies['SESSDATA'] = 'another'
             self.finish()
@@ -438,6 +451,76 @@ class IntimacyServiceTests(unittest.TestCase):
             self.assertEqual(snapshot()['101'], lit_progress())
             with patch.object(self.service, 'day', return_value='tomorrow'):
                 self.assertEqual(snapshot(), {})
+
+    def test_invalid_login_stops_all_queries_until_account_changes(self):
+        tile = self.add_tile()
+        self.service.configure(True)
+        with patch.object(service_module, 'fetch_progress', side_effect=intimacy.LoginRequired('expired')):
+            self.finish()
+        self.service.tick()
+        self.assertIn('重新登录', tile.intimacy_bar.view.text)
+        self.now += 500
+        self.service.refresh_queue()
+        self.service.watch_tasks(['101'], None, self.cookies)
+        self.service.tick()
+        self.assertEqual(len(self.threads), 1)
+        self.cookies['SESSDATA'] = 'new'
+        self.service.tick()
+        self.assertEqual(len(self.threads), 2)
+
+    def test_verification_stops_reads_and_manual_resume_reloads(self):
+        tile = self.add_tile()
+        limits = service_module.bili_request_policy
+        with patch.object(limits, 'policy', limits.RequestPolicy()):
+            with self.assertRaises(limits.RequestPaused):
+                limits.policy.inspect('intimacy', payload={'v_voucher': 'fixture'})
+            self.service.configure(True)
+            self.assertFalse(self.threads)
+            self.assertIn('验证', tile.intimacy_bar.view.text)
+            limits.policy.resume_verified()
+            self.service.tick()
+            self.assertEqual(len(self.threads), 1)
+
+    def test_unlit_rechecks_end_then_sidebar_refresh_wakes_idle_queue(self):
+        self.add_tile(overlay=False)
+        self.service.configure(True)
+        with patch.object(service_module, 'fetch_progress', return_value=UNLIT_PROGRESS):
+            for _ in range(6):
+                self.service.watch_tasks(['101'], None, self.cookies)
+                if self.service.entries[('101', 34)].loading:
+                    self.finish()
+                    self.service.tick()
+                self.now += 310
+            self.assertEqual(len(self.threads), 3)
+            self.service.refresh_queue()
+            self.service.watch_tasks(['101'], None, self.cookies)
+            self.assertEqual(len(self.threads), 4)
+
+    def test_completed_idle_wall_does_not_poll_and_cross_day_rechecks_are_bounded(self):
+        self.add_tile(overlay=False)
+        self.service.configure(True)
+        def collect():
+            self.service.watch_tasks(['101'], None, self.cookies)
+            if self.service.entries[('101', 34)].loading:
+                self.finish()
+                self.service.tick()
+        with patch.object(service_module, 'fetch_progress', return_value=DONE_PROGRESS):
+            collect()
+            self.now += 1200
+            collect()
+            self.assertEqual(len(self.threads), 1)
+            with patch.object(self.service, 'day', return_value='tomorrow'):
+                collect()
+                for _ in range(10):
+                    self.now += 61
+                    collect()
+                self.assertEqual(len(self.threads), 4)
+            with patch.object(self.service, 'day', return_value='after_sleep'):
+                collect()
+                self.now += 3700
+                collect()
+                collect()
+                self.assertEqual(len(self.threads), 6)
 
     def test_stale_waiting_room_is_rechecked_before_handoff(self):
         self.add_tile(overlay=False)
@@ -515,7 +598,7 @@ class IntimacyServiceTests(unittest.TestCase):
             self.assertIn('计时 01:06', tile.intimacy_bar.view.text)
             seconds.clear()
             self.service.tick()
-            self.assertIn('计时 —', tile.intimacy_bar.view.text)
+            self.assertNotIn('计时', tile.intimacy_bar.view.text)
             self.assertEqual(fetch.call_count, 1)
             self.assertEqual(len(self.threads), 1)
 
