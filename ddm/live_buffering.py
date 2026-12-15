@@ -1,15 +1,19 @@
 """Bounded packet caching and refill recovery for high bitrate domestic streams."""
 import math
 
+from .bili import is_hls_profile
+
 
 BUFFERED_PROFILES = frozenset(('douyu', 'douyin'))
 
 
 def cache_options(profile, *, silent=False):
     buffered = not silent and profile in BUFFERED_PROFILES
+    # Bilibili HLS needs more headroom after a stall, without delaying first playback.
+    longer_refill = buffered or (not silent and is_hls_profile(profile))
     return {'demuxer-max-bytes': '64MiB' if buffered else '16MiB',
             'cache-pause-initial': buffered,
-            'cache-pause-wait': 3 if buffered else 1}
+            'cache-pause-wait': 3 if longer_refill else 1}
 
 
 class RefillWatch:
