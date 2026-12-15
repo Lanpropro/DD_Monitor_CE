@@ -14,14 +14,12 @@ PAGES = {
     'guide': {'guide': 'new'},
     'appearance': {'appearance': 'improved'},
     'playback': {'playback': 'changed'},
-    'wall': {'zoom': 'new', 'follow_chat': 'new', 'wall': 'changed'},
+    'wall': {'follow_chat': 'new', 'wall': 'changed'},
     'streamer_defaults': {'streamer_defaults': 'changed'},
     'danmaku': {'float_send': 'new', 'capture': 'new'},
 }
 SETTINGS = {key: kind for entries in PAGES.values() for key, kind in entries.items()}
-LAYOUTS = dict.fromkeys(('main_side', 'side_main2', 'portrait_bottom2', 'portrait_bottom4',
-                         'portrait_bottom6', 'custom_grid16_169'), 'new')
-LAYOUTS.update(draw='new', draft='new', link='new', grouping='changed')
+LAYOUTS = {'custom_grid16_169': 'new', 'grouping': 'changed'}
 NOTICES = {'announcement': 'new', 'replace': 'improved'}
 FEATURES = {**SETTINGS, **LAYOUTS, **NOTICES, 'follow': 'changed'}
 

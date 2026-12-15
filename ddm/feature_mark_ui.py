@@ -95,12 +95,8 @@ def install(window):
 
 
 def mark_layout(picker, marks):
-    from .free_layout_draft import DRAFT_CARD
-    if getattr(picker, 'live_edit', None) is not None:
-        mark_button(picker.live_edit, marks, 'draw')
     for card in picker.findChildren(QAbstractButton):
-        layout = card.property('layoutId')
-        key = 'draft' if layout == DRAFT_CARD else layout
+        key = card.property('layoutId')
         if key in LAYOUTS:
             mark_button(card, marks, key)
     picker.chosen.connect(lambda _: marks.seen('grouping'))
@@ -131,7 +127,7 @@ def bind_settings(dialog, saved):
                 attach(label, items[label.text()])
 
     general = dialog.general_page
-    tag_labels(general.wall, {'临时放大遵守比例锁定': 'zoom', '独立弹幕栏跟随主播': 'follow_chat'})
+    tag_labels(general.wall, {'独立弹幕栏跟随主播': 'follow_chat'})
     tag_labels(general, {'观看时长上报范围': 'scope', 'B站亲密度任务': 'task'})
     general.bili_viewing_scope.buttons['all'].clicked.connect(lambda: marks.seen('scope'))
     for label in general.viewing_options.findChildren(QLabel):

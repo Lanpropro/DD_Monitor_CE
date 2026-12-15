@@ -34,7 +34,6 @@ class FeatureMarkTests(unittest.TestCase):
             marks = FeatureMarks(None, {})
             self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1], TYPES['changed'][1]])
             marks.seen('wall')
-            marks.seen('zoom')
             self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1]])
             marks.hidden.add('new')
             marks.colors['changed'] = '#123456'
@@ -74,7 +73,7 @@ class FeatureMarkTests(unittest.TestCase):
         self.assertEqual(marks.read, {'wall'})
         dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
         labels = {item.entries[0]: item for item in dialog.findChildren(MarksOverlay)}
-        self.assertEqual(set(labels), {'zoom', 'follow_chat', 'float_send', 'capture', 'scope', 'priority', 'task'})
+        self.assertEqual(set(labels), {'follow_chat', 'float_send', 'capture', 'scope', 'priority', 'task'})
         for overlay in labels.values():
             self.assertTrue(overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
         dialog.danmaku_page.float_send_bar.click()
@@ -125,14 +124,14 @@ class FeatureMarkTests(unittest.TestCase):
         picker = LayoutPicker('1x1', parent)
         mark_layout(picker, marks)
         cards = {o.entries[0]: o.parentWidget() for o in picker.findChildren(MarksOverlay)}
-        self.assertIn('custom_grid16_169', cards)
+        self.assertEqual(set(cards), {'custom_grid16_169'})
         self.assertNotIn('grouping', marks.read)
         chosen = []
         picker.chosen.connect(chosen.append)
         cards['custom_grid16_169'].click()
         self.assertEqual(chosen, ['custom_grid16_169'])
         self.assertTrue({'custom_grid16_169', 'grouping'} <= marks.read)
-        self.assertTrue(marks.dots(LAYOUTS))
+        self.assertFalse(marks.dots(LAYOUTS))
         action = QPushButton('替换', parent)
         mark_notice(action, parent, 'live')
         mark_notice(action, parent, 'announcement')
