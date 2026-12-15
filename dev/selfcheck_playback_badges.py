@@ -67,6 +67,25 @@ class PlaybackBadgeTests(unittest.TestCase):
                     self.assertGreater(image.pixelColor(image.width() // 2, image.height() // 2).alpha(), 0)
                     self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
 
+    def test_top_badge_tints_follow_controls_and_emphasize_title(self):
+        stream, title, clock = StreamBadge(self.owner), TitleBadge(self.owner), TimeBadge(self.owner)
+        stream.set_state(True, '294')
+        title.set_text('主播', '直播标题')
+        clock.set_text('0:12:03')
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            for transparent in (True, False, True):
+                for badge in (stream, title, clock):
+                    badge.setProperty('transparentPlaybackBadge', transparent)
+                    image = QImage(badge.size(), QImage.Format_ARGB32_Premultiplied)
+                    image.fill(Qt.transparent)
+                    with QPainter(image) as painter:
+                        badge._render_badge(painter)
+                    tint = image.pixelColor(image.width() // 2, 3)
+                    alpha = 150 if badge is title else theme.VIDEO_CONTROL_BACKING[3]
+                    self.assertEqual(tint.alpha(), alpha if transparent else 255)
+                    self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+
     def test_native_title_uses_only_layered_upload_and_keeps_snapshots(self):
         from unittest.mock import patch
         from PySide6.QtTest import QTest
@@ -95,7 +114,7 @@ class PlaybackBadgeTests(unittest.TestCase):
 
         def observe(painter):
             if painter.paintEngine().paintDevice() is badge.backingStore().paintDevice():
-                backing_paints.append(badge.title)
+                backing_paints.append(type(badge).__name__)
             render(painter)
 
         with patch.object(badge, '_render_badge', side_effect=observe):
@@ -116,6 +135,29 @@ class PlaybackBadgeTests(unittest.TestCase):
                 self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
                 self.assertTrue(any(image.pixelColor(x, image.height() // 2).alpha() > 118
                                     for x in range(image.width())))
+        tile.room['live_start_ts'] = 3600
+        tile.set_live(True, '294')
+        tile.set_video_active(True)
+        with patch('ddm.tile_state.time.time', return_value=4323):
+            tile.start_elapsed_timer()
+        tile.set_controls_visible(True)
+        tile._control_hover_timer.stop()
+        for badge in (tile.stream_badge, tile.time_badge):
+            self.assertTrue(badge.isVisible(), type(badge).__name__)
+            self.assertTrue(badge.property('transparentPlaybackBadge'))
+            render = badge._render_badge
+            with patch.object(badge, '_render_badge', side_effect=observe):
+                for viewers, elapsed in (('294', '0:12:03'), ('272', '0:12:04')):
+                    tile.stream_badge.set_state(True, viewers)
+                    tile.time_badge.set_text(elapsed)
+                    badge._alpha_uploaded = False
+                    badge.repaint()
+                    QTest.qWait(20)
+                    self.assertTrue(badge._alpha_uploaded)
+                    image = badge.grab().toImage()
+                    self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+                    self.assertEqual(image.pixelColor(image.width() // 2, 3).alpha(),
+                                     theme.VIDEO_CONTROL_BACKING[3])
         self.assertEqual(backing_paints, [])
 
     def test_loading_movie_and_text_only_keep_owner_and_stop(self):

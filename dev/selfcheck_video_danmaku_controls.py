@@ -326,7 +326,7 @@ def check_overlay_mask(app):
         image = layer.set_group_mask.call_args.args[1]
         title = tile.title_badge
         title_origin = overlay.mapFromGlobal(title.mapToGlobal(QPoint()))
-        material = 255 - theme.VIDEO_CONTROL_BACKING[-1]
+        material = 255 - theme.VIDEO_TITLE_BACKING[-1]
         assert alpha(image, title_origin + QPoint(title.width() // 2, 3)) == material
         assert alpha(image, title_origin + QPoint(title.width() - 2, 1)) == 255
         # At least some of the opaque glyph strokes still cover the comments.
@@ -342,7 +342,7 @@ def check_overlay_mask(app):
         time_origin = overlay.mapFromGlobal(tile.time_badge.mapToGlobal(QPoint()))
         width = tile.time_badge.width()
         image = layer.set_group_mask.call_args.args[1]
-        assert alpha(image, time_origin + QPoint(width // 2, 3)) == material
+        assert alpha(image, time_origin + QPoint(width // 2, 3)) == 255 - theme.VIDEO_CONTROL_BACKING[-1]
         with patch('ddm.tile_state.time.time', return_value=10800):
             tile._refresh_elapsed()
         assert tile.time_badge.width() == width, 'This check needs equally wide timestamps'
