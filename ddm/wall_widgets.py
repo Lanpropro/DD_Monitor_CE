@@ -17,6 +17,7 @@ from .tile_widgets import Tile
 from .fullscreen_bar import ChildPanelOcclusion
 from .widget_support import TILE_BAR_HEIGHT, _repolish
 from .wall_layout import WallLayout
+from .window_dpi import display_change_pending
 from .wall_presentation import WallPresentation
 from .wall_snap_grid import WallSnapGrid
 
@@ -755,7 +756,7 @@ class WallGrid(QWidget):
         if (self._interactive_resize and self.fullscreen_tile is None
                 and (self.free_page or self.layout_id == "corner" or self.layout_id in self._partitions)):
             self._resize_pending = True
-            if not self._resize_timer.isActive():
+            if not self._resize_timer.isActive() and not display_change_pending(self):
                 self._resize_timer.start()
             return
         if self.fullscreen_tile is None and self.free_page:

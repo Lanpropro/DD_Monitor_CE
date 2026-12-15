@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QFrame
 from .corner_geometry import continuous_path
 from . import theme
 from .badge_surface import BadgeSurface
+from .window_dpi import display_change_pending
 
 
 class VideoCorner(BadgeSurface):
@@ -192,6 +193,8 @@ class VideoSurface(QFrame):
             self._clip_timer.start()
 
     def _retry_clip(self):
+        if display_change_pending(self):
+            return
         self._clip_attempts += 1
         if (not self.isVisible() or sys.platform != "win32"
                 or QApplication.platformName() != "windows" or self.mask().isEmpty()):
@@ -225,6 +228,9 @@ class VideoSurface(QFrame):
         return super().nativeEvent(event_type, message)
 
     def _clip_native_video(self, *, apply_root=True):
+        # Keep Qt's mask current. The existing retry timer clips mpv after the mode switch.
+        if display_change_pending(self):
+            return False
         if (sys.platform != "win32" or QApplication.platformName() != "windows"
                 or not self.testAttribute(Qt.WidgetAttribute.WA_NativeWindow) or self.mask().isEmpty()):
             return True
