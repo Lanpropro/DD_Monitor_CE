@@ -117,6 +117,7 @@ EMPTY_HINT = ("还没有直播间\n\n"
 
 class MainWindow(QMainWindow):
     use_native_title_bar = True
+    guide = None
 
     @qt_lifecycle.construction
     def __init__(self, rooms: list[dict], wall_rooms: list[dict] | None = None,
@@ -743,6 +744,18 @@ class MainWindow(QMainWindow):
     def set_appearance(self, mode: str) -> None:
         return self.settings_control.set_appearance(mode)
 
+    def open_guide(self, replay=False):
+        if self._closing or self.guide is not None:
+            return
+        from design.guide.accept import HostedGuide
+        self.hover_preview.stop()
+        self.guide = HostedGuide(self, replay)
+        self.guide.align_to_host()
+        self.guide.show()
+        self.guide.raise_()
+        self.guide.activateWindow()
+        self.guide.setFocus()
+
     def _open_sidebar_settings(self, page=None):
         return self.settings_control.open_settings(page, dialog_class=SettingsDialog, prefer_process=True)
 
@@ -797,6 +810,7 @@ class MainWindow(QMainWindow):
             "room_presets": deepcopy(self.room_presets),
             "room_danmaku_switches": dict(self.wall.room_danmaku_switches),
             "user_notice_accepted": bool(self.state.get("user_notice_accepted", False)),
+            "guide_step": self.state.get("guide_step", ""),
             "official_announcement_id": self.state.get("official_announcement_id", ""),
             "suspended_platform_rooms": self.state.get("suspended_platform_rooms", {}),
             "sessdata": cookies.get("SESSDATA", ""),
@@ -1728,6 +1742,16 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     except Exception:  # noqa: BLE001
         pass
     app = QApplication(argv)
+    guide_accept = not getattr(sys, 'frozen', False) and '--guide-accept' in argv
+    if guide_accept:
+        from PySide6.QtCore import QLockFile
+        profile = Path(config_module.REPO) / 'work' / 'guide-profile'
+        if Path(config_module.data_root()) != profile:
+            raise RuntimeError('Guide acceptance requires an isolated profile')
+        lock = QLockFile(str(profile / 'guide.lock'))
+        if not lock.tryLock(0):
+            QMessageBox.information(None, '引导验收', '验收版正在运行，请切换到已打开的窗口。')
+            return 0
     instance = None
     if getattr(sys, "frozen", False):
         try:
@@ -1751,6 +1775,7 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         except (OSError, ValueError) as error:
             backup_error = str(error)
     saved_settings = state.get("settings") or {}
+    show_welcome = not state
     app_icon.apply_icon(saved_settings.get("app_icon_style"))
     theme.apply(saved_settings.get("appearance_mode", "dark"))
     from .user_notice import confirm_user_notice
@@ -1788,6 +1813,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     window = MainWindow(sidebar, wall,
                         layout_id=(state.get("ui") or {}).get("layout") or "",
                         state=state)
+    if guide_accept:
+        window.setWindowTitle(window.windowTitle() + '  ·  引导验收版')
     window.startup_diagnostics = startup_diagnostics
     from .on_demand_diagnostics import DiagnosticEndpoint
     window._on_demand_diagnostics = DiagnosticEndpoint(
@@ -1802,10 +1829,17 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     ticker.timeout.connect(watchdog.tick)
     ticker.start()
     window.show_initial_maximized()
+    if show_welcome:
+        QTimer.singleShot(0, window, window.open_guide)
     from .legacy_cleanup import start_legacy_cleanup
     start_legacy_cleanup(config_module.REPO)
-    if not os.environ.get("DDM_NO_SAVE"):
-        QTimer.singleShot(0, window, window.notice_control.check_official_announcement)
+    if not guide_accept and not os.environ.get("DDM_NO_SAVE"):
+        def announce():
+            if window.guide is not None:
+                window.guide.destroyed.connect(window.notice_control.check_official_announcement)
+            else:
+                window.notice_control.check_official_announcement()
+        QTimer.singleShot(0, window, announce)
     if instance is not None:
         window._single_instance = instance
         instance.set_restore(lambda: restore_main_window(window))
@@ -1860,6 +1894,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     except Exception:  # noqa: BLE001
         pass
     diagnostics.close()
+    if guide_accept:
+        lock.unlock()
     if instance is not None:
         instance.close()
     from .restart_handoff import exit_after_cleanup

@@ -67,6 +67,11 @@ class AccountPlatformDialog(QDialog):
         if import_follows:
             self.import_bar = self.account_bar
             self.import_bar.refresh.clicked.connect(lambda: self.select_platform(self.kind, reread=True))
+            if owner.property("guideImportHint"):
+                hint = QLabel(owner.property("guideImportHint"), self)
+                hint.setObjectName("guideImportHint")
+                hint.setWordWrap(True)
+                self.layout_box.addWidget(hint)
         self._update_platform_labels()
         self.pages = QStackedWidget(self)
         # WebEngine promotes this ancestor; do it before the visible HWND exists.

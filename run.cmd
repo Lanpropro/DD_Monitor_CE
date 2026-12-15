@@ -17,6 +17,7 @@ set "PY=%PROJ%.venv\Scripts\pythonw.exe"
 if not exist "%PY%" set "PY=F:\CodexAppManager\Code\DD_Monitor-venv\Scripts\pythonw.exe"
 if not exist "%PY%" goto nopy
 
+if /i "%~1"=="--check-guide" goto guideCheck
 if /i "%~1"=="--check-host-mcp" goto hostMcpCheck
 if /i "%~1"=="--check-media-sources" goto mediaSourcesCheck
 if /i "%~1"=="--check-plugin-replacements" goto pluginReplacementsCheck
@@ -100,6 +101,12 @@ set "PYTHONPATH="
 if exist "%PROJ%work\deps\PySide6\QtCore.pyd" set "PYTHONPATH=%PROJ%work\deps"
 start "" "%PY%" "%PROJ%main.py"
 exit /b 0
+
+:guideCheck
+cd /d "%PROJ%"
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" -m design.guide.test_accept
+exit /b %errorlevel%
 
 :freeLayoutPreview
 start "" "%PY%" "%PROJ%dev\free_layout_preview.py"

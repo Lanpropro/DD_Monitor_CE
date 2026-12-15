@@ -32,6 +32,7 @@ class UserNoticeDialog(NoticeDialog):
     def __init__(self, parent=None, *, settings=None):
         super().__init__("用户须知", f"欢迎使用 {DISPLAY_NAME}", "我已阅读并确认",
                          parent, settings=settings)
+        self.window_header.row.setContentsMargins(20, 6, 16, 6)
         self.content.setHtml(NOTICE_HTML)
 
 

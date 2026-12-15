@@ -243,6 +243,7 @@ if (-not $SourceOnly) {
         --hidden-import ddm.ui.color_dialog `
         --hidden-import ddm.ui.stepper `
         --hidden-import ddm.widgets `
+        --add-data ((Join-Path $repo "design\guide\steps.js") + ";design\guide") `
         --add-data ((Join-Path $repo "ddm\assets") + ";ddm\assets") `
         (Join-Path $repo "main.py")
         $freezeExit = $LASTEXITCODE

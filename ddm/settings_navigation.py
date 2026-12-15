@@ -5,7 +5,7 @@ from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QFont, QPainter, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListWidget,
-                              QListWidgetItem, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
+                              QListWidgetItem, QPushButton, QStyle, QStyleOptionViewItem, QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from . import motion, theme
 from .corner_geometry import continuous_path
@@ -19,6 +19,7 @@ GROUPS = ((0, PAGE_INDEX['playback'], '基础偏好'),
           (PAGE_INDEX['streamer_defaults'], PAGE_INDEX['plugins'], '管理与操作'),
           (PAGE_INDEX['plugins'], len(SETTINGS_PAGES), '系统与扩展'))
 ICONS = {
+    'guide': '<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>',
     'playback': '<circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4Z"/>',
     'wall': '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 12h18M12 3v18"/>',
     'general': PATHS['settings'],
@@ -95,9 +96,13 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
                               10 if heading and index.row() else 0))
 
     def paint(self, painter, option, index):
+        heading = self.navigation.heading(index.row())
+        header = 28 if heading and not self.navigation.collapsed else 10 if heading and index.row() else 0
+        self.paint_entry(painter, option, index.data(Qt.UserRole), index.data(),
+                         heading, header, index.data(Qt.UserRole+1))
+
+    def paint_entry(self, painter, option, key, label, heading=None, header=0, badge=False):
         nav = self.navigation
-        heading = nav.heading(index.row())
-        header = 28 if heading and not nav.collapsed else 10 if heading and index.row() else 0
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         # Own the complete row, including the group heading, so a selected first
@@ -129,14 +134,14 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
         icon_rect = QRectF(rect.left()+10, rect.center().y()-10, 20, 20)
         if nav.collapsed:
             icon_rect.moveCenter(rect.center())
-        _icon(painter, index.data(Qt.UserRole), icon_rect, color)
+        _icon(painter, key, icon_rect, color)
         if not nav.collapsed:
             font.setPixelSize(theme.FONT_CONTROL + 1)
             font.setWeight(QFont.DemiBold if selected else QFont.Normal)
             painter.setFont(font)
             painter.setPen(color)
-            painter.drawText(rect.adjusted(42, 0, -20, 0), Qt.AlignVCenter, index.data())
-        if index.data(Qt.UserRole+1):
+            painter.drawText(rect.adjusted(42, 0, -20, 0), Qt.AlignVCenter, label)
+        if badge:
             painter.setPen(Qt.NoPen)
             painter.setBrush(theme.qcolor(theme.ERROR))
             painter.drawEllipse(QRectF(rect.right()-11, rect.top()+5, 6, 6) if nav.collapsed else
@@ -146,6 +151,24 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
             painter.setPen(QPen(theme.qcolor(theme.TEXT1), 1))
             painter.drawPath(continuous_path(rect.adjusted(2, 2, -2, -2), theme.RADIUS_MD-2))
         painter.restore()
+
+
+class HelpButton(QPushButton):
+    def __init__(self, nav):
+        super().__init__(nav)
+        self.setProperty('customControlSurface', True)
+        self.setFixedHeight(44)
+        self.setAttribute(Qt.WA_Hover)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, event):
+        view = self.parentWidget().nav
+        option = QStyleOptionViewItem()
+        option.initFrom(self)
+        option.font = view.font()
+        option.rect.setWidth(view.viewport().width())
+        with QPainter(self) as painter:
+            view.itemDelegate().paint_entry(painter, option, 'guide', self.accessibleName())
 
 
 class SettingsNavigation(QWidget):
@@ -192,6 +215,23 @@ class SettingsNavigation(QWidget):
         self.animation.setDuration(200)
         self.animation.setEasingCurve(motion.THEME_WAVE_EASING)
         self.animation.valueChanged.connect(self._set_width)
+
+    def add_guide_entry(self, dialog):
+        entry = HelpButton(self)
+        entry.setAccessibleName('使用指南')
+        entry.setToolTip('使用指南 · 重看新手导览')
+        entry.setAutoDefault(False)
+        divider = QFrame(self)
+        divider.setObjectName('SettingsRelatedDivider')
+        divider.setFixedHeight(1)
+        self.layout().insertWidget(self.layout().indexOf(self.footer), divider)
+        self.layout().insertWidget(self.layout().indexOf(self.footer), entry)
+
+        def request():
+            dialog.setProperty('guideRequested', True)
+            dialog.reject()
+
+        entry.clicked.connect(request)
 
     def heading(self, row):
         for start, end, name in GROUPS:

@@ -68,6 +68,7 @@ class SettingsProcess(QObject):
     autoSaveRequested = Signal(dict)
     hostRequest = Signal(dict)
     reopenRequested = Signal(object)
+    guideRequested = Signal()
     closed = Signal()
     failed = Signal(str)
     received = Signal(dict)
@@ -253,6 +254,8 @@ class SettingsProcess(QObject):
                     else:
                         self.hostRequest.emit(message)
                 self.closed.emit()
+                if not self.closing and message.get('guide_requested'):
+                    self.guideRequested.emit()
                 _save_trace('host.result.applied', started)
             elif kind in ('host-general', 'host-page', 'host-screen', 'host-save', 'host-reset', 'host-attached',
                           'host-hidden', 'host-retry', 'host-flush', 'host-wheel', 'host-plugin-store',

@@ -30,6 +30,7 @@ class AutoSave(QObject):
 
 class Dialog(QObject):
     Accepted, Rejected = 1, 0
+    finished = Signal(int)
     PAGES = (('general', ''), ('plugins', ''), ('updates', ''), ('danmaku', ''),
              ('streamer_defaults', ''), ('recording', ''))
     PAGE_INDEX = {key: index for index, (key, _) in enumerate(PAGES)}
@@ -43,6 +44,7 @@ class Dialog(QObject):
         super().__init__(parent)
         self.initial_settings, self.initial_shortcuts, self.options = settings, shortcuts, options
         self.seen_versions, self._loaded_pages = {}, {}
+        self.navigation = Mock()
         self.nav, self.plugin_page, self._mark_update_page = Mock(), Mock(), Mock()
         self.set_host_layout = Mock()
         self.exec = Mock(return_value=self.Rejected)
@@ -59,6 +61,7 @@ class Dialog(QObject):
 
 class Process(QObject):
     saved = Signal(dict)
+    guideRequested = Signal()
     autoSaveRequested = Signal(dict)
     hostRequest = Signal(dict)
     closed = Signal()
@@ -136,6 +139,24 @@ class SettingsControlTests(unittest.TestCase):
             "import sys; import ddm.settings_control; "
             "assert not {'PySide6','ddm.app','ddm.dialogs','ddm.player','mpv'}.intersection(sys.modules)"],
             cwd=ROOT, check=True, timeout=15)
+
+    def test_guide_replay_after_settings_close(self):
+        host = self.host
+        host.open_guide = Mock()
+        dialog = host._create_settings_dialog()
+        dialog.navigation.add_guide_entry.assert_called_once_with(dialog)
+        dialog.finished.emit(Dialog.Rejected)
+        self.app.processEvents()
+        host.open_guide.assert_not_called()
+        dialog.setProperty('guideRequested', True)
+        dialog.finished.emit(Dialog.Rejected)
+        self.app.processEvents()
+        host.open_guide.assert_called_once_with(replay=True)
+        host.open_guide.reset_mock()
+        with patch('ddm.settings_process.SettingsProcess', Process):
+            host._get_settings_process().guideRequested.emit()
+        self.app.processEvents()
+        host.open_guide.assert_called_once_with(replay=True)
 
     def test_sidebar_entry_preserves_normal_and_process_modes(self):
         host = self.host

@@ -42,6 +42,7 @@ const labSourceGlyphs = [
   ["设置分类", "settings-storage", "数据存储", "ddm/settings_navigation.py", "<ellipse cx=\"12\" cy=\"5\" rx=\"8\" ry=\"3\"/><path d=\"M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0\"/>"],
   ["设置分类", "settings-diagnostics", "诊断", "ddm/settings_navigation.py", "<path d=\"M9 3h6v4h5v14H4V7h5ZM9 7h6M8 12h8M8 16h5\"/>"],
   ["设置分类", "settings-updates", "更新", "ddm/settings_navigation.py", "<path d=\"M5 8a8 8 0 0 1 14-2l2 2M21 3v5h-5M19 16a8 8 0 0 1-14 2l-2-2M3 21v-5h5\"/>"],
+  ["设置分类", "settings-guide", "使用指南", "ddm/settings_navigation.py", "<path d=\"M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14\"/>"],
   ["文件夹内置图标", "folder-folder", "文件夹", "ddm/folder_icons.py", "<path d=\"M3 7V5h6l2 3h10v12H3Z\"/>"],
   ["文件夹内置图标", "folder-star", "星标", "ddm/folder_icons.py", "<path d=\"m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.5 6.4-.9Z\"/>"],
   ["文件夹内置图标", "folder-heart", "爱心", "ddm/folder_icons.py", "<path d=\"M12 21 3.5 12.5C-2 6 7 0 12 7c5-7 14-1 8.5 5.5Z\"/>"],

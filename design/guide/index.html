@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>新手导览 · DD 监控室 CE</title>
+<link rel="icon" href="../icon-concepts/app-icon-badge.png">
+<link rel="stylesheet" href="guide.css">
+<script defer src="steps.js"></script>
+<script defer src="guide.js"></script>
+</head>
+<body>
+<main id="stage" aria-label="新手导览预览">
+  <header><img src="../icon-concepts/app-icon-badge.png" alt="">DD 监控室 CE <span id="mode">教学演示</span><span class="grow"></span><button id="again" data-go="welcome" hidden>重新体验</button><button data-do="tools" id="toggle">设计预览</button></header>
+  <div id="app" aria-hidden="true">
+    <div id="rail"></div>
+    <section id="list"></section>
+    <div id="wall"></div>
+  </div>
+  <div id="demo" aria-hidden="true"></div>
+  <div id="mask"></div>
+  <div id="effects" aria-hidden="true"></div>
+  <section id="dialog" aria-live="polite"></section>
+</main>
+<aside id="controls" aria-label="设计预览">
+  <div class="row"><strong>设计预览</strong><button data-do="tools" aria-label="收起设计预览">收起 ›</button></div>
+  <p>仅使用示例数据，不连接真实账号。</p>
+  <label for="page">预览位置</label>
+  <select id="page"></select>
+  <div class="quick">
+    <button data-go="welcome">欢迎页</button><button data-go="overview">界面分区</button><button data-go="drag">拖动上墙</button>
+    <button data-go="pip">画中画</button><button data-go="panel">独立弹幕</button><button data-go="end">完成页</button>
+  </div>
+  <div id="options"></div>
+  <label for="shade">背景压暗 <output id="amount">35%</output></label>
+  <input type="range" min="0" max="70" value="35" id="shade">
+  <div class="row"><label for="actor">角色素材</label><button data-do="showActor" id="look">查看欢迎页 ↗</button></div>
+  <select id="actor">
+    <option value="star">蓝灰发 · 星夜</option>
+    <option value="blue">蓝灰发 · 休闲装 Q 版</option>
+    <option value="pink">粉发 · 星夜</option>
+    <option value="scene">蓝灰发 · 比耶场景</option>
+    <option value="none">不显示角色</option>
+  </select>
+  <div class="row bottom"><button data-do="reset">恢复默认</button><button class="primary" data-do="repeat">重播本页</button></div>
+  <footer>← → 翻页　空格重看　Esc 退出</footer>
+</aside>
+</body>
+</html>
