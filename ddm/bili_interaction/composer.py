@@ -3,7 +3,7 @@ import requests
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (
-    QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton,
+    QApplication, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QProxyStyle, QPushButton,
     QScrollArea, QSizePolicy, QStyle, QStyleOptionTab, QStylePainter, QTabBar, QToolButton,
     QVBoxLayout, QWidget, QWidgetAction,
 )
@@ -18,11 +18,56 @@ from .catalog_cache import CatalogCache, preview_packages
 from .notifications import needs_login
 from .workers import Request, start_worker, request_message, _active_requests, wait_for_requests
 
+class _DanmakuEditStyle(QProxyStyle):
+    def pixelMetric(self, metric, option=None, widget=None):
+        if metric == QStyle.PM_TextCursorWidth:
+            return 0  # Suppress the native inverted cursor, not the edit's text or selection.
+        return super().pixelMetric(metric, option, widget)
+
+
 class DanmakuEdit(QLineEdit):
     """输入时接管单键快捷键，中文选词回车不触发发送。"""
     def __init__(self, parent=None):
         super().__init__(parent)
         self._composing = False
+        style = _DanmakuEditStyle()
+        style.setParent(self)
+        self.setStyle(style)
+        self._caret_visible = False
+        self._blink = QTimer(self)
+        self._blink.timeout.connect(self._blink_caret)
+        self.cursorPositionChanged.connect(self._reset_caret)
+        self.selectionChanged.connect(self._reset_caret)
+
+    def _reset_caret(self):
+        self._blink.stop()
+        self._caret_visible = self.hasFocus() and not self.isReadOnly() and not self.hasSelectedText()
+        interval = QApplication.cursorFlashTime()
+        if self._caret_visible and interval > 0:
+            self._blink.start(max(1, interval // 2))
+        self.update(self.cursorRect())
+
+    def _blink_caret(self):
+        self._caret_visible = not self._caret_visible
+        self.update(self.cursorRect())
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self._reset_caret()
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self._blink.stop()
+        self._caret_visible = False
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._caret_visible and self.hasFocus() and not self.hasSelectedText() and not self.isReadOnly():
+            rect = self.cursorRect()
+            # QLineEdit includes horizontal repaint margins in cursorRect().
+            with QPainter(self) as painter:
+                painter.fillRect(rect.center().x(), rect.top(), 2, rect.height() - 1,
+                                 theme.qcolor(theme.ACCENT))
 
     def event(self, event):
         if event.type() in (QEvent.DragEnter, QEvent.DragMove, QEvent.Drop):
@@ -39,6 +84,7 @@ class DanmakuEdit(QLineEdit):
     def inputMethodEvent(self, event):
         self._composing = bool(event.preeditString())
         super().inputMethodEvent(event)
+        self._reset_caret()
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Return, Qt.Key_Enter) and (self._composing or event.isAutoRepeat()):

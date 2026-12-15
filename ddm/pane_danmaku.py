@@ -1,6 +1,5 @@
 """Per-layout chat panes, source selection and floating-panel lifecycle."""
-from dataclasses import dataclass
-import re
+rimport re
 from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
@@ -10,6 +9,7 @@ from . import layouts
 from .danmaku_sources import is_live_danmaku_source
 from .pane_source_drag import PaneSourceDrag
 from .pane_source_rules import PaneSourceRules
+from .plugin_controls import TileControls
 
 
 @dataclass
@@ -20,6 +20,29 @@ class FloatingPane:
     released: dict
     source: object
     reserved: tuple = ()
+    senders: dict = field(default_factory=dict)
+
+    def sync_sender(self, panel, target):
+        """Keep one independent draft per selected room, created on first use."""
+        picker = panel.source_picker
+        if not picker.float_send_enabled():
+            target = None
+        if target is None and not self.senders:
+            return None
+        room_id = str(target.room['room_id']) if target is not None else ''
+        active = set(picker.mix.active)
+        primary = picker.controller.target(panel)
+        if primary is not None:
+            active.add(str(primary.room['room_id']))
+        for key, controls in tuple(self.senders.items()):
+            selected = target if key == room_id else None
+            if key not in active or not controls.sync_floating_input(key, selected):
+                self.senders.pop(key).shutdown()
+        if target is not None and room_id not in self.senders:
+            controls = TileControls.floating_input(target, panel.composer_bar)
+            if controls is not None:
+                self.senders[room_id] = controls
+        return self.senders.get(room_id)
 
 
 @dataclass(frozen=True)
@@ -584,6 +607,9 @@ class PaneDanmaku:
 
     def _detach_window(self, panel):
         floating = self.floating.pop(panel)
+        for controls in floating.senders.values():
+            controls.shutdown()
+        panel.set_composer_controls_visible(False)
         self._pending_returns.discard(panel)
         floating.window.release_panel(panel, self.wall)
         self._set_float_button(panel, False)

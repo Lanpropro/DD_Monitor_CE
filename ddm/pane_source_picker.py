@@ -225,6 +225,10 @@ class SourcePicker(QWidget):
         return [(cell, tile) for cell, tile in controller.cell_tiles().items()
                 if cell not in controller.bindings() and is_live_danmaku_source(tile.room)]
 
+    def float_send_enabled(self):
+        settings = getattr(self.controller.wall.window(), 'settings', {})
+        return settings.get('danmaku_float_send_bar') is True
+
     def available_rooms(self):
         return {str(tile.room['room_id']): tile for _, tile in self.wall_sources()}
 
@@ -290,7 +294,8 @@ class SourcePicker(QWidget):
             self.anchor.setToolTip(label + ' · ' + '、'.join(name for name, _ in self.mix.rooms.values())
                                    + '\n点击展开接收来源 · 按住拖动关联房间')
         self._sync_summary(mixed, selected, faces)
-        targets = mixed if len(mixed) > 1 else {}
+        show_targets = self.panel not in controller.floating or self.float_send_enabled()
+        targets = mixed if show_targets and len(mixed) > 1 else {}
         sender = controller.send_target(self.panel)
         old_width = self.send_targets.width() if not self.send_targets.isHidden() else 0
         self.send_targets.sync(targets, str(sender.room['room_id']) if sender is not None else '', faces)

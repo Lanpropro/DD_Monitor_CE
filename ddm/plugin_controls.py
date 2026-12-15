@@ -60,10 +60,11 @@ class _Entry:
     wrapper: QWidget
     context: TileControlContext
     control: TileControl
+    factory: object
 
 
 class TileControls:
-    def __init__(self, tile, *, on_shutdown=None):
+    def __init__(self, tile, *, on_shutdown=None, floating_parent=None):
         self._tile = weakref.ref(tile)
         self._on_shutdown = on_shutdown
         self.entries = []
@@ -71,6 +72,12 @@ class TileControls:
         self._panel = None
         self._bottom_layout_batch_depth = 0
         self._bottom_layout_pending = False
+        self._floating = floating_parent is not None
+        if self._floating:
+            self.widget = self._make_group(floating_parent)
+            self.widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            floating_parent.layout().addWidget(self.widget, 1)
+            return
         self.widget = self._make_group(tile.bottom)
         self.recording_group = self._make_group(tile.bottom)
         self.spacer = QWidget(tile.bottom)
@@ -167,6 +174,9 @@ class TileControls:
             tile._layout_bottom_controls()
 
     def invalidate(self):
+        if self._floating:
+            self.widget.updateGeometry()
+            return
         tile = self._tile()
         if tile is not None and not self._disposed:
             wall = tile.parentWidget()
@@ -225,6 +235,40 @@ class TileControls:
             self._set_panel_controls_visible(bool(fitted))
             self.spacer.hide()
 
+    @staticmethod
+    def _input_provider(tile):
+        source = getattr(tile, '_plugin_controls', None)
+        if source is None or source._disposed:
+            return None
+        return next((entry for entry in source.applicable()
+                     if entry.control.placement == 'center'
+                     and type(entry.control).focus_input is not TileControl.focus_input), None)
+
+    @classmethod
+    def floating_input(cls, tile, parent):
+        """Only duplicate a platform's active chat input, never recording or utility controls."""
+        provider = cls._input_provider(tile)
+        if provider is None:
+            return None
+        controls = cls(tile, floating_parent=parent)
+        controls.add(provider.owner, provider.key, provider.factory, provider.priority, provider.order)
+        if not controls.applicable():
+            controls.shutdown()
+            return None
+        controls.widget.show()
+        return controls
+
+    def sync_floating_input(self, room_id, target):
+        tile = self._tile()
+        provider = self._input_provider(tile)
+        if (provider is None or provider.factory is not self.entries[0].factory
+                or self.room_id() != room_id or target is not None and tile is not target):
+            return False
+        if target is not None and self.entries[0].context.room != tile.room:
+            self.set_room(tile.room)
+        self.widget.setVisible(target is not None)
+        return True
+
     def add(self, owner, key, factory, priority, order):
         if self._disposed or any(e.owner == owner and e.key == key for e in self.entries):
             return
@@ -252,14 +296,15 @@ class TileControls:
             wrapper.setParent(group)
             for widget in (wrapper, control.widget, *control.widget.findChildren(QWidget)):
                 for name in ('fullscreen', 'overVideo'):
-                    widget.setProperty(name, group.property(name) or tile.bottom.property(name))
+                    widget.setProperty(name, False if self._floating else
+                                       group.property(name) or tile.bottom.property(name))
         except Exception:
             ctx._active = False
             traceback.print_exc()
             wrapper.hide()
             wrapper.deleteLater()
             return
-        entry = _Entry(owner, key, priority, order, wrapper, ctx, control)
+        entry = _Entry(owner, key, priority, order, wrapper, ctx, control, factory)
         self.entries.append(entry)
         self.entries.sort(key=lambda e: (-e.priority, e.order))
         group_layout = group.layout()
@@ -400,6 +445,10 @@ class TileControls:
             # Qt deletion can precede collection of a retained Python wrapper.
             callback(tile)
         self.remove_owner()
+        if self._floating:
+            self.widget.hide()
+            self.widget.deleteLater()
+            return
         if tile is not None:
             tile.bottom.contrast_groups = tuple(tuple(w for w in group if w is not self.recording_group)
                                                 for group in tile.bottom.contrast_groups)
