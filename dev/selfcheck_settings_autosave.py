@@ -120,6 +120,11 @@ class AutoSaveTests(unittest.TestCase):
 
         check_footer(self.dialog, 'd')
         nav = self.dialog.navigation
+        name = nav.footer.layout().itemAt(1).widget()
+        self.assertEqual(name.text(), 'DD监控室CE')
+        self.assertEqual(nav.footer_icon.x() + nav.footer_icon.width() // 2, 23)
+        self.assertEqual(name.x(), 45)
+        self.assertEqual(nav.footer_icon.geometry().center().y(), name.geometry().center().y())
         nav.set_collapsed(True, animate=False)
         self.assertTrue(nav.footer.isHidden())
         nav.set_collapsed(False, animate=False)
