@@ -1,5 +1,6 @@
 """Per-layout chat panes, source selection and floating-panel lifecycle."""
-rimport re
+from dataclasses import dataclass, field
+import re
 from uuid import uuid4
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
