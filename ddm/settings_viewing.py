@@ -89,6 +89,7 @@ class PriorityDialog(AnimatedDialog):
 
 class ViewingOptions(QWidget):
     changed = Signal()
+    layoutChanged = Signal()
 
     def __init__(self, settings, rooms):
         super().__init__()
@@ -117,6 +118,7 @@ class ViewingOptions(QWidget):
 
     def set_scope(self, value):
         self.setVisible(value == 'all')
+        self.layoutChanged.emit()
 
     def _hint(self):
         when = ('每间观看进度增加一次就换下一间，轮完再从头开始。'
@@ -126,6 +128,7 @@ class ViewingOptions(QWidget):
                  }.get(self.order.currentData(), '交换格子不影响上墙顺序。')
         self.hint.setText('只排已点亮粉丝牌且观看任务未满的在播房间。'
                           '名单内优先。' + order + when)
+        self.layoutChanged.emit()
 
     def _edit(self):
         dialog = PriorityDialog(self.rooms, self.priority, self)

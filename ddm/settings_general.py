@@ -10,7 +10,7 @@ from . import theme
 from .config import DEFAULT_SETTINGS, DEFAULT_VOLUME, DECODE_HINTS, DECODE_MODES, codec_settings
 from .motion import AnimatedDialog
 from .ui import ActionButton, SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
-from .settings_layout import SettingsColumns, SettingsSection, section_grid
+from .settings_layout import SettingsColumns, SettingsSection, refresh_grid_item, section_grid
 from .settings_pages import MENU_MANAGEMENT_PAGE_TITLE
 from .bili import BILI_CODECS
 from .streamer_defaults import entry_quality_choices, entry_quality_value
@@ -375,6 +375,7 @@ class GeneralSettingsPage(QWidget):
             'exchange': self.wall.sections, 'custom': self.wall.sections, 'fullscreen': self.wall.sections,
             'following': self.following, 'preview': self.following,
         })
+        self.viewing_options.layoutChanged.connect(self._refresh_viewing_section, Qt.QueuedConnection)
         self.sections.entries[:0] = [('close', self.window_options, False), ('interface', self.interface, False)]
         self.playback.sections.entries.insert(3, ('wheel', self.wheel, False))
         playback = self.wall.sections.section('fullscreen').grid
@@ -456,6 +457,11 @@ class GeneralSettingsPage(QWidget):
         hint.setObjectName('SettingsHint')
         hint.setWordWrap(True)
         grid.addWidget(hint, row + 3, 0, 1, 2)
+
+    def _refresh_viewing_section(self):
+        # The wrapped hint and its enclosing card cache heights independently.
+        refresh_grid_item(self.sections.section('viewing').grid, self.viewing_options)
+        self.sections.refresh_section('viewing')
 
     def _show_folder_collapse_hint(self, mode):
         self.folder_collapse_hint.setVisible(mode == 'previous')
