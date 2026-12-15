@@ -518,12 +518,21 @@ class PaneDanmaku:
                     return target
         return None
 
-    def show_floating_dock(self, point):
+    def _released_cells(self, panel):
+        return {index for index in self.floating[panel].reserved
+                if self.panels.get(index) is panel or self.panels.get(index) not in self.floating}
+
+    def show_floating_dock(self, panel, point):
         grid = self.wall.snap_grid
         target = self._floating_dock_target(point)
         if target is not None or grid.interactive():
-            grid.present_drag_guide(grid.drag_units() if grid.interactive() else (),
-                                    target[1] if target is not None else None)
+            rect = target[1] if target is not None else None
+            if target is not None and self.wall.layout_id == layouts.ASPECT_GRID:
+                cell, _, planned = target
+                chat = (set(self.bindings()) - self._released_cells(panel)) | {cell}
+                cells = planned or grid.cells()
+                rect = grid.geometry([cells[cell]], layout=cells, chat=chat)[0]
+            grid.present_drag_guide(grid.drag_units() if grid.interactive() else (), rect)
         else:
             grid.hide_drag_guide()
 
@@ -535,11 +544,9 @@ class PaneDanmaku:
         source = self.target(panel) or -1
         scroll = panel.scroll_control.scroll_state()
         bindings = dict(self.bindings())
-        for index in self.floating[panel].reserved:
-            resident = self.panels.get(index)
-            if resident is None or resident is panel or resident not in self.floating:
-                bindings.pop(index, None)
-                self.panels.pop(index, None)
+        for index in self._released_cells(panel):
+            bindings.pop(index, None)
+            self.panels.pop(index, None)
         self._detach_window(panel)
         if panel is not self.wall.danmaku and panel not in self.extra:
             self.extra.append(panel)

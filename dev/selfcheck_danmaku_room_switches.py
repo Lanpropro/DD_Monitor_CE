@@ -146,7 +146,8 @@ class RoomSwitchTests(unittest.TestCase):
         window._on_layout_changed('custom_grid16')
         APP.processEvents()
         wall, grid = window.wall, window.wall.snap_grid
-        grid.resize_tile(self.second, 1, height_only=True)
+        with patch.object(grid, 'is_portrait_video', return_value=True):
+            grid.resize_tile(self.second, 1, height_only=True)
         self.assertIn(None, grid.cells())
         source = self.first
         source_slot = wall.pane_danmaku.cell_for_tile(source)

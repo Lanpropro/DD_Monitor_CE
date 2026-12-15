@@ -1,4 +1,4 @@
-"""Placement and gestures for the wall's two free-placement layouts."""
+"""Placement and gestures for the wall's custom grids."""
 from collections import defaultdict
 from dataclasses import dataclass
 from time import monotonic
@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QMenu, QWidget
 
 from . import layouts, snap_grid, snap_grid_moves
 from .danmaku_sources import is_live_danmaku_source
+from .pip_geometry import video_aspect
 from .sidebar_drag import GRID_GRAB_MIME, ROOM_MIME, TILE_MIME
 from .widget_support import DANMAKU_CELL_MIME, DANMAKU_MIME
 
@@ -20,6 +21,7 @@ class _Placement:
     changed: bool
     new_room: str | None
     vacant_exchange: int | None = None
+    action: str = 'outside'
 
 
 @dataclass
@@ -52,6 +54,7 @@ class WallSnapGrid:
         self._pending_drops = {}
         self._auto_portraits = {}
         self._resize_steps = defaultdict(snap_grid.ResizeSteps)
+        self._chat_growth = defaultdict(dict)
         if isinstance(auto_portraits, dict):
             for base, owners in auto_portraits.items():
                 size = layouts.snap_grid_size(base)
@@ -68,6 +71,7 @@ class WallSnapGrid:
     def clear_resize_state(self, base):
         self._auto_portraits.pop(base, None)
         self._resize_steps.pop(base, None)
+        self._chat_growth.pop(base, None)
 
     def set_cells(self, cells):
         base = self.wall.layout_id
@@ -78,6 +82,10 @@ class WallSnapGrid:
         self.wall._layout_ratios[base] = {'grid': list(cells)}
         if steps := self._resize_steps.get(base):
             steps.retain(cells)
+        history = self._chat_growth.get(base, {})
+        for members, path in list(history.items()):
+            if any(cells[i] != rect for i, rect in path[-1].items()):
+                del history[members]
 
     def restore_vacated_portrait_cells(self):
         """An automatically tall slot belongs to the room that earned that shape."""
@@ -118,15 +126,30 @@ class WallSnapGrid:
         return bool(self.size and wall.fullscreen_tile is None and not wall._fullscreen_layout_pending
                     and wall.picture_in_picture_tiles is None)
 
+    def _video_cells(self):
+        return {cell for cell, tile in self.wall.pane_danmaku.cell_tiles().items() if tile.room.get('room_id')}
+
     def occupied(self):
-        panes = self.wall.pane_danmaku
-        return set(panes.bindings()) | {cell for cell, tile in panes.cell_tiles().items()
-                                        if tile.room.get('room_id')}
+        return set(self.wall.pane_danmaku.bindings()) | self._video_cells()
 
     def cells(self):
         wall = self.wall
         saved = wall._layout_ratios[wall.layout_id].get('grid', wall._cells())
         return snap_grid.with_occupied(saved, self.occupied())
+
+    def geometry(self, rectangles, *, layout=None, area=None, new_video=None, chat=None):
+        """Map logical rectangles using the whole current or proposed layout."""
+        wall = self.wall
+        aspect = None
+        if wall.layout_id == layouts.ASPECT_GRID:
+            occupied = self._video_cells()
+            if chat is None:
+                chat = wall.pane_danmaku.bindings()
+            if new_video is not None:
+                occupied.add(new_video)
+            aspect = snap_grid.aspect_tracks(layout or self.cells(), occupied, chat)
+        return snap_grid.geometry(self.size, rectangles, area or wall._corner_area(), wall.grid.spacing(),
+                                  aspect=aspect)
 
     def prepare_entry(self, base, *, inherit):
         wall = self.wall
@@ -136,6 +159,13 @@ class WallSnapGrid:
                            if tile.room.get('room_id')}
         source = layouts.BY_ID.get(wall.layout_id, {}).get('spec') if inherit else None
         cells = snap_grid.entry_cells(size, occupied, source, wall._cell_order())
+        if base == layouts.ASPECT_GRID and source:
+            # Inherit the anchor, but don't strand a landscape video in a 3×2 or 2×1 slot.
+            for index in sorted(occupied - chat):
+                row, col, height, width = cells[index]
+                if height != width and not self.is_portrait_video(wall.tiles[index]):
+                    span = min(height, width)
+                    cells = snap_grid.place(size, cells, index, (row, col, span, span), occupied)
         self.cancel_aspect_requests(base)
         wall.layout_control.set_preset_ratios(base, {'grid': cells})
 
@@ -163,6 +193,17 @@ class WallSnapGrid:
 
     def wants_video_aspect(self, tile):
         return tile.state_control.pending_grid_aspect is not None
+
+    def is_portrait_video(self, tile):
+        # Re-read the current stream even when the player was reused after a reload.
+        player = getattr(self.wall.window(), 'players', {}).get(tile)
+        aspect = video_aspect(player)
+        if aspect is not None:
+            return aspect < 1
+        room = tile.room
+        cached = self._orientations.get(str(room.get('room_id')))
+        return bool(room.get('live') and cached and cached[0] == room.get('live_start_ts')
+                    and cached[1] > monotonic() and cached[2])
 
     def cancel_aspect_requests(self, base):
         self.clear_resize_state(base)
@@ -260,6 +301,8 @@ class WallSnapGrid:
         index = self._room_cell(tile)
         if index is None:
             return False
+        if height_only and not self.is_portrait_video(tile):
+            return True
         cells = self.cells()
         cell = cells[index]
         if cell is not None:
@@ -285,7 +328,22 @@ class WallSnapGrid:
                 continue
             cells = self.cells()
             members = panes.cells_for(index)
-            resized = snap_grid_moves.resize_chat(self.size, cells, members, step, self.occupied())
+            # Growth can use either edge. Undo only this group's last footprint,
+            # preserving other rooms and the individual cells of a merged panel.
+            history = self._chat_growth[self.wall.layout_id]
+            current = {i: cells[i] for i in members}
+            path = history.get(members)
+            if not path or path[-1] != current:
+                path = [current]
+            occupied = self.occupied()
+            if step < 0 and len(path) > 1:
+                result = snap_grid_moves.apply(self.size, cells, path[-2], occupied)
+                if result is not None:
+                    self._commit(result)
+                    if len(path) > 2:
+                        history[members] = path[:-1]
+                return True
+            resized = snap_grid_moves.resize_chat(self.size, cells, members, step, occupied)
             if resized is not None:
                 result, removed = resized
                 if removed:
@@ -298,6 +356,8 @@ class WallSnapGrid:
                     self.wall.paneConfigurationChanged.emit()
                 else:
                     self._commit(result)
+                    if step > 0:
+                        history[members] = [*path, {i: result[i] for i in members}]
             return True
         return False
 
@@ -313,7 +373,9 @@ class WallSnapGrid:
                            max(area.top(), min(point.y(), area.bottom())))
         gap = wall.grid.spacing()
         defaults = wall._cells()
-        units = snap_grid.geometry(self.size, defaults, area, gap)
+        units = self.geometry(defaults)
+        if include_wall_margin and wall.layout_id == layouts.ASPECT_GRID:
+            return defaults[snap_grid.nearest_unit(units, point)]
         return next((defaults[i] for i, rect in units.items()
                      if rect.adjusted(-gap // 2, -gap // 2, gap // 2, gap // 2).contains(point)), None)
 
@@ -349,13 +411,11 @@ class WallSnapGrid:
         index, cells = vacancy
         planned = snap_grid.place(self.size, cells, index, unit, self.occupied())
         if planned[index] == unit:
-            wall = self.wall
-            rect = snap_grid.geometry(self.size, [unit], wall._corner_area(), wall.grid.spacing())[0]
+            rect = self.geometry([unit], layout=planned)[0]
             return index, rect, planned
 
     def drag_units(self):
-        wall = self.wall
-        return tuple(snap_grid.geometry(self.size, wall._cells(), wall._corner_area(), wall.grid.spacing()).values())
+        return tuple(self.geometry(self.wall._cells()).values())
 
     def mark_drag(self, mime, tile, press):
         if not self.interactive():
@@ -413,7 +473,6 @@ class WallSnapGrid:
             self.hide_drag_guide()
             return
         wall = self.wall
-        area, gap = wall._corner_area(), wall.grid.spacing()
         units = self.drag_units()
         if receiver in wall.tiles and mime.hasFormat(ROOM_MIME):
             # A card dropped on a tile replaces it in place, even while its orientation is pending.
@@ -429,15 +488,16 @@ class WallSnapGrid:
             self.present_drag_guide(units, plan.destination.geometry(), source=plan.source.geometry(), action='inside')
             return
         if isinstance(plan, _BlockMove):
-            geometry = snap_grid.geometry(self.size, [plan.source, plan.target, *plan.secondary], area, gap)
-            self.present_drag_guide(units, geometry[1] if plan.action else None,
-                                    source=geometry[0], action=plan.action,
-                                    secondary=tuple(geometry[i] for i in range(2, len(geometry))))
+            origin = self.geometry([plan.source])[0]
+            geometry = self.geometry([plan.target, *plan.secondary], layout=plan.cells)
+            self.present_drag_guide(units, geometry[0] if plan.action else None,
+                                    source=origin, action=plan.action,
+                                    secondary=tuple(geometry[i] for i in range(1, len(geometry))))
             return
-        target = (snap_grid.geometry(self.size, [plan.target], area, gap)[0]
+        target = (self.geometry([plan.target], layout=plan.cells, new_video=plan.index)[0]
                   if plan and plan.new_room not in self._orientation_checks and (source is None or plan.changed)
                   else None)
-        self.present_drag_guide(units, target, source=source, action='outside' if target is not None else '')
+        self.present_drag_guide(units, target, source=source, action=plan.action if target is not None else '')
 
     def present_drag_guide(self, units, target, *, source=None, action='', secondary=()):
         if self.size and not getattr(self.wall.window(), 'settings', {}).get('show_custom_grid_drag_dashes', True):
@@ -516,15 +576,19 @@ class WallSnapGrid:
         if target in cells:
             destination = cells.index(target)
             if destination not in occupied:
-                # Keep the exact vacant slot paired with the source even if other slots have no footprint.
-                result = list(cells)
-                result[index], result[destination] = result[destination], result[index]
-                return _Placement(index, target, result, True, None, vacant_exchange=destination)
+                return self._exchange_vacant(cells, index, destination)
         result = snap_grid.place(self.size, cells, index, target, occupied)
         changed = result != cells
         if changed or target == cells[index]:
             return _Placement(index, target, result, changed, None)
         return None
+
+    @staticmethod
+    def _exchange_vacant(cells, index, destination, action='outside'):
+        # Keep the exact pair even when other slots have no footprint.
+        result = list(cells)
+        result[index], result[destination] = cells[destination], cells[index]
+        return _Placement(index, result[index], result, True, None, vacant_exchange=destination, action=action)
 
     def _block_placement(self, index, unit, point, cells, occupied, dy, dx, video):
         panes = self.wall.pane_danmaku
@@ -556,9 +620,8 @@ class WallSnapGrid:
         immovable = {panes.cells_for(i) for panel in panes.floating if (i := panes.panel_cell(panel)) is not None}
         if members in immovable:
             return None
-        wall = self.wall
-        for group, rect in others.items():
-            pixel = snap_grid.geometry(self.size, [rect], wall._corner_area(), wall.grid.spacing())[0]
+        pixels = self.geometry(others.values(), layout=cells)
+        for (group, rect), pixel in zip(others.items(), pixels.values()):
             if not snap_grid.internal_swap_area(pixel).contains(point):
                 continue
             if group not in immovable:
@@ -571,6 +634,17 @@ class WallSnapGrid:
                     if (result := snap_grid_moves.apply(self.size, cells, changes, occupied)) is not None:
                         return _BlockMove(source, first, result, 'outside', (second,))
             return _BlockMove(source, rect, None, 'blocked')
+
+        # Empty units use the same inner hit area as occupied tiles. Only the
+        # outer ring carries a large video's full footprint into collision handling.
+        if index not in bindings:
+            pixel = self.geometry([unit], layout=cells)[0]
+            if snap_grid.internal_swap_area(pixel).contains(point) and (vacancy := self._vacancy(unit)):
+                destination, _ = vacancy
+                if (height, width) == (1, 1) and cells[destination] == unit:
+                    return self._exchange_vacant(cells, index, destination, 'inside')
+                result = snap_grid.place(self.size, cells, index, unit, occupied)
+                return _Placement(index, unit, result, True, None, vacant_exchange=destination, action='inside')
 
         footprint = snap_grid.tiles_in(target)
         hits = {group: rect for group, rect in others.items() if footprint & snap_grid.tiles_in(rect)}
@@ -585,9 +659,7 @@ class WallSnapGrid:
                     return _BlockMove(source, target, result, 'outside', (destination,))
 
         if index not in bindings and target in cells and (destination := cells.index(target)) not in occupied:
-            result = list(cells)
-            result[index], result[destination] = target, source
-            return _Placement(index, target, result, True, None, vacant_exchange=destination)
+            return self._exchange_vacant(cells, index, destination)
         if immovable.intersection(hits):
             return _BlockMove(source, target, None, 'blocked')
         changes = snap_grid_moves.translate(cells, members, source, target)
@@ -641,6 +713,8 @@ class WallSnapGrid:
                 return True
             return self._place_room(plan, self.wall.roomDropped.emit)
         if plan.changed:
+            if plan.action == 'inside':
+                self.wall.pane_danmaku.cell_tiles()[plan.index].state_control.pending_grid_aspect = None
             self._commit(plan.cells)
             if plan.vacant_exchange is not None:
                 tiles = self.wall.pane_danmaku.cell_tiles()

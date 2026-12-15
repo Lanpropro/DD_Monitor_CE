@@ -215,7 +215,7 @@ class WallGrid(QWidget):
         self._cancel_border_drag()
         self._preset_dividers = {}
         self._applied_preset_viewport = None
-        if self.free_page and not page:
+        if (self.free_page or self.layout_id == layouts.ASPECT_GRID) and not page:
             for tile in self.tiles:
                 tile.setMinimumSize(*Tile.WALL_MINIMUM)
         if self.free_page or page:
