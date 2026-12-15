@@ -813,8 +813,10 @@ class Tile(QFrame):
         fullscreen_tile = getattr(self.parentWidget(), 'fullscreen_tile', None)
         self._fullscreen_peer_size = (self.size() if fullscreen_tile is not None
                                       and fullscreen_tile is not self else None)
-        if self.bottom.windowed_overlay:
-            self.bottom.hide()
+        # Windowed overlays can be independent tool windows on Windows.
+        for bar in (self.controls, self.bottom):
+            if bar.windowed_overlay:
+                bar.hide()
         self._mask_refresh_timer.stop()
         self._move_repaint_timer.stop()
         self._volume_hide_timer.stop()
