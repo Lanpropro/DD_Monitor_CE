@@ -7,7 +7,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListWidget,
                               QListWidgetItem, QPushButton, QStyle, QStyleOptionViewItem, QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from . import motion, theme
+from . import app_icon, motion, theme
 from .corner_geometry import continuous_path
 from .settings_pages import PAGE_INDEX, SETTINGS_PAGES
 from .settings_search import SettingsSearch
@@ -208,13 +208,27 @@ class SettingsNavigation(QWidget):
             item.setData(Qt.UserRole, key)
             item.setToolTip(label)
         box.addWidget(self.nav, 1)
-        self.footer = QLabel('DD监控室CE')
-        self.footer.setObjectName('SectionLabel')
+        self.footer = QWidget()
+        brand = QHBoxLayout(self.footer)
+        brand.setContentsMargins(0, 0, 0, 0)
+        brand.setSpacing(6)
+        name = QLabel('DD监控室CE')
+        name.setObjectName('SectionLabel')
+        brand.addWidget(name)
+        self.footer_icon = QLabel()
+        self.footer_icon.setFixedSize(22, 22)
+        self.footer_icon.setAlignment(Qt.AlignCenter)
+        brand.addWidget(self.footer_icon)
+        brand.addStretch()
         box.addWidget(self.footer)
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(200)
         self.animation.setEasingCurve(motion.THEME_WAVE_EASING)
         self.animation.valueChanged.connect(self._set_width)
+
+    def set_footer_icon(self, style):
+        icon = app_icon.load_icon(style)
+        self.footer_icon.setPixmap(icon.pixmap(self.footer_icon.size(), self.devicePixelRatioF()))
 
     def add_guide_entry(self, dialog):
         entry = HelpButton(self)

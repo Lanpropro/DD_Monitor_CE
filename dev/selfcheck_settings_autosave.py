@@ -109,6 +109,21 @@ class AutoSaveTests(unittest.TestCase):
         self.assertEqual(self.requests[-1], {'settings': {'default_volume': 40}})
 
     def test_app_icon_selection_saves_and_resets(self):
+        from ddm import app_icon
+
+        def check_footer(dialog, style):
+            nav = dialog.navigation
+            label = nav.footer_icon
+            expected = app_icon.load_icon(style).pixmap(label.size(), nav.devicePixelRatioF())
+            self.assertFalse(label.pixmap().isNull())
+            self.assertEqual(label.pixmap().toImage(), expected.toImage())
+
+        check_footer(self.dialog, 'd')
+        nav = self.dialog.navigation
+        nav.set_collapsed(True, animate=False)
+        self.assertTrue(nav.footer.isHidden())
+        nav.set_collapsed(False, animate=False)
+        self.assertFalse(nav.footer.isHidden())
         self.dialog.nav.setCurrentRow(PAGE_INDEX['appearance'])
         control = self.dialog.appearance_page.app_icon_control
         self.assertEqual(control.currentData(), 'd')
@@ -122,13 +137,16 @@ class AutoSaveTests(unittest.TestCase):
             control.setCurrentIndex(control.findData(style))
             self.assertTrue(self.dialog.auto_save.timer.isActive())
             self.dialog.auto_save.flush()
+            check_footer(self.dialog, style)
             self.assertEqual(self.requests[-1], {'settings': {'app_icon_style': style}})
         reopened = SettingsDialog({**config.DEFAULT_SETTINGS, 'app_icon_style': 'f'}, {}, preview=True)
         try:
+            check_footer(reopened, 'f')
             self.assertEqual(reopened.appearance_page.app_icon_control.currentData(), 'f')
         finally:
             reopened.deleteLater()
         self.dialog.reset_button.click()
+        check_footer(self.dialog, 'd')
         self.assertEqual(self.requests[-1]['settings']['app_icon_style'], 'd')
 
     def test_danmaku_shared_controls_trigger_autosave_and_reopen(self):
