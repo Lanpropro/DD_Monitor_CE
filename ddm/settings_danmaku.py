@@ -422,7 +422,7 @@ class DanmakuSettingsPage(QWidget):
         capture_row.addWidget(capture_label, 1)
         capture_row.addWidget(self.obs_capture)
         parameters.addLayout(capture_row)
-        parameters.addWidget(_hint('让 OBS 窗口采集包含滚动弹幕。多路直播弹幕密集时，CPU 占用可能增加。'))
+        parameters.addWidget(_hint('让 OBS 窗口采集包含滚动弹幕。优先使用 GPU 合成，不可用时自动切换到 CPU 绘制。'))
         parameters.addStretch(1)
         self.video_danmaku_scale_curve.setEnabled(self.video_danmaku_scale.isChecked())
         self.video_danmaku_scale.toggled.connect(self.video_danmaku_scale_curve.setEnabled)

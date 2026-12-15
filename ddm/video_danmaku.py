@@ -350,6 +350,7 @@ class VideoDanmaku(BadgeSurface):
             else:
                 self.super_chat_overlay.raise_()
         self._set_quick_active()
+        self.surface_control.sync_composition()
         if self.paused:
             self._stop_timer()
         elif self.comments and self.isVisible():
@@ -483,6 +484,7 @@ class VideoDanmaku(BadgeSurface):
                 lane * self.lane_height(), width,
                 image.height() / image.devicePixelRatioF(), speed)
         self.comments.append(comment)
+        self.surface_control.sync_composition()
         if self._quick_layer is not None and self._quick_group is not None:
             if not self.isVisible():
                 self._quick_layer.set_group_visible(self._quick_group, False)
@@ -631,7 +633,8 @@ class VideoDanmaku(BadgeSurface):
         return max(0., perf_counter() - self._last_tick) if self.timer.isActive() and not self.paused else 0.
 
     def _quick_animated(self) -> bool:
-        return self._quick_layer is not None and self._quick_layer.render_thread_animation
+        return (self.surface_control.composition is not None or
+                (self._quick_layer is not None and self._quick_layer.render_thread_animation))
 
     def _stop_timer(self) -> None:
         self.timer.stop()
@@ -671,7 +674,8 @@ class VideoDanmaku(BadgeSurface):
                     self._set_separation(front)
         self._poll_hover()
         self._set_quick_active()
-        if bottom and self._quick_layer is None:
+        self.surface_control.sync_composition()
+        if bottom and self._quick_layer is None and self.surface_control.composition is None:
             self.raster_control.queue_motion_update(QRect(0, 0, self.width(), min(self.height(), bottom)))
         if not self.comments:
             self._stop_timer()
@@ -699,11 +703,14 @@ class VideoDanmaku(BadgeSurface):
             self._schedule_layered_paint()
             return
         rect = event.rect()
+        self.surface_control.sync_composition()
         painter = QPainter(self)
         if self._native_layered():
             painter.fillRect(rect, self.COLOR_KEY)
         else:
             painter.setOpacity(int(self.settings.get("video_danmaku_opacity") or 80) / 100)
+        if self.surface_control.composition is not None:
+            return
         if self._quick_layer is not None and self._quick_group is not None:
             return
         self._draw_comments(painter, rect)
@@ -817,6 +824,7 @@ class VideoDanmaku(BadgeSurface):
         if self._quick_animated() and self.timer.isActive():
             self._tick()
         self._stop_timer()
+        self.surface_control.close_composition()
         if self._quick_layer is not None and self._quick_group is not None:
             self._quick_layer.set_group_visible(self._quick_group, False)
         if self.sc_independent:

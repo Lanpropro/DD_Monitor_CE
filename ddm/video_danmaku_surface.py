@@ -1,5 +1,6 @@
 """Native and Quick surface integration; VideoDanmaku retains timers, mask overrides and Qt ownership."""
 import math
+import logging
 import sys
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QPainter, QPen, QPixmap, QRegion
@@ -11,6 +12,36 @@ class VideoDanmakuSurface:
         self.host = host
         self.windowed_occluders = None
         self._obs_capture = False
+        self.composition = None
+        self._composition_failed = False
+        host.destroyed.connect(self.close_composition)
+
+    def close_composition(self):
+        if self.composition is not None:
+            self.composition.close()
+            self.composition = None
+
+    def sync_composition(self):
+        host = self.host
+        if not self._obs_capture or self._composition_failed or not host.isVisible():
+            return
+        if self.composition is None and not host.comments:
+            return
+        from .video_danmaku_composition import Composition
+        try:
+            hwnd = int(host.parentWidget().video.winId())
+            if self.composition is None or self.composition.hwnd != hwnd:
+                self.close_composition()
+                self.composition = Composition(hwnd)
+            self.composition.sync(host)
+        except (OSError, AttributeError) as exc:
+            logging.getLogger(__name__).warning('OBS GPU unavailable, using raster: %s', exc)
+            self._composition_failed = True
+            self.close_composition()
+            host.update()
+        if host.timer.isActive() and host.timer.interval() != host._motion_interval():
+            host._stop_timer()
+            host._start_timer()
 
     def set_obs_capture(self, enabled: bool) -> None:
         """Use the tile's native child surface so window capture includes scrolling text."""
@@ -22,6 +53,8 @@ class VideoDanmakuSurface:
         if host.timer.isActive():
             host._tick()
         host._stop_timer()
+        self.close_composition()
+        self._composition_failed = False
         self._obs_capture = enabled
         if not enabled:
             # Geometry and clipping may have changed while the native canvas was active.
@@ -32,6 +65,7 @@ class VideoDanmakuSurface:
         if host.isVisible():
             host.setAttribute(Qt.WA_OpaquePaintEvent, not host._quick_requested)
             self.apply_layered()
+            self.sync_composition()
             host.update()
             if host.comments and not host.paused:
                 host._start_timer()

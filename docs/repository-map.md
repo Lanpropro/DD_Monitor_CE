@@ -516,8 +516,8 @@
 - `dev/benchmarks/benchmark_video_danmaku_render.py`
 - `dev/benchmarks/obs_danmaku/README.md`
 - `dev/benchmarks/obs_danmaku/capture.cpp`
-- `dev/benchmarks/obs_danmaku/composition.py`
-- `dev/benchmarks/obs_danmaku/layer.cpp`
+- `dev/build_danmaku_composition.cmd`
+- `tools/danmaku_composition/layer.cpp`
 - `dev/benchmarks/obs_danmaku/load.py`
 - `dev/benchmarks/obs_danmaku/probe.py`
 
