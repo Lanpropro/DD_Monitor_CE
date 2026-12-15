@@ -342,7 +342,9 @@ class RoomStatusTests(unittest.TestCase):
         host._start_avatar_loader = Mock()
         host.room_status.apply_status({'2002': {
             'live': False, 'viewers': '', 'title': '', 'uname': '', 'live_known': True,
+            'uid': 5678,
         }})
+        self.assertEqual(wall_room['uid'], 5678)
         host.sidebar.resort.assert_called_once_with()
         host._sync_replay_scope.assert_called_once_with()
         host.sync_danmaku.assert_called_once_with()

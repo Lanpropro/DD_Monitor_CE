@@ -1,0 +1,506 @@
+"""Fetch intimacy task progress on demand and drive the explicit like action."""
+from dataclasses import dataclass
+from itertools import count
+from queue import Empty, SimpleQueue
+from threading import Thread
+import time
+
+from PySide6.QtCore import QTimer
+
+from . import bili
+from .bili_intimacy import (
+    IntimacyError, IntimacyProgress, fetch_progress, send_likes,
+)
+from .bili_intimacy_bar import IntimacyRowView
+
+
+SHOW_REFRESH_MIN_SECONDS = 5.0
+RETRY_SECONDS = 10.0
+ACTION_REFRESH_SECONDS = 1.0
+TICK_MS = 250
+
+
+@dataclass
+class _Entry:
+    target_uid: int
+    last_request_at: float | None = None
+    visible: bool = False
+    show_refresh_pending: bool = False
+    retry_at: float | None = None
+    progress: IntimacyProgress | None = None
+    loading: bool = False
+    liking: bool = False
+    error: str = ''
+    action_error: str = ''
+    action_refresh_at: float | None = None
+    sent_at: float | None = None
+    sent_amount: int = 0
+
+
+def _error_text(error: Exception) -> str:
+    text = str(error).strip()
+    return (text or type(error).__name__)[:220]
+
+
+def _round_text(label: str, task) -> str:
+    if task is None:
+        return f'{label} —'
+    if task.complete:
+        return f'{label} 已完成'
+    if task.current is not None and task.limit is not None:
+        return f'{label} {task.current}/{task.limit}'
+    return f'{label} —'
+
+
+def _like_text(like, *, tight: bool = False) -> str:
+    if like is None:
+        return '点赞 —'
+    if like.complete:
+        return '点赞 已完成'
+    if not tight and like.current is not None and like.limit is not None:
+        return f'点赞 {like.current}/{like.limit} 未完成'
+    return '点赞 未完成'
+
+
+_VIEWING_UNSET = object()
+
+
+def format_viewing_time(seconds: float | None) -> str:
+    """Format local eligible playback seconds for the diagnostic timer."""
+    if seconds is None:
+        return '—'
+    try:
+        total = max(0, int(seconds))
+    except (TypeError, ValueError, OverflowError):
+        return '—'
+    hours, rest = divmod(total, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f'{hours}:{minutes:02d}:{secs:02d}'
+    return f'{minutes:02d}:{secs:02d}'
+
+
+def summarize_progress(progress: IntimacyProgress, *,
+                       viewing_seconds=_VIEWING_UNSET) -> tuple[str, str, str]:
+    """Return full, short and tight text for a loaded task snapshot.
+
+    The tight variant drops per-round like counts so watch, danmaku
+    and the like completion state still fit on narrower tiles. When
+    ``viewing_seconds`` is supplied, a local playing-time clock follows
+    the watch task so reporting stalls can be distinguished from server
+    settlement delays.
+    """
+    if not progress.is_lighted:
+        like = progress.like
+        danmaku = progress.danmaku
+        like_need = (f'点赞 {like.limit} 次'
+                     if like is not None and not like.complete and like.limit else None)
+        danmaku_need = (f'发弹幕 {danmaku.limit} 次'
+                        if danmaku is not None and not danmaku.done and danmaku.limit else None)
+        needs = [need for need in (like_need, danmaku_need) if need]
+        if needs:
+            wanted = '或'.join(needs)
+            detail = f'粉丝牌未点亮 · {wanted}可点亮'
+            short = detail.removeprefix('粉丝牌')
+            tight = (f'未点亮 · {"或".join(need.replace(" ", "") for need in needs)}可点亮'
+                     if len(needs) == 2 else short)
+        elif ((like is not None and like.complete)
+              or (danmaku is not None and danmaku.done)):
+            detail = '粉丝牌未点亮 · 点亮任务已提交'
+            short = '未点亮 · 点亮任务已提交'
+            tight = short
+        elif like is not None or danmaku is not None:
+            detail = '粉丝牌未点亮 · 暂不可点亮'
+            short = '未点亮 · 暂不可点亮'
+            tight = short
+        else:
+            detail = short = tight = '粉丝牌未点亮'
+        return f'亲密度任务  {detail}', short, tight
+    watch = _round_text('观看', progress.watch)
+    if viewing_seconds is not _VIEWING_UNSET:
+        watch = f'{watch} · 计时 {format_viewing_time(viewing_seconds)}'
+    danmaku = _round_text('弹幕', progress.danmaku)
+    like = _like_text(progress.like)
+    detail = f'{watch} · {danmaku} · {like}'
+    tight = ' · '.join((
+        watch,
+        _round_text('弹幕', progress.danmaku),
+        _like_text(progress.like, tight=True),
+    ))
+    return f'亲密度任务  {detail}', detail, tight
+
+
+class BiliIntimacyService:
+    """One shared cache keyed by room/anchor; network work stays off the GUI thread."""
+
+    def __init__(self, host):
+        self.host = host
+        self.enabled = False
+        self.entries: dict[tuple[str, int], _Entry] = {}
+        self._credentials = None
+        self._jobs: dict[int, tuple[str, tuple[str, int]]] = {}
+        self._results = SimpleQueue()
+        self._request_ids = count(1)
+        self.timer = QTimer(host)
+        self.timer.setInterval(TICK_MS)
+        self.timer.timeout.connect(self.tick)
+
+    def configure(self, enabled: bool) -> None:
+        """Enable or disable task polling; disabling hides rows and drops cached work.
+
+        A request already sent by a worker cannot be recalled; the worker checks
+        the flag again before submitting a like.
+        """
+        enabled = enabled is True
+        self.enabled = enabled
+        self.entries.clear()
+        self._jobs.clear()
+        self._credentials = None
+        if enabled:
+            if not self.timer.isActive():
+                self.timer.start()
+            self.tick()
+            return
+        self.timer.stop()
+        for tile in self._tiles():
+            bar = getattr(tile, 'intimacy_bar', None)
+            if bar is not None and bar.enabled:
+                bar.set_enabled(False)
+                self._sync_layout(tile)
+
+    def _tiles(self):
+        wall = getattr(self.host, 'wall', None)
+        return tuple(getattr(wall, 'tiles', ()) or ())
+
+    def _is_bili_tile(self, tile) -> bool:
+        predicate = getattr(self.host, '_is_bili_tile', None)
+        return bool(predicate(tile)) if callable(predicate) else False
+
+    @staticmethod
+    def _identity(tile):
+        room = getattr(tile, 'room', {}) or {}
+        rid = str(room.get('room_id') or '')
+        try:
+            uid = int(room.get('uid') or 0)
+        except (TypeError, ValueError):
+            uid = 0
+        if not rid.isdigit() or uid <= 0:
+            return None
+        return rid, uid
+
+    @staticmethod
+    def _sync_layout(tile) -> None:
+        layout = getattr(getattr(tile, 'presentation_control', None),
+                         'layout_status_badges', None)
+        if callable(layout):
+            layout()
+
+    def _pollable(self, tile) -> bool:
+        if not getattr(tile, '_overlay_visible', False):
+            return False
+        checker = getattr(tile, 'isVisible', None)
+        if callable(checker) and not checker():
+            return False
+        prop = getattr(tile, 'property', None)
+        if callable(prop) and prop('pictureInPicture'):
+            return False
+        host = self.host
+        visible = getattr(host, 'isVisible', None)
+        if callable(visible) and not visible():
+            return False
+        minimized = getattr(host, 'isMinimized', None)
+        if callable(minimized) and minimized():
+            return False
+        return True
+
+    def tick(self) -> None:
+        """Drain results, refresh rows shown again and update their views."""
+        if not self.enabled:
+            return
+        self._drain_results()
+        cookies = dict(bili._cookies())
+        credentials = tuple(cookies.get(name, '')
+                            for name in ('SESSDATA', 'bili_jct', 'buvid3'))
+        if credentials != self._credentials:
+            self._credentials = credentials
+            self.entries.clear()
+            self._jobs.clear()
+        logged_in = bool(cookies.get('SESSDATA'))
+        can_act = logged_in and bool(cookies.get('bili_jct'))
+        now = time.monotonic()
+        used_keys = set()
+        tiles = self._tiles()
+        for tile in tiles:
+            bar = getattr(tile, 'intimacy_bar', None)
+            if bar is None:
+                continue
+            identity = self._identity(tile) if self._is_bili_tile(tile) else None
+            wanted_enabled = identity is not None
+            if bar.enabled != wanted_enabled:
+                bar.set_enabled(wanted_enabled)
+                self._sync_layout(tile)
+            if identity is None:
+                continue
+            if not logged_in:
+                if bar.set_view(IntimacyRowView(
+                        text='亲密度任务  登录后查看', short_text='登录后查看',
+                        tooltip='登录 B 站后可查看亲密度任务')):
+                    self._sync_layout(tile)
+                continue
+            key = identity
+            used_keys.add(key)
+            entry = self.entries.get(key)
+            if entry is None:
+                entry = _Entry(target_uid=key[1])
+                self.entries[key] = entry
+            visible = self._pollable(tile)
+            if visible and not entry.visible:
+                entry.show_refresh_pending = True
+            elif not visible:
+                entry.show_refresh_pending = False
+            entry.visible = visible
+            action_due = (entry.action_refresh_at is not None
+                          and now >= entry.action_refresh_at)
+            action_pending = (entry.action_refresh_at is not None
+                              and not action_due)
+            due = False
+            if not entry.loading and not entry.liking:
+                if action_due:
+                    due = True
+                elif not action_pending and visible:
+                    if entry.show_refresh_pending:
+                        if (entry.last_request_at is None
+                                or now - entry.last_request_at
+                                >= SHOW_REFRESH_MIN_SECONDS):
+                            due = True
+                    elif entry.retry_at is not None and now >= entry.retry_at:
+                        due = True
+            if due:
+                self._start_load(key, entry, cookies)
+                if action_due:
+                    entry.action_refresh_at = None
+                if visible and entry.show_refresh_pending:
+                    entry.show_refresh_pending = False
+            view = self._view_for(tile, entry, cookies, now, can_act)
+            if bar.set_view(view):
+                self._sync_layout(tile)
+        for key in list(self.entries):
+            if key not in used_keys:
+                entry = self.entries[key]
+                if not entry.loading and not entry.liking:
+                    del self.entries[key]
+
+    def _view_for(self, tile, entry: _Entry, cookies: dict, now: float,
+                  can_act: bool) -> IntimacyRowView:
+        if entry.action_error:
+            detail = entry.action_error
+            if not detail.startswith('点赞失败'):
+                detail = f'点赞失败：{detail}'
+            return IntimacyRowView(
+                text=f'亲密度任务  {detail}',
+                short_text='点赞失败，可重试', action='重试' if can_act else '',
+                action_tip='重新向 B 站提交剩余点赞',
+                action_enabled=bool(can_act and tile.room.get('live') and not entry.loading),
+                tooltip=entry.action_error,
+            )
+        if entry.liking:
+            return IntimacyRowView(
+                text='亲密度任务  正在点赞…', short_text='正在点赞…',
+                tooltip='正在向 B 站发送点赞请求，请稍候')
+        progress = entry.progress
+        if progress is None:
+            if entry.error:
+                return IntimacyRowView(
+                    text='亲密度任务  暂不可用', short_text='暂不可用',
+                    tooltip=entry.error)
+            return IntimacyRowView(
+                text='亲密度任务  读取中…', short_text='读取中…')
+        if (entry.sent_at is not None
+                and now - entry.sent_at < ACTION_REFRESH_SECONDS
+                and not (progress.like is not None and progress.like.complete)):
+            return IntimacyRowView(
+                text='亲密度任务  点赞已发送，等待 B 站刷新',
+                short_text='点赞已发送，等待刷新',
+                tooltip=f'已向 B 站提交 {entry.sent_amount} 次点赞，正在等待任务状态刷新')
+        viewing = getattr(self.host, 'bili_viewing', None)
+        elapsed = getattr(viewing, 'elapsed_seconds', None)
+        viewing_seconds = (elapsed(str(tile.room.get('room_id') or ''))
+                           if callable(elapsed) else _VIEWING_UNSET)
+        full, short, tight = summarize_progress(
+            progress, viewing_seconds=viewing_seconds)
+        like = progress.like
+        label = ''
+        tip = ''
+        if like is not None and like.actionable:
+            if can_act:
+                label = '点赞点亮' if like.lighting else '点赞'
+                tip = (f'一次点赞 {like.amount} 次，点亮粉丝牌'
+                       if like.lighting else f'一次补齐剩余 {like.amount} 个赞')
+        enabled = bool(can_act and tile.room.get('live') and not entry.loading)
+        if label and not enabled and can_act:
+            tip += '（开播后才能点赞）'
+        tooltip = full
+        if tip:
+            tooltip = f'{full}；{tip}'
+        if not can_act and like is not None and like.actionable:
+            tooltip += '；B 站登录状态不完整，请重新登录'
+        return IntimacyRowView(
+            text=full, short_text=short, tight_text=tight,
+            action=label, action_tip=tip,
+            action_enabled=bool(enabled and label), tooltip=tooltip)
+
+    def _start_load(self, key: tuple[str, int], entry: _Entry,
+                    cookies: dict) -> None:
+        entry.last_request_at = time.monotonic()
+        entry.retry_at = None
+        entry.loading = True
+        entry.error = ''
+        request_id = next(self._request_ids)
+        self._jobs[request_id] = ('load', key)
+        Thread(target=self._load_worker,
+               args=(request_id, key[1], dict(cookies)), daemon=True).start()
+
+    def _load_worker(self, request_id: int, target_uid: int, cookies: dict) -> None:
+        try:
+            progress = fetch_progress(target_uid, cookies)
+        except Exception as error:  # A worker must report every failure to the GUI.
+            self._results.put(('load', request_id, None, _error_text(error)))
+        else:
+            self._results.put(('load', request_id, progress, None))
+
+    def request_like(self, tile) -> None:
+        """Start one explicit submission for ``tile`` and ignore repeats while busy.
+
+        No-op when disabled, loading, already liking, offline, signed out, or when
+        the latest server snapshot has no actionable like task.
+        """
+        if not self.enabled:
+            return
+        identity = self._identity(tile)
+        if identity is None:
+            return
+        entry = self.entries.get(identity)
+        if entry is None or entry.loading or entry.liking:
+            return
+        progress = entry.progress
+        if (progress is None or progress.like is None
+                or not progress.like.actionable or not tile.room.get('live')):
+            return
+        cookies = dict(bili._cookies())
+        if not (cookies.get('SESSDATA') and cookies.get('bili_jct')):
+            return
+        if (entry.sent_at is not None
+                and time.monotonic() - entry.sent_at < ACTION_REFRESH_SECONDS
+                and not progress.like.complete):
+            return
+        entry.liking = True
+        entry.action_error = ''
+        request_id = next(self._request_ids)
+        self._jobs[request_id] = ('like', identity)
+        Thread(target=self._like_worker,
+               args=(request_id, identity, cookies), daemon=True).start()
+        self.tick()
+
+    def note_danmaku_sent(self, room_id: str) -> None:
+        """Schedule one task refresh one second after an existing danmaku send.
+
+        The schedule is independent of overlay visibility, so the refreshed
+        state is already cached the next time the row is shown. Repeating a
+        send within the delay resets the single pending refresh.
+        """
+        if not self.enabled:
+            return
+        room_id = str(room_id or '')
+        if not room_id:
+            return
+        now = time.monotonic()
+        for tile in self._tiles():
+            if (str(tile.room.get('room_id') or '') != room_id
+                    or not self._is_bili_tile(tile)):
+                continue
+            identity = self._identity(tile)
+            if identity is None:
+                return
+            entry = self.entries.get(identity)
+            if entry is None:
+                entry = _Entry(target_uid=identity[1])
+                self.entries[identity] = entry
+            entry.action_refresh_at = now + ACTION_REFRESH_SECONDS
+            return
+
+    def _like_worker(self, request_id: int, identity: tuple[str, int],
+                     cookies: dict) -> None:
+        room_id, anchor_uid = identity
+        progress = None
+        sent = 0
+        try:
+            progress = fetch_progress(anchor_uid, cookies)
+            like = progress.like
+            if like is None or like.complete:
+                self._results.put(('like', request_id, progress, 0, None))
+                return
+            if not like.actionable:
+                raise IntimacyError('无法计算本次点赞数量，请稍后重试')
+            amount = like.amount
+            if not self.enabled:
+                raise IntimacyError('观看时长上报已关闭，未发送点赞')
+            current = bili._cookies()
+            if any(current.get(name, '') != cookies.get(name, '')
+                   for name in ('SESSDATA', 'bili_jct', 'buvid3')):
+                raise IntimacyError('B 站登录状态已变化，请重试')
+            account_uid = bili.my_uid()
+            if not account_uid:
+                raise IntimacyError('B 站登录已失效，请重新登录')
+            send_likes(room_id, anchor_uid, account_uid,
+                       cookies.get('bili_jct', ''), amount, cookies)
+            sent = amount
+            self._results.put(('like', request_id, progress, sent, None))
+        except Exception as error:  # report, never automatically retry a like request
+            self._results.put(('like', request_id, progress, sent, _error_text(error)))
+
+    def _drain_results(self) -> None:
+        while True:
+            try:
+                item = self._results.get_nowait()
+            except Empty:
+                return
+            kind, request_id = item[0], item[1]
+            job = self._jobs.pop(request_id, None)
+            if job is None or job[0] != kind:
+                continue
+            key = job[1]
+            entry = self.entries.get(key)
+            if entry is None:
+                continue
+            now = time.monotonic()
+            if kind == 'load':
+                _, _, progress, error = item
+                entry.loading = False
+                if error:
+                    entry.error = error
+                    entry.retry_at = now + RETRY_SECONDS
+                else:
+                    entry.progress = progress
+                    entry.error = ''
+                    entry.retry_at = None
+                    if (entry.action_error
+                            and (progress.like is None
+                                 or not progress.like.actionable)):
+                        entry.action_error = ''
+                continue
+            _, _, progress, sent, error = item
+            entry.liking = False
+            if progress is not None:
+                entry.progress = progress
+            if error:
+                entry.action_error = error
+                entry.retry_at = now + RETRY_SECONDS
+            else:
+                entry.action_error = ''
+                entry.error = ''
+                entry.last_request_at = now
+                entry.retry_at = None
+                if sent:
+                    entry.sent_at = now
+                    entry.sent_amount = sent
+                    entry.action_refresh_at = now + ACTION_REFRESH_SECONDS

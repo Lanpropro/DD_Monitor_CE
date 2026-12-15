@@ -1,0 +1,234 @@
+"""Bilibili fan-medal intimacy tasks: task progress and likes."""
+from dataclasses import dataclass
+import re
+
+import requests
+
+from . import bili
+from .bili_request_policy import request_json
+
+
+MEDAL_INFO_URL = (
+    'https://api.live.bilibili.com/xlive/app-ucenter/v1/fansMedal/GetActivatedMedalInfo'
+)
+LIKE_REPORT_URL = (
+    'https://api.live.bilibili.com/xlive/app-ucenter/v1/like_info_v3/like/likeReportV3'
+)
+DEFAULT_LIKES_PER_ROUND = 30
+LIVE_ORIGIN = 'https://live.bilibili.com'
+
+
+class IntimacyError(ValueError):
+    """The task response is invalid, or Bilibili refused the operation."""
+
+
+@dataclass(frozen=True)
+class IntimacyLikeTask:
+    done: bool
+    current: int | None
+    limit: int | None
+    amount: int | None
+    lighting: bool = False
+
+    @property
+    def complete(self) -> bool:
+        if self.done:
+            return True
+        if self.lighting:
+            return False
+        return (self.current is not None and self.limit is not None
+                and self.current >= self.limit)
+
+    @property
+    def actionable(self) -> bool:
+        return (not self.complete and isinstance(self.amount, int)
+                and self.amount > 0)
+
+
+@dataclass(frozen=True)
+class IntimacyWatchTask:
+    done: bool
+    current: int | None
+    limit: int | None
+
+    @property
+    def complete(self) -> bool:
+        return self.done or (self.current is not None and self.limit is not None
+                             and self.current >= self.limit)
+
+
+@dataclass(frozen=True)
+class IntimacyDanmakuTask:
+    done: bool
+    current: int | None
+    limit: int | None
+    lighting: bool = False
+
+    @property
+    def complete(self) -> bool:
+        return self.done or (self.current is not None and self.limit is not None
+                             and self.current >= self.limit)
+
+
+@dataclass(frozen=True)
+class IntimacyProgress:
+    is_lighted: bool
+    like: IntimacyLikeTask | None = None
+    watch: IntimacyWatchTask | None = None
+    danmaku: IntimacyDanmakuTask | None = None
+
+
+def _flag(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {'1', 'true'}
+    return bool(value)
+
+
+def _first_int(text) -> int | None:
+    match = re.search(r'\d+', str(text or ''))
+    return int(match.group()) if match else None
+
+
+def _fraction(text) -> tuple[int, int] | None:
+    match = re.search(r'(\d+)\s*/\s*(\d+)', str(text or ''))
+    if not match:
+        return None
+    current, limit = int(match.group(1)), int(match.group(2))
+    return current, limit
+
+
+def _parse_like(item: dict, lighted: bool) -> IntimacyLikeTask:
+    title = str(item.get('title') or '')
+    subtitle = str(item.get('sub_title') or '')
+    done = _flag(item.get('is_done'))
+    if not lighted:
+        # An unlit medal exposes "仅点亮" tasks: the title carries the
+        # required like count, while sub_title has no current/limit pair.
+        needed = _first_int(title)
+        return IntimacyLikeTask(
+            done=done, current=None, limit=needed,
+            amount=(needed if not done and needed and needed > 0 else None),
+            lighting=True,
+        )
+    progress = _fraction(subtitle)
+    per_round = _first_int(title) or DEFAULT_LIKES_PER_ROUND
+    if progress is None:
+        return IntimacyLikeTask(done=done, current=None, limit=None, amount=None)
+    current, limit = progress
+    amount = None if done else max(0, limit - current) * per_round
+    return IntimacyLikeTask(done=done, current=current, limit=limit, amount=amount)
+
+
+def _parse_watch(item: dict) -> IntimacyWatchTask:
+    progress = _fraction(item.get('sub_title'))
+    done = _flag(item.get('is_done'))
+    if progress is None:
+        return IntimacyWatchTask(done=done, current=None, limit=None)
+    return IntimacyWatchTask(done=done, current=progress[0], limit=progress[1])
+
+
+def _parse_danmaku(item: dict, lighted: bool) -> IntimacyDanmakuTask:
+    done = _flag(item.get('is_done'))
+    if not lighted:
+        needed = _first_int(item.get('title'))
+        return IntimacyDanmakuTask(done=done, current=None, limit=needed,
+                                   lighting=True)
+    progress = _fraction(item.get('sub_title'))
+    if progress is None:
+        return IntimacyDanmakuTask(done=done, current=None, limit=None)
+    return IntimacyDanmakuTask(done=done, current=progress[0], limit=progress[1])
+
+
+def parse_medal_info(data: dict) -> IntimacyProgress:
+    """Parse GetActivatedMedalInfo's data into watch, danmaku and like tasks."""
+    if not isinstance(data, dict):
+        raise IntimacyError('亲密度任务数据格式异常')
+    lighted = _flag(data.get('is_lighted'))
+    raw_tasks = data.get('task_info')
+    tasks = raw_tasks if isinstance(raw_tasks, list) else []
+    like = watch = danmaku = None
+    for item in tasks:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get('jump_type') or '')
+        if kind == 'like' and like is None:
+            like = _parse_like(item, lighted)
+        elif kind == 'watchLive' and watch is None:
+            watch = _parse_watch(item)
+        elif kind == 'sendDanmu' and danmaku is None:
+            danmaku = _parse_danmaku(item, lighted)
+    return IntimacyProgress(is_lighted=lighted, like=like, watch=watch,
+                            danmaku=danmaku)
+
+
+def _checked_data(payload, action: str) -> dict:
+    if not isinstance(payload, dict):
+        raise IntimacyError(f'{action}返回的数据格式异常')
+    code = payload.get('code')
+    if code != 0:
+        message = str(payload.get('message') or '').strip()
+        if code == -101:
+            raise IntimacyError('B 站登录已失效，请重新登录')
+        if code == -111:
+            raise IntimacyError('B 站登录校验失败，请重新登录')
+        raise IntimacyError(
+            f'{action}失败：{message or "B 站拒绝了请求"}（{code}）')
+    data = payload.get('data')
+    if not isinstance(data, dict):
+        raise IntimacyError(f'{action}返回的数据格式异常')
+    return data
+
+
+def _live_headers(room_id=None) -> dict:
+    referer = LIVE_ORIGIN + '/' if room_id is None else f'{LIVE_ORIGIN}/{room_id}'
+    return {**bili.HEADERS, 'Origin': LIVE_ORIGIN, 'Referer': referer}
+
+
+def fetch_progress(target_uid: int, cookies: dict | None = None, *,
+                   timeout: float = 10) -> IntimacyProgress:
+    """Read the logged-in account's current daily intimacy tasks for an anchor."""
+    try:
+        target_uid = int(target_uid)
+    except (TypeError, ValueError) as error:
+        raise IntimacyError('主播 UID 无效') from error
+    if target_uid <= 0:
+        raise IntimacyError('主播 UID 无效')
+    payload = request_json(
+        'intimacy', requests.get, MEDAL_INFO_URL,
+        params={'platform': 'pc', 'target_id': target_uid,
+                'web_location': '444.260'},
+        headers=_live_headers(),
+        cookies=dict(bili._cookies() if cookies is None else cookies),
+        timeout=timeout,
+    )
+    return parse_medal_info(_checked_data(payload, '读取亲密度任务'))
+
+
+def send_likes(room_id, anchor_uid, account_uid, csrf: str, amount: int,
+               cookies: dict | None = None, *, timeout: float = 15) -> None:
+    """Submit all remaining likes for one round in a single report request."""
+    if type(amount) is not int or amount <= 0:
+        raise IntimacyError('点赞数量无效')
+    if not csrf:
+        raise IntimacyError('B 站登录校验信息不足，请重新登录')
+    try:
+        room_id, anchor_uid, account_uid = (
+            int(room_id), int(anchor_uid), int(account_uid))
+    except (TypeError, ValueError) as error:
+        raise IntimacyError('点赞参数无效') from error
+    if not all(value > 0 for value in (room_id, anchor_uid, account_uid)):
+        raise IntimacyError('点赞参数无效')
+    payload = request_json(
+        'intimacy-like', requests.post, LIKE_REPORT_URL,
+        data={
+            'click_time': amount, 'room_id': room_id, 'uid': account_uid,
+            'anchor_id': anchor_uid, 'csrf_token': csrf, 'csrf': csrf,
+        },
+        headers={
+            **_live_headers(room_id),
+            'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        cookies=dict(bili._cookies() if cookies is None else cookies),
+        timeout=timeout,
+    )
+    _checked_data(payload, '点赞')

@@ -161,3 +161,8 @@ class BiliViewingPlayback:
                 worker = Thread(target=report_session, args=(room_id, cookies, clock), daemon=True)
                 self.sessions[room_id] = RoomSession(clock, worker, now)
                 worker.start()
+
+    def elapsed_seconds(self, room_id: str) -> float | None:
+        """Return accumulated eligible playback seconds for an active session."""
+        session = self.sessions.get(str(room_id))
+        return session.clock.seconds if session is not None else None

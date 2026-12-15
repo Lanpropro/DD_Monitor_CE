@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from . import layouts, motion, theme
 from .auto_quality import AUTO_QUALITY, OVERSEAS_PLATFORMS
+from .bili_intimacy_bar import IntimacyBar
 from .config import (
     DEFAULT_SETTINGS, DEFAULT_VOLUME, VIDEO_DANMAKU_SETTING_KEYS, codec_overrides,
     video_danmaku_overrides
@@ -199,6 +200,9 @@ class Tile(QFrame):
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._refresh_elapsed)
+        # 顶部信息行下方的亲密度任务行；是否启用由主窗口服务决定。
+        self.intimacy_bar = IntimacyBar(self)
+        self.intimacy_bar.likeRequested.connect(self._request_intimacy_like)
 
         # 左下角：暂停 / 继续（图形按钮，常驻不用悬停）
         self.pause_button = PauseButton(self)
@@ -584,6 +588,11 @@ class Tile(QFrame):
         button.setCursor(Qt.PointingHandCursor)
         return button
 
+    def _request_intimacy_like(self) -> None:
+        service = getattr(self.window(), 'bili_intimacy', None)
+        if service is not None:
+            service.request_like(self)
+
     def _quality_text(self) -> str:
         return self.state_control.quality_text()
 
@@ -693,6 +702,8 @@ class Tile(QFrame):
             self.bottom.sync_owner_position()
         if self.controls.qt_composited:
             self.controls.sync_owner_position()
+        if self.intimacy_bar.qt_composited:
+            self.intimacy_bar.sync_owner_position()
         self._move_repaint_timer.start(0)
         parent = self.parentWidget()
         if parent is not None:
@@ -823,6 +834,7 @@ class Tile(QFrame):
         self._restore_normal_cursor()
         self.volume_menu.hide()
         self.volume_feedback.hide()
+        self.intimacy_bar.hide()
         super().hideEvent(event)
 
     def closeEvent(self, event) -> None:
@@ -851,6 +863,7 @@ class Tile(QFrame):
         self._fullscreen_peer_size = None
         for widget in (self.stream_badge, self.title_badge,
                        self.time_badge, self.controls,
+                       self.intimacy_bar,
                        self.spinner, self.pause_overlay):
             if not widget.testAttribute(Qt.WA_NativeWindow):
                 widget.setAttribute(Qt.WA_NativeWindow, True)
@@ -858,6 +871,7 @@ class Tile(QFrame):
                 # Hidden hover, loading and pause indicators restack on reveal.
                 continue
             widget.raise_()
+        self.intimacy_bar.sync_overlay_visibility()
         self._round_video()
         self._update_controls_mask()
         self._layout_cover()

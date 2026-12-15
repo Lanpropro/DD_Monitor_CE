@@ -105,8 +105,10 @@ def check_bili_viewing_report(app):
         try:
             assert window.bili_viewing.timer.isActive()
             assert window.bili_viewing.scope == 'all'
+            assert window.bili_intimacy.timer.isActive()
             window._remote_settings_saved({'settings': {key: False, scope_key: 'main'}})
             assert not window.bili_viewing.timer.isActive()
+            assert not window.bili_intimacy.timer.isActive()
             assert config.load()['settings'][key] is False
             assert config.load()['settings'][scope_key] == 'main'
         finally:

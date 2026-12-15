@@ -445,7 +445,8 @@ class GeneralSettingsPage(QWidget):
         grid.addWidget(scope_label, row + 1, 0)
         grid.addWidget(self.bili_viewing_scope, row + 1, 1, Qt.AlignRight)
 
-        hint = QLabel('登录后向 B 站上报实际播放时长。同一房间只计一次，亲密度由 B 站结算。')
+        hint = QLabel('登录后向 B 站上报实际播放时长。同一房间只计一次，亲密度由 B 站结算。'
+                      '开启后会在画面控制栏下方显示亲密度任务，并允许用点赞完成任务。')
         hint.setObjectName('SettingsHint')
         hint.setWordWrap(True)
         grid.addWidget(hint, row + 2, 0, 1, 2)

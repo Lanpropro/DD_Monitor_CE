@@ -43,6 +43,7 @@
 
 - `docs/features/image-cache.md`
 - `docs/features/picture-in-picture.md`
+- `docs/features/bili-intimacy-tasks.md`
 - `docs/development/ui-components.md`
 
 ### 应用图标图稿
@@ -160,6 +161,7 @@
 - `dev/selfcheck_bili_plugin_boundary.py`
 - `dev/selfcheck_bili_quality.py`
 - `dev/selfcheck_bili_viewing.py`
+- `dev/selfcheck_bili_intimacy.py`
 - `dev/selfcheck_brand_assets.py`
 - `dev/selfcheck_button_feedback.py`
 - `dev/selfcheck_button_focus.py`
