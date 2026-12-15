@@ -1,18 +1,38 @@
 """隔离验收版的实际控件坐标和气泡避让。"""
-from PySide6.QtCore import QPoint, QRect
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtWidgets import QWidget
 
 from .qt_stage import GROUPS
+
+
+def guide_panel(host, page):
+    bar = host.sidebar
+    if page in ('layout', 'split'):
+        # 侧栏在 show() 返回后才记录选择器，首帧直接取正在显示的子窗口。
+        pickers = bar.findChildren(QWidget, 'LayoutPicker', Qt.FindDirectChildrenOnly)
+        return next((picker for picker in pickers if picker.isVisible()), None)
+    return {
+        'functions': bar.workspace_controls.popup,
+        'clear': host.wall_removal.menu,
+        'global': host.wall_quick_settings.menu,
+        'replay': host.wall_replay.dialog,
+        'pip': host.picture_in_picture.dialog,
+        'monitor': bar.navigation.monitor_menu,
+        'notice': bar.notification_button.center,
+        'add': getattr(bar, 'room_add_panel', None),
+    }.get(page)
 
 
 def host_anchors(host, page):
     area, bar, wall = host.centralWidget(), host.sidebar, host.wall
     nav = bar.navigation
 
-    def bounds(widget):
+    def bounds(widget, *, clip=True):
         if not widget.isVisible():
             return QRect()
         origin = area.mapFromGlobal(widget.mapToGlobal(QPoint()))
-        return QRect(origin, widget.size()).intersected(area.rect())
+        rect = QRect(origin, widget.size())
+        return rect.intersected(area.rect()) if clip else rect
 
     controls = dict(rail=nav.rail, follow=nav.follow_button, functions=bar.workspace_controls.launcher,
                     layout=bar.layout_button, clear=bar.clear_wall_button, replay=bar.replay_button,
@@ -21,13 +41,20 @@ def host_anchors(host, page):
                     add=nav.collapsed_add_button if bar.collapsed else nav.add_button, wall=wall)
     controls['global'] = bar.wall_settings_button
     r = {key: bounds(widget) for key, widget in controls.items()}
-    if page == 'functions' and bar.workspace_controls.popup.isVisible():
-        r['flyout'] = bounds(bar.workspace_controls.popup)
-        r['search'] = bounds(bar.workspace_controls.search)
-    editor = getattr(bar, 'room_add_panel', None)
-    if page == 'add' and editor is not None and editor.isVisible():
-        r['flyout'] = bounds(editor)
-        r['import'] = bounds(editor.import_button)
+    panel = guide_panel(host, page)
+    if panel is not None and panel.isVisible():
+        r['flyout'] = bounds(panel)
+        if page == 'functions':
+            r['search'] = bounds(bar.workspace_controls.search)
+        elif page == 'add':
+            r['import'] = bounds(panel.import_button)
+        elif page == 'clear':
+            if host.wall_removal.selected:
+                r['selected'] = bounds(panel.remove_button, clip=False)
+            elif panel.undo_button.isEnabled():
+                r['undo'] = bounds(panel.undo_button, clip=False)
+            else:
+                r['select'] = bounds(panel.preview, clip=False)
     r['list'] = bounds(bar)
     if bar.side == 'left':
         r['list'].setLeft(r['rail'].right() + 1)
@@ -128,13 +155,14 @@ def card_position(stage, size, previous):
     def score(pos):
         box = QRect(pos, size).adjusted(-10, -10, 10, 10)
         overlap = sum(box.intersects(rect) for rect in targets)
-        obstruct = any(box.intersects(r[k]) for k in ('flyout', 'player') if k in r)
+        obstruct = 'player' in r and box.intersects(r['player'])
+        covered = box.intersected(r.get('flyout', QRect()))
         if cue and box.intersects(cue[0]):
             overlap += 1
         # 对齐目标边缘时距离最小，允许上一个位置在 90 像素内保持不变。
         center = box.center()
         dx = max(abs(center.x() - anchor.center().x()) - (anchor.width() + w) // 2, 0)
         dy = max(abs(center.y() - anchor.center().y()) - (anchor.height() + h) // 2, 0)
-        return overlap, obstruct, dx + dy - (90 if previous == pos else 0)
+        return covered.width() * covered.height(), overlap, obstruct, dx + dy - (90 if previous == pos else 0)
 
     return min(candidates, key=score)

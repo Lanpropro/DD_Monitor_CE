@@ -184,7 +184,7 @@ class Stage(QWidget):
         if not self.step:
             return []
         if self.transparent:
-            for key in ('search', 'import', 'choices', 'source', 'linked', 'noSource'):
+            for key in ('search', 'import', 'select', 'selected', 'undo', 'choices', 'source', 'linked', 'noSource'):
                 if key in self.r:
                     return [key]
         keys = self.step['target'].split(',')
@@ -201,7 +201,7 @@ class Stage(QWidget):
     def cue(self):
         if not self.transparent or 'flyout' in self.r:
             return None
-        if self.page in ('functions', 'add') and not self.r[self.page].isEmpty():
+        if self.page in ('functions', 'add', 'clear') and not self.r[self.page].isEmpty():
             button = self.r[self.page]
             return QRect(button.right() + 12, button.center().y() - 15, 94, 30), '← 点击打开'
         return None

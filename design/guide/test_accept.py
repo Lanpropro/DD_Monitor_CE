@@ -13,7 +13,7 @@ from unittest.mock import patch
 os.environ['DDM_NO_SAVE'] = '1'
 runpy.run_path('main.py', run_name='bootstrap')
 
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
@@ -67,9 +67,96 @@ class HostTests(unittest.TestCase):
         self.app.processEvents()
 
     def click(self, text):
-        control = next(b for b in self.g.card.findChildren(QPushButton) if text in b.text())
+        card = self.g.travelling or self.g.card
+        control = next(b for b in card.findChildren(QPushButton) if text in b.text())
         QTest.mouseClick(control, Qt.LeftButton)
         self.app.processEvents()
+
+    def assert_panel_clear(self, panel):
+        g = self.g
+        for frame in range(12):
+            area = self.win.centralWidget()
+            bounds = QRect(area.mapFromGlobal(panel.mapToGlobal(QPoint())), panel.size())
+            self.assertEqual(g.stage.r['flyout'], bounds.intersected(area.rect()))
+            card = g.travelling or g.card
+            self.assertTrue(card.isVisible())
+            self.assertFalse(card.geometry().intersects(bounds), (frame, card.geometry(), bounds))
+            QTest.qWait(16)
+
+    def test_interrupted_page_motion(self):
+        g = self.g
+        g.go('overview')
+        self.assertNotEqual(g.card.pos(), g.destination)
+        g.motion.setCurrentTime(g.motion.duration())
+        for page in ('area1', 'follow', 'functions'):
+            start = g.card.pos()
+            self.click('下一步')
+            self.assertEqual(g.page, page)
+            self.assertNotEqual(start, g.card.pos())
+            self.assertNotEqual(g.card.pos(), g.destination)
+            g.motion.setCurrentTime(g.motion.duration())
+            self.assertTrue(g.card.isVisible())
+        self.click('下一步')
+        self.assertEqual(g.page, 'area2')
+        self.assertTrue(g.travelling.isVisible())
+        self.assertFalse(g.card.isVisible())
+        self.assertEqual(g.travelling.findChild(QLabel, 'heading').text(), '功能中心')
+        self.click('下一步')
+        self.assertEqual(g.page, 'layout')
+        self.assertFalse(g.card.isVisible())
+        self.click('下一步')
+        self.assertEqual(g.page, 'clear')
+        QTest.qWait(280)
+        self.assertIsNone(g.travelling)
+        self.assertTrue(g.card.isVisible())
+        self.assertEqual(g.card.pos(), g.destination)
+        self.assertEqual(g.card.findChild(QLabel, 'heading').text(), '移除画面')
+        self.assertLess(abs(g.card.geometry().center().y() - g.stage.r['clear'].center().y()), 150)
+
+    def test_removal_panel_instructions(self):
+        from ddm.wall_removal import RemovalMenu
+        g, host = self.g, self.win
+        room = dict(room_id='101', uname='示例', live=True, title='', face='')
+        host.sidebar.add_room(room)
+        host.add_to_wall(room)
+        g.go('clear')
+        with patch.object(RemovalMenu, 'show', self.show_hidden):
+            host.sidebar.clear_wall_button.click()
+        menu = host.wall_removal.menu
+        self.assert_panel_clear(menu)
+        copy = g.card.findChild(QLabel, 'copy')
+        self.assertIn('勾选', copy.text())
+        self.assertTrue(g.panel_ring.isVisible())
+        self.assertTrue(g.panel_ring.testAttribute(Qt.WA_TransparentForMouseEvents))
+        button = next(b for tile, b, _ in menu.preview.panes if tile is host._tile_of('101'))
+        QTest.mouseClick(button, Qt.LeftButton)
+        self.assertIn('取消选择', copy.text())
+        self.assertIn('撤回', copy.text())
+        menu.scope_buttons['none'].click()
+        self.assertIn('勾选', copy.text())
+        self.assertIsNotNone(host._tile_of('101'))
+        menu.scope_buttons['all'].click()
+        menu.remove_button.click()
+        self.assertIsNone(host._tile_of('101'))
+        self.assertIn('撤回上次移除', copy.text())
+        menu.undo_button.click()
+        self.assertIsNotNone(host._tile_of('101'))
+        menu.hide()
+        self.assertNotIn('flyout', g.stage.r)
+        self.assertIn('垃圾桶', copy.text())
+        self.assertIsNone(g.panel_ring)
+
+    def test_layout_panel_first_frame(self):
+        from ddm.layout_picker import LayoutPicker
+        for page in ('layout', 'split'):
+            self.g.go(page)
+            self.g.motion.setCurrentTime(self.g.motion.duration())
+            with patch.object(LayoutPicker, 'show', self.show_hidden):
+                self.win.sidebar.layout_button.click()
+            picker = self.win.sidebar._picker
+            self.assert_panel_clear(picker)
+            picker.hide()
+            self.assertNotIn('flyout', self.g.stage.r)
 
     def test_tutorial_on_real_window(self):
         host, guide = self.win, self.g
@@ -84,6 +171,8 @@ class HostTests(unittest.TestCase):
         self.playback.assert_not_called()
         for key in guide.steps:
             self.assertEqual(guide.page, key)
+            if guide.motion:
+                guide.motion.setCurrentTime(guide.motion.duration())
             s = guide.stage
             s.timer.stop()
             s.seek(3100)
@@ -152,7 +241,7 @@ class HostTests(unittest.TestCase):
         center.popup.setAttribute(Qt.WA_DontShowOnScreen)
         QTest.mouseClick(center.launcher, Qt.LeftButton)
         self.assertTrue(center.popup.isVisible())
-        QTest.qWait(690)
+        self.assert_panel_clear(center.popup)
         self.assertIn('搜索框', g.card.findChild(QLabel, 'copy').text())
         self.assertFalse(g.card.geometry().intersects(g.stage.r['flyout']))
         center.popup.hide()
@@ -227,10 +316,11 @@ class HostTests(unittest.TestCase):
         from ddm.room_add_panel import RoomAddPanel
         g, bar = self.g, self.win.sidebar
         g.go('add')
+        g.motion.setCurrentTime(g.motion.duration())
         with patch.object(RoomAddPanel, 'show', self.show_hidden):
             bar.navigation.add_button.click()
         panel = bar.room_add_panel
-        QTest.qWait(700)
+        self.assert_panel_clear(panel)
         self.assertTrue(panel.isVisible())
         self.assertIn('导入关注', g.card.findChild(QLabel, 'copy').text())
         self.assertFalse(g.card.geometry().intersects(g.stage.r['flyout']))
@@ -307,6 +397,10 @@ class HostTests(unittest.TestCase):
         entry = dialog.findChild(HelpButton)
         self.assertEqual(entry.accessibleName(), '使用指南')
         self.assertEqual(entry.height(), 44)
+        layout = dialog.navigation.layout()
+        divider = layout.itemAt(layout.indexOf(entry) - 1).widget()
+        self.assertEqual(divider.objectName(), 'SettingsRelatedDivider')
+        self.assertEqual(divider.height(), 1)
         self.assertFalse(entry.grab().isNull())
         dialog.navigation.set_collapsed(True, animate=False)
         QTimer.singleShot(100, entry.click)

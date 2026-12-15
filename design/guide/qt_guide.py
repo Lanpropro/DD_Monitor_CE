@@ -303,7 +303,7 @@ class Guide(QWidget):
             self.menu.trigger = button('跳过 ﹀', self.toggle_menu, 'flat')
             buttons.addWidget(self.menu.trigger)
             buttons.addStretch()
-            buttons.addWidget(button('↻  重看', lambda: self.go(page), 'flat'))
+            buttons.addWidget(button('↻  重看', lambda: self.go(self.page), 'flat'))
             buttons.addWidget(button('完成' if page == self.pages[-3] else '下一步',
                                      lambda: self.advance(1), 'primary'))
         else:
