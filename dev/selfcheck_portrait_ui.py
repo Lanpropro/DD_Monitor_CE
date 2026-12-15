@@ -111,7 +111,7 @@ class PortraitUiTests(unittest.TestCase):
         nav.follow_button.click()
         settle()
         self.assertFalse(sidebar.collapsed)
-        self.assertTrue(sidebar.search.hasFocus())
+        self.assertFalse(sidebar.search.hasFocus())
         self.layout.build_arrangement('landscape')
         self.host.resize(1200, 850)
         settle()
@@ -491,7 +491,7 @@ class PortraitUiTests(unittest.TestCase):
         sidebar.navigation.follow_button.click()
         settle()
         self.assertFalse(sidebar.collapsed)
-        self.assertTrue(sidebar.search.hasFocus())
+        self.assertFalse(sidebar.search.hasFocus())
         self.assertIs(sidebar.batch_bar.parentWidget(), portrait.controls)
 
     def test_theme_entry_and_selected_follow_fill_match_landscape(self):

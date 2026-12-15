@@ -385,6 +385,7 @@ class WorkspaceControlTests(unittest.TestCase):
                 self.assertEqual(content.width(), original)
                 self.assertEqual(sidebar.collapsed, collapsed)
                 self.assertEqual(changed.count(), 0)
+                self.assertFalse(sidebar.search.hasFocus())
                 self.assertEqual(sidebar.search.text(), '示例主播1')
 
     def test_follow_icon_returns_from_plugin_page_and_follow_browsing_keeps_selection(self):
@@ -396,8 +397,9 @@ class WorkspaceControlTests(unittest.TestCase):
         self.assertIs(nav.active_button, button)
         self.assertTrue(active(button))
         self.assertFalse(active(nav.follow_button))
-        nav.follow_button.click()
+        QTest.mouseClick(nav.follow_button, Qt.LeftButton)
         settle()
+        self.assertFalse(self.sidebar.search.hasFocus())
         self.assertTrue(page.isHidden())
         self.assertTrue(wall.isVisible())
         self.assertFalse(action.isChecked())

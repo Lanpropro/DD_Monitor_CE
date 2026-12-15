@@ -436,10 +436,12 @@ class SidebarNavigation(QObject):
             controls._sync_page_selection()
             return
         sidebar.plugin_pages.select()
+        self.follow_button.setFocus(Qt.MouseFocusReason)
         if sidebar._column.isHidden():
             sidebar.set_follow_hidden(False)
             return
-        sidebar.focus_search()
+        if sidebar.collapsed:
+            sidebar.set_collapsed(False, animate=False)
         self.activate(self.follow_button)
 
     def eventFilter(self, watched, event):

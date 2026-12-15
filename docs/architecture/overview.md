@@ -337,7 +337,7 @@ SelectControl由组合框继续持有唯一模型和选中值，关闭时仅绘�
 
 `ddm/widgets.py` 仅保留兼容导出，项目内部直接导入职责模块。弹幕/SC展示在 `ddm/danmaku_widgets.py`，账号行在 `ddm/account_widgets.py`，关注卡片/文件夹/列表在 `ddm/sidebar_item.py`、`sidebar_thumbnail.py`、`sidebar_folders.py`、`sidebar_list.py`，开播动画在 `live_alert.py`，`sidebar_cards.py` 仅作兼容导出，侧栏协调在 `ddm/sidebar_widgets.py`，单格播放UI在 `ddm/tile_widgets.py`，画面墙与分区几何在 `ddm/wall_widgets.py`，布局选择在 `ddm/layout_picker.py`；共有常量和绘制辅助在 `ddm/widget_support.py`。旧类、常量和辅助函数仍是同一对象。布局选择与格子到画面墙的类型判断按需导入，避免模块导入循环；Qt父子关系、信号和播放器/连接/账号的状态所有权沿用原实现。
 
-侧栏的全局功能轨和关注管理入口位于 `ddm/sidebar_navigation.py`；插件入口的搜索、固定及受限尺寸面板由 `ddm/workspace_controls.py` 管理，复用原插件动作。关注排序、分组与拖放仍由原有组件负责。
+侧栏的全局功能轨和关注管理入口位于 `ddm/sidebar_navigation.py`；插件入口的搜索、固定及受限尺寸面板由 `ddm/workspace_controls.py` 管理，复用原插件动作。爱心按钮切回或恢复关注栏时保留搜索词，焦点留在按钮上。Ctrl+F 仍由侧栏交互模块负责展开并聚焦搜索。关注排序、分组与拖放仍由原有组件负责。
 
 画中画旁的画面墙全局设置由 `ddm/wall_quick_settings.py` 展示和协调，通过现有播放格及弹幕面板接口批量控制可见的上墙房间。正音量解除静音，批量开启弹幕浮窗时按房间补齐浮窗，并优先复用已有弹幕栏。`ddm/wall_quality.py` 按所选分辨率生成各房间的降序画质档位，`StreamPlayback` 在当前取流失败后尝试较低档位，拿到合适的流后才替换播放。
 
