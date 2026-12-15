@@ -239,7 +239,7 @@ SC 职责：`super_chat_model.py` 为无 Qt/网络依赖的数据归一化、过
 
 关注栏和菜单拖动共用 `row_motion.py` 的行位移，调用方仍持有动画字典、16ms GUI时钟与生命周期；关注栏保留原字段、150ms OutCubic和薄委托。`tray_menu.py` 清洗托盘菜单选项并绘制设置示意，运行时动作由SystemTray持有，设置页上下独立编辑两份菜单。
 
-托盘入口与隐藏播放由 `system_tray.py` 协调；`tray_preview.py` 仅采集格子几何/类型/标签并绘制布局示意，不取视频帧、不落盘、不持续刷新。`tile_menu.py` 的窄菜单预览和功能列表共用选择状态，界面排序不复制配置。
+`system_tray.py` 中的 `CloseWindowDialog` 负责关闭提示、独立的记忆选项和等宽操作按钮，`SystemTray` 负责应用关闭选择与协调隐藏后的播放。`tray_preview.py` 仅采集格子几何/类型/标签并绘制布局示意，不取视频帧、不落盘、不持续刷新。`tile_menu.py` 的窄菜单预览和功能列表共用选择状态，界面排序不复制配置。
 
 小窗职责：`pip_geometry.py` 合成几何；`pip_preview.py` 布局预览；`pip_picker.py` 房间选择；`pip_window.py` 原生浮窗及控制。`picture_in_picture.py` 保留原有播放格借用/归还与业务状态，不复制播放器；旧类名兼容导出保持身份。
 
