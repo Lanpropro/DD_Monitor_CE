@@ -83,6 +83,7 @@
 - `tools/host_mcp/portable.py`
 - `tools/host_mcp/portable_interaction.py`
 - `tools/host_mcp/portable_summary.py`
+- `tools/host_mcp/portable_logs.py`
 - `dev/build_diagnostics.ps1`
 - `dev/diagnostics_tests.cs`
 - `dev/selfcheck_diagnostics.py`

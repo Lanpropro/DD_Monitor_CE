@@ -6,17 +6,18 @@ import os
 from contextlib import redirect_stdout
 from pathlib import Path
 import sys
-from typing import Literal
+from typing import Literal, get_args
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import StrictInt
 
 import host_pipe
+import portable_logs
 import portable_summary as summary
 
 
-VERSION = '1.0.0-rc.1'
+VERSION = '1.0.0-rc.2'
 MODES = ('read', 'diagnose', 'interactive')
 UNSUPPORTED = '当前本体不支持这项诊断。请检查版本，不要重复尝试。'
 
@@ -72,35 +73,81 @@ async def get_wall_chat_state(pid: StrictInt) -> dict:
     return dict(supported=True, **summary.chat(data))
 
 
-async def capture_diagnostics(pid: StrictInt,
-                              mode: Literal['playback', 'sidebar', 'danmaku-float', 'overlay-motion'],
-                              seconds: StrictInt = 10, first_slot: StrictInt | None = None) -> dict:
-    """后台采集 1–60 秒播放缓冲、侧栏、弹幕浮窗或醒目留言与通知耗时。一次一项。本体会写本地诊断日志。
-    playback 默认最多四路。first_slot 从 1 开始，仅支持扩展的日常版可指定起始格。
+CaptureMode = Literal['playback', 'sidebar', 'danmaku-float', 'overlay-motion', 'fullscreen',
+                      'notices', 'folders', 'drag', 'dock-hover']
+
+
+async def probe(pid: StrictInt) -> dict:
+    """只读探测本体接口。修改能力根据已知本体版本的接口组合推断，不试做移除或撤销。"""
+    await host_pipe.request(pid, 'state')
+    switches = await optional(pid, 'setting_switches', keys=None) is not None
+    grid = await optional(pid, 'wall_chat') is not None
+    return dict(probed=dict(state=True, setting_switches=switches, wall_chat=grid),
+                inferred=dict(batch_removal=switches and grid, undo=switches and grid,
+                              playback_first_slot=switches and grid, grid_actions=grid))
+
+
+async def recent_diagnostics(pid: StrictInt) -> dict:
+    """查看本次启动各阶段毫秒数、异常类别及卡死秒数。触发一次侧栏快照以定位本机日志。
+    同目录多开可能共用日志。启动记录不完整或冲突时返回空值，不返回日志原文。
     """
-    if not 1 <= seconds <= 60:
-        raise ValueError('采集时间应为 1–60 秒。')
-    payload = dict(protocol=1, mode='sidebar-performance' if mode == 'sidebar' else mode, seconds=seconds)
+    reply = await host_pipe.pipe_request(pid, dict(protocol=1, mode='folders'))
+    if reply['reason'] != 'snapshot-finished':
+        raise ValueError('无法定位本体日志。')
+    return await asyncio.to_thread(portable_logs.recent, reply, pid)
+
+
+async def capture_diagnostics(pid: StrictInt, mode: CaptureMode,
+                              seconds: StrictInt | None = None, first_slot: StrictInt | None = None) -> dict:
+    """采集播放、侧栏、弹幕浮窗、叠层、全屏或通知，默认 10 秒，可选 1–60 秒。采集期间执行对应动作。
+    folders 即时快照，drag 等待一次拖放，dock-hover 等待悬停异常，后两项最多 60 秒，三项均不传 seconds。
+    本体会写本地诊断日志。playback 默认最多四路。first_slot 从 1 开始，仅扩展版支持。
+    """
+    fixed = mode in ('folders', 'drag', 'dock-hover')
+    if fixed and seconds is not None:
+        raise ValueError('此项由本体决定时长，请省略 seconds。')
+    payload = dict(protocol=1, mode='sidebar-performance' if mode == 'sidebar' else mode)
+    if not fixed:
+        seconds = 10 if seconds is None else seconds
+        if not 1 <= seconds <= 60:
+            raise ValueError('采集时间应为 1–60 秒。')
+        payload['seconds'] = seconds
     if first_slot is not None:
         if mode != 'playback' or first_slot < 1:
             raise ValueError('仅播放采集可指定起始格，格号从 1 开始。')
         payload['first_slot'] = first_slot
     try:
-        reply = await host_pipe.pipe_request(pid, payload, seconds + 15)
+        reply = await host_pipe.pipe_request(pid, payload, (seconds or 60) + 15)
     except host_pipe.UnsupportedAction as exc:
         if first_slot is not None:
             raise ValueError('本体不支持指定起始格或格号越界。可省略 first_slot 采集默认四路。') from exc
         raise
-    return dict(mode=mode, seconds=seconds, **summary.capture(mode, reply))
+    if reply['reason'] == 'capture-error':
+        raise ValueError('本体未能启动采集，请检查当前状态。')
+    if mode == 'fullscreen':
+        report = await asyncio.to_thread(portable_logs.fullscreen, reply)
+    elif fixed or mode == 'notices':
+        report = summary.interactions(mode, reply['records'])
+        report['timed_out'] = reply['reason'] == 'timeout' and fixed
+    else:
+        report = summary.capture(mode, reply)
+    return dict(mode=mode, seconds=seconds, **report)
 
 
 def build_server(mode):
-    server = FastMCP('DD Monitor CE', instructions='先用 list_instances 选择 PID，再用 get_state 检查。'
+    server = FastMCP('DD Monitor CE', instructions='先用 list_instances 选择 PID，再用 capabilities 和 get_state 检查。'
                      '当前授权模式为 ' + mode + '。仅根据实际返回的数据判断问题。')
-    for fn in (list_instances, get_state, list_layouts, list_settings_pages, get_setting_switches, get_wall_chat_state):
+    async def capabilities(pid: StrictInt) -> dict:
+        """检查当前权限和本体接口。probed 为实测，inferred 为按已知版本推断的结果，不试做修改。"""
+        return dict(mode=mode, capture_modes=[] if mode == 'read' else list(get_args(CaptureMode)),
+                    **await probe(pid))
+
+    for fn in (list_instances, capabilities, get_state, list_layouts, list_settings_pages,
+               get_setting_switches, get_wall_chat_state):
         server.add_tool(fn, annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     if mode in MODES[1:]:
-        server.add_tool(capture_diagnostics, annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False))
+        for fn in (capture_diagnostics, recent_diagnostics):
+            server.add_tool(fn, annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False))
     if mode == 'interactive':
         from portable_interaction import TOOLS
         for fn in TOOLS:

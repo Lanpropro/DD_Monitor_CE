@@ -1,7 +1,7 @@
 # 软件本体 MCP
 
 面向普通用户的独立工具见 [便携版说明](PORTABLE.md)。下面的源码入口保留开发者专项及旧接口。
-两个入口共享 `host_pipe.py` 的本地通信。便携入口单独注册工具，`portable_summary.py` 负责状态筛选，`portable_interaction.py` 仅供交互模式使用。
+两个入口共享 `host_pipe.py` 的本地通信。便携入口单独注册工具，`portable_summary.py` 负责状态筛选，`portable_logs.py` 仅按本体返回的根目录解析限定的诊断文件，`portable_interaction.py` 仅供交互模式使用。
 
 在 Windows x64 的独立 Python 3.12 环境中运行以下命令。输出目录须为新目录。测试用的本体环境保持项目指定的 Qt 版本。
 ```powershell
@@ -9,7 +9,7 @@ python -m pip install -r tools/host_mcp/requirements.txt pyinstaller==6.22.3
 python tools/host_mcp/build_portable.py --out work/mcp-package
 ```
 
-在根目录切换回本体测试环境，将 `DDM_MCP_PYTHON` 指向安装了 MCP SDK 的解释器，设置 `DDM_CHECK_MODE=offline`、`DDM_NO_SAVE=1`、`QT_QPA_PLATFORM=offscreen`。执行 `python dev/checks/bootstrap.py tools/host_mcp/check_portable.py <EXE绝对路径>`。它创建隔离窗口，使用假房间验证权限、采集及移除，不连接用户窗口。
+在根目录切换回本体测试环境，将 `DDM_MCP_PYTHON` 指向安装了 MCP SDK 的解释器，设置 `DDM_CHECK_MODE=offline`、`DDM_NO_SAVE=1`、`QT_QPA_PLATFORM=offscreen`。执行 `python dev/checks/bootstrap.py tools/host_mcp/check_portable.py <EXE绝对路径>`。它创建隔离窗口，用假房间验证权限、移除、脱敏和启动日志，同时将九种采集与开发入口逐项对照。悬停超时使用测试时钟加速，不连接用户窗口。
 
 Windows 本体通过当前用户的本地诊断管道处理请求。MCP 客户端通过标准输入输出启动本目录的 `server.py`，Python 3.11+ 环境按 `requirements.txt` 安装 MCP SDK。本体继续从根目录 `run.cmd` 启动。更新前已打开的本体需正常退出再启动才能加载新协议。
 

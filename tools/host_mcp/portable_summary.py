@@ -67,8 +67,6 @@ OVERLAY = set(('heartbeat sc.drag sc.sync sc.position sc.paint quick.occlusion n
 
 
 def capture(mode, reply):
-    if reply['reason'] == 'capture-error':
-        raise ValueError('本体未能启动采集，请检查当前状态。')
     rows = reply['records']
     if mode == 'playback':
         return {'samples': [playback(r) for r in rows if r['stage'] == 'playback-sample']}
@@ -95,3 +93,48 @@ def capture(mode, reply):
         result['motion'] = {k: dict(metrics(v, 'changes idle_breaks'), interval_ms=metrics(v['interval_ms'], TIMING))
                             for k, v in row['motion'].items() if k in ('move', 'horizontal', 'vertical', 'both')}
     return result
+
+
+NOTICE_STAGES = {'button:clicked', 'button:MouseButtonPress', 'button:MouseButtonRelease', 'sample'} | {
+    f'{owner}.{method}:{edge}'
+    for owner, methods in (
+        ('UpdateNotice', 'dismiss _motion_frame _motion_finished showEvent hideEvent'),
+        ('ResultNotice', 'show_message set_room_artwork set_room_avatar _motion_frame reposition paintEvent'),
+        ('NoticeRow', 'remove _frame finish_removal'))
+    for method in methods.split() for edge in ('before', 'after')
+}
+
+
+def interactions(mode, rows):
+    if mode == 'folders':
+        state = next(r['state'] for r in rows if r['stage'] == 'folder-snapshot')
+        fields = 'mismatches running in_transition collapsed card_mode visible collapse_animating'
+        return dict(metrics(state, fields), policy=metrics(state['compact_policy'], 'threshold room_count automatic'),
+                    drag=metrics(state['drag'], 'active ghost restore_count temporary_fold_count'),
+                    folders=[metrics(f, 'index collapsed temporary') for f in state['folders']])
+    if mode == 'notices':
+        fields = 'at_ms method_ms event_loop_gap_ms visible native_visible animation_ms duration_ms leaving stack_size'
+        return dict(events=[dict(stage=r['stage'], **metrics(r, fields))
+                            for r in rows if r['stage'] in NOTICE_STAGES], possibly_truncated=len(rows) >= 100)
+    if mode == 'drag':
+        stages = ('drag-before', 'drag-return', 'internal-drag-ended', 'drag-event', 'free-move-summary')
+        events = []
+        for row in rows:
+            if row['stage'] not in stages:
+                continue
+            item = dict(stage=row['stage'], **metrics(row, 'at_ms frames applied_frames release_ms'))
+            if row.get('event') in ('DragEnter', 'DragMove', 'DragLeave', 'Drop'):
+                item['event'] = row['event']
+            if row.get('action') in ('DropAction.MoveAction', 'DropAction.CopyAction', 'DropAction.IgnoreAction'):
+                item['action'] = row['action']
+            for key in ('frame_gap_ms', 'geometry_ms', 'input_wait_ms', 'constraint_ms'):
+                if row.get(key):
+                    item[key] = metrics(row[key], 'median p95 max')
+            events.append(item)
+        return dict(events=events)
+    mismatch = next((r for r in rows if r['stage'] == 'dock-hover-mismatch'), {})
+    reason = mismatch.get('reason')
+    pointers = [r for r in rows if r['stage'] == 'dock-hover-pointer']
+    return dict(pointer_changes=len(pointers), observed_in_rail=any(r.get('inRail') for r in pointers),
+                mismatch=reason if reason in ('lost-while-inside', 'missing-on-entry') else None,
+                state=metrics(mismatch, 'effectiveHover enabled selected windowActive popup modal pressed'))
