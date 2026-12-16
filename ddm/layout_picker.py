@@ -22,6 +22,7 @@ class _LayoutCard(QToolButton):
 
 class LayoutPicker(QFrame):
     chosen = Signal(str)
+    groupChanged = Signal()
     sizeChanged = Signal(QSize)
 
     COLUMNS = 4
@@ -374,6 +375,7 @@ class LayoutPicker(QFrame):
         if name not in self._cards:
             return
         self._hide_card_actions()
+        changed = getattr(self, '_group', None) != name
         self._group = name
         self._choosing_edit = False
         with QSignalBlocker(self.tabs):
@@ -397,6 +399,8 @@ class LayoutPicker(QFrame):
         self._reflow()
         self._update_edit_button()
         self.scroll.verticalScrollBar().setValue(0)
+        if changed:
+            self.groupChanged.emit()
 
     def _update_edit_button(self):
         if self.edit_button is None:

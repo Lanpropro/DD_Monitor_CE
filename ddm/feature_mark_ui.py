@@ -1,5 +1,5 @@
 """Non-interactive release dots and setting labels, owned by their Qt targets."""
-from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
+from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QAbstractButton, QLabel, QWidget
 
@@ -94,39 +94,61 @@ def install(window):
     mark_button(sidebar.navigation.follow_button, marks, 'follow')
 
 
-class _DwellTimer(QTimer):
-    def __init__(self, widget, interval, callback):
+class _MarkVisit(QObject):
+    """Keep attention local to the visible page until the user leaves it."""
+
+    def __init__(self, widget, marks, interval, entries):
         super().__init__(widget)
-        self.setSingleShot(True)
-        self.setTimerType(Qt.PreciseTimer)
-        self.setInterval(interval)
-        self.timeout.connect(callback)
+        self.marks = marks
+        self.interval = interval
+        self.entries = entries
+        self.elapsed = QElapsedTimer()
+        self.pending = set()
         widget.installEventFilter(self)
+        marks.readReset.connect(self.begin)
+
+    def begin(self):
+        self.pending.clear()
+        if self.parent().isVisible():
+            self.page = tuple(self.entries())
+            self.elapsed.start()
+
+    def collect(self):
+        # Waiting for a close acknowledgement must not count as extra reading time.
+        if self.elapsed.isValid() and self.elapsed.elapsed() >= self.interval:
+            self.pending.update(self.page)
+        self.elapsed.invalidate()
+        return self.pending if self.marks.expiry.isActive() else ()
+
+    def leave(self):
+        self.marks.seen(*self.collect())
+        self.pending.clear()
+
+    def switch(self):
+        self.leave()
+        self.begin()
 
     def eventFilter(self, widget, event):
         if event.type() == QEvent.Show:
-            self.start()
+            self.begin()
         elif event.type() == QEvent.Hide:
-            self.stop()
+            self.leave()
         return False
 
 
 def mark_layout(picker, marks):
+    from .layouts import CUSTOM_GRID_GROUP
+
+    def entries():
+        return LAYOUTS if picker.group() == CUSTOM_GRID_GROUP else ('grouping',)
+
+    visit = _MarkVisit(picker, marks, 1000, entries)
+    picker.groupChanged.connect(visit.switch)
+    picker.chosen.connect(lambda _: visit.pending.update(entries()))
     for card in picker.findChildren(QAbstractButton):
         key = card.property('layoutId')
         if key in LAYOUTS:
             MarksOverlay(card, marks, (key,))
-            _DwellTimer(card, 1000, lambda k=key: marks.seen(k))
-    _DwellTimer(picker, 1000, lambda: marks.seen('grouping'))
-
-    def chosen(key):
-        from .layouts import ASPECT_GRID, CUSTOM_GRID_GROUP
-        if key == ASPECT_GRID or picker.group() == CUSTOM_GRID_GROUP:
-            marks.seen(*LAYOUTS)
-        else:
-            marks.seen('grouping')
-
-    picker.chosen.connect(chosen)
 
 
 def bind_settings(dialog, saved):
@@ -142,17 +164,22 @@ def bind_settings(dialog, saved):
 
     marks.changed.connect(sync)
 
-    def read_page():
+    def page_entries():
         index = dialog.nav.currentRow()
-        if index >= 0:
-            marks.seen(*PAGES.get(dialog.PAGES[index][0], ()))
+        return PAGES.get(dialog.PAGES[index][0], ()) if index >= 0 else ()
 
-    dwell = _DwellTimer(dialog, 2000, read_page)
-    dialog.nav.currentRowChanged.connect(lambda _: dwell.start() if dialog.isVisible() else None)
+    visit = _MarkVisit(dialog, marks, 2000, page_entries)
+    dialog.nav.currentRowChanged.connect(visit.switch)
+
+    def prepare_close():
+        # The worker saves before Hide. Keep the visible badges until the save is acknowledged.
+        dialog._initial_settings['feature_marks'] = marks.snapshot(visit.collect())
+
+    dialog.auto_save.closeRequested.connect(prepare_close)
 
     def attach(label, key, control=None):
         MarksOverlay(label, marks, (key,), capsule=True)
-        (control or label.buddy()).clicked.connect(lambda: marks.seen(key))
+        (control or label.buddy()).clicked.connect(lambda: visit.pending.add(key))
 
     def tag_labels(page, items):
         for label in page.findChildren(QLabel):
@@ -162,7 +189,7 @@ def bind_settings(dialog, saved):
     general = dialog.general_page
     tag_labels(general.wall, {'独立弹幕栏跟随主播': 'follow_chat'})
     tag_labels(general, {'观看时长上报范围': 'scope', 'B站亲密度任务': 'task'})
-    general.bili_viewing_scope.buttons['all'].clicked.connect(lambda: marks.seen('scope'))
+    general.bili_viewing_scope.buttons['all'].clicked.connect(lambda: visit.pending.add('scope'))
     for label in general.viewing_options.findChildren(QLabel):
         if label.text() == '优先上报主播':
             attach(label, 'priority', general.viewing_options.edit)

@@ -26,6 +26,7 @@ FEATURES = {**SETTINGS, **LAYOUTS, **NOTICES, 'follow': 'changed'}
 
 class FeatureMarks(QObject):
     changed = Signal()
+    readReset = Signal()
 
     def __init__(self, parent, saved):
         super().__init__(parent)
@@ -59,8 +60,8 @@ class FeatureMarks(QObject):
     def _keys(values, allowed):
         return {key for key in values if isinstance(key, str) and key in allowed} if isinstance(values, list) else set()
 
-    def snapshot(self):
-        return dict(batch=BATCH, start=self.start, read=sorted(self.read),
+    def snapshot(self, pending=()):
+        return dict(batch=BATCH, start=self.start, read=sorted(self.read.union(pending)),
                     colors=dict(self.colors), hidden=sorted(self.hidden))
 
     def visible(self, key):
@@ -78,4 +79,6 @@ class FeatureMarks(QObject):
 
     def set_all(self, read):
         self.read = set(FEATURES) if read else set()
+        if not read:
+            self.readReset.emit()
         self.changed.emit()
