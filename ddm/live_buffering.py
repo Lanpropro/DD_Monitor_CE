@@ -7,13 +7,17 @@ from .bili import is_hls_profile
 BUFFERED_PROFILES = frozenset(('douyu', 'douyin'))
 
 
-def cache_options(profile, *, silent=False):
+def cache_options(profile, *, silent=False, live_rewind=False):
     buffered = not silent and profile in BUFFERED_PROFILES
     # Bilibili HLS needs more headroom after a stall, without delaying first playback.
     longer_refill = buffered or (not silent and is_hls_profile(profile))
-    return {'demuxer-max-bytes': '64MiB' if buffered else '16MiB',
-            'cache-pause-initial': buffered,
-            'cache-pause-wait': 3 if longer_refill else 1}
+    options = {'demuxer-max-bytes': '64MiB' if buffered else '16MiB',
+               'cache-pause-initial': buffered,
+               'cache-pause-wait': 3 if longer_refill else 1}
+    # A wall core can return to live playback after a watch-later video.
+    if not silent and not live_rewind:
+        options['demuxer-max-back-bytes'] = '16MiB' if profile == 'bili_watchlater' else 0
+    return options
 
 
 class RefillWatch:

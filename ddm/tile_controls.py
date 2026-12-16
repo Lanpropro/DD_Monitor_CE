@@ -155,9 +155,9 @@ class TileControls:
     def slide_fullscreen_bar(self, progress) -> None:
         host = self.host
         host._bar_progress = float(progress)
-        offset = round(TILE_BAR_HEIGHT * host._bar_progress)
-        host.bottom.set_tile_geometry(0, host.height() - TILE_BAR_HEIGHT
-                                      + offset,
+        height = TILE_BAR_HEIGHT + host.bottom.timeline_height
+        offset = round(height * host._bar_progress)
+        host.bottom.set_tile_geometry(0, host.height() - height + offset,
                                       host.bottom.width(), host.bottom.height())
         if host.bottom.qt_composited:
             host.bottom.setWindowOpacity(1.0 - host._bar_progress)

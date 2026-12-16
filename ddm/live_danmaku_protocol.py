@@ -262,9 +262,14 @@ def douyin_events(data):
             event = {"kind": "danmaku", "uname": proto_first(user, 3).decode("utf-8", "replace"),
                      **content}
             common = proto_fields(proto_first(chat, 1))
-            mid = proto_first(message, 3, 0) or proto_first(common, 2, 0)
+            # The envelope and chat can carry different IDs for the same message.
+            mid = proto_first(message, 3, 0)
+            common_mid = proto_first(common, 2, 0)
             if isinstance(mid, int) and mid > 0:
                 event["message_id"] = str(mid)
+            if isinstance(common_mid, int) and common_mid > 0:
+                event["common_message_id"] = str(common_mid)
+                event.setdefault("message_id", event["common_message_id"])
             uid = proto_first(user, 1, 0)
             if isinstance(uid, int) and uid > 0:
                 event["uid"] = str(uid)
