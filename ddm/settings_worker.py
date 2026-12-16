@@ -47,6 +47,7 @@ def run_worker():
             self.host_action_visible = False
             self.host_action_text = ''
             self.host_requested = False
+            self.host_request = 0
             self.host_saved = False
             self.host_flush_done = False
             self.pending_close_result = None
@@ -58,6 +59,7 @@ def run_worker():
             self.painted = False
             super().__init__(snapshot['settings'], snapshot['shortcuts'], preview=True,
                              streamer_rooms=snapshot.get('streamer_rooms'))
+            self.medalsRequested.connect(lambda token: send({'kind': 'viewing-medals', 'token': token}))
             self.streamerQualityRequested.connect(lambda room_id, token: send({
                 'kind': 'streamer-quality', 'room_id': room_id, 'token': token}))
             self.set_host_layout(bool(snapshot.get('portrait', False)), snapshot.get('work_area'))
@@ -67,7 +69,7 @@ def run_worker():
             self.occlusion_timer.setSingleShot(True)
             self.occlusion_timer.timeout.connect(self.publish_occlusion)
             self.pageCreated.connect(lambda index, page: page.super_chat_placement.set_preview_context(
-                snapshot.get('sc_preview_context', {})) if index == 2 else None)
+                snapshot.get('sc_preview_context', {})) if index == self.PAGE_INDEX['danmaku'] else None)
             self.owner_window = None
             if snapshot.get('owner_hwnd') and app.platformName() == 'windows':
                 # A separate process has no QWidget parent. Native ownership
@@ -176,26 +178,26 @@ def run_worker():
                         lambda _screen: QTimer.singleShot(0, self, self._publish_host_screen))
                 self.host_requested = True
             self.stack.finish_transition()
-            if self.host_container is None:
-                placeholder = self.stack.widget(index)
-                if placeholder.layout() is None:
-                    layout = QVBoxLayout(placeholder)
-                    label = QLabel('正在加载设置…')
-                    label.setAlignment(Qt.AlignCenter)
-                    layout.addWidget(label)
-                self.stack.setCurrentIndex(index)
-            else:
-                self.stack.setCurrentWidget(self.host_container)
-            self.confirm_button.setText(self.host_action_text)
-            self.confirm_button.setVisible(self.host_action_visible)
+            # The shared native window still contains the previous host page.
+            self.host_request += 1
+            placeholder = self.stack.widget(index)
+            if placeholder.layout() is None:
+                layout = QVBoxLayout(placeholder)
+                label = QLabel('正在加载设置…')
+                label.setAlignment(Qt.AlignCenter)
+                layout.addWidget(label)
+            self.stack.setCurrentIndex(index)
+            self.confirm_button.hide()
             self.reset_button.hide()
             self.reset_button.setText('恢复本页默认')
-            send({'kind': 'host-page', 'index': index,
+            send({'kind': 'host-page', 'index': index, 'request': self.host_request,
                   'parent_hwnd': int(self.winId()),
                   'screen_origin': self.screen().geometry().topLeft().toTuple(),
                   'settings': self.settings(), 'shortcuts': self.shortcuts()})
 
-        def embed_host(self, hwnd):
+        def embed_host(self, hwnd, index, request):
+            if request != self.host_request or self.nav.currentRow() != index:
+                return
             attached = False
             if self.host_container is None:
                 self.foreign = QWindow.fromWinId(hwnd)
@@ -209,13 +211,14 @@ def run_worker():
                         lambda values: send({'kind': 'host-wheel', 'wheel': values}))
                 self.stack.addWidget(self.host_container)
                 attached = True
-            if self.nav.currentRow() in host_api.HOST_PAGES:
-                self.stack.setCurrentWidget(self.host_container)
-                self.stack.layout().activate()
+            self.stack.setCurrentWidget(self.host_container)
+            self.stack.layout().activate()
+            self.confirm_button.setText(self.host_action_text)
+            self.confirm_button.setVisible(self.host_action_visible)
             if attached:
                 send({'kind': 'host-attached', 'size': [self.host_container.width(), self.host_container.height()]})
-                if app.platformName() == 'windows':
-                    self._publish_host_screen()
+            if app.platformName() == 'windows':
+                self._publish_host_screen()
 
         def _reset_current(self):
             if self.nav.currentRow() in host_api.HOST_PAGES:
@@ -292,7 +295,7 @@ def run_worker():
                     self.dialog.reject()
                 app.quit()
             elif kind == 'host-ready' and self.dialog is not None:
-                self.dialog.embed_host(message['hwnd'])
+                self.dialog.embed_host(message['hwnd'], message['index'], message['request'])
             elif kind == 'host-shown' and self.dialog is not None:
                 self.dialog.host_surface_ready = True
             elif kind == 'host-flushed' and self.dialog is not None:
@@ -300,23 +303,30 @@ def run_worker():
                 self.dialog.done(self.dialog.pending_close_result)
             elif kind == 'auto-saved' and self.dialog is not None:
                 self.dialog.auto_save.acknowledge(message.get('error', ''))
+            elif kind == 'viewing-medals-result' and self.dialog is not None:
+                self.dialog.medalsReady.emit(message['token'], message['medals'], message.get('error', ''))
             elif kind == 'streamer-quality-result' and self.dialog is not None:
                 self.dialog.receive_streamer_quality(message['room_id'], message['token'],
                                                     message['options'], message.get('error', ''))
             elif kind == 'auto-status' and self.dialog is not None:
                 self.dialog._host_save_error = message['state'] == 'error'
                 SettingsDialog._auto_save_status(self.dialog, message['state'], message['error'])
+            elif kind == 'host-navigate' and self.dialog is not None:
+                self.dialog._open_search_result(self.dialog.PAGE_INDEX[message['page']],
+                                                message['section'], message['label'])
             elif kind == 'host-state' and self.dialog is not None:
                 self.dialog.set_host_layout(bool(message.get('portrait', False)), message.get('work_area'))
                 self.dialog.host_values = message['values']
                 if theme.configure_appearance(message['values']):
                     theme.apply(theme.mode())
                 self.dialog.set_material({**self.dialog._initial_settings, **message['values'],
+                                          'settings_card_layout': self.dialog.general_page.interface.card_layout.value(),
                                           'settings_backdrop_path': message.get('material_background', '')})
                 self.dialog.auto_save.adopt('settings', message['values'])
                 self.dialog.host_action_visible = message.get('action_visible', False)
                 self.dialog.host_action_text = message['save_text']
-                self.dialog.confirm_button.setVisible(self.dialog.host_action_visible and self.dialog.nav.currentRow() in host_api.HOST_PAGES)
+                self.dialog.confirm_button.setVisible(self.dialog.host_action_visible and
+                                                      self.dialog.stack.currentWidget() is self.dialog.host_container)
                 self.dialog.confirm_button.setEnabled(message['save_enabled'])
                 self.dialog.confirm_button.setText(message['save_text'])
                 for key, active in message['marks'].items():
@@ -332,7 +342,7 @@ def run_worker():
                 self.dialog.host_values.update(values)
                 self.dialog.initial_settings.update(values)
                 self.dialog.auto_save.adopt('settings', values)
-                page = self.dialog._loaded_pages.get(2)
+                page = self.dialog._loaded_pages.get(self.dialog.PAGE_INDEX['danmaku'])
                 if page is not None:
                     page.sync_blocking(values)
             elif kind == 'host-save-blocked' and self.dialog is not None:
@@ -365,6 +375,8 @@ def run_worker():
                 theme.configure_appearance(message['settings'])
                 theme.apply(mode)
                 dialog = RemoteDialog(message)
+                dialog.guide_progress = message.get('guide_progress', {})
+                dialog.navigation.add_guide_entry(dialog)
                 self.dialog = dialog
                 dialog.finished.connect(self.finished)
                 send({'kind': 'window', 'hwnd': int(dialog.winId())})
@@ -384,7 +396,7 @@ def run_worker():
                 host_api._save_trace('worker.finished', started)
             send({'kind': 'result', 'accepted': accepted == SettingsDialog.Accepted,
                   'changes': dialog.changes() if accepted == SettingsDialog.Accepted else {},
-                  'host_saved': dialog.host_saved})
+                  'host_saved': dialog.host_saved, 'guide_requested': dialog.property('guideRequested')})
             if self.focus_after_close is not None:
                 self.report_missed_focus(self.focus_after_close)
                 self.focus_after_close = None

@@ -34,13 +34,29 @@ def _top_badge_color(badge, dark, light):
     return QColor(dark) if badge.property('transparentPlaybackBadge') else theme.overlay_color(dark, light)
 
 
-def _top_badge_backing(badge):
-    if badge.property('transparentPlaybackBadge'):
-        return QColor(*theme.VIDEO_CONTROL_BACKING)
-    return theme.overlay_color('#15171c', '#F7F9FC')
+class _TopBadge(BadgeSurface):
+    transparent_backing = theme.VIDEO_CONTROL_BACKING
+
+    def _backing_color(self):
+        if self.property('transparentPlaybackBadge'):
+            return QColor(*self.transparent_backing)
+        return theme.overlay_color('#15171c', '#F7F9FC')
+
+    def paintEvent(self, event):
+        if (sys.platform != 'win32' or QApplication.platformName() != 'windows'
+                or not self.testAttribute(Qt.WA_NativeWindow) or not self.isVisible()):
+            super().paintEvent(event)
+            return
+        with QPainter(self) as painter:
+            backing = self.backingStore()
+            if backing is None or painter.paintEngine().paintDevice() is not backing.paintDevice():
+                # Explicit widget snapshots still need the badge drawn into their own image.
+                self._render_badge(painter)
+        # The window itself only gets the freshly cleared per-pixel alpha image.
+        self._schedule_layered_paint()
 
 
-class StreamBadge(BadgeSurface):
+class StreamBadge(_TopBadge):
     """画面左上角的浮标：左侧同心圆环，右边是 LIVE 和直播间人数。"""
 
     def __init__(self, parent=None):
@@ -113,7 +129,7 @@ class StreamBadge(BadgeSurface):
 
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(self.badge_path, _top_badge_backing(self))
+        painter.fillPath(self.badge_path, self._backing_color())
         dot = HOLE_MARGIN + HOLE_SIZE / 2
         center = QPointF(dot, BADGE_HEIGHT / 2)
         painter.setPen(QPen(QColor("#7b828c"), 2))
@@ -138,7 +154,7 @@ class StreamBadge(BadgeSurface):
     def danmaku_mask_key(self):
         return self._text(), self.viewers, theme.FONT_DEFAULT, theme.FONT_CONTROL
 
-class TimeBadge(BadgeSurface):
+class TimeBadge(_TopBadge):
     """直播间标题旁的时长浮标。"""
 
     def __init__(self, parent=None):
@@ -167,7 +183,7 @@ class TimeBadge(BadgeSurface):
 
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(self.badge_path, _top_badge_backing(self))
+        painter.fillPath(self.badge_path, self._backing_color())
         painter.setPen(_top_badge_color(self, "#eef1f5", "#4A5565"))
         painter.setFont(_badge_font())
         painter.drawText(self.rect(), int(Qt.AlignCenter), self.text)
@@ -415,8 +431,10 @@ class LoadingIndicator(BadgeSurface):
             self.setAttribute(Qt.WA_NativeWindow, True)
         self.update()
 
-class TitleBadge(BadgeSurface):
+class TitleBadge(_TopBadge):
     """浮在画面上的标题条：主播名 + 直播间标题，摆在 LIVE 浮标右侧。"""
+
+    transparent_backing = theme.VIDEO_TITLE_BACKING
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -467,7 +485,7 @@ class TitleBadge(BadgeSurface):
 
     def paint_badge(self, painter) -> None:
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.fillPath(self.badge_path, _top_badge_backing(self))
+        painter.fillPath(self.badge_path, self._backing_color())
         metrics = self.fontMetrics()
         x = 10
         painter.setPen(_top_badge_color(self, "#eef1f5", "#202630"))

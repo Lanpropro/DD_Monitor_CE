@@ -379,7 +379,9 @@ class DrawingDrawer(QFrame):
         sb = self.sidebar
         if self in sb._column_order:
             return False
+        self.restore_hidden = sb._column.isHidden()
         self.restore_collapsed = sb.collapsed
+        sb.set_follow_hidden(False)
         if sb.collapsed:
             sb.set_collapsed(False, animate=False)
         # Portrait borrows the account row for its top toolbar and restores
@@ -411,10 +413,13 @@ class DrawingDrawer(QFrame):
         sb._layout.removeWidget(self)
         self.hide()
         self.setParent(self.editor)
+        if self.restore_hidden:
+            sb.set_follow_hidden(True)
         if self.restore_collapsed:
             sb.set_collapsed(True, animate=False)
 
     def sidebar_collapsed(self, collapsed):
+        self.restore_hidden = False
         self.restore_collapsed = False
         self.sync(animate=True)
         self.editor.follow_sidebar_collapse(collapsed)

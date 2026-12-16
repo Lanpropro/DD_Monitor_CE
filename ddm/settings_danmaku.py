@@ -24,6 +24,25 @@ def _hint(text):
     return label
 
 
+class _DanmakuColumns(SettingsColumns):
+    def _arrange(self):
+        super()._arrange()
+        if self.columns != 2 or not any(key == 'danmaku_drag' for key, _, _ in self.entries):
+            return
+        # Stack short cards beside the font preview. Single column keeps reading order.
+        side = QVBoxLayout()
+        side.setSpacing(self.grid.verticalSpacing())
+        for key in ('danmaku_mix', 'danmaku_float', 'danmaku_drag'):
+            card = self.section(key)
+            self.grid.removeWidget(card)
+            side.addWidget(card)
+        side.addStretch(1)
+        self.grid.addLayout(side, 0, 1)
+        curve = self.section('danmaku_curve')
+        self.grid.removeWidget(curve)
+        self.grid.addWidget(curve, 1, 0, 1, 2, Qt.AlignTop)
+
+
 class DanmakuSettingsPage(QWidget):
     """Shared fonts/filtering plus independent video/panel SC placement."""
     def __init__(self, settings: dict, parent=None, *, streamer_rooms=None):
@@ -42,7 +61,7 @@ class DanmakuSettingsPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(18)
         layout.addLayout(page_header('弹幕', ''))
-        self.sections = SettingsColumns(content)
+        self.sections = _DanmakuColumns(content)
         layout.addWidget(self.sections)
 
         font = SettingsSection('弹幕字体与记录')
@@ -162,6 +181,9 @@ class DanmakuSettingsPage(QWidget):
         self.emoticon_scales_linked.toggled.connect(update_link)
         update_link(self.emoticon_scales_linked.isChecked())
         mixed = SettingsSection('混合弹幕')
+        mixed.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        mixed.grid.setColumnStretch(0, 1)
+        mixed.grid.setColumnStretch(1, 0)
         self.mix_switches = {}
         for row, (key, text) in enumerate((
                 ('danmaku_mix_show_avatar', '显示消息来源的主播头像'),
@@ -176,6 +198,8 @@ class DanmakuSettingsPage(QWidget):
             self.mix_switches[key] = switch
         self.sections.add_section('danmaku_mix', mixed)
         floating = SettingsSection('弹幕浮窗')
+        floating.grid.setColumnStretch(0, 1)
+        floating.grid.setColumnStretch(1, 0)
         self.float_cell_mode = SegmentedControl((('reserve', '保留收回按钮'), ('reuse', '用于直播画面')),
             'reuse' if settings.get('danmaku_float_reuse_cell', False) else 'reserve')
         label = QLabel('浮出后原格子')
@@ -216,11 +240,18 @@ class DanmakuSettingsPage(QWidget):
         opacity_controls.addWidget(self.float_glass_opacity, 1)
         opacity_controls.addWidget(opacity_value)
         floating.grid.addWidget(opacity_label, 4, 0)
-        floating.grid.addLayout(opacity_controls, 4, 1)
+        floating.grid.addLayout(opacity_controls, 4, 1, Qt.AlignRight)
         for widget in (opacity_label, self.float_glass_opacity, opacity_value):
             widget.setEnabled(glass_enabled)
             self.float_glass.toggled.connect(widget.setEnabled)
-        self.sections.add_section('danmaku_float', floating)
+        send_label = QLabel('浮窗弹幕发送栏')
+        send_label.setWordWrap(True)
+        self.float_send_bar = ToggleSwitch(send_label.text())
+        self.float_send_bar.setChecked(settings.get('danmaku_float_send_bar') is True)
+        self.float_send_bar.setToolTip('在浮窗中单独输入和发送弹幕，画面底栏的输入框仍可使用。')
+        send_label.setBuddy(self.float_send_bar)
+        floating.grid.addWidget(send_label, 5, 0)
+        floating.grid.addWidget(self.float_send_bar, 5, 1, Qt.AlignRight)
         drag = SettingsSection('画面拖入弹幕栏')
         self.drag_unlinked = SegmentedControl((('source', '关联主播'), ('swap', '交换位置')),
             'swap' if settings.get('danmaku_drag_unlinked_swap', False) else 'source')
@@ -229,6 +260,7 @@ class DanmakuSettingsPage(QWidget):
         for row, (text, control) in enumerate((('未关联主播时', self.drag_unlinked),
                                                ('已关联主播时', self.drag_linked))):
             control.setAccessibleName(text)
+            control.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
             drag.grid.addWidget(QLabel(text), row, 0)
             drag.grid.addWidget(control, row, 1, Qt.AlignRight)
         blocking = SettingsSection('屏蔽管理')
@@ -376,7 +408,7 @@ class DanmakuSettingsPage(QWidget):
         self.video_danmaku_scale_curve.setMinimumHeight(0)
         reset_curve.setText('返回默认')
         reset_curve.setToolTip('恢复默认曲线')
-        video = SettingsSection('画面弹幕缩放', heading_action=reset_curve)
+        video = SettingsSection('画面弹幕', heading_action=reset_curve)
         self.video_columns = SettingsColumns(respect_preference=False)
         self.video_parameters, self.video_preview = QWidget(), QWidget()
         parameters, preview = QVBoxLayout(self.video_parameters), QVBoxLayout(self.video_preview)
@@ -390,6 +422,15 @@ class DanmakuSettingsPage(QWidget):
         row.addWidget(self.video_danmaku_scale)
         parameters.addLayout(row)
         parameters.addWidget(_hint('随画面高度调整弹幕大小。关闭后保留曲线。'))
+        capture_row = QHBoxLayout()
+        capture_label = QLabel('OBS 窗口采集兼容')
+        self.obs_capture = ToggleSwitch(capture_label.text())
+        self.obs_capture.setChecked(settings.get('danmaku_obs_capture') is True)
+        capture_label.setBuddy(self.obs_capture)
+        capture_row.addWidget(capture_label, 1)
+        capture_row.addWidget(self.obs_capture)
+        parameters.addLayout(capture_row)
+        parameters.addWidget(_hint('让 OBS 采到滚动弹幕。优先用 GPU 合成，失败时自动改用 CPU 绘制。'))
         parameters.addStretch(1)
         self.video_danmaku_scale_curve.setEnabled(self.video_danmaku_scale.isChecked())
         self.video_danmaku_scale.toggled.connect(self.video_danmaku_scale_curve.setEnabled)
@@ -398,6 +439,9 @@ class DanmakuSettingsPage(QWidget):
         self.video_columns.add_section('curve', self.video_preview)
         video.grid.addWidget(self.video_columns, 0, 0, 1, 2)
         self.sections.add_section('danmaku_curve', video)
+        self.sections.add_section('danmaku_float', floating)
+        # Recalculate the stacked card's height when the extra explanation appears.
+        self.float_cell_mode.valueChanged.connect(self.sections._arrange)
         self.video_columns.columnCountChanged.connect(self._refresh_video_curve_layout, Qt.QueuedConnection)
         self.sections.add_section('danmaku_drag', drag)
         self.sections.add_section('blocking', blocking, wide=True)
@@ -409,6 +453,7 @@ class DanmakuSettingsPage(QWidget):
         self.sections.add_section('sc_placement', placement, wide=True)
         self.sections.add_section('sc_drawer', self._create_sc_drawer_section(settings))
         self.sections.add_section('sc_duration', self._create_sc_duration_section(settings))
+        self.sections._arrange()
         layout.addStretch(1)
 
     def _refresh_video_curve_layout(self):
@@ -428,7 +473,7 @@ class DanmakuSettingsPage(QWidget):
 
         self.sc_drawer_columns = SelectControl()
         self.sc_drawer_columns.setAccessibleName('SC 抽屉最大列数')
-        self.sc_drawer_columns.setMinimumWidth(96)
+        self.sc_drawer_columns.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         for columns in range(1, MAX_DRAWER_COLUMNS + 1):
             self.sc_drawer_columns.addItem(f'{columns} 列', columns)
         self.sc_drawer_columns.setCurrentIndex(drawer_columns(settings.get('super_chat_drawer_columns')) - 1)
@@ -598,6 +643,7 @@ class DanmakuSettingsPage(QWidget):
         self.float_keep_video_slots.setChecked(config_module.DEFAULT_SETTINGS['danmaku_float_keep_video_slots'])
         self.float_glass.setChecked(config_module.DEFAULT_SETTINGS['danmaku_float_glass_enabled'])
         self.float_glass_opacity.setValue(config_module.DEFAULT_SETTINGS['danmaku_float_glass_opacity'])
+        self.float_send_bar.setChecked(config_module.DEFAULT_SETTINGS['danmaku_float_send_bar'])
         self.drag_unlinked.setValue('source')
         self.drag_linked.setValue('source')
         self.keep_spin.setValue(int(config_module.DEFAULT_SETTINGS["danmaku_max_blocks"]))
@@ -615,6 +661,7 @@ class DanmakuSettingsPage(QWidget):
         self.super_chat_scale_with_video.setChecked(config_module.DEFAULT_SETTINGS['super_chat_scale_with_video'])
         self.super_chat_scale_curve.reset()
         self.video_danmaku_scale.setChecked(config_module.DEFAULT_SETTINGS['video_danmaku_scale'])
+        self.obs_capture.setChecked(config_module.DEFAULT_SETTINGS['danmaku_obs_capture'])
         self.video_danmaku_scale_curve.reset()
         self.super_chat_placement.apply_settings(config_module.DEFAULT_SETTINGS)
         self.super_chat_placement.scale_curve = self.super_chat_scale_curve.curve()
@@ -641,6 +688,7 @@ class DanmakuSettingsPage(QWidget):
             "danmaku_float_keep_video_slots": self.float_keep_video_slots.isChecked(),
             "danmaku_float_glass_enabled": self.float_glass.isChecked(),
             "danmaku_float_glass_opacity": self.float_glass_opacity.value(),
+            "danmaku_float_send_bar": self.float_send_bar.isChecked(),
             "danmaku_drag_unlinked_swap": self.drag_unlinked.value() == 'swap',
             "danmaku_drag_linked_swap": self.drag_linked.value() == 'swap',
             "danmaku_max_blocks": int(self.keep_spin.value()),
@@ -660,6 +708,7 @@ class DanmakuSettingsPage(QWidget):
             "super_chat_panel_opacity": self.super_chat_placement.values()['super_chat_panel_opacity'],
             "super_chat_collapse_delay": self.super_chat_collapse_delay.value(),
             "video_danmaku_scale": self.video_danmaku_scale.isChecked(),
+            "danmaku_obs_capture": self.obs_capture.isChecked(),
             "video_danmaku_scale_curve": self.video_danmaku_scale_curve.curve(),
             **self.super_chat_placement.values(),
             "super_chat_scale_curve": self.super_chat_scale_curve.curve(),

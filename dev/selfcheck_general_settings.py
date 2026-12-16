@@ -28,7 +28,7 @@ def check_bilibili_logo():
     from ddm.settings_autosave_apply import apply_changes
 
     page = GeneralSettingsPage({'sidebar_bilibili_logo': False})
-    assert page.sections.section('extensions').isAncestorOf(page.bilibili_logo)
+    assert page.following.section('preview').isAncestorOf(page.bilibili_logo)
     assert page.plugin_controls() == {}
     assert not page.bilibili_logo.isChecked()
     page.reset()
@@ -72,11 +72,11 @@ def check_bili_viewing_report(app):
     try:
         page = dialog.general_page
         toggle = page.bili_viewing_report
-        section = page.sections.section('playback')
+        section = page.sections.section('viewing')
         assert section.isAncestorOf(toggle)
         assert section.grid.getItemPosition(section.grid.indexOf(toggle))[0] == 0
         assert section.grid.getItemPosition(section.grid.indexOf(page.bili_viewing_scope))[0] == 1
-        assert toggle.accessibleName() == 'B 站观看时长上报'
+        assert toggle.accessibleName() == 'B站亲密度任务'
         assert page.values()[key] is False
         assert page.values()[scope_key] == 'main'
         requests = []
@@ -86,7 +86,85 @@ def check_bili_viewing_report(app):
         toggle.click()
         dialog.auto_save.flush()
         assert requests[-1]['settings'] == {key: True, scope_key: 'all'}
+        dialog.auto_save.acknowledge()
+        options = page.viewing_options
+        assert not options.isHidden()
+        options.order.setCurrentIndex(options.order.findData('remaining'))
+        assert '剩余轮数' in options.hint.text()
+        assert page.values()['bili_viewing_order'] == 'remaining'
+        options.order.setCurrentIndex(options.order.findData('frequent'))
+        options.strategy.buttons['round'].click()
+        from ddm.settings_viewing import PriorityDialog
+        medal_requests = []
+        dialog.medalsRequested.connect(medal_requests.append)
+
+        def choose(picker):
+            from PySide6.QtCore import Qt
+            cards = picker.picker
+            def matches():
+                return [card.room_id for row in cards.model.rows if isinstance(row, list) for card in row]
+
+            assert len(medal_requests) == 1 and not matches()
+            assert not picker.save.isEnabled() and not picker.listing.count()
+            dialog.medalsReady.emit('stale', {'103': True}, '')
+            assert not matches()
+            dialog.medalsReady.emit(medal_requests[0], {}, '请先登录 B 站')
+            assert '登录' in cards.empty.text() and not picker.save.isEnabled()
+            cards.medal.setCurrentIndex(cards.medal.findData('lit'))
+            assert len(medal_requests) == 2
+            dialog.medalsReady.emit(medal_requests[1], {'101': False, '102': True}, '')
+            assert matches() == ['102'] and picker.save.isEnabled()
+            cards.medal.setCurrentIndex(cards.medal.findData('unlit'))
+            assert matches() == ['101']
+            cards.medal.setCurrentIndex(0)
+            assert matches() == ['101', '102']
+            picker.add('103')
+            assert not picker.priority
+            cards.live_only.setChecked(True)
+            assert matches() == ['101']
+            cards.search.setText('Beta')
+            assert not matches()
+            cards.live_only.setChecked(False)
+            assert matches() == ['102'] and len(medal_requests) == 2
+            cards.search.clear()
+            picker.picker.selected.emit('101')
+            assert matches() == ['102']
+            assert picker.listing.item(0).data(Qt.UserRole) == '101'
+            assert 'Alpha' in picker.listing.item(0).text()
+            assert not picker.up.isEnabled() and not picker.down.isEnabled()
+            assert all(not b.text() and b.accessibleName() and b.toolTip()
+                       for b in (picker.up, picker.down, picker.remove))
+            picker.picker.selected.emit('102')
+            picker.add('101')
+            picker.add('other:1')
+            picker.up.click()
+            assert picker.priority == ['102', '101']
+            picker.remove.click()
+            assert picker.priority == ['101']
+            return True
+        options.rooms = {'101': {'name': 'Alpha', 'live': True}, '102': {'name': 'Beta'},
+                         '103': {'name': 'Gamma'}, 'other:1': {}}
+        saved = PriorityDialog(options.rooms, ['101', '103', '102'])
+        try:
+            saved.picker.load()
+            saved.picker.receive_medals(saved.picker.pending, {'101': False, '102': True}, '')
+            assert saved.listing.count() == 2
+            assert '未点亮' in saved.listing.item(0).text() and '已点亮' in saved.listing.item(1).text()
+            saved.down.click()
+            assert saved.priority == ['102', '103', '101']
+            saved.remove.click()
+            assert saved.priority == ['102', '103']
+        finally:
+            close_window(saved)
+        with patch.object(PriorityDialog, 'exec', choose):
+            options.edit.click()
+        dialog.auto_save.flush()
+        assert requests[-1]['settings'] == {'bili_viewing_order': 'frequent',
+                                             'bili_viewing_strategy': 'round',
+                                             'bili_viewing_priority': ['101']}
         page.reset()
+        assert options.isHidden() and not options.priority
+        assert options.order.currentData() == 'wall' and options.strategy.value() == 'single'
         assert page.values()[key] is False
         assert page.values()[scope_key] == 'main'
     finally:
@@ -105,8 +183,10 @@ def check_bili_viewing_report(app):
         try:
             assert window.bili_viewing.timer.isActive()
             assert window.bili_viewing.scope == 'all'
+            assert window.bili_intimacy.timer.isActive()
             window._remote_settings_saved({'settings': {key: False, scope_key: 'main'}})
             assert not window.bili_viewing.timer.isActive()
+            assert not window.bili_intimacy.timer.isActive()
             assert config.load()['settings'][key] is False
             assert config.load()['settings'][scope_key] == 'main'
         finally:
@@ -123,13 +203,13 @@ def check_folder_collapse_mode(app):
         page = GeneralSettingsPage(initial)
         combo = page.folder_collapse_mode
         assert isinstance(combo, SegmentedControl)
-        assert page.sections.section('following').isAncestorOf(combo)
+        assert page.following.section('following').isAncestorOf(combo)
         assert combo.accessibleName() == '全部展开后的收起方式'
         assert list(combo.buttons) == ['all', 'previous']
         from PySide6.QtWidgets import QComboBox
         assert not combo.findChildren(QComboBox), 'Collapse modes are inline choices, not a dropdown'
         label = next(label for label in page.findChildren(QLabel) if label.text() == combo.accessibleName())
-        grid = page.sections.section('following').grid
+        grid = page.following.section('following').grid
         assert grid.getItemPosition(grid.indexOf(label))[0] == grid.getItemPosition(grid.indexOf(combo))[0]
         assert [button.text() for button in combo.buttons.values()] == ['全部收起', '恢复原状']
         assert page.values()['folder_collapse_mode'] == expected
@@ -198,7 +278,8 @@ def check_custom_grid_drag_dashes():
         page = dialog.general_page
         toggle = page._checks[key]
         assert toggle.isChecked()
-        section = page.sections.section('playback')
+        dialog.nav.setCurrentRow(dialog.PAGE_INDEX['wall'])
+        section = page.wall.sections.section('custom')
         assert section.isAncestorOf(toggle)
         label = next(label for label in section.findChildren(QLabel) if label.buddy() is toggle)
         dialog.show()
@@ -233,7 +314,8 @@ def check_entry_quality(app):
         dialog.auto_save.start()
         page = dialog.general_page
         combos = page.entry_quality_controls
-        card = page.sections.section('entry_quality')
+        dialog.nav.setCurrentRow(dialog.PAGE_INDEX['playback'])
+        card = page.playback.sections.section('entry_quality')
         hint = next(label for label in card.findChildren(QLabel) if label.objectName() == 'SettingsHint')
         assert '支持自动画质的平台会按网络情况调档' in hint.text()
         assert {key: combo.currentData() for key, combo in combos.items()} == defaults
@@ -605,10 +687,11 @@ def main():
         return
     check_entry_quality(app)
     check_custom_grid_drag_dashes()
+    check_bili_viewing_report(app)
     assert config.DEFAULT_SETTINGS['video_fit'] is False
     fit_page = GeneralSettingsPage({})
     fit = fit_page._checks['video_fit']
-    assert fit_page.sections.section('playback').isAncestorOf(fit)
+    assert fit_page.wall.sections.section('display').isAncestorOf(fit)
     assert fit_page.values()['video_fit'] is False
     fit.click()
     assert fit_page.values()['video_fit'] is True
@@ -651,9 +734,8 @@ def main():
     assert grid.indexOf(anchor) >= 0, 'Keep the released plugin insertion anchor'
     assert page.codec_editor.accessibleName() == '编解码设置'
     assert set([
-        "关注列表刷新间隔", "新建格子初始静音", "全屏独享", "交换时声音跟随",
+        "关注列表刷新间隔", "新建格子初始静音", "全屏时独享声音", "交换时声音跟随主播",
         "音量均衡（减小直播间音量差异）",
-        "全屏时自动收起控制栏",
         "自动切换紧凑列表", "自动切换数量", "紧凑关注卡片显示背景图（Banner／封面）",
         "关注栏直播预览", "显示关注栏平台 Logo",
         "格子初始音量"]).issubset(labels)

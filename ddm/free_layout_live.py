@@ -298,6 +298,9 @@ class LiveWallEditing(QObject):
             if page.collapsed is not None and candidate.collapsed is None:
                 message = '格子已加入当前墙。关注栏收起时自动排布。'
             editor.hint.setText(message)
+            if (len(candidate.panes) == len(page.panes) + 1 and primary >= 0
+                    and candidate.panes[primary].kind == '弹幕' and not candidate.panes[primary].source):
+                wall.pane_danmaku.expand_picker(primary)
 
     def toggle_lock(self):
         index = self.canvas.index

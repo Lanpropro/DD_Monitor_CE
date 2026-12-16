@@ -23,8 +23,11 @@ class PaneChatMix:
         self.show_avatar = settings.get('danmaku_mix_show_avatar', True) is True
         self.color_names = settings.get('danmaku_mix_color_names', True) is True
 
-    def extras(self, choices, primary_id):
+    def retain_available(self, choices):
         self.selected = tuple(room_id for room_id in self.selected if room_id in choices)
+
+    def extras(self, choices, primary_id):
+        self.retain_available(choices)
         self.active = tuple(room_id for room_id in self.selected if room_id != primary_id)
         return self.active
 

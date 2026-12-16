@@ -125,10 +125,21 @@ class FreePage:
         number = max((p.number for p in self.panes if p.kind == '弹幕'), default=0) + 1
         chat = replace(video, kind='弹幕', number=number)
         panes = [*remove(self.panes, cell), chat]
+        return self._converted(panes, video, chat)
+
+    def chat_as_video(self, cell):
+        chat = self.panes[cell]
+        number = max((p.number for p in self.panes if p.kind == '画面'), default=0) + 1
+        video = replace(chat, kind='画面', number=number, source=0, follow_main=False, overlay=False)
+        panes = list(self.panes)
+        panes[cell] = video
+        return self._converted(panes, chat, video)
+
+    def _converted(self, panes, old, new):
         candidate = replace(self, collapsed=None).with_panes(panes)
         if self.collapsed is None:
             return candidate
-        boxes = tuple((chat.kind, chat.number, box) if (kind, n) == (video.kind, video.number)
+        boxes = tuple((new.kind, new.number, box) if (kind, n) == (old.kind, old.number)
                       else (kind, n, box) for kind, n, box in self.collapsed.boxes)
         collapsed = replace(self.collapsed, boxes=tuple(sorted(boxes)))
         if collapsed.apply(candidate.panes) is None:

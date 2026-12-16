@@ -7,7 +7,6 @@ from PySide6.QtWidgets import (
 )
 
 from . import config, theme, version
-from .settings_pages import MENU_MANAGEMENT_PAGE_TITLE
 from .window_chrome import install_window_chrome
 
 
@@ -18,20 +17,19 @@ class CloseWindowDialog(QDialog):
         title_bar = install_window_chrome(self)
         title_bar.breadcrumb.setObjectName('SettingsTitle')
         title_bar.row.setContentsMargins(24, 4, 8, 4)
-        self.setMinimumWidth(max(420, title_bar.breadcrumb.sizeHint().width() + 78))
         self.choice = ""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 6, 24, 20)
-        layout.setSpacing(18)
-        detail = QLabel(f"隐藏后的播放行为可在设置 → {MENU_MANAGEMENT_PAGE_TITLE}中调整，"
-                        "录制会继续运行。双击托盘图标可恢复窗口。")
-        detail.setWordWrap(True)
+        layout.setSpacing(16)
+        detail = QLabel("隐藏后录制会继续，双击托盘图标可恢复窗口。\n"
+                        "隐藏后的播放方式可在「设置 → 常规 → 窗口与托盘」调整。")
         detail.setObjectName("NavSub")
+        detail.setProperty("cardMode", False)
         layout.addWidget(detail)
-        buttons = QHBoxLayout()
         self.remember = QCheckBox("记住我的选择")
-        buttons.addWidget(self.remember)
-        buttons.addStretch(1)
+        layout.addWidget(self.remember, 0, Qt.AlignLeft)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(12)
         self.hide_button = QPushButton("隐藏到托盘")
         self.hide_button.setObjectName("PrimaryButton")
         self.hide_button.setDefault(True)
@@ -41,9 +39,11 @@ class CloseWindowDialog(QDialog):
         self.exit_button.clicked.connect(self.choose_exit)
         for button in (self.hide_button, self.exit_button):
             button.setFixedHeight(theme.CONTROL_HEIGHT + 2)
-        buttons.addWidget(self.hide_button)
-        buttons.addWidget(self.exit_button)
+        buttons.addWidget(self.hide_button, 1)
+        buttons.addWidget(self.exit_button, 1)
         layout.addLayout(buttons)
+        width = max(420, title_bar.breadcrumb.sizeHint().width() + 78, self.minimumSizeHint().width())
+        self.setMinimumWidth(width + width % 2)  # Split the button row evenly at the initial size.
 
     def choose_tray(self):
         self.choice = "tray"

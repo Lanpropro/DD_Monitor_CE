@@ -2,7 +2,7 @@
 import time
 from PySide6.QtCore import QEvent, QObject, QPoint, QTimer, Qt
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 from . import motion
 from .fullscreen_cursor import set_native_cursor
 from .widget_support import TILE_BAR_HEIGHT, _repolish
@@ -57,6 +57,12 @@ class TileControls:
 
     def volume_clicked(self) -> None:
         host = self.host
+        # Windows can restore the bar's last editor when its tool window activates.
+        focus = QApplication.focusWidget()
+        if isinstance(focus, QLineEdit) and host.bottom.isAncestorOf(focus):
+            host.setFocus(Qt.MouseFocusReason)
+            if host.bottom.isWindow():
+                host.activateWindow()
         host._toggle_mute()
 
     def _fullscreen_close_keeps_room(self) -> bool:
@@ -149,9 +155,9 @@ class TileControls:
     def slide_fullscreen_bar(self, progress) -> None:
         host = self.host
         host._bar_progress = float(progress)
-        offset = round(TILE_BAR_HEIGHT * host._bar_progress)
-        host.bottom.set_tile_geometry(0, host.height() - TILE_BAR_HEIGHT
-                                      + offset,
+        height = TILE_BAR_HEIGHT + host.bottom.timeline_height
+        offset = round(height * host._bar_progress)
+        host.bottom.set_tile_geometry(0, host.height() - height + offset,
                                       host.bottom.width(), host.bottom.height())
         if host.bottom.qt_composited:
             host.bottom.setWindowOpacity(1.0 - host._bar_progress)
@@ -170,6 +176,9 @@ class TileControls:
             host.controls.sync_windowed_visibility()
         else:
             host.controls.setVisible(visible)
+        bar = getattr(host, 'intimacy_bar', None)
+        if bar is not None:
+            bar.sync_overlay_visibility()
         ready = getattr(host, "_overlay_ready", False)
         if visible and ready and host.bottom.windowed_overlay:
             # Windowed hover only reveals the existing bar and badges. Video,
@@ -258,8 +267,12 @@ class TileControls:
         moved = not host._normal_hover_active or position != host._control_pointer
         host._normal_hover_active = True
         host._control_pointer = position
+        hover_widgets = (host.controls, host.stream_badge, host.title_badge, host.bottom)
+        bar = getattr(host, 'intimacy_bar', None)
+        if bar is not None:
+            hover_widgets += (bar,)
         over_controls = any(widget.isVisible() and widget.rect().contains(widget.mapFromGlobal(position))
-                            for widget in (host.controls, host.stream_badge, host.title_badge, host.bottom)
+                            for widget in hover_widgets
                             if widget is not host.bottom or host.bottom.controls_exposed())
         if moved or over_controls:
             host._restore_normal_cursor()

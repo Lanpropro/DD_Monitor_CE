@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QPushButton, QWidget
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QImage, QPainter, QPalette
 from ddm import plugins as api
 from ddm.widgets import DanmakuPanel, Tile, WallGrid
 from ddm import theme
@@ -82,6 +82,32 @@ class ControlsTests(unittest.TestCase):
         self.assertFalse(tile._plugin_controls.focus_input())
         self.manager.detach_tile(tile)
         tile.focus_danmaku_input()  # No provider is a safe no-op.
+
+    def test_floating_input_skips_utility_controls_and_rejects_stale_rooms(self):
+        self.register('utility', priority=100)
+        tile = self.tile({'room_id': '12'})
+        panel = DanmakuPanel()
+        self.addCleanup(panel.deleteLater)
+        self.assertIsNone(api.TileControls.floating_input(tile, panel.composer_bar))
+
+        class Editor(api.TileControl):
+            def __init__(self, ctx):
+                super().__init__(QLineEdit(ctx.parent))
+            def focus_input(self):
+                self.widget.setFocus()
+                return True
+
+        self.manager.register_tile_control('chat', 'send', Editor)
+        sender = api.TileControls.floating_input(tile, panel.composer_bar)
+        self.addCleanup(sender.shutdown)
+        self.assertEqual(len(self.controls), 1)
+        self.assertEqual([entry.owner for entry in sender.entries], ['chat'])
+        self.assertTrue(sender.sync_floating_input('12', tile))
+        self.assertIsNot(sender.entries[0].control, tile._plugin_controls.entries[1].control)
+        tile.set_room({'room_id': '13'})
+        self.assertFalse(sender.sync_floating_input('12', tile))
+        self.manager._remove_tile_owner('chat')
+        self.assertFalse(sender.sync_floating_input('13', tile))
 
     def test_existing_new_and_initially_empty_tiles_receive_one_control(self):
         first = self.tile()
@@ -858,6 +884,111 @@ class ControlsTests(unittest.TestCase):
         self.assertTrue(tile.volume_slider.isHidden())
         self.assertFalse(tile.danmaku_settings_button.isHidden())
         self.assertLess(tile.fullscreen_button.geometry().right(), tile.width())
+
+    def register_timeline(self, owner='vod', priority=0):
+        class Progress(api.TileControl):
+            def __init__(self, ctx):
+                super().__init__(QWidget(ctx.parent), minimum_width=240)
+                self.timeline = QWidget(self.widget)
+                self.timeline.setFixedHeight(22)
+
+            def set_room(self, room):
+                self.widget.setVisible(room.get('room_id') == 'vod:1')
+
+            def interaction_active(self):
+                return True
+
+        self.manager.register_tile_control(owner, 'progress', Progress, priority=priority)
+
+    def timeline_tile(self):
+        tile = Tile({'room_id': 'vod:1'})
+        self.tiles.append(tile)
+        tile.setAttribute(Qt.WA_ShowWithoutActivating)
+        tile.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
+        tile.setMinimumHeight(0)
+        tile.setGeometry(-13000, -13000, 1600, 420)
+        tile.show()
+        self.manager.attach_tile(tile)
+        APP.processEvents()
+        return tile
+
+    def test_timeline_has_its_own_row_without_changing_live_layout(self):
+        self.assertIsNone(api.TileControl.timeline)
+        tile = self.timeline_tile()
+        original = tile.bottom.geometry(), tile.video.geometry(), tile.fullscreen_button.geometry()
+        self.register_timeline()
+        entry = tile._plugin_controls.entries[0]
+        bar, timeline = tile.bottom, entry.control.timeline
+        self.assertIs(timeline.parentWidget(), bar)
+        self.assertEqual(timeline.geometry(), QRect(6, 0, bar.width() - 12, 22))
+        self.assertGreater(entry.wrapper.width(), 1100)
+        self.assertEqual(bar.height(), original[0].height() + 22)
+        self.assertEqual(tile.video.height(), original[1].height() - 22)
+        self.assertEqual(tile.fullscreen_button.geometry(), original[2].translated(0, 22))
+        tile.resize(320, 140)
+        APP.processEvents()
+        self.assertTrue(entry.wrapper.isHidden())
+        self.assertTrue(timeline.isVisible())
+        self.assertTrue(tile._plugin_controls.interaction_active())
+        for width, height in ((319, 140), (900, 139)):
+            tile.resize(width, height)
+            APP.processEvents()
+            self.assertTrue(timeline.isHidden())
+            self.assertTrue(entry.wrapper.isHidden())
+            self.assertFalse(tile._plugin_controls.interaction_active())
+        tile.resize(1600, 420)
+        tile.set_room({'room_id': '12'})
+        APP.processEvents()
+        self.assertTrue(timeline.isHidden())
+        self.assertEqual((bar.geometry(), tile.video.geometry(), tile.fullscreen_button.geometry()), original)
+        tile.set_room({'room_id': 'vod:1'})
+        self.assertTrue(timeline.isVisible())
+        tile.setProperty('pictureInPicture', True)
+        tile._layout_areas()
+        self.assertTrue(timeline.isHidden())
+        tile.setProperty('pictureInPicture', False)
+        tile._layout_areas()
+        self.assertTrue(timeline.isVisible())
+        self.manager.detach_tile(tile)
+        self.assertTrue(timeline.isHidden())
+        self.assertEqual((bar.geometry(), tile.video.geometry(), tile.fullscreen_button.geometry()), original)
+
+    def test_timeline_overlay_priority_and_fullscreen_slide(self):
+        self.register_timeline('low')
+        tile = self.timeline_tile()
+        tile.resize(900, 420)
+        tile.settings = {'windowed_transparent_controls': True}
+        tile._layout_areas()
+        low = tile._plugin_controls.entries[0].control.timeline
+        self.register_timeline('high', priority=10)
+        high = tile._plugin_controls.entries[0].control.timeline
+        self.assertTrue(low.isHidden())
+        self.assertFalse(high.isHidden())
+        self.assertTrue(high.property('overVideo'))
+        self.assertEqual(tile.video.height(), tile.height() - 2)
+        bar = tile.bottom
+        self.assertEqual(bar.height(), 58)
+        image = QImage(bar.size(), QImage.Format_ARGB32)
+        image.fill(Qt.white)
+        with QPainter(image) as painter:
+            bar._render_badge(painter)
+        self.assertGreater(image.pixelColor(50, 0).red(), 240)
+        self.assertLess(image.pixelColor(50, 40).red(), 115)
+        self.assertEqual(image.pixelColor(50, 40), image.pixelColor(450, 40))
+        self.manager._remove_tile_owner('high')
+        self.assertFalse(low.isHidden())
+        self.assertTrue(high.isHidden())
+        tile.setProperty('fullscreen', True)
+        tile._layout_areas()
+        tile._slide_fullscreen_bar(.5)
+        self.assertEqual(bar.layout_top, tile.height() - 29)
+        self.assertEqual(low.width(), bar.width() - 12)
+        tile._slide_fullscreen_bar(0)
+        self.assertEqual(bar.layout_top, tile.height() - 58)
+        tile.setProperty('fullscreen', False)
+        tile._layout_areas()
+        self.manager._remove_tile_owner('low')
+        self.assertEqual(bar.height(), 36)
 
     def test_priority_overflow_recovers_on_widening(self):
         self.register('low', priority=0)

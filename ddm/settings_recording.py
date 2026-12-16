@@ -51,10 +51,12 @@ class RecordingSettingsPage(QWidget):
         layout.addLayout(self.recording_mode_layout)
         self.sections = SettingsColumns(content)
         layout.addWidget(self.sections)
-        storage = SettingsSection('格子录制与保存位置')
+        behavior = SettingsSection('录制行为')
+        storage = SettingsSection('保存与空间')
         recording = SettingsSection('本体录制与编码')
         replay = SettingsSection('本体即时回放缓存')
-        for key, card, wide in (('storage', storage, True), ('recording', recording, False),
+        for key, card, wide in (('behavior', behavior, False), ('storage', storage, False),
+                                ('recording', recording, False),
                                 ('replay', replay, False)):
             card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
             self.sections.add_section(key, card, wide=wide)
@@ -75,13 +77,13 @@ class RecordingSettingsPage(QWidget):
             "关闭后隐藏底栏和右键菜单中的录制入口。正在录制的内容会正常保存，即时回放不受影响。")
         self.lock_quality = ToggleSwitch('录制时锁定可用最高分辨率')
         self.lock_quality.setToolTip('可用档位由直播源、平台和账号权限决定。录制结束后恢复录制前的画质。')
-        self._field(storage.grid, 1, '格子录制按钮', self.recording_enabled)
-        self._field(storage.grid, 2, '录制时锁定可用最高分辨率', self.lock_quality)
+        self._field(behavior.grid, 0, '格子录制按钮', self.recording_enabled)
+        self._field(behavior.grid, 1, '录制时锁定可用最高分辨率', self.lock_quality)
         self.min_free = QSpinBox()
         self.min_free.setRange(256, 100000)
         self.min_free.setAccessibleName('磁盘剩余空间警戒线')
         self.min_free_stepper = StepperControl(self.min_free)
-        self._field(storage.grid, 3, '磁盘空间警戒线', self.min_free_stepper, 'MB')
+        self._field(storage.grid, 1, '磁盘空间警戒线', self.min_free_stepper, 'MB')
         self.format = SelectControl()
         for label, value, hint in (
                 ('MP4', 'mp4', 'MP4：剪辑软件兼容性优先。'),
@@ -132,8 +134,9 @@ class RecordingSettingsPage(QWidget):
         for row, (title, control, unit) in enumerate((
                 ('输出格式', self.format, ''), ('编码方式', self.codec, ''),
                 ('编码器', self.encoder, ''), ('视频码率', self.bitrate_stepper, 'kbps'),
-                ('帧率', self.fps, 'fps'), ('自动分段', self.segment_field, '分钟'))):
+                ('帧率', self.fps, 'fps'))):
             self._field(recording.grid, row, title, control, unit)
+        self._field(behavior.grid, 2, '自动分段', self.segment_field, '分钟')
         self.replay_enabled = ToggleSwitch('启用即时回放')
         self.replay_enabled.setToolTip(
             '关闭后不再创建即时回放缓存，已有纯缓存会停止，结束录制时也不再额外保存回放。'

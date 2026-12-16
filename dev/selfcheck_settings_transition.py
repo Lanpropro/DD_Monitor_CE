@@ -74,7 +74,7 @@ def check_recording_scroll(app):
     dialog.show()
     app.processEvents()
     original_size = dialog.size()
-    dialog.nav.setCurrentRow(3)
+    dialog.nav.setCurrentRow(dialog.PAGE_INDEX['recording'])
     app.processEvents()
     assert dialog.size() == original_size, (original_size, dialog.size())
     page = dialog.recording_page
@@ -88,7 +88,7 @@ def check_recording_scroll(app):
     app.processEvents()
     bottom = page.lock_quality.mapTo(scroll.viewport(), page.lock_quality.rect().bottomRight())
     assert scroll.viewport().rect().contains(bottom)
-    assert dialog.reset_button.isVisible()
+    assert dialog.reset_button.isHidden()
     assert page.values()['recording_segment_minutes'] == config.DEFAULT_SETTINGS['recording_segment_minutes']
     dialog.nav.setCurrentRow(0)
     app.processEvents()

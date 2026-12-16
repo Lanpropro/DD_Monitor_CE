@@ -9,7 +9,7 @@ from .sidebar_hit_test import widget_at
 from .shortcut_actions import (
     DEFAULT_SHORTCUTS, DRAWING_SHORTCUTS, FULLSCREEN_VOLUME_SHORTCUTS,
     LAYOUT_HEIGHT_SHORTCUTS, LAYOUT_RESIZE_SHORTCUTS, WHEEL_SHORTCUTS,
-    volume_wheel_delta, wheel_action_step
+    layout_wheel_delta, volume_wheel_delta, wheel_action_step
 )
 from .video_surface import VideoSurface
 
@@ -156,7 +156,7 @@ class AppShortcuts(QObject):
         in_pip = pip_window is not None and window is pip_window
         if not in_pip and window is not host and window is not host._fullscreen_tile:
             return False
-        delta = event.angleDelta().y() or event.pixelDelta().y()
+        delta = layout_wheel_delta(event)
         if not delta:
             return False
         modifiers = event.modifiers()
@@ -167,7 +167,7 @@ class AppShortcuts(QObject):
             step = height_step or wheel_action_step(host.shortcuts, LAYOUT_RESIZE_SHORTCUTS, modifiers, delta)
             if step:
                 point = host.wall.mapFromGlobal(event.globalPosition().toPoint())
-                if height_step and snap_grid.resize_danmaku_at(point, height_step):
+                if height_step and snap_grid.resize_danmaku_at(point, -height_step):
                     event.accept()
                     return True
                 tile = next((tile for tile in host.wall.visible_tiles() if tile.geometry().contains(point)), None)
@@ -416,18 +416,12 @@ class AppShortcuts(QObject):
             target.cycle_audio()
 
     def toggle_solo_audio(self) -> None:
-        """Alt+M：只让鼠标悬停的那一路有声，其他格子一律静音。
-
-        鼠标不在任何格子上时等于「全部静音」——这也是想安静下来时最顺手的按法。
-        """
+        """Alt+M 只保留指针下画面的声音。没有画面时保留各路原有状态。"""
         host = self.host
         target = host._tile_under_cursor()
-        if target is not None and not target.room.get("room_id"):
-            target = None
+        if target is None or not target.room.get("room_id") or not target._player_active:
+            return
         for tile in host.wall.tiles:
             tile.set_muted(tile is not target)
-        if target is not None:
-            print(f"[快捷键] 只保留 {target.room.get('uname')} 的声音",
-                  file=sys.stderr, flush=True)
-        else:
-            print("[快捷键] 全部静音", file=sys.stderr, flush=True)
+        print(f"[快捷键] 只保留 {target.room.get('uname')} 的声音",
+              file=sys.stderr, flush=True)

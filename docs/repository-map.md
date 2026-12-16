@@ -43,6 +43,7 @@
 
 - `docs/features/image-cache.md`
 - `docs/features/picture-in-picture.md`
+- `docs/features/bili-intimacy-tasks.md`
 - `docs/development/ui-components.md`
 
 ### 应用图标图稿
@@ -160,6 +161,7 @@
 - `dev/selfcheck_bili_plugin_boundary.py`
 - `dev/selfcheck_bili_quality.py`
 - `dev/selfcheck_bili_viewing.py`
+- `dev/selfcheck_bili_intimacy.py`
 - `dev/selfcheck_brand_assets.py`
 - `dev/selfcheck_button_feedback.py`
 - `dev/selfcheck_button_focus.py`
@@ -337,6 +339,7 @@
 - `dev/selfcheck_platform_quality_live.py`
 - `dev/selfcheck_platform_storage.py`
 - `dev/selfcheck_plugin_cache.py`
+- `dev/selfcheck_signed_plugin_catalog.py`
 - `dev/selfcheck_plugin_controls.py`
 - `dev/selfcheck_plugin_credentials.py`
 - `dev/selfcheck_plugin_notices.py`
@@ -456,6 +459,7 @@
 - `dev/selfcheck_sidebar_presentation.py`
 - `dev/selfcheck_dialog_modules.py`
 - `dev/selfcheck_wall_border.py`
+- `dev/selfcheck_wall_sources.py`
 - `dev/selfcheck_workspace_controls.py`
 - `dev/selfcheck_continuous_corners.py`
 - `dev/selfcheck_workspace_pages.py`
@@ -510,7 +514,14 @@
 
 - `dev/benchmarks/README.md`
 - `dev/benchmarks/benchmark_danmaku_frames.py`
+- `dev/benchmarks/benchmark_notice_motion.py`
 - `dev/benchmarks/benchmark_video_danmaku_render.py`
+- `dev/benchmarks/obs_danmaku/README.md`
+- `dev/benchmarks/obs_danmaku/capture.cpp`
+- `dev/build_danmaku_composition.cmd`
+- `tools/danmaku_composition/layer.cpp`
+- `dev/benchmarks/obs_danmaku/load.py`
+- `dev/benchmarks/obs_danmaku/probe.py`
 
 ### 构建、维护与复现工具
 
@@ -544,6 +555,7 @@
 - `dev/checks/bootstrap.py`
 - `dev/checks/build_native_crash.cmd`
 - `dev/checks/native_crash.cpp`
+- `dev/checks/selection.py`
 - `dev/checks/widget_cases.py`
 - `dev/checks/suites.json`
 - `dev/run-checks.cmd`
@@ -553,6 +565,7 @@
 ### 版本说明
 
 - `docs/releases/RELEASE-v1.1.2.md`
+- `docs/releases/RELEASE-v1.1.3.md`
 - `docs/releases/RELEASE-v1.1.1.md`
 - `docs/releases/RELEASE-v1.0.1.md`
 - `docs/releases/RELEASE-v1.0.md`
@@ -579,6 +592,7 @@
 - `docs/releases/RELEASE-v0.8-hotfix.1.md`
 - `docs/releases/announcement.json`
 - `docs/releases/UNRELEASED.md`
+- `docs/releases/next-notes.md`
 
 ### 资源与发布辅助工具
 
@@ -591,6 +605,24 @@
 
 - `design/danmaku/sc-drawer-prototype.html`
 - `design/danmaku/sc-history-drawer.png`
+- `design/guide/README.md`
+- `design/guide/accept.py`
+- `design/guide/divider.py`
+- `design/guide/guide.css`
+- `design/guide/guide.js`
+- `design/guide/host_targets.py`
+- `design/guide/index.html`
+- `design/guide/practice.py`
+- `design/guide/preview.py`
+- `design/guide/qt_art.py`
+- `design/guide/qt_guide.py`
+- `design/guide/qt_stage.py`
+- `design/guide/run-qt.cmd`
+- `design/guide/steps.js`
+- `design/guide/test.mjs`
+- `design/guide/test_accept.py`
+- `design/guide/test_qt_guide.py`
+- `guide-accept.cmd`
 - `docs/NOTICE.md`
 - `docs/README.md`
 - `docs/features/README.md`

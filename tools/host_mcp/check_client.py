@@ -77,10 +77,13 @@ async def check_tools(pid, root):
         assert folders['reason'] == 'snapshot-finished' and folders['records'][1]['stage'] == 'folder-snapshot'
         playback = await call('capture_diagnostics', pid=pid, mode='playback', seconds=1)
         assert playback['reason'] == 'limit' and playback['records'][1]['limit_seconds'] == 1
-        for mode in ('douyu', 'fullscreen', 'notices'):
+        for mode in ('douyu', 'fullscreen', 'notices', 'overlay-motion'):
             capture = await call('capture_diagnostics', pid=pid, mode=mode, seconds=1)
             assert capture['mode'] == mode and capture['reason'] == 'timeout'
             assert capture['records'][1]['stage'] == 'specialty-start'
+            if mode == 'overlay-motion':
+                summary = next(row for row in capture['records'] if row['stage'] == mode)
+                assert summary['timings_ms']['heartbeat']['calls'] > 0
         sidebar = await call('measure_sidebar_interactions', pid=pid, seconds=1)
         assert sidebar['pid'] == pid and sidebar['heartbeat']['idle']['intervals'] > 0
         assert not sidebar['phases'] and not sidebar['scroll'] and not any(sidebar['drag_outcomes'].values())
@@ -91,6 +94,27 @@ async def check_tools(pid, root):
         assert (await call('get_state', pid=pid))['slots'][0]['occupied']
         assert '2x2' in (await call('list_layouts', pid=pid))['builtin']
         assert (await call('set_layout', pid=pid, layout='2x2'))['state']['orientation'] == 'landscape'
+        assert not (await call('list_danmaku_floats', pid=pid))['floats']
+        assert (await session.call_tool('open_danmaku_float', {'pid': pid, 'slot': True})).isError
+        opened = await call('open_danmaku_float', pid=pid, slot=1)
+        try:
+            floating, = opened['floats']
+            assert opened['sync_ms'] >= 0 and floating['visible']
+            assert floating['slots'] == [1] and floating['active_slot'] == 1
+            moved = await call('move_danmaku_float', pid=pid, slot=1, x=64, y=80)
+            assert (moved['floats'][0]['x'], moved['floats'][0]['y']) == (64, 80)
+            resized = await call('resize_danmaku_float', pid=pid, slot=1, width=330, height=245)
+            current = await call('list_danmaku_floats', pid=pid)
+            assert current['floats'] == resized['floats']
+            assert (current['floats'][0]['width'], current['floats'][0]['height']) == (330, 245)
+            for seconds in (0, 61):
+                assert (await session.call_tool('measure_danmaku_float_interactions',
+                                                {'pid': pid, 'seconds': seconds})).isError
+            report = await call('measure_danmaku_float_interactions', pid=pid, seconds=1)
+            assert report['pid'] == pid and report['stage'] == 'danmaku-float-summary'
+            assert report['windows_seen'] == 1
+        finally:
+            assert not (await call('return_danmaku_float', pid=pid, slot=1))['floats']
         assert (await call('open_picture_in_picture', pid=pid, slots=[1]))['state']['picture_in_picture']
         assert not (await call('close_picture_in_picture', pid=pid))['state']['picture_in_picture']
         assert not (await call('remove_wall_slot', pid=pid, slot=1))['state']['slots'][0]['occupied']

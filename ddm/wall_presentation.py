@@ -101,6 +101,11 @@ class WallPresentation:
             if window is not None:
                 window.end_mask_batch()
 
+    def update_grid_margins(self):
+        host = self.host
+        margin = 0 if host.outer_seamless or host.fullscreen_tile is not None else 16
+        host.grid.setContentsMargins(margin, margin, margin, margin)
+
     def set_fullscreen_tile(self, tile: Tile | None, *, stagger: bool = False,
                             first: Tile | None = None) -> None:
         """临时只显示一个格子，保持原布局和格子顺序。
@@ -135,8 +140,7 @@ class WallPresentation:
             _repolish(tile)
             if not host._fullscreen_layout_pending:
                 tile._layout_areas()
-        margin = 0 if tile else 16
-        host.grid.setContentsMargins(margin, margin, margin, margin)
+        self.update_grid_margins()
         if not host._fullscreen_layout_pending:
             host.relayout(force=True)
         host.presentationChanged.emit()

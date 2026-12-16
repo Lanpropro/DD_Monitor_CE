@@ -65,6 +65,7 @@ DEFAULT_SETTINGS = {
     "tray_pause_playback": True,
     "appearance_mode": "dark",
     "app_icon_style": DEFAULT_APP_ICON_STYLE,
+    "feature_marks": {},
     "skin_background": "",
     "skin_sidebar": True,
     "skin_video_enabled": True,
@@ -90,6 +91,9 @@ DEFAULT_SETTINGS = {
     "bili_codec": "avc",
     "bili_viewing_report": False,
     "bili_viewing_scope": "main",
+    "bili_viewing_order": "wall",
+    "bili_viewing_strategy": "single",
+    "bili_viewing_priority": [],
     "default_muted": True,    # 只用于新建格子；已有格子换主播沿用自己的静音状态
     "fullscreen_solo_audio": True,  # 全屏独占声音，退出恢复原静音状态
     "fullscreen_auto_hide_controls": True,  # 鼠标静止后向下收起全屏底栏
@@ -98,9 +102,11 @@ DEFAULT_SETTINGS = {
     "windowed_auto_hide_controls": False,
     "keep_screen_awake": False,
     "wall_seamless": False,
+    "wall_outer_seamless": False,
     "video_fit": False,
     "inherit_custom_grid_layout": False,
     "show_custom_grid_drag_dashes": True,
+    "pane_danmaku_follows_room": True,
     "default_volume": DEFAULT_VOLUME,
     "streamer_defaults": {},
     "streamer_defaults_merge_identical": False,
@@ -174,6 +180,7 @@ DEFAULT_SETTINGS = {
     "danmaku_font": "",       # 空 = 弹幕栏使用微软雅黑 UI，画面弹幕使用内置思源黑体
     "danmaku_font_size": 13,  # 弹幕字号（面板上也能拖滑块实时改）
     "danmaku_font_slider_visible": False,
+    "danmaku_obs_capture": False,
     "danmaku_emoticon_scale": 100,
     "danmaku_official_emoticon_scale": 100,
     "danmaku_emoticon_scales_linked": True,
@@ -183,6 +190,7 @@ DEFAULT_SETTINGS = {
     "danmaku_float_keep_video_slots": False,
     "danmaku_float_glass_enabled": False,
     "danmaku_float_glass_opacity": 75,
+    "danmaku_float_send_bar": False,
     "danmaku_drag_unlinked_swap": False,
     "danmaku_drag_linked_swap": False,
     "danmaku_max_blocks": 3000,  # 弹幕最多留多少条（超了就从最早的开始丢）

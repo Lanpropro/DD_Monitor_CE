@@ -46,6 +46,24 @@ def check_picker_dismissal():
     host.close()
 
 
+def check_aspect_grid_card():
+    picker = LayoutPicker('custom_grid16_169')
+    assert picker.group() == layouts.CUSTOM_GRID_GROUP
+    assert picker.card_ids() == ['custom_grid9', 'custom_grid16', layouts.ASPECT_GRID]
+    assert layouts.capacity(layouts.ASPECT_GRID) == 16 and layouts.snap_grid_size(layouts.ASPECT_GRID) == 4
+    _, regular, aspect = picker._cards[picker.group()]
+    assert aspect.isChecked() and not regular.isChecked()
+    assert aspect.text() == '等比十六格' and '16:9' in aspect.toolTip()
+    size = aspect.iconSize()
+    icon = aspect.icon().pixmap(size).toImage()
+    assert not icon.isNull() and icon != regular.icon().pixmap(size).toImage()
+    selected = []
+    picker.chosen.connect(selected.append)
+    aspect.click()
+    assert selected == ['custom_grid16_169']
+    picker.close()
+
+
 def check_divider_reset(app, wall):
     wall.resize(1361, 823)
     app.processEvents()
@@ -87,6 +105,7 @@ def check_divider_reset(app, wall):
 def main():
     app = QApplication([])
     assert layouts.capacity("4x4") == 16
+    check_aspect_grid_card()
     picker = LayoutPicker("4x4")
     assert "4x4" in picker.card_ids()
     assert picker.size() == LayoutPicker.DEFAULT_SIZE

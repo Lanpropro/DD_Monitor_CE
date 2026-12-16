@@ -81,6 +81,7 @@ class FullscreenBar(QWidget):
         self.setProperty('fullscreen', False)
         self.setProperty('overVideo', False)
         self.contrast_groups = ()
+        self.timeline_height = 0
         self._masked_labels = set()
         self._label_mask_pending = False
         self._tile_rect = QRect()
@@ -147,6 +148,10 @@ class FullscreenBar(QWidget):
         self.setProperty('customControlSurface', over_video)
         self.setAttribute(Qt.WA_StyledBackground, not over_video)
         if sys.platform == 'win32' and QApplication.platformName() == 'windows':
+            if visible and self.timeline_height:
+                # Destroying a visible HWND can explicitly hide its native
+                # children, which would opt the provider out of its own row.
+                self.hide()
             if was_composited or not over_video:
                 self._release_owned_windows()
                 self._masked_labels.clear()
@@ -269,12 +274,13 @@ class FullscreenBar(QWidget):
         if visible:
             if composited and self.isHidden():
                 self.set_tile_geometry(*self._tile_rect.getRect())
-            if tile.property('videoAdapted'):
-                region = QRegion(tile.video.geometry())
-            elif tile.wall_seamless:
-                region = QRegion(tile.rect())
+            fitted = tile.property('videoAdapted')
+            if tile.wall_seamless:
+                region = QRegion(tile.video.geometry() if fitted else tile.rect())
             else:
-                outline = continuous_path(tile.rect().adjusted(1, 1, -1, -1), 9)
+                # Unfitted bars can be revealed before the video expands into the bottom strip.
+                area = tile.video.geometry() if fitted else tile.rect().adjusted(1, 1, -1, -1)
+                outline = continuous_path(area, 9)
                 region = QRegion(outline.toFillPolygon().toPolygon())
             region &= self._tile_rect
             region.translate(-self._tile_rect.topLeft())
@@ -355,6 +361,13 @@ class FullscreenBar(QWidget):
         if not self._top:
             shade = QLinearGradient(0, 0, 0, self.height())
             shade.setColorAt(0, QColor(0, 0, 0, 0))
+            if self.timeline_height:
+                # A single gradient keeps both rows legible over bright footage.
+                shade.setColorAt(.18, QColor(0, 0, 0, 110))
+                shade.setColorAt(.43, QColor(0, 0, 0, 152))
+                shade.setColorAt(1, QColor(0, 0, 0, 193))
+                painter.fillRect(self.rect(), shade)
+                return
             shade.setColorAt(.32, QColor(0, 0, 0, 12))
             shade.setColorAt(.72, QColor(0, 0, 0, 68))
             shade.setColorAt(1, QColor(0, 0, 0, 146))

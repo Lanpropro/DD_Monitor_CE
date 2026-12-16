@@ -107,6 +107,7 @@ WALL_PANE_SEAMLESS_STYLE = '''
 '''
 
 VIDEO_CONTROL_BACKING = (13, 17, 23, 118)
+VIDEO_TITLE_BACKING = (*VIDEO_CONTROL_BACKING[:3], 150)
 VIDEO_CONTROL_RADIUS = 9
 
 FULLSCREEN_BAR_STYLE = '''
@@ -150,10 +151,11 @@ FULLSCREEN_BAR_STYLE = '''
     color: #ffffff;
     placeholder-text-color: #e7ebf0;
     border-color: transparent;
+    border-radius: %dpx;
 }
 #TileBottom[overVideo="true"] #DanmakuComposer QLineEdit:focus {
     background: transparent;
-    border-color: rgba(231, 235, 240, 0.42);
+    border-color: palette(highlight);
 }
 #TileBottom[overVideo="true"] #DanmakuComposer QPushButton#TileCtrl,
 #TileBottom[overVideo="true"] #DanmakuSendButton {
@@ -178,7 +180,7 @@ FULLSCREEN_BAR_STYLE = '''
     background: rgba(231, 235, 240, 0.66);
     color: #202630;
 }
-''' % ((*VIDEO_CONTROL_BACKING[:3], 150), VIDEO_CONTROL_RADIUS)
+''' % ((*VIDEO_CONTROL_BACKING[:3], 150), VIDEO_CONTROL_RADIUS, VIDEO_CONTROL_RADIUS)
 
 BG = mix(BASE, "#000000", 0.20)
 SIDEBAR = mix(BASE, "#000000", 0.30)
@@ -991,6 +993,26 @@ QLabel#SettingsHint[settingsTextContrast="true"] {{color: #d9dde4;}}
     color: {TEXT1};
     font-size: {FONT_CONTROL}px;
     font-weight: 600;
+}}
+#SettingsRelatedDivider {{
+    background: {BORDER};
+}}
+#SettingsRelatedAction {{
+    background: {BORDER};
+    color: {TEXT1};
+    border: 1px solid transparent;
+    border-radius: {RADIUS_MD}px;
+    padding: 0 12px;
+    min-height: {CONTROL_HEIGHT - 2}px;
+}}
+#SettingsRelatedAction:hover, #SettingsRelatedAction[hovered="true"] {{
+    background: rgba(131, 131, 145, 0.30);
+}}
+#SettingsRelatedAction:focus {{
+    border-color: {ACCENT};
+}}
+#SettingsRelatedAction:pressed {{
+    background: {ACCENT_SOFT};
 }}
 #NotificationSettingsGroup {{
     background: transparent;

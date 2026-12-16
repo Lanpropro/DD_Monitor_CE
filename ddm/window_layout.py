@@ -87,9 +87,9 @@ class WindowLayout:
             host.orientation = orientation
             portrait = orientation == "portrait"
 
-            # 竖屏不再强制「收起」：顶部横栏本来就只占一条，横屏的收起语义（60px 窄条）
-            # 混进来会在拖回横屏时留下一堆隐藏控件。竖屏保持展开（头像排 + 按钮行）。
-            host.sidebar.set_collapsed(False, animate=False)
+            # 首次横屏排版保留已恢复的头像模式。竖屏及从竖屏切回时仍展开。
+            if portrait or (changed and not first):
+                host.sidebar.set_collapsed(False, animate=False)
 
             saved = host._saved_layout(orientation)
             # 调用方显式指定的布局：只认和当前方向匹配的那次，认完就清掉
@@ -181,7 +181,7 @@ class WindowLayout:
             host._save_timer.start()
 
     def prioritize_live_tiles(self, layout_id: str) -> None:
-        """缩小布局时，用后面的开播格子填前面的未开播位置。"""
+        """缩容时优先保留主画面，再按从上到下、从左到右的顺序分配。"""
         host = self.host
         capacity = layouts.capacity(layout_id) - int(layouts.danmaku_cell(layout_id) is not None and
                         layout_id not in host.wall.pane_danmaku.settings)
@@ -191,11 +191,41 @@ class WindowLayout:
         if (capacity <= 0 or capacity >= len(tiles)
                 or capacity >= (host.wall._capacity() or len(tiles))):
             return
-        live = lambda tile: bool(tile.room.get("room_id") and tile.room.get("live"))
-        vacant = [index for index in range(capacity) if not live(tiles[index])]
-        waiting = [index for index in range(capacity, len(tiles)) if live(tiles[index])]
+        from .free_layout import visual_order
+
+        if source := host.wall.free_page:
+            videos = source.panes[:source.video_count]
+            occupied = {pane.number for pane, tile in zip(videos, tiles) if tile.room.get('room_id')}
+            chosen = [tiles[i] for i in visual_order(videos, occupied) if i < len(tiles)]
+        else:
+            source = layouts.BY_ID[host.wall.layout_id]
+            cells = source['spec'][2]
+            main = source.get('main_cells', ())
+            chats = host.wall.pane_danmaku.bindings()
+
+            def priority(pair):
+                cell, tile = pair
+                occupied = bool(tile.room.get('room_id'))
+                return (cell in chats, not occupied, not tile.room.get('live'),
+                        len(main) == 1 and cell != main[0], cells[cell][:2])
+
+            slots = zip(host.wall._cell_order(), tiles)
+            chosen = [tile for _, tile in sorted(slots, key=priority)]
+        if page:
+            destinations = visual_order(page.panes[:page.video_count])
+        else:
+            spec = layouts.BY_ID[layout_id]
+            cells = spec['spec'][2]
+            slots = [i for i in range(len(cells)) if len(cells) == capacity or i != spec.get('danmaku')]
+            main = spec.get('main_cells', ())
+            destinations = sorted(range(capacity), key=lambda i: (
+                len(main) == 1 and slots[i] != main[0], cells[slots[i]][:2]))
+        # Resolve the source in the updated list after every swap.
+        swaps = ((i, tiles.index(tile)) for i, tile in zip(destinations, chosen))
         follows_room = host.settings.get("audio_follows_room", False)
-        for visible_index, hidden_index in zip(vacant, waiting):
+        for visible_index, hidden_index in swaps:
+            if visible_index == hidden_index:
+                continue
             visible, hidden = tiles[visible_index], tiles[hidden_index]
             tiles[visible_index], tiles[hidden_index] = hidden, visible
             if follows_room:

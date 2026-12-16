@@ -54,7 +54,8 @@ def capture_wall(wall):
     for i, panel in enumerate(panes.rendered(), 1):
         slot = panes.wall_widget(panel)
         if slot is not None and wall.isAncestorOf(slot) and slot.isVisibleTo(wall):
-            result.append(Pane('弹幕', i, bounds(slot), numbers.get(panes.target(panel), 0)))
+            result.append(Pane('弹幕', i, bounds(slot), numbers.get(panes.target(panel), 0),
+                               follow_main=panes.panel_cell(panel) in panes.sources.main_cells()))
     if reason := problem(result):
         raise ValueError(reason)
     if not result:
@@ -708,7 +709,7 @@ class FreeLayoutEditor(QDialog):
             chat_index = self.bind_index
             self.picking = False
             if index >= 0 and self.panes[index].kind == '画面':
-                self.change_pane(chat_index, source=self.panes[index].number)
+                self.change_pane(chat_index, source=self.panes[index].number, follow_main=False)
             else:
                 self.sync(chat_index)
                 self.hint.setText('请选择画面格作为弹幕来源')
@@ -751,7 +752,8 @@ class FreeLayoutEditor(QDialog):
             for v in self.panes:
                 if v.kind == '画面':
                     self.source.addItem(v.label, v.number)
-            self.source.setCurrentIndex(self.source.findData(p.source))
+            self.source.addItem('跟随主画面', -1)
+            self.source.setCurrentIndex(self.source.findData(-1 if p.follow_main else p.source))
             self.overlay.setChecked(p.overlay)
         if self.live:
             self.live.selection_changed(index, p)
@@ -1063,7 +1065,11 @@ class FreeLayoutEditor(QDialog):
             self.change_pane(self.canvas.index, overlay=on)
 
     def bind_combo(self, i):
-        self.change_pane(self.canvas.index, source=self.source.itemData(i))
+        source = self.source.itemData(i)
+        if source == -1:
+            self.change_pane(self.canvas.index, follow_main=True)
+        else:
+            self.change_pane(self.canvas.index, source=source, follow_main=False)
 
     def pick_source(self):
         self.sync(self.canvas.index)

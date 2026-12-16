@@ -4,20 +4,24 @@ import weakref
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QVariantAnimation
 from PySide6.QtGui import QFont, QPainter, QPen
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QListWidget,
-                              QListWidgetItem, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListWidget,
+                              QListWidgetItem, QPushButton, QStyle, QStyleOptionViewItem, QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from . import motion, theme
+from . import app_icon, motion, theme
 from .corner_geometry import continuous_path
 from .settings_pages import PAGE_INDEX, SETTINGS_PAGES
 from .settings_search import SettingsSearch
 from .sidebar_navigation import NavigationButton, PATHS
 
 
-GROUPS = ((0, PAGE_INDEX['danmaku'], '基础偏好'),
-          (PAGE_INDEX['danmaku'], PAGE_INDEX['tray'], '观看与互动'),
-          (PAGE_INDEX['tray'], len(SETTINGS_PAGES), '系统与扩展'))
+GROUPS = ((0, PAGE_INDEX['playback'], '基础偏好'),
+          (PAGE_INDEX['playback'], PAGE_INDEX['streamer_defaults'], '观看体验'),
+          (PAGE_INDEX['streamer_defaults'], PAGE_INDEX['plugins'], '管理与操作'),
+          (PAGE_INDEX['plugins'], PAGE_INDEX['guide'], '系统与扩展'))
 ICONS = {
+    'guide': '<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>',
+    'playback': '<circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4Z"/>',
+    'wall': '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 12h18M12 3v18"/>',
     'general': PATHS['settings'],
     'appearance': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
     'danmaku': PATHS['danmaku'],
@@ -31,6 +35,46 @@ ICONS = {
     'storage': '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
     'updates': '<path d="M5 8a8 8 0 0 1 14-2l2 2M21 3v5h-5M19 16a8 8 0 0 1-14 2l-2-2M3 21v-5h5"/>',
 }
+
+
+# Targets use the same page, section and accessible label as settings search.
+LINKS = {
+    'general': [('close', '托盘菜单', 'tray', '托盘菜单', '布局示意')],
+    'playback': [
+        ('entry_quality', '单个主播起播画质', 'streamer_defaults', '已配置的主播', '默认播放画质'),
+        ('playback', '交换时声音跟随', 'wall', '格子交换', '交换时声音跟随主播'),
+        ('wheel', '滚轮组合键', 'shortcuts', '滚轮组合键', '滚轮增大音量'),
+    ],
+    'wall': [('fullscreen', '全屏控制栏', 'appearance', '控制栏', '全屏时自动收起控制栏')],
+    'appearance': [('controls', '全屏关闭行为', 'wall', '全屏行为', '点击全屏右上角 × 时')],
+    'shortcuts': [('wheel', '滚轮每格音量', 'playback', '滚轮音量控制', '直接滚动每格音量')],
+    'recording': [('storage', '截图保存目录', 'storage', '直播快照', '截图保存目录')],
+}
+
+
+def add_setting_links(key, page, requested):
+    from .ui import ActionButton
+    for source, text, target, section, label in LINKS.get(key, ()):
+        card = page.sections.section(source)
+        divider = QFrame(card)
+        divider.setObjectName('SettingsRelatedDivider')
+        divider.setFixedHeight(1)
+        card.grid.addWidget(divider, card.grid.rowCount(), 0, 1, -1)
+
+        caption = QLabel(text, card)
+        caption.setWordWrap(True)
+        action = '管理菜单' if target == 'tray' else '前往' + SETTINGS_PAGES[PAGE_INDEX[target]][1]
+        button = ActionButton(action, card)
+        button.setObjectName('SettingsRelatedAction')
+        button.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
+        button.setAccessibleName(f'{text}，{action}')
+        caption.setBuddy(button)
+        button.clicked.connect(lambda _checked=False, args=(target, section, label): requested.emit(*args))
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(caption, 1)
+        row.addWidget(button, 0, Qt.AlignRight)
+        card.grid.addLayout(row, card.grid.rowCount(), 0, 1, -1)
 
 
 def _icon(painter, key, rect, color):
@@ -52,9 +96,13 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
                               10 if heading and index.row() else 0))
 
     def paint(self, painter, option, index):
+        heading = self.navigation.heading(index.row())
+        header = 28 if heading and not self.navigation.collapsed else 10 if heading and index.row() else 0
+        self.paint_entry(painter, option, index.data(Qt.UserRole), index.data(),
+                         heading, header, index.data(Qt.UserRole+1))
+
+    def paint_entry(self, painter, option, key, label, heading=None, header=0, badge=False):
         nav = self.navigation
-        heading = nav.heading(index.row())
-        header = 28 if heading and not nav.collapsed else 10 if heading and index.row() else 0
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         # Own the complete row, including the group heading, so a selected first
@@ -86,14 +134,22 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
         icon_rect = QRectF(rect.left()+10, rect.center().y()-10, 20, 20)
         if nav.collapsed:
             icon_rect.moveCenter(rect.center())
-        _icon(painter, index.data(Qt.UserRole), icon_rect, color)
+        _icon(painter, key, icon_rect, color)
         if not nav.collapsed:
             font.setPixelSize(theme.FONT_CONTROL + 1)
             font.setWeight(QFont.DemiBold if selected else QFont.Normal)
             painter.setFont(font)
             painter.setPen(color)
-            painter.drawText(rect.adjusted(42, 0, -20, 0), Qt.AlignVCenter, index.data())
-        if index.data(Qt.UserRole+1):
+            painter.drawText(rect.adjusted(42, 0, -20, 0), Qt.AlignVCenter, label)
+        marks = getattr(nav, 'feature_marks', None)
+        if marks is not None:
+            from .feature_marks import PAGES
+            from .feature_mark_ui import paint_dots
+            dots = marks.dots(PAGES.get(key, ()))
+            if dots:
+                paint_dots(painter, dots, rect.right() - (21 if badge else 5),
+                           rect.top() + 5 if nav.collapsed else rect.center().y())
+        if badge:
             painter.setPen(Qt.NoPen)
             painter.setBrush(theme.qcolor(theme.ERROR))
             painter.drawEllipse(QRectF(rect.right()-11, rect.top()+5, 6, 6) if nav.collapsed else
@@ -103,6 +159,26 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
             painter.setPen(QPen(theme.qcolor(theme.TEXT1), 1))
             painter.drawPath(continuous_path(rect.adjusted(2, 2, -2, -2), theme.RADIUS_MD-2))
         painter.restore()
+
+
+class HelpButton(QPushButton):
+    def __init__(self, nav):
+        super().__init__(nav)
+        self.setProperty('customControlSurface', True)
+        self.setFixedHeight(44)
+        self.setAttribute(Qt.WA_Hover)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def paintEvent(self, event):
+        view = self.parentWidget().nav
+        option = QStyleOptionViewItem()
+        option.initFrom(self)
+        option.font = view.font()
+        if view.currentRow() == PAGE_INDEX['guide']:
+            option.state |= QStyle.State_Selected
+        option.rect.setWidth(view.viewport().width())
+        with QPainter(self) as painter:
+            view.itemDelegate().paint_entry(painter, option, 'guide', self.accessibleName())
 
 
 class SettingsNavigation(QWidget):
@@ -141,14 +217,47 @@ class SettingsNavigation(QWidget):
             item = QListWidgetItem(label, self.nav)
             item.setData(Qt.UserRole, key)
             item.setToolTip(label)
+            item.setHidden(key == 'guide')
         box.addWidget(self.nav, 1)
-        self.footer = QLabel('DD监控室CE')
-        self.footer.setObjectName('SectionLabel')
+        self.footer = QWidget()
+        brand = QHBoxLayout(self.footer)
+        # Match the category icon center (23) and label start (45).
+        brand.setContentsMargins(12, 0, 0, 0)
+        brand.setSpacing(11)
+        self.footer_icon = QLabel()
+        self.footer_icon.setFixedSize(22, 22)
+        self.footer_icon.setAlignment(Qt.AlignCenter)
+        brand.addWidget(self.footer_icon)
+        name = QLabel('DD监控室CE')
+        name.setObjectName('SectionLabel')
+        brand.addWidget(name)
+        brand.addStretch()
         box.addWidget(self.footer)
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(200)
         self.animation.setEasingCurve(motion.THEME_WAVE_EASING)
         self.animation.valueChanged.connect(self._set_width)
+
+    def set_footer_icon(self, style):
+        icon = app_icon.load_icon(style)
+        self.footer_icon.setPixmap(icon.pixmap(self.footer_icon.size(), self.devicePixelRatioF()))
+
+    def add_guide_entry(self, dialog):
+        entry = HelpButton(self)
+        entry.setAccessibleName('使用指南')
+        entry.setToolTip('使用指南')
+        entry.setAutoDefault(False)
+        divider = QFrame(self)
+        divider.setObjectName('SettingsRelatedDivider')
+        divider.setFixedHeight(1)
+        self.layout().insertWidget(self.layout().indexOf(self.footer), divider)
+        self.layout().insertWidget(self.layout().indexOf(self.footer), entry)
+
+        if hasattr(self, 'feature_marks'):
+            self.feature_marks.changed.connect(entry.update)
+
+        entry.clicked.connect(lambda: self.nav.setCurrentRow(PAGE_INDEX['guide']))
+        self.nav.currentRowChanged.connect(entry.update)
 
     def heading(self, row):
         for start, end, name in GROUPS:

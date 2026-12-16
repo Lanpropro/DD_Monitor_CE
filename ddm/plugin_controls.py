@@ -8,6 +8,7 @@ import weakref
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QSizePolicy, QWidget
+from .widget_support import TILE_BAR_HEIGHT
 
 
 @dataclass
@@ -20,6 +21,7 @@ class TileControlContext:
 
 class TileControl:
     placement = 'center'
+    timeline = None
 
     def __init__(self, widget, *, minimum_width=0, preferred_width=240):
         self.widget = widget
@@ -60,10 +62,11 @@ class _Entry:
     wrapper: QWidget
     context: TileControlContext
     control: TileControl
+    factory: object
 
 
 class TileControls:
-    def __init__(self, tile, *, on_shutdown=None):
+    def __init__(self, tile, *, on_shutdown=None, floating_parent=None):
         self._tile = weakref.ref(tile)
         self._on_shutdown = on_shutdown
         self.entries = []
@@ -71,6 +74,12 @@ class TileControls:
         self._panel = None
         self._bottom_layout_batch_depth = 0
         self._bottom_layout_pending = False
+        self._floating = floating_parent is not None
+        if self._floating:
+            self.widget = self._make_group(floating_parent)
+            self.widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            floating_parent.layout().addWidget(self.widget, 1)
+            return
         self.widget = self._make_group(tile.bottom)
         self.recording_group = self._make_group(tile.bottom)
         self.spacer = QWidget(tile.bottom)
@@ -166,7 +175,31 @@ class TileControls:
             tile._bottom_layout_signature_value = None
             tile._layout_bottom_controls()
 
+    def _active_timeline(self):
+        tile = self._tile()
+        if (self._disposed or tile.width() < 320 or tile.height() < 140
+                or tile.property('pictureInPicture') or tile._replay_view is not None):
+            return None
+        return next((e.control.timeline for e in self.entries
+                     if e.control.timeline is not None and not e.control.widget.isHidden()), None)
+
+    def timeline_height(self):
+        timeline = self._active_timeline()
+        return timeline.height() if timeline is not None else 0
+
+    def layout_timeline(self):
+        active = self._active_timeline()
+        for entry in self.entries:
+            timeline = entry.control.timeline
+            if timeline is not None:
+                if timeline is active:
+                    timeline.setGeometry(6, 0, max(1, self._tile().bottom.width() - 12), timeline.height())
+                timeline.setVisible(timeline is active)
+
     def invalidate(self):
+        if self._floating:
+            self.widget.updateGeometry()
+            return
         tile = self._tile()
         if tile is not None and not self._disposed:
             wall = tile.parentWidget()
@@ -225,6 +258,40 @@ class TileControls:
             self._set_panel_controls_visible(bool(fitted))
             self.spacer.hide()
 
+    @staticmethod
+    def _input_provider(tile):
+        source = getattr(tile, '_plugin_controls', None)
+        if source is None or source._disposed:
+            return None
+        return next((entry for entry in source.applicable()
+                     if entry.control.placement == 'center'
+                     and type(entry.control).focus_input is not TileControl.focus_input), None)
+
+    @classmethod
+    def floating_input(cls, tile, parent):
+        """Only duplicate a platform's active chat input, never recording or utility controls."""
+        provider = cls._input_provider(tile)
+        if provider is None:
+            return None
+        controls = cls(tile, floating_parent=parent)
+        controls.add(provider.owner, provider.key, provider.factory, provider.priority, provider.order)
+        if not controls.applicable():
+            controls.shutdown()
+            return None
+        controls.widget.show()
+        return controls
+
+    def sync_floating_input(self, room_id, target):
+        tile = self._tile()
+        provider = self._input_provider(tile)
+        if (provider is None or provider.factory is not self.entries[0].factory
+                or self.room_id() != room_id or target is not None and tile is not target):
+            return False
+        if target is not None and self.entries[0].context.room != tile.room:
+            self.set_room(tile.room)
+        self.widget.setVisible(target is not None)
+        return True
+
     def add(self, owner, key, factory, priority, order):
         if self._disposed or any(e.owner == owner and e.key == key for e in self.entries):
             return
@@ -245,21 +312,32 @@ class TileControls:
             control = factory(ctx)
             if not isinstance(control, TileControl) or not isinstance(control.widget, QWidget):
                 raise ValueError('tile control factory must return TileControl with a QWidget')
+            timeline = control.timeline
+            if timeline is not None and (
+                    not isinstance(timeline, QWidget) or timeline is control.widget
+                    or not 0 < timeline.minimumHeight() == timeline.maximumHeight() <= TILE_BAR_HEIGHT):
+                raise ValueError('timeline must be a separate QWidget with a fixed height up to one row')
             control.widget.setParent(wrapper)
             layout.addWidget(control.widget)
             control.widget.setMinimumWidth(0)
             group = self._group(control)
             wrapper.setParent(group)
+            if timeline is not None:
+                timeline.hide()
+                timeline.setParent(control.widget)
             for widget in (wrapper, control.widget, *control.widget.findChildren(QWidget)):
                 for name in ('fullscreen', 'overVideo'):
-                    widget.setProperty(name, group.property(name) or tile.bottom.property(name))
+                    widget.setProperty(name, False if self._floating else
+                                       group.property(name) or tile.bottom.property(name))
+            if timeline is not None and not self._floating:
+                timeline.setParent(tile.bottom)
         except Exception:
             ctx._active = False
             traceback.print_exc()
             wrapper.hide()
             wrapper.deleteLater()
             return
-        entry = _Entry(owner, key, priority, order, wrapper, ctx, control)
+        entry = _Entry(owner, key, priority, order, wrapper, ctx, control, factory)
         self.entries.append(entry)
         self.entries.sort(key=lambda e: (-e.priority, e.order))
         group_layout = group.layout()
@@ -322,6 +400,8 @@ class TileControls:
         selected = []
         sizes = []
         for entry in entries:
+            if entry.control.timeline is not None and entry.control.timeline.isHidden():
+                continue
             if not entry.control.widget.isHidden() and remaining >= entry.control.minimum_width:
                 selected.append(entry)
                 sizes.append(entry.control.minimum_width)
@@ -356,7 +436,9 @@ class TileControls:
 
     def interaction_active(self):
         for entry in tuple(self.entries):
-            if entry.wrapper.isVisible() and entry.control.widget.isVisible() and entry.control.widget.isEnabled():
+            timeline = entry.control.timeline
+            if ((entry.control.widget.isVisible() and entry.control.widget.isEnabled())
+                    or (timeline is not None and timeline.isVisible() and timeline.isEnabled())):
                 try:
                     if entry.control.interaction_active():
                         return True
@@ -376,6 +458,9 @@ class TileControls:
             except Exception:
                 traceback.print_exc()
             try:
+                if entry.control.timeline is not None:
+                    entry.control.timeline.hide()
+                    entry.control.timeline.deleteLater()
                 self._group(entry.control).layout().removeWidget(entry.wrapper)
                 entry.wrapper.hide()
                 entry.wrapper.deleteLater()
@@ -400,6 +485,10 @@ class TileControls:
             # Qt deletion can precede collection of a retained Python wrapper.
             callback(tile)
         self.remove_owner()
+        if self._floating:
+            self.widget.hide()
+            self.widget.deleteLater()
+            return
         if tile is not None:
             tile.bottom.contrast_groups = tuple(tuple(w for w in group if w is not self.recording_group)
                                                 for group in tile.bottom.contrast_groups)

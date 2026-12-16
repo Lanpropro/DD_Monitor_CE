@@ -4,8 +4,12 @@ on:
   pull_request:
     branches: [main, develop]
   push:
-    branches: [main, develop, 'function/**']
+    branches: [main, develop]
   workflow_dispatch:
+
+concurrency:
+  group: repository-checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -15,26 +19,57 @@ jobs:
     name: Repository checks
     runs-on: windows-latest
     timeout-minutes: 10
+    outputs:
+      tier: ${{ steps.scope.outputs.tier }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
+      - name: Choose PR checks against the tested merge base
+        id: scope
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $tier = 'none'
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -or $env:GITHUB_BASE_REF -eq 'main' -or $env:GITHUB_REF -eq 'refs/heads/main') {
+            $tier = 'release'
+          } elseif ($env:BASE_SHA) {
+            $plan = python dev/run_checks.py --changed $env:BASE_SHA --plan | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $null -eq $plan) { throw 'Cannot determine test scope' }
+            if ($plan.native) { $tier = 'native' }
+            elseif ($plan.scripts.Count) { $tier = 'pr' }
+          }
+          "tier=$tier" >> $env:GITHUB_OUTPUT
       - name: Check repository policy and required files
         run: python dev/run_checks.py --suite repository
       - name: Show failed check logs
         if: failure()
         shell: pwsh
-        run: Get-ChildItem work/checks -Recurse -Filter *.log | ForEach-Object { Write-Output $_.Name; Get-Content -LiteralPath $_.FullName }
+        run: |
+          Get-ChildItem work/checks -Recurse -Filter summary.json -ErrorAction SilentlyContinue | ForEach-Object {
+            Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json | Where-Object exit_code -ne 0 | ForEach-Object {
+              Write-Output $_.script
+              Get-Content -LiteralPath $_.log -Tail 100
+            }
+          }
       - name: Compile application sources
         run: python -m compileall -q ddm blivedm main.py
       - name: Check diff formatting
-        run: git diff --check
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ($env:BASE_SHA) { git diff --check $env:BASE_SHA HEAD }
+          else { git diff --check HEAD^ HEAD }
 
   smoke:
     name: Functional smoke
+    needs: repository
+    if: needs.repository.outputs.tier != 'none'
     runs-on: windows-latest
     # Budget for both the isolated smoke suite and native Windows checks at two DPI scales.
     timeout-minutes: 40
@@ -42,6 +77,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
@@ -72,9 +108,7 @@ jobs:
           echo DDM_CHECK_NATIVE_STACK_DLL=%CD%\work\check-native-crash.dll>>"%GITHUB_ENV%"
       - name: Check native stack capture preserves failures
         run: python dev/selfcheck_check_runner.py CheckRunnerTests.test_native_stack_capture_preserves_exception_and_exit_code
-      - name: Run isolated functional smoke
-        run: python dev/run_checks.py --suite smoke --timeout 300
-      - name: Install verified FFmpeg for native checks
+      - name: Install verified FFmpeg for media checks
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-7.1.1-full_build.7z'
@@ -88,21 +122,36 @@ jobs:
             throw 'FFmpeg extraction failed'
           }
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $directory -Encoding utf8
+      - name: Run release regression or deduplicated PR checks
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ('${{ needs.repository.outputs.tier }}' -eq 'release') {
+            python dev/run_checks.py --suite regression --timeout 300
+          } else {
+            python dev/run_checks.py --suite smoke --changed $env:BASE_SHA --timeout 300
+          }
       - name: Check native picture-in-picture with default rendering
+        if: needs.repository.outputs.tier != 'pr'
         run: python dev/run_checks.py --script selfcheck_picture_in_picture --timeout 180 -- --parallel-only
       - name: Check native picture-in-picture lifecycle
+        if: needs.repository.outputs.tier != 'pr'
         # The off-screen shared-wall fixture needs the basic event loop. HWNDs, DWM
         # sizing and all lifecycle assertions still run on Windows.
         env:
           QSG_RENDER_LOOP: basic
         run: python dev/run_checks.py --script selfcheck_picture_in_picture --timeout 180
       - name: Check native picture-in-picture picker
+        if: needs.repository.outputs.tier != 'pr'
         run: python dev/run_checks.py --script selfcheck_pip_picker --timeout 240
       - name: Check native threaded danmaku rendering
+        if: needs.repository.outputs.tier != 'pr'
         run: python dev/run_checks.py --script selfcheck_danmaku_render_thread --timeout 120
       - name: Check native badge redraw memory
+        if: needs.repository.outputs.tier != 'pr'
         run: python dev/run_checks.py --script selfcheck_badge_memory
       - name: Check native sidebar drag hit testing
+        if: needs.repository.outputs.tier != 'pr'
         env:
           DDM_NO_SAVE: '1'
           DDM_CHECK_MODE: offline
@@ -113,6 +162,7 @@ jobs:
           $env:QT_SCALE_FACTOR = '1.5'
           python dev/checks/bootstrap.py dev/selfcheck_sidebar_hit_test.py SidebarHitTests.test_native_ghost_is_excluded_without_hiding_it_or_using_qt_masks
       - name: Check deferred native output and offline paints
+        if: needs.repository.outputs.tier != 'pr'
         env:
           DDM_NO_SAVE: '1'
           DDM_CHECK_MODE: offline
@@ -126,7 +176,11 @@ jobs:
           python dev/checks/bootstrap.py dev/selfcheck_player_lifetime.py PlayerLifetimeTests.test_normal_player_opens_output_only_when_local_media_is_ready
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python dev/checks/bootstrap.py dev/selfcheck_startup_windows.py StartupWindowsTests.test_offline_tiles_clear_state_without_reentrant_paint_delivery
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:QT_SCALE_FACTOR = '2'
+          python dev/checks/bootstrap.py dev/selfcheck_playback_badges.py PlaybackBadgeTests.test_native_title_uses_only_layered_upload_and_keeps_snapshots
       - name: Check native preview window isolation
+        if: needs.repository.outputs.tier != 'pr'
         env:
           DDM_NO_SAVE: '1'
           DDM_CHECK_MODE: offline
@@ -138,8 +192,10 @@ jobs:
           python dev/checks/bootstrap.py dev/selfcheck_startup_windows.py StartupWindowsTests.test_preview_native_window_keeps_other_cards_alien
       # Synthetic native children, no media, accounts, activation or mouse input.
       - name: Check native video clipping lifecycle
+        if: needs.repository.outputs.tier != 'pr'
         run: python dev/run_checks.py --script selfcheck_resize_surface
       - name: Check native wall border ownership
+        if: needs.repository.outputs.tier != 'pr'
         env:
           DDM_NO_SAVE: '1'
           DDM_CHECK_MODE: offline
@@ -149,7 +205,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:QT_SCALE_FACTOR = '1.5'
           python dev/checks/bootstrap.py dev/selfcheck_wall_border.py
-      - name: Show smoke logs
-        if: always()
+      - name: Show failed check logs
+        if: failure()
         shell: pwsh
-        run: Get-ChildItem work/checks -Recurse -Filter *.log | ForEach-Object { Write-Output $_.Name; Get-Content -LiteralPath $_.FullName }
+        run: |
+          Get-ChildItem work/checks -Recurse -Filter summary.json -ErrorAction SilentlyContinue | ForEach-Object {
+            Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json | Where-Object exit_code -ne 0 | ForEach-Object {
+              Write-Output $_.script
+              Get-Content -LiteralPath $_.log -Tail 100
+            }
+          }

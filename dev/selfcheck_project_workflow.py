@@ -128,6 +128,19 @@ class ProjectWorkflowTests(unittest.TestCase):
         self.assertIn('本轮遗漏核对', release)
         self.assertIn('集成提交 SHA', release)
         self.assertIn('按实际文件差异核对', release)
+        self.assertIn('git log --right-only --cherry-pick --no-merges --oneline <上游>...<日常>', release)
+        self.assertIn('git diff --name-status <上游> <日常>', release)
+        self.assertIn('业务代码与回归测试', release)
+        self.assertIn('docs/releases/README.md#本轮遗漏核对', template)
+        for guide in (agents, contributing, template):
+            self.assertIn('仅进日常版或 PR 未合并时标为「待集成」', guide)
+            self.assertIn('远端合入 SHA', guide)
+        self.assertIn('git worktree list', release)
+        self.assertIn('import_follows=True', release)
+        runner = (ROOT / 'run.cmd').read_text(encoding='utf-8')
+        follow = runner.split('\n:followImportCheck\n', 1)[1].split('\n:', 1)[0]
+        self.assertLess(follow.index('QT_QPA_PLATFORM=windows'),
+                        follow.index('selfcheck_platform_reauthentication.py'))
 
     def test_results_keep_only_final_deliverables(self):
         source = (ROOT / 'docs/development/workspace-maintenance.md').read_text(encoding='utf-8')
@@ -216,14 +229,30 @@ class ProjectWorkflowTests(unittest.TestCase):
         self.assertGreaterEqual(source.count('- [ ]'), 4)
         self.assertIn('PR', source)
 
+    def test_release_keeps_regression_and_native_while_pr_uses_changed_scope(self):
+        source = (ROOT / '.github/workflows/repository-checks.yml').read_text(encoding='utf-8')
+        for token in ("'workflow_dispatch'", "'main'", "'refs/heads/main'", "$tier = 'release'",
+                      "needs.repository.outputs.tier != 'none'", "needs.repository.outputs.tier != 'pr'",
+                      '--suite smoke --changed $env:BASE_SHA', '--suite regression --timeout 300',
+                      'libmpv-SOURCE.json', '$source.sha256', '$source.dll_sha256',
+                      'selfcheck_pip_picker', 'selfcheck_danmaku_render_thread',
+                      'selfcheck_wall_border.py', 'QT_SCALE_FACTOR', 'QSG_RENDER_LOOP: basic'):
+            self.assertIn(token, source)
+        self.assertEqual(source.count('fetch-depth: 2'), 2)
+
     def test_ci_is_read_only_and_pins_actions_to_commits(self):
         source = (ROOT / '.github/workflows/repository-checks.yml').read_text(encoding='utf-8')
         self.assertIn('pull_request:', source)
         self.assertIn('contents: read', source)
         self.assertIn('persist-credentials: false', source)
-        self.assertIn("'function/**'", source)
-        self.assertIn('branches: [main, develop]', source)
-        self.assertIn("branches: [main, develop, 'function/**']", source)
+        self.assertNotIn('function/**', source)
+        self.assertIn('pull_request:\n    branches: [main, develop]', source)
+        self.assertIn('push:\n    branches: [main, develop]', source)
+        self.assertIn('github.event.pull_request.number || github.run_id', source)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", source)
+        self.assertIn('git diff --check $env:BASE_SHA HEAD', source)
+        self.assertNotIn('if: always()', source)
+        self.assertIn('Where-Object exit_code -ne 0', source)
         self.assertNotIn('pull_request_target:', source)
         self.assertNotIn('secrets.', source)
         for action in re.findall(r'uses:\s*(\S+)', source):

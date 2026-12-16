@@ -63,11 +63,17 @@ def worker_command():
     return sys.executable, args
 
 
+def guide_progress(host):
+    state = getattr(host, 'state', {})
+    return {'step': state.get('guide_step', ''), 'completed': bool(state.get('guide_completed'))}
+
+
 class SettingsProcess(QObject):
     saved = Signal(dict)
     autoSaveRequested = Signal(dict)
     hostRequest = Signal(dict)
     reopenRequested = Signal(object)
+    guideRequested = Signal(str)
     closed = Signal()
     failed = Signal(str)
     received = Signal(dict)
@@ -149,6 +155,7 @@ class SettingsProcess(QObject):
         self.pending = {'kind': 'open', 'settings': {
             key: settings.get(key, value) for key, value in DEFAULT_SETTINGS.items()},
             'shortcuts': dict(shortcuts), 'page': page}
+        self.pending['guide_progress'] = guide_progress(self.parent())
         self.pending['sc_preview_context'] = sc_preview_context or {}
         self.pending.update(host_layout_context(self.parent()))
         self.pending['streamer_rooms'] = streamer_rooms or {}
@@ -235,7 +242,7 @@ class SettingsProcess(QObject):
                 self._set_occlusion(QRect(*message['rect']) if message['rect'] else QRect())
             elif kind == 'auto-save' and not self.closing:
                 self.autoSaveRequested.emit(message)
-            elif kind == 'streamer-quality' and not self.closing:
+            elif kind in ('streamer-quality', 'viewing-medals') and not self.closing:
                 self.hostRequest.emit(message)
             elif kind == 'focus-missed' and not self.closing and message['serial'] == self._focus_serial:
                 self.reopenRequested.emit(message['page'])
@@ -253,6 +260,8 @@ class SettingsProcess(QObject):
                     else:
                         self.hostRequest.emit(message)
                 self.closed.emit()
+                if not self.closing and message.get('guide_requested'):
+                    self.guideRequested.emit(message['guide_requested'])
                 _save_trace('host.result.applied', started)
             elif kind in ('host-general', 'host-page', 'host-screen', 'host-save', 'host-reset', 'host-attached',
                           'host-hidden', 'host-retry', 'host-flush', 'host-wheel', 'host-plugin-store',

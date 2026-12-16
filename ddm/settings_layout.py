@@ -31,6 +31,15 @@ class SettingsSection(SettingsSurface):
         box.addStretch(1)
 
 
+def refresh_grid_item(grid, widget):
+    # Qt caches the item's height for a given width across inline changes.
+    # Replace just that item, preserving the widget, position and alignment.
+    index = grid.indexOf(widget)
+    position = grid.getItemPosition(index)
+    item = grid.takeAt(index)
+    grid.addWidget(widget, *position, item.alignment())
+
+
 class SettingsColumns(QWidget):
     """Use two columns when both cards have useful space, otherwise stack them."""
     BREAKPOINT = 760
@@ -72,12 +81,7 @@ class SettingsColumns(QWidget):
         card = self.section(key)
         card.layout().invalidate()
         card.updateGeometry()
-        index = self.grid.indexOf(card)
-        position = self.grid.getItemPosition(index)
-        item = self.grid.takeAt(index)
-        # Qt caches this item's height hint across inline visibility changes.
-        # Replace only that item, keeping every neighbouring card in place.
-        self.grid.addWidget(card, *position, item.alignment())
+        refresh_grid_item(self.grid, card)
         self.grid.activate()
         self.updateGeometry()
 
@@ -146,7 +150,7 @@ class SettingsColumns(QWidget):
         self._arrange()
 
 
-def section_grid(grid, groups, *, anchor=None, full_width_rows=()):
+def section_grid(grid, groups, *, anchor=None, full_width_rows=(), destinations=None, extra_rows=None):
     """Rehouse existing grid items without replacing controls or their signals.
 
     General's original outer grid stays in place for released plugin logo hooks.
@@ -162,9 +166,12 @@ def section_grid(grid, groups, *, anchor=None, full_width_rows=()):
     targets = {}
     for key, title, row_numbers, wide in groups:
         card = SettingsSection(title)
-        sections.add_section(key, card, wide=wide)
+        target_sections = destinations.get(key, sections) if destinations else sections
+        target_sections.add_section(key, card, wide=wide)
         for local_row, row in enumerate(row_numbers):
             targets[row] = (card.grid, local_row)
+    if extra_rows:
+        targets.update(extra_rows)
     for row, column, rows, columns, item in entries:
         widget, layout = item.widget(), item.layout()
         if anchor is not None and widget is anchor:

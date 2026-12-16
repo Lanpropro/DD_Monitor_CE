@@ -15,8 +15,8 @@ if '--native' in sys.argv:
     sys.argv.remove('--native')
     os.environ['QT_QPA_PLATFORM'] = 'windows'
 
-from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, Qt, Signal
-from PySide6.QtGui import QColor, QKeySequence, QMouseEvent, QPixmap, QShortcut
+from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QKeySequence, QMouseEvent, QPainter, QPixmap, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFrame, QWidget
 from shiboken6 import delete, isValid
@@ -24,6 +24,7 @@ from ddm import card_drop, motion, theme
 from ddm.pane_source_picker import SourceAvatar
 from ddm.playback_badges import LoadingIndicator
 from ddm.sidebar_drag import ROOM_MIME, TILE_MIME
+from ddm.snap_grid_guide import SnapGridGuide
 from ddm.wall_snap_grid import WallSnapGrid
 from ddm.video_surface import VideoSurface
 from ddm.widgets import Sidebar, Tile
@@ -313,6 +314,32 @@ class CardDropTests(unittest.TestCase):
         self.assertIsNone(getattr(self.tile, '_card_drop_overlay', None))
         self.assertIsNone(getattr(incoming, '_card_drop_overlay', None))
         self.assertIsNone(session.ghost)
+
+    @patch.object(motion, 'enabled', return_value=False)
+    def test_grid_actions_share_swap_capsule_and_keep_accessible_names(self, _motion):
+        guide = SnapGridGuide(self.window)
+        target = QRect(0, 0, 100, 40)
+        icons = {}
+        for action, name in (('swap', '交换位置'), ('inside', '内部交换'), ('outside', '外部换位'), ('blocked', '空间不足')):
+            with self.subTest(action=action):
+                guide.present((), target, action=action)
+                self.assertEqual(guide.accessibleName(), name)
+                image = QImage(target.size(), QImage.Format_ARGB32_Premultiplied)
+                image.fill(Qt.transparent)
+                with QPainter(image) as painter:
+                    painter.setRenderHint(QPainter.Antialiasing)
+                    guide._paint_action(painter, QRectF(target), QColor('#007ba8'))
+                # The 44 x 24 capsule is centered at (50, 19), with a 16 x 16 glyph.
+                for x, y in ((26, 19), (74, 19), (50, 5), (50, 33)):
+                    self.assertEqual(image.pixelColor(x, y).alpha(), 0)
+                for x, y in ((30, 19), (70, 19), (50, 9), (50, 29)):
+                    self.assertGreater(image.pixelColor(x, y).alpha(), 200)
+                icons[action] = image.copy(42, 11, 16, 16)
+                self.assertTrue(any(icons[action].pixel(x, y) != image.pixel(35, 19)
+                                    for x in range(16) for y in range(16)))
+        self.assertEqual(icons['inside'], icons['swap'])
+        self.assertNotEqual(icons['inside'], icons['outside'])
+        self.assertNotIn(icons['blocked'], (icons['inside'], icons['outside']))
 
     def test_wall_feedback_follows_the_drop_target_and_clears_on_cancel(self):
         self.window.sidebar = self.sidebar

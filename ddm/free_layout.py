@@ -31,6 +31,7 @@ class Pane:
     overlay: bool = False
     group: int = 0
     locked: bool = False
+    follow_main: bool = False
 
     @property
     def label(self):
@@ -40,7 +41,28 @@ class Pane:
         data = asdict(self)
         if not self.locked:
             data.pop('locked')
+        if not self.follow_main:
+            data.pop('follow_main')
         return data
+
+
+def primary_video(panes):
+    """Return the original index of the unique largest video, never break ties by slot number."""
+    sizes = [(i, p.box[2] - p.box[0], p.box[3] - p.box[1])
+             for i, p in enumerate(panes) if p.kind == '画面']
+    if sizes:
+        winner, width, height = max(sizes, key=lambda item: item[1] * item[2])
+        # Thirds and similar equal partitions differ by one canvas unit after rounding.
+        if all(i == winner or w * h < (width - 1) * (height - 1) for i, w, h in sizes):
+            return winner
+
+
+def visual_order(panes, occupied=None):
+    """Prefer an unambiguous main video, then read rows without using hidden slot IDs."""
+    main = primary_video(panes)
+    return sorted(range(len(panes)), key=lambda i: (
+        occupied is not None and panes[i].kind == '画面' and panes[i].number not in occupied,
+        i != main, panes[i].box[1], panes[i].box[0]))
 
 
 def blank():
@@ -71,9 +93,10 @@ def problem(panes, *, draft=False):
         if (p.kind not in ('画面', '弹幕') or type(p.number) is not int or p.number < 1
                 or type(p.source) is not int or type(p.overlay) is not bool
                 or type(p.group) is not int or p.group < 0 or type(p.locked) is not bool
+                or type(p.follow_main) is not bool
                 or any(type(v) is not int for v in p.box)):
             return '格子数据无效'
-        if p.kind == '画面' and (p.source or p.overlay) or p.source and p.source not in videos:
+        if p.kind == '画面' and (p.source or p.overlay or p.follow_main) or p.source and p.source not in videos:
             return '弹幕来源无效'
         if not (0 <= x < r <= SIZE and 0 <= y < b <= SIZE):
             return '格子超出了画布'
@@ -311,7 +334,8 @@ def collapsed_slots(original, edited):
     result = []
     for p in edited:
         base = slots[p.kind, p.number]
-        result.append(replace(p, number=base.number, source=base.source, overlay=base.overlay, locked=base.locked))
+        result.append(replace(p, number=base.number, source=base.source, overlay=base.overlay,
+                              locked=base.locked, follow_main=base.follow_main))
     return result
 
 

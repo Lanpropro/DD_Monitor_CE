@@ -12,6 +12,7 @@ from .settings_pages import PAGE_INDEX
 class SettingsAutoSave(QObject):
     requested = Signal(dict)
     statusChanged = Signal(str, str)
+    closeRequested = Signal()
     closeReady = Signal(int)
 
     def __init__(self, dialog):
@@ -60,7 +61,7 @@ class SettingsAutoSave(QObject):
     def watch_page(self, index, page):
         if self.active:
             if hasattr(page, 'values'):
-                self.adopt('shortcuts' if index == 5 else 'settings', page.values())
+                self.adopt('shortcuts' if index == PAGE_INDEX['shortcuts'] else 'settings', page.values())
             if index == PAGE_INDEX['plugins']:
                 self.confirmed['enabled_plugins'] = self.snapshot()['enabled_plugins']
             self.watch(page)
@@ -174,6 +175,7 @@ class SettingsAutoSave(QObject):
     def request_close(self, result):
         if not self.active:
             return True
+        self.closeRequested.emit()
         self.action = None
         self.closing = None
         if self.pending is None and self.flush():

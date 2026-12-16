@@ -33,7 +33,10 @@ class SettingsDialog(SettingsWindow):
     updatesViewed = Signal(object)
     appearanceChanged = Signal(str)
     pageCreated = Signal(int, object)
+    navigationRequested = Signal(str, str, str)
     streamerQualityRequested = Signal(str, str)
+    medalsRequested = Signal(str)
+    medalsReady = Signal(str, dict, str)
     externalSettingsOpenRequested = Signal(object)
     """设置总窗口：左边选类别，右边改内容，不再弹二级菜单。"""
 
@@ -77,6 +80,7 @@ class SettingsDialog(SettingsWindow):
         from .settings_navigation import SettingsNavigation
         from .online_ui import AppUpdatePage
         self.navigation = SettingsNavigation(self.PAGES, self)
+        self.navigation.set_footer_icon(settings.get('app_icon_style'))
         self.nav = self.navigation.nav
         self.window_header.set_search(self.navigation.search)
         self.navigation.search.resultChosen.connect(self._open_search_result)
@@ -97,21 +101,34 @@ class SettingsDialog(SettingsWindow):
             from .settings_host_general import HostedGeneralPage
             self.general_page = HostedGeneralPage(settings)
         else:
-            self.general_page = GeneralSettingsPage(settings)
+            self.general_page = GeneralSettingsPage(settings, streamer_rooms=streamer_rooms)
+            viewing = self.general_page.viewing_options
+            viewing.medalsRequested.connect(self.medalsRequested)
+            self.medalsReady.connect(viewing.medalsReady)
+            self.navigationRequested.connect(self._navigate_setting)
+            interface = self.general_page.interface
+            interface.wheel_speed.currentIndexChanged.connect(
+                lambda: self.input_focus.set_wheel_speed(interface.wheel_speed.currentData()))
+            interface.card_layout.valueChanged.connect(lambda: self.set_material(self.settings()))
         # Build the expensive controls only when their page is first requested.
         # Keep the public page properties so callers and settings validation
         # still use the same controls and value normalization.
         from .data_settings import DataSettingsPage
         from .settings_diagnostics import DiagnosticsPage
         from .settings_streamer_defaults import StreamerDefaultsPage
+        self.guide_progress = {}
         self._page_factories = {
+            PAGE_INDEX['guide']: self._guide_page,
             PAGE_INDEX['diagnostics']: lambda: DiagnosticsPage(settings, self),
-            PAGE_INDEX['streamer_defaults']: lambda: StreamerDefaultsPage(settings, streamer_rooms or {}),
-            1: lambda: AppearanceSettingsPage(settings, skin_controller=getattr(parent, 'skin_controller', None)),
-            2: lambda: DanmakuSettingsPage(settings, streamer_rooms=streamer_rooms),
-            3: lambda: self._recording_settings_page(settings),
-            4: lambda: NotificationSettingsPage(settings),
-            5: lambda: ShortcutSettingsPage(self._initial_shortcuts, settings=settings),
+            PAGE_INDEX['playback']: lambda: self.general_page.playback,
+            PAGE_INDEX['wall']: lambda: self.general_page.wall,
+            PAGE_INDEX['streamer_defaults']: lambda: StreamerDefaultsPage(
+                settings, streamer_rooms or {}, following=self.general_page.following),
+            PAGE_INDEX['appearance']: lambda: AppearanceSettingsPage(settings, skin_controller=getattr(parent, 'skin_controller', None)),
+            PAGE_INDEX['danmaku']: lambda: DanmakuSettingsPage(settings, streamer_rooms=streamer_rooms),
+            PAGE_INDEX['recording']: lambda: self._recording_settings_page(settings),
+            PAGE_INDEX['notifications']: lambda: NotificationSettingsPage(settings),
+            PAGE_INDEX['shortcuts']: lambda: ShortcutSettingsPage(self._initial_shortcuts, settings=settings),
             PAGE_INDEX['tray']: lambda: TraySettingsPage(settings),
             PAGE_INDEX['plugins']: lambda: PluginSettingsPage(
                 plugin_manager, include_preview=bool(settings.get('plugin_preview_updates', False))),
@@ -120,6 +137,8 @@ class SettingsDialog(SettingsWindow):
                 settings, state_provider=getattr(parent, 'current_state', None)),
         }
         self._loaded_pages = {}
+        if not hosted:
+            self._add_setting_links('general', self.general_page)
         if preview:
             # The appearance thumbnail needs the real controls, without creating
             # update/download workers or reading an installation result.
@@ -160,6 +179,9 @@ class SettingsDialog(SettingsWindow):
 
         self.nav.currentRowChanged.connect(self._on_page_changed)
         self.nav.setCurrentRow(0)
+        if not hosted and settings.get('feature_marks'):
+            from .feature_mark_ui import bind_settings
+            bind_settings(self, settings['feature_marks'])
         self.nav.setFocus(Qt.OtherFocusReason)
         if preview:
             return
@@ -177,6 +199,10 @@ class SettingsDialog(SettingsWindow):
         elif self._compact_navigation_for_width:
             self._compact_navigation_for_width = False
             navigation.set_collapsed(False, animate=False)
+
+    def _guide_page(self):
+        from .settings_guide import GuidePage
+        return GuidePage(self, self.guide_progress, getattr(self.navigation, 'feature_marks', None))
 
     def _recording_settings_page(self, settings):
         page = RecordingSettingsPage(settings)
@@ -227,6 +253,7 @@ class SettingsDialog(SettingsWindow):
         index = PAGE_INDEX['recording']
         page = self._recording_settings_page(values)
         self._loaded_pages[index] = page
+        self._add_setting_links('recording', page)
         self.stack.insertWidget(index, page)
         if self.stack.currentWidget() is previous:
             self.stack.setCurrentWidget(page)
@@ -276,12 +303,12 @@ class SettingsDialog(SettingsWindow):
             self.stack.removeWidget(placeholder)
             self.stack.insertWidget(index, page)
             placeholder.deleteLater()
-            if index == 1:
+            self._add_setting_links(self.PAGES[index][0], page)
+            if index == PAGE_INDEX['appearance']:
+                page.app_icon_control.currentIndexChanged.connect(
+                    lambda: self.navigation.set_footer_icon(page.app_icon_control.currentData()))
                 page.modeChanged.connect(self.appearanceChanged)
-                page.materialChanged.connect(self.set_material)
-            elif index == PAGE_INDEX['shortcuts']:
-                speed = page.wheel_speed
-                speed.currentIndexChanged.connect(lambda index: self.input_focus.set_wheel_speed(speed.itemData(index)))
+                page.materialChanged.connect(self._preview_material)
             elif index == PAGE_INDEX['plugins'] and not self._preview_only:
                 from .online_ui import UpdateDot
                 from PySide6.QtWidgets import QTabBar
@@ -319,11 +346,11 @@ class SettingsDialog(SettingsWindow):
         if page is not None:
             page.receive_quality(room_id, token, options, error)
 
-    appearance_page = property(lambda self: self._page(1))
-    danmaku_page = property(lambda self: self._page(2))
-    recording_page = property(lambda self: self._page(3))
-    notification_page = property(lambda self: self._page(4))
-    shortcut_page = property(lambda self: self._page(5))
+    appearance_page = property(lambda self: self._page(PAGE_INDEX['appearance']))
+    danmaku_page = property(lambda self: self._page(PAGE_INDEX['danmaku']))
+    recording_page = property(lambda self: self._page(PAGE_INDEX['recording']))
+    notification_page = property(lambda self: self._page(PAGE_INDEX['notifications']))
+    shortcut_page = property(lambda self: self._page(PAGE_INDEX['shortcuts']))
     plugin_page = property(lambda self: self._page(PAGE_INDEX['plugins']))
     update_page = property(lambda self: self._page(PAGE_INDEX['updates']))
     data_page = property(lambda self: self._page(PAGE_INDEX['storage']))
@@ -415,6 +442,16 @@ class SettingsDialog(SettingsWindow):
                 page.setParent(self.parentWidget())
         super().done(result)
 
+    def _preview_material(self, values):
+        self.set_material({**values, 'settings_card_layout': self.property('settings_card_layout')})
+
+    def _navigate_setting(self, key, section, label):
+        self._open_search_result(PAGE_INDEX[key], section, label)
+
+    def _add_setting_links(self, key, page):
+        from .settings_navigation import add_setting_links
+        add_setting_links(key, page, self.navigationRequested)
+
     def _open_search_result(self, index, section, label):
         self.nav.setCurrentRow(index)
         self._reveal_search_result(index, section, label)
@@ -444,10 +481,15 @@ class SettingsDialog(SettingsWindow):
             self._update_save_button()
 
     def _reset_current(self) -> None:
-        page = self.general_page if self.stack.currentIndex() == 0 else self.stack.currentWidget()
-        if hasattr(page, "reset"):
+        key = self.PAGES[self.stack.currentIndex()][0]
+        page = self.stack.currentWidget()
+        if key in ('general', 'playback', 'wall', 'streamer_defaults'):
+            self.general_page.reset(key)
+        elif hasattr(page, "reset"):
             page.reset()
-            self.auto_save.flush()
+        else:
+            return
+        self.auto_save.flush()
 
     def settings(self) -> dict:
         values = dict(self._initial_settings)
@@ -456,8 +498,6 @@ class SettingsDialog(SettingsWindow):
             index = PAGE_INDEX[key]
             if index in self._loaded_pages:
                 values.update(self._loaded_pages[index].values())
-        if 5 in self._loaded_pages:
-            values.update(self._loaded_pages[5].settings_values())
         plugin = self._loaded_pages.get(PAGE_INDEX['plugins'])
         if plugin is not None and not self._preview_only:
             values.update(plugin.values())
@@ -467,7 +507,8 @@ class SettingsDialog(SettingsWindow):
         return values
 
     def shortcuts(self) -> dict:
-        return self._loaded_pages[5].values() if 5 in self._loaded_pages else dict(self._initial_shortcuts)
+        shortcuts = self._loaded_pages.get(PAGE_INDEX['shortcuts'])
+        return shortcuts.values() if shortcuts is not None else dict(self._initial_shortcuts)
 
     def enabled_plugins(self):
         if PAGE_INDEX['plugins'] in self._loaded_pages:

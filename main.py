@@ -77,7 +77,14 @@ if PROJ not in sys.path:
 from ddm import config           # noqa: E402
 
 try:
-    config.initialize_paths()
+    if not getattr(sys, 'frozen', False) and '--guide-accept' in sys.argv:
+        # 验收数据不经过日常版的位置登记与迁移，也不交给普通设置进程。
+        os.environ.pop('DDM_SETTINGS_PROCESS', None)
+        config.DATA_ROOT = os.path.join(PROJ, 'work', 'guide-profile')
+        config.CONFIG_PATH = os.path.join(config.DATA_ROOT, 'utils', 'config.json')
+        os.makedirs(os.path.dirname(config.CONFIG_PATH), exist_ok=True)
+    else:
+        config.initialize_paths()
 except (OSError, ValueError) as error:
     if __name__ == "__main__":
         import tempfile

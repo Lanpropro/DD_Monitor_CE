@@ -27,6 +27,245 @@ from ddm.ui import SettingsSurface
 APP = QApplication.instance() or QApplication([])
 
 
+class FeatureMarkTests(unittest.TestCase):
+    def test_read_scope_expiry_and_color_preferences(self):
+        from ddm.feature_marks import FeatureMarks, PAGES, TYPES, LIFETIME, BATCH
+        with patch('ddm.feature_marks.time', return_value=2000000):
+            marks = FeatureMarks(None, {})
+            self.assertEqual(marks.dots(PAGES['general']), [TYPES['new'][1], TYPES['changed'][1]])
+            self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1]])
+            self.assertNotIn('playback', PAGES)
+            self.assertNotIn('streamer_defaults', PAGES)
+            self.assertNotIn('wall', PAGES['wall'])
+            marks.seen('wall_outer_seamless')
+            self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1]])
+            marks.hidden.add('new')
+            marks.colors['changed'] = '#123456'
+            self.assertEqual(marks.dots(PAGES['wall']), [])
+            saved = marks.snapshot()
+            self.assertEqual(FeatureMarks(None, saved).snapshot(), saved)
+            old = FeatureMarks(None, dict(saved, batch='previous'))
+            self.assertFalse(old.read)
+            self.assertEqual(old.colors['changed'], '#123456')
+            self.assertEqual(old.hidden, {'new'})
+            self.assertEqual(old.snapshot()['batch'], BATCH)
+        with patch('ddm.feature_marks.time', return_value=2000000 + LIFETIME):
+            expired = FeatureMarks(None, saved)
+            self.assertFalse(expired.visible('wall_outer_seamless'))
+            expired.set_all(False)
+            self.assertFalse(expired.visible('wall_outer_seamless'))
+
+    def test_settings_labels_read_actions_and_autosave(self):
+        from ddm.feature_mark_ui import MarksOverlay
+        from ddm.feature_marks import FeatureMarks, PAGES
+        from ddm.settings_navigation import HelpButton
+        settings = dict(config.DEFAULT_SETTINGS, feature_marks=FeatureMarks(None, {}).snapshot(),
+                        bili_viewing_report=True, bili_viewing_scope='all')
+        dialog = SettingsDialog(settings, {}, preview=True)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.navigation.add_guide_entry(dialog)
+        self.addCleanup(dialog.deleteLater)
+        dialog.resize(1200, 800)
+        dialog.show()
+        APP.processEvents()
+        marks = dialog.navigation.feature_marks
+        changes = []
+        dialog.auto_save.requested.connect(changes.append)
+        dialog.auto_save.start()
+        self.assertFalse(marks.read)
+        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        self.assertFalse(marks.read)
+        dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
+        labels = {item.entries[0]: item for item in dialog.findChildren(MarksOverlay)}
+        self.assertEqual(set(labels), {'follow_chat', 'wall_outer_seamless', 'float_send', 'capture', 'scope', 'priority', 'task'})
+        self.assertEqual(labels['wall_outer_seamless'].parentWidget().text(), '外部无边界')
+        for overlay in labels.values():
+            self.assertTrue(overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
+        dialog.danmaku_page.float_send_bar.click()
+        self.assertFalse(labels['float_send'].isHidden())
+        self.assertFalse(marks.read)
+        dialog.nav.setCurrentRow(PAGE_INDEX['appearance'])
+        self.assertEqual(marks.read, {'float_send'})
+        dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
+        self.assertTrue(labels['float_send'].isHidden())
+        self.assertFalse(labels['capture'].isHidden())
+        dialog.danmaku_page.obs_capture.click()
+        self.assertTrue(marks.dots(PAGES['danmaku']))
+        dialog.nav.setCurrentRow(PAGE_INDEX['appearance'])
+        self.assertFalse(marks.dots(PAGES['danmaku']))
+        self.assertFalse(any(b.text() == '全部已读' for b in dialog.appearance_page.findChildren(QPushButton)))
+        dialog.guide_progress = {'step': 'drag'}
+        dialog.findChild(HelpButton).click()
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX['guide'])
+        self.assertNotIn('guide', marks.read)
+        self.assertTrue(marks.dots(PAGES['general']))
+        recent = ' '.join(label.text() for label in dialog.stack.currentWidget().findChildren(QLabel))
+        for section in ('播放与声音', '画面墙', '关注与监控', '内部无边界', '外部无边界'):
+            self.assertIn(section, recent)
+        actions = {b.text(): b for b in dialog.stack.currentWidget().findChildren(QPushButton)}
+        self.assertTrue({'继续上次', '从头观看', '快速设置'} <= set(actions))
+        from ddm.ui import ToggleSwitch
+        guide = dialog.stack.currentWidget()
+        switch = guide.findChildren(ToggleSwitch)[0]
+        switch.click()
+        self.assertIn('new', marks.hidden)
+        self.assertTrue(labels['priority'].isHidden())
+        actions['恢复默认'].click()
+        self.assertNotIn('new', marks.hidden)
+        self.assertTrue(switch.isChecked())
+        self.assertTrue(labels['float_send'].isHidden())
+        actions['全部已读'].click()
+        self.assertFalse(marks.dots(PAGES['general']))
+        QTest.qWait(2100)
+        dialog.auto_save.acknowledge()
+        actions['重置已读'].click()
+        self.assertTrue(marks.dots(PAGES['general']))
+        dialog.auto_save.flush()
+        dialog.auto_save.acknowledge()
+        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        self.assertFalse(marks.read)
+        dialog.findChild(HelpButton).click()
+        QTest.qWait(2100)
+        self.assertNotIn('guide', marks.read)
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        self.assertNotIn('guide', marks.read)
+        self.assertIn('guide', changes[-1]['settings']['feature_marks']['read'])
+        dialog.auto_save.acknowledge()
+        self.assertFalse(dialog.isVisible())
+        self.assertIn('guide', marks.read)
+        self.assertNotIn('guide', settings['feature_marks']['read'])
+
+    def test_settings_dwell_only_reads_the_current_visible_page(self):
+        from ddm.feature_marks import FeatureMarks, PAGES
+        from ddm.feature_mark_ui import MarksOverlay
+        settings = dict(config.DEFAULT_SETTINGS, feature_marks=FeatureMarks(None, {}).snapshot(),
+                        bili_viewing_report=True, bili_viewing_scope='all')
+        dialog = SettingsDialog(settings, {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.show()
+        marks = dialog.navigation.feature_marks
+        self.assertTrue(marks.dots(PAGES['general']))
+        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        dialog.hide()
+        QTest.qWait(2100)
+        self.assertFalse(marks.read)
+        dialog.nav.setCurrentRow(PAGE_INDEX['general'])
+        dialog.show()
+        before = dialog.settings()
+        QTest.qWait(2100)
+        self.assertEqual(dialog.settings(), before)
+        self.assertFalse(marks.read)
+        self.assertTrue(all(not b.isHidden() for b in dialog.general_page.findChildren(MarksOverlay)
+                            if b.entries[0] in PAGES['general']))
+        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        self.assertEqual(marks.read, set(PAGES['general']))
+        self.assertFalse(marks.dots(PAGES['general']))
+        self.assertTrue(marks.dots(PAGES['wall']))
+        self.assertTrue(all(b.isHidden() for b in dialog.general_page.findChildren(MarksOverlay)
+                            if b.entries[0] in PAGES['general']))
+        self.assertEqual(dialog.settings(), dict(before, feature_marks=marks.snapshot()))
+        dialog.general_page._checks['wall_outer_seamless'].click()
+        self.assertTrue(marks.visible('wall_outer_seamless'))
+        dialog.nav.setCurrentRow(PAGE_INDEX['playback'])
+        self.assertFalse(marks.visible('wall_outer_seamless'))
+        self.assertTrue(marks.visible('follow_chat'))
+        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        QTest.qWait(2100)
+        self.assertTrue(marks.dots(PAGES['wall']))
+        dialog.close()
+        self.assertFalse(marks.dots(PAGES['wall']))
+        self.assertTrue(marks.dots(PAGES['danmaku']))
+
+    def test_quick_click_close_excludes_time_waiting_for_save(self):
+        from ddm.feature_marks import FeatureMarks
+        settings = dict(config.DEFAULT_SETTINGS, feature_marks=FeatureMarks(None, {}).snapshot())
+        dialog = SettingsDialog(settings, {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.show()
+        dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
+        dialog.auto_save.start()
+        changes = []
+        dialog.auto_save.requested.connect(changes.append)
+        dialog.danmaku_page.float_send_bar.click()
+        dialog.auto_save.flush()
+        self.assertNotIn('feature_marks', changes[0]['settings'])
+        dialog.reject()
+        QTest.qWait(2100)
+        dialog.auto_save.acknowledge()
+        self.assertEqual(changes[-1]['settings']['feature_marks']['read'], ['float_send'])
+        self.assertFalse(dialog.navigation.feature_marks.read)
+        dialog.auto_save.acknowledge()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(dialog.navigation.feature_marks.read, {'float_send'})
+
+    def test_layout_dwell_does_not_apply_a_preset(self):
+        from ddm.feature_mark_ui import mark_layout
+        from ddm.feature_marks import FeatureMarks, LAYOUTS
+        from ddm.layout_picker import LayoutPicker
+        from ddm.layouts import CUSTOM_GRID_GROUP
+        parent = QWidget()
+        self.addCleanup(parent.deleteLater)
+        marks = FeatureMarks(parent, {})
+        picker = LayoutPicker('1x1', parent)
+        picker.setAttribute(Qt.WA_DontShowOnScreen)
+        chosen = []
+        picker.chosen.connect(chosen.append)
+        mark_layout(picker, marks)
+        picker.show()
+        normal = picker.group()
+        picker.set_group(CUSTOM_GRID_GROUP)
+        picker.set_group(normal)
+        QTest.qWait(1100)
+        self.assertFalse(marks.read)
+        picker.set_group(CUSTOM_GRID_GROUP)
+        self.assertEqual(marks.read, {'grouping'})
+        QTest.qWait(1100)
+        self.assertTrue(marks.dots(LAYOUTS))
+        picker.set_group(normal)
+        self.assertFalse(marks.dots(LAYOUTS))
+        self.assertFalse(chosen)
+        marks.set_all(False)
+        picker.set_group(CUSTOM_GRID_GROUP)
+        other = next(key for key in picker.card_ids() if key.startswith('custom_grid') and key != 'custom_grid16_169')
+        picker.chosen.emit(other)
+        self.assertFalse(marks.read)
+        picker.close()
+        self.assertFalse(marks.dots(LAYOUTS))
+
+    def test_wall_entry_marks_do_not_consume_clicks(self):
+        from ddm.feature_mark_ui import MarksOverlay, mark_layout, mark_notice
+        from ddm.feature_marks import FeatureMarks, LAYOUTS
+        from ddm.layout_picker import LayoutPicker
+        parent = QWidget()
+        self.addCleanup(parent.deleteLater)
+        marks = parent.feature_marks = FeatureMarks(parent, {})
+        picker = LayoutPicker('1x1', parent)
+        mark_layout(picker, marks)
+        cards = {o.entries[0]: o.parentWidget() for o in picker.findChildren(MarksOverlay)}
+        self.assertEqual(set(cards), {'custom_grid16_169'})
+        self.assertNotIn('grouping', marks.read)
+        chosen = []
+        picker.chosen.connect(chosen.append)
+        picker.setAttribute(Qt.WA_DontShowOnScreen)
+        from ddm.layouts import CUSTOM_GRID_GROUP
+        picker.set_group(CUSTOM_GRID_GROUP)
+        picker.show()
+        cards['custom_grid16_169'].click()
+        self.assertEqual(chosen, ['custom_grid16_169'])
+        self.assertTrue({'custom_grid16_169', 'grouping'} <= marks.read)
+        self.assertFalse(marks.dots(LAYOUTS))
+        action = QPushButton('替换', parent)
+        mark_notice(action, parent, 'live')
+        mark_notice(action, parent, 'announcement')
+        action.click()
+        self.assertIn('announcement', marks.read)
+        self.assertNotIn('replace', marks.read)
+
+
 class SettingsNavigationTests(unittest.TestCase):
     def setUp(self):
         self.dialog = SettingsDialog(dict(config.DEFAULT_SETTINGS), {}, preview=True)
@@ -52,25 +291,38 @@ class SettingsNavigationTests(unittest.TestCase):
 
     def test_search_lists_settings_and_keeps_categories_and_pages_lazy(self):
         nav = self.dialog.nav
-        self.assertEqual(nav.count(), 12)
+        self.assertEqual(nav.count(), 15)
+        self.assertTrue(nav.item(PAGE_INDEX['guide']).isHidden())
         self.assertEqual(nav.item(PAGE_INDEX['diagnostics']).data(Qt.UserRole), "diagnostics")
         self.assertFalse(self.dialog._loaded_pages)
         self.assertEqual([nav.item(i).data(Qt.UserRole) for i in range(nav.count())],
                          [key for key, _label in self.dialog.PAGES])
         search = self.navigation.search
         search.setFocus()
+        search.setText('功能标记')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole), (PAGE_INDEX['guide'], '功能标记', '功能标记'))
         search.setText('防')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
-                         (PAGE_INDEX['general'], '播放与声音', '防熄屏'))
+                         (PAGE_INDEX['general'], '窗口与托盘', '防熄屏'))
+        search.setText('无边界布局')
+        self.assertEqual([search.results.item(i).data(Qt.UserRole) for i in range(2)],
+                         [(PAGE_INDEX['wall'], '画面显示', label) for label in ('内部无边界', '外部无边界')])
         search.setText('视频适应')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
-                         (PAGE_INDEX['general'], '播放与声音', '视频适应'))
-        search.setText('B 站观看时长上报')
+                         (PAGE_INDEX['wall'], '画面显示', '视频适应'))
+        for term in ('B 站观看时长上报', 'B站亲密度任务'):
+            search.setText(term)
+            self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                             (PAGE_INDEX['general'], 'B 站直播', 'B站亲密度任务'))
+        search.setText('即将完成优先')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
-                         (PAGE_INDEX['general'], '播放与声音', 'B 站观看时长上报'))
+                         (PAGE_INDEX['general'], 'B 站直播', '基础顺序'))
         search.setText('观看时长上报范围')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
-                         (PAGE_INDEX['general'], '播放与声音', '观看时长上报范围'))
+                         (PAGE_INDEX['general'], 'B 站直播', '观看时长上报范围'))
+        search.setText('发送栏')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['danmaku'], '弹幕浮窗', '浮窗弹幕发送栏'))
         search.setText('最低直播荣耀等级')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['danmaku'], '屏蔽管理', '最低直播荣耀等级'))
@@ -80,12 +332,12 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertIn('视频码率', search.results.item(0).text())
         self.assertIn('录制 › 本体录制与编码', search.results.item(0).text())
         self.assertFalse(self.dialog._loaded_pages)
-        self.assertTrue(all(not nav.isRowHidden(i) for i in range(nav.count())))
+        self.assertEqual([i for i in range(nav.count()) if nav.isRowHidden(i)], [PAGE_INDEX['guide']])
         QTest.keyClick(search.completer().popup(), Qt.Key_Return)
         APP.processEvents()
-        self.assertEqual(nav.currentRow(), 3)
-        self.assertEqual(self.dialog.stack.currentIndex(), 3)
-        self.assertEqual(list(self.dialog._loaded_pages), [3])
+        self.assertEqual(nav.currentRow(), PAGE_INDEX['recording'])
+        self.assertEqual(self.dialog.stack.currentIndex(), PAGE_INDEX['recording'])
+        self.assertEqual(list(self.dialog._loaded_pages), [PAGE_INDEX['recording']])
         self.assertEqual(search.text(), '')
         search.setFocus()
         search.setText('no-such-setting')
@@ -94,15 +346,66 @@ class SettingsNavigationTests(unittest.TestCase):
         QTest.keyClick(search.completer().popup(), Qt.Key_Escape)
         QTest.mouseClick(self.navigation.rail_button, Qt.LeftButton)
         self.assertTrue(self.navigation.search.isVisible())
-        self.assertTrue(all(not nav.isRowHidden(i) for i in range(nav.count())))
+        self.assertEqual([i for i in range(nav.count()) if nav.isRowHidden(i)], [PAGE_INDEX['guide']])
         self.assertEqual(self.navigation.width(), SettingsNavigation.COMPACT_WIDTH)
-        self.assertEqual(nav.item(3).toolTip(), '录制')
+        self.assertEqual(nav.item(PAGE_INDEX['recording']).toolTip(), '录制')
         nav.item(PAGE_INDEX['updates']).setData(Qt.UserRole+1, True)
         self.assertTrue(nav.item(PAGE_INDEX['updates']).data(Qt.UserRole+1))
         self.assertFalse(self.navigation.grab().isNull())
-        nav.setCurrentRow(2)
+        nav.setCurrentRow(PAGE_INDEX['danmaku'])
         self.assertEqual(self.dialog.stack.currentWidget(), self.dialog.danmaku_page)
         self.assertTrue(self.navigation.collapsed)
+
+    def test_category_links_search_and_audio_edits(self):
+        from ddm.settings_navigation import LINKS
+        from ddm.ui import ActionButton
+        dialog = self.dialog
+        dialog.auto_save.start()
+        changes = []
+        dialog.auto_save.requested.connect(changes.append)
+        for source, links in LINKS.items():
+            for card, caption, destination, _section, _label in links:
+                dialog.nav.setCurrentRow(PAGE_INDEX[source])
+                page = dialog.general_page if source == 'general' else dialog.stack.currentWidget()
+                section = page.sections.section(card)
+                button = section.findChild(ActionButton, 'SettingsRelatedAction')
+                title = next(item for item in section.findChildren(QLabel) if item.buddy() is button)
+                action = '管理菜单' if destination == 'tray' else '前往' + dialog.PAGES[PAGE_INDEX[destination]][1]
+                self.assertEqual(title.text(), caption)
+                self.assertEqual(button.text(), action)
+                self.assertEqual(button.accessibleName(), f'{caption}，{action}')
+                dialog.stack.finish_transition()
+                for width in (780, 1320):
+                    dialog.resize(width, 780)
+                    APP.processEvents()
+                    divider = section.findChild(QWidget, 'SettingsRelatedDivider')
+                    self.assertTrue(button.isVisible() and title.isVisible())
+                    self.assertLess(divider.geometry().bottom(), title.y())
+                    self.assertEqual(title.x(), divider.x())
+                    self.assertLess(title.geometry().right(), button.x())
+                    self.assertEqual(button.geometry().right(), divider.geometry().right())
+                    self.assertTrue(section.rect().contains(button.geometry()))
+                    self.assertGreaterEqual(button.width(), button.sizeHint().width())
+                button.click()
+                APP.processEvents()
+                self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX[destination])
+        dialog.auto_save.flush()
+        self.assertFalse(changes)
+        dialog.nav.setCurrentRow(PAGE_INDEX['playback'])
+        dialog.general_page.normalization_editor.controls['hold'].setValue(4.5)
+        dialog.auto_save.flush()
+        self.assertEqual(changes[-1]['settings']['volume_normalization_curve']['hold'], 4.5)
+        self.assertTrue(dialog.general_page.normalization_editor.isVisible())
+        dialog.nav.setCurrentRow(PAGE_INDEX['general'])
+        dialog._reset_current()
+        self.assertEqual(dialog.settings()['volume_normalization_curve']['hold'], 4.5)
+
+    def test_search_legacy_audio_name(self):
+        search = self.navigation.search
+        search.setFocus()
+        search.setText('全屏独享')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                         (PAGE_INDEX['playback'], '默认声音', '全屏时独享声音'))
 
     def test_search_scrolls_to_the_item_on_the_current_page(self):
         search = self.navigation.search
@@ -113,7 +416,7 @@ class SettingsNavigationTests(unittest.TestCase):
         search.setText('隐藏后暂停播放')
         self.assertEqual(search.results.rowCount(), 1)
         result = search.results.item(0)
-        self.assertIn('菜单管理 › 关闭与托盘', result.text())
+        self.assertIn('常规 › 窗口与托盘', result.text())
         menu_target = result.data(Qt.UserRole)
         for query in ('导入备份', '导出设置与关注'):
             search.setText(query)
@@ -149,15 +452,21 @@ class SettingsNavigationTests(unittest.TestCase):
         search.setText('zi dong zhui zhen')
         row = next(search.results.item(i) for i in range(search.results.rowCount())
                    if search.results.item(i).text().startswith('B 站直播默认开启自动追帧'))
-        self.assertIn('常规 › 播放与声音', row.text())
+        self.assertIn('播放与声音 › 播放与解码', row.text())
         search.completer().popup().setCurrentIndex(search.completer().completionModel().index(row.row(), 0))
         QTest.keyClick(search.completer().popup(), Qt.Key_Return)
-        QTest.qWait(30)
+        deadline = QDeadlineTimer(1500)
         catchup = self.dialog.general_page._checks['bili_live_catchup']
-        self.assertTrue(scroll.viewport().rect().contains(catchup.mapTo(scroll.viewport(), catchup.rect().center())))
+        viewport = self.dialog.general_page.playback.viewport()
+        while not deadline.hasExpired():
+            if catchup.isVisible() and viewport.rect().contains(catchup.mapTo(viewport, catchup.rect().center())):
+                break
+            QTest.qWait(20)
+        self.assertEqual(self.dialog.nav.currentRow(), PAGE_INDEX['playback'])
+        self.assertTrue(viewport.rect().contains(catchup.mapTo(viewport, catchup.rect().center())))
         self.assertFalse(catchup.isChecked())
 
-        self.dialog._open_search_result(PAGE_INDEX['general'], '播放与声音', '防熄屏')
+        self.dialog._open_search_result(PAGE_INDEX['general'], '窗口与托盘', '防熄屏')
         QTest.qWait(80)
         toggle = self.dialog.general_page._checks['keep_screen_awake']
         viewport = scroll.viewport()
@@ -165,10 +474,9 @@ class SettingsNavigationTests(unittest.TestCase):
 
         self.dialog._open_search_result(*menu_target)
         QTest.qWait(80)
-        self.assertEqual(self.dialog.nav.currentItem().text(), '菜单管理')
-        page = self.dialog.stack.currentWidget()
-        viewport = page.scroll.viewport()
-        toggle = page.pause_playback
+        self.assertEqual(self.dialog.nav.currentItem().text(), '常规')
+        viewport = scroll.viewport()
+        toggle = self.dialog.general_page.window_options.pause_playback
         self.assertTrue(viewport.rect().contains(toggle.mapTo(viewport, toggle.rect().center())))
 
     def test_streamer_cards_keep_two_native_configs_and_split_display_groups(self):
@@ -192,12 +500,12 @@ class SettingsNavigationTests(unittest.TestCase):
         dialog.streamerQualityRequested.connect(
             lambda key, token: dialog.receive_streamer_quality(key, token, options[key], ''))
         page_index = PAGE_INDEX['streamer_defaults']
-        self.assertEqual(page_index, PAGE_INDEX['shortcuts'] + 1)
-        self.assertEqual(dialog.nav.item(page_index).text(), '主播监控')
-        self.assertEqual(dialog.navigation.heading(PAGE_INDEX['danmaku']), '观看与互动')
+        self.assertEqual(page_index, PAGE_INDEX['recording'] + 1)
+        self.assertEqual(dialog.nav.item(page_index).text(), '关注与监控')
+        self.assertEqual(dialog.navigation.heading(PAGE_INDEX['playback']), '观看体验')
         self.assertLess(PAGE_INDEX['danmaku'], page_index)
         self.assertLess(page_index, PAGE_INDEX['tray'])
-        self.assertIsNone(dialog.navigation.heading(page_index))
+        self.assertEqual(dialog.navigation.heading(page_index), '管理与操作')
         dialog.nav.setCurrentRow(page_index)
         page = dialog.stack.currentWidget()
         self.assertFalse(page.cards)
@@ -647,7 +955,7 @@ class SettingsNavigationTests(unittest.TestCase):
         page.show()
         card = page.cards[('1001',)]
         header = page.scroll.widget().layout().itemAt(0).layout()
-        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['主播监控'])
+        self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['关注与监控'])
         self.assertEqual(page.merge.toolTip(), '未选头像时编辑整组，选中后单独编辑。')
         self.assertEqual(card.monitor_live.toolTip(), '关闭后暂停 Windows 开播通知及后续自动录制，保留设置。')
         self.assertEqual(card.windows_notice.toolTip(), '自动开录、确认下播或计划结束时通知。')
@@ -814,6 +1122,8 @@ class SettingsNavigationTests(unittest.TestCase):
     def test_streamer_removal_notice_matches_settings_card_material(self, native_blur):
         self.dialog.nav.setCurrentRow(PAGE_INDEX['streamer_defaults'])
         page = self.dialog.stack.currentWidget()
+        # Compare the material over an empty backdrop before adding the blur marker.
+        self.dialog.general_page.following.hide()
         notice = page.undo_notice
         notice.present({'1001': {'name': '主播甲'}, '1002': {'name': '主播乙'}})
         reference = SettingsSurface(page)
@@ -872,7 +1182,7 @@ class SettingsNavigationTests(unittest.TestCase):
         button = self.navigation.rail_button
         self.assertTrue(button.isVisible())
         self.assertEqual(button.accessibleName(), '收起设置分类')
-        self.dialog.nav.setCurrentRow(3)
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['recording'])
         page = self.dialog.recording_page
         page.directory.setText('offline-recording-draft')
         before = page.values()
@@ -881,7 +1191,7 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertTrue(button.isVisible())
         self.assertEqual(button.kind, 'expand')
         self.assertEqual(button.accessibleName(), '展开设置分类')
-        self.assertEqual(self.dialog.nav.currentRow(), 3)
+        self.assertEqual(self.dialog.nav.currentRow(), PAGE_INDEX['recording'])
         self.assertEqual(page.values(), before)
         QTest.mouseClick(button, Qt.LeftButton)
         self.assertFalse(self.navigation.collapsed)

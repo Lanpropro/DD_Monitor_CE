@@ -208,7 +208,9 @@ def check_controls(app):
                 menu.actions()[-1].trigger()
                 advanced.assert_called_once_with("danmaku")
             def inspect_settings(dialog):
-                assert dialog.nav.currentRow() == 2
+                assert dialog.nav.currentRow() == dialog.PAGE_INDEX['danmaku']
+                assert dialog.stack.currentWidget() is dialog.danmaku_page
+                assert not dialog.danmaku_page.float_send_bar.isChecked()
                 return QDialog.Rejected
             with patch("ddm.app.SettingsDialog.exec", inspect_settings):
                 assert window.open_settings("danmaku") is False
@@ -326,7 +328,7 @@ def check_overlay_mask(app):
         image = layer.set_group_mask.call_args.args[1]
         title = tile.title_badge
         title_origin = overlay.mapFromGlobal(title.mapToGlobal(QPoint()))
-        material = 255 - theme.VIDEO_CONTROL_BACKING[-1]
+        material = 255 - theme.VIDEO_TITLE_BACKING[-1]
         assert alpha(image, title_origin + QPoint(title.width() // 2, 3)) == material
         assert alpha(image, title_origin + QPoint(title.width() - 2, 1)) == 255
         # At least some of the opaque glyph strokes still cover the comments.
@@ -342,7 +344,7 @@ def check_overlay_mask(app):
         time_origin = overlay.mapFromGlobal(tile.time_badge.mapToGlobal(QPoint()))
         width = tile.time_badge.width()
         image = layer.set_group_mask.call_args.args[1]
-        assert alpha(image, time_origin + QPoint(width // 2, 3)) == material
+        assert alpha(image, time_origin + QPoint(width // 2, 3)) == 255 - theme.VIDEO_CONTROL_BACKING[-1]
         with patch('ddm.tile_state.time.time', return_value=10800):
             tile._refresh_elapsed()
         assert tile.time_badge.width() == width, 'This check needs equally wide timestamps'
@@ -568,6 +570,7 @@ def check_independent_settings(app):
 
 def check_recording_subscriptions():
     panes = MagicMock()
+    panes.sources.refresh.return_value = False  # No bound panes changed in this recording fixture.
     panes.rendered.return_value = []
     panes.all_panels.return_value = []
     panes.floating = []

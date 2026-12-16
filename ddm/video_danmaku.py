@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 from . import config, motion, theme
 from .danmaku_content import content_runs, scaled_emoticon_height
 from .danmaku_raster import CommentRaster, CommentRasterJob
-from .images import AvatarLoader
+from .image_workers import ChatImageRequests
 from .badge_surface import BadgeSurface
 from .super_chat_avatar import SuperChatAvatar, paint_sc_avatar
 from .super_chat_animation import SuperChatPresentation
@@ -115,7 +115,7 @@ class VideoDanmaku(BadgeSurface):
         self.super_chat_overlay.dismissed.connect(self.superChatDismissed)
         self.super_chat_overlay.settingsChanged.connect(self.superChatSettingsChanged)
         self._images = {}
-        self._emoticon_loaders = {}
+        self.emoticons = ChatImageRequests(self, 'emoticons', self._on_emoticon_loaded)
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(16)
@@ -216,7 +216,8 @@ class VideoDanmaku(BadgeSurface):
                     and QApplication.activeModalWidget() is None and not QApplication.mouseButtons())
         if eligible and tile is not None:
             widgets = tuple(getattr(tile, name, None)
-                            for name in ('controls', 'stream_badge', 'title_badge'))
+                            for name in ('controls', 'stream_badge', 'title_badge',
+                                         'intimacy_bar'))
             if bottom is not None and bottom.isVisible() and bottom.windowOpacity() > 0:
                 widgets += (bottom,)
             occluders = self.surface_control.windowed_occluders
@@ -308,7 +309,7 @@ class VideoDanmaku(BadgeSurface):
         self._sync_visible()
 
     def set_native_video(self, native: bool, *, allow_quick: bool = True, per_pixel: bool = False) -> None:
-        """Select the backing surface before the overlay is first shown."""
+        """Select the backing surface with motion stopped."""
         was_quick = self._quick_requested
         self.native_video = bool(native)
         self.native_alpha = per_pixel and self._native_layered()
@@ -350,6 +351,7 @@ class VideoDanmaku(BadgeSurface):
             else:
                 self.super_chat_overlay.raise_()
         self._set_quick_active()
+        self.surface_control.sync_composition()
         if self.paused:
             self._stop_timer()
         elif self.comments and self.isVisible():
@@ -472,11 +474,7 @@ class VideoDanmaku(BadgeSurface):
         if lane is None:
             return False  # 满轨道时丢弃，不积压过时的弹幕。
         if self._quick_requested and self._quick_layer is None:
-            tile = self.parentWidget()
-            wall = tile.parentWidget() if tile is not None else None
-            ensure_layer = getattr(wall, "ensure_quick_danmaku_layer", None)
-            if ensure_layer is not None:
-                self.attach_quick_layer(ensure_layer())
+            self.surface_control.ensure_quick_layer()
         comment = _Comment(image, float(self.width()), lane, speed, text, color, runs,
                            self_sent=self_sent, message=str(event.get('text') or ''), event=dict(event))
         comment.raster_key = key
@@ -487,6 +485,7 @@ class VideoDanmaku(BadgeSurface):
                 lane * self.lane_height(), width,
                 image.height() / image.devicePixelRatioF(), speed)
         self.comments.append(comment)
+        self.surface_control.sync_composition()
         if self._quick_layer is not None and self._quick_group is not None:
             if not self.isVisible():
                 self._quick_layer.set_group_visible(self._quick_group, False)
@@ -541,6 +540,7 @@ class VideoDanmaku(BadgeSurface):
         self.update()
 
     def clear_comments(self) -> None:
+        self.emoticons.cancel()
         self._set_hover(None)
         self._comment_resize_timer.stop()
         self._stop_timer()
@@ -634,7 +634,8 @@ class VideoDanmaku(BadgeSurface):
         return max(0., perf_counter() - self._last_tick) if self.timer.isActive() and not self.paused else 0.
 
     def _quick_animated(self) -> bool:
-        return self._quick_layer is not None and self._quick_layer.render_thread_animation
+        return (self.surface_control.composition is not None or
+                (self._quick_layer is not None and self._quick_layer.render_thread_animation))
 
     def _stop_timer(self) -> None:
         self.timer.stop()
@@ -674,12 +675,14 @@ class VideoDanmaku(BadgeSurface):
                     self._set_separation(front)
         self._poll_hover()
         self._set_quick_active()
-        if bottom and self._quick_layer is None:
+        self.surface_control.sync_composition()
+        if bottom and self._quick_layer is None and self.surface_control.composition is None:
             self.raster_control.queue_motion_update(QRect(0, 0, self.width(), min(self.height(), bottom)))
         if not self.comments:
             self._stop_timer()
 
     def clear(self) -> None:
+        self.emoticons.cancel()
         self._set_hover(None)
         self._stop_timer()
         self.comments.clear()
@@ -701,11 +704,14 @@ class VideoDanmaku(BadgeSurface):
             self._schedule_layered_paint()
             return
         rect = event.rect()
+        self.surface_control.sync_composition()
         painter = QPainter(self)
         if self._native_layered():
             painter.fillRect(rect, self.COLOR_KEY)
         else:
             painter.setOpacity(int(self.settings.get("video_danmaku_opacity") or 80) / 100)
+        if self.surface_control.composition is not None:
+            return
         if self._quick_layer is not None and self._quick_group is not None:
             return
         self._draw_comments(painter, rect)
@@ -819,6 +825,7 @@ class VideoDanmaku(BadgeSurface):
         if self._quick_animated() and self.timer.isActive():
             self._tick()
         self._stop_timer()
+        self.surface_control.close_composition()
         if self._quick_layer is not None and self._quick_group is not None:
             self._quick_layer.set_group_visible(self._quick_group, False)
         if self.sc_independent:

@@ -40,9 +40,11 @@ def huya_fixture(text="直播测试", name="测试用户"):
 
 
 def douyin_fixture(method="WebcastChatMessage", text="直播测试", name="测试用户", compressed=True, mid=0, uid=0,
-                   rich=b""):
+                   rich=b"", common_mid=0):
     user = dm.proto_field(3, name) + (dm.proto_field(1, uid) if uid else b"")
     chat = dm.proto_field(2, user) + dm.proto_field(5 if method == "WebcastEmojiChatMessage" else 3, text) + rich
+    if common_mid:
+        chat += dm.proto_field(1, dm.proto_field(2, common_mid))
     message = dm.proto_field(1, method) + dm.proto_field(2, chat) + (dm.proto_field(3, mid) if mid else b"")
     response = dm.proto_field(1, message) + dm.proto_field(5, "seq:42") + dm.proto_field(9, 1)
     return dm.proto_field(2, 999) + dm.proto_field(8, gzip.compress(response) if compressed else response)
@@ -183,6 +185,12 @@ def check_protocols():
             assert ack == bytes.fromhex("10e7073a0361636b42067365713a3432")
     event = dm.douyin_events(douyin_fixture(mid=7560000000000000123, uid=42))[1][0]
     assert event["message_id"] == "7560000000000000123" and event["uid"] == "42"
+    for method in ("WebcastChatMessage", "WebcastEmojiChatMessage"):
+        inner = 7560000000000000124
+        for outer in (inner - 1, 0, b"invalid"):
+            event, = dm.douyin_events(douyin_fixture(method, mid=outer, common_mid=inner))[1]
+            assert event["message_id"] == str(inner - 1 if outer == inner - 1 else inner)
+            assert event["common_message_id"] == str(inner)
     assert dm.douyin_events(douyin_fixture("WebcastRoomUserSeqMessage"))[1] == []
     assert dm.douyin_events(dm.proto_field(7, "hb")) == (False, [], None)
     assert dm.proto_fields(bytes.fromhex("08011201611201621901000000000000002d01000000")) == {
@@ -461,6 +469,43 @@ class FakeClient(QThread):
         self.stopped = True
 
 
+class EchoClient(FakeClient):
+    local_echo = Signal(dict)
+
+
+def check_own_echo(window, client, panel, tile):
+    echo = dict(kind="danmaku", uname="本人", uid="42", self_sent=True, text="本人测试",
+                message_id="101", delivery="send_receipt")
+    broadcast = dict(kind="danmaku", uname="本人", uid="42", self_sent=True, text="本人测试",
+                     message_id="201", common_message_id="101")
+    with (patch.object(window.wall_replay, "record_comment") as record,
+          patch.object(window.plugins, "emit") as publish,
+          patch.object(tile.video_danmaku, "add_event") as overlay):
+        client.local_echo.emit(dict(echo, text="广告"))
+        client.local_echo.emit(dict(echo, message_id=""))
+        client.local_echo.emit(echo)
+        client.local_echo.emit(echo)
+        assert panel.body.toPlainText().count("本人测试") == 1 and overlay.call_count == 1
+        assert overlay.call_args.args[0]["room_id"] == panel._linked_room_id
+        assert overlay.call_args.args[0]["self_sent"]
+        record.assert_not_called()
+        publish.assert_not_called()
+        client.message.emit(broadcast)
+        assert panel.body.toPlainText().count("本人测试") == 1 and overlay.call_count == 1
+        record.assert_called_once()
+        publish.assert_called_once()
+        assert publish.call_args.kwargs["message"]["message_id"] == "201"
+        # 广播先到、连续同文、外层 ID 匹配、其他用户同文。
+        client.message.emit(dict(broadcast, message_id="202", common_message_id="102"))
+        client.local_echo.emit(dict(echo, message_id="202"))
+        client.local_echo.emit(dict(echo, message_id="203"))
+        client.message.emit(dict(broadcast, message_id="203", common_message_id="103"))
+        client.message.emit(dict(broadcast, uid="43", self_sent=False))
+        assert panel.body.toPlainText().count("本人测试") == 4 and overlay.call_count == 4
+        assert record.call_count == publish.call_count == 4
+    print("PASS: local echo only in panel and overlay, dual-ID deduplication and broadcast-only exports")
+
+
 def check_window(app):
     with patch("ddm.app.QTimer.singleShot"):
         window = MainWindow([], [], state={"plugins_enabled": ["domestic_live"], "settings": {
@@ -471,7 +516,7 @@ def check_window(app):
         for kind in ("huya", "douyu", "douyin"):
             previous = window._danmaku
             platform = window.plugins.platforms[kind]
-            client = FakeClient(kind + ":123", window)
+            client = EchoClient("douyin:456", window) if kind == "douyin" else FakeClient(kind + ":123", window)
             clients.append(client)
             with patch.object(platform, "danmaku_client", return_value=client) as factory:
                 tile.set_room({"room_id": kind + ":123", "uname": kind, "platform": kind, "live": True})
@@ -488,6 +533,7 @@ def check_window(app):
             client.message.emit({"kind": "danmaku", "uname": "平台用户", "text": kind + " 正常消息"})
             client.message.emit({"kind": "danmaku", "uname": "平台用户", "text": "广告"})
             assert kind + " 正常消息" in panel.body.toPlainText() and "广告" not in panel.body.toPlainText()
+        check_own_echo(window, clients[-1], panel, tile)
         window.show()
         window.resize(520, 1000)
         app.processEvents()
@@ -497,6 +543,9 @@ def check_window(app):
         window.plugins.enabled = set()
         window._sync_platform_rooms()
         assert clients[-1].stopped and window._danmaku is None
+        clients[-1].local_echo.emit(dict(kind="danmaku", uid="42", message_id="300", self_sent=True,
+                                         delivery="send_receipt", text="过期回显"))
+        assert "过期回显" not in panel.body.toPlainText()
         window.wall.set_layout("2x2")
         window.sync_danmaku()
         assert window._danmaku is None

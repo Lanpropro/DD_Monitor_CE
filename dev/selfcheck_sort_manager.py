@@ -47,20 +47,15 @@ def main() -> None:
         sidebar.set_side(side)
         app.processEvents()
         button = sidebar.batch_button
-        assert button.text() == "" and button._icon_mode
+        assert button.text() == "" and button.kind == 'multiselect' and button.isVisible()
         assert button.accessibleName() == "多选直播间"
         if side == "left":
-            assert button.parentWidget() is sidebar.status_row
-            box = sidebar.status_row.layout()
-            assert box.indexOf(button) == box.indexOf(sidebar.count_label) + 1
+            assert button.parentWidget() is sidebar.navigation.filters
+            box = sidebar.navigation.filters.layout()
+            assert box.indexOf(button) == box.indexOf(sidebar.refresh_button) - 1
             assert sidebar._header_row.layout().indexOf(button) == -1
-            assert button.size().width() == button.size().height() == 22
-        if side == 'left':
-            sidebar.navigation.open_manage_menu()
-            sidebar.navigation.menu.actions()[0].trigger()
-            sidebar.navigation.menu.hide()
-        else:
-            QTest.mouseClick(button, Qt.LeftButton)
+            assert button.width() == button.height() == 26
+        QTest.mouseClick(button, Qt.LeftButton)
         assert sidebar.select_mode and button.isChecked()
         assert sidebar.account_row.isHidden() and sidebar.tool_row.isHidden()
         assert sidebar.normal_bar.isHidden() and not sidebar.batch_bar.isHidden()
@@ -73,6 +68,11 @@ def main() -> None:
         assert card.mask().isEmpty() and card.graphicsEffect() is None
         QTest.mouseClick(card.check, Qt.LeftButton)
         assert card.is_checked()
+        if side == 'left':
+            sidebar.navigation.follow_button.click()
+            assert not sidebar.batch_bar.isVisible() and not card.isVisible()
+            sidebar.navigation.follow_button.click()
+            assert sidebar.batch_bar.isVisible() and card.isVisible() and card.is_checked()
         assert not card.property('sortSelected'), '多选仅用角标标记，不增加卡片描边'
         sidebar.set_select_mode(False)
         assert not button.isChecked()

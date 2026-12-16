@@ -21,6 +21,7 @@ class _LayoutCard(QToolButton):
 
 class LayoutPicker(QFrame):
     chosen = Signal(str)
+    groupChanged = Signal()
     sizeChanged = Signal(QSize)
 
     COLUMNS = 4
@@ -70,6 +71,13 @@ class LayoutPicker(QFrame):
         outer.addLayout(self.header)
 
         groups = [(name, group) for name, group in layouts.GROUPS if group]
+        # A saved shortcut or divider edit must remain reachable after removing
+        # the separate chat category. A fresh installation shows only shapes.
+        saved = self.layout_presets.overrides if self.layout_presets else {}
+        for name, legacy in layouts.LEGACY_GROUPS:
+            extra = [item for item in legacy if item['id'] in saved or item['id'] == current]
+            if extra:
+                groups = [(tab, group + extra if tab == name else group) for tab, group in groups]
         active = next((name for name, group in groups if any(item['id'] == current for item in group)), groups[0][0])
         keys = [name for name, _group in groups]
         if current_free:
@@ -338,12 +346,14 @@ class LayoutPicker(QFrame):
                     continue
                 item = layouts.BY_ID[key]
                 size = card.iconSize().toTuple()
-                card.setIcon(QIcon(layouts.thumbnail(item['spec'], size=size, danmaku=item.get('danmaku'), preset=True)))
+                card.setIcon(QIcon(layouts.thumbnail(item['spec'], size=size, danmaku=item.get('danmaku'),
+                                                     preset=True, aspect_grid=key == layouts.ASPECT_GRID)))
 
     def set_group(self, name: str) -> None:
         if name not in self._cards:
             return
         self._hide_card_actions()
+        changed = getattr(self, '_group', None) != name
         self._group = name
         self._choosing_edit = False
         with QSignalBlocker(self.tabs):
@@ -367,6 +377,8 @@ class LayoutPicker(QFrame):
         self._reflow()
         self._update_edit_button()
         self.scroll.verticalScrollBar().setValue(0)
+        if changed:
+            self.groupChanged.emit()
 
     def _update_edit_button(self):
         if self.edit_button is None:

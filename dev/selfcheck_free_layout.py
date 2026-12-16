@@ -945,11 +945,12 @@ class LayoutTests(unittest.TestCase):
         chat.setGeometry(400, 0, 200, 300)
         wall.tiles = [tile]
         wall.pane_danmaku = SimpleNamespace(rendered=lambda: [chat], wall_widget=lambda p: p,
-                                            target=lambda p: tile)
+                                            target=lambda p: tile, panel_cell=lambda p: 1,
+                                            sources=SimpleNamespace(main_cells=lambda: {1}))
         direction, panes = capture_wall(wall)
         self.assertEqual(direction, '横屏')
         self.assertEqual(panes, [Pane('画面', 1, (0, 0, 667, 1000)),
-                                 Pane('弹幕', 1, (667, 0, 1000, 1000), 1)])
+                                 Pane('弹幕', 1, (667, 0, 1000, 1000), 1, follow_main=True)])
         host.close()
 
 
@@ -2322,6 +2323,19 @@ class PlaybackWallTests(unittest.TestCase):
             self.assertIn(key.replace('landscape', 'portrait'), w.layout_presets.free.applied)
             w.sidebar._picker.close()
 
+    def test_smaller_preset_keeps_visible_main_then_top_video_instead_of_slot_numbers(self):
+        host = self.host(4, '2x2')
+        key, _, _ = self.save_design(host, [
+            Pane('画面', 1, (650, 660, 1000, 1000)),
+            Pane('画面', 2, (650, 0, 1000, 330)),
+            Pane('画面', 3, (650, 330, 1000, 660)),
+            Pane('画面', 4, (0, 0, 650, 1000)),
+        ])
+        self.assertTrue(host.layout_presets.apply(key))
+        first, second, third, main = host.wall.tiles
+        host._on_layout_changed('1x2')
+        self.assertEqual(host.wall.tiles, [main, second])
+
     def test_saved_menu_applies_sixteen_players_and_linked_chat(self):
         w = self.host(16, '4x4')
         wall = w.wall
@@ -2336,7 +2350,7 @@ class PlaybackWallTests(unittest.TestCase):
         picker = w.sidebar._picker
         QTest.mouseClick(picker.tabs.buttons[layouts.CUSTOM_GRID_GROUP], Qt.LeftButton)
         APP.processEvents()
-        self.assertEqual(picker.card_ids(), ['custom_grid9', 'custom_grid16', key])
+        self.assertEqual(picker.card_ids(), ['custom_grid9', 'custom_grid16', layouts.ASPECT_GRID, key])
         QTest.mouseClick(picker._cards[picker.group()][-1], Qt.LeftButton)
         self.assertFalse(picker.isVisible())
         self.assertEqual(wall.layout_id, key)
@@ -2679,6 +2693,7 @@ class PlaybackWallTests(unittest.TestCase):
                          [compact[i].box for i in (1, 2, 3, 0)])
         self.assertIs(wall.tiles[0], second)
         self.assertTrue(first.isHidden())
+        self.assertFalse(first.room.get('room_id'))
         retired.release.assert_called_once_with()
         self.assertIs(w.players[second], player)
         self.assertEqual(second.geometry(), second_box)

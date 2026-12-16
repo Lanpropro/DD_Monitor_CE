@@ -7,6 +7,7 @@ import sys
 from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import StrictInt
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -57,18 +58,19 @@ async def pipe_request(pid, payload, timeout=15):
 @server.tool()
 async def capture_diagnostics(
     pid: int,
-    mode: Literal['folders', 'drag', 'playback', 'dock-hover', 'douyu', 'fullscreen', 'notices'],
+    mode: Literal['folders', 'drag', 'playback', 'dock-hover', 'douyu', 'fullscreen', 'notices', 'overlay-motion'],
     seconds: int | None = None,
 ) -> dict:
-    """Capture an already-running host. Douyu, fullscreen, notices and playback accept 1–60 seconds.
+    """Capture an already-running host. Douyu, fullscreen, notices, overlay-motion and playback accept 1–60 seconds.
 
     Folders is an immediate snapshot and drag observes one attempt. Drag and dock-hover are limited to 60 seconds.
     Douyu samples the current route and upcoming requests without replacing the transport.
+    Overlay-motion aggregates numeric SC drag and live toast timings only, without text or screenshots.
     """
     if seconds is not None and not 1 <= seconds <= 60:
         raise ValueError('Capture duration must be 1–60 seconds')
     payload = dict(protocol=1, mode=mode)
-    if mode in ('douyu', 'fullscreen', 'notices'):
+    if mode in ('douyu', 'fullscreen', 'notices', 'overlay-motion'):
         payload['seconds'] = seconds = 30 if seconds is None else seconds
     elif mode == 'playback':
         payload['seconds'] = seconds = 60 if seconds is None else seconds
@@ -103,16 +105,56 @@ def prepare_startup_diagnostics(mode: str) -> dict:
     return diagnostic_startup_request.prepare(ROOT, mode)
 
 
+async def measure_interactions(pid, seconds, mode, stage):
+    if not 1 <= seconds <= 60:
+        raise ValueError('Capture duration must be 1–60 seconds')
+    reply = await pipe_request(pid, dict(protocol=1, mode=mode, seconds=seconds), seconds + 15)
+    for row in reply['records']:
+        if row['stage'] == stage:
+            return row
+    raise ValueError(reply['reason'])
+
+
 @server.tool()
 async def measure_sidebar_interactions(pid: int, seconds: int = 30) -> dict:
     """Observe manual sidebar card drags and scrolling for 1–60 seconds. Returns timings after the window."""
-    if not 1 <= seconds <= 60:
-        raise ValueError('Capture duration must be 1–60 seconds')
-    reply = await pipe_request(pid, dict(protocol=1, mode='sidebar-performance', seconds=seconds), seconds + 15)
-    for row in reply['records']:
-        if row['stage'] == 'sidebar-performance':
-            return row
-    raise ValueError(reply['reason'])
+    return await measure_interactions(pid, seconds, 'sidebar-performance', 'sidebar-performance')
+
+
+@server.tool()
+async def measure_danmaku_float_interactions(pid: StrictInt, seconds: StrictInt = 30) -> dict:
+    """Observe floating chat moves, resizing and rendering for 1–60 seconds without collecting chat text."""
+    return await measure_interactions(pid, seconds, 'danmaku-float', 'danmaku-float-summary')
+
+
+@server.tool()
+async def list_danmaku_floats(pid: StrictInt) -> dict:
+    """List floating chat tabs by one-based wall slot and window geometry in Qt logical pixels."""
+    return await request(pid, 'danmaku_floats')
+
+
+@server.tool()
+async def open_danmaku_float(pid: StrictInt, slot: StrictInt) -> dict:
+    """Open floating chat for an occupied one-based video slot."""
+    return await request(pid, 'danmaku_float_open', slot=slot)
+
+
+@server.tool()
+async def move_danmaku_float(pid: StrictInt, slot: StrictInt, x: StrictInt, y: StrictInt) -> dict:
+    """Move the chat window containing this one-based slot to global logical coordinates (top left)."""
+    return await request(pid, 'danmaku_float_move', slot=slot, x=x, y=y)
+
+
+@server.tool()
+async def resize_danmaku_float(pid: StrictInt, slot: StrictInt, width: StrictInt, height: StrictInt) -> dict:
+    """Resize the chat window containing this one-based slot in Qt logical pixels."""
+    return await request(pid, 'danmaku_float_resize', slot=slot, width=width, height=height)
+
+
+@server.tool()
+async def return_danmaku_float(pid: StrictInt, slot: StrictInt) -> dict:
+    """Return only the floating chat tab belonging to this one-based video slot."""
+    return await request(pid, 'danmaku_float_return', slot=slot)
 
 
 @server.tool()

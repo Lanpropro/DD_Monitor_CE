@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, QPointF, QRect, QTimer, Qt
-from PySide6.QtGui import QContextMenuEvent, QImage, QPainter, QWheelEvent
+from PySide6.QtGui import QContextMenuEvent, QImage, QPainter, QRegion, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
 from shiboken6 import isValid
@@ -144,6 +144,93 @@ assert not any(name in sys.modules for name in (
                 self.assertFalse(tile.property('videoAdapted'))
                 self.assertEqual([c.isVisible() for c in tile.video_corners], [True, True, False, False])
 
+    def test_top_overlay_highlight_matches_the_button_backing(self):
+        from ddm.tile_widgets import Tile
+
+        def render(widget, scale, paint):
+            image = QImage(round(widget.width() * scale), round(widget.height() * scale),
+                           QImage.Format_ARGB32_Premultiplied)
+            image.setDevicePixelRatio(scale)
+            image.fill(Qt.transparent)
+            with QPainter(image) as painter:
+                paint(painter)
+            return image
+
+        self.addCleanup(theme.apply, theme.mode())
+        tile = Tile({'room_id': '10', 'uname': 'fixture', 'live': True}, self.owner)
+        self.owner.settings = {'windowed_transparent_controls': True}
+        tile.set_video_active(True)
+        tile.quality_button.setText('1080P')
+        tile._layout_controls()
+        bar = tile.controls
+        buttons = (tile.quality_button, tile.reload_button, tile.close_button)
+        for fullscreen in (False, True):
+            tile.setProperty('fullscreen', fullscreen)
+            tile._layout_areas()
+            for mode in ('dark', 'light'):
+                theme.apply(mode)
+                for scale in (1, 1.5):
+                    backing = render(bar, scale, bar._render_badge)
+                    # This pixel is inside the top backplate and outside a capsule.
+                    sample = QPoint(round(5 * scale), round(scale))
+                    for button in buttons:
+                        with self.subTest(fullscreen=fullscreen, mode=mode, scale=scale,
+                                          button=button.toolTip()):
+                            button.setAttribute(Qt.WA_UnderMouse, False)
+                            tile._set_control_hover(None)
+                            base = backing.pixelColor(sample + QPoint(round(button.x() * scale), 0))
+                            self.assertGreater(base.alpha(), 90)
+
+                            def paint(painter):
+                                button.render(painter, QPoint(), QRegion(), QWidget.DrawChildren)
+
+                            idle = render(button, scale, paint)
+                            self.assertEqual(idle.pixelColor(sample).alpha(), 0)
+                            tile._sync_control_hover(button.mapToGlobal(button.rect().center()))
+                            hovered = render(button, scale, paint)
+                            button.setDown(True)
+                            pressed = render(button, scale, paint)
+                            button.setDown(False)
+                            tile._set_control_hover(None)
+                            states = [(hovered, .15), (pressed, .27)]
+                            if button is tile.quality_button:
+                                button.set_popup_open(True)
+                                states.append((render(button, scale, paint), .15))
+                                button.set_popup_open(False)
+                            for image, opacity in states:
+                                expected = base.alpha() * 255 * opacity / theme.VIDEO_CONTROL_BACKING[3]
+                                self.assertAlmostEqual(image.pixelColor(sample).alpha(), expected, delta=2)
+                                self.assertEqual(image.pixelColor(QPoint()).alpha(), 0)
+
+
+    def test_offline_grid_tile_hides_both_transparent_bars_when_replaced_by_chat(self):
+        from ddm.wall_widgets import WallGrid
+
+        self.owner.settings = {'windowed_transparent_controls': True, 'windowed_auto_hide_controls': True}
+        room = {'room_id': '10', 'uname': 'fixture', 'live': False}
+        wall = WallGrid([room], layout_id='custom_grid16', parent=self.owner)
+        self.owner.layout().addWidget(wall)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.setGeometry(-10000, -10000, 1680, 1040)
+        self.owner.show()
+        QApplication.processEvents()
+        tile = wall.tiles[0]
+        panes = wall.pane_danmaku
+        cell = panes.cell_for_tile(tile)
+        wall.paneApplyRequested.connect(panes.apply)
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.controls.isVisible() and tile.bottom.controls_exposed())
+        panes.request(cell, -1)
+        self.assertTrue(panes.panels[cell].isVisible())
+        self.assertFalse(tile.isVisible())
+        self.assertTrue(tile.controls.isHidden())
+        self.assertTrue(tile.bottom.isHidden())
+        QApplication.processEvents()
+        self.assertFalse(tile.controls.isVisible() or tile.bottom.isVisible())
+        panes.request(cell, video=True)
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.controls.isVisible() and tile.bottom.controls_exposed())
+
     def test_fitted_transparent_bars_share_material_and_stay_inside_video(self):
         from ddm.tile_widgets import Tile
         from ddm.widget_support import TILE_BAR_HEIGHT
@@ -152,6 +239,8 @@ assert not any(name in sys.modules for name in (
         self.owner.layout().addWidget(tile)
         self.owner.settings = {'windowed_transparent_controls': True, 'windowed_auto_hide_controls': True}
         self.owner.players = {tile: SimpleNamespace(video_fits_16_9=True)}
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-10000, -10000)
         self.owner.show()
         tile.set_video_active(True)
         tile.set_controls_visible(True)
@@ -187,6 +276,18 @@ assert not any(name in sys.modules for name in (
                 tile.set_controls_visible(True)
                 self.assertTrue(tile.controls.isVisible())
                 self.assertTrue(tile.bottom.controls_exposed())
+                mask = tile.bottom.mask()
+                self.assertFalse(mask.contains(tile.bottom.rect().bottomLeft()))
+                self.assertFalse(mask.contains(tile.bottom.rect().bottomRight()))
+                self.assertTrue(mask.contains(QPoint(tile.bottom.width() // 2, tile.bottom.height() - 1)))
+
+        self.owner.setProperty('seamless', True)
+        tile._layout_areas()
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.bottom.mask().contains(tile.bottom.rect().bottomLeft()))
+        self.assertTrue(tile.bottom.mask().contains(tile.bottom.rect().bottomRight()))
+        self.owner.setProperty('seamless', False)
+        tile._layout_areas()
 
         self.owner.settings['windowed_transparent_controls'] = False
         tile._layout_areas()
@@ -196,6 +297,14 @@ assert not any(name in sys.modules for name in (
         self.assertFalse(tile.stream_badge.property('transparentPlaybackBadge'))
         self.assertEqual(tile.bottom.layout_rect.topLeft(), QPoint(frame.x(), frame.bottom() + 1))
         self.assertEqual(tile.bottom.layout_rect.width(), frame.width())
+
+        self.owner.players[tile].video_fits_16_9 = False
+        tile.presentation_control.sync_video_fit()
+        tile.bottom.set_fullscreen(False, windowed_overlay=True)
+        tile.set_controls_visible(False)
+        tile.set_controls_visible(True)
+        self.assertTrue(tile.bottom.controls_exposed())
+        self.assertTrue(tile.bottom.mask().contains(tile.bottom.rect().center()))
 
     def test_zero_volume_draws_mute_icon_without_changing_explicit_mute(self):
         from ddm.tile_widgets import Tile
@@ -245,6 +354,50 @@ assert not any(name in sys.modules for name in (
         self.assertEqual(button.level, 100)
         self.assertIn('声道：右', button.toolTip())
         self.assertIn('取消静音', button.toolTip())
+
+    def test_solo_audio_requires_a_playing_tile_under_the_cursor(self):
+        from ddm import snap_grid
+        from ddm.app_shortcuts import AppShortcuts
+        from ddm.wall_widgets import WallGrid
+
+        owner = self.owner
+        owner.settings = {}
+        owner._fullscreen_tile = None
+        rooms = [dict(room_id=str(i + 1), uname=f'fixture {i}', live=i != 2) for i in range(3)]
+        wall = owner.wall = WallGrid(rooms, 'custom_grid16', owner)
+        owner.layout().addWidget(wall)
+        owner.resize(1400, 850)
+        owner.show()
+        first, second, offline = wall.tiles[:3]
+        wall.pane_danmaku.apply({9: first})
+        first.set_video_active(True)
+        second.set_video_active(True)
+        QApplication.processEvents()
+        router = AppShortcuts(owner)
+        owner._tile_under_cursor = router.tile_under_cursor
+        cells = snap_grid.geometry(wall.snap_grid.size, wall._cells(), wall._corner_area(), wall.grid.spacing())
+        gap = QPoint(first.geometry().right() + 1, first.geometry().center().y())
+        panel = wall.pane_danmaku.panels[9]
+        first.set_muted(False)
+        second.set_muted(True)
+        changes = []
+        for tile in wall.tiles:
+            tile.muteToggled.connect(lambda room, muted: changes.append(muted))
+        for case, point in [('empty', cells[3].center()), ('gap', gap),
+                            ('chat', panel.geometry().center()), ('offline', offline.geometry().center()),
+                            ('outside', QPoint(-1, -1))]:
+            with self.subTest(case=case), patch('ddm.app_shortcuts.QCursor.pos', return_value=wall.mapToGlobal(point)):
+                router.toggle_solo_audio()
+                self.assertEqual(changes, [])
+                self.assertEqual((first.muted, second.muted), (False, True))
+
+        with patch('ddm.app_shortcuts.QCursor.pos', return_value=second.mapToGlobal(second.rect().center())):
+            second.set_video_active(False)
+            router.toggle_solo_audio()
+            self.assertEqual(changes, [])
+            second.set_video_active(True)
+            router.toggle_solo_audio()
+            self.assertEqual((first.muted, second.muted), (True, False))
 
     def test_playback_wheel_steps_follow_settings_across_windows(self):
         from ddm.app_shortcuts import AppShortcuts
@@ -306,6 +459,69 @@ assert not any(name in sys.modules for name in (
                 self.assertEqual(changes(control, 120), 4)
                 self.assertEqual(changes(control, 120, Qt.AltModifier), 7)
         tile.bottom.set_fullscreen(False)
+
+    def test_volume_click_releases_only_its_own_bar_editor_and_keeps_draft(self):
+        from PySide6.QtWidgets import QLineEdit
+        from ddm.plugins import PluginManager, TileControl
+        from ddm.tile_widgets import Tile
+
+        class Composer(TileControl):
+            def __init__(self, ctx):
+                super().__init__(QLineEdit(ctx.parent), minimum_width=90)
+
+            def focus_input(self):
+                self.widget.setFocus(Qt.ShortcutFocusReason)
+                return True
+
+        manager = PluginManager()
+        self.addCleanup(manager.unload)
+        manager.register_tile_control('test', 'composer', Composer)
+        tile = Tile({'room_id': '1001', 'muted': False}, self.owner)
+        self.owner.layout().addWidget(tile)
+        manager.attach_tile(tile)
+        edit = tile._plugin_controls.entries[0].control.widget
+        edit.setText('unsent draft')
+        sent = []
+        edit.returnPressed.connect(lambda: sent.append(True))
+        other = QLineEdit(self.owner)
+        self.owner.layout().addWidget(other)
+        self.owner.resize(990, 500)
+        self.owner.show()
+        self.owner.activateWindow()
+        for overlay in (False, True):
+            self.owner.settings = {'windowed_transparent_controls': overlay}
+            tile._layout_areas()
+            tile.set_controls_visible(True)
+            QTest.qWait(50)
+            for muted in (True, False):
+                with self.subTest(overlay=overlay, muted=muted):
+                    tile.focus_danmaku_input()
+                    QTest.qWait(40)
+                    self.assertTrue(edit.hasFocus())
+                    if tile.bottom.isWindow():
+                        # Activating the tool bar restores its last editor before the click.
+                        self.owner.activateWindow()
+                        tile.setFocus()
+                        QTest.qWait(40)
+                        self.assertFalse(edit.hasFocus())
+                        tile.bottom.activateWindow()
+                        QTest.qWait(40)
+                        self.assertTrue(edit.hasFocus())
+                    QTest.mouseClick(tile.volume_button, Qt.LeftButton)
+                    QTest.qWait(40)
+                    self.assertEqual(tile.muted, muted)
+                    self.assertIs(QApplication.focusWidget(), tile)
+                    self.assertEqual(edit.text(), 'unsent draft')
+                    self.assertFalse(sent)
+            if not overlay:
+                other.setFocus()
+                QTest.mouseClick(tile.volume_button, Qt.LeftButton)
+                self.assertTrue(other.hasFocus())
+                tile.set_muted(False)
+        tile.focus_danmaku_input()
+        QTest.qWait(40)
+        self.assertTrue(edit.hasFocus())
+        self.assertFalse(sent)
 
     def test_volume_icon_right_click_cycles_only_its_tile_without_a_menu(self):
         from ddm.tile_widgets import Tile

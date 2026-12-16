@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 os.environ["DDM_NO_SAVE"] = "1"
@@ -20,6 +21,11 @@ def check(app, portrait):
     window.resize(700, 1100) if portrait else window.resize(1400, 900)
     window.show()
     app.processEvents()
+    if portrait:
+        if window.orientation != "portrait":
+            window._apply_orientation("portrait")
+        window.sidebar.set_collapsed(True, animate=False)
+        assert window.sidebar._head_scroll.isVisible()
     cards = {str(item.room["room_id"]): item for item in window.sidebar.items()}
     target = window.wall.tiles[0]
     try:
@@ -29,7 +35,9 @@ def check(app, portrait):
         assert not cards[rooms[0]["room_id"]].property("selected"), "replaced room retains its selected blue background"
         assert cards[rooms[1]["room_id"]].property("onWall")
         assert cards[rooms[1]["room_id"]].property("selected")
-        assert window.sidebar._head_strip._on_wall_ids == {rooms[1]["room_id"]}
+        assert window.sidebar._wall_room_ids == {rooms[1]["room_id"]}
+        if portrait:
+            assert window.sidebar._head_strip._on_wall_ids == {rooms[1]["room_id"]}
 
         # 同一主播仍在另一个格子时，只清选择，不清其上墙标记。
         second = window.wall.tiles[1]
@@ -63,8 +71,10 @@ def check(app, portrait):
 def main():
     app = QApplication([])
     app.setStyleSheet(theme.qss())
-    with patch.object(app_module, "StatusPoller", SilentPoller), \
+    with TemporaryDirectory() as plugins, patch("ddm.plugins.DEFAULT_PLUGINS_DIR", plugins), \
+            patch.object(app_module, "StatusPoller", SilentPoller), \
             patch.object(app_module, "StatsPoller", SilentPoller), \
+            patch.object(MainWindow, "sync_danmaku"), \
             patch.object(MainWindow, "start_tile"):
         check(app, False)
         check(app, True)

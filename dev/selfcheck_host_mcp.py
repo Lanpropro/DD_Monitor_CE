@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from selfcheck_main_notices import MainNoticesTests
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtNetwork import QLocalSocket
 from PySide6.QtWidgets import QPushButton
 from ddm.app import MainWindow
@@ -16,6 +17,68 @@ from ddm.bili import StreamResolver
 from ddm.on_demand_diagnostics import DiagnosticEndpoint
 from ddm.online_ui import UpdateNotice, show_result
 from ddm.player import TilePlayer
+from ddm.settings_pages import SETTINGS_PAGES
+
+
+def check_danmaku_floats(window, call):
+    panes = window.wall.pane_danmaku
+    first, _, third = window.wall.tiles[:3]
+    assert call('danmaku_floats')['result'] == dict(floats=[])
+    assert call('danmaku_floats', slot=1)['reason'] == 'invalid-request'
+    for slot in (0, True, '1', len(window.wall.tiles) + 1):
+        assert call('danmaku_float_open', slot=slot)['reason'] == 'invalid-slot'
+    assert call('danmaku_float_open', slot=3)['reason'] == 'slot-unavailable'
+    assert call('danmaku_float_return', slot=1)['reason'] == 'float-not-found'
+    assert call('danmaku_float_open', slot=1, extra=2)['reason'] == 'invalid-request'
+    assert call('danmaku_float_move', slot=1, x=12)['reason'] == 'invalid-request'
+    assert not panes.floating
+    before = panes.state()
+    opened = call('danmaku_float_open', slot=1)['result']
+    row, = opened['floats']
+    assert opened['sync_ms'] >= 0 and row['slots'] == [1] and row['active_slot'] == 1 and row['visible']
+    assert call('danmaku_float_open', slot=1)['result']['floats'] == [row]
+    panel, = panes.floating
+    floating = panes.floating[panel].window
+    assert panes.target(panel) is first and panes.floating[panel].cell is None
+    for width, height in ((0, 200), (300, False), (300, 1), (2**40, 300)):
+        assert call('danmaku_float_resize', slot=1, width=width, height=height)['reason'] == 'invalid-size'
+    for x, y in ((0, 1.5), (False, 10), (-2**40, 12)):
+        assert call('danmaku_float_move', slot=1, x=x, y=y)['reason'] == 'invalid-position'
+    assert call('danmaku_floats')['result']['floats'] == [row]
+    resized, = call('danmaku_float_resize', slot=1, width=420, height=320)['result']['floats']
+    assert (resized['width'], resized['height']) == (420, 320)
+    area = floating.screen().availableGeometry()
+    x, y = area.left() + 12, area.top() + 18
+    moved, = call('danmaku_float_move', slot=1, x=x, y=y)['result']['floats']
+    assert moved == {**resized, 'x': x, 'y': y}
+    assert floating.geometry().getRect() == (x, y, 420, 320)
+
+    third.set_room(dict(room_id='202', live=False, supports_live_danmaku=False))
+    assert call('danmaku_float_open', slot=3)['reason'] == 'slot-unavailable'
+    third.room['supports_live_danmaku'] = True
+    assert len(call('danmaku_float_open', slot=3)['result']['floats']) == 2
+    other = next(item for item in panes.floating if panes.target(item) is third)
+    panes.move_floating_tab(other, floating, 1)
+    grouped, = call('danmaku_floats')['result']['floats']
+    assert grouped['slots'] == [1, 3] and grouped['active_slot'] == 3
+    assert call('danmaku_float_open', slot=1)['result']['floats'] == [grouped]
+    with patch.object(panes, 'target', return_value=first):
+        assert call('danmaku_float_return', slot=1)['reason'] == 'ambiguous-float'
+    remaining, = call('danmaku_float_return', slot=1)['result']['floats']
+    assert remaining['slots'] == [3] and floating.tabs.panels() == [other]
+    assert not call('danmaku_float_return', slot=3)['result']['floats']
+    assert not panes.floating and panes.state() == before
+    third.set_room(None)
+
+    window.configure_wall_panes({3: first})
+    docked = panes.panels[3]
+    assert call('danmaku_float_open', slot=1)['result']['floats'][0]['slots'] == [1]
+    assert list(panes.floating) == [docked]
+    assert not call('danmaku_float_return', slot=1)['result']['floats']
+    assert panes.panels[3] is docked and docked.isVisible()
+    panes.reset_preset(window.wall.layout_id)
+    window.wall.relayout(force=True)
+    assert panes.state() == before
 
 
 def main():
@@ -41,6 +104,8 @@ def main():
                     deadline = time.monotonic() + 5
                     while not socket.canReadLine() and time.monotonic() < deadline:
                         fixture.app.processEvents()
+                        # Mirror the normal event loop between commands that dispose of floating tabs.
+                        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
                         time.sleep(.001)
                     assert socket.canReadLine()
                     return json.loads(bytes(socket.readLine()))
@@ -51,9 +116,9 @@ def main():
                 def capture(mode, seconds=1):
                     return open_request(dict(protocol=1, mode=mode, seconds=seconds))
 
-                def check_specialty(mode, hook, operation, log):
+                def check_specialty(mode, hook, operation, log, seconds=1):
                     original = getattr(*hook)
-                    socket = capture(mode)
+                    socket = capture(mode, seconds)
                     assert response(socket)['status'] == 'armed', mode
                     assert getattr(*hook) is not original, mode
                     operation()
@@ -68,6 +133,8 @@ def main():
                 assert response(capture('douyu', 61))['reason'] == 'invalid-request'
                 assert response(capture('notices', True))['reason'] == 'invalid-request'
                 assert not any(Path(directory).iterdir())
+
+                check_danmaku_floats(window, call)
 
                 def toggle_fullscreen():
                     tile = window.wall.tiles[0]
@@ -85,7 +152,47 @@ def main():
                 notices = check_specialty('notices', (UpdateNotice, 'dismiss'), close.click, 'on-demand.jsonl')
                 assert 'button:clicked' in notices and private_notice not in notices
 
-                player_check = TilePlayer._check
+                from PySide6.QtCore import QPoint, Qt
+                from PySide6.QtTest import QTest
+                from ddm.video_danmaku import VideoDanmaku
+                from ddm.video_super_chat import SuperChatOverlay
+
+                def exercise_motion():
+                    video = VideoDanmaku(window)
+                    video.setGeometry(window.rect())
+                    video.active = video.enabled = True
+                    video.set_super_chats([dict(kind='super_chat', id=str(i), price=1000,
+                                                uname=private_notice, message=private_notice,
+                                                end_time=int(time.time()) + 60) for i in range(3)])
+                    sc = video.super_chat_overlay
+                    QTest.mousePress(sc, Qt.LeftButton, pos=QPoint(70, 18))
+                    QTest.mouseMove(sc, QPoint(100, 28))
+                    QTest.mouseMove(sc, QPoint(145, 38))
+                    QTest.mouseRelease(sc, Qt.LeftButton, pos=QPoint(145, 38))
+                    video.set_super_chats([])
+                    video.deleteLater()
+
+                    show_result(window, private_notice, kind='live', persistent=True)
+                    card = window._result_notice
+                    show_result(window, private_notice, kind='live', persistent=True)
+                    QTest.qWait(200)
+                    card.dismiss()
+                    QTest.qWait(400)
+                    window._result_notice.dismiss(animate=False)
+
+                with patch('ddm.motion.enabled', return_value=True):
+                    motion_log = check_specialty('overlay-motion', (SuperChatOverlay, 'sync'),
+                                                 exercise_motion, 'on-demand.jsonl', seconds=2)
+                assert private_notice not in motion_log
+                summary, = [entry for entry in map(json.loads, motion_log.splitlines())
+                            if entry['stage'] == 'overlay-motion']
+                stats = summary['timings_ms']
+                for metric in ('heartbeat', 'sc.drag', 'sc.drag.gap', 'sc.sync', 'notice.show', 'notice.first_paint',
+                               'notice.entry', 'notice.exit', 'notice.dismiss', 'notice.reposition', 'notice.reflow'):
+                    assert metric in stats and stats[metric]['calls'] > 0 and stats[metric]['max'] >= 0, stats
+                assert stats['notice.show']['calls'] == 2
+                assert all(isinstance(value, (int, float)) for row in stats.values() for value in row.values())
+
                 resolver = SimpleNamespace(room_id='douyu:fixture', quality=2, codec='h264', preview=False,
                                            source_offset=0, is_cancelled=lambda: False)
                 source = ('https://fixture.invalid/live?token=PRIVATE_TOKEN', 2, 'douyu')
@@ -97,15 +204,19 @@ def main():
                                             'douyu-on-demand.jsonl')
                 assert all(stage in douyu for stage in ('source.request', 'source.result', 'capture-stop'))
                 assert 'fixture.invalid' in douyu and 'PRIVATE_TOKEN' not in douyu
-                socket = capture('douyu', seconds=60)
-                assert response(socket)['status'] == 'armed'
-                assert response(capture('notices'))['reason'] == 'capture-busy'
-                socket.abort()
-                deadline = time.monotonic() + 2
-                while endpoint.active is not None and time.monotonic() < deadline:
-                    fixture.app.processEvents()
-                    time.sleep(.001)
-                assert endpoint.active is None and TilePlayer._check is player_check
+                for mode, owner, name in (('douyu', TilePlayer, '_check'),
+                                          ('overlay-motion', SuperChatOverlay, 'sync')):
+                    original = getattr(owner, name)
+                    socket = capture(mode, seconds=60)
+                    assert response(socket)['status'] == 'armed'
+                    assert getattr(owner, name) is not original
+                    assert response(capture('notices'))['reason'] == 'capture-busy'
+                    socket.abort()
+                    deadline = time.monotonic() + 2
+                    while endpoint.active is not None and time.monotonic() < deadline:
+                        fixture.app.processEvents()
+                        time.sleep(.001)
+                    assert endpoint.active is None and getattr(owner, name) is original
 
                 pages = call('settings_pages')['result']['pages']
                 assert call('pip_picker', visible=1)['reason'] == 'invalid-visibility'
@@ -115,7 +226,7 @@ def main():
                 report = next(row for row in response(socket)['records'] if row['stage'] == 'sidebar-performance')
                 assert len(report['picker_first_paint_ms']) == 1 and report['phases']['picker-choice']['calls'] > 0
                 assert not call('pip_picker', visible=False)['result']['visible']
-                assert len(pages) == 11 and any(row['id'] == 'streamer_defaults' for row in pages)
+                assert pages == [dict(id=key, label=label) for key, label in SETTINGS_PAGES]
                 assert call('settings_state')['result'] == dict(window='closed', visible=False, page=None)
                 assert call('settings_open', page=[], entry='sidebar')['reason'] == 'unknown-settings-page'
                 assert call('settings_open', page='general', entry='monitor')['reason'] == 'invalid-settings-entry'
@@ -132,6 +243,7 @@ def main():
                 assert state['orientation'] == 'portrait' and state['last_layout_change']['sync_ms'] >= 0
                 assert call('open_pip', slots=[1])['result']['state']['picture_in_picture']
                 assert call('remove', slot=1)['reason'] == 'slot-unavailable'
+                assert call('danmaku_float_open', slot=1)['reason'] == 'host-busy'
                 socket = capture('sidebar-performance', seconds=2)
                 assert response(socket)['status'] == 'armed'
                 assert not call('close_pip')['result']['state']['picture_in_picture']

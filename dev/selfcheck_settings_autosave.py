@@ -98,17 +98,37 @@ class AutoSaveTests(unittest.TestCase):
         self.assertEqual(len(self.requests), 2)
 
     def test_lazy_pages_and_reset_use_only_changed_settings(self):
-        self.dialog.nav.setCurrentRow(2)
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
         APP.processEvents()
         self.dialog.auto_save.flush()
         self.assertFalse(self.requests)
-        self.dialog.nav.setCurrentRow(0)
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['playback'])
         self.dialog.general_page.volume_slider.setValue(7)
         self.dialog.auto_save.flush()
         self.dialog.reset_button.click()
         self.assertEqual(self.requests[-1], {'settings': {'default_volume': 40}})
 
     def test_app_icon_selection_saves_and_resets(self):
+        from ddm import app_icon
+
+        def check_footer(dialog, style):
+            nav = dialog.navigation
+            label = nav.footer_icon
+            expected = app_icon.load_icon(style).pixmap(label.size(), nav.devicePixelRatioF())
+            self.assertFalse(label.pixmap().isNull())
+            self.assertEqual(label.pixmap().toImage(), expected.toImage())
+
+        check_footer(self.dialog, 'd')
+        nav = self.dialog.navigation
+        name = nav.footer.layout().itemAt(1).widget()
+        self.assertEqual(name.text(), 'DD监控室CE')
+        self.assertEqual(nav.footer_icon.x() + nav.footer_icon.width() // 2, 23)
+        self.assertEqual(name.x(), 45)
+        self.assertEqual(nav.footer_icon.geometry().center().y(), name.geometry().center().y())
+        nav.set_collapsed(True, animate=False)
+        self.assertTrue(nav.footer.isHidden())
+        nav.set_collapsed(False, animate=False)
+        self.assertFalse(nav.footer.isHidden())
         self.dialog.nav.setCurrentRow(PAGE_INDEX['appearance'])
         control = self.dialog.appearance_page.app_icon_control
         self.assertEqual(control.currentData(), 'd')
@@ -122,18 +142,21 @@ class AutoSaveTests(unittest.TestCase):
             control.setCurrentIndex(control.findData(style))
             self.assertTrue(self.dialog.auto_save.timer.isActive())
             self.dialog.auto_save.flush()
+            check_footer(self.dialog, style)
             self.assertEqual(self.requests[-1], {'settings': {'app_icon_style': style}})
         reopened = SettingsDialog({**config.DEFAULT_SETTINGS, 'app_icon_style': 'f'}, {}, preview=True)
         try:
+            check_footer(reopened, 'f')
             self.assertEqual(reopened.appearance_page.app_icon_control.currentData(), 'f')
         finally:
             reopened.deleteLater()
         self.dialog.reset_button.click()
+        check_footer(self.dialog, 'd')
         self.assertEqual(self.requests[-1]['settings']['app_icon_style'], 'd')
 
     def test_danmaku_shared_controls_trigger_autosave_and_reopen(self):
         from PySide6.QtGui import QFont
-        self.dialog.nav.setCurrentRow(2)
+        self.dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
         APP.processEvents()
         self.dialog.auto_save.flush()
         page = self.dialog.danmaku_page
@@ -152,7 +175,7 @@ class AutoSaveTests(unittest.TestCase):
         self.assertEqual(changes['danmaku_block_words'], ['fixture', 'second'])
         reopened = SettingsDialog({**config.DEFAULT_SETTINGS, **changes}, {}, preview=True)
         try:
-            reopened.nav.setCurrentRow(2)
+            reopened.nav.setCurrentRow(PAGE_INDEX['danmaku'])
             restored = reopened.danmaku_page.values()
             self.assertTrue(all(restored[key] == value for key, value in changes.items()))
         finally:
@@ -160,7 +183,7 @@ class AutoSaveTests(unittest.TestCase):
 
     def test_preview_placeholder_pages_keep_explicit_actions_hidden(self):
         self.dialog.auto_save.active = False
-        for index in (7, 8, 0):
+        for index in (PAGE_INDEX['plugins'], PAGE_INDEX['updates'], 0):
             self.dialog.nav.setCurrentRow(index)
             APP.processEvents()
             self.assertTrue(self.dialog.confirm_button.isHidden())
@@ -379,13 +402,16 @@ app.shutdown()
         with patch.object(settings_process, 'worker_command', return_value=(sys.executable, [str(Path(__file__).resolve()), '--worker'])), \
                 patch.object(settings_process, '_allow_foreground'):
             try:
-                client.open({**config.DEFAULT_SETTINGS, 'app_icon_style': 'f'}, {})
+                from ddm.feature_marks import FeatureMarks
+                marks = FeatureMarks(None, {}).snapshot()
+                client.open({**config.DEFAULT_SETTINGS, 'app_icon_style': 'f', 'feature_marks': marks}, {})
                 until = time.monotonic() + 12
                 while not any(message['kind'] == 'result' for message in messages) and time.monotonic() < until:
                     APP.processEvents()
                     QTest.qWait(10)
                 self.assertTrue(any(message['kind'] == 'result' for message in messages), messages)
-                self.assertEqual(persisted, [{'settings': {'default_volume': 17, 'app_icon_style': 'b'}}])
+                self.assertEqual(persisted, [{'settings': {'default_volume': 17, 'app_icon_style': 'b',
+                                                           'feature_marks': dict(marks, read=['appearance'])}}])
                 icon_states = [(message['style'], message['matches']) for message in messages
                                if message['kind'] == 'worker-icon']
                 self.assertEqual(icon_states, [('f', True), ('b', True)])
@@ -422,6 +448,9 @@ if __name__ == '__main__':
                 self.auto_save.statusChanged.connect(
                     lambda state, _error: report('b') if state == 'saved' else None)
                 self.nav.setCurrentRow(PAGE_INDEX['appearance'])
+                QTimer.singleShot(2300, self.finish_after_dwell)
+
+            def finish_after_dwell(self):
                 icon = self.appearance_page.app_icon_control
                 icon.setCurrentIndex(icon.findData('b'))
                 self.general_page.volume_slider.setValue(17)

@@ -89,10 +89,45 @@ class WorkspaceControlTests(unittest.TestCase):
         self.assertEqual(self.sidebar.filter_text,'示例主播1')
         self.assertFalse(self.sidebar.navigation.add_button.isHidden())
         self.assertEqual(self.sidebar.navigation.title.text(),'关注')
-        pages.select()
+        self.sidebar.navigation.follow_button.click()
+        self.assertIsNone(pages.current)
+        self.assertTrue(self.sidebar.scroll.isVisible())
         self.assertEqual(self.sidebar.search.text(),'示例主播1')
         self.context.unregister_sidebar_page('order')
         widget.deleteLater()
+
+    def test_sidebar_refresh_follows_selected_page_and_restores_follow_progress(self):
+        from unittest.mock import Mock
+        page, refresh = QWidget(), Mock()
+        icon = self.host.style().standardIcon(QStyle.SP_MediaPlay)
+        self.context.register_sidebar_page('order', page, title='观看顺序', icon=icon, on_refresh=refresh)
+        pages, button = self.sidebar.plugin_pages, self.sidebar.refresh_button
+        follow = QSignalSpy(self.sidebar.refreshRequested)
+        self.sidebar.set_refreshing(True)
+        pages.select(('workspace-test', 'order'))
+        self.assertEqual(button.accessibleName(), '刷新观看顺序')
+        self.assertFalse(button.property('refreshing'))
+        button.click()
+        refresh.assert_called_once_with()
+        self.assertEqual(follow.count(), 0)
+        self.context.set_sidebar_page_refreshing('order', True)
+        self.sidebar.set_refreshing(False)
+        self.assertTrue(button.property('refreshing'))
+        pages.select()
+        self.assertFalse(button.property('refreshing'))
+        self.assertEqual(button.accessibleName(), '刷新关注状态')
+        self.assertIn('关注列表', button.toolTip())
+        button.click()
+        self.assertEqual(follow.count(), 1)
+        pages.select(('workspace-test', 'order'))
+        self.assertTrue(button.property('refreshing'))
+        self.context.unregister_sidebar_page('order')
+        self.context.set_sidebar_page_refreshing('order', True)
+        self.assertFalse(button.property('refreshing'))
+        button.click()
+        self.assertEqual(follow.count(), 2)
+        refresh.assert_called_once_with()
+        page.deleteLater()
 
     def test_sidebar_extension_switches_follow_and_cleans_only_its_owner(self):
         first, second = QWidget(), QWidget()
@@ -155,6 +190,8 @@ class WorkspaceControlTests(unittest.TestCase):
         self.sidebar.workspace_controls.popup.hide()
         self.host.close()
         self.host.deleteLater()
+        # processEvents alone leaves earlier sidebars alive in this offline loop.
+        APP.sendPostedEvents(None, QEvent.DeferredDelete)
         settle()
 
     def add(self, key, text, priority=0, *, dock_motion=None):
@@ -344,6 +381,48 @@ class WorkspaceControlTests(unittest.TestCase):
         settle()
         return page, button, action, wall
 
+    def test_follow_icon_toggles_the_entire_column_and_preserves_width(self):
+        sidebar, nav = self.sidebar, self.sidebar.navigation
+        content = QWidget(self.host)
+        self.host.layout().addWidget(content, 1)
+        sidebar.search.setText('示例主播1')
+        for collapsed in (False, True):
+            with self.subTest(collapsed=collapsed):
+                sidebar.set_collapsed(collapsed, animate=False)
+                settle()
+                changed = QSignalSpy(sidebar.collapsedChanged)
+                width = theme.SIDEBAR_RAIL_WIDTH if collapsed else theme.SIDEBAR_WIDTH
+                original = content.width()
+                QTest.mouseClick(nav.follow_button, Qt.LeftButton)
+                settle()
+                self.assertTrue(sidebar._column.isHidden())
+                self.assertFalse(sidebar.scroll.isVisible())
+                self.assertEqual(sidebar.width(), RAIL_WIDTH)
+                self.assertEqual(content.width(), original + width)
+                self.assertEqual(sidebar.collapsed, collapsed)
+                self.assertIsNone(nav.active_button)
+                self.assertFalse(active(nav.follow_button))
+                self.assert_global_buttons()
+
+                controls = sidebar.workspace_controls
+                controls.launcher.click()
+                self.assertTrue(controls.popup.isVisible())
+                QTest.keyClick(controls.search, Qt.Key_Escape)
+                settle()
+                self.assertFalse(controls.popup.isVisible())
+                self.assertIsNone(nav.active_button)
+                self.assertTrue(sidebar._column.isHidden())
+                QTest.mouseClick(nav.follow_button, Qt.LeftButton)
+                settle()
+                self.assertIs(nav.active_button, nav.follow_button)
+                self.assertTrue(sidebar.scroll.isVisible())
+                self.assertEqual(sidebar.width(), RAIL_WIDTH + width)
+                self.assertEqual(content.width(), original)
+                self.assertEqual(sidebar.collapsed, collapsed)
+                self.assertEqual(changed.count(), 0)
+                self.assertFalse(sidebar.search.hasFocus())
+                self.assertEqual(sidebar.search.text(), '示例主播1')
+
     def test_follow_icon_returns_from_plugin_page_and_follow_browsing_keeps_selection(self):
         page, button, action, wall = self.open_page()
         nav = self.sidebar.navigation
@@ -353,12 +432,14 @@ class WorkspaceControlTests(unittest.TestCase):
         self.assertIs(nav.active_button, button)
         self.assertTrue(active(button))
         self.assertFalse(active(nav.follow_button))
-        nav.follow_button.click()
+        QTest.mouseClick(nav.follow_button, Qt.LeftButton)
         settle()
+        self.assertFalse(self.sidebar.search.hasFocus())
         self.assertTrue(page.isHidden())
         self.assertTrue(wall.isVisible())
         self.assertFalse(action.isChecked())
         self.assertIsNone(self.manager._workspace_pages.active)
+        self.assertTrue(self.sidebar._column.isVisible())
         self.assertIs(nav.active_button, nav.follow_button)
         self.assertEqual(sum(active(entry) for entry in nav.buttons()), 1)
 
@@ -370,6 +451,7 @@ class WorkspaceControlTests(unittest.TestCase):
         self.assertTrue(page.isVisible())
         self.assertTrue(wall.isHidden())
         self.assertTrue(action.isChecked())
+        self.assertTrue(self.sidebar._column.isVisible())
         self.assertIs(self.sidebar.navigation.active_button, button)
         self.assertFalse(active(self.sidebar.navigation.follow_button))
         page.allow_close = True

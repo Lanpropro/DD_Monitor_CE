@@ -356,6 +356,13 @@ class MyPlugin(api.Plugin):
 平台请求必须有超时；本体分别处理平台与 B 站房间，不会把前缀房间号传给
 B 站取流、在线人数或弹幕接口。宿主通过平台可选的 `preview_url` 和 `danmaku_client` 接入悬停预览与弹幕；具体能力由已安装插件提供。
 
+平台弹幕客户端可提供可选的 `local_echo = Signal(dict)`。官网确认受理且返回精确消息 ID 后，
+用此信号发送 `kind="danmaku"`、`self_sent=True` 和 `uid`、`uname`、`text`、`message_id`。
+宿主只在当前订阅的弹幕栏和画面显示，沿用屏蔽设置。真实广播仍通过 `message` 发送，
+即使已回显也会进入回看和 `EVENT_DANMAKU`。客户端应给本人广播标记 `self_sent=True`。
+同一订阅内按发送者和消息 ID 去重显示。抖音广播保留外层 `message_id` 与内层
+`common_message_id`，任一均可匹配回执。两个 ID 均以十进制字符串传递。
+
 点播等非直播媒体可在格子房间字典中声明
 `room[api.ROOM_SUPPORTS_LIVE_DANMAKU] = False`（字段名 `supports_live_danmaku`）。
 本体据此排除弹幕栏来源候选、自动选择、直接指定和拖放，并停止对应实时弹幕订阅。
@@ -428,6 +435,15 @@ context.set_setting("show_badge", False)     # 写，并通知本体落盘
 不足的容器。优先级高的先分配，优先级相同时保持注册顺序。
 不支持的房间无需重新注册，移除格子或卸载时 `shutdown()` 只调用一次。
 注册在 `on_load` 成功之后生效；不要修改格子私有布局或包裹本体方法。
+
+需要独立时间轴时，在工厂返回前用 `hasattr(TileControl, 'timeline')` 探测支持。
+将一个固定高度的独立 `QWidget` 赋给 `control.timeline`（例如高 22 像素，最多一行 36 像素）。
+宿主接管时间轴的父子关系、显隐和释放，在底栏按钮上方横向铺满，两侧各留 6 像素。
+插件自行设置时间轴的可用状态，拖动时让 `interaction_active()` 返回真。
+插件显示或隐藏主控件后调用 `invalidate_layout()`。主控件主动隐藏时收回整行。
+多个时间轴按注册优先级选一个。格子至少 320 × 140 时，即使下方主控件放不下，时间轴仍可显示。
+小于该尺寸、画中画或本体回看模式下隐藏时间轴和对应的主控件。
+用 `not control.timeline.isHidden()` 判断时间轴是否分配到空间，底栏自动收起时仍可更新进度。
 
 录制相关的紧凑按钮可在 `TileControl` 子类中设置
 `placement = 'before_recording'`，进入弹幕设置与录制按钮之间的底栏区域。
@@ -624,6 +640,8 @@ B 站互动由本体提供，其他平台的互动能力通过插件扩展。
 ## 关注侧栏页面（开发接口）
 
 `context.register_sidebar_page(page_id, widget, title=..., icon=...)` 在展开的左侧关注栏添加一个插件页面入口，返回是否注册成功；无窗口宿主返回 `False`。使用前检查接口是否存在，版本号不保证包含此开发接口。`unregister_sidebar_page(page_id)` 撤掉该入口。可选 `on_filter(text)` 接收共享搜索框的查询；本体保存并恢复关注与各插件页的搜索词，不修改关注标题或上方控件结构，只切换下方内容。
+
+提供可选回调 `on_refresh()` 后，选中该页时，关注栏刷新按钮只调用这个回调。插件通过 `context.set_sidebar_page_refreshing(page_id, busy)` 报告请求的开始与结束。各页分别记录刷新状态，切回关注时恢复直播刷新的进度和提示。未提供回调的页面沿用关注刷新。兼容旧宿主时，先检查 `set_sidebar_page_refreshing` 是否可用，再传入 `on_refresh`。
 
 本体 `sidebar_pages` 持有所属插件、入口和当前页，负责关注/插件页切换、收起/横栏回退及插件卸载时的所有权清理；页面注册后成为 Sidebar 子控件，注销后隐藏并解除父对象，由插件负责停止请求、定时器和删除。页面内容和本地排序由插件唯一持有，不写入本体直播关注集合。该接口不替换中央工作区，也不改变画面墙拖放协议。
 

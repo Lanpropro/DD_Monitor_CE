@@ -19,6 +19,7 @@ class NotificationRetentionControl(SegmentedControl):
 
     def __init__(self, title):
         super().__init__((('auto', '自动收起'), ('manual', '手动关闭')))
+        self.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         self.setAccessibleName(title)
         self.valueChanged.connect(lambda _value: self.toggled.emit(self.isChecked()))
 

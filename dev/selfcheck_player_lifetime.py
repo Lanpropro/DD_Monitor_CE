@@ -547,7 +547,7 @@ class LiveBufferingTests(unittest.TestCase):
         self.assertEqual(player.source_failure, 'LIVE_EOF')
 
     def test_bili_and_preview_stall_limits_are_unchanged(self):
-        for profile, silent in (('app', False), ('douyu', True), ('douyin', True)):
+        for profile, silent in (('app', False), ('app-hls-avc', False), ('douyu', True), ('douyin', True)):
             with self.subTest(profile=profile, silent=silent):
                 player = self.player(profile, silent=silent)
                 props = {'time-pos': 39.316, 'paused-for-cache': True}
@@ -562,12 +562,14 @@ class LiveBufferingTests(unittest.TestCase):
                 player = self.player(silent=silent)
                 core = player.player = Mock()
                 with patch.object(player, 'bind'), patch.object(player, '_start_pending_media'):
-                    for profile in ('douyu', 'douyin', 'app', 'huya', 'youtube'):
+                    bili_hls = ('app-hls', 'web-hls', 'app-hls-avc', 'app-hls-hevc', 'web-hls-av1')
+                    for profile in ('douyu', 'douyin', *bili_hls, 'app', 'web', 'plugin-hls-avc', 'huya', 'youtube'):
                         player._play_media('https://fixture.invalid/live.flv', profile, {}, ())
                         protected = not silent and profile in ('douyu', 'douyin')
                         self.assertEqual(core.demuxer_max_bytes, '64MiB' if protected else '16MiB')
                         self.assertEqual(core.cache_pause_initial, protected)
-                        self.assertEqual(core.cache_pause_wait, 3 if protected else 1)
+                        longer_wait = protected or (not silent and profile in bili_hls)
+                        self.assertEqual(core.cache_pause_wait, 3 if longer_wait else 1, profile)
 
     def test_new_media_discards_previous_refill_progress(self):
         player = self.player()
@@ -624,6 +626,28 @@ class LiveBufferingTests(unittest.TestCase):
         self.assertEqual(filling.state, 'buffering')
         self.assertEqual(stopped.state, 'error')
 
+    def test_watchlater_back_cache_is_reset_on_the_same_mpv_core(self):
+        from ddm.player import EMBEDDED_OPTIONS, mpv
+        player = self.player()
+        player.player = mpv.MPV(vo='null', ao='null', demuxer_max_back_bytes=0, **EMBEDDED_OPTIONS)
+        with patch.object(player, 'bind'), patch.object(player, '_start_pending_media'):
+            for profile in ('web', 'bili_watchlater', 'app', 'bili_watchlater', 'web', 'douyu'):
+                with self.subTest(profile=profile):
+                    player._play_media('https://fixture.invalid/video', profile, {}, ())
+                    expected = 16 if profile == 'bili_watchlater' else 0
+                    self.assertEqual(player._prop('demuxer-max-back-bytes'), expected * 1024 * 1024)
+
+    def test_watchlater_back_cache_preserves_preview_and_live_rewind(self):
+        for silent, rewind, expected in ((True, False, 0), (False, True, '32MiB')):
+            with self.subTest(silent=silent, rewind=rewind):
+                player = TilePlayer(Mock(), silent=silent, live_rewind=rewind)
+                self.addCleanup(player.release)
+                player.player = Mock(demuxer_max_back_bytes=expected)
+                with patch.object(player, 'bind'), patch.object(player, '_start_pending_media'):
+                    for profile in ('bili_watchlater', 'web'):
+                        player._play_media('https://fixture.invalid/video', profile, {}, ())
+                        self.assertEqual(player.player.demuxer_max_back_bytes, expected)
+
     def test_actual_mpv_accepts_and_resets_the_live_cache_options(self):
         from ddm.player import EMBEDDED_OPTIONS, mpv
         player = self.player()
@@ -632,6 +656,10 @@ class LiveBufferingTests(unittest.TestCase):
             player._play_media('https://fixture.invalid/live.flv', 'douyin', {}, ())
             self.assertEqual(player._prop('demuxer-max-bytes'), 64 * 1024 * 1024)
             self.assertTrue(player._prop('cache-pause-initial'))
+            self.assertEqual(player._prop('cache-pause-wait'), 3)
+            player._play_media('https://fixture.invalid/bili.m3u8', 'app-hls-avc', {}, ())
+            self.assertEqual(player._prop('demuxer-max-bytes'), 16 * 1024 * 1024)
+            self.assertFalse(player._prop('cache-pause-initial'))
             self.assertEqual(player._prop('cache-pause-wait'), 3)
             player._play_media('https://fixture.invalid/bili.flv', 'app', {}, ())
             self.assertEqual(player._prop('demuxer-max-bytes'), 16 * 1024 * 1024)

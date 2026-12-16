@@ -1,7 +1,7 @@
 """Update indicators and update notification presentation."""
 from math import ceil
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, Qt, QTimer, Signal, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QElapsedTimer, QEvent, QPoint, QRectF, Qt, QTimer, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                                QStyledItemDelegate, QTextBrowser, QVBoxLayout, QWidget)
@@ -132,6 +132,12 @@ class UpdateNotice(QFrame):
         self.timer.timeout.connect(self.dismiss)
         self._progress = 1.0
         self._leaving = False
+        self._live_notice = False
+        self._stack_offset = 0
+        self._stack_clock = QElapsedTimer()
+        self._stack_timer = QTimer(self)
+        self._stack_timer.setTimerType(Qt.PreciseTimer)
+        self._stack_timer.timeout.connect(self._advance_stack)
         self._motion = QVariantAnimation(self)
         self._motion.setEasingCurve(QEasingCurve.OutCubic)
         self._motion.valueChanged.connect(self._motion_frame)
@@ -291,8 +297,16 @@ class UpdateNotice(QFrame):
             if notice is self:
                 break
             if notice.isVisible():
-                y += notice.height() + 8
-        return y
+                y += notice.height() + 8 + notice._stack_offset
+        return y + self._stack_offset
+
+    def _advance_stack(self):
+        # The next notice owns the closing gap. Later entries follow that same offset.
+        fraction = min(1.0, self._stack_clock.elapsed() / 180)
+        self._stack_offset = round(self._stack_start * (1 - fraction) ** 3)
+        if not self._stack_offset:
+            self._stack_timer.stop()
+        self._reflow()
 
     def _reflow(self):
         for notice in getattr(self.parentWidget(), '_notices', []):
@@ -318,8 +332,18 @@ class UpdateNotice(QFrame):
         self._close_timer.stop()
         parent = self.parentWidget()
         notices = getattr(parent, '_notices', [])
+        self._stack_timer.stop()
         if self in notices:
-            notices.remove(self)
+            index = notices.index(self)
+            notices.pop(index)
+            if (index < len(notices) and self._live_notice and self._leaving
+                    and parent.isVisible() and not getattr(parent, '_closing', False) and motion.enabled()):
+                following = notices[index]
+                following._stack_offset += self.height() + 8 + self._stack_offset
+                following._stack_start = following._stack_offset
+                following._stack_clock.start()
+                following._stack_timer.start(16)
+        self._stack_offset = 0
         self.set_presentation_owner(self.parentWidget())
         super().hideEvent(event)
         self._reflow()

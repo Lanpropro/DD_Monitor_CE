@@ -30,11 +30,13 @@ class AutoSave(QObject):
 
 class Dialog(QObject):
     Accepted, Rejected = 1, 0
+    finished = Signal(int)
     PAGES = (('general', ''), ('plugins', ''), ('updates', ''), ('danmaku', ''),
              ('streamer_defaults', ''), ('recording', ''))
     PAGE_INDEX = {key: index for index, (key, _) in enumerate(PAGES)}
     pageCreated = Signal(int, object)
     streamerQualityRequested = Signal(str, str)
+    medalsRequested = Signal(str)
     updatesViewed = Signal(dict)
     appearanceChanged = Signal(str)
     occlusionChanged = Signal()
@@ -43,6 +45,7 @@ class Dialog(QObject):
         super().__init__(parent)
         self.initial_settings, self.initial_shortcuts, self.options = settings, shortcuts, options
         self.seen_versions, self._loaded_pages = {}, {}
+        self.navigation = Mock()
         self.nav, self.plugin_page, self._mark_update_page = Mock(), Mock(), Mock()
         self.set_host_layout = Mock()
         self.exec = Mock(return_value=self.Rejected)
@@ -59,6 +62,7 @@ class Dialog(QObject):
 
 class Process(QObject):
     saved = Signal(dict)
+    guideRequested = Signal(str)
     autoSaveRequested = Signal(dict)
     hostRequest = Signal(dict)
     closed = Signal()
@@ -136,6 +140,24 @@ class SettingsControlTests(unittest.TestCase):
             "import sys; import ddm.settings_control; "
             "assert not {'PySide6','ddm.app','ddm.dialogs','ddm.player','mpv'}.intersection(sys.modules)"],
             cwd=ROOT, check=True, timeout=15)
+
+    def test_guide_replay_after_settings_close(self):
+        host = self.host
+        host.open_guide = Mock()
+        dialog = host._create_settings_dialog()
+        dialog.navigation.add_guide_entry.assert_called_once_with(dialog)
+        dialog.finished.emit(Dialog.Rejected)
+        self.app.processEvents()
+        host.open_guide.assert_not_called()
+        dialog.setProperty('guideRequested', 'login')
+        dialog.finished.emit(Dialog.Rejected)
+        self.app.processEvents()
+        host.open_guide.assert_called_once_with(replay=True, action='login')
+        host.open_guide.reset_mock()
+        with patch('ddm.settings_process.SettingsProcess', Process):
+            host._get_settings_process().guideRequested.emit('login')
+        self.app.processEvents()
+        host.open_guide.assert_called_once_with(replay=True, action='login')
 
     def test_sidebar_entry_preserves_normal_and_process_modes(self):
         host = self.host
@@ -237,6 +259,37 @@ class SettingsControlTests(unittest.TestCase):
         rooms = self.host.settings_control.streamer_rooms()
         self.assertEqual((rooms['1002']['folder_id'], rooms['1002']['folder_order']), ('music', 0))
         self.assertEqual((rooms['1001']['folder'], rooms['1001']['folder_order']), ('关注', 1))
+
+    def test_medals_read_on_demand_without_passing_account_to_settings(self):
+        host = self.host
+        host._platform_info_running = set()
+        from ddm.bili_intimacy_service import BiliIntimacyService
+        host.bili_intimacy = BiliIntimacyService(host)
+        client = host._settings_process = Mock(visible=True, closing=False)
+        host.sidebar.rooms = lambda: [{'room_id': '101'}, {'room_id': '102'}]
+        message = {'kind': 'viewing-medals', 'token': 'fixture'}
+        with patch('ddm.bili._cookies', return_value={}):
+            host.settings_control.settings_host_request(message)
+        self.assertIn('登录', client._send.call_args.args[0]['error'])
+        with patch('ddm.bili._cookies', return_value={'SESSDATA': 'secret'}), \
+                patch('ddm.bili_intimacy.fetch_my_medals', return_value={'101': False, '999': True}) as fetch:
+            service = host.bili_intimacy
+            cookies = {'SESSDATA': 'secret'}
+            service.sync_account(cookies)
+            service.medals.request(cookies)
+            host.settings_control.settings_host_request(message)
+            for _ in range(100):
+                if not host._platform_info_running:
+                    break
+                QTest.qWait(10)
+            self.assertEqual(service.medals.rooms, {'101': False, '999': True})
+            service.medals.request(cookies)
+            fetch.assert_called_once()
+            service.sync_account({'SESSDATA': 'different'})
+            self.assertIsNone(service.medals.rooms)
+        self.assertFalse(host._platform_info_running)
+        self.assertEqual(client._send.call_args.args[0], {
+            'kind': 'viewing-medals-result', 'token': 'fixture', 'medals': {'101': False}, 'error': ''})
 
     def test_streamer_quality_reads_platform_in_worker_and_reuses_visible_tiers(self):
         host = self.host

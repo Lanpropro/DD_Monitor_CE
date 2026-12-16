@@ -23,7 +23,7 @@ from ddm import config, settings_process
 
 def embedded_page_indices(action):
     sequences = {
-        'embed-footer': ('plugins', 'general', 'plugins'),
+        'embed-footer': ('plugins', 'recording', 'tray', 'plugins'),
         'embed-shutdown': ('appearance',),
         'embed-scroll': ('appearance', 'shortcuts', 'updates', 'appearance', 'updates'),
         'embed-coordinates': ('appearance', 'general', 'recording', 'updates', 'general', 'plugins',
@@ -92,6 +92,10 @@ def child(action):
                 return
             if action == 'streamer-defaults':
                 from PySide6.QtCore import Qt
+                viewing = self.general_page.viewing_options
+                medals = []
+                viewing.medalsReady.connect(lambda *result: medals.append(result))
+                viewing.medalsRequested.emit('medal-check')
                 index = self.PAGE_INDEX['streamer_defaults']
                 self.nav.setCurrentRow(index)
                 page = self._loaded_pages[index]
@@ -104,9 +108,10 @@ def child(action):
                     picker.scroll.clicked.emit(index)
 
                 def configure():
-                    if page.requests:
+                    if page.requests or not medals:
                         QTimer.singleShot(5, page, configure)
                         return
+                    assert medals == [('medal-check', {'1001': False}, '')]
                     for room_id, volume in (('1001', 57), ('fixture:7', 62)):
                         card = page.cards[(room_id,)]
                         wanted = (15000, 400) if room_id == '1001' else (2, 1)
@@ -148,7 +153,7 @@ def child(action):
                     QTimer.singleShot(10, self.exercise)
                     return
                 assert {check.text() for check in self.plugin_checks.values()} == {'显示海外平台 Logo', '显示国内平台 Logo'}
-                card = self.general_page.sections.section('extensions')
+                card = self.general_page.following.section('preview')
                 assert all(card.isAncestorOf(check) for check in self.plugin_checks.values())
                 assert self.general_page.plugin_controls() == self.plugin_checks
                 assert not self.general_page._checks['sidebar_platform_logos'].isVisible()
@@ -166,8 +171,8 @@ def child(action):
                     initial = self.general_page.volume_slider.value()
                     self.general_page.volume_slider.setValue(17)
                     self.general_page.volume_slider.setValue(initial)
-                for index in (2, 3, 4, 5, 0):
-                    self.nav.setCurrentRow(index)
+                for key in ('playback', 'wall', 'danmaku', 'recording', 'notifications', 'shortcuts', 'general'):
+                    self.nav.setCurrentRow(self.PAGE_INDEX[key])
                 page = action.split('-')[1]
                 self.nav.setCurrentRow(self.PAGE_INDEX[page])
                 assert self.isVisible() and self.isEnabled()
@@ -198,16 +203,16 @@ def child(action):
             self.general_page.normalization_editor.set_curve(preset_curve('netflix'))
             if action.startswith('tray-'):
                 self.nav.setCurrentRow(self.PAGE_INDEX['tray'])
-                page = self._loaded_pages[self.PAGE_INDEX['tray']]
-                page.close_behavior_combo.setCurrentIndex(page.close_behavior_combo.findData('tray'))
-                page.pause_playback.setChecked(False)
+                options = self.general_page.window_options
+                options.close_behavior.buttons['tray'].click()
+                options.pause_playback.setChecked(False)
             if 'sidebar_platform_logos' in self.general_page._checks:
                 self.general_page._checks['sidebar_platform_logos'].setChecked(False)
             if action in ('cancel', 'tray-cancel'):
                 self.reject()
             else:
-                for index in (2, 3, 4, 5, 0):
-                    self.nav.setCurrentRow(index)
+                for key in ('playback', 'wall', 'danmaku', 'recording', 'notifications', 'shortcuts', 'general'):
+                    self.nav.setCurrentRow(self.PAGE_INDEX[key])
                 self.confirm_button.click()
 
         def step(self):
@@ -227,14 +232,21 @@ def child(action):
                 else:
                     self.reject()
                 return
+            previous = self.nav.currentRow()
             if action == 'embed-search':
                 self._open_search_result(index, '控制栏', '非全屏时自动收起控制栏')
             elif action == 'embed-storage' and index == PAGE_INDEX['storage']:
                 self._open_search_result(index, '直播快照', '截图保存目录')
             else:
                 self.nav.setCurrentRow(index)
+            if action == 'embed-footer' and index in settings_process.HOST_PAGES and index != previous:
+                assert self.stack.currentIndex() == index
+                if self.host_container is not None:
+                    assert not self.host_container.isVisible(), 'Previous host page leaked before ready'
+                    self.embed_host(int(self.foreign.winId()), index, self.host_request - 1)
+                    assert not self.host_container.isVisible(), 'Stale host reply exposed a previous page'
             if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
-                control = self.shortcut_page.wheel_speed
+                control = self.general_page.interface.wheel_speed
                 control.setCurrentIndex(control.findData(3))
             if cross_screen:
                 if self.host_surface_ready:
@@ -247,7 +259,8 @@ def child(action):
                 self.move(self.x() + 9, self.y() + 7)
                 self.resize(self.width() + 8, self.height() + 4)
             def observed():
-                if self.host_container is None or not self.host_surface_ready:
+                if (self.host_container is None or not self.host_surface_ready or
+                        (index in settings_process.HOST_PAGES and not self.host_container.isVisible())):
                     QTimer.singleShot(25, self, observed)
                     return
                 assert int(self.winId()) == self.shell_hwnd and self.isVisible() and self.isEnabled()
@@ -358,7 +371,11 @@ def check_worker(app, action):
     client.saved.connect(saves.append)
     client.autoSaveRequested.connect(lambda message: saves.append(message['changes']))
     def host_request(message):
-        if message['kind'] == 'streamer-quality':
+        if message['kind'] == 'viewing-medals':
+            assert message == {'kind': 'viewing-medals', 'token': 'medal-check'}
+            client._send({'kind': 'viewing-medals-result', 'token': message['token'],
+                          'medals': {'1001': False}})
+        elif message['kind'] == 'streamer-quality':
             room_id = message['room_id']
             options = ([{'qn': 15000, 'label': '2K'}, {'qn': 400, 'label': '蓝光'}]
                        if room_id == '1001' else [{'qn': 2, 'label': '超清'}, {'qn': 1, 'label': '原画'}])
@@ -421,8 +438,8 @@ def check_worker(app, action):
                         assert combined['tray_pause_playback'] is False
                     assert 'appearance_mode' not in combined
                     assert 'seen_update_versions' not in combined, 'Worker must not clear host update history'
-            expected = ([3, PAGE_INDEX[action.split('-')[1]]]
-                        if clean else [] if action in ('cancel', 'tray-cancel', 'streamer-defaults') else [3])
+            expected = ([PAGE_INDEX['recording'], PAGE_INDEX[action.split('-')[1]]]
+                        if clean else [] if action in ('cancel', 'tray-cancel', 'streamer-defaults') else [PAGE_INDEX['recording']])
             assert pages == expected, (pages, expected)
             if action == 'busy':
                 maximum = max(b - a for a, b in zip(ticks, ticks[1:]))
@@ -800,7 +817,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
         stack.enter_context(patch.object(online, 'app_release', return_value=None))
         if action != 'embed-update-retry':
             stack.enter_context(patch.object(online_ui.OnlinePage, 'start'))
-        for name in ('start_all', 'refresh_account', 'refresh_status', 'refresh_stats',
+        for name in ('start_all', 'refresh_account', 'refresh_status', 'refresh_stats', '_check_startup_update',
                      'load_cached_covers', 'load_cached_avatars', 'load_room_avatars'):
             stack.enter_context(patch.object(host.MainWindow, name))
         with patch.object(host.QTimer, 'singleShot'):

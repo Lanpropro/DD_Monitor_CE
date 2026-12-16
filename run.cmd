@@ -17,6 +17,7 @@ set "PY=%PROJ%.venv\Scripts\pythonw.exe"
 if not exist "%PY%" set "PY=F:\CodexAppManager\Code\DD_Monitor-venv\Scripts\pythonw.exe"
 if not exist "%PY%" goto nopy
 
+if /i "%~1"=="--check-guide" goto guideCheck
 if /i "%~1"=="--check-host-mcp" goto hostMcpCheck
 if /i "%~1"=="--check-media-sources" goto mediaSourcesCheck
 if /i "%~1"=="--check-plugin-replacements" goto pluginReplacementsCheck
@@ -41,6 +42,7 @@ if /i "%~1"=="--check-playback-feedback" goto playbackFeedbackCheck
 if /i "%~1"=="--check-playback-controls" goto playbackControlsCheck
 if /i "%~1"=="--check-tile-screenshot" goto tileScreenshotCheck
 if /i "%~1"=="--check-live-elapsed" goto liveElapsedCheck
+if /i "%~1"=="--check-bili-intimacy" goto biliIntimacyCheck
 if /i "%~1"=="--check-functional-modules" goto functionalModulesCheck
 if /i "%~1"=="--check-widget-boundaries" goto widgetBoundariesCheck
 if /i "%~1"=="--check-room-add" goto roomAddCheck
@@ -101,13 +103,21 @@ if exist "%PROJ%work\deps\PySide6\QtCore.pyd" set "PYTHONPATH=%PROJ%work\deps"
 start "" "%PY%" "%PROJ%main.py"
 exit /b 0
 
+:guideCheck
+cd /d "%PROJ%"
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" -m design.guide.test_accept
+exit /b %errorlevel%
+
 :freeLayoutPreview
 start "" "%PY%" "%PROJ%dev\free_layout_preview.py"
 exit /b %errorlevel%
 
 :freeLayoutCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
-"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_free_layout
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_free_layout --timeout 300
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_wall_sources
 exit /b %errorlevel%
 
 :liveElapsedCheck
@@ -297,7 +307,7 @@ set "QT_QPA_PLATFORM=offscreen"
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_fullscreen_volume.py"
 if errorlevel 1 exit /b %errorlevel%
 set "QT_QPA_PLATFORM=windows"
-"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_playback_controls.py" PlaybackControlTests.test_user_volume_feedback_centers_updates_and_expires PlaybackControlTests.test_volume_feedback_follows_the_playback_bar_material
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_playback_controls.py" PlaybackControlTests.test_user_volume_feedback_centers_updates_and_expires PlaybackControlTests.test_volume_feedback_follows_the_playback_bar_material PlaybackControlTests.test_volume_click_releases_only_its_own_bar_editor_and_keeps_draft
 exit /b %errorlevel%
 
 :sidebarDragCheck
@@ -432,7 +442,7 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 if not "%errorlevel%"=="0" exit /b %errorlevel%
 set "DDM_CHECK_MODE=offline"
 set "QT_QPA_PLATFORM=windows"
-"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_startup_windows.py" StartupWindowsTests.test_startup_restores_normal_geometry_saved_on_close StartupWindowsTests.test_initial_maximize_keeps_a_smaller_normal_restore_rectangle StartupWindowsTests.test_saved_maximized_state_keeps_normal_size_after_restart StartupWindowsTests.test_invalid_saved_geometry_uses_initial_maximized_default StartupWindowsTests.test_native_maximized_client_is_ready_before_first_paint
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_startup_windows.py" StartupWindowsTests.test_startup_restores_normal_geometry_saved_on_close StartupWindowsTests.test_initial_maximize_keeps_a_smaller_normal_restore_rectangle StartupWindowsTests.test_saved_maximized_state_keeps_normal_size_after_restart StartupWindowsTests.test_invalid_saved_geometry_uses_initial_maximized_default StartupWindowsTests.test_native_maximized_client_is_ready_before_first_paint StartupWindowsTests.test_startup_discards_stale_fullscreen_only StartupWindowsTests.test_pending_fullscreen_restore_never_overwrites_windowed_geometry StartupWindowsTests.test_exit_from_tray_during_fullscreen_preserves_maximized_window
 exit /b %errorlevel%
 
 :windowLayoutCheck
@@ -827,6 +837,8 @@ if errorlevel 1 exit /b %errorlevel%
 if errorlevel 1 exit /b %errorlevel%
 set "DDM_CHECK_MODE=offline"
 set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_playback_badges.py" PlaybackBadgeTests.test_native_title_uses_only_layered_upload_and_keeps_snapshots
+if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_playback_feedback.py" --native-feedback
 exit /b %errorlevel%
 
@@ -855,6 +867,11 @@ exit /b %errorlevel%
 :followImportCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_follow_import_ui
+if errorlevel 1 exit /b %errorlevel%
+set "QT_QPA_PLATFORM=windows"
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_follow_import_ui.py" FollowImportUITests.test_first_browser_platform_keeps_visible_window_and_native_handle
+if errorlevel 1 exit /b %errorlevel%
+"%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_platform_reauthentication.py"
 exit /b %errorlevel%
 
 :roomAddCheck
@@ -862,4 +879,9 @@ set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_add_entry
 if errorlevel 1 exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_room_add_inline
+exit /b %errorlevel%
+
+:biliIntimacyCheck
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_bili_intimacy
 exit /b %errorlevel%

@@ -48,8 +48,7 @@ class SidebarLayoutPicker(QObject):
             from .free_layout_editor import FreeLayoutEditor
             if isinstance(workspace.active[1], FreeLayoutEditor) and not workspace.close_active():
                 return
-        # 收起时「布局预设」按钮是藏起来的，改从头像那个位置弹出来
-        source = host.account_row if host.collapsed else host.layout_button
+        source = host.account_row if host.collapsed and not host._column.isHidden() else host.layout_button
         anchor = source.mapToGlobal(source.rect().topLeft())
         screen = (QApplication.screenAt(anchor)
                   or QApplication.screenAt(QCursor.pos())
@@ -64,6 +63,10 @@ class SidebarLayoutPicker(QObject):
         picker = LayoutPicker(host._layout_id, host, portrait=host.side == "top",
                               presets_host=getattr(host, "room_presets_host", None),
                               preferred_size=self.preferred_size, available=available)
+        marks = getattr(host.window(), 'feature_marks', None)
+        if marks is not None:
+            from .feature_mark_ui import mark_layout
+            mark_layout(picker, marks)
         picker.chosen.connect(host._on_layout_chosen)
         picker.sizeChanged.connect(self._remember_size)
         x = anchor.x()

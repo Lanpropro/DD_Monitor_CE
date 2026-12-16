@@ -32,18 +32,19 @@ class AppearanceSettingsPage(QWidget):
         layout.setSpacing(18)
         layout.addLayout(_page_head("外观", ""))
         self.sections = SettingsColumns(content)
-        colors = SettingsSection('主题')
+        colors = SettingsSection('主题与颜色')
         colors.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         colors.grid.addWidget(QLabel('界面主题'), 0, 0)
         self.mode_control = SegmentedControl(
             (("dark", "深色"), ("light", "浅色"), ("system", "跟随系统")))
-        self.mode_control.setFixedWidth(260)
+        self.mode_control.setMinimumWidth(260)
         self.buttons = self.mode_control.buttons
         self.group = self.mode_control.group
         self.mode_control.valueChanged.connect(self._choose)
         colors.grid.addWidget(self.mode_control, 0, 1, Qt.AlignRight)
         icon_label = QLabel('应用图标')
         self.app_icon_control = QComboBox(colors)
+        self.app_icon_control.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         self.app_icon_control.setAccessibleName(icon_label.text())
         self.app_icon_control.setIconSize(QSize(22, 22))
         for style, label in (('d', 'A · DD娘1'), ('b', 'B · DD娘2'), ('f', 'C · 经典DDCE')):
@@ -57,10 +58,13 @@ class AppearanceSettingsPage(QWidget):
         colors.grid.addWidget(icon_label, 1, 0)
         colors.grid.addWidget(self.app_icon_control, 1, 1, Qt.AlignRight)
         from .settings_theme_editor import SettingsThemeEditor
-        self.theme_editor = measure('appearance.theme-editor', SettingsThemeEditor, settings)
+        fonts = SettingsSection('字体与显示')
+        fonts.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        self.theme_editor = measure('appearance.theme-editor', SettingsThemeEditor, settings, font_grid=fonts.grid)
         self.theme_editor.changed.connect(self._preferences_changed)
         colors.grid.addWidget(self.theme_editor, 2, 0, 1, 2)
         self.sections.add_section('theme', colors)
+        self.sections.add_section('fonts', fonts)
         from .settings_material_editor import SettingsMaterialEditor
         self.material_editor = measure('appearance.material-editor', SettingsMaterialEditor, settings, content)
         self.material_editor.changed.connect(self._emit_material)
@@ -68,11 +72,15 @@ class AppearanceSettingsPage(QWidget):
         self.sections.add_section('material', self.material_editor)
         controls = SettingsSection('控制栏')
         controls.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        controls.grid.setColumnStretch(0, 1)
+        controls.grid.setColumnStretch(1, 0)
         self.windowed_transparent_controls = ToggleSwitch('使用透明控制栏', controls)
         self.windowed_auto_hide_controls = ToggleSwitch('非全屏时自动收起控制栏', controls)
+        self.fullscreen_auto_hide_controls = ToggleSwitch('全屏时自动收起控制栏', controls)
         for row, (key, switch) in enumerate((
             ('windowed_transparent_controls', self.windowed_transparent_controls),
             ('windowed_auto_hide_controls', self.windowed_auto_hide_controls),
+            ('fullscreen_auto_hide_controls', self.fullscreen_auto_hide_controls),
         )):
             label = QLabel(switch.accessibleName())
             label.setWordWrap(True)
@@ -105,6 +113,10 @@ class AppearanceSettingsPage(QWidget):
         previous = self.mode_control.blockSignals(True)
         self.mode_control.setValue(mode)
         self.mode_control.blockSignals(previous)
+        # Qt keeps the hidden popup's stylesheet palette across theme changes.
+        view = self.app_icon_control.view()
+        view.style().unpolish(view)
+        view.style().polish(view)
 
     def _choose(self, mode):
         self.sync(mode)
@@ -114,6 +126,7 @@ class AppearanceSettingsPage(QWidget):
         return {"appearance_mode": self._mode, "app_icon_style": self.app_icon_control.currentData(),
                 "windowed_transparent_controls": self.windowed_transparent_controls.isChecked(),
                 "windowed_auto_hide_controls": self.windowed_auto_hide_controls.isChecked(),
+                'fullscreen_auto_hide_controls': self.fullscreen_auto_hide_controls.isChecked(),
                 **self.material_editor.values(),
                 **self.theme_editor.values(), **self.skin_settings.values()}
 
@@ -140,6 +153,7 @@ class AppearanceSettingsPage(QWidget):
         self.app_icon_control.setCurrentIndex(self.app_icon_control.findData(app_icon.DEFAULT_STYLE))
         self.windowed_transparent_controls.setChecked(DEFAULT_SETTINGS['windowed_transparent_controls'])
         self.windowed_auto_hide_controls.setChecked(DEFAULT_SETTINGS['windowed_auto_hide_controls'])
+        self.fullscreen_auto_hide_controls.setChecked(DEFAULT_SETTINGS['fullscreen_auto_hide_controls'])
         self.theme_editor.set_values({})
         self.material_editor.reset()
         self._preferences_changed()

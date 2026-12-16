@@ -251,17 +251,18 @@ class FunctionalModulesTests(unittest.TestCase):
                     self.assertIs(control.host, panel)
                     self.assertIs(control._emoticon_refresh.parent(), panel)
                     self.assertTrue(control._emoticon_refresh.isSingleShot())
-                    self.assertIs(control._emoticon_results.parent(), panel)
-                    self.assertFalse(control._emoticon_results.isActive())
-                    self.assertFalse(control._emoticon_downloads)
-                    self.assertIs(control._emoticon_pool.parent(), self.app)
+                    self.assertIs(control.emoticons.timer.parent(), panel)
+                    self.assertFalse(control.emoticons.timer.isActive())
+                    self.assertFalse(control.emoticons.pending)
+                    self.assertIs(control.emoticons.pool.parent(), self.app)
                     continue
                 expected = {'host': owner}
                 if name == 'raster_control':
                     expected.update(motion_flush_timer=None, pending_motion_damage=None,
                                     joined_motion_updates=0, standalone_motion_updates=0)
                 if name == 'surface_control':
-                    expected['windowed_occluders'] = None
+                    expected.update(windowed_occluders=None, _obs_capture=False,
+                                    composition=None, _composition_failed=False)
                 self.assertEqual(vars(control), expected)
         self.assertIs(VideoDanmaku._paint_super_chat, _paint_super_chat)
         self.assertIs(video.timer.parent(), video)
@@ -293,34 +294,158 @@ class FunctionalModulesTests(unittest.TestCase):
         loaded = []
         pixmap = QPixmap(8, 8)
         pixmap.fill()
+        image = pixmap.toImage()
 
         def load(url, kind, *, stamp):
             loaded.append((url, get_ident()))
             if url == 'fixture:first' and sum(loaded_url == url for loaded_url, _ in loaded) == 1:
                 return None
-            return pixmap
+            return image
 
         def collect_downloads():
-            for future in tuple(document._emoticon_downloads.values()):
+            for future in tuple(document.emoticons.pending.values()):
                 future.result(timeout=12)
-            document._collect_emoticon_results()
+            document.emoticons._collect()
 
         with patch.object(image_workers.AvatarLoader, '__init__', side_effect=AssertionError(
-                'a panel emoticon must not construct a QThread')), patch.object(images, 'load_pixmap', load):
+                'a panel emoticon must not construct a QThread')), patch.object(images, 'load_chat_image', load):
             try:
                 for url in ('fixture:first', 'fixture:second', 'fixture:first'):
                     panel._ensure_emoticon(url)
-                self.assertTrue(document._emoticon_results.isActive())
+                self.assertTrue(document.emoticons.timer.isActive())
                 collect_downloads()
                 self.assertEqual(set(panel._images), {'fixture:second'})
                 panel._ensure_emoticon('fixture:first')
                 collect_downloads()
             finally:
-                self.assertTrue(document._emoticon_pool.waitForDone(15000))
+                self.assertTrue(document.emoticons.pool.waitForDone(15000))
         self.assertEqual(set(panel._images), {'fixture:first', 'fixture:second'})
         self.assertCountEqual([url for url, _ in loaded], ['fixture:first', 'fixture:first', 'fixture:second'])
         self.assertTrue(all(thread != gui_thread for _, thread in loaded))
-        self.assertFalse(document._emoticon_results.isActive())
+        self.assertFalse(document.emoticons.timer.isActive())
+
+    def test_video_emotes_and_sc_avatars_share_bounded_workers(self):
+        from threading import get_ident
+        from PySide6.QtGui import QImage, QPixmap
+        from PySide6.QtTest import QTest
+        from ddm import images, image_workers
+        from ddm.super_chat_avatar import SuperChatAvatar
+        from ddm.video_danmaku import VideoDanmaku
+
+        video = VideoDanmaku()
+        self.widgets.append(video)
+        avatar = SuperChatAvatar(video)
+        gui = get_ident()
+        delivered, loaded = [], []
+        avatar.changed.connect(lambda: delivered.append(get_ident()))
+
+        def load(url, kind, *, stamp):
+            loaded.append((url, kind, get_ident()))
+            return QImage(8, 8, QImage.Format_ARGB32)
+
+        with patch.object(image_workers.AvatarLoader, '__init__', side_effect=AssertionError(
+                'no per-image QThread')), patch.object(images, 'load_chat_image', load):
+            for request in (lambda: video._ensure_emoticon('fixture:video'),
+                            lambda: avatar.set_url('fixture:sc')):
+                with self.subTest(request=request):
+                    request()
+                    request()
+            for _ in range(100):
+                if video._images and avatar.pixmap is not None:
+                    break
+                QTest.qWait(20)
+        self.assertIsInstance(video._images.get('fixture:video'), QImage)
+        self.assertIsInstance(avatar.pixmap, QPixmap)
+        self.assertEqual(delivered, [gui, gui])
+        self.assertCountEqual([(u, k) for u, k, _ in loaded],
+                              [('fixture:video', 'emoticons'), ('fixture:sc', 'sc-avatars')])
+        self.assertTrue(all(t != gui for _, _, t in loaded))
+        self.assertIs(video.emoticons.pool, avatar._images.pool)
+        self.assertIs(video.emoticons.pool, image_workers.chat_image_pool())
+        self.assertEqual(video.emoticons.pool.maxThreadCount(), 4)
+
+    def test_overlay_images_ignore_late_results_on_reset_and_destruction(self):
+        from concurrent.futures import Future
+        from PySide6.QtGui import QImage
+        from PySide6.QtTest import QTest
+        from ddm.super_chat_avatar import SuperChatAvatar
+        from ddm.video_danmaku import VideoDanmaku
+
+        video = VideoDanmaku()
+        self.widgets.append(video)
+        avatar = SuperChatAvatar(video)
+        image = QImage(8, 8, QImage.Format_ARGB32)
+        image.fill(0xff123456)
+        with patch('ddm.image_workers.queue_chat_image', side_effect=lambda *_: Future()):
+            for reset in (video.clear_comments, video.clear):
+                video._ensure_emoticon('old')
+                video._ensure_emoticon('queued')
+                running, queued = video.emoticons.pending.values()
+                running.set_running_or_notify_cancel()
+                reset()
+                self.assertTrue(queued.cancelled())
+                self.assertFalse(video.emoticons.timer.isActive())
+                video._ensure_emoticon('old')
+                running.set_result(image)
+                QTest.qWait(65)
+                self.assertNotIn('old', video._images)
+                video.emoticons.pending['old'].set_result(image)
+                QTest.qWait(65)
+                self.assertIn('old', video._images)
+                video._images.clear()
+
+            avatar.set_url('avatar:old')
+            old = avatar._images.pending['avatar:old']
+            old.set_running_or_notify_cancel()
+            avatar.set_url('avatar:new')
+            old.set_result(image)
+            QTest.qWait(65)
+            self.assertIsNone(avatar.pixmap)
+            new = avatar._images.pending['avatar:new']
+            video._ensure_emoticon('late')
+            late = video.emoticons.pending['late']
+            late.set_running_or_notify_cancel()
+            video.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            self.assertTrue(new.cancelled())
+            self.assertFalse(video.emoticons.pending)
+            late.set_result(image)
+            QCoreApplication.processEvents()
+            self.assertFalse(video._images)
+
+    def test_chat_image_pool_discards_backlog_and_joins_workers_on_quit(self):
+        self.child("""
+from threading import Event, Timer
+from unittest.mock import patch
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QWidget
+from ddm.image_workers import ChatImageRequests
+
+app = QApplication([])
+owner = QWidget()
+downloads = ChatImageRequests(owner, 'emoticons', lambda *_: None)
+downloads.pool.setMaxThreadCount(1)
+entered, release, finished = Event(), Event(), Event()
+started = []
+
+def load(url, kind, *, stamp):
+    started.append(url)
+    entered.set()
+    release.wait(5)
+    finished.set()
+
+with patch('ddm.images.load_chat_image', load):
+    downloads.request('running')
+    assert entered.wait(5)
+    downloads.request('queued')
+    timer = Timer(.25, release.set)
+    timer.start()
+    QTimer.singleShot(0, app.quit)
+    app.exec()
+    joined = finished.is_set()
+    timer.join()
+    assert joined and started == ['running'] and not downloads.timer.isActive(), (joined, started)
+""")
 
     def test_destroying_chat_panel_cancels_queued_emoticons(self):
         from concurrent.futures import Future
@@ -332,7 +457,7 @@ class FunctionalModulesTests(unittest.TestCase):
         document = panel.document_control
         running, queued = Future(), Future()
         running.set_running_or_notify_cancel()
-        with patch('ddm.danmaku_document.queue_panel_emoticon', side_effect=[running, queued]):
+        with patch('ddm.image_workers.queue_chat_image', side_effect=[running, queued]):
             panel._ensure_emoticon('fixture:running')
             panel._ensure_emoticon('fixture:queued')
         panel.deleteLater()
@@ -341,7 +466,7 @@ class FunctionalModulesTests(unittest.TestCase):
         self.assertTrue(queued.cancelled())
         running.set_result(QImage(8, 8, QImage.Format_ARGB32))
         QCoreApplication.processEvents()
-        self.assertFalse(document._emoticon_downloads)
+        self.assertFalse(document.emoticons.pending)
 
     def test_worker_and_protocol_imports_are_independent_and_keep_legacy_aliases(self):
         self.child("import sys; import ddm.live_danmaku_protocol; "

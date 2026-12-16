@@ -1,4 +1,7 @@
 """Shared shortcut action keys, labels and defaults for the shell and settings."""
+import sys
+
+
 SHORTCUT_ACTIONS = [
     ("focus", "全屏查看鼠标所在的格子", "F"),
     ("restore", "退出全屏", "Esc"),
@@ -22,9 +25,8 @@ SHORTCUT_ACTIONS = [
     ("pip_exit", "退出画中画并返回监控室", "Esc"),
     ("layout_grow", "等比放大鼠标所在的自定义布局直播格", "Ctrl+WheelUp"),
     ("layout_shrink", "等比缩小鼠标所在的自定义布局直播格", "Ctrl+WheelDown"),
-    # Keep the saved action IDs from the original portrait-only shortcuts.
-    ("layout_portrait_tall", "增加鼠标所在直播格或弹幕格的高度，保持宽度", "Alt+WheelUp"),
-    ("layout_portrait_short", "减少鼠标所在直播格或弹幕格的高度，保持宽度", "Alt+WheelDown"),
+    ("layout_portrait_tall", "收缩弹幕格，或增加竖屏直播格高度，宽度不变。自由绘制中也支持横屏直播格。", "Alt+WheelUp"),
+    ("layout_portrait_short", "延长弹幕格，或减少竖屏直播格高度，宽度不变。自由绘制中也支持横屏直播格。", "Alt+WheelDown"),
     ("drawing_delete", "移除画板上选中的格子", "Del"),
     ("drawing_delete_alt", "移除选中格子的第二个按键", "Backspace"),
     ("drawing_copy", "复制画板上选中的格子", "Ctrl+C"),
@@ -69,6 +71,18 @@ def wheel_action_step(shortcuts, actions, pressed, delta):
         if matches_wheel(shortcuts.get(action, DEFAULT_SHORTCUTS[action]), pressed, delta):
             return step
     return 0
+
+
+def layout_wheel_delta(event):
+    angle = event.angleDelta()
+    delta = angle.y() or event.pixelDelta().y()
+    if not delta and sys.platform == 'win32':
+        from PySide6.QtCore import Qt
+
+        # Qt on Windows reports Alt + vertical wheel on the horizontal axis.
+        if event.modifiers() & Qt.AltModifier:
+            return angle.x()
+    return delta
 
 
 def wheel_volume_step(value, default=DEFAULT_WHEEL_VOLUME_STEP):

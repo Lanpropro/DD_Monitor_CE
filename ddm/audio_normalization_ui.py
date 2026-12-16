@@ -6,6 +6,7 @@ from PySide6.QtGui import QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QBoxLayout, QDoubleSpinBox, QGridLayout, QHBoxLayout,
                                QLabel, QSizePolicy, QVBoxLayout, QWidget)
 
+from . import theme
 from .ui import SelectControl, StepperControl
 from .audio_normalization import FIELDS, LIMITS, PRESETS, normalize_curve, preset_curve, response_preview
 
@@ -57,7 +58,6 @@ class ResponseGraph(QWidget):
                 self.position(attack + hold + release, depth * .05)]
 
     def paintEvent(self, event):
-        from . import theme
         from .ui.curve_surface import paint_curve_surface
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -142,6 +142,7 @@ class AudioNormalizationEditor(QWidget):
         preset_row.addWidget(QLabel('参考预设'))
         preset_row.addStretch()
         self.presets = SelectControl()
+        self.presets.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         self.presets.setAccessibleName('音量均衡参考预设')
         for name, value in PRESETS.items():
             self.presets.addItem(value[0], name)

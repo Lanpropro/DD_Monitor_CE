@@ -238,7 +238,12 @@ def main() -> None:
     for name, group in layouts.GROUPS:
         print(f"  {name}: {len(group)} 个 -> "
               + " / ".join(item["name"] for item in group[:3]) + " …")
-    assert [name for name, _group in layouts.GROUPS] == ["普通布局", "弹幕布局", "竖屏布局", "自定义布局"]
+    assert [name for name, _group in layouts.GROUPS] == ["普通布局", "竖屏布局", "自定义布局"]
+    assert all('danmaku' not in item for _, group in layouts.GROUPS for item in group)
+    for _, legacy in layouts.LEGACY_GROUPS:
+        for old in legacy:
+            assert layouts.BY_ID[old['id']] is old
+            assert all(old not in group for _, group in layouts.GROUPS)
     # 竖屏组的每个预设都要能被 WallGrid 识别成竖屏摆放
     for item in layouts.PORTRAIT_LAYOUTS + layouts.PORTRAIT_DANMAKU_LAYOUTS:
         assert layouts.is_portrait_layout(item["id"]), item["id"]

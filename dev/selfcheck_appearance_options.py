@@ -47,6 +47,36 @@ def dispose(widget):
 
 
 class AppearanceOptionsTests(unittest.TestCase):
+    def test_app_icon_popup_tracks_text_and_selection_across_theme_changes(self):
+        from PySide6.QtGui import QPalette
+        from ddm.settings_appearance import AppearanceSettingsPage
+
+        previous = theme.mode()
+        self.addCleanup(theme.apply, previous)
+        theme.apply('dark')
+        page = AppearanceSettingsPage(dict(config.DEFAULT_SETTINGS))
+        self.addCleanup(dispose, page)
+        page.setAttribute(Qt.WA_DontShowOnScreen)
+        page.resize(650, 800)
+        page.show()
+        settle()
+        combo = page.app_icon_control
+        combo.setCurrentIndex(2)
+        popup = combo.view().window()
+        popup.setAttribute(Qt.WA_DontShowOnScreen)
+        for mode in ('dark', 'light', 'dark', 'light'):
+            theme.apply(mode)
+            combo.showPopup()
+            try:
+                settle()
+                view = combo.view()
+                self.assertEqual(view.palette().color(QPalette.Text), theme.qcolor(theme.TEXT1))
+                self.assertEqual(view.palette().color(QPalette.HighlightedText), theme.qcolor(theme.ACCENT))
+                self.assertEqual(combo.currentData(), 'f')
+                self.assertTrue(all(not combo.itemIcon(i).isNull() for i in range(3)))
+            finally:
+                combo.hidePopup()
+
     def test_embedded_native_wheels_reach_appearance_and_update_pages_repeatedly(self):
         if sys.platform != 'win32':
             self.skipTest('Windows native messages')
@@ -281,7 +311,8 @@ class AppearanceOptionsTests(unittest.TestCase):
             material.controls['settings_segment_motion'].setChecked(True)
             material.set_values({**material.values(), 'settings_glass_blur': 13})
             material.sliders['settings_glass_opacity'][0].setValue(52)
-            material.card_layout.setCurrentIndex(material.card_layout.findData('vertical'))
+            layout = dialog.general_page.interface.card_layout
+            layout.buttons['vertical'].click()
             settle()
             self.assertEqual(int(dialog.winId()), hwnd)
             self.assertTrue(dialog.isVisible())
@@ -318,8 +349,8 @@ class AppearanceOptionsTests(unittest.TestCase):
                 self.assertEqual(switch._position, 1., 'Reloaded enabled values must also paint as enabled')
             self.assertEqual(page.material_editor.values()['settings_glass_blur'], 13)
             self.assertEqual(page.material_editor.sliders['settings_glass_opacity'][0].value(), 52)
-            card_layout = page.material_editor.card_layout
-            card_layout.setCurrentIndex(card_layout.findData('auto'))
+            card_layout = reopened.general_page.interface.card_layout
+            card_layout.buttons['auto'].click()
             settle()
             self.assertEqual(reopened.property('settings_card_layout'), 'auto')
             self.assertEqual(page.sections.columns, 2)
@@ -374,7 +405,13 @@ class AppearanceOptionsTests(unittest.TestCase):
                 self.assertTrue(control.buttons['c']._pointer_focus)
                 self.assertEqual(control.value(), 'c')
                 self.assertTrue(selection._timer.isActive())
-                QTest.qWait(40)
+                # Deliver a deterministic frame before interrupting the transition.
+                start = selection.rect
+                with patch.object(selection, '_frame_clock') as clock:
+                    clock.restart.return_value = 16
+                    selection._timer.timeout.emit()
+                self.assertNotEqual(selection.rect, start)
+                self.assertNotEqual(selection.rect, control._segment_rects()['c'])
                 interrupted = selection.rect
                 QTest.mousePress(control.buttons['a'], Qt.LeftButton)
                 self.assertEqual(selection.rect, interrupted)
@@ -418,11 +455,11 @@ class AppearanceOptionsTests(unittest.TestCase):
             self.assertIs(tabs.window(), picker)
             self.assertIn('直播间组合', tabs.buttons)
             with patch('ddm.motion.enabled', return_value=True):
-                QTest.mouseClick(tabs.buttons['弹幕布局'], Qt.LeftButton)
-                self.assertEqual(picker.group(), '弹幕布局')
+                QTest.mouseClick(tabs.buttons['自定义布局'], Qt.LeftButton)
+                self.assertEqual(picker.group(), '自定义布局')
                 self.assertTrue(selection._timer.isActive())
                 apply_changes(window, {'settings': {'settings_segment_motion': False}})
-                self.assertEqual(selection.rect, tabs._segment_rects()['弹幕布局'])
+                self.assertEqual(selection.rect, tabs._segment_rects()['自定义布局'])
                 self.assertFalse(selection._timer.isActive())
                 QTest.mouseClick(tabs.buttons['竖屏布局'], Qt.LeftButton)
                 self.assertEqual(picker.group(), '竖屏布局')
@@ -460,7 +497,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             settle()
             try:
                 self.assertIn('背景图库', [label.text() for label in editor.findChildren(QLabel)])
-                self.assertEqual(editor.gallery_location.text(), '重复导入会保留副本。')
+                self.assertIn('重复导入会保留副本。', editor.choose.toolTip())
                 self.assertEqual(editor.gallery.count(), 3)
                 item = editor.gallery.item(1)
                 self.assertEqual(editor.gallery.visualItemRect(editor.gallery.item(0)).size(),
@@ -554,7 +591,8 @@ class AppearanceOptionsTests(unittest.TestCase):
                 self.assertEqual(editor.status.text(), '当前背景')
                 self.assertGreater(name.font().pixelSize(), editor.status.font().pixelSize())
                 self.assertTrue(name.font().bold())
-                self.assertGreater(name.y(), editor.status.y())
+                self.assertLess(editor.status.geometry().right(), name.x())
+                self.assertEqual(editor.status.geometry().center().y(), name.geometry().center().y())
                 self.assertTrue(name.text().endswith('…'))
                 self.assertEqual(name.toolTip(), filename)
                 self.assertEqual(name.accessibleName(), filename)
@@ -681,6 +719,14 @@ class AppearanceOptionsTests(unittest.TestCase):
                     QTest.qWait(10)
                 self.assertIsNotNone(gallery.item(1).data(Qt.UserRole + 2))
                 self.assertEqual(gallery.count(), 4)
+                for width, columns in ((424, 3), (320, 2), (600, 4), (480, 3)):
+                    gallery.resize(width, gallery.height())
+                    settle()
+                    first_row = [gallery.visualItemRect(gallery.item(i)) for i in range(columns)]
+                    self.assertEqual(len({rect.y() for rect in first_row}), 1)
+                    self.assertLessEqual(gallery.viewport().width() - first_row[-1].right() - 1,
+                                         gallery.verticalScrollBar().sizeHint().width() + columns)
+                    self.assertEqual(gallery.horizontalScrollBar().maximum(), 0)
                 self.assertEqual(gallery.item(2).data(Qt.UserRole + 1), '视频')
                 self.assertEqual(gallery.visualItemRect(gallery.item(2)).size(), gallery.import_button.size())
                 for mode in ('dark', 'light'):
@@ -722,9 +768,10 @@ class AppearanceOptionsTests(unittest.TestCase):
         dialog = SettingsDialog(deepcopy(config.DEFAULT_SETTINGS), {}, preview=True)
         dialog.resize(1500, 850)
         dialog.show()
+        dialog.nav.setCurrentRow(dialog.PAGE_INDEX['playback'])
         settle()
         try:
-            card = dialog.general_page.sections.section('normalization')
+            card = dialog.general_page.playback.sections.section('normalization')
             switch = dialog.general_page._checks['volume_normalization']
             label = next(label for label in card.findChildren(QLabel) if label.buddy() is switch)
             gap = switch.mapTo(card, QPoint()).x() - label.mapTo(card, QPoint(label.width(), 0)).x()
@@ -744,7 +791,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             header = page.scroll.widget().layout().itemAt(0).layout()
             self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['外观'])
             size_hint = '字体与字号用于主界面、设置、按钮和列表；弹幕及视频内文字仍由各自设置控制。'
-            theme_labels = page.theme_editor.findChildren(QLabel)
+            theme_labels = page.sections.section('fonts').findChildren(QLabel)
             size_label = next(label for label in theme_labels if label.text() == '界面字号')
             self.assertEqual(size_label.toolTip(), size_hint)
             self.assertEqual(page.theme_editor.font_size.toolTip(), size_hint)
@@ -767,20 +814,27 @@ class AppearanceOptionsTests(unittest.TestCase):
             material_labels = [label.text() for label in editor.findChildren(QLabel)]
             self.assertIn('毛玻璃效果', material_labels)
             self.assertNotIn('启用毛玻璃效果', material_labels)
-            self.assertIn('设置窗口、公告详情和直播流信息使用系统模糊。'
-                          '通知菜单和播放弹窗跟随底色不透明度。', material_labels)
-            self.assertIn('点选或拖动时滑动切换。关闭系统动画后直接切换。', material_labels)
+            for key, hint in (
+                    ('settings_glass_enabled', '设置窗口、公告详情和直播流信息使用系统模糊。'
+                     '通知菜单和播放弹窗跟随底色不透明度。'),
+                    ('settings_segment_motion', '点选或拖动时滑动切换。关闭系统动画后直接切换。')):
+                control = editor.controls[key]
+                name = next(label for label in editor.findChildren(QLabel) if label.buddy() is control)
+                self.assertNotIn(hint, material_labels)
+                self.assertEqual(name.toolTip(), hint)
+                self.assertEqual(control.toolTip(), hint)
+                self.assertEqual(control.accessibleDescription(), hint)
             self.assertNotIn('关闭卡片外投影与选择控件的阴影。', material_labels)
             for slider, _label in editor.sliders.values():
                 self.assertTrue(editor.glass_parameters.isAncestorOf(slider))
                 self.assertFalse(slider.isEnabled())
             self.assertNotIn('settings_glass_blur', editor.sliders)
-            self.assertIn('当前平台不支持', editor.background_status.text())
+            self.assertIn('当前平台不支持', editor.glass_heading.toolTip())
             editor.controls['settings_glass_enabled'].setChecked(True)
             self.assertTrue(all(slider.isEnabled() for slider, _label in editor.sliders.values()))
             with patch('ddm.settings_backdrop.blur_available', return_value=True):
                 editor._sync_enabled()
-                self.assertIn('由 Windows 控制', editor.background_status.text())
+                self.assertIn('由 Windows 控制', editor.glass_heading.toolTip())
         finally:
             dispose(dialog)
 
@@ -802,7 +856,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             dialog._auto_save_status('saved', '')
             self.assertTrue(dialog.save_status.isHidden())
             dialog.nav.setCurrentRow(1)
-            dialog.appearance_page.material_editor.card_layout.setCurrentIndex(1)
+            dialog.general_page.interface.card_layout.buttons['vertical'].click()
             settle()
             self.assertLessEqual(dialog.width(), 1040)
             self.assertEqual(dialog.appearance_page.sections.columns, 1)
@@ -902,14 +956,14 @@ class AppearanceOptionsTests(unittest.TestCase):
                 values.append(scroll.verticalScrollBar().value())
             self.assertEqual(values, sorted(values))
             self.assertGreater(values[-1], values[0])
-            speed = dialog.shortcut_page.wheel_speed
+            speed = dialog.general_page.interface.wheel_speed
             speed.setCurrentIndex(speed.findData(4))
             scroll.verticalScrollBar().setValue(0)
             APP.sendEvent(scroll.viewport(), QWheelEvent(
                 QPointF(point), QPointF(scroll.viewport().mapToGlobal(point)), QPoint(), QPoint(0, -120),
                 Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
             self.assertEqual(scroll.verticalScrollBar().value(), 4 * values[0])
-            dialog.shortcut_page.reset()
+            dialog.general_page.interface.reset()
             self.assertEqual(speed.currentData(), 1)
             self.assertEqual(dialog.property('settings_wheel_speed'), 1)
         finally:
@@ -922,9 +976,9 @@ class AppearanceOptionsTests(unittest.TestCase):
         saved = []
         dialog.auto_save.requested.connect(saved.append)
         try:
-            control = dialog.shortcut_page.wheel_speed
+            control = dialog.general_page.interface.wheel_speed
             self.assertEqual(control.currentData(), 1)
-            self.assertFalse(hasattr(dialog.general_page, 'wheel_speed'))
+            self.assertTrue(dialog.general_page.isAncestorOf(control))
             self.assertFalse(hasattr(dialog.appearance_page.material_editor, 'wheel_speed'))
             control.setCurrentIndex(control.findData(3))
             dialog.auto_save.flush()
@@ -936,7 +990,7 @@ class AppearanceOptionsTests(unittest.TestCase):
         reopened = SettingsDialog(settings, {}, preview=True)
         try:
             self.assertEqual(reopened.property('settings_wheel_speed'), 3)
-            self.assertEqual(reopened.shortcut_page.wheel_speed.currentData(), 3)
+            self.assertEqual(reopened.general_page.interface.wheel_speed.currentData(), 3)
         finally:
             dispose(reopened)
 

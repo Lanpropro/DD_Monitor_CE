@@ -1,4 +1,5 @@
-"""Fixed grid coordinates for editable nine- and sixteen-cell layouts."""
+"""Logical cells and pixel placement for the editable grids."""
+from dataclasses import dataclass
 from itertools import product
 from math import gcd, sqrt
 
@@ -167,15 +168,70 @@ class ResizeSteps:
         self._steps = {index: entry for index, entry in self._steps.items() if cells[index] == entry[1]}
 
 
-def geometry(size, cells, area, gap):
+@dataclass
+class AspectTracks:
+    rows: set
+    columns: set
+    videos: set
+
+
+def aspect_tracks(cells, occupied, chat):
+    """Only stretch tracks containing chat and no video, including spanning cells."""
+    rows, columns = set(), set()
+    for index in chat:
+        if cells[index] is not None:
+            row, col, height, width = cells[index]
+            rows.update(range(row, row + height))
+            columns.update(range(col, col + width))
+    videos = {tuple(cells[i]) for i in occupied if i not in chat and cells[i] is not None}
+    for row, col, height, width in videos:
+        rows.difference_update(range(row, row + height))
+        columns.difference_update(range(col, col + width))
+    return AspectTracks(rows, columns, videos)
+
+
+def _edges(size, origin, extent, gap, base, flexible):
+    extra = extent - base
+    offset = 0 if flexible else (extent - round(base)) // 2
+    share = extra / len(flexible) if flexible else 0
+    edges = []
+    for i in range(size + 1):
+        edges.append(origin + round(base * i / size + offset) + i * gap)
+        if i in flexible:
+            offset += share
+    return edges
+
+
+def nearest_unit(units, point):
+    """Clamp to the nearest cell across gutters or the centered grid's outer margins."""
+    def distance(i):
+        rect = units[i]
+        return (max(rect.left() - point.x(), 0, point.x() - rect.right())
+                + max(rect.top() - point.y(), 0, point.y() - rect.bottom()))
+    return min(units, key=distance)
+
+
+def geometry(size, cells, area, gap, *, aspect=None):
     width = max(1, area.width() - gap * (size - 1))
     height = max(1, area.height() - gap * (size - 1))
-    x = [area.x() + round(width * i / size) + i * gap for i in range(size + 1)]
-    y = [area.y() + round(height * i / size) + i * gap for i in range(size + 1)]
+    if aspect is None:
+        x = [area.x() + round(width * i / size) + i * gap for i in range(size + 1)]
+        y = [area.y() + round(height * i / size) + i * gap for i in range(size + 1)]
+    else:
+        x = _edges(size, area.x(), width, gap, min(width, height * 16 / 9), aspect.columns)
+        y = _edges(size, area.y(), height, gap, min(height, width * 9 / 16), aspect.rows)
     rectangles = {}
     for index, cell in enumerate(cells):
         if cell is not None:
             row, col, rows, columns = cell
-            rectangles[index] = QRect(x[col], y[row], x[col + columns] - x[col] - gap,
-                                      y[row + rows] - y[row] - gap)
+            rect = QRect(x[col], y[row], x[col + columns] - x[col] - gap, y[row + rows] - y[row] - gap)
+            if aspect and gap and rows == columns and tuple(cell) in aspect.videos:
+                # Correct square gutters and independent edge rounding without opening seams in gapless mode.
+                excess = rect.height() - rect.width() * 9 / 16
+                if excess > 1:
+                    trim = round(excess)
+                    rect.adjust(0, trim // 2, 0, -(trim - trim // 2))
+                elif excess < -1:
+                    rect.adjust(0, 0, -1, 0)
+            rectangles[index] = rect
     return rectangles

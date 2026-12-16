@@ -309,7 +309,7 @@ class TilePlayer(QObject):
         self._set("http-header-fields", [f"{name}: {value}" for name, value in request_headers.items()
                                          if value and "\n" not in str(value) and "\r" not in str(value)])
         self._set("hwdec", HWDEC[self.decode_mode])
-        for name, value in cache_options(profile, silent=self.silent).items():
+        for name, value in cache_options(profile, silent=self.silent, live_rewind=self._live_rewind).items():
             self._set(name, value)
         self._set("pause", self.paused)
         self._set("aid", "no" if self.silent or "audio=no" in options else "auto")

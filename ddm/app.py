@@ -117,6 +117,7 @@ EMPTY_HINT = ("还没有直播间\n\n"
 
 class MainWindow(QMainWindow):
     use_native_title_bar = True
+    guide = None
 
     @qt_lifecycle.construction
     def __init__(self, rooms: list[dict], wall_rooms: list[dict] | None = None,
@@ -309,7 +310,8 @@ class MainWindow(QMainWindow):
             free_layouts=self.layout_presets.free,
             corner_ratios=ui.get("corner_ratios"),
             layout_ratios=self.layout_presets.restore_wall_ratios(ui.get("layout_ratios")),
-            pane_layouts=ui.get("pane_layouts"), seamless=self.settings.get('wall_seamless', False),
+            pane_layouts=ui.get("pane_layouts"), seamless=self.settings['wall_seamless'],
+            outer_seamless=self.settings['wall_outer_seamless'],
             snap_grid_auto_portraits=ui.get("snap_grid_auto_portraits"))
         self._wall_control_hover = WallControlHover(self.wall)
 
@@ -475,6 +477,9 @@ class MainWindow(QMainWindow):
         from .bili_viewing_playback import BiliViewingPlayback
         self.bili_viewing = BiliViewingPlayback(self)
         self.bili_viewing.configure(self.settings['bili_viewing_report'], self.settings['bili_viewing_scope'])
+        from .bili_intimacy_service import BiliIntimacyService
+        self.bili_intimacy = BiliIntimacyService(self)
+        self.bili_intimacy.configure(self.settings['bili_viewing_report'])
         QTimer.singleShot(0, lambda: self.plugins.emit(plugin_api.EVENT_STARTED))
 
         QTimer.singleShot(0, self._start_startup_tiles)
@@ -577,7 +582,8 @@ class MainWindow(QMainWindow):
         self._geometry_restored = False
         if geometry:
             try:
-                self._geometry_restored = self.restoreGeometry(QByteArray.fromBase64(geometry.encode("ascii")))
+                self._geometry_restored = self._fullscreen_presentation.restore_window_geometry(
+                    QByteArray.fromBase64(geometry.encode("ascii")))
             except Exception:  # noqa: BLE001
                 pass
         if (self.state.get("ui") or {}).get("sidebar_collapsed"):
@@ -663,8 +669,10 @@ class MainWindow(QMainWindow):
             elif (msg.message == 0x0218 and msg.wParam == 0x0012
                   and hasattr(self, '_plugin_update_timer')):  # WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC
                 QTimer.singleShot(0, self, self._check_startup_update)
-            elif msg.message == 0x02e0:  # WM_DPICHANGED precedes Qt child resizing
-                if (self._interactive_resize and hasattr(self, "wall") and not self._closing
+            elif msg.message in (0x007e, 0x02e0):  # WM_DISPLAYCHANGE / WM_DPICHANGED
+                if not self._interactive_resize:
+                    self.dpi_control.display_changed(mode_change=msg.message == 0x007e)
+                elif (msg.message == 0x02e0 and hasattr(self, "wall") and not self._closing
                         and not self._startup_layout_pending and self._fullscreen_tile is None):
                     # Cross-screen DPI changes can resize children before WM_SIZE.
                     # Reuse the existing coalesced layout/overlay path until release.
@@ -694,10 +702,15 @@ class MainWindow(QMainWindow):
         return super().nativeEvent(event_type, message)
 
     def _begin_interactive_resize(self) -> None:
+        self.dpi_control.end_display_change()
         return self.window_layout.begin_interactive_resize()
 
     def _finish_interactive_resize(self) -> None:
-        return self.window_layout.finish_interactive_resize()
+        try:
+            return self.window_layout.finish_interactive_resize()
+        finally:
+            if not self._settling_resize:
+                self.dpi_control.end_display_change(settled=True)
 
     def _resize_orientation(self) -> str:
         return self.window_layout.resize_orientation(enter_ratio=PORTRAIT_ENTER_RATIO, exit_ratio=PORTRAIT_EXIT_RATIO)
@@ -731,6 +744,7 @@ class MainWindow(QMainWindow):
         window_fullscreen.sync_titlebar(self)
 
     def _cancel_interactive_resize(self) -> None:
+        self.dpi_control.end_display_change()
         return self.window_layout.cancel_interactive_resize()
 
     # ---- 设置 ----
@@ -740,6 +754,23 @@ class MainWindow(QMainWindow):
 
     def set_appearance(self, mode: str) -> None:
         return self.settings_control.set_appearance(mode)
+
+    def open_guide(self, replay=False, action=None):
+        if self._closing or self.guide is not None:
+            return
+        from design.guide.accept import HostedGuide
+        self.hover_preview.stop()
+        self.guide = HostedGuide(self, replay)
+        self.guide.align_to_host()
+        if action == 'resume':
+            step = self.state.get('guide_step')
+            self.guide.go(step if step in self.guide.steps else 'overview')
+        elif action in ('overview', 'login'):
+            self.guide.go(action)
+        self.guide.show()
+        self.guide.raise_()
+        self.guide.activateWindow()
+        self.guide.setFocus()
 
     def _open_sidebar_settings(self, page=None):
         return self.settings_control.open_settings(page, dialog_class=SettingsDialog, prefer_process=True)
@@ -795,6 +826,8 @@ class MainWindow(QMainWindow):
             "room_presets": deepcopy(self.room_presets),
             "room_danmaku_switches": dict(self.wall.room_danmaku_switches),
             "user_notice_accepted": bool(self.state.get("user_notice_accepted", False)),
+            "guide_step": self.state.get("guide_step", ""),
+            "guide_completed": bool(self.state.get("guide_completed")),
             "official_announcement_id": self.state.get("official_announcement_id", ""),
             "suspended_platform_rooms": self.state.get("suspended_platform_rooms", {}),
             "sessdata": cookies.get("SESSDATA", ""),
@@ -888,6 +921,7 @@ class MainWindow(QMainWindow):
         # 先关闭独立设置界面；迟到回调不得访问正在释放的播放器。
         self._closing = True
         self.bili_viewing.configure(False)
+        self.bili_intimacy.configure(False)
         self.screen_awake.set_enabled(False)
         self.dpi_control.cancel()
         if getattr(self, "_settings_process", None) is not None:
@@ -1683,10 +1717,6 @@ class MainWindow(QMainWindow):
         return self.shortcut_control.cycle_audio_under_cursor()
 
     def _toggle_solo_audio(self) -> None:
-        """Alt+M：只让鼠标悬停的那一路有声，其他格子一律静音。
-
-        鼠标不在任何格子上时等于「全部静音」——这也是想安静下来时最顺手的按法。
-        """
         return self.shortcut_control.toggle_solo_audio()
 
 
@@ -1726,6 +1756,16 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     except Exception:  # noqa: BLE001
         pass
     app = QApplication(argv)
+    guide_accept = not getattr(sys, 'frozen', False) and '--guide-accept' in argv
+    if guide_accept:
+        from PySide6.QtCore import QLockFile
+        profile = Path(config_module.REPO) / 'work' / 'guide-profile'
+        if Path(config_module.data_root()) != profile:
+            raise RuntimeError('Guide acceptance requires an isolated profile')
+        lock = QLockFile(str(profile / 'guide.lock'))
+        if not lock.tryLock(0):
+            QMessageBox.information(None, '引导验收', '验收版正在运行，请切换到已打开的窗口。')
+            return 0
     instance = None
     if getattr(sys, "frozen", False):
         try:
@@ -1749,6 +1789,7 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         except (OSError, ValueError) as error:
             backup_error = str(error)
     saved_settings = state.get("settings") or {}
+    show_welcome = not state
     app_icon.apply_icon(saved_settings.get("app_icon_style"))
     theme.apply(saved_settings.get("appearance_mode", "dark"))
     from .user_notice import confirm_user_notice
@@ -1786,6 +1827,10 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     window = MainWindow(sidebar, wall,
                         layout_id=(state.get("ui") or {}).get("layout") or "",
                         state=state)
+    if guide_accept:
+        window.setWindowTitle(window.windowTitle() + '  ·  引导验收版')
+    from .feature_mark_ui import install
+    install(window)
     window.startup_diagnostics = startup_diagnostics
     from .on_demand_diagnostics import DiagnosticEndpoint
     window._on_demand_diagnostics = DiagnosticEndpoint(
@@ -1800,10 +1845,17 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     ticker.timeout.connect(watchdog.tick)
     ticker.start()
     window.show_initial_maximized()
+    if show_welcome:
+        QTimer.singleShot(0, window, window.open_guide)
     from .legacy_cleanup import start_legacy_cleanup
     start_legacy_cleanup(config_module.REPO)
-    if not os.environ.get("DDM_NO_SAVE"):
-        QTimer.singleShot(0, window, window.notice_control.check_official_announcement)
+    if not guide_accept and not os.environ.get("DDM_NO_SAVE"):
+        def announce():
+            if window.guide is not None:
+                window.guide.destroyed.connect(window.notice_control.check_official_announcement)
+            else:
+                window.notice_control.check_official_announcement()
+        QTimer.singleShot(0, window, announce)
     if instance is not None:
         window._single_instance = instance
         instance.set_restore(lambda: restore_main_window(window))
@@ -1858,6 +1910,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     except Exception:  # noqa: BLE001
         pass
     diagnostics.close()
+    if guide_accept:
+        lock.unlock()
     if instance is not None:
         instance.close()
     from .restart_handoff import exit_after_cleanup

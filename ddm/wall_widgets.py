@@ -16,6 +16,7 @@ from .tile_widgets import Tile
 from .fullscreen_bar import ChildPanelOcclusion
 from .widget_support import TILE_BAR_HEIGHT, _repolish
 from .wall_layout import WallLayout
+from .window_dpi import display_change_pending
 from .wall_presentation import WallPresentation
 from .wall_snap_grid import WallSnapGrid
 
@@ -44,7 +45,7 @@ class WallGrid(QWidget):
     floatingDanmakuChanged = Signal()
 
     def __init__(self, rooms: list[dict], layout_id: str = "", parent=None, *, prepare_room=None,
-                 corner_ratios=None, layout_ratios=None, pane_layouts=None, seamless=False,
+                 corner_ratios=None, layout_ratios=None, pane_layouts=None, seamless=False, outer_seamless=False,
                  snap_grid_auto_portraits=None, room_danmaku_switches=None, free_layouts=None):
         super().__init__(parent)
         self.presentation_control = WallPresentation(self)
@@ -56,6 +57,7 @@ class WallGrid(QWidget):
         self.room_danmaku_switches = dict(room_danmaku_switches or {})
         self.setObjectName("WallGrid")
         self.setProperty('seamless', bool(seamless))
+        self.outer_seamless = bool(outer_seamless)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self._quick_danmaku_layer = None
         self.free_overlay_region = QRegion()
@@ -107,29 +109,18 @@ class WallGrid(QWidget):
         self._relayout_timer.timeout.connect(self.relayout)
 
         self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(16, 16, 16, 16)   # 上下留白一致，隐藏顶栏时不会顶到最上面
+        self.presentation_control.update_grid_margins()
         self.grid.setSpacing(0 if self.seamless else 8)
 
         # 一大五小保留原播放格及父窗口，边框交互只改变几何。
         self.restore_corner_ratios(corner_ratios)
 
-        self._partitions = {}
-        for identifier, preset in layouts.BY_ID.items():
-            if identifier == "corner":
-                continue
-            cells = preset["spec"][2]
-            if layouts.is_portrait_layout(identifier):
-                small = len(cells) - 1 - int(preset.get("danmaku") is not None)
-                tree = resize_layout.portrait_partition(
-                    small, preset.get("danmaku") is not None, layouts.PORTRAIT_SMALL_COLUMNS)
-            else:
-                tree = resize_layout.build_partition(cells)
-            self._partitions[identifier] = tree
+        from .room_presets import partition, validate_ratios
+        self._partitions = {key: partition(key) for key in layouts.BY_ID if key != "corner"}
         saved = layout_ratios if isinstance(layout_ratios, dict) else {}
         self._layout_ratios = {
             identifier: resize_layout.validated_weights(saved.get(identifier), tree)
             for identifier, tree in self._partitions.items()}
-        from .room_presets import validate_ratios
         for identifier in self._partitions:
             if layouts.snap_grid_size(identifier):
                 try:
@@ -159,12 +150,15 @@ class WallGrid(QWidget):
     def seamless(self):
         return self.property('seamless')
 
-    def set_seamless(self, enabled):
+    def set_seamless(self, enabled, *, outer=None):
         enabled = bool(enabled)
-        if self.seamless == enabled:
+        outer = self.outer_seamless if outer is None else bool(outer)
+        if self.seamless == enabled and self.outer_seamless == outer:
             return
         self._cancel_border_drag()
         self.setProperty('seamless', enabled)
+        self.outer_seamless = outer
+        self.presentation_control.update_grid_margins()
         self.grid.setSpacing(0 if enabled else 8)
         self.relayout(force=True)
         self.grid.activate()
@@ -210,7 +204,7 @@ class WallGrid(QWidget):
         self._cancel_border_drag()
         self._preset_dividers = {}
         self._applied_preset_viewport = None
-        if self.free_page and not page:
+        if (self.free_page or self.layout_id == layouts.ASPECT_GRID) and not page:
             for tile in self.tiles:
                 tile.setMinimumSize(*Tile.WALL_MINIMUM)
         if self.free_page or page:
@@ -497,6 +491,11 @@ class WallGrid(QWidget):
             if target is not None:
                 target.set_panel(panel)
                 target.layout_panel()
+        for panel, floating in panes.floating.items():
+            controls = floating.sync_sender(panel, panes.send_target(panel))
+            if controls is not None:
+                panel._linked_controls = controls
+            panel.set_composer_controls_visible(controls is not None)
 
     # ---- 其余预设：分区树只计算几何，视频始终是 WallGrid 的直接子窗口 ----
     def layout_ratios(self) -> dict:
@@ -742,7 +741,7 @@ class WallGrid(QWidget):
         if (self._interactive_resize and self.fullscreen_tile is None
                 and (self.free_page or self.layout_id == "corner" or self.layout_id in self._partitions)):
             self._resize_pending = True
-            if not self._resize_timer.isActive():
+            if not self._resize_timer.isActive() and not display_change_pending(self):
                 self._resize_timer.start()
             return
         if self.fullscreen_tile is None and self.free_page:

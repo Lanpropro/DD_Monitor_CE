@@ -7,7 +7,7 @@ import time
 from contextlib import ExitStack
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, QTimer, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QObject, QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QRegion, QResizeEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
@@ -95,12 +95,19 @@ def check_restore_update_order():
         owner.close()
 
 
+def wait_for_quick(ms):
+    # Release the GIL for the shared scene graph's Python frameSwapped callback.
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+
+
 def check_window_capture(window):
     window.setWindowFlag(Qt.WindowStaysOnBottomHint)
     window.showNormal()
     screen = window.screen()
     window.move(screen.availableGeometry().center() - window.rect().center())
-    QTest.qWait(250)
+    wait_for_quick(250)
     wall = window.wall
     tile = wall.tiles[0]
     player = Mock()
@@ -118,7 +125,7 @@ def check_window_capture(window):
             os.environ.pop('DDM_FULLSCREEN_WINDOW_CAPTURE', None)
             for state in (Qt.WindowNoState, Qt.WindowMaximized) * 2:
                 window.setWindowState(state)
-                QTest.qWait(250)
+                wait_for_quick(250)
                 original_state = window.windowState()
                 original_geometry = QRect(window.geometry())
                 normal_geometry = QRect(window.normalGeometry())
@@ -222,7 +229,7 @@ def check_window_capture(window):
                     tile.removeEventFilter(events)
                 assert entry_exposures and all(all(checks) for checks in entry_exposures), (
                     'First expanded frame needs full clipping, covered peers and the old bar repainted', entry_exposures)
-                QTest.qWait(90)
+                wait_for_quick(90)
                 assert window.isFullScreen(), 'The capture target must fill the screen itself'
                 assert window.geometry() == window.screen().geometry()
                 assert window.current_state()['geometry'] == original_saved_geometry
@@ -255,10 +262,12 @@ def check_window_capture(window):
                         tile._move_repaint_timer.start(0)
                         next(shortcut for shortcut in window._window_shortcuts
                              if shortcut.key().toString() == window.shortcuts['restore']).activated.emit()
+                        assert window.contentsRect().contains(root.geometry()), (
+                            'Restored controls must fit the client before the delayed resize', root.size(), window.size())
                         refresh_meta.assert_not_called()
                         repaint.assert_not_called()
                         repair.assert_called_with(queued=True)
-                        QTest.qWait(90)
+                        wait_for_quick(90)
                         refresh_meta.assert_called()
                 finally:
                     for widget in (window, tile.video, *peers):
@@ -347,7 +356,7 @@ def check_window_capture(window):
 
 def check_sidebar_arrangements(window):
     window.showNormal()
-    QTest.qWait(90)
+    wait_for_quick(90)
     root = window.centralWidget()
     sidebar = window.sidebar
     content = window._content
@@ -361,7 +370,7 @@ def check_sidebar_arrangements(window):
             sidebar.set_collapsed(fold, animate=False)
             sidebar.setVisible(not hide)
             root.layout().activate()
-            QTest.qWait(30)
+            wait_for_quick(30)
             normal_content, normal_sidebar = QRect(content.geometry()), QRect(sidebar.geometry())
             toggle = sidebar.toggle_button
             can_focus = toggle.isVisible()
@@ -388,7 +397,7 @@ def check_sidebar_arrangements(window):
                 QTest.keyClick(window.windowHandle(), Qt.Key_Space)
                 assert sidebar.collapsed == fold
             window._exit_fullscreen()
-            QTest.qWait(60)
+            wait_for_quick(60)
             assert sidebar.isHidden() == hide and sidebar.geometry() == normal_sidebar
             assert sidebar.find_shortcut.isEnabled()
             if can_focus:
@@ -400,7 +409,7 @@ def check_sidebar_arrangements(window):
         root.layout().activate()
         width = content.width()
         window.resize(window.width() + 60, window.height())
-        QTest.qWait(90)
+        wait_for_quick(90)
         assert content.width() > width, 'The box layout must respond to subsequent window resizing'
     finally:
         window._exit_fullscreen()
@@ -412,7 +421,7 @@ def check_sidebar_arrangements(window):
 
 def check_queued_fullscreen_key(window):
     window.showNormal()
-    QTest.qWait(60)
+    wait_for_quick(60)
     tile = window.wall.tiles[0]
     post_message = ctypes.windll.user32.PostMessageW
     post_message.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t)
@@ -426,11 +435,11 @@ def check_queued_fullscreen_key(window):
         post_f()
         assert window._handle_shortcut(window.shortcuts['focus'])
         QApplication.setActiveWindow(window)
-        QTest.qWait(90)
+        wait_for_quick(90)
         assert window.isFullScreen(), 'F queued during a toggle was replayed'
         QApplication.setActiveWindow(window)
         post_f()
-        QTest.qWait(90)
+        wait_for_quick(90)
         assert not window.isFullScreen(), 'A fresh native F must exit fullscreen'
         assert window._handle_shortcut(window.shortcuts['focus'])
         QApplication.setActiveWindow(tile.bottom)
@@ -478,7 +487,7 @@ def main():
             assert owner.add_event({'text': 'Local handoff fixture'})
             owner.set_super_chats([dict(kind='super_chat', id='local-sc', uid='1', uname='Local SC',
                 price=30, message='Local handoff SC', start_time=now, end_time=now+120)])
-        QTest.qWait(180)
+        wait_for_quick(180)
         assert window.wall.tiles[0].video_danmaku.super_chat_overlay.isVisible()
         if layer is not None:
             assert layer.items, 'Shared layer fixture did not receive its comments'
@@ -528,7 +537,7 @@ def main():
                 assert user32.GetWindow(int(target.winId()), 4) == handles, 'Presentation must remain owned by the app'
                 assert target.parentWidget() is window.wall
                 assert all(shortcut.parent() is target for shortcut in window._window_shortcuts)
-                QTest.qWait(80)
+                wait_for_quick(80)
                 assert window.geometry() == main_geometry and window.wall.geometry() == wall_geometry
                 assert window.sidebar.geometry() == sidebar_geometry
                 assert all(tile.geometry() == original for tile, original in zip(tiles, pane_geometries) if tile is not target)

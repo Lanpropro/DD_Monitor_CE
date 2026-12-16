@@ -184,13 +184,12 @@ class PluginStorePage(OnlinePage):
             self.count.hide()
         retry_time = time.strftime('%H:%M:%S', time.localtime(retry_at))
         prefix = '正在显示缓存目录。' if self.offers else '插件目录加载失败。'
-        self.status.setText(f'{prefix} GitHub 查询额度暂时用尽，{retry_time} 后重试。')
+        self.status.setText(f'{prefix} GitHub 接口额度用尽，{retry_time} 后重试。仍可刷新静态目录。')
         self.open_release.setVisible(not self.offers)
-        self.refresh.setEnabled(False)
         self._schedule_catalog_retry()
 
     def _busy(self, busy):
-        self.refresh.setEnabled(not busy and self._retry_at <= time.time())
+        self.refresh.setEnabled(not busy)
         self._schedule_catalog_retry()
         reading = any(task.key is None for task in self.jobs)
         running = {task.key: task for task in self.jobs}
@@ -251,9 +250,7 @@ class PluginStorePage(OnlinePage):
     def refresh_catalog(self, force=False):
         if self.jobs or self.stopping:
             return
-        if self._retry_at > time.time():
-            self._schedule_catalog_retry()
-            return
+        # The legacy REST deadline does not apply to either signed static endpoint.
         self._retry_at = 0
         if not self._catalog_loaded:
             self.status.setText('正在读取官方插件仓库…')

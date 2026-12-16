@@ -85,6 +85,7 @@ class Sidebar(QFrame):
     openBrowserRequested = Signal(str)
     deleteRequested = Signal(list)
     collapsedChanged = Signal(bool)
+    followHiddenChanged = Signal(bool)
     sideChanged = Signal(str)
     collapseAnimationChanged = Signal(bool)
     logoutRequested = Signal()
@@ -269,7 +270,6 @@ class Sidebar(QFrame):
             attach(button)
         self.appearance_button.clicked.connect(lambda: self.appearanceChanged.emit(
             "dark" if theme.is_light() else "light"))
-        self.refresh_button.clicked.connect(self.refreshRequested.emit)
         status_box.addWidget(self.count_label, 1)
         status_box.addWidget(self.batch_button, 0, Qt.AlignRight)
         status_box.addWidget(self.notification_button, 0, Qt.AlignRight)
@@ -412,6 +412,7 @@ class Sidebar(QFrame):
         self._hover_sync_timer.timeout.connect(self.navigation.sync_pointer_hover)
         from .sidebar_pages import SidebarPages
         self.plugin_pages = SidebarPages(self)
+        self.refresh_button.clicked.connect(self.plugin_pages.refresh)
         self.refresh_filter()
         self._sync_count()
         self._sync_appearance_row()
@@ -736,6 +737,10 @@ class Sidebar(QFrame):
     def toggle_collapsed(self) -> None:
         return self.presentation_control.toggle_collapsed()
 
+    def set_follow_hidden(self, hidden: bool) -> None:
+        """只隐藏横屏关注列，保留导航栏和原来的收展模式。"""
+        self.presentation_control.collapse.set_follow_hidden(hidden)
+
     def _sync_toggle_arrow(self) -> None:
         """收起键的箭头方向：横屏左右、竖屏上下（用户要求）。"""
         return self.presentation_control.sync_toggle_arrow()
@@ -947,4 +952,4 @@ class Sidebar(QFrame):
         return self.items_control.sync_count()
 
     def set_refreshing(self, busy: bool) -> None:
-        return self.items_control.set_refreshing(busy)
+        self.plugin_pages.set_refreshing(None, busy)

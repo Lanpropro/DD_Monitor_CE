@@ -649,15 +649,15 @@ for before, component, after in (
                 self.app.processEvents()
                 tabs = picker.tabs
                 previous = tabs.buttons['普通布局']
-                next_tab = tabs.buttons['弹幕布局']
+                next_tab = tabs.buttons['竖屏布局']
                 selection = tabs._selection
                 start = selection.rect
                 with patch('ddm.motion.enabled', return_value=True):
                     QTest.mouseClick(next_tab, Qt.LeftButton)
-                    self.assertEqual(picker.group(), '弹幕布局')
+                    self.assertEqual(picker.group(), '竖屏布局')
                     self.assertTrue(selection._timer.isActive())
                     selection._timer.stop()
-                destination = tabs._segment_rects()['弹幕布局']
+                destination = tabs._segment_rects()['竖屏布局']
                 selection._draw(start.translated((destination.left() - start.left()) / 2, 0))
 
                 def samples(hovered):
