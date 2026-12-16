@@ -80,6 +80,8 @@
 
 [查看 1.1.3 更新说明](docs/releases/RELEASE-v1.1.3.md) · [查看所有版本](https://github.com/Lanpropro/DD_Monitor_CE/releases)
 
+**使用 Agent 调试**　[下载独立 MCP 1.0](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/mcp-v1.0) · [配置与调试指南](tools/host_mcp/PORTABLE.md)。支持本地 stdio，免安装 Python。普通观看无需下载。
+
 ## 快速开始
 
 1. 运行安装程序，或解压便携版后打开软件。

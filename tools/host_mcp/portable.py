@@ -17,7 +17,7 @@ import portable_logs
 import portable_summary as summary
 
 
-VERSION = '1.0.0-rc.2'
+VERSION = '1.0'
 MODES = ('read', 'diagnose', 'interactive')
 UNSUPPORTED = '当前本体不支持这项诊断。请检查版本，不要重复尝试。'
 

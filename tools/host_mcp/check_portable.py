@@ -277,6 +277,11 @@ def fixture(exe):
 
 if __name__ == '__main__':
     if sys.argv[1] == '--client':
+        from portable import VERSION
+        exe = Path(sys.argv[3])
+        actual = subprocess.check_output([str(exe), '--version'], timeout=30).decode().strip()
+        assert actual == VERSION == json.loads((exe.parent / 'build.json').read_text('utf8'))['version']
+        assert (exe.parent / 'README.md').read_text('utf8').startswith(f'# DD监控室CE MCP {VERSION} ')
         probe = subprocess.run([sys.argv[3]], input=b'', capture_output=True, timeout=30)
         assert probe.returncode == 0 and not probe.stdout and not probe.stderr, probe.stderr
         check_reports()
