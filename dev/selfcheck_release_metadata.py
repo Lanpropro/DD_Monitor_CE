@@ -29,6 +29,15 @@ def main():
     notes = (Path(__file__).resolve().parents[1] / f'docs/releases/RELEASE-{version.VERSION_TAG}.md').read_text(encoding='utf-8')
     title, _, body = notes.partition('\n')
     assert title == f'# DD监控室CE {version.VERSION_TAG} 更新说明'
+    if version.VERSION_TAG == 'v1.1.3':
+        history = json.loads((root / 'ddm/assets/release-history.json').read_text(encoding='utf-8'))
+        entry, = (item for item in history if item['tag'] == version.VERSION_TAG)
+        assert entry['published_on'] == '2026-12-16' and entry['points']
+        assert '等比十六格' in ''.join(entry['points'])
+        for change in ('内部无边界', '外部无边界', '等比十六格', '五种狭长布局', '添加直播间',
+                       '独立刷新', '双层点播控制栏', '16 MiB', '发送回执', '重启丢失标题栏'):
+            assert change in body, change
+        assert '临时放大' not in body and '实时自由绘制' not in body
     body = (root / 'docs/releases/RELEASE-v0.8.md').read_text(encoding='utf-8')
     sections = ('## 0.8 hotfix.2\n', '## 0.8 hotfix.1\n', '## 0.8 首发正文\n')
     assert all(body.count(section) == 1 for section in sections)
