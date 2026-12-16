@@ -9,7 +9,7 @@
 | 文档 | 说明 |
 | --- | --- |
 | [本轮说明初稿](next-notes.md) | 供追溯，以 v1.1.3 更新说明为准 |
-| [RELEASE-v1.1.3](RELEASE-v1.1.3.md) | 使用指南、等比十六格、内外无边界、弹幕与观看任务 |
+| [RELEASE-v1.1.3](RELEASE-v1.1.3.md) | 当前正式版，使用指南、等比十六格、内外无边界、弹幕与观看任务 |
 | [RELEASE-v1.1.2](RELEASE-v1.1.2.md) | 画面墙、画中画、B 站弹幕和设置优化 |
 | [RELEASE-v1.1.1](RELEASE-v1.1.1.md) | 含 hotfix.1，修复自由布局、解码回退、设置页滚动和弹幕显示 |
 | [RELEASE-v1.1](RELEASE-v1.1.md) | 自由布局、直播截图、弹幕与表情、本体和插件增量更新 |
@@ -40,6 +40,12 @@
 - 可选的 `markdown` 正文支持标题、加粗、列表和 HTTPS 链接，禁用 HTML。旧版读取 `body`。两份正文各限 5000 字，整个 JSON 限 32 KiB。
 - 可选的 `link` 供「查看原文」打开 HTTPS 网页或原图。若它指向官方公告图片，详情会在文末附图。要指定位置，可以在 `markdown` 中用 Markdown 图片语法引用同一地址，文末不会重复附图。
 - 打开详情后才加载图片。仅加载 `https://raw.githubusercontent.com/Lanpropro/DD_Monitor_CE/main/docs/assets/announcements/` 下的静态 PNG、JPEG 或 WebP。文件名用公告 ID 加小写扩展名，每张最多 5 MiB、2000 万像素，每条最多 4 张不同的图片。其他图片只显示替代文字。
+
+## v1.1.3 发布记录
+
+2026-12-16 发布 [v1.1.3](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v1.1.3)，修订 0。标签与 Windows 构建均使用 `efff258c47ed599fa65d4277d467bdc96c90e3f5`，PySide6 6.11.2。已核对 6 个公开附件的 SHA-256，增量包基线为 v1.1.2 修订 0。
+
+维护者已验收本轮改动。#375 修复标题栏恢复，#376 拆分内外无边界，#377 同步四项本体兼容改动，#378 将候选合入 main。发布分支单独隔离暂缓的自由绘制功能，开发分支保留完整实现。Windows 原生窗口、关注导入、播放反馈、安装卸载与覆盖升级均已验证。弹幕回执仅做离线验证。
 
 ## 本体版本
 
