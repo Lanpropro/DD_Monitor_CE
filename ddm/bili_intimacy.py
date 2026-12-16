@@ -213,7 +213,71 @@ class MedalIndex:
 
 
 def fetch_my_medals(cookies, cancelled):
-    """Retry one inconsistent snapshot. Never retry login errors or rate limits."""
+    """Use the panel first. Only retry incomplete data, never refused requests."""
+    index = _read_medal_panel(cookies, cancelled)
+    if index is not None:
+        return index
+    return _fetch_legacy_medals(cookies, cancelled)
+
+
+def _read_medal_panel(cookies, cancelled):
+    index = MedalIndex({}, {})
+    expected = None
+    for page in range(1, 101):
+        if cancelled():
+            return MedalIndex({}, {})
+        payload = request_json(
+            'intimacy', requests.get, 'https://api.live.bilibili.com/xlive/app-ucenter/v1/fansMedal/panel',
+            params={'page': page, 'page_size': 50}, headers=_live_headers(), cookies=cookies, timeout=10)
+        if isinstance(payload, dict) and payload.get('code') == 0 and not isinstance(payload.get('data'), dict):
+            return None
+        data = _checked_data(payload, '读取粉丝牌')
+        info = data.get('page_info')
+        regular, special = data.get('list'), data.get('special_list')
+        if regular is None:
+            regular = []
+        if special is None:
+            special = []
+        if not isinstance(info, dict) or not isinstance(regular, list) or not isinstance(special, list):
+            return None
+        try:
+            count = int(data['total_number'])
+            current, pages = int(info['current_page']), int(info['total_page'])
+        except (KeyError, TypeError, ValueError):
+            return None
+        # An unsupported page size can also return a successful, all-zero response.
+        if current != page or not page <= pages <= 100 or not 0 < count <= 1000:
+            return None
+        if expected is not None and count != expected:
+            return None
+        expected = count
+        before = len(index.by_uid)
+        for item in special + regular:
+            if not isinstance(item, dict) or not isinstance(item.get('medal'), dict):
+                return None
+            medal = item['medal']
+            uid = str(medal.get('target_id') or '')
+            if not uid.isdecimal() or int(uid) == 0 or medal.get('is_lighted') not in (0, 1, '0', '1'):
+                return None
+            lit = _flag(medal['is_lighted'])
+            if uid in index.by_uid and index.by_uid[uid] != lit:
+                return None
+            index.by_uid[uid] = lit
+            room = item.get('room_info')
+            rid = str(room.get('room_id') or '') if isinstance(room, dict) else ''
+            if rid.isdecimal() and int(rid) > 0:
+                if rid in index.by_room and index.by_room[rid][0] != uid:
+                    return None
+                index.by_room[rid] = uid, lit
+        # The final page can still have has_more=True. Special medals count towards the total.
+        if len(index.by_uid) == expected:
+            return index
+        if page == pages or len(index.by_uid) <= before or len(index.by_uid) > expected:
+            return None
+    return None
+
+
+def _fetch_legacy_medals(cookies, cancelled):
     for _ in range(2):
         index = _read_medal_pages(cookies, cancelled)
         if index is not None:

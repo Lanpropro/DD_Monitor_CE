@@ -264,10 +264,11 @@ class SettingsControlTests(unittest.TestCase):
         from ddm.bili_intimacy import fetch_my_medals
         from ddm.settings_viewing import PriorityDialog
 
-        items = [dict(roomid=70000+i, target_id=80000+i, is_lighted=i % 2) for i in range(102)]
-        pages = [dict(code=0, data=dict(count=102, items=items[start:start+10],
-                                      page_info=dict(cur_page=start//10+1, total_page=11)))
-                 for start in range(0, 102, 10)]
+        items = [dict(room_info=dict(room_id=70000+i), medal=dict(target_id=80000+i, is_lighted=i % 2))
+                 for i in range(102)]
+        pages = [dict(code=0, data=dict(total_number=102, list=items[start:start+50],
+                                      page_info=dict(current_page=start//50+1, total_page=3)))
+                 for start in range(0, 102, 50)]
         with patch('ddm.bili_intimacy.request_json', side_effect=pages):
             medals = fetch_my_medals({}, lambda: False)
         rooms = [dict(room_id=str(1000+i), uid=80000+i) for i in range(103)]
