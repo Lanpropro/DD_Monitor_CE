@@ -426,6 +426,10 @@ class HostedGuide(Guide):
             self.tracker.start()
         elif self.page in self.steps:
             self.tracker.stop()
+        if page == 'end':
+            self.host.state['guide_completed'] = True
+            if hasattr(self.host, 'feature_marks'):
+                self.host.feature_marks.seen('guide')
         if teaching or page == 'end':
             self.host.state['guide_step'] = page if teaching else ''
             self.host._save_timer.start()

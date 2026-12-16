@@ -187,6 +187,8 @@ class ResultNotice(UpdateNotice):
         self.action.setText('正在导出…' if pending else '打开文件位置' if self._file_path else
                             (live_notice_action(self.parentWidget()) if kind == 'live' else
                              ('前往登录' if kind != 'announcement' and '登录' in message else '查看详情')))
+        from .feature_mark_ui import mark_notice
+        mark_notice(self.action, self.parentWidget(), kind)
         self._set_rooms(rooms)
         symbol, colour = {'live': ('●', theme.PINK),
                           'warning': ('!', '#e8b86d')}.get(kind, ('i', theme.ACCENT))
@@ -211,6 +213,8 @@ class ResultNotice(UpdateNotice):
     def refresh_live_room_action(self, label):
         if self._live_room_action and self.action.text() != label:
             self.action.setText(label)
+            from .feature_mark_ui import mark_notice
+            mark_notice(self.action, self.parentWidget(), 'live')
             self._resize_to_content()
             self.reposition()
 

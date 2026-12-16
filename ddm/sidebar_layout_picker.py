@@ -64,6 +64,10 @@ class SidebarLayoutPicker(QObject):
         picker = LayoutPicker(host._layout_id, host, portrait=host.side == "top",
                               presets_host=getattr(host, "room_presets_host", None),
                               preferred_size=self.preferred_size, available=available)
+        marks = getattr(host.window(), 'feature_marks', None)
+        if marks is not None:
+            from .feature_mark_ui import mark_layout
+            mark_layout(picker, marks)
         picker.chosen.connect(host._on_layout_chosen)
         picker.sizeChanged.connect(self._remember_size)
         x = anchor.x()

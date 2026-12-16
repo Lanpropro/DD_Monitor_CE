@@ -72,7 +72,8 @@ class NotificationTests(unittest.TestCase):
         keys = [dialog.nav.item(i).data(Qt.UserRole) for i in range(dialog.nav.count())]
         self.assertEqual(keys, ['general', 'appearance', 'playback', 'wall', 'danmaku', 'recording',
                                 'streamer_defaults', 'notifications', 'shortcuts', 'tray',
-                                'plugins', 'storage', 'updates', 'diagnostics'])
+                                'plugins', 'storage', 'updates', 'diagnostics', 'guide'])
+        self.assertTrue(dialog.nav.item(SettingsDialog.PAGE_INDEX['guide']).isHidden())
         self.assertFalse(dialog._loaded_pages)
         dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['tray'])
         self.assertEqual(dialog.stack.currentIndex(), SettingsDialog.PAGE_INDEX['tray'])

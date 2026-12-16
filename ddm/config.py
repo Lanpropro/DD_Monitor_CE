@@ -65,6 +65,7 @@ DEFAULT_SETTINGS = {
     "tray_pause_playback": True,
     "appearance_mode": "dark",
     "app_icon_style": DEFAULT_APP_ICON_STYLE,
+    "feature_marks": {},
     "skin_background": "",
     "skin_sidebar": True,
     "skin_video_enabled": True,

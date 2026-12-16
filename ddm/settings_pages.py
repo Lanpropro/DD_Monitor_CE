@@ -8,5 +8,6 @@ SETTINGS_PAGES = (
     ('streamer_defaults', '关注与监控'), ('notifications', '通知'),
     ('shortcuts', '快捷键'), ('tray', MENU_MANAGEMENT_PAGE_TITLE),
     ('plugins', '插件'), ('storage', '数据与存储'), ('updates', '软件更新'), ('diagnostics', '诊断与反馈'),
+    ('guide', '使用指南'),
 )
 PAGE_INDEX = {key: index for index, (key, _label) in enumerate(SETTINGS_PAGES)}

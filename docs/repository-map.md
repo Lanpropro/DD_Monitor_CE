@@ -593,6 +593,7 @@
 - `docs/releases/RELEASE-v0.8-hotfix.1.md`
 - `docs/releases/announcement.json`
 - `docs/releases/UNRELEASED.md`
+- `docs/releases/next-notes.md`
 
 ### 资源与发布辅助工具
 
