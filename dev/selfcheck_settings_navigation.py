@@ -70,7 +70,7 @@ class FeatureMarkTests(unittest.TestCase):
         dialog.auto_save.start()
         self.assertFalse(marks.read)
         dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
-        self.assertEqual(marks.read, {'wall'})
+        self.assertFalse(marks.read)
         dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
         labels = {item.entries[0]: item for item in dialog.findChildren(MarksOverlay)}
         self.assertEqual(set(labels), {'follow_chat', 'float_send', 'capture', 'scope', 'priority', 'task'})
@@ -87,7 +87,7 @@ class FeatureMarkTests(unittest.TestCase):
         dialog.findChild(HelpButton).click()
         self.assertTrue(dialog.isVisible())
         self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX['guide'])
-        self.assertIn('guide', marks.read)
+        self.assertNotIn('guide', marks.read)
         self.assertTrue(marks.dots(PAGES['general']))
         actions = {b.text(): b for b in dialog.stack.currentWidget().findChildren(QPushButton)}
         self.assertTrue({'继续上次', '从头观看', '快速设置'} <= set(actions))
@@ -109,10 +109,70 @@ class FeatureMarkTests(unittest.TestCase):
         dialog.auto_save.acknowledge()
         dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
         dialog.findChild(HelpButton).click()
+        QTest.qWait(2100)
         dialog.auto_save.flush()
         self.assertIn('guide', changes[-1]['settings']['feature_marks']['read'])
         dialog.auto_save.acknowledge()
         self.assertNotIn('guide', settings['feature_marks']['read'])
+
+    def test_settings_dwell_only_reads_the_current_visible_page(self):
+        from ddm.feature_marks import FeatureMarks, PAGES
+        from ddm.feature_mark_ui import MarksOverlay
+        settings = dict(config.DEFAULT_SETTINGS, feature_marks=FeatureMarks(None, {}).snapshot(),
+                        bili_viewing_report=True, bili_viewing_scope='all')
+        dialog = SettingsDialog(settings, {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.show()
+        marks = dialog.navigation.feature_marks
+        self.assertTrue(marks.dots(PAGES['general']))
+        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        dialog.hide()
+        QTest.qWait(2100)
+        self.assertFalse(marks.read)
+        dialog.nav.setCurrentRow(PAGE_INDEX['general'])
+        dialog.show()
+        before = dialog.settings()
+        QTest.qWait(2100)
+        self.assertEqual(marks.read, set(PAGES['general']))
+        self.assertFalse(marks.dots(PAGES['general']))
+        self.assertTrue(marks.dots(PAGES['wall']))
+        self.assertTrue(all(b.isHidden() for b in dialog.general_page.findChildren(MarksOverlay)
+                            if b.entries[0] in PAGES['general']))
+        self.assertEqual(dialog.settings(), dict(before, feature_marks=marks.snapshot()))
+        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        QTest.qWait(2100)
+        self.assertFalse(marks.dots(PAGES['wall']))
+        self.assertTrue(marks.dots(PAGES['danmaku']))
+
+    def test_layout_dwell_does_not_apply_a_preset(self):
+        from ddm.feature_mark_ui import mark_layout
+        from ddm.feature_marks import FeatureMarks, LAYOUTS
+        from ddm.layout_picker import LayoutPicker
+        from ddm.layouts import CUSTOM_GRID_GROUP
+        parent = QWidget()
+        self.addCleanup(parent.deleteLater)
+        marks = FeatureMarks(parent, {})
+        picker = LayoutPicker('1x1', parent)
+        picker.setAttribute(Qt.WA_DontShowOnScreen)
+        chosen = []
+        picker.chosen.connect(chosen.append)
+        mark_layout(picker, marks)
+        picker.show()
+        normal = picker.group()
+        picker.set_group(CUSTOM_GRID_GROUP)
+        picker.set_group(normal)
+        QTest.qWait(1100)
+        self.assertEqual(marks.read, {'grouping'})
+        picker.set_group(CUSTOM_GRID_GROUP)
+        QTest.qWait(1100)
+        self.assertFalse(marks.dots(LAYOUTS))
+        self.assertFalse(chosen)
+        marks.set_all(False)
+        other = next(key for key in picker.card_ids() if key.startswith('custom_grid') and key != 'custom_grid16_169')
+        picker.chosen.emit(other)
+        self.assertFalse(marks.dots(LAYOUTS))
+        picker.close()
 
     def test_wall_entry_marks_do_not_consume_clicks(self):
         from ddm.feature_mark_ui import MarksOverlay, mark_layout, mark_notice

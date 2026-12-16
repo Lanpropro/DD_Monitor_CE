@@ -1,9 +1,9 @@
 """Non-interactive release dots and setting labels, owned by their Qt targets."""
-from PySide6.QtCore import QEvent, QRectF, Qt
+from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QAbstractButton, QLabel, QWidget
 
-from .feature_marks import FEATURES, LAYOUTS, SETTINGS, TYPES, FeatureMarks
+from .feature_marks import FEATURES, LAYOUTS, PAGES, SETTINGS, TYPES, FeatureMarks
 
 
 def paint_dots(painter, colors, right, center):
@@ -94,12 +94,39 @@ def install(window):
     mark_button(sidebar.navigation.follow_button, marks, 'follow')
 
 
+class _DwellTimer(QTimer):
+    def __init__(self, widget, interval, callback):
+        super().__init__(widget)
+        self.setSingleShot(True)
+        self.setTimerType(Qt.PreciseTimer)
+        self.setInterval(interval)
+        self.timeout.connect(callback)
+        widget.installEventFilter(self)
+
+    def eventFilter(self, widget, event):
+        if event.type() == QEvent.Show:
+            self.start()
+        elif event.type() == QEvent.Hide:
+            self.stop()
+        return False
+
+
 def mark_layout(picker, marks):
     for card in picker.findChildren(QAbstractButton):
         key = card.property('layoutId')
         if key in LAYOUTS:
-            mark_button(card, marks, key)
-    picker.chosen.connect(lambda _: marks.seen('grouping'))
+            MarksOverlay(card, marks, (key,))
+            _DwellTimer(card, 1000, lambda k=key: marks.seen(k))
+    _DwellTimer(picker, 1000, lambda: marks.seen('grouping'))
+
+    def chosen(key):
+        from .layouts import ASPECT_GRID, CUSTOM_GRID_GROUP
+        if key == ASPECT_GRID or picker.group() == CUSTOM_GRID_GROUP:
+            marks.seen(*LAYOUTS)
+        else:
+            marks.seen('grouping')
+
+    picker.chosen.connect(chosen)
 
 
 def bind_settings(dialog, saved):
@@ -114,8 +141,14 @@ def bind_settings(dialog, saved):
         dialog.auto_save.schedule()
 
     marks.changed.connect(sync)
-    dialog.nav.currentRowChanged.connect(
-        lambda index: marks.seen(dialog.PAGES[index][0]) if index >= 0 and dialog.isVisible() else None)
+
+    def read_page():
+        index = dialog.nav.currentRow()
+        if index >= 0:
+            marks.seen(*PAGES.get(dialog.PAGES[index][0], ()))
+
+    dwell = _DwellTimer(dialog, 2000, read_page)
+    dialog.nav.currentRowChanged.connect(lambda _: dwell.start() if dialog.isVisible() else None)
 
     def attach(label, key, control=None):
         MarksOverlay(label, marks, (key,), capsule=True)

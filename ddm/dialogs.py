@@ -271,8 +271,6 @@ class SettingsDialog(SettingsWindow):
         super().showEvent(event)
         if self.isVisible() and self._auto_save_enabled:
             self.auto_save.start()
-            if hasattr(self.navigation, 'feature_marks'):
-                self.navigation.feature_marks.seen(self.PAGES[self.nav.currentRow()][0])
 
     def _retry_auto_save(self):
         self.auto_save.flush()

@@ -448,6 +448,9 @@ if __name__ == '__main__':
                 self.auto_save.statusChanged.connect(
                     lambda state, _error: report('b') if state == 'saved' else None)
                 self.nav.setCurrentRow(PAGE_INDEX['appearance'])
+                self.navigation.feature_marks.changed.connect(self.finish_after_dwell)
+
+            def finish_after_dwell(self):
                 icon = self.appearance_page.app_icon_control
                 icon.setCurrentIndex(icon.findData('b'))
                 self.general_page.volume_slider.setValue(17)

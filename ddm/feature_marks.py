@@ -70,9 +70,10 @@ class FeatureMarks(QObject):
         active = {FEATURES[key] for key in entries if self.visible(key)}
         return [self.colors[kind] for kind in TYPES if kind in active]
 
-    def seen(self, key):
-        if key in FEATURES and key not in self.read and self.expiry.isActive():
-            self.read.add(key)
+    def seen(self, *keys):
+        unread = (FEATURES.keys() & keys) - self.read
+        if unread and self.expiry.isActive():
+            self.read.update(unread)
             self.changed.emit()
 
     def set_all(self, read):
