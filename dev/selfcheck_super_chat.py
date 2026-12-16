@@ -187,6 +187,20 @@ def check_drawer_widget(app):
         QTest.mouseRelease(drawer.trigger, Qt.LeftButton, pos=drawer.trigger.rect().center() + QPoint(0, 250))
         QTest.qWait(30)
         assert drawer.opened and drawer.height() == 250, drawer.height()
+        original = theme.mode()
+        try:
+            for mode, accent in (('dark', '#62dacc'), ('dark', '#f98fc4'), ('light', '#503288')):
+                theme.configure_appearance({'appearance_accent': accent})
+                theme.apply(mode)
+                image = panel.header.grab().toImage()
+                dot = panel.header.layout().itemAt(0).widget()
+                assert image.pixelColor(dot.geometry().center() * image.devicePixelRatio()) == QColor(theme.ACCENT)
+                assert image.pixelColor(point * image.devicePixelRatio()) == QColor(theme.ACCENT)
+                expected = '#20242c' if mode == 'dark' else '#ffffff'
+                assert drawer.trigger.palette().buttonText().color() == QColor(expected)
+        finally:
+            theme.configure_appearance({'appearance_accent': ''})
+            theme.apply(original)
         assert not panel.super_chats.isVisible() and panel.body.height() >= 76
         grip = drawer.handle.geometry()
         assert grip.left() > 0 and grip.right() < drawer.rect().right()
