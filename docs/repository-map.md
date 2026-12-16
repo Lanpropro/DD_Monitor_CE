@@ -76,6 +76,13 @@
 - `tools/host_mcp/release_startup.py`
 - `tools/host_mcp/requirements.txt`
 - `tools/host_mcp/check_client.py`
+- `tools/host_mcp/PORTABLE.md`
+- `tools/host_mcp/build_portable.py`
+- `tools/host_mcp/check_portable.py`
+- `tools/host_mcp/host_pipe.py`
+- `tools/host_mcp/portable.py`
+- `tools/host_mcp/portable_interaction.py`
+- `tools/host_mcp/portable_summary.py`
 - `dev/build_diagnostics.ps1`
 - `dev/diagnostics_tests.cs`
 - `dev/selfcheck_diagnostics.py`

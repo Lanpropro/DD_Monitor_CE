@@ -38,7 +38,8 @@ async def check(pid):
     with tempfile.TemporaryDirectory(prefix='ddm-mcp-client-') as temporary:
         root = Path(temporary)
         checkout = Path(__file__).resolve().parents[2]
-        for name in ('tools/host_mcp/server.py', 'tools/host_mcp/release_startup.py', 'ddm/__init__.py',
+        for name in ('tools/host_mcp/server.py', 'tools/host_mcp/host_pipe.py',
+                     'tools/host_mcp/release_startup.py', 'ddm/__init__.py',
                      'ddm/data_paths.py', 'ddm/update_version.py', 'ddm/version.py', 'ddm/diagnostic_startup_request.py'):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
