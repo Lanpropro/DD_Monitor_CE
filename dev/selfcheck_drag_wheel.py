@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QEventLoop, QObject, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QCursor, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -95,6 +95,7 @@ def main():
         app = QApplication([])
         app.setQuitOnLastWindowClosed(False)
         window = QWidget()
+        window.setWindowFlag(Qt.WindowStaysOnTopHint)
         window.setGeometry(40, 40, 940, 720)
         sidebar = Sidebar([dict(room_id=str(i),uname=f'Fixture {i}',live=False) for i in range(30)],
                           window, auto_compact=False)
@@ -127,6 +128,23 @@ def main():
                 player.play(source)
                 ready(app, player)
                 before = player._prop('time-pos')
+                # A foreign window over the video makes widgetAt correctly return None.
+                user32 = ctypes.WinDLL('user32')
+                user32.WindowFromPoint.argtypes = [wintypes.POINT]
+                user32.WindowFromPoint.restype = wintypes.HWND
+                user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+                user32.GetAncestor.restype = wintypes.HWND
+                handle = int(window.winId())
+                video_handle = wintypes.HWND(int(video.winId()))
+                bounds = wintypes.RECT()
+                assert user32.GetClientRect(video_handle, ctypes.byref(bounds))
+                point = wintypes.POINT(bounds.right // 2, bounds.bottom // 2)
+                assert user32.ClientToScreen(video_handle, ctypes.byref(point))
+                if user32.GetAncestor(user32.WindowFromPoint(point), 2) != handle:
+                    window.raise_()
+                    pump(app, .1)
+                assert user32.GetAncestor(user32.WindowFromPoint(point), 2) == handle, (
+                    'Native video is occluded or outside the interactive desktop', point.x, point.y)
                 # Qt must resolve a real native video child to the existing drop receiver.
                 destination = video.mapToGlobal(video.rect().center())
                 hit = QApplication.widgetAt(destination)
@@ -145,10 +163,16 @@ def main():
                         assert sidebar.drag_session.active
                         timings.append((time.perf_counter()-began)*1000)
                         assert QWidget.mouseGrabber() is window
-                        QTest.mouseMove(window,window.mapFromGlobal(destination))
+                        move = QMouseEvent(QEvent.MouseMove, QPointF(window.mapFromGlobal(destination)),
+                                           QPointF(destination), Qt.NoButton, Qt.LeftButton, Qt.NoModifier)
+                        QApplication.sendEvent(window, move)
                         deadline = time.monotonic()+1
                         while sidebar.drag_session.active and sidebar.drag_session.target is not target and time.monotonic()<deadline:
-                            pump(app,.01)
+                            # A physical move with no button cancels a synthetic drag.
+                            # Keep timers and native paints running until the hit test fires.
+                            loop = QEventLoop()
+                            QTimer.singleShot(10, loop.quit)
+                            loop.exec(QEventLoop.ExcludeUserInputEvents)
                         if sidebar.drag_session.target is not target:
                             print('TARGET FAILURE',cycle,'active',sidebar.drag_session.active,
                                 'target_type',type(sidebar.drag_session.target).__name__,
@@ -173,15 +197,6 @@ def main():
                     return
                 # Exercise Windows capture and release using actual mouse messages,
                 # including the foreign mpv child HWND inside the video widget.
-                user32 = ctypes.windll.user32
-                user32.WindowFromPoint.argtypes = [wintypes.POINT]
-                user32.WindowFromPoint.restype = wintypes.HWND
-                user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
-                user32.GetAncestor.restype = wintypes.HWND
-                user32.SetWindowPos.argtypes = [wintypes.HWND,wintypes.HWND,ctypes.c_int,ctypes.c_int,
-                                               ctypes.c_int,ctypes.c_int,wintypes.UINT]
-                handle = int(window.winId())
-                user32.SetWindowPos(handle, -1, 0, 0, 0, 0, 0x13)
                 pressed = False
                 try:
                     item = sidebar.items()[0]
@@ -210,7 +225,6 @@ def main():
                 finally:
                     if pressed:
                         user32.mouse_event(0x4,0,0,0,0)
-                    user32.SetWindowPos(handle,-2,0,0,0,0,0x13)
         finally:
             timer.stop()
             sidebar.drag_session.cancel()
