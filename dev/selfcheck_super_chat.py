@@ -171,6 +171,13 @@ def check_drawer_widget(app):
         QTest.qWait(20)
         assert drawer.trigger.isVisible() and drawer.trigger.text() == 'SC'
         assert drawer.trigger.width() == drawer.trigger.height() == 24
+        assert drawer.trigger.geometry().center().y() == panel.header.rect().center().y()
+        drawer.trigger.clearFocus()
+        header = panel.header.grab().toImage()
+        point = drawer.trigger.pos() + QPoint(3, 5)
+        ratio = header.devicePixelRatio()
+        assert header.pixelColor(point * ratio) == header.pixelColor((point - QPoint(6, 0)) * ratio), (
+            'The idle SC button should share the header background')
         assert panel.header.layout().indexOf(drawer.trigger) == panel.header.layout().indexOf(panel.font_controls) + 1
         assert drawer.trigger.x() > panel.font_controls.geometry().right()
         assert '显示 2/120 条，已过期 1 条' in drawer.trigger.toolTip()

@@ -480,11 +480,12 @@ class SuperChatDrawer(QFrame):
         self._refresh_surface()
 
     def _refresh_style(self):
-        self.trigger.setStyleSheet(f'#SCFeedTrigger {{background:{theme.CONTENT_HOVER};color:{theme.TEXT1};'
-                                   f'border:1px solid {theme.BORDER_STRONG};border-radius:12px;'
-                                   f'font-size:11px;font-weight:700;padding:0}}'
-                                   f'#SCFeedTrigger[expanded="true"], #SCFeedTrigger:hover {{'
-                                   f'background:{theme.ACCENT_SOFT};border-color:{theme.ACCENT}}}'
+        self.trigger.setStyleSheet(f'#SCFeedTrigger {{background:transparent;color:{theme.TEXT2};'
+                                   f'border:1px solid transparent;border-radius:{theme.RADIUS_MD}px;'
+                                   f'font-size:12px;font-weight:700;padding:0;outline:none}}'
+                                   f'#SCFeedTrigger:hover {{background:{theme.CONTENT_HOVER};color:{theme.ACCENT}}}'
+                                   f'#SCFeedTrigger[expanded="true"] {{background:{theme.ACCENT_SOFT};'
+                                   f'color:{theme.ACCENT}}}'
                                    f'#SCFeedTrigger:focus {{border-color:{theme.ACCENT}}}')
         self._refresh_surface()
         for card in self.cards.values():
