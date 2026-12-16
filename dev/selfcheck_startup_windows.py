@@ -185,6 +185,56 @@ class StartupWindowsTests(unittest.TestCase):
             restored.close()
             self.app.processEvents()
 
+    def test_startup_discards_stale_fullscreen_only(self):
+        for maximized in (False, True):
+            with self.subTest(maximized=maximized):
+                source = QWidget()
+                area = source.screen().availableGeometry()
+                source.setGeometry(area.x() + 42, area.y() + 60,
+                                   min(1050, area.width() - 100), min(690, area.height() - 140))
+                flags = Qt.WindowMaximized if maximized else Qt.WindowNoState
+                source.setWindowState(flags | Qt.WindowFullScreen)
+                geometry = bytes(source.saveGeometry().toBase64()).decode('ascii')
+                source.close()
+                window = MainWindow([], [], layout_id='1x1', state={
+                    'geometry': geometry, 'plugins_enabled': [],
+                    'settings': {'auto_update': False, 'close_behavior': 'exit'}})
+                try:
+                    self.assertTrue(window._geometry_restored)
+                    self.assertIsNone(window._fullscreen_tile)
+                    self.assertFalse(window.isFullScreen())
+                    self.assertEqual(window.isMaximized(), maximized)
+                    expected = source.normalGeometry().size().expandedTo(window.minimumSize())
+                    self.assertEqual(window.normalGeometry().size(), expected)
+                    self.assertEqual(window.normalGeometry().topLeft(), source.normalGeometry().topLeft())
+                finally:
+                    window.close()
+
+    def test_pending_fullscreen_restore_never_overwrites_windowed_geometry(self):
+        window = MainWindow([], [], layout_id='1x1', state={
+            'plugins_enabled': [], 'settings': {'auto_update': False, 'close_behavior': 'exit'}})
+        window.setGeometry(42, 60, 660, 460)
+        window.setWindowState(Qt.WindowMaximized)
+        before = window.current_state()['geometry']
+        try:
+            # Windows can still report both flags after the presentation has ended.
+            window.setWindowState(Qt.WindowMaximized | Qt.WindowFullScreen)
+            with patch.object(config, 'save') as save:
+                window._save_timer.timeout.emit()
+            self.assertEqual(save.call_args.args[0]['geometry'], before)
+            self.assertTrue(window.isFullScreen(), 'Saving must not resize the active window')
+            window.setWindowState(Qt.WindowNoState)
+            window.resize(710, 500)
+            after = window.current_state()['geometry']
+            self.assertNotEqual(after, before)
+            window.setWindowState(Qt.WindowFullScreen)
+            with patch.dict(os.environ, {'DDM_NO_SAVE': ''}):
+                window.close()
+            self.assertEqual(config.load()['geometry'], after)
+        finally:
+            if not window._closing:
+                window.close()
+
     def test_invalid_saved_geometry_uses_initial_maximized_default(self):
         window = MainWindow([], [], layout_id='1x1', state={
             'geometry': 'invalid', 'plugins_enabled': [],

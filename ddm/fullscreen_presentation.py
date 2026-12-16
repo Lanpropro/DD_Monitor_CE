@@ -1,7 +1,7 @@
 """Present the existing video in an owned window or in the main capture window."""
 import os
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QRegion
 from PySide6.QtWidgets import QApplication
 
@@ -16,7 +16,7 @@ class FullscreenPresentation(QObject):
         self.tile = None
         self._owner_hidden = False
         self._windowed_state = None
-        self._windowed_geometry = None
+        self._windowed_geometry = QByteArray()
         self._maximized_frame = None
         self._content_geometry = None
         self._restore_update_held = False
@@ -24,10 +24,21 @@ class FullscreenPresentation(QObject):
         self._restore_update_timer.timeout.connect(self._resume_restore_when_ready)
         window.installEventFilter(self)
 
+    def restore_window_geometry(self, geometry):
+        if not self.window.restoreGeometry(geometry):
+            return False
+        # A playback session never resumes from the main window's geometry.
+        if self.window.isFullScreen():
+            self.window.setWindowState(self.window.windowState() & ~Qt.WindowFullScreen)
+        self.save_window_geometry()
+        return True
+
     def save_window_geometry(self):
-        if self._windowed_geometry is not None:
-            return self._windowed_geometry
-        return self.window.saveGeometry()
+        # Native frame restoration can finish after leave(). Keep the last
+        # windowed snapshot until both the presentation and Qt have exited.
+        if self._windowed_state is None and not self.window.isFullScreen():
+            self._windowed_geometry = self.window.saveGeometry()
+        return self._windowed_geometry
 
     def _skip_covered_sidebar(self, _previous, focused):
         sidebar = self.window.sidebar
@@ -97,8 +108,8 @@ class FullscreenPresentation(QObject):
                         or widget not in panels
                         or not geometry.contains(QRect(widget.mapToGlobal(QPoint()), widget.size()))]
         if in_main_window:
-            self._windowed_state = self.window.windowState()
-            self._windowed_geometry = self.window.saveGeometry()
+            self.save_window_geometry()
+            self._windowed_state = self.window.windowState() & ~Qt.WindowFullScreen
             root = self.window.centralWidget()
             self._root_layout_enabled = root.layout().isEnabled()
             self._content_geometry = QRect(self.window._content.geometry())
@@ -253,7 +264,7 @@ class FullscreenPresentation(QObject):
                 self._maximized_frame = None
             else:
                 self.window.setWindowState(self._windowed_state)
-            self._windowed_state = self._windowed_geometry = None
+            self._windowed_state = None
             # Prepare the peers while the fullscreen video still covers them.
             for peer in self._covered_tiles:
                 peer.show()
