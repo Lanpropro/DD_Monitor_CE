@@ -17,6 +17,7 @@ class DanmakuLifecycle:
     def __init__(self, host):
         self.host = host
         self.recording_rooms = set()
+        self._shown_own_ids = {}
 
     def capture_changed(self) -> None:
         rooms = {session.room_id for session in self.host.recorder.sessions.values()
@@ -182,6 +183,10 @@ class DanmakuLifecycle:
                                   host._load_super_chat_snapshot(rid, source))
             client.message.connect(
                 lambda event, source=client: host._on_danmaku_message(source, event))
+            echo = getattr(client, "local_echo", None)
+            if echo is not None:
+                self._shown_own_ids[room_id] = {}
+                echo.connect(lambda event, source=client: self.on_danmaku_message(source, event, local_echo=True))
             client.status.connect(
                 lambda text, source=client: host._on_danmaku_status(source, text))
             client.finished.connect(
@@ -238,6 +243,7 @@ class DanmakuLifecycle:
             host._danmaku_retired.remove(source)
         if host._danmaku_clients.get(room_id) is source:
             host._danmaku_clients.pop(room_id)
+            self._shown_own_ids.pop(room_id, None)
             if host._danmaku is source:
                 host._danmaku, host._danmaku_room = None, ""
 
@@ -252,6 +258,7 @@ class DanmakuLifecycle:
     def _stop_danmaku_client(self, room_id: str) -> None:
         host = self.host
         client = host._danmaku_clients.pop(room_id)
+        self._shown_own_ids.pop(room_id, None)
         host._danmaku_status.pop(room_id, None)
         store = host._super_chats.get(room_id)
         if store is not None and not (store.items or store.history):
@@ -401,16 +408,40 @@ class DanmakuLifecycle:
         host = self.host
         return text_blocked(text, host.settings.get('danmaku_block_words'))
 
-    def on_danmaku_message(self, source, event: dict) -> None:
+    def _already_shown(self, room_id, event):
+        seen = self._shown_own_ids.get(room_id)
+        uid = event.get("uid")
+        if seen is None or not uid:
+            return False
+        keys = [(uid, mid) for mid in (event.get("message_id"), event.get("common_message_id")) if mid]
+        duplicate = any(key in seen for key in keys)
+        if duplicate or event.get("self_sent"):
+            # 收到广播时记住两层 ID，后续重连或延迟回执只显示一次。
+            for key in keys:
+                seen[key] = None
+            while len(seen) > 512:
+                seen.pop(next(iter(seen)))
+        return duplicate
+
+    def on_danmaku_message(self, source, event: dict, *, local_echo=False) -> None:
         host = self.host
         room_id = next((rid for rid, client in host._danmaku_clients.items()
                         if client is source), "")
         if host._closing or not room_id:
             return                         # 已切换房间，忽略旧线程排队中的消息
         kind = event.get("kind") or "danmaku"
+        if local_echo and (kind != "danmaku" or not event.get("self_sent")
+                           or not event.get("uid") or not event.get("message_id")):
+            return
         if event_blocked(event, room_id, host.settings):
             return
         event = dict(event, platform=platform_name(room_id), room_id=room_id)
+        shown = kind == "danmaku" and self._already_shown(room_id, event)
+        if local_echo:
+            # 回执只用于界面。录制、回看和插件事件仍由独立广播驱动。
+            if not shown:
+                self._display_danmaku(room_id, kind, event)
+            return
         replay = getattr(host, 'wall_replay', None)
         if kind == 'danmaku' and replay is not None:
             replay.record_comment(room_id, event)
@@ -422,6 +453,12 @@ class DanmakuLifecycle:
             store = self._super_chat_store(room_id)
             store.remove(event.get("ids") or ())
             host._publish_super_chats(room_id)
+        if not shown:
+            self._display_danmaku(room_id, kind, event)
+        host.plugins.emit(plugin_api.EVENT_DANMAKU, room_id=room_id,
+                          message=dict(event))
+
+    def _display_danmaku(self, room_id, kind, event):
         if kind not in ("super_chat", "super_chat_delete"):
             for panel in self.panels(rendered=True):
                 picker = getattr(panel, 'source_picker', None)
@@ -433,8 +470,6 @@ class DanmakuLifecycle:
                 view = getattr(tile, '_replay_view', None)
                 if kind == "danmaku" and (view is None or not view.in_history):
                     tile.video_danmaku.add_event(event)
-        host.plugins.emit(plugin_api.EVENT_DANMAKU, room_id=room_id,
-                          message=dict(event))
 
     def _super_chat_store(self, room_id: str) -> SuperChatStore:
         host = self.host

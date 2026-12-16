@@ -38,7 +38,7 @@ class TilePresentation:
         """影响底栏布局的输入；没变就不用重排（悬停会频繁触发 _layout_areas）。"""
         host = self.host
         return (host.width(), host._volume_controls_width(),
-                host.bottom.width(),
+                host.bottom.width(), host.bottom.timeline_height,
                 tuple((e.owner, e.key, e.control.widget.isHidden(),
                        e.control.minimum_width, e.control.preferred_width)
                       for e in getattr(getattr(host, '_plugin_controls', None), 'entries', ())),
@@ -56,6 +56,10 @@ class TilePresentation:
         signature = host._bottom_layout_signature()
         if signature == getattr(host, "_bottom_layout_signature_value", None):
             return
+        extensions = getattr(host, '_plugin_controls', None)
+        if extensions is not None and extensions.timeline_height() != host.bottom.timeline_height:
+            # A provider can enable a second row without a tile resize.
+            return host._layout_areas()
         host._bottom_layout_signature_value = signature
         volume_width = host._volume_controls_width()
         compact = width < 420
@@ -64,7 +68,7 @@ class TilePresentation:
         if width < 260:
             margin, spacing = 4, 2
         # 间距不因为输入区而变：底栏原有按钮的位置必须和没有输入区时一模一样。
-        layout.setContentsMargins(margin, 4, margin, 4)
+        layout.setContentsMargins(margin, 4 + host.bottom.timeline_height, margin, 4)
         layout.setSpacing(spacing)
         host.pause_button.setFixedWidth(26 if width < 260 else 34)
         # 弹幕开关只显示「弹」字图标，开关状态由右下角的勾表示（B 站播放器同款），
@@ -93,8 +97,8 @@ class TilePresentation:
                     for widget in visible)
         # 原有控件的宽度完全按「没有输入区」时算，按钮位置因此不会变。
         available = width - fixed - margin * 2 - spacing * (len(visible) + 1)
-        extensions = getattr(host, '_plugin_controls', None)
         if extensions is not None and not extensions._disposed:
+            extensions.layout_timeline()
             slider_min = 0 if host.volume_slider.isHidden() else 18
             budget = available - slider_min - spacing if replay is None else 0
             fitted = extensions.allocate_recording_group(budget)
@@ -122,8 +126,10 @@ class TilePresentation:
             left = margin + sum(w.width() for w in left_controls) + spacing * len(left_controls)
             right = (host.bottom.width() - margin - sum(w.width() for w in right_controls)
                      - spacing * max(0, len(right_controls) - 1))
-            cap = min(520, max(300, int(width * 0.45)))
-            fitted = extensions.allocate(min(cap, max(0, right - left - 3 * spacing)))
+            budget = max(0, right - left - 3 * spacing)
+            if not host.bottom.timeline_height:
+                budget = min(budget, 520, max(300, int(width * 0.45)))
+            fitted = extensions.allocate(budget)
             if fitted:
                 x = max(left + spacing, min((host.bottom.width() - fitted) // 2,
                                             right - 2 * spacing - fitted))
@@ -319,7 +325,8 @@ class TilePresentation:
         host = self.host
         fullscreen = bool(host.property('fullscreen'))
         inset = 0 if fullscreen or (host.wall_seamless and not host.property('dropActive')) else 1
-        reserved = inset if fullscreen or self.windowed_bar_over_video() else TILE_BAR_HEIGHT
+        bar_height = TILE_BAR_HEIGHT + host.bottom.timeline_height
+        reserved = inset if fullscreen or self.windowed_bar_over_video() else bar_height
         video_height = max(1, host.height() - reserved)
         area = QRect(inset, inset, max(1, host.width() - inset * 2), max(1, video_height - inset))
         if host.property('videoAdapted'):
@@ -339,6 +346,9 @@ class TilePresentation:
         if getattr(host, '_presentation_changing', False):
             return
         width, height = host.width(), host.height()
+        extensions = getattr(host, '_plugin_controls', None)
+        host.bottom.timeline_height = extensions.timeline_height() if extensions is not None else 0
+        bar_height = TILE_BAR_HEIGHT + host.bottom.timeline_height
         adapted = self.video_fit_active()
         if bool(host.property('videoAdapted')) != adapted:
             host.setProperty('videoAdapted', adapted)
@@ -347,7 +357,7 @@ class TilePresentation:
         if host._status_detail or host.spinner.ad_waiting:
             natural = host.spinner.natural_size()
             scale = min(1.0, max(1, width - 20) / natural.width(),
-                        max(1, height - TILE_BAR_HEIGHT - 20) / natural.height())
+                        max(1, height - bar_height - 20) / natural.height())
         if host.property('pictureInPicture'):
             natural = host.spinner.natural_size()
             scale = min(.75, max(1, width - 12) / natural.width(), max(1, height - 12) / natural.height())
@@ -357,6 +367,9 @@ class TilePresentation:
             # windows out of the synchronous resize path while retaining video,
             # comments, SC, loading and pause presentation.
             host.bottom.hide()
+            if extensions is not None:
+                extensions.layout_timeline()
+                host._bottom_layout_signature_value = None
             host.controls.hide()
             host.controls.set_fullscreen(False)
             host.intimacy_bar.hide()
@@ -413,11 +426,10 @@ class TilePresentation:
         if adapted:
             bar_x, bar_width = area.x(), area.width()
             bottom = area.bottom() + 1
-            bar_y = max(area.y(), bottom - TILE_BAR_HEIGHT) if windowed_overlay else bottom
-            bar_height = min(TILE_BAR_HEIGHT, area.height()) if windowed_overlay else max(1, height - video_height - inset)
+            bar_y = max(area.y(), bottom - bar_height) if windowed_overlay else bottom
+            bar_height = min(bar_height, area.height()) if windowed_overlay else max(1, height - video_height - inset)
         elif fullscreen or windowed_overlay:
-            bar_y = height - TILE_BAR_HEIGHT - inset + round(TILE_BAR_HEIGHT * host._bar_progress)
-            bar_height = TILE_BAR_HEIGHT
+            bar_y = height - bar_height - inset + round(bar_height * host._bar_progress)
         else:
             bar_y, bar_height = video_height, max(1, height - video_height - inset)
         host.bottom.set_tile_geometry(bar_x, bar_y, bar_width, bar_height)

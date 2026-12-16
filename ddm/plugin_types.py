@@ -346,7 +346,7 @@ class PluginContext:
         if controls is not None:
             controls.remove_owner(self.name)
 
-    def register_sidebar_page(self, page_id, widget, *, title, icon, on_filter=None) -> bool:
+    def register_sidebar_page(self, page_id, widget, *, title, icon, on_filter=None, on_refresh=None) -> bool:
         """Add an owner-scoped tab to the expanded follow sidebar; False headlessly.
 
         Caller owns page shutdown/deletion; the host detaches it on unregister.
@@ -357,8 +357,14 @@ class PluginContext:
         pages = getattr(getattr(self.window, 'sidebar', None), 'plugin_pages', None)
         if pages is None:
             return False
-        pages.add(self.name, page_id, widget, title, icon, on_filter)
+        pages.add(self.name, page_id, widget, title, icon, on_filter, on_refresh)
         return True
+
+    def set_sidebar_page_refreshing(self, page_id, busy: bool) -> None:
+        """Report progress for this owner's sidebar page, even while it is hidden."""
+        pages = getattr(getattr(self.window, 'sidebar', None), 'plugin_pages', None)
+        if self._active and pages is not None:
+            pages.set_refreshing((self.name, page_id), busy)
 
     def unregister_sidebar_page(self, page_id):
         self.cancel_sidebar_drag()
