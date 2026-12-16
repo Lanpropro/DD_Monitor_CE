@@ -100,6 +100,7 @@ class SourcesTests(unittest.TestCase):
         from ddm.player import TilePlayer
         source = Mock(url='http://127.0.0.1/media/fixture')
         player = Mock(spec=TilePlayer, decode_mode='auto', silent=False, diagnostic_room='youtube:fixture')
+        player._live_rewind = False
         player.PROFILE_HEADERS = TilePlayer.PROFILE_HEADERS
         player._refill_watch = Mock()
         player._watch = player._picture_watch = Mock()
@@ -108,6 +109,7 @@ class SourcesTests(unittest.TestCase):
             TilePlayer._play_media(player, source.url, 'youtube', {}, [])
         self.assertIs(player._hls_proxy, source)
         self.assertEqual(player._media, source.url)
+        player._set.assert_any_call('demuxer-max-back-bytes', 0)
         relay.assert_not_called()
 
     def test_resolver_forwards_cancellation_and_discards_late_media(self):

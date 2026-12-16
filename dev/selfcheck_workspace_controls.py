@@ -190,6 +190,8 @@ class WorkspaceControlTests(unittest.TestCase):
         self.sidebar.workspace_controls.popup.hide()
         self.host.close()
         self.host.deleteLater()
+        # processEvents alone leaves earlier sidebars alive in this offline loop.
+        APP.sendPostedEvents(None, QEvent.DeferredDelete)
         settle()
 
     def add(self, key, text, priority=0, *, dock_motion=None):
