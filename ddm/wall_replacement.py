@@ -27,6 +27,8 @@ class WallReplacement(QObject):
             else:
                 self.replacement_rooms.append(dict(current))
         if self.replacement_rooms:
+            if hasattr(host, 'feature_marks'):
+                host.feature_marks.seen('replace')
             QApplication.instance().installEventFilter(self)
             QApplication.setOverrideCursor(Qt.CrossCursor)
             if wall.snap_grid.interactive():

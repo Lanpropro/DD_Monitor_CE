@@ -63,9 +63,9 @@ class SettingsControl:
                                        video.super_chat_overlay.presentation)
         return context
 
-    def replay_guide(self):
+    def replay_guide(self, action):
         from PySide6.QtCore import QTimer
-        QTimer.singleShot(0, self.host, lambda: self.host.open_guide(replay=True))
+        QTimer.singleShot(0, self.host, lambda: self.host.open_guide(replay=True, action=action))
 
     def get_settings_process(self):
         host = self.host
@@ -177,8 +177,11 @@ class SettingsControl:
         from .settings_process import host_layout_context
         dialog.set_host_layout(**host_layout_context(host))
         if not hosted:
+            from .settings_process import guide_progress
+            dialog.guide_progress = guide_progress(host)
             dialog.navigation.add_guide_entry(dialog)
-            dialog.finished.connect(lambda: self.replay_guide() if dialog.property('guideRequested') else None)
+            dialog.finished.connect(lambda: self.replay_guide(dialog.property('guideRequested'))
+                                    if dialog.property('guideRequested') else None)
 
         def page_created(index, widget):
             key = dialog.PAGES[index][0]
@@ -313,12 +316,14 @@ class SettingsControl:
         presentation_only = bool(changed_keys) and changed_keys <= (
             MATERIAL_DEFAULTS.keys() | APPEARANCE_DEFAULTS.keys() | config_module.FLOAT_GLASS_KEYS
             | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu',
-                                       'settings_wheel_speed', 'wall_seamless', 'app_icon_style',
+                                       'settings_wheel_speed', 'wall_seamless', 'app_icon_style', 'feature_marks',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
                                        'free_layout_zoom_keep_ratio', 'pane_danmaku_follows_room',
                                        'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit',
                                        'bili_viewing_priority', 'bili_viewing_order', 'bili_viewing_strategy'})
         host.settings.update(updated_settings)
+        if 'feature_marks' in changed_keys and hasattr(host, 'feature_marks'):
+            host.feature_marks.load(updated_settings['feature_marks'])
         if 'pane_danmaku_follows_room' in changed_keys:
             host.sync_danmaku()
         if changed_keys & {'bili_viewing_report', 'bili_viewing_scope'}:

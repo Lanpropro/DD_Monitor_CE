@@ -116,7 +116,9 @@ class SettingsDialog(SettingsWindow):
         from .data_settings import DataSettingsPage
         from .settings_diagnostics import DiagnosticsPage
         from .settings_streamer_defaults import StreamerDefaultsPage
+        self.guide_progress = {}
         self._page_factories = {
+            PAGE_INDEX['guide']: self._guide_page,
             PAGE_INDEX['diagnostics']: lambda: DiagnosticsPage(settings, self),
             PAGE_INDEX['playback']: lambda: self.general_page.playback,
             PAGE_INDEX['wall']: lambda: self.general_page.wall,
@@ -177,6 +179,9 @@ class SettingsDialog(SettingsWindow):
 
         self.nav.currentRowChanged.connect(self._on_page_changed)
         self.nav.setCurrentRow(0)
+        if not hosted and settings.get('feature_marks'):
+            from .feature_mark_ui import bind_settings
+            bind_settings(self, settings['feature_marks'])
         self.nav.setFocus(Qt.OtherFocusReason)
         if preview:
             return
@@ -194,6 +199,10 @@ class SettingsDialog(SettingsWindow):
         elif self._compact_navigation_for_width:
             self._compact_navigation_for_width = False
             navigation.set_collapsed(False, animate=False)
+
+    def _guide_page(self):
+        from .settings_guide import GuidePage
+        return GuidePage(self, self.guide_progress, getattr(self.navigation, 'feature_marks', None))
 
     def _recording_settings_page(self, settings):
         page = RecordingSettingsPage(settings)
@@ -262,6 +271,8 @@ class SettingsDialog(SettingsWindow):
         super().showEvent(event)
         if self.isVisible() and self._auto_save_enabled:
             self.auto_save.start()
+            if hasattr(self.navigation, 'feature_marks'):
+                self.navigation.feature_marks.seen(self.PAGES[self.nav.currentRow()][0])
 
     def _retry_auto_save(self):
         self.auto_save.flush()

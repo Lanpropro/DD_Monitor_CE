@@ -108,6 +108,8 @@ class OfficialAnnouncement(QObject):
         host._save_timer.start()
 
     def show_details(self, title, body, url, markdown=""):
+        if hasattr(self.host, 'feature_marks'):
+            self.host.feature_marks.seen('announcement')
         dialog = NoticeDialog("官方公告", title, "我知道了", self.host,
                               settings=self.host.settings, link=url)
         try:

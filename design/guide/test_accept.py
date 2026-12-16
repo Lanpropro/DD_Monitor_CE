@@ -665,7 +665,7 @@ class HostTests(unittest.TestCase):
                     QTest.qWait(40)
                 self.assertFalse(client.visible)
                 self.assertIsNotNone(self.win.guide)
-                self.assertTrue(any(b.text() == '继续上次' for b in self.win.guide.findChildren(QPushButton)))
+                self.assertEqual(self.win.guide.page, 'drag')
             finally:
                 client.stop()
                 client.finish()
@@ -687,6 +687,7 @@ class HostTests(unittest.TestCase):
         self.assertFalse(entry.grab().isNull())
         dialog.navigation.set_collapsed(True, animate=False)
         QTimer.singleShot(100, entry.click)
+        QTimer.singleShot(350, dialog, lambda: dialog.stack.currentWidget().actions['resume'].click())
         QTimer.singleShot(1800, dialog, dialog.reject)
         with patch.object(HostedGuide, 'show', self.show_hidden):
             dialog.exec()
@@ -695,7 +696,6 @@ class HostTests(unittest.TestCase):
         dialog.deleteLater()
         self.g = self.win.guide
         self.assertIsNotNone(self.g)
-        self.click('继续上次')
         self.assertEqual(self.g.page, 'drag')
         self.assertTrue(self.g.stage.transparent)
         self.assertIsNotNone(self.g.practice)
@@ -833,7 +833,8 @@ if __name__ == '__main__':
         def click_guide(dialog):
             dialog.setAttribute(Qt.WA_DontShowOnScreen)
             dialog.show()
-            QTimer.singleShot(0, dialog.findChild(HelpButton).click)
+            dialog.findChild(HelpButton).click()
+            QTimer.singleShot(0, dialog.stack.currentWidget().actions['resume'].click)
 
         with patch.object(settings_process, '_activate_dialog', click_guide):
             sys.exit(settings_worker.run_worker())

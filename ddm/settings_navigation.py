@@ -17,7 +17,7 @@ from .sidebar_navigation import NavigationButton, PATHS
 GROUPS = ((0, PAGE_INDEX['playback'], '基础偏好'),
           (PAGE_INDEX['playback'], PAGE_INDEX['streamer_defaults'], '观看体验'),
           (PAGE_INDEX['streamer_defaults'], PAGE_INDEX['plugins'], '管理与操作'),
-          (PAGE_INDEX['plugins'], len(SETTINGS_PAGES), '系统与扩展'))
+          (PAGE_INDEX['plugins'], PAGE_INDEX['guide'], '系统与扩展'))
 ICONS = {
     'guide': '<path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/>',
     'playback': '<circle cx="12" cy="12" r="9"/><path d="M10 8l6 4-6 4Z"/>',
@@ -141,6 +141,14 @@ class SettingsCategoryDelegate(QStyledItemDelegate):
             painter.setFont(font)
             painter.setPen(color)
             painter.drawText(rect.adjusted(42, 0, -20, 0), Qt.AlignVCenter, label)
+        marks = getattr(nav, 'feature_marks', None)
+        if marks is not None:
+            from .feature_marks import PAGES
+            from .feature_mark_ui import paint_dots
+            dots = marks.dots(PAGES.get(key, ()))
+            if dots:
+                paint_dots(painter, dots, rect.right() - (21 if badge else 5),
+                           rect.top() + 5 if nav.collapsed else rect.center().y())
         if badge:
             painter.setPen(Qt.NoPen)
             painter.setBrush(theme.qcolor(theme.ERROR))
@@ -166,6 +174,8 @@ class HelpButton(QPushButton):
         option = QStyleOptionViewItem()
         option.initFrom(self)
         option.font = view.font()
+        if view.currentRow() == PAGE_INDEX['guide']:
+            option.state |= QStyle.State_Selected
         option.rect.setWidth(view.viewport().width())
         with QPainter(self) as painter:
             view.itemDelegate().paint_entry(painter, option, 'guide', self.accessibleName())
@@ -207,6 +217,7 @@ class SettingsNavigation(QWidget):
             item = QListWidgetItem(label, self.nav)
             item.setData(Qt.UserRole, key)
             item.setToolTip(label)
+            item.setHidden(key == 'guide')
         box.addWidget(self.nav, 1)
         self.footer = QWidget()
         brand = QHBoxLayout(self.footer)
@@ -234,7 +245,7 @@ class SettingsNavigation(QWidget):
     def add_guide_entry(self, dialog):
         entry = HelpButton(self)
         entry.setAccessibleName('使用指南')
-        entry.setToolTip('使用指南 · 重看新手导览')
+        entry.setToolTip('使用指南')
         entry.setAutoDefault(False)
         divider = QFrame(self)
         divider.setObjectName('SettingsRelatedDivider')
@@ -242,11 +253,11 @@ class SettingsNavigation(QWidget):
         self.layout().insertWidget(self.layout().indexOf(self.footer), divider)
         self.layout().insertWidget(self.layout().indexOf(self.footer), entry)
 
-        def request():
-            dialog.setProperty('guideRequested', True)
-            dialog.reject()
+        if hasattr(self, 'feature_marks'):
+            self.feature_marks.changed.connect(entry.update)
 
-        entry.clicked.connect(request)
+        entry.clicked.connect(lambda: self.nav.setCurrentRow(PAGE_INDEX['guide']))
+        self.nav.currentRowChanged.connect(entry.update)
 
     def heading(self, row):
         for start, end, name in GROUPS:

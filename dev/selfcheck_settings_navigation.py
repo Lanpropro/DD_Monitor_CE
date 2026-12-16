@@ -27,6 +27,119 @@ from ddm.ui import SettingsSurface
 APP = QApplication.instance() or QApplication([])
 
 
+class FeatureMarkTests(unittest.TestCase):
+    def test_read_scope_expiry_and_color_preferences(self):
+        from ddm.feature_marks import FeatureMarks, PAGES, TYPES, LIFETIME, BATCH
+        with patch('ddm.feature_marks.time', return_value=2000000):
+            marks = FeatureMarks(None, {})
+            self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1], TYPES['changed'][1]])
+            marks.seen('wall')
+            self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1]])
+            marks.hidden.add('new')
+            marks.colors['changed'] = '#123456'
+            self.assertEqual(marks.dots(PAGES['wall']), [])
+            saved = marks.snapshot()
+            self.assertEqual(FeatureMarks(None, saved).snapshot(), saved)
+            old = FeatureMarks(None, dict(saved, batch='previous'))
+            self.assertFalse(old.read)
+            self.assertEqual(old.colors['changed'], '#123456')
+            self.assertEqual(old.hidden, {'new'})
+            self.assertEqual(old.snapshot()['batch'], BATCH)
+        with patch('ddm.feature_marks.time', return_value=2000000 + LIFETIME):
+            expired = FeatureMarks(None, saved)
+            self.assertFalse(expired.visible('playback'))
+            expired.set_all(False)
+            self.assertFalse(expired.visible('playback'))
+
+    def test_settings_labels_read_actions_and_autosave(self):
+        from ddm.feature_mark_ui import MarksOverlay
+        from ddm.feature_marks import FeatureMarks, PAGES
+        from ddm.settings_navigation import HelpButton
+        settings = dict(config.DEFAULT_SETTINGS, feature_marks=FeatureMarks(None, {}).snapshot(),
+                        bili_viewing_report=True, bili_viewing_scope='all')
+        dialog = SettingsDialog(settings, {}, preview=True)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.navigation.add_guide_entry(dialog)
+        self.addCleanup(dialog.deleteLater)
+        dialog.resize(1200, 800)
+        dialog.show()
+        APP.processEvents()
+        marks = dialog.navigation.feature_marks
+        changes = []
+        dialog.auto_save.requested.connect(changes.append)
+        dialog.auto_save.start()
+        self.assertFalse(marks.read)
+        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        self.assertEqual(marks.read, {'wall'})
+        dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
+        labels = {item.entries[0]: item for item in dialog.findChildren(MarksOverlay)}
+        self.assertEqual(set(labels), {'follow_chat', 'float_send', 'capture', 'scope', 'priority', 'task'})
+        for overlay in labels.values():
+            self.assertTrue(overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
+        dialog.danmaku_page.float_send_bar.click()
+        self.assertTrue(labels['float_send'].isHidden())
+        self.assertTrue(marks.dots(PAGES['danmaku']))
+        dialog.danmaku_page.obs_capture.click()
+        self.assertFalse(marks.dots(PAGES['danmaku']))
+        dialog.nav.setCurrentRow(PAGE_INDEX['appearance'])
+        self.assertFalse(any(b.text() == '全部已读' for b in dialog.appearance_page.findChildren(QPushButton)))
+        dialog.guide_progress = {'step': 'drag'}
+        dialog.findChild(HelpButton).click()
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX['guide'])
+        self.assertIn('guide', marks.read)
+        self.assertTrue(marks.dots(PAGES['general']))
+        actions = {b.text(): b for b in dialog.stack.currentWidget().findChildren(QPushButton)}
+        self.assertTrue({'继续上次', '从头观看', '快速设置'} <= set(actions))
+        from ddm.ui import ToggleSwitch
+        guide = dialog.stack.currentWidget()
+        switch = guide.findChildren(ToggleSwitch)[0]
+        switch.click()
+        self.assertIn('new', marks.hidden)
+        self.assertTrue(labels['priority'].isHidden())
+        actions['恢复默认'].click()
+        self.assertNotIn('new', marks.hidden)
+        self.assertTrue(switch.isChecked())
+        self.assertTrue(labels['float_send'].isHidden())
+        actions['全部已读'].click()
+        self.assertFalse(marks.dots(PAGES['general']))
+        actions['重置已读'].click()
+        self.assertTrue(marks.dots(PAGES['general']))
+        dialog.auto_save.flush()
+        dialog.auto_save.acknowledge()
+        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        dialog.findChild(HelpButton).click()
+        dialog.auto_save.flush()
+        self.assertIn('guide', changes[-1]['settings']['feature_marks']['read'])
+        dialog.auto_save.acknowledge()
+        self.assertNotIn('guide', settings['feature_marks']['read'])
+
+    def test_wall_entry_marks_do_not_consume_clicks(self):
+        from ddm.feature_mark_ui import MarksOverlay, mark_layout, mark_notice
+        from ddm.feature_marks import FeatureMarks, LAYOUTS
+        from ddm.layout_picker import LayoutPicker
+        parent = QWidget()
+        self.addCleanup(parent.deleteLater)
+        marks = parent.feature_marks = FeatureMarks(parent, {})
+        picker = LayoutPicker('1x1', parent)
+        mark_layout(picker, marks)
+        cards = {o.entries[0]: o.parentWidget() for o in picker.findChildren(MarksOverlay)}
+        self.assertEqual(set(cards), {'custom_grid16_169'})
+        self.assertNotIn('grouping', marks.read)
+        chosen = []
+        picker.chosen.connect(chosen.append)
+        cards['custom_grid16_169'].click()
+        self.assertEqual(chosen, ['custom_grid16_169'])
+        self.assertTrue({'custom_grid16_169', 'grouping'} <= marks.read)
+        self.assertFalse(marks.dots(LAYOUTS))
+        action = QPushButton('替换', parent)
+        mark_notice(action, parent, 'live')
+        mark_notice(action, parent, 'announcement')
+        action.click()
+        self.assertIn('announcement', marks.read)
+        self.assertNotIn('replace', marks.read)
+
+
 class SettingsNavigationTests(unittest.TestCase):
     def setUp(self):
         self.dialog = SettingsDialog(dict(config.DEFAULT_SETTINGS), {}, preview=True)
@@ -52,13 +165,16 @@ class SettingsNavigationTests(unittest.TestCase):
 
     def test_search_lists_settings_and_keeps_categories_and_pages_lazy(self):
         nav = self.dialog.nav
-        self.assertEqual(nav.count(), 14)
+        self.assertEqual(nav.count(), 15)
+        self.assertTrue(nav.item(PAGE_INDEX['guide']).isHidden())
         self.assertEqual(nav.item(PAGE_INDEX['diagnostics']).data(Qt.UserRole), "diagnostics")
         self.assertFalse(self.dialog._loaded_pages)
         self.assertEqual([nav.item(i).data(Qt.UserRole) for i in range(nav.count())],
                          [key for key, _label in self.dialog.PAGES])
         search = self.navigation.search
         search.setFocus()
+        search.setText('功能标记')
+        self.assertEqual(search.results.item(0).data(Qt.UserRole), (PAGE_INDEX['guide'], '功能标记', '功能标记'))
         search.setText('防')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['general'], '窗口与托盘', '防熄屏'))
@@ -87,7 +203,7 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertIn('视频码率', search.results.item(0).text())
         self.assertIn('录制 › 本体录制与编码', search.results.item(0).text())
         self.assertFalse(self.dialog._loaded_pages)
-        self.assertTrue(all(not nav.isRowHidden(i) for i in range(nav.count())))
+        self.assertEqual([i for i in range(nav.count()) if nav.isRowHidden(i)], [PAGE_INDEX['guide']])
         QTest.keyClick(search.completer().popup(), Qt.Key_Return)
         APP.processEvents()
         self.assertEqual(nav.currentRow(), PAGE_INDEX['recording'])
@@ -101,7 +217,7 @@ class SettingsNavigationTests(unittest.TestCase):
         QTest.keyClick(search.completer().popup(), Qt.Key_Escape)
         QTest.mouseClick(self.navigation.rail_button, Qt.LeftButton)
         self.assertTrue(self.navigation.search.isVisible())
-        self.assertTrue(all(not nav.isRowHidden(i) for i in range(nav.count())))
+        self.assertEqual([i for i in range(nav.count()) if nav.isRowHidden(i)], [PAGE_INDEX['guide']])
         self.assertEqual(self.navigation.width(), SettingsNavigation.COMPACT_WIDTH)
         self.assertEqual(nav.item(PAGE_INDEX['recording']).toolTip(), '录制')
         nav.item(PAGE_INDEX['updates']).setData(Qt.UserRole+1, True)

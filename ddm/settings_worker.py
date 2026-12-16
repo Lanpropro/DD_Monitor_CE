@@ -375,6 +375,7 @@ def run_worker():
                 theme.configure_appearance(message['settings'])
                 theme.apply(mode)
                 dialog = RemoteDialog(message)
+                dialog.guide_progress = message.get('guide_progress', {})
                 dialog.navigation.add_guide_entry(dialog)
                 self.dialog = dialog
                 dialog.finished.connect(self.finished)
@@ -395,7 +396,7 @@ def run_worker():
                 host_api._save_trace('worker.finished', started)
             send({'kind': 'result', 'accepted': accepted == SettingsDialog.Accepted,
                   'changes': dialog.changes() if accepted == SettingsDialog.Accepted else {},
-                  'host_saved': dialog.host_saved, 'guide_requested': bool(dialog.property('guideRequested'))})
+                  'host_saved': dialog.host_saved, 'guide_requested': dialog.property('guideRequested')})
             if self.focus_after_close is not None:
                 self.report_missed_focus(self.focus_after_close)
                 self.focus_after_close = None

@@ -103,7 +103,7 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     app.setStyleSheet(theme.qss())
     check_plugin_search(app)
-    for text, query in [('小明', 'xiaoming'), ('小明', 'XM'), ('小明', 'xiao ming'),
+    for text, query in [('功能标记', 'gnbj'), ('小明', 'xiaoming'), ('小明', 'XM'), ('小明', 'xiao ming'),
                         ('重庆主播', 'chongqing'), ('重庆主播', 'cqzb'),
                         ('莉蔻Liko', 'likouliko'), ('莉蔻Liko', 'lkliko'),
                         ('呂小明', 'lvxiaoming'), ('呂小明', 'lxm'),
@@ -122,7 +122,7 @@ def main():
              dict(room_id='9105', uname='大东彦', title='', live=True)]
     with patch('ddm.app.QTimer.singleShot'):
         window = MainWindow([], [], state={'plugins_enabled': []})
-    dialog = FollowImportDialog(rooms, {'9101'})
+    dialog = FollowImportDialog(rooms, {'9103'})
     try:
         for room in rooms:
             window.sidebar.add_room(room)
@@ -158,6 +158,11 @@ def main():
                            ('dcz', {'9104'}), ('dcccz', {'9104'}), ('DDY', {'9105'}),
                            ('shenyeyinyue', set()), ('9101', set())]:
             assert imported(query) == ids, query
+        imported('Alice')
+        dialog._check_all(True)
+        assert not dialog.selected(), 'Existing follows cannot be selected for import'
+        imported('XM')
+        dialog._check_all(True)
         imported('cqzb')
         dialog._check_all(True)
         assert {r['room_id'] for r in dialog.selected()} == {'9101', '9102'}

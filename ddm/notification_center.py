@@ -441,6 +441,9 @@ class NotificationCenter(QFrame):
 
     def _add_row(self, entry):
         row = NoticeRow(entry, self.scroll.widget())
+        if hasattr(row, 'action') and entry.kind in ('live', 'announcement'):
+            from .feature_mark_ui import mark_notice
+            mark_notice(row.action, self.button.window(), entry.kind)
         row.removed.connect(self._remove)
         self.rows[entry] = row
         self.list_layout.insertWidget(0, row)
@@ -452,6 +455,8 @@ class NotificationCenter(QFrame):
                 row = self.rows.get(entry)
                 if row is not None:
                     row.action.setText(label)
+                    from .feature_mark_ui import mark_notice
+                    mark_notice(row.action, self.button.window(), 'live')
 
     def _remove(self, entry):
         if entry not in self.entries:
