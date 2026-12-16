@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QForm
     QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTabBar, QVBoxLayout, QWidget)
 
 from .settings_layout import SettingsColumns, SettingsSection
-from .ui import ElidedLabel, SettingsSlider, SettingsValueLabel, ToggleSwitch
+from .ui import ElidedLabel, SegmentedControl, SettingsSlider, SettingsValueLabel, ToggleSwitch
 from .skins import AssetImport
 from .folder_icons import IconDropArea
 
@@ -104,6 +104,17 @@ class SkinSettings(QWidget):
         self.video_toggle.toggled.connect(self._video_changed)
         video_row.addWidget(self.video_toggle)
         layout.addWidget(self.video_row)
+        self.video_mode_row = QWidget(self)
+        modes = QHBoxLayout(self.video_mode_row)
+        modes.setContentsMargins(0, 0, 0, 0)
+        modes.addWidget(QLabel('视频背景性能'), 1)
+        self.video_mode = SegmentedControl([('compat', '兼容'), ('eco', '节能'), ('smooth', '流畅')])
+        self.video_mode.setAccessibleName('视频背景性能')
+        self.video_mode.setToolTip('兼容使用原有播放器。节能以 30 帧/秒输出背景。流畅跟随视频帧率。后两档优先使用 GPU。')
+        self._sync_mode(settings)
+        self.video_mode.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
+        modes.addWidget(self.video_mode)
+        layout.addWidget(self.video_mode_row)
         self.gallery.setToolTip('图片居中铺满。')
         self.video_row.setToolTip('视频静音循环，最小化时暂停。关闭“启用视频”后使用视频首帧作为静态背景。')
         self.parts_button = QPushButton('分区美化')
@@ -116,8 +127,15 @@ class SkinSettings(QWidget):
             controller.changed.connect(self.sync)
         self.sync()
 
+    def _sync_mode(self, settings):
+        mode = settings.get('skin_video_mode')
+        previous = self.video_mode.blockSignals(True)
+        self.video_mode.setValue(mode if mode in ('eco', 'smooth') else 'compat')
+        self.video_mode.blockSignals(previous)
+
     def values(self):
         return {'skin_background': self.path, 'skin_mask': self._mask,
+                'skin_video_mode': self.video_mode.value(),
                 'skin_mask_enabled': self._mask_enabled,
                 'skin_sidebar': True, 'skin_video_enabled': self._video_enabled, **self._overrides}
 
@@ -140,6 +158,7 @@ class SkinSettings(QWidget):
         if self.controller is not None:
             settings = self.controller.window.settings
             self.path = settings.get('skin_background', '')
+            self._sync_mode(settings)
             self._mask = settings.get('skin_mask', 35)
             self._video_enabled = bool(settings.get('skin_video_enabled', True))
             self._mask_enabled = bool(settings.get('skin_mask_enabled', True))
@@ -159,8 +178,11 @@ class SkinSettings(QWidget):
         self.gallery_folder.setEnabled(folder.is_dir())
         from .skins import VIDEOS
         path = self.controller.layer.path if self.controller else self.path
-        self.video_row.setVisible(Path(path).suffix.lower() in VIDEOS)
-        self.video_toggle.setVisible(Path(path).suffix.lower() in VIDEOS)
+        video = Path(path).suffix.lower() in VIDEOS
+        self.video_row.setVisible(video)
+        self.video_mode_row.setVisible(video)
+        self.video_mode.setEnabled(not locked and self._video_enabled)
+        self.video_toggle.setVisible(video)
         value = self.controller.layer.mask if self.controller and self._mask_enabled else self._mask
         previous = self.mask_slider.blockSignals(True)
         self.mask_slider.setValue(value)
@@ -177,6 +199,8 @@ class SkinSettings(QWidget):
             self._set_background_status(('皮肤插件背景错误：' if override else '背景错误：') + self.controller.error)
         elif override and self._locked():
             self._set_background_status('皮肤插件「' + override['name'] + '」接管，自定义选项已锁定。')
+        elif video and self.controller and self.controller.layer.gpu_error:
+            self._set_background_status('GPU 不可用，已使用兼容模式', _background_name(path))
         elif path:
             self._set_background_status('当前背景', _background_name(path))
         else:
@@ -278,6 +302,7 @@ class SkinSettings(QWidget):
         if self._locked():
             return
         self._video_enabled = value
+        self.video_mode.setEnabled(value)
         self.changed.emit(self.values())
 
     def _choose(self):

@@ -1008,6 +1008,19 @@ def main():
         default_controls = SkinSettings(window.settings, window.skin_controller, window)
         assert not hasattr(default_controls, 'sidebar_toggle'), 'Sidebar coverage is always enabled'
         assert default_controls.video_toggle.isHidden() and default_controls.values()['skin_video_enabled']
+        assert default_controls.video_mode_row.isHidden()
+        assert default_controls.values()['skin_video_mode'] == 'compat'
+        modes = SkinSettings({'skin_background': 'demo.mp4', 'skin_video_mode': 'unknown'})
+        assert not modes.video_mode_row.isHidden() and modes.video_mode.value() == 'compat'
+        changes = []
+        modes.changed.connect(changes.append)
+        for mode in ('eco', 'smooth', 'compat'):
+            modes.video_mode.buttons[mode].click()
+            assert changes[-1]['skin_video_mode'] == mode
+            assert modes.values()['skin_video_mode'] == mode
+        modes.video_toggle.click()
+        assert not modes.video_mode.isEnabled()
+        modes.deleteLater()
         default_controls.deleteLater()
         hwnd = int(window.wall.tiles[0].video.winId())
         with patch.object(motion, 'enabled', return_value=False), patch.object(config, 'save') as save:
@@ -1231,6 +1244,39 @@ def main():
             assert layer.player.playbackState() == QMediaPlayer.PausedState
             window.show()
             wait_for(lambda: layer.player.playbackState() == QMediaPlayer.PlayingState)
+            if '--gpu' in sys.argv:
+                import ctypes
+                from ddm.skin_video_gpu import VideoWallpaper
+                for mode in ('eco', 'smooth'):
+                    video_controls.video_mode.buttons[mode].click()
+                    wait_for(lambda: layer.gpu is not None and layer.gpu.isVisible())
+                    gpu = layer.gpu
+                    assert save.call_args.args[0]['settings']['skin_video_mode'] == mode
+                    assert layer.image is not None and layer.player.source().isEmpty()
+                    assert gpu.player.mute
+                    assert not ctypes.windll.user32.IsWindowEnabled(int(gpu.winId()))
+                    assert gpu.mask().contains(window.sidebar.mapTo(gpu.parentWidget(), window.sidebar.rect().center()))
+                    assert not gpu.mask().contains(tile.mapTo(gpu.parentWidget(), tile.rect().center()))
+                    window.set_skin({'skin_mask': 100})
+                    wait_for(lambda: gpu.isHidden() and gpu.player.pause)
+                    window.set_skin({'skin_mask': 35})
+                    wait_for(lambda: gpu.isVisible() and not gpu.player.pause)
+                    window.hide()
+                    wait_for(lambda: gpu.isHidden() and gpu.player.pause)
+                    window.show()
+                    wait_for(lambda: gpu.isVisible() and not gpu.player.pause)
+                    assert window.players[tile] is live and int(tile.video.winId()) == hwnd
+                layer.fallback(OSError('device removed'))
+                wait_for(lambda: layer.player.isPlaying())
+                assert gpu.player is None and layer.gpu is None and layer.gpu_error
+                with patch.object(VideoWallpaper, 'start', side_effect=OSError('no GPU')) as start:
+                    window.set_skin({'skin_video_mode': 'eco'})
+                    wait_for(lambda: layer.gpu_error and layer.player.isPlaying())
+                    QTest.qWait(150)
+                    start.assert_called_once()
+                window.set_skin({'skin_video_mode': 'compat'})
+                wait_for(lambda: layer.image is not None and layer.player.isPlaying())
+                assert layer.gpu is None and not layer.gpu_error
             invalid_video = folder/'invalid.mp4'
             invalid_video.write_bytes(b'not a video')
             window.set_skin({'skin_background': import_asset(invalid_video), 'skin_mask': 35})

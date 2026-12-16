@@ -55,6 +55,7 @@ class SkinController(QObject):
         self.override = None
         self.error = ''
         self.layer.failed.connect(self._failed)
+        self.layer.gpuFallback.connect(self.changed)
         sidebar = window.sidebar
         for attribute, key in (('refresh_button', 'refresh'),
                 ('appearance_button', 'appearance'), ('toggle_button', 'sidebar_toggle'),
@@ -115,7 +116,8 @@ class SkinController(QObject):
         from .settings_performance import measure
         measure('skin.apply_surfaces', theme.set_skin_active, bool(path), True)
         measure('skin.load_background', self.layer.load, str(path) if path else '',
-                video_enabled=bool(settings.get('skin_video_enabled', True)))
+                video_enabled=bool(settings.get('skin_video_enabled', True)),
+                video_mode=settings.get('skin_video_mode', 'compat'))
         self.layer._visibility()
         self.error = self.layer.error
         self.layer.update()
@@ -126,6 +128,7 @@ class SkinController(QObject):
         self.changed.emit()
 
     def stop(self):
+        self.layer.stop_gpu()
         self.layer._generation += 1
         if self.layer.player is not None:
             self.layer.player.stop()

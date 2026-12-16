@@ -1721,6 +1721,7 @@ class AppearanceEditorTests(unittest.TestCase):
         class Layer(QObject):
             frameReady = Signal()
             path, image, mask = 'fixture.mp4', None, 35
+            gpu_error = ''
 
         class Controller(QObject):
             changed = Signal()
@@ -1791,11 +1792,16 @@ class AppearanceEditorTests(unittest.TestCase):
                                 self.assertLess(background.gallery.geometry().bottom(), background.mask_toggle.y())
                                 self.assertLess(background.mask_toggle.geometry().bottom(), background.mask_slider.y())
                                 self.assertTrue(background.rect().contains(background.video_row.geometry()))
+                                self.assertTrue(background.rect().contains(background.video_mode_row.geometry()))
+                                self.assertLess(background.video_row.geometry().bottom(), background.video_mode_row.y())
                         editor._select_part('buttons.settings')
                         self.assertEqual(editor.scenes.value(), 'main')
                 editor._select_part('background')
                 self.assertTrue(background.video_toggle.isVisible())
+                background.video_mode.buttons['smooth'].click()
+                self.assertEqual(owner.settings['skin_video_mode'], 'smooth')
                 background.video_toggle.click()
+                self.assertFalse(background.video_mode.isEnabled())
                 self.assertFalse(owner.settings['skin_video_enabled'])
                 background.mask_slider.setValue(47)
                 self.assertEqual(owner.settings['skin_mask'], 47)
@@ -1813,6 +1819,7 @@ class AppearanceEditorTests(unittest.TestCase):
                 owner.skin_controller.layer.path = 'fixture.png'
                 background.sync()
                 self.assertTrue(background.video_row.isHidden())
+                self.assertTrue(background.video_mode_row.isHidden())
                 self.assertTrue(background.video_toggle.isHidden())
             finally:
                 page.close()

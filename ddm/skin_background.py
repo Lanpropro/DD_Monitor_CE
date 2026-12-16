@@ -2,7 +2,7 @@
 from pathlib import Path
 import time
 from PySide6.QtCore import QEvent, QPoint, QRunnable, QRectF, Qt, QThreadPool, QUrl, SIGNAL, Signal, Slot
-from PySide6.QtGui import QImage, QPainter, QRegion
+from PySide6.QtGui import QGuiApplication, QImage, QPainter, QRegion
 from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
 from PySide6.QtWidgets import QWidget
 from . import theme
@@ -25,6 +25,7 @@ class _FrameImage(QRunnable):
 class BackgroundLayer(QWidget):
     failed = Signal(str)
     frameReady = Signal()
+    gpuFallback = Signal()
     _converted = Signal(int, QImage)
 
     def __init__(self, root, window):
@@ -47,6 +48,9 @@ class BackgroundLayer(QWidget):
         self._frame_pool.setMaxThreadCount(1)
         self._converted.connect(self._frame_converted)
         self.player = None
+        self.gpu = None
+        self.video_mode = 'compat'
+        self.gpu_error = ''
         self.error = ''
         root.installEventFilter(self)
         window.installEventFilter(self)
@@ -57,13 +61,18 @@ class BackgroundLayer(QWidget):
 
     @Slot(str)
     def _theme_changed(self, _mode):
+        if self.gpu:
+            self.gpu.sync()
         self.update()
 
-    def load(self, path, *, video_enabled=True):
+    def load(self, path, *, video_enabled=True, video_mode='compat'):
         # A gallery selection already decoded the matching image off the GUI thread.
         prepared, self.prepared_image = self.prepared_image, None
-        if path == self.path and video_enabled == self.video_enabled:
+        if path == self.path and video_enabled == self.video_enabled and video_mode == self.video_mode:
             return
+        self.stop_gpu()
+        self.video_mode = video_mode
+        self.gpu_error = ''
         self._generation += 1
         if self.player is not None:
             self.player.stop()
@@ -96,7 +105,8 @@ class BackgroundLayer(QWidget):
                     # the new source's frozen first frame.
                     self.sink.videoFrameChanged.connect(lambda frame, source=self.sink:
                         self._frame(frame) if source is self.sink else None)
-                    self.player.setSource(QUrl.fromLocalFile(str(asset)))
+                    self._video_source = QUrl.fromLocalFile(str(asset))
+                    self.player.setSource(self._video_source)
             except (OSError, ValueError) as error:
                 self.error = str(error)
                 self.failed.emit(self.error)
@@ -104,6 +114,30 @@ class BackgroundLayer(QWidget):
         self._visibility()
         self.lower()
         self.update()
+
+    def stop_gpu(self):
+        gpu, self.gpu = self.gpu, None
+        if gpu is not None:
+            gpu.close_player()
+
+    def fallback(self, error):
+        self.stop_gpu()
+        self.gpu_error = str(error) or type(error).__name__
+        self.player.setSource(self._video_source)
+        self._visibility()
+        self.gpuFallback.emit()
+
+    def _start_gpu(self):
+        from .skin_video_gpu import VideoWallpaper
+        # Keep the first frame for previews and areas outside the native surface.
+        self._latest_frame = None
+        self.player.stop()
+        self.player.setSource(QUrl())
+        self.gpu = VideoWallpaper(self)
+        try:
+            self.gpu.start(self._video_source.toLocalFile(), self.video_mode)
+        except (OSError, RuntimeError, ValueError, ImportError) as error:
+            self.fallback(error)
 
     def _frame(self, frame):
         if (self.player is None or self.player.source().isEmpty()
@@ -154,6 +188,9 @@ class BackgroundLayer(QWidget):
                 refresh = getattr(getattr(self._window, 'wall', None), 'refresh_fitted_video_corners', None)
                 if refresh is not None:
                     refresh()
+            if (self.video_enabled and self.video_mode in ('eco', 'smooth') and not self.gpu_error
+                    and QGuiApplication.platformName() == 'windows'):
+                self._start_gpu()
             self.frameReady.emit()
         if not self._awaiting_paint:
             self._convert_latest()
@@ -195,6 +232,9 @@ class BackgroundLayer(QWidget):
 
     def _visibility(self):
         from .continuous_corners import set_wallpaper_animation
+        if self.gpu:
+            self.gpu.sync()
+            return
         ready = self.player is not None and not self.player.source().isEmpty() and not self.error
         visible = self._window.isVisible() and not self._window.isMinimized()
         animated = bool(ready and visible and self.video_enabled and self.mask < 100)
