@@ -41,6 +41,8 @@ class MedalCatalog(QObject):
                 return bili_intimacy.fetch_my_medals(cookies, lambda: cancelled() or bili._cookies() != cookies), ''
             except bili_intimacy.LoginRequired:
                 return {}, 'B 站登录已失效，请重新登录'
+            except bili_intimacy.IntimacyError as exc:
+                return {}, str(exc)
             except Exception:
                 return {}, '粉丝牌读取失败，请重新打开名单'
 

@@ -193,29 +193,82 @@ def _live_headers(room_id=None) -> dict:
     return {**bili.HEADERS, 'Origin': LIVE_ORIGIN, 'Referer': referer}
 
 
+@dataclass
+class MedalIndex:
+    """Only the host keeps anchor IDs. Settings receives local followed room IDs."""
+    by_uid: dict[str, bool]
+    by_room: dict[str, tuple[str, bool]]
+
+    def lighted(self, room_id, uid):
+        """False is an owned, unlit medal. None means no matching medal."""
+        rid, uid = str(room_id), str(uid or '')
+        if not rid.isdigit():
+            return None
+        if uid in self.by_uid:
+            return self.by_uid[uid]
+        owner, lit = self.by_room.get(rid, ('', None))
+        if owner and uid.isdigit() and int(uid) > 0:
+            return None  # The known owner differs, even if the room number matches.
+        return lit
+
+
 def fetch_my_medals(cookies, cancelled):
-    """Return owned room IDs and lighting state, including offline anchors."""
-    medals = {}
+    """Retry one inconsistent snapshot. Never retry login errors or rate limits."""
+    for _ in range(2):
+        index = _read_medal_pages(cookies, cancelled)
+        if index is not None:
+            return index
+    raise IntimacyError('粉丝牌列表未读取完整，请重新打开名单')
+
+
+def _read_medal_pages(cookies, cancelled):
+    index = MedalIndex({}, {})
+    size = 10
+    expected = None
+    last_page = 1
+    received = 0
     for page in range(1, 101):
         if cancelled():
-            return {}
+            return MedalIndex({}, {})
         payload = request_json(
             'intimacy', requests.get, 'https://api.live.bilibili.com/xlive/app-ucenter/v1/user/GetMyMedals',
-            params={'page': page, 'page_size': 10}, headers=_live_headers(), cookies=cookies, timeout=10)
+            params={'page': page, 'page_size': size}, headers=_live_headers(), cookies=cookies, timeout=10)
         data = _checked_data(payload, '读取粉丝牌')
         items, info = data.get('items'), data.get('page_info')
         if not isinstance(items, list) or not isinstance(info, dict):
             raise IntimacyError('粉丝牌列表格式异常')
-        if int(info['cur_page']) != page or int(info['total_page']) < 0:
+        total_pages = int(info['total_page'])
+        if total_pages < 0 or total_pages > 100:
             raise IntimacyError('粉丝牌页码异常')
+        if int(info['cur_page']) != page or (not items and page < total_pages):
+            return None
+        last_page = max(last_page, total_pages)
+        if data.get('count') is not None:
+            count = int(data['count'])
+            if not 0 <= count <= size * 100 or (expected is not None and count != expected):
+                return None
+            expected = count
+            last_page = max(last_page, (count + size - 1) // size)
         for item in items:
-            rid = str(item.get('roomid', ''))
-            if rid.isdigit() and int(rid) > 0:
-                if item.get('is_lighted') not in (0, 1, '0', '1'):
-                    raise IntimacyError('无法确认粉丝牌状态')
-                medals[rid] = _flag(item['is_lighted'])
-        if page >= int(info['total_page']):
-            return medals
+            rid = str(item.get('roomid') or '')
+            uid = str(item.get('target_id') or '')
+            if not uid.isdigit() or int(uid) == 0:
+                uid = ''
+            valid_room = rid.isdigit() and int(rid) > 0
+            if not uid and not valid_room:
+                continue
+            if uid in index.by_uid or rid in index.by_room:
+                return None
+            if item.get('is_lighted') not in (0, 1, '0', '1'):
+                raise IntimacyError('无法确认粉丝牌状态')
+            lit = _flag(item['is_lighted'])
+            if uid:
+                index.by_uid[uid] = lit
+            if valid_room:
+                index.by_room[rid] = uid, lit
+            received += 1
+        if page >= last_page:
+            return index if expected is None or received == expected else None
     raise IntimacyError('粉丝牌列表未读取完整')
 
 

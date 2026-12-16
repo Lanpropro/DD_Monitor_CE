@@ -24,8 +24,14 @@ class SettingsControl:
 
     def _request_medals(self, reply):
         def followed_only(medals, error):
-            followed = {str(room.get('room_id')) for room in self.host.sidebar.rooms()}
-            reply({rid: lit for rid, lit in medals.items() if rid in followed}, error)
+            matched = {}
+            if not error:
+                for room in self.host.sidebar.rooms():
+                    rid = str(room.get('room_id'))
+                    lit = medals.lighted(rid, room.get('uid'))
+                    if lit is not None:
+                        matched[rid] = lit
+            reply(matched, error)
 
         self.host.bili_intimacy.request_medals(followed_only)
 

@@ -173,6 +173,10 @@ class BiliIntimacyService:
                 bar.set_enabled(False)
                 self._sync_layout(tile)
 
+    def _has_medal(self, identity):
+        medals = self.medals.rooms
+        return identity is not None and medals is not None and medals.lighted(*identity) is not None
+
     def _tiles(self):
         wall = getattr(self.host, 'wall', None)
         return tuple(getattr(wall, 'tiles', ()) or ())
@@ -338,7 +342,7 @@ class BiliIntimacyService:
                 used_keys.add(identity)
                 if visible:
                     self.medals.request(cookies)
-            if identity is None or identity[0] not in (self.medals.rooms or {}):
+            if not self._has_medal(identity):
                 if bar.enabled:
                     self._display(tile, bar, IntimacyRowView())
                 if identity in self.entries:
@@ -495,7 +499,7 @@ class BiliIntimacyService:
         identity = self._identity(tile)
         cookies = dict(bili._cookies())
         self.sync_account(cookies)
-        if identity is None or identity[0] not in (self.medals.rooms or {}):
+        if not self._has_medal(identity):
             return
         entry = self.entries.get(identity)
         if entry is None or entry.loading or entry.liking:
@@ -528,15 +532,13 @@ class BiliIntimacyService:
         if not self.enabled:
             return
         room_id = str(room_id or '')
-        if room_id not in (self.medals.rooms or {}):
-            return
         now = time.monotonic()
         for tile in self._tiles():
             if (str(tile.room.get('room_id') or '') != room_id
                     or not self._is_bili_tile(tile)):
                 continue
             identity = self._identity(tile)
-            if identity is None:
+            if not self._has_medal(identity):
                 return
             entry = self.entries.get(identity)
             if entry is None:
