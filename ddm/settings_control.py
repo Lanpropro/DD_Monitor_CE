@@ -319,7 +319,7 @@ class SettingsControl:
                                        'settings_wheel_speed', 'wall_seamless', 'wall_outer_seamless',
                                        'app_icon_style', 'feature_marks',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
-                                       'free_layout_zoom_keep_ratio', 'pane_danmaku_follows_room',
+                                       'pane_danmaku_follows_room',
                                        'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit',
                                        'bili_viewing_priority', 'bili_viewing_order', 'bili_viewing_strategy'})
         host.settings.update(updated_settings)

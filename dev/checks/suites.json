@@ -187,8 +187,6 @@
       "selfcheck_layout_16",
       "selfcheck_layout_growth_empty",
       "selfcheck_free_layout",
-      "selfcheck_wall_geometry",
-      "selfcheck_wall_templates",
       "selfcheck_wall_sources",
       "selfcheck_platform_logo_background",
       "selfcheck_platform_offline_tiles",

@@ -18,7 +18,6 @@ class LayoutPresets:
     def __init__(self, host, saved, overrides=None, free_pages=None):
         self.host = host
         self.free = FreeLayouts(free_pages)
-        self._closing_drawing = None
         self.overrides = {}
         for base, record in (overrides.items() if isinstance(overrides, dict) else ()):
             if base not in layouts.BY_ID or not isinstance(record, dict):
@@ -51,57 +50,6 @@ class LayoutPresets:
 
     def state(self):
         return deepcopy(list(self.items.values()))
-
-    def live_editor(self):
-        workspace = getattr(getattr(self.host, 'plugins', None), '_workspace_pages', None)
-        if workspace and workspace.active and workspace.active[0] == '自由布局':
-            editor = workspace.active[1]
-            if getattr(editor, 'live', None):
-                return editor
-        return None
-
-    def drawing_session(self):
-        if self._closing_drawing is not None:
-            return self._closing_drawing
-        editor = self.live_editor()
-        if editor is None or self.host.wall.free_page is None:
-            return {}
-        drawer = editor.drawer
-        return dict(layout=self.host.wall.layout_id, expanded=drawer.toggle.isChecked(),
-                    full=drawer.fully_open, extent=drawer.manual_extent)
-
-    def close_drawing(self):
-        editor = self.live_editor()
-        if editor is None:
-            return True
-        # Closing the workspace detaches the drawer before the final config save.
-        snapshot = self.drawing_session()
-        if not self.host.plugins._workspace_pages.close_active():
-            return False
-        self._closing_drawing = snapshot
-        return True
-
-    def restore_drawing(self):
-        host = self.host
-        session = (host.state.get('ui') or {}).get('drawing_session')
-        workspace = getattr(host.plugins, '_workspace_pages', None)
-        if (host._closing or not isinstance(session, dict) or session.get('layout') != host.wall.layout_id
-                or host.wall.free_page is None or workspace and workspace.active):
-            return
-        from .free_layout_editor import FreeLayoutEditor
-        collapsed = host.sidebar.collapsed
-        editor = FreeLayoutEditor.open_on_wall(host, live=True)
-        if editor is None:
-            return
-        drawer = editor.drawer
-        drawer.toggle.setChecked(session.get('expanded') is not False)
-        drawer.fully_open = session.get('full') is True
-        extent = session.get('extent')
-        if type(extent) is int and extent > 0:
-            drawer.manual_extent = min(extent, drawer.full_extent())
-        if collapsed:
-            host.sidebar.set_collapsed(True, animate=False)
-        drawer.sync()
 
     def override_state(self):
         state = deepcopy(self.overrides)
@@ -196,13 +144,10 @@ class LayoutPresets:
         wall = self.host.wall
         return wall.layout_id, tuple(str(t.room.get('room_id') or '') for t in wall.tiles)
 
-    def apply_drawing(self, key, page, placement):
+    def _apply_drawing(self, key, page, placement):
         from .room_presets import validate
         host = self.host
-        current = {str(tile.room['room_id']): dict(room_id=str(tile.room['room_id']),
-                   label=tile.room.get('uname') or str(tile.room['room_id']), volume=int(tile.volume),
-                   audio_channel=int(tile.audio_channel), muted=bool(tile.muted))
-                   for tile in host.wall.tiles if tile.room.get('room_id')}
+        current = {s['room_id']: s for s in host.room_preset_snapshot()['slots'] if s['room_id']}
         empty = host.room_placement.prepare_room(dict(room_id='', label='空位', audio_channel=0))
         # First application can include a followed room that has never been on this wall.
         for rid in placement.values():
@@ -226,7 +171,7 @@ class LayoutPresets:
                 if host.picture_in_picture.moves_main_wall:
                     host.picture_in_picture.restore()
                 if original == self.wall_signature() and pair[key] == page:
-                    if not self.apply_drawing(key, page, placement):
+                    if not self._apply_drawing(key, page, placement):
                         return False
                     self.free.select(key, pair)
                     return True

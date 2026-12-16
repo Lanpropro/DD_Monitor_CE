@@ -199,51 +199,11 @@ class WallLayout:
         return page.for_collapsed(width, height, portrait, expanded[0] / expanded[1])
 
     def sidebar_collapse_changed(self, _collapsed):
-        self.host._free_wheel_steps.clear()
         if self.host.free_page and self.host.fullscreen_tile is None:
             self.host._cancel_border_drag()
             self.relayout_free()
             if self.host.pane_danmaku.sources.main_cells() and self.host.pane_danmaku.sources.refresh():
                 self.host.paneConfigurationChanged.emit()
-
-    def wheel_free_at(self, point, step, height_only):
-        wall = self.host
-        # Overlay chat panes own the pointer before the video underneath.
-        widgets = wall._preset_widgets()
-        cell = next((i for i in reversed(widgets) if widgets[i] is not None and widgets[i].isVisible()
-                     and widgets[i].geometry().contains(point)), None)
-        if cell is None:
-            return False
-        zoom = wall._border_interaction.zoom
-        if cell in zoom.layers:
-            return True
-        panel = wall.pane_danmaku.panels.get(cell)
-        if panel is not None:
-            if not height_only or panel in wall.pane_danmaku.floating:
-                return False
-            step = -step  # Chat extends on wheel-down, opposite to video height.
-        area = wall._corner_area()
-        previous = wall.free_page
-        page = self.free_presentation(area)
-        collapsed = page is not previous
-        # Retrace consecutive wheel steps exactly, even when a boundary
-        # changed the growing corner. Never undo unrelated layout edits.
-        history = wall._free_wheel_steps
-        key = (wall.layout_id, cell, id(widgets[cell]), collapsed, height_only, area.size())
-        if history:
-            last_key, direction, before, after = history[-1]
-            if last_key != key or after is not previous:
-                history.clear()
-            elif direction == -step:
-                history.pop()
-                self.commit_free_page(before)
-                return True
-        candidate = page.wheel_resized(cell, step, height_only=height_only)
-        if candidate != page and next(zoom.conflicts(candidate), None) is None:
-            self.commit_free_geometry(candidate, collapsed=collapsed)
-            history.append((key, step, previous, wall.free_page))
-            del history[:-32]
-        return True
 
     def commit_free_geometry(self, page, *, collapsed):
         if collapsed:
@@ -252,55 +212,24 @@ class WallLayout:
             page = replace(self.host.free_page, collapsed=CollapsedLayout.from_panes(aspect, page.panes))
         self.commit_free_page(page)
 
-    def _replace_template_slots(self, target, rooms):
-        """Reuse the same native players for all surviving pane numbers."""
-        wall = self.host
-        host, page = wall.window(), wall.free_page
-        by_number = {p.number: tile for p, tile in zip(page.panes[:page.video_count], wall.tiles)}
-        parked = wall.tiles[page.video_count:]
-        assigned = [by_number.pop(p.number, None) or wall._make_tile({})
-                    for p in target.panes[:target.video_count]]
-        for tile in by_number.values():
-            host._clear_tile_room(tile)
-            if tile in host.recorder.sessions:
-                tile.hide()
-                host._preset_retired_tiles.add(tile)
-            else:
-                wall._drop_tile(tile)
-        wall.tiles[:] = assigned + parked
-        # Restore before paneConfigurationChanged synchronizes playback and chat.
-        for pane, tile in zip(target.panes, assigned):
-            if pane.number in rooms:
-                room, volume, channel, muted = rooms[pane.number]
-                tile.set_volume(volume)
-                tile.set_audio_channel(channel)
-                tile.set_muted(muted)
-                rid = str(room.get('room_id') or '')
-                if rid and not host._tile_of(rid):
-                    tile.set_room(room)
-        cells = {(p.kind, p.number): i for i, p in enumerate(target.panes)}
-        wall.pane_danmaku.remap_free_panels({i: cells[p.kind, p.number] for i, p in enumerate(page.panes)
-                                           if (p.kind, p.number) in cells})
-
-    def commit_free_page(self, page, *, template_rooms=None):
+    def commit_free_page(self, page):
         wall = self.host
         previous = wall.free_page
         if previous == page:
             return
+        # Live drawing only appends slots. Hidden occupied players stay parked;
+        # they must not take over a newly drawn empty cell.
+        for index in range(previous.video_count, page.video_count):
+            tile = next((tile for tile in wall.tiles[index:] if not tile.room.get('room_id')), None)
+            if tile is None:
+                tile = wall._make_tile({})
+            wall.tiles.remove(tile)
+            wall.tiles.insert(index, tile)
         video_delta = page.video_count - previous.video_count
-        if template_rooms is not None:
-            self._replace_template_slots(page, template_rooms)
-        elif video_delta:
-            # New empty cells must not inherit hidden occupied players.
-            for index in range(previous.video_count, page.video_count):
-                tile = next((tile for tile in wall.tiles[index:] if not tile.room.get('room_id')), None)
-                if tile is None:
-                    tile = wall._make_tile({})
-                wall.tiles.remove(tile)
-                wall.tiles.insert(index, tile)
+        if video_delta:
             wall.pane_danmaku.shift_free_video_slots(video_delta)
         wall.free_page = wall.free_layouts.applied[wall.layout_id] = page
-        if template_rooms is not None or video_delta or len(page.panes) != len(previous.panes):
+        if video_delta or len(page.panes) != len(previous.panes):
             wall.relayout(force=True)
             wall.paneConfigurationChanged.emit()
         else:
@@ -311,70 +240,21 @@ class WallLayout:
                 wall.paneConfigurationChanged.emit()
         wall.layoutRatiosChanged.emit()
 
-    def delete_free_selection(self, cells):
-        wall = self.host
-        host = wall.window()
-        previous = wall.free_page
-        videos = {cell: wall.tiles[cell] for cell in sorted(cells) if cell < previous.video_count}
-        occupied = {cell: tile for cell, tile in videos.items() if tile.room.get('room_id') or tile in host.players}
-        if not host.room_preset_control.confirm_removed_recordings(occupied.values(), '移除画面'):
-            return False
-        for tile in occupied.values():
-            host._clear_tile_room(tile)
-        cells = cells - occupied.keys()
-        if not cells:
-            wall.paneConfigurationChanged.emit()
-            return True
-        removed = [tile for cell, tile in videos.items() if cell in cells]
-        keep = {cell: index for index, cell in enumerate(i for i in range(len(previous.panes))
-                                                        if i not in cells)}
-        sources = {previous.panes[i].number for i in cells if i < previous.video_count}
-        panes = [pane for index, pane in enumerate(previous.panes) if index in keep]
-        page = previous.with_panes([replace(pane, source=0) if pane.source in sources else pane for pane in panes])
-        wall._cancel_border_drag()
-        wall.pane_danmaku.remap_free_panels(keep)
-        wall.free_page = wall.free_layouts.applied[wall.layout_id] = page
-        wall.tiles[:] = [tile for tile in wall.tiles if tile not in removed]
-        for tile in removed:
-            host._clear_tile_room(tile)
-            if tile in host.recorder.sessions:
-                tile.hide()
-                host._preset_retired_tiles.add(tile)
-            else:
-                wall._drop_tile(tile)
-        wall.relayout(force=True)
-        wall.paneConfigurationChanged.emit()
-        wall.layoutRatiosChanged.emit()
-        return True
-
-    def relayout_free(self, apply_visibility=False, *, page=None, moving_cell=None):
+    def relayout_free(self, apply_visibility=False):
         host = self.host
         if host.picture_in_picture_tiles is not None or host._fullscreen_layout_pending:
             return
         area = host._corner_area()
         if area.isEmpty():
             return
-        if page is None:
-            page = self.free_presentation(area)
-        zoom = host._border_interaction.zoom
-        page = zoom.project(page, crossing=moving_cell is not None)
+        page = self.free_presentation(area)
         rects = page.geometry(area, layouts.is_portrait_layout(host.layout_id))
-        widgets = host._preset_widgets()
-        if moving_cell is not None and (moving := widgets.get(moving_cell)) is not None:
-            # Rounding both edges separately would resize the native video on alternate frames.
-            rect = rects[moving_cell]
-            rect.setSize(moving.size())
-            if rect.right() > area.right():
-                rect.moveRight(area.right())
-            if rect.bottom() > area.bottom():
-                rect.moveBottom(area.bottom())
         panes = host.pane_danmaku
         panes.rectangles = rects
         panes.dividers = []
         host._divider_rects = page.borders(rects)
         host._resize_on_show = False
-        drawing = host._border_interaction.drawing
-        damage = QRegion()
+        widgets = host._preset_widgets()
         for i, widget in widgets.items():
             if i not in rects or widget is None:
                 continue
@@ -383,8 +263,6 @@ class WallLayout:
                 if page.panes[i].overlay:
                     widget.setAttribute(Qt.WA_NativeWindow)
             if widget.geometry() != rects[i]:
-                if not apply_visibility:
-                    damage |= QRegion(widget.geometry()).subtracted(rects[i])
                 widget.setGeometry(rects[i])
             if apply_visibility:
                 if isinstance(widget, Tile) and host._defer_show and widget is not host._stagger_first:
@@ -407,18 +285,11 @@ class WallLayout:
             for i in page.sources:
                 if page.panes[i].overlay and i in widgets:
                     widgets[i].raise_()
-        zoom.sync(widgets)
         occlusion = QRegion()
         for i in page.sources:
             if page.panes[i].overlay and i in widgets and not widgets[i].isHidden():
                 occlusion |= widgets[i].geometry()
         host.set_free_overlay_region(occlusion)
-        if not damage.isEmpty():
-            self.repaint_preview_damage(damage)
-            if drawing is not None and drawing.canvas.isVisible():
-                drawing.canvas.repaint(damage)
-            else:
-                host.repaint(damage)
 
     def set_preset_ratios(self, identifier, ratios):
         if identifier == 'corner':

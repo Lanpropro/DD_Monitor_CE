@@ -203,7 +203,7 @@ class WallPresentation:
                     finally:
                         for tile in tiles:
                             tile.set_interactive_resize(False, queue_moved_repaint=True)
-                    QTimer.singleShot(0, host, host._sync_danmaku_controls)
+                    QTimer.singleShot(0, host._sync_danmaku_controls)
                 else:
                     host.relayout(force=True)
                 host.grid.activate()

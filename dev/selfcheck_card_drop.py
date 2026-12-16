@@ -483,13 +483,6 @@ class CardDropTests(unittest.TestCase):
             self.assertFalse(guide._action_timer.isActive())
             dropped.assert_called_once_with('1001')
 
-            wall.free_page = object()
-            wall.tilePairSwapRequested = Mock()
-            self.assertTrue(session.start(self.tile, mime, self.snapshot, QPoint(), session.position))
-            self.assertTrue(session.finish())
-            wall.tilePairSwapRequested.emit.assert_called_once_with(self.tile, target)
-            dropped.assert_called_once_with('1001')
-
     def test_new_drop_resize_hide_and_target_destruction_clean_up(self):
         first = self.overlay()
         second = self.overlay()

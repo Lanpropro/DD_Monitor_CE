@@ -22,9 +22,9 @@ def collection(value):
 def partition(identifier):
     preset = layouts.BY_ID[identifier]
     if layouts.is_portrait_layout(identifier):
-        small = len(preset["spec"][2]) - 1 - int(preset.get("danmaku") is not None)
-        return resize_layout.portrait_partition(small, preset.get("danmaku") is not None,
-                                               layouts.PORTRAIT_SMALL_COLUMNS)
+        bottom = preset.get("danmaku") is not None or preset in layouts.PORTRAIT_BOTTOM_LAYOUTS
+        small = len(preset["spec"][2]) - 1 - int(bottom)
+        return resize_layout.portrait_partition(small, bottom, layouts.PORTRAIT_SMALL_COLUMNS)
     return resize_layout.build_partition(preset["spec"][2])
 
 
@@ -171,7 +171,7 @@ def partition_defaults(identifier, node, rect, gap):
     if node.key != 'root' or not layouts.is_portrait_layout(identifier):
         return node.weights
     main = max(80, int(rect.width() * 9 / 16))
-    dm = max(140, int(rect.height() * .22)) if layouts.danmaku_cell(identifier) is not None else 0
+    dm = max(140, int(rect.height() * .22)) if len(node.children) == 3 else 0
     small = max(1, rect.height() - main - dm - gap * (len(node.children) - 1))
     return [main, small, dm] if dm else [main, small]
 
@@ -197,7 +197,7 @@ def thumbnail_geometry(snapshot, area):
         if node.key != "root" or not layouts.is_portrait_layout(identifier):
             return node.weights
         main = rect.width() * 9 / 16
-        dm = rect.height() * .22 if layouts.danmaku_cell(identifier) is not None else 0
+        dm = rect.height() * .22 if len(node.children) == 3 else 0
         small = max(1, rect.height() - main - dm - 3 * (len(node.children) - 1))
         return [main, small, dm] if dm else [main, small]
     return resize_layout.geometry(partition(identifier), area, 3, lambda _: QSize(1, 1),
