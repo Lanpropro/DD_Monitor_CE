@@ -254,7 +254,7 @@ class GeneralSettingsPage(QWidget):
                 title.setToolTip(tip)
                 box.setEnabled(sys.platform == "win32")
             if key == "wall_seamless":
-                box.setToolTip("移除画面墙格子之间的间距")
+                box.setToolTip("移除格子之间的间距和画面墙四周的留白")
             if key == "inherit_custom_grid_layout":
                 box.setToolTip("开启时尽量沿用原布局的格子形状；关闭时按顺序填入单格。手动保存的目标预设优先。")
             if key == "show_custom_grid_drag_dashes":

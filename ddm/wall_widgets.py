@@ -109,7 +109,7 @@ class WallGrid(QWidget):
         self._relayout_timer.timeout.connect(self.relayout)
 
         self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(16, 16, 16, 16)   # 上下留白一致，隐藏顶栏时不会顶到最上面
+        self.presentation_control.update_grid_margins()
         self.grid.setSpacing(0 if self.seamless else 8)
 
         # 一大五小保留原播放格及父窗口，边框交互只改变几何。
@@ -168,6 +168,7 @@ class WallGrid(QWidget):
             return
         self._cancel_border_drag()
         self.setProperty('seamless', enabled)
+        self.presentation_control.update_grid_margins()
         self.grid.setSpacing(0 if enabled else 8)
         self.relayout(force=True)
         self.grid.activate()

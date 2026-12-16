@@ -1497,7 +1497,7 @@ class PaneDanmakuTests(unittest.TestCase):
     def test_wall_seamless_switch_keeps_slots_and_round_trips(self):
         window = self.window([], offscreen=True)
         wall = window.wall
-        first, second, lower, _last = wall.visible_tiles()
+        first, second, lower, last = wall.visible_tiles()
         margins = wall.grid.contentsMargins()
         original = (first.geometry(), second.geometry())
         cover = QPixmap(64, 64)
@@ -1518,7 +1518,9 @@ class PaneDanmakuTests(unittest.TestCase):
             self.assertTrue(dialog.auto_save.flush())
             self.assertTrue(save.call_args.args[0]['settings']['wall_seamless'])
         self.app.processEvents()
-        self.assertEqual(wall.grid.contentsMargins(), margins)
+        self.assertTrue(wall.grid.contentsMargins().isNull())
+        self.assertEqual(first.geometry().topLeft(), wall.rect().topLeft())
+        self.assertEqual(last.geometry().bottomRight(), wall.rect().bottomRight())
         self.assertEqual(first.geometry().right() + 1, second.x())
         self.assertEqual(first.geometry().bottom() + 1, lower.y())
         self.assertEqual(first.video.geometry().topLeft(), QPoint())
@@ -1536,6 +1538,7 @@ class PaneDanmakuTests(unittest.TestCase):
         self.addCleanup(self.close_window, reopened)
         self.assertTrue(reopened.wall.seamless)
         self.assertEqual(reopened.wall.grid.spacing(), 0)
+        self.assertTrue(reopened.wall.grid.contentsMargins().isNull())
 
         wall.set_layout('custom_grid9')
         first, second, third = wall.tiles[:3]
@@ -1562,8 +1565,29 @@ class PaneDanmakuTests(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(window.settings['wall_seamless'])
         self.assertEqual(wall.grid.spacing(), 8)
+        self.assertEqual(wall.grid.contentsMargins(), margins)
         self.assertEqual((first.geometry(), second.geometry()), original)
         self.assertFalse(first.video.mask().contains(QPoint(0, 0)))
+
+    def test_seamless_fullscreen_and_wall_round_trip(self):
+        wall = self.wall_window().wall
+        first = wall.tiles[0]
+        for layout in ('1x1', '2x2', 'corner'):
+            with self.subTest(layout=layout):
+                wall.set_layout(layout)
+                wall.set_seamless(True)
+                wall.set_fullscreen_tile(first)
+                wall.set_fullscreen_tile(None)
+                self.assertTrue(wall.grid.contentsMargins().isNull())
+                tiles = wall.visible_tiles()
+                self.assertEqual(tiles[0].geometry().topLeft(), QPoint())
+                self.assertEqual(tiles[-1].geometry().bottomRight(), wall.rect().bottomRight())
+                wall.set_fullscreen_tile(first)
+                wall.set_seamless(False)
+                self.assertTrue(wall.grid.contentsMargins().isNull())
+                wall.set_fullscreen_tile(None)
+                self.assertEqual(wall.grid.getContentsMargins(), (16, 16, 16, 16))
+                self.assertEqual(first.pos(), QPoint(16, 16))
 
     def test_seamless_shared_edge_still_previews_and_resizes(self):
         from selfcheck_corner_drag_updates import move_to, release_at
