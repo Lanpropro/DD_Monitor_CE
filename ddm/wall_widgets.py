@@ -46,7 +46,7 @@ class WallGrid(QWidget):
     floatingDanmakuChanged = Signal()
 
     def __init__(self, rooms: list[dict], layout_id: str = "", parent=None, *, prepare_room=None,
-                 corner_ratios=None, layout_ratios=None, pane_layouts=None, seamless=False,
+                 corner_ratios=None, layout_ratios=None, pane_layouts=None, seamless=False, outer_seamless=False,
                  snap_grid_auto_portraits=None, room_danmaku_switches=None, free_layouts=None):
         super().__init__(parent)
         self.presentation_control = WallPresentation(self)
@@ -58,6 +58,7 @@ class WallGrid(QWidget):
         self.room_danmaku_switches = dict(room_danmaku_switches or {})
         self.setObjectName("WallGrid")
         self.setProperty('seamless', bool(seamless))
+        self.outer_seamless = bool(outer_seamless)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self._quick_danmaku_layer = None
         self.free_overlay_region = QRegion()
@@ -109,7 +110,7 @@ class WallGrid(QWidget):
         self._relayout_timer.timeout.connect(self.relayout)
 
         self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(16, 16, 16, 16)   # 上下留白一致，隐藏顶栏时不会顶到最上面
+        self.presentation_control.update_grid_margins()
         self.grid.setSpacing(0 if self.seamless else 8)
 
         # 一大五小保留原播放格及父窗口，边框交互只改变几何。
@@ -162,12 +163,15 @@ class WallGrid(QWidget):
     def seamless(self):
         return self.property('seamless')
 
-    def set_seamless(self, enabled):
+    def set_seamless(self, enabled, *, outer=None):
         enabled = bool(enabled)
-        if self.seamless == enabled:
+        outer = self.outer_seamless if outer is None else bool(outer)
+        if self.seamless == enabled and self.outer_seamless == outer:
             return
         self._cancel_border_drag()
         self.setProperty('seamless', enabled)
+        self.outer_seamless = outer
+        self.presentation_control.update_grid_margins()
         self.grid.setSpacing(0 if enabled else 8)
         self.relayout(force=True)
         self.grid.activate()

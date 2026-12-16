@@ -316,7 +316,8 @@ class SettingsControl:
         presentation_only = bool(changed_keys) and changed_keys <= (
             MATERIAL_DEFAULTS.keys() | APPEARANCE_DEFAULTS.keys() | config_module.FLOAT_GLASS_KEYS
             | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu',
-                                       'settings_wheel_speed', 'wall_seamless', 'app_icon_style', 'feature_marks',
+                                       'settings_wheel_speed', 'wall_seamless', 'wall_outer_seamless',
+                                       'app_icon_style', 'feature_marks',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
                                        'free_layout_zoom_keep_ratio', 'pane_danmaku_follows_room',
                                        'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit',
@@ -341,8 +342,8 @@ class SettingsControl:
         if changed_keys & config_module.FLOAT_GLASS_KEYS:
             for window in host.wall.pane_danmaku.floating_windows():
                 window.set_material(host.settings)
-        if 'wall_seamless' in changed_keys:
-            host.wall.set_seamless(host.settings['wall_seamless'])
+        if changed_keys & {'wall_seamless', 'wall_outer_seamless'}:
+            host.wall.set_seamless(host.settings['wall_seamless'], outer=host.settings['wall_outer_seamless'])
         elif changed_keys & windowed_bar_settings:
             for tile in host.wall.tiles:
                 tile._layout_areas()

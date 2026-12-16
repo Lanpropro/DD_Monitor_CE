@@ -165,7 +165,9 @@ class SettingsLayoutTests(unittest.TestCase):
         page.volume_slider.setValue(19)
         page.poll_spin.setValue(8)
         seamless = page._checks['wall_seamless']
+        outer = page._checks['wall_outer_seamless']
         self.page('wall')
+        self.assertTrue(page.wall.sections.section('display').isAncestorOf(outer))
         self.assertTrue(page.wall.sections.section('display').isAncestorOf(seamless))
         for key, section in (('pane_danmaku_follows_room', 'exchange'), ('free_layout_zoom_keep_ratio', 'custom')):
             switch = page._checks[key]
@@ -178,9 +180,13 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertTrue(seamless.isVisible())
         seamless.click()
         self.assertTrue(self.dialog.settings()['wall_seamless'])
+        self.assertFalse(self.dialog.settings()['wall_outer_seamless'])
+        outer.click()
+        self.assertTrue(self.dialog.settings()['wall_outer_seamless'])
         self.assertEqual(self.dialog.settings()['default_volume'], 19)
         page.reset()
         self.assertFalse(seamless.isChecked())
+        self.assertFalse(outer.isChecked())
         self.assertEqual(page.volume_slider.value(), config.DEFAULT_SETTINGS['default_volume'])
         self.assertEqual(page.poll_spin.value(), config.DEFAULT_SETTINGS['poll_minutes'])
         self.assertIsNotNone(grid.itemAt(grid.indexOf(anchor)))

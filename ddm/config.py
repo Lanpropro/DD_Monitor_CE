@@ -102,6 +102,7 @@ DEFAULT_SETTINGS = {
     "windowed_auto_hide_controls": False,
     "keep_screen_awake": False,
     "wall_seamless": False,
+    "wall_outer_seamless": False,
     "video_fit": False,
     "inherit_custom_grid_layout": False,
     "show_custom_grid_drag_dashes": True,

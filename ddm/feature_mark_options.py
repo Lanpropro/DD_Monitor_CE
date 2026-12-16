@@ -61,7 +61,7 @@ def add_options(page, marks):
         grid.addWidget(button, row, 1)
         grid.addWidget(switch, row, 2, Qt.AlignRight)
 
-    hint = QLabel('使用对应功能后标记会消失。首次启动本版本 5 天后，所有标记自动隐藏。')
+    hint = QLabel('在设置页停留 2 秒、在自定义布局停留 1 秒或使用对应功能后，标记会在切页或关闭窗口时消失。首次启动本版本满 5 天后，所有标记自动隐藏。')
     hint.setObjectName('SettingsHint')
     hint.setWordWrap(True)
     grid.addWidget(hint, 3, 0, 1, 3)

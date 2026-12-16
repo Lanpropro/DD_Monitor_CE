@@ -13,9 +13,7 @@ PAGES = {
     'general': {'priority': 'new', 'scope': 'changed', 'task': 'new'},
     'guide': {'guide': 'new'},
     'appearance': {'appearance': 'improved'},
-    'playback': {'playback': 'changed'},
-    'wall': {'follow_chat': 'new', 'wall': 'changed'},
-    'streamer_defaults': {'streamer_defaults': 'changed'},
+    'wall': {'follow_chat': 'new', 'wall_outer_seamless': 'new'},
     'danmaku': {'float_send': 'new', 'capture': 'new'},
 }
 SETTINGS = {key: kind for entries in PAGES.values() for key, kind in entries.items()}
@@ -26,6 +24,7 @@ FEATURES = {**SETTINGS, **LAYOUTS, **NOTICES, 'follow': 'changed'}
 
 class FeatureMarks(QObject):
     changed = Signal()
+    readReset = Signal()
 
     def __init__(self, parent, saved):
         super().__init__(parent)
@@ -59,8 +58,8 @@ class FeatureMarks(QObject):
     def _keys(values, allowed):
         return {key for key in values if isinstance(key, str) and key in allowed} if isinstance(values, list) else set()
 
-    def snapshot(self):
-        return dict(batch=BATCH, start=self.start, read=sorted(self.read),
+    def snapshot(self, pending=()):
+        return dict(batch=BATCH, start=self.start, read=sorted(self.read.union(pending)),
                     colors=dict(self.colors), hidden=sorted(self.hidden))
 
     def visible(self, key):
@@ -70,11 +69,14 @@ class FeatureMarks(QObject):
         active = {FEATURES[key] for key in entries if self.visible(key)}
         return [self.colors[kind] for kind in TYPES if kind in active]
 
-    def seen(self, key):
-        if key in FEATURES and key not in self.read and self.expiry.isActive():
-            self.read.add(key)
+    def seen(self, *keys):
+        unread = (FEATURES.keys() & keys) - self.read
+        if unread and self.expiry.isActive():
+            self.read.update(unread)
             self.changed.emit()
 
     def set_all(self, read):
         self.read = set(FEATURES) if read else set()
+        if not read:
+            self.readReset.emit()
         self.changed.emit()
