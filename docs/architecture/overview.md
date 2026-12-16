@@ -7,7 +7,7 @@
 
 指南首页由 `ddm/settings_guide.py` 按需创建。主窗口保存导览步骤和完成状态，独立设置进程只接收进度摘要，关闭后交回所选导览操作。`ddm/feature_marks.py` 管理本机批次、已读和五天期限，`ddm/feature_mark_ui.py` 负责入口圆点和设置胶囊，`ddm/feature_mark_options.py` 在指南中管理颜色、显示和已读。设置通过既有自动保存通道交回主窗口。
 
-主窗口仍以既有geometry字段保存Qt几何与最大化状态。MainWindow的_restore_ui记录restoreGeometry是否成功，WindowLayout据此选择按已恢复状态显示，或在新配置／恢复失败时默认最大化；不以预填满屏几何覆盖普通还原矩形。瞬时恢复标记由主窗口持有，不另存一套尺寸或增加配置格式。
+主窗口沿用 `geometry` 字段保存 Qt 窗口位置、普通尺寸与最大化状态。`FullscreenPresentation` 恢复成功后清除播放全屏标记。进入播放全屏前保留窗口快照，直到播放全屏结束且 Qt 已退出全屏才允许更新快照，避免自动保存或关窗时写入临时状态。`MainWindow._restore_ui` 记录恢复结果，`WindowLayout` 在新配置或恢复失败时默认最大化。画中画独立保存窗口位置。
 
 检查进程的生命周期证据由 `ddm/check_diagnostics.py` 持有：纯标准库入口在测试导入 Qt 前安装，设置测试子进程继承目录并登记自己的 PID 与角色；脚本入口仍由 `dev/checks/bootstrap.py` 管理。致命栈复用 `native_diagnostics.py` 的外部 watcher，Qt 对象及测试断言仍归原模块管理，不由采集器持有。普通软件启动不启用此测试采集；测试转储明确开启后不被设置快照的默认关闭值覆盖。
 

@@ -584,7 +584,8 @@ class MainWindow(QMainWindow):
         self._geometry_restored = False
         if geometry:
             try:
-                self._geometry_restored = self.restoreGeometry(QByteArray.fromBase64(geometry.encode("ascii")))
+                self._geometry_restored = self._fullscreen_presentation.restore_window_geometry(
+                    QByteArray.fromBase64(geometry.encode("ascii")))
             except Exception:  # noqa: BLE001
                 pass
         if (self.state.get("ui") or {}).get("sidebar_collapsed"):
