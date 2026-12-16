@@ -235,6 +235,38 @@ class StartupWindowsTests(unittest.TestCase):
             if not window._closing:
                 window.close()
 
+    def test_exit_from_tray_during_fullscreen_preserves_maximized_window(self):
+        if self.app.platformName() != 'windows':
+            self.skipTest('Windows native fullscreen frame')
+        from ddm import system_tray
+        from dev.selfcheck_system_tray import FakeTray
+
+        with patch.object(system_tray, 'QSystemTrayIcon', FakeTray), \
+                patch.dict(os.environ, {'DDM_NO_SAVE': '', 'DDM_FULLSCREEN_WINDOW_CAPTURE': '1'}):
+            window = MainWindow([], [dict(room_id='1001', live=True, uname='Fixture')],
+                                layout_id='1x1', state={'plugins_enabled': [], 'settings': {
+                                    'auto_update': False, 'close_behavior': 'tray'}})
+            window.setAttribute(Qt.WA_ShowWithoutActivating)
+            try:
+                window.showMaximized()
+                self.app.processEvents()
+                self.assertTrue(window.isMaximized())
+                expected = window.current_state()['geometry']
+                window._on_fullscreen(window.wall.tiles[0])
+                self.app.processEvents()
+                self.assertIsNotNone(window._fullscreen_presentation._maximized_frame)
+                window.close()
+                self.assertFalse(window.isVisible())
+                self.assertFalse(window._closing)
+                self.assertEqual(config.load()['geometry'], expected)
+                window._tray.request_exit()
+                self.assertTrue(window._closing)
+                self.assertEqual(config.load()['geometry'], expected)
+            finally:
+                if not window._closing:
+                    window._tray.request_exit()
+                self.app.processEvents()
+
     def test_invalid_saved_geometry_uses_initial_maximized_default(self):
         window = MainWindow([], [], layout_id='1x1', state={
             'geometry': 'invalid', 'plugins_enabled': [],
