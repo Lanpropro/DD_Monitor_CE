@@ -1,4 +1,5 @@
 """Wall chat inspection and custom-grid gestures for the local host pipe."""
+from copy import deepcopy
 from hashlib import blake2s
 import secrets
 from time import perf_counter
@@ -7,6 +8,7 @@ from PySide6.QtCore import QMimeData
 
 from . import config, room_presets
 from .danmaku_sources import is_live_danmaku_source
+from .pane_danmaku import decode_panels
 from .sidebar_drag import TILE_MIME
 
 FIELDS = {
@@ -84,22 +86,37 @@ def change(host, request):
         if any(panel.source_picker.mix.selected for panel in panes.rendered()):
             raise ValueError('mixed-sources')
         token = secrets.token_hex(16)
-        host._wall_chat_checkpoint = (token, host.room_preset_snapshot(), host._active_room_preset_id,
-                                      before['follows_room'])
+        # A room preset omits per-video overlay settings and bindings for inactive layouts.
+        host._wall_chat_checkpoint = dict(
+            token=token, snapshot=host.room_preset_snapshot(), preset=host._active_room_preset_id,
+            follows=before['follows_room'], collapsed=host.sidebar.collapsed, bindings=panes.state(),
+            overlays=[(tile.danmaku_button.isChecked(), deepcopy(tile.video_danmaku_overrides))
+                      for tile in wall.tiles])
         return dict(token=token, state=before)
     started = perf_counter()
     if action == 'wall_chat_restore':
-        if saved is None or request['token'] != saved[0]:
+        if saved is None or request['token'] != saved['token']:
             raise ValueError('invalid-checkpoint')
-        _, snapshot, preset, follows = saved
+        snapshot = saved['snapshot']
         current = host.room_preset_snapshot()
+
         def rooms(record):
             return sorted(s['room_id'] for s in record['slots'] if s['room_id'])
+
         if rooms(current) != rooms(snapshot) or snapshot['layout']['id'] != wall.layout_id:
             raise ValueError('wall-changed')
-        _follow(host, follows)
-        if not host.room_preset_control.apply_snapshot(snapshot, preset):
+        _follow(host, saved['follows'])
+        if not host.room_preset_control.apply_snapshot(snapshot, saved['preset']):
             raise ValueError('restore-failed')
+        host.sidebar.set_collapsed(saved['collapsed'], animate=False)
+        for tile, (enabled, overrides) in zip(wall.tiles, saved['overlays']):
+            if tile.video_danmaku_overrides != overrides or tile.danmaku_button.isChecked() != enabled:
+                tile.video_danmaku_overrides = deepcopy(overrides)
+                tile.state_control.restore_video_danmaku(enabled)
+                tile.apply_video_danmaku_settings()
+        for layout, entries in saved['bindings'].items():
+            if layout != wall.layout_id:
+                panes.settings[layout] = decode_panels(entries, lambda i: wall.tiles[i] if i >= 0 else -1)
         host.sync_danmaku()
         if not room_presets.same(snapshot, host.room_preset_snapshot()):
             raise ValueError('restore-mismatch')

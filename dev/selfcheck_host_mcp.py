@@ -81,7 +81,7 @@ def check_danmaku_floats(window, call):
     assert panes.state() == before
 
 
-def check_wall_chat(call):
+def check_wall_chat(window, call):
     key = 'pane_danmaku_follows_room'
     assert call('setting_switches', keys=['room_id'])['reason'] == 'invalid-switch'
     assert call('setting_switches', keys=key)['reason'] == 'invalid-switch'
@@ -89,6 +89,10 @@ def check_wall_chat(call):
     assert all(type(value) is bool for value in call('setting_switches', keys=None)['result']['switches'].values())
     assert call('wall_chat_save')['reason'] == 'grid-unavailable'
     assert call('set_layout', layout='custom_grid16')['status'] == 'complete'
+    first = window.wall.tiles[0]
+    original = first.video_danmaku_overrides
+    first.video_danmaku_overrides = {'video_danmaku_size': 43}
+    window.sidebar.set_collapsed(True, animate=False)
     saved = call('wall_chat_save')['result']
     assert call('wall_chat_save')['reason'] == 'checkpoint-exists'
     assert call('wall_chat_restore', token='wrong')['reason'] == 'invalid-checkpoint'
@@ -103,6 +107,9 @@ def check_wall_chat(call):
     moved = call('wall_video_drag', slot=1, row=2, column=2)['result']
     assert moved['before'] == bound and moved['state']['cells'][0]['row'] == 2
     assert call('wall_chat_restore', token=saved['token'])['result']['state'] == saved['state']
+    assert window.sidebar.collapsed and first.video_danmaku_overrides == {'video_danmaku_size': 43}
+    first.video_danmaku_overrides = original
+    window.sidebar.set_collapsed(False, animate=False)
     assert call('wall_chat_restore', token=saved['token'])['reason'] == 'invalid-checkpoint'
     assert call('set_layout', layout='2x2')['status'] == 'complete'
 
@@ -161,7 +168,7 @@ def main():
                 assert not any(Path(directory).iterdir())
 
                 check_danmaku_floats(window, call)
-                check_wall_chat(call)
+                check_wall_chat(window, call)
 
                 def toggle_fullscreen():
                     tile = window.wall.tiles[0]
