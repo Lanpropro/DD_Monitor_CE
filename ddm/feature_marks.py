@@ -13,7 +13,7 @@ PAGES = {
     'general': {'priority': 'new', 'scope': 'changed', 'task': 'new'},
     'guide': {'guide': 'new'},
     'appearance': {'appearance': 'improved'},
-    'wall': {'follow_chat': 'new', 'wall_seamless': 'changed'},
+    'wall': {'follow_chat': 'new', 'wall_outer_seamless': 'new'},
     'danmaku': {'float_send': 'new', 'capture': 'new'},
 }
 SETTINGS = {key: kind for entries in PAGES.values() for key, kind in entries.items()}

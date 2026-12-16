@@ -187,7 +187,7 @@ def bind_settings(dialog, saved):
                 attach(label, items[label.text()])
 
     general = dialog.general_page
-    tag_labels(general.wall, {'独立弹幕栏跟随主播': 'follow_chat', '无边界布局': 'wall_seamless'})
+    tag_labels(general.wall, {'独立弹幕栏跟随主播': 'follow_chat', '外部无边界': 'wall_outer_seamless'})
     tag_labels(general, {'观看时长上报范围': 'scope', 'B站亲密度任务': 'task'})
     general.bili_viewing_scope.buttons['all'].clicked.connect(lambda: visit.pending.add('scope'))
     for label in general.viewing_options.findChildren(QLabel):

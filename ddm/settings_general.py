@@ -174,7 +174,8 @@ class GeneralSettingsPage(QWidget):
         ("sidebar_compact_background", "紧凑关注卡片显示背景图（Banner／封面）"),
         ("preview_on_hover", "关注栏直播预览"),
         ("sidebar_platform_logos", "显示关注栏平台 Logo"),
-        ("wall_seamless", "无边界布局"),
+        ("wall_seamless", "内部无边界"),
+        ("wall_outer_seamless", "外部无边界"),
         ("inherit_custom_grid_layout", "切入自定义网格时沿用原布局"),
         ("bili_live_catchup", "B 站直播默认开启自动追帧"),
         ("show_custom_grid_drag_dashes", "显示自定义网格拖动虚线"),
@@ -254,7 +255,9 @@ class GeneralSettingsPage(QWidget):
                 title.setToolTip(tip)
                 box.setEnabled(sys.platform == "win32")
             if key == "wall_seamless":
-                box.setToolTip("移除格子之间的间距和画面墙四周的留白")
+                box.setToolTip("移除相邻格子之间的间距")
+            if key == "wall_outer_seamless":
+                box.setToolTip("移除画面墙四周的留白，让画面贴近窗口和侧栏")
             if key == "inherit_custom_grid_layout":
                 box.setToolTip("开启时尽量沿用原布局的格子形状；关闭时按顺序填入单格。手动保存的目标预设优先。")
             if key == "show_custom_grid_drag_dashes":
@@ -360,7 +363,7 @@ class GeneralSettingsPage(QWidget):
             ('playback', '默认声音', (rows['default_muted'], volume_row, rows['fullscreen_solo_audio']), False),
             ('codecs', '播放与解码', (volume_row + 1, rows['bili_live_catchup']), False),
             ('normalization', '音量均衡', (rows['volume_normalization'], row), True),
-            ('display', '画面显示', (rows['wall_seamless'], rows['video_fit']), False),
+            ('display', '画面显示', (rows['wall_seamless'], rows['wall_outer_seamless'], rows['video_fit']), False),
             ('exchange', '格子交换', (rows['audio_follows_room'], rows['danmaku_follows_room'],
                                      rows['pane_danmaku_follows_room']), False),
             ('custom', '自定义布局', (rows['inherit_custom_grid_layout'], rows['show_custom_grid_drag_dashes'],
@@ -494,7 +497,7 @@ class GeneralSettingsPage(QWidget):
             for key, combo in self.entry_quality_controls.items():
                 combo.setCurrentIndex(combo.findData(defaults[key]))
         if category in (None, 'wall'):
-            reset_checks('wall_seamless', 'video_fit', 'audio_follows_room', 'danmaku_follows_room',
+            reset_checks('wall_seamless', 'wall_outer_seamless', 'video_fit', 'audio_follows_room', 'danmaku_follows_room',
                          'inherit_custom_grid_layout', 'show_custom_grid_drag_dashes',
                          'pane_danmaku_follows_room', 'free_layout_zoom_keep_ratio')
             self.fullscreen_close_action.setValue(defaults["fullscreen_close_action"])

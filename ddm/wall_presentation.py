@@ -103,7 +103,7 @@ class WallPresentation:
 
     def update_grid_margins(self):
         host = self.host
-        margin = 0 if host.seamless or host.fullscreen_tile is not None else 16
+        margin = 0 if host.outer_seamless or host.fullscreen_tile is not None else 16
         host.grid.setContentsMargins(margin, margin, margin, margin)
 
     def set_fullscreen_tile(self, tile: Tile | None, *, stagger: bool = False,

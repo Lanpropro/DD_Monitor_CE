@@ -32,11 +32,12 @@ class FeatureMarkTests(unittest.TestCase):
         from ddm.feature_marks import FeatureMarks, PAGES, TYPES, LIFETIME, BATCH
         with patch('ddm.feature_marks.time', return_value=2000000):
             marks = FeatureMarks(None, {})
-            self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1], TYPES['changed'][1]])
+            self.assertEqual(marks.dots(PAGES['general']), [TYPES['new'][1], TYPES['changed'][1]])
+            self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1]])
             self.assertNotIn('playback', PAGES)
             self.assertNotIn('streamer_defaults', PAGES)
             self.assertNotIn('wall', PAGES['wall'])
-            marks.seen('wall_seamless')
+            marks.seen('wall_outer_seamless')
             self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1]])
             marks.hidden.add('new')
             marks.colors['changed'] = '#123456'
@@ -50,9 +51,9 @@ class FeatureMarkTests(unittest.TestCase):
             self.assertEqual(old.snapshot()['batch'], BATCH)
         with patch('ddm.feature_marks.time', return_value=2000000 + LIFETIME):
             expired = FeatureMarks(None, saved)
-            self.assertFalse(expired.visible('wall_seamless'))
+            self.assertFalse(expired.visible('wall_outer_seamless'))
             expired.set_all(False)
-            self.assertFalse(expired.visible('wall_seamless'))
+            self.assertFalse(expired.visible('wall_outer_seamless'))
 
     def test_settings_labels_read_actions_and_autosave(self):
         from ddm.feature_mark_ui import MarksOverlay
@@ -76,8 +77,8 @@ class FeatureMarkTests(unittest.TestCase):
         self.assertFalse(marks.read)
         dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
         labels = {item.entries[0]: item for item in dialog.findChildren(MarksOverlay)}
-        self.assertEqual(set(labels), {'follow_chat', 'wall_seamless', 'float_send', 'capture', 'scope', 'priority', 'task'})
-        self.assertEqual(labels['wall_seamless'].parentWidget().text(), '无边界布局')
+        self.assertEqual(set(labels), {'follow_chat', 'wall_outer_seamless', 'float_send', 'capture', 'scope', 'priority', 'task'})
+        self.assertEqual(labels['wall_outer_seamless'].parentWidget().text(), '外部无边界')
         for overlay in labels.values():
             self.assertTrue(overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
         dialog.danmaku_page.float_send_bar.click()
@@ -100,7 +101,7 @@ class FeatureMarkTests(unittest.TestCase):
         self.assertNotIn('guide', marks.read)
         self.assertTrue(marks.dots(PAGES['general']))
         recent = ' '.join(label.text() for label in dialog.stack.currentWidget().findChildren(QLabel))
-        for section in ('播放与声音', '画面墙', '关注与监控', '无边界布局'):
+        for section in ('播放与声音', '画面墙', '关注与监控', '内部无边界', '外部无边界'):
             self.assertIn(section, recent)
         actions = {b.text(): b for b in dialog.stack.currentWidget().findChildren(QPushButton)}
         self.assertTrue({'继续上次', '从头观看', '快速设置'} <= set(actions))
@@ -166,10 +167,10 @@ class FeatureMarkTests(unittest.TestCase):
         self.assertTrue(all(b.isHidden() for b in dialog.general_page.findChildren(MarksOverlay)
                             if b.entries[0] in PAGES['general']))
         self.assertEqual(dialog.settings(), dict(before, feature_marks=marks.snapshot()))
-        dialog.general_page._checks['wall_seamless'].click()
-        self.assertTrue(marks.visible('wall_seamless'))
+        dialog.general_page._checks['wall_outer_seamless'].click()
+        self.assertTrue(marks.visible('wall_outer_seamless'))
         dialog.nav.setCurrentRow(PAGE_INDEX['playback'])
-        self.assertFalse(marks.visible('wall_seamless'))
+        self.assertFalse(marks.visible('wall_outer_seamless'))
         self.assertTrue(marks.visible('follow_chat'))
         dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
         QTest.qWait(2100)
@@ -303,6 +304,9 @@ class SettingsNavigationTests(unittest.TestCase):
         search.setText('防')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['general'], '窗口与托盘', '防熄屏'))
+        search.setText('无边界布局')
+        self.assertEqual([search.results.item(i).data(Qt.UserRole) for i in range(2)],
+                         [(PAGE_INDEX['wall'], '画面显示', label) for label in ('内部无边界', '外部无边界')])
         search.setText('视频适应')
         self.assertEqual(search.results.item(0).data(Qt.UserRole),
                          (PAGE_INDEX['wall'], '画面显示', '视频适应'))

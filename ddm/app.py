@@ -310,7 +310,8 @@ class MainWindow(QMainWindow):
             free_layouts=self.layout_presets.free,
             corner_ratios=ui.get("corner_ratios"),
             layout_ratios=self.layout_presets.restore_wall_ratios(ui.get("layout_ratios")),
-            pane_layouts=ui.get("pane_layouts"), seamless=self.settings.get('wall_seamless', False),
+            pane_layouts=ui.get("pane_layouts"), seamless=self.settings['wall_seamless'],
+            outer_seamless=self.settings['wall_outer_seamless'],
             snap_grid_auto_portraits=ui.get("snap_grid_auto_portraits"))
         self._wall_control_hover = WallControlHover(self.wall)
 
