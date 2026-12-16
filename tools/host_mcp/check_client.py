@@ -93,6 +93,19 @@ async def check_tools(pid, root):
         assert not (await call('get_state', pid=pid))['picture_in_picture']
         assert (await call('get_state', pid=pid))['slots'][0]['occupied']
         assert '2x2' in (await call('list_layouts', pid=pid))['builtin']
+        key = 'pane_danmaku_follows_room'
+        assert (await call('get_setting_switches', pid=pid, keys=[key]))['switches'][key]
+        assert (await session.call_tool('set_wall_chat_follow', {'pid': pid, 'enabled': 1})).isError
+        await call('set_layout', pid=pid, layout='custom_grid16')
+        saved = await call('save_wall_chat_state', pid=pid)
+        try:
+            await call('set_wall_chat_follow', pid=pid, enabled=False)
+            await call('bind_wall_chat', pid=pid, cell=9, slot=1)
+            moved = await call('drag_wall_video', pid=pid, slot=1, row=2, column=2)
+            assert moved['state'] == await call('get_wall_chat_state', pid=pid)
+        finally:
+            restored = await call('restore_wall_chat_state', pid=pid, token=saved['token'])
+            assert restored['state'] == saved['state']
         assert (await call('set_layout', pid=pid, layout='2x2'))['state']['orientation'] == 'landscape'
         assert not (await call('list_danmaku_floats', pid=pid))['floats']
         assert (await session.call_tool('open_danmaku_float', {'pid': pid, 'slot': True})).isError

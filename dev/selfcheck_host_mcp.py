@@ -81,6 +81,32 @@ def check_danmaku_floats(window, call):
     assert panes.state() == before
 
 
+def check_wall_chat(call):
+    key = 'pane_danmaku_follows_room'
+    assert call('setting_switches', keys=['room_id'])['reason'] == 'invalid-switch'
+    assert call('setting_switches', keys=key)['reason'] == 'invalid-switch'
+    assert call('setting_switches', keys=[key])['result']['switches'] == {key: True}
+    assert all(type(value) is bool for value in call('setting_switches', keys=None)['result']['switches'].values())
+    assert call('wall_chat_save')['reason'] == 'grid-unavailable'
+    assert call('set_layout', layout='custom_grid16')['status'] == 'complete'
+    saved = call('wall_chat_save')['result']
+    assert call('wall_chat_save')['reason'] == 'checkpoint-exists'
+    assert call('wall_chat_restore', token='wrong')['reason'] == 'invalid-checkpoint'
+    assert call('wall_chat_follow', enabled=1)['reason'] == 'invalid-switch'
+    assert call('wall_chat_bind', cell=1, slot=1)['reason'] == 'cell-unavailable'
+    assert call('wall_chat_bind', cell=3, slot=True)['reason'] == 'invalid-grid-position'
+    assert call('wall_video_drag', slot=1, row=0, column=4)['reason'] == 'invalid-grid-position'
+    assert not call('wall_chat_follow', enabled=False)['result']['state']['follows_room']
+    assert not call('setting_switches', keys=[key])['result']['switches'][key]
+    bound = call('wall_chat_bind', cell=9, slot=1)['result']['state']
+    assert bound['panes'][0]['bound_slot'] == 1 and bound['cells'][0]['source'] != '101'
+    moved = call('wall_video_drag', slot=1, row=2, column=2)['result']
+    assert moved['before'] == bound and moved['state']['cells'][0]['row'] == 2
+    assert call('wall_chat_restore', token=saved['token'])['result']['state'] == saved['state']
+    assert call('wall_chat_restore', token=saved['token'])['reason'] == 'invalid-checkpoint'
+    assert call('set_layout', layout='2x2')['status'] == 'complete'
+
+
 def main():
     fixture = MainNoticesTests()
     fixture.setUpClass()
@@ -135,6 +161,7 @@ def main():
                 assert not any(Path(directory).iterdir())
 
                 check_danmaku_floats(window, call)
+                check_wall_chat(call)
 
                 def toggle_fullscreen():
                     tile = window.wall.tiles[0]
