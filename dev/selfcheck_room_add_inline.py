@@ -13,7 +13,7 @@ from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint,
 from PySide6.QtGui import QPixmap
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QWidget
-from ddm import config, images, motion
+from ddm import config, images, motion, theme
 from ddm.sidebar_widgets import Sidebar
 from ddm.room_catalog import RoomCatalog
 from ddm.room_add_panel import RoomAddPanel
@@ -648,17 +648,134 @@ class InlineRoomAddTests(unittest.TestCase):
         self.assertFalse(Resolver.created)
         self.assertFalse(panel.busy)
 
+    def test_in_tile_replacement_search_and_fallback(self):
+        wall = self.install_wall()
+        target = wall.tiles[-1]
+        target.set_room(dict(room_id='old', uname='原主播', live=False))
+        empty = self.open(target)
+        self.assertTrue(empty.entry.isVisible())
+        self.assertTrue(empty.replacement_title.isVisible())
+        self.assertEqual(empty.replacement_avatar.text(), '原')
+        self.assertFalse(empty.followed_toggle.isChecked())
+        empty.close_editor()
+        self.host.sidebar.add_room(dict(room_id='1002', uname='星空主播', live=True))
+        self.host.sidebar.set_collapsed(True, animate=False)
+        self.pump()
+        panel = self.open(target)
+        self.assertTrue(panel.followed_toggle.isChecked())
+        self.assertIs(self.app.focusWidget(), panel.followed.search)
+        self.assertTrue(panel.entry.isHidden())
+        self.assertTrue(self.host.sidebar.collapsed)
+        for size in ((1000, 800), (1500, 960), (2300, 1400), (700, 520)):
+            self.host.resize(*size)
+            self.pump()
+            tile = QRect(target.mapTo(self.host, QPoint()), target.size())
+            rect = self.panel_geometry(panel)
+            if tile.width() >= 280 and tile.height() >= 190:
+                if panel.isWindow() and target.internalWinId():
+                    def pixels(widget):
+                        bounds = wintypes.RECT()
+                        self.assertTrue(ctypes.windll.user32.GetWindowRect(
+                            wintypes.HWND(int(widget.winId())), ctypes.byref(bounds)))
+                        return bounds.left, bounds.top, bounds.right, bounds.bottom
+                    # Qt rounds the last physical pixel on fractional DPI screens.
+                    bounds, expected = pixels(panel), pixels(target)
+                    self.assertTrue(all(abs(a - b) <= 1 for a, b in zip(bounds, expected)), (bounds, expected))
+                else:
+                    self.assertEqual(rect, tile)
+                self.assertTrue(panel.rect().contains(panel.followed.geometry()))
+            else:
+                self.assertTrue(self.host.rect().contains(rect), rect)
+                self.assertTrue(rect.contains(tile.center()), (rect, tile))
+            if panel.width() >= 600:
+                self.assertGreater(panel.followed.width(), 500)
+                self.assertGreater(panel.followed.model.columns, 3)
+                self.assertGreater(panel.followed.height(), 280)
+                self.assertLessEqual(panel.followed.width(), 960)
+                self.assertGreater(panel.followed.scroll.itemDelegate().avatar_size, 28)
+        self.assertEqual(panel.followed.scroll.itemDelegate().avatar_size, 28)
+        QTest.keyClick(panel.followed.search, Qt.Key_Escape)
+        self.pump()
+        self.assertFalse(panel.isVisible())
+        self.assertEqual(target.room['room_id'], 'old')
+        target.replace_room_button.click()
+        self.pump()
+        panel.followed.search.setText('xkzb')
+        index, = self.choices(panel.followed)
+        view = panel.followed.scroll
+        QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=view.visualRect(index).center())
+        self.pump()
+        self.assertEqual(target.room['room_id'], '1002')
+        self.assertFalse(panel.isVisible())
+        self.assertTrue(self.host.sidebar.collapsed)
+
+        self.host.settings['in_tile_replacement'] = False
+        target.set_room(dict(room_id='old', uname='原主播', live=False))
+        self.open(target)
+        self.assertFalse(panel.followed_toggle.isChecked())
+        self.assertIs(self.app.focusWidget(), panel.entry)
+        self.assertFalse(panel.replacement_prefix.isVisible())
+        self.assertFalse(panel.replacement_title.isVisible())
+        self.assertFalse(panel.manual_button.isVisible())
+        self.assertIn('background:transparent', panel.entry.styleSheet())
+        self.assertLess(self.panel_geometry(panel).left(), self.host.width() // 2)
+        panel.close_editor()
+        self.host.settings['in_tile_replacement'] = True
+        self.open(wall.tiles[0])
+        self.assertFalse(panel.followed_toggle.isChecked())
+        self.assertTrue(panel.entry.isVisible())
+        self.assertEqual(panel.width(), 400)
+
     def test_offline_slot_replaces_from_followed_and_then_by_room_id(self):
         wall = self.install_wall()
         target = wall.tiles[0]
+        self.host.resize(1680, 1020)
+        self.pump()
+        face = QPixmap(48, 48)
+        face.fill(Qt.red)
+        self.host.sidebar.items()[0].thumb.set_face(face)
         self.host.sidebar.add_room(dict(room_id='1002', uname='第二个主播', live=False))
         target.set_room(dict(room_id='old', uname='测试关注', live=False))
         QTest.mouseClick(target.replace_room_button, Qt.LeftButton)
         panel = self.catalog._add_panel
         self.assertEqual(panel.submit_button.text(), '替换')
+        self.pump()
+        self.assertTrue(panel.followed.isVisible())
+        self.assertEqual(panel.size(), target.size())
+        self.assertGreater(panel.followed.height(), 200)
+        self.assertIs(self.app.focusWidget(), panel.followed.search)
+        avatar = panel.replacement_avatar
+        self.assertTrue(avatar.isVisible())
+        self.assertEqual(avatar.pixmap().toImage().pixelColor(12, 12), Qt.red)
+        self.assertTrue(panel.replacement_prefix.isVisible())
+        self.assertLess(panel.replacement_prefix.geometry().right(), avatar.x())
+        self.assertLess(avatar.geometry().right(), panel.replacement_title.x())
+        self.assertEqual(panel.replacement_title.text(), '测试关注')
+        self.assertEqual(panel.manual_button.text(), '')
+        self.assertEqual(panel.manual_button.toolTip(), '输入房间号或链接')
+        self.assertEqual(panel.manual_button.accessibleName(), panel.manual_button.toolTip())
+        QTest.mouseClick(panel.manual_button, Qt.LeftButton)
+        self.pump()
+        self.assertTrue(avatar.isVisible())
+        self.assertTrue(panel.replacement_title.isVisible())
+        self.assertEqual(panel.replacement_prefix.text(), '替换 ·')
+        self.assertLess(panel.replacement_prefix.geometry().right(), avatar.x())
+        self.assertLess(avatar.geometry().right(), panel.replacement_title.x())
+        self.assertEqual(panel.replacement_title.text(), '测试关注')
+        self.assertFalse(panel.manual_button.isVisible())
+        self.assertLess(avatar.geometry().bottom(), panel.entry.y())
+        self.assertLess(panel.entry.geometry().bottom(), panel.footer.y())
+        self.assertIn('1px solid', panel.entry.styleSheet())
+        # Continuous corners paint the fill separately from the native style sheet.
+        image = panel.grab().toImage()
+        center = panel.entry.geometry().center() * image.devicePixelRatio()
+        self.assertEqual(image.pixelColor(center), theme.qcolor(theme.BG))
         self.assertTrue(panel.followed_toggle.isVisible())
+        self.assertTrue(panel.entry.isVisible())
+        self.assertIs(self.app.focusWidget(), panel.entry)
         QTest.keyClick(panel.entry, Qt.Key_Escape)
         self.pump()
+        self.assertFalse(panel.isVisible())
         self.assertIs(self.app.focusWidget(), target.replace_room_button)
         target.replace_room_button.click()
         self.catalog._select_followed('1002')
@@ -666,6 +783,8 @@ class InlineRoomAddTests(unittest.TestCase):
         self.host.start_tile.assert_called_with(target)
         self.assertFalse(panel.isVisible())
         target.replace_room_button.click()
+        panel.manual_button.click()
+        self.assertEqual(panel.replacement_avatar.text(), '第')
         panel.entry.setPlainText('1003\n1004')
         panel.submit_button.click()
         self.assertIn('一个房间号', panel.error.toolTip())
