@@ -1721,6 +1721,7 @@ class AppearanceEditorTests(unittest.TestCase):
         class Layer(QObject):
             frameReady = Signal()
             path, image, mask = 'fixture.mp4', None, 35
+            gpu_error = ''
 
         class Controller(QObject):
             changed = Signal()
@@ -1763,6 +1764,15 @@ class AppearanceEditorTests(unittest.TestCase):
                         page.resize(width, 850)
                         settle()
                         self.assertEqual(editor.sections.columns, columns)
+                        editor._select_part('background')
+                        for asset in ('still.png', 'clip.mp4', 'still.png', 'clip.mp4'):
+                            owner.set_skin(dict(background.values(), skin_background=asset))
+                            settle()
+                            self.assertGreaterEqual(background.height(), background.minimumSizeHint().height())
+                            self.assertGreaterEqual(background.mask_toggle.y() - background.gallery.geometry().bottom(), 10)
+                            self.assertEqual(background.video_mode_row.isVisible(), asset.endswith('.mp4'))
+                            self.assertTrue(editor.editor_card.rect().contains(
+                                background.mapTo(editor.editor_card, background.rect().bottomRight())))
                         self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
                         preview = editor.sections.section('preview')
                         controls = editor.sections.section('controls')
@@ -1791,11 +1801,20 @@ class AppearanceEditorTests(unittest.TestCase):
                                 self.assertLess(background.gallery.geometry().bottom(), background.mask_toggle.y())
                                 self.assertLess(background.mask_toggle.geometry().bottom(), background.mask_slider.y())
                                 self.assertTrue(background.rect().contains(background.video_row.geometry()))
+                                self.assertTrue(background.rect().contains(background.video_mode_row.geometry()))
+                                self.assertLess(background.video_row.geometry().bottom(), background.video_mode_row.y())
                         editor._select_part('buttons.settings')
                         self.assertEqual(editor.scenes.value(), 'main')
                 editor._select_part('background')
                 self.assertTrue(background.video_toggle.isVisible())
+                page.resize(360, 800)
+                background.video_mode_row.setStyleSheet('QLabel {font-size: 17px;}')
+                settle()
+                self.assertTrue(background.video_mode_row.rect().contains(background.video_mode.geometry()))
+                background.video_mode.buttons['smooth'].click()
+                self.assertEqual(owner.settings['skin_video_mode'], 'smooth')
                 background.video_toggle.click()
+                self.assertFalse(background.video_mode.isEnabled())
                 self.assertFalse(owner.settings['skin_video_enabled'])
                 background.mask_slider.setValue(47)
                 self.assertEqual(owner.settings['skin_mask'], 47)
@@ -1813,6 +1832,7 @@ class AppearanceEditorTests(unittest.TestCase):
                 owner.skin_controller.layer.path = 'fixture.png'
                 background.sync()
                 self.assertTrue(background.video_row.isHidden())
+                self.assertTrue(background.video_mode_row.isHidden())
                 self.assertTrue(background.video_toggle.isHidden())
             finally:
                 page.close()

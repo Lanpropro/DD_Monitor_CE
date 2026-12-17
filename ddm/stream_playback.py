@@ -8,6 +8,7 @@ from . import bili
 from . import plugins as plugin_api
 from .auto_quality import AUTO_QUALITY, OVERSEAS_PLATFORMS
 from .free_layout_zoom import is_wall_covered
+from .room_status import query_unknown_status
 from .streamer_defaults import source_quality_option
 from .tile_widgets import Tile
 from .wall_quality import WallQualityRequest, allows_wall_quality
@@ -838,7 +839,8 @@ class StreamPlayback:
             host._clear_freeze_recovery(tile)
             if host._is_bili_tile(tile) and tile.codec_probe_note:
                 tile.codec_probe_note = ""
-            host.start_tile(tile)
+            if not query_unknown_status(host, tile):
+                host.start_tile(tile)
 
     def on_pause_toggled(self, room: dict) -> None:
         host = self.host

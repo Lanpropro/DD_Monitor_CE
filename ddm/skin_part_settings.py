@@ -205,6 +205,8 @@ class PartSettings(QDialog):
         defaults.addWidget(self.reset_button)
         if embedded:
             self.builtin_button.setFixedWidth(180)
+            self.builtin_button.setObjectName('SettingsRelatedAction')
+            self.background_controls.videoRowsChanged.connect(self._refresh_editor_layout)
         if not embedded:
             defaults.addWidget(self.builtin_button)
         layout.addLayout(defaults)
@@ -383,10 +385,14 @@ class PartSettings(QDialog):
                            '预览已同步；点击应用并保存后生效。')
         self._update_preview()
         if self.embedded:
-            # Refresh the scroll content after switching between tall and short forms.
-            self.layout().invalidate()
-            self.layout().activate()
-            self.updateGeometry()
+            self._refresh_editor_layout()
+
+    def _refresh_editor_layout(self):
+        # The column caches its height at a given width across inline changes.
+        self.sections.refresh_section('controls')
+        self.layout().invalidate()
+        self.layout().activate()
+        self.updateGeometry()
 
     def _choose(self, key):
         source, _ = QFileDialog.getOpenFileName(self, '导入分区图片', '', '图片 (*.png *.jpg *.jpeg *.webp *.bmp)')

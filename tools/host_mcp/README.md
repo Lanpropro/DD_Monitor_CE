@@ -16,7 +16,7 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `get_settings_state` | 返回设置窗口类型（local、worker 或 closed）、可见性和实际选中的分类。 |
 | `open_settings_page` | 按分类 ID 打开或切页。默认走侧栏设置入口。传入 `entry="monitor", page="streamer_defaults"` 可走主播监控面板的设置请求。 |
 | `close_settings` | 通过设置窗口原有的关闭流程收起窗口。 |
-| `get_state` | 读取布局、横竖屏、画中画和从 1 开始的墙内格位。playing 统计墙内播放器状态为 playing 且未暂停的路数。 |
+| `get_state` | 读取背景档位、实际渲染方式、播放及回退状态，以及布局、横竖屏、画中画和从 1 开始的墙内格位。playing 统计墙内播放器状态为 playing 且未暂停的路数。 |
 | `capture_diagnostics` | 在指定 PID 的运行中本体采集斗鱼取流、全屏、通知关闭、SC 拖动与开播提醒动效、播放、文件夹、拖放或功能栏高亮。 |
 | `list_startup_diagnostics` | 列出当前源码目录可用的启动专项。 |
 | `prepare_startup_diagnostics` | 为当前源码目录登记一次启动采集。 |
@@ -86,5 +86,13 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 `slow_intervals` 按活动保存最慢的三个 ≥50 毫秒心跳。每段最多八次主线程 Python 调用位置采样，只代表采样瞬间。通过侧栏打开组合画中画时，`phases` 记录构造、候选卡、布局、显示等阶段（嵌套耗时不可相加），`picker_first_paint_ms` 从进入打开函数计至面板第一次 paintEvent 返回。
 
 根目录 `run.cmd --check-host-mcp` 验证隔离窗口及本地管道。将环境变量 `DDM_MCP_PYTHON` 指向安装了本目录依赖的 Python 后执行同一命令，还会启动独立 stdio 服务和 SDK 客户端验证全部工具。
+
+拖入后只显示房号时，先查 `get_state.room_status`。`polling` 和 `queued` 表示轮询线程尚未结束和已排队刷新。`current` 是本轮状态查询已完成、线程仍在补头像或收尾时的摘要，`last` 是上次完成的摘要。对比 `requested` 和 `returned` 可发现未返回的房间，`errors` 统计请求异常次数，`elapsed_ms` 不含补头像时间。
+
+已占用的格子返回 `name_resolved`（名称是否已脱离房号占位）、`live_known` 和 `live`。状态未知时不能将 `live=false` 视为已下播。再看 `resolving`、`has_stream`、`has_player` 和 `state`，区分正在取流、持有播放地址和实际起播。以上字段不返回房号、昵称、播放地址或错误原文。
+
+用 `get_state.background` 核对 `mode`（compat、eco、smooth）和 `renderer`（none、static、qt、starting、dcomp）。`fallback` 标记 GPU 初始化或运行失败后的回退。只返回状态和像素尺寸，不返回素材路径或错误原文。
+
+`measure_sidebar_interactions` 记录采样首尾的背景状态、实际测量时长、16 毫秒心跳的总耗时和超过 33、50、250 毫秒的间隔数。即使不操作也可以测空闲响应。`paint` 内的 `window-update` 是主窗口处理 Qt 更新请求的耗时，可能包含 `background-paint`（Qt 背景绘制）。二者不能相加，也不代表 GPU 呈现时间。调用次数为零的项省略。
 
 在 `measure_sidebar_interactions` 采样期间从画中画返回主墙，`pip-return` 记录整墙返回回调耗时，子项分别记录挂回主窗口布局、恢复格位布局、显示画面墙、同步浮层和激活主窗。并行播放的独立小墙使用另一条返回路径。

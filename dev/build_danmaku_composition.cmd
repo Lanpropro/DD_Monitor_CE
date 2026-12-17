@@ -6,5 +6,5 @@ if errorlevel 1 exit /b 1
 set "out=%~1"
 if not defined out set "out=%~dp0..\work\danmaku-composition"
 if not exist "%out%" mkdir "%out%"
-cl /nologo /LD /MT /EHsc /std:c++17 /O2 "%~dp0..\tools\danmaku_composition\layer.cpp" /Fe"%out%\DDMonitorDanmaku.dll" /Fo"%out%\layer.obj" /link /INCREMENTAL:NO dcomp.lib d3d11.lib dxgi.lib
+cl /nologo /LD /MT /EHsc /std:c++17 /O2 "%~dp0..\tools\danmaku_composition\layer.cpp" /Fe"%out%\DDMonitorDanmaku.dll" /Fo"%out%\layer.obj" /link /INCREMENTAL:NO dcomp.lib d3d11.lib dxgi.lib user32.lib
 exit /b %errorlevel%

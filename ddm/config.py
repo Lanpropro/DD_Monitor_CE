@@ -69,6 +69,7 @@ DEFAULT_SETTINGS = {
     "skin_background": "",
     "skin_sidebar": True,
     "skin_video_enabled": True,
+    "skin_video_mode": "compat",
     "skin_mask": 35,
     "skin_mask_enabled": True,
     "skin_parts": {},
