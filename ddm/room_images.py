@@ -37,6 +37,13 @@ class RoomImages:
                     if room.get("room_id")]
         if not room_ids:
             return
+        # 文件夹、排序和滚动会让首屏与关注顺序不同。只在主线程查询控件位置。
+        sidebar = host.sidebar
+        visible = {str(item.room.get('room_id')) for item in (*sidebar._items, *sidebar._smart_cards.values())
+                   if not item.visibleRegion().isEmpty()}
+        visible.update(rid for rid, avatar in sidebar._head_strip._avatars.items()
+                       if not avatar.visibleRegion().isEmpty())
+        room_ids.sort(key=lambda rid: rid not in visible)
         loader = loader_type(room_ids, host)
         loader.loaded.connect(host._on_room_avatar)
         loader.finished.connect(loader.deleteLater)

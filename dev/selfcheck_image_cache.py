@@ -2,6 +2,7 @@
 import os
 import json
 import random
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -218,6 +219,23 @@ class CacheTests(unittest.TestCase):
         before = path.read_bytes()
         images.CachedAvatarLoader(['offline']).run()
         self.assertEqual(path.read_bytes(), before)
+
+    def test_cached_avatars_deliver_before_legacy_writes_even_on_storage_failure(self):
+        self.image('legacy')
+        for room in ('first', 'last'):
+            self.assertTrue(self.commit(room, 'legacy'))
+        self.file('cache/avatars/room/broken.png', b'broken')
+        for error in (PermissionError(), sqlite3.OperationalError('database is locked')):
+            with self.subTest(error=type(error).__name__):
+                worker = images.CachedAvatarLoader(['first', 'missing', 'broken', 'last'])
+                events = []
+                worker.loaded.connect(lambda room, pixmap: events.append(room))
+                def fail(*args):
+                    events.append('write')
+                    raise error
+                with patch.object(images, '_store_image', side_effect=fail):
+                    worker.run()
+                self.assertEqual(events[:3], ['first', 'last', 'write'])
 
     def test_cached_avatar_compaction_cannot_restore_files_after_manual_clear(self):
         self.image('old-avatar')
