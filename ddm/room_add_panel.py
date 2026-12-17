@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, Q
     QPlainTextEdit, QVBoxLayout, QWidget)
 from shiboken6 import isValid
 from . import theme
+from .avatar_widgets import Avatar
 from .corner_geometry import continuous_path
 from .follow_folders import default_folder
 from .room_add_followed import FollowedRoomPicker, PresetRoomPicker
@@ -57,11 +58,13 @@ class RoomAddPanel(QFrame):
         self.entry.textChanged.connect(self._update_count)
         self.entry.installEventFilter(self)
         top.addWidget(self.entry, 1)
+        self.replacement_avatar = None
         self.replacement_title = ElidedLabel()
         self.replacement_title.setTextFormat(Qt.PlainText)
         self.replacement_title.hide()
         top.addWidget(self.replacement_title, 1)
-        self.manual_button = ActionButton('输入房间号或链接')
+        self.manual_button = NavigationButton('输入房间号或链接', 'rename')
+        self.manual_button.setFixedSize(24, 24)
         self.manual_button.hide()
         self.manual_button.clicked.connect(lambda: self.followed_toggle.setChecked(False))
         top.addWidget(self.manual_button)
@@ -128,9 +131,49 @@ class RoomAddPanel(QFrame):
         self._update_count()
 
     def _theme(self):
-        self.entry.setStyleSheet(f'background:transparent; border:none; padding:0; color:{theme.TEXT1};')
+        if self._replacement_tile is None:
+            self.entry.setStyleSheet(f'background:transparent; border:none; padding:0; color:{theme.TEXT1};')
+        else:
+            self.entry.setStyleSheet(
+                f'QPlainTextEdit {{background:{theme.BG}; color:{theme.TEXT1}; border:1px solid {theme.BORDER_STRONG};'
+                f'border-radius:8px; padding:5px 7px;}} QPlainTextEdit:focus {{border-color:{theme.ACCENT};}}')
         self.error.setStyleSheet(f'color:{theme.ERROR};')
         self.update()
+
+    def _set_replacement_tile(self, tile):
+        if self.replacement_avatar is not None:
+            self._top.removeWidget(self.replacement_avatar)
+            self.replacement_avatar.hide()
+            self.replacement_avatar.deleteLater()
+            self.replacement_avatar = None
+        previous = self._replacement_tile
+        self._replacement_tile = tile
+        if (tile is None) != (previous is None):
+            # The sidebar shares the input row with Close. In a tile, keep a
+            # separate header above both the picker and the manual input.
+            if tile is None:
+                self.layout().removeWidget(self.entry)
+                self._top.insertWidget(0, self.entry, 1)
+            else:
+                self._top.removeWidget(self.entry)
+                self.layout().insertWidget(1, self.entry, 1)
+            self.layout().setStretch(0, 1 if tile is None else 0)
+            self._top.setAlignment(self.close_button, Qt.AlignTop if tile is None else Qt.AlignVCenter)
+            self.replacement_title.setVisible(tile is not None)
+            label = '关闭添加' if tile is None else '关闭替换'
+            self.close_button.setToolTip(label)
+            self.close_button.setAccessibleName(label)
+            self._theme()
+        if tile is not None:
+            room = tile.room
+            name = str(room.get('uname') or room['room_id'])
+            self.replacement_title.setText(f'替换 · {name}')
+            avatar = self.replacement_avatar = Avatar(name, 0, size=28, parent=self)
+            face = next((item.thumb.face_pixmap() for item in self.sidebar.items()
+                         if str(item.room['room_id']) == str(room['room_id'])), None)
+            avatar.set_pixmap_image(face)
+            self._top.insertWidget(0, avatar)
+            avatar.show()
 
     def _embedded(self):
         tile = self._replacement_tile
@@ -160,7 +203,7 @@ class RoomAddPanel(QFrame):
             self.entry.setPlaceholderText('输入要替换到此格的房间号或链接' if replacing else '房间号或链接，每行一个')
             self._update_count()
             self.followed_toggle.setChecked(False)
-            self._replacement_tile = replacement_tile
+            self._set_replacement_tile(replacement_tile)
             self.followed_toggle.setVisible(can_choose_followed)
             if self.followed is not None:
                 self.followed.search.clear()
@@ -173,8 +216,6 @@ class RoomAddPanel(QFrame):
                 selected = self.sidebar.default_folder()
             self._set_folder_label(selected['name'])
             if replacement_tile is not None:
-                room = replacement_tile.room
-                self.replacement_title.setText(f"替换 · {room.get('uname') or room['room_id']}")
                 self.followed_toggle.setChecked(True)
                 if not self.followed.groups:
                     self.followed_toggle.setChecked(False)
@@ -199,10 +240,8 @@ class RoomAddPanel(QFrame):
                 self.layout().addWidget(self.followed)
             self.followed_requested.emit()
         if self._replacement_tile is not None:
-            self._top.setAlignment(self.close_button, Qt.AlignVCenter if expanded else Qt.AlignTop)
             self.entry.setVisible(not expanded)
             self.footer.setVisible(not expanded)
-            self.replacement_title.setVisible(expanded)
             self.manual_button.setVisible(expanded)
         self.followed.setVisible(expanded)
         if self.isVisible():
@@ -311,7 +350,7 @@ class RoomAddPanel(QFrame):
             owner.activateWindow()
         self.followed_toggle.setChecked(False)
         self.preset_button.setChecked(False)
-        self._replacement_tile = None
+        self._set_replacement_tile(None)
         self.dismissed.emit()
 
     def _close_if_owner_hidden(self):
@@ -390,7 +429,9 @@ class RoomAddPanel(QFrame):
             inset = max(10, min(32, width // 40), (width - (960 if quick else 560) + 1) // 2)
         else:
             inset = 10
-        height = 18 + max(24, self.manual_button.sizeHint().height()) if quick else 132
+        height = 18 if quick else 132
+        if tile is not None:
+            height += self._top.sizeHint().height() + (0 if quick else self.layout().spacing())
         if not self.error.isHidden():
             height += 24
         expanded = self.presets if self.preset_button.isChecked() else self.followed
