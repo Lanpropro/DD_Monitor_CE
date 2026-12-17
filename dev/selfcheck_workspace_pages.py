@@ -61,6 +61,34 @@ class WorkspacePageTests(unittest.TestCase):
         self.assertTrue(self.wall.isVisible())
         self.assertTrue(self.hint.isHidden())
 
+    def test_portrait_plugin_page_confirms_before_switching(self):
+        self.host.orientation = 'portrait'
+        self.host._reshape_window = Mock()
+        self.host._apply_orientation = Mock(side_effect=lambda value: setattr(self.host, 'orientation', value))
+        page = QWidget()
+        with patch('ddm.workspace_pages.confirm_landscape', return_value=False) as ask:
+            self.assertFalse(self.record.show_workspace(page))
+            ask.assert_called_once()
+        self.host._reshape_window.assert_not_called()
+        self.assertTrue(self.wall.isVisible())
+        self.assertTrue(page.isHidden())
+        with patch('ddm.workspace_pages.confirm_landscape', return_value=True):
+            self.assertTrue(self.record.show_workspace(page, manages_content=True))
+        self.host._reshape_window.assert_called_once_with(False)
+        self.host._apply_orientation.assert_called_once_with('landscape')
+        self.assertTrue(page.isVisible())
+
+    def test_portrait_ready_page_and_cancel_preserve_current_page(self):
+        self.host.orientation = 'portrait'
+        current = QWidget()
+        with patch('ddm.workspace_pages.confirm_landscape', return_value=False) as ask:
+            self.assertTrue(self.match.show_workspace(current, supports_portrait=True))
+            ask.assert_not_called()
+            self.assertFalse(self.record.show_workspace(QWidget()))
+            ask.assert_called_once()
+        self.assertTrue(current.isVisible())
+        self.assertIs(self.manager._workspace_pages.active[1], current)
+
     def test_switching_closes_previous_page_in_both_directions(self):
         record = QWidget()
         match = QWidget(self.host._content)

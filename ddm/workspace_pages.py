@@ -15,6 +15,49 @@ def host_workspace(host, manager):
     return manager._workspace_pages
 
 
+def confirm_landscape(host, title):
+    from PySide6.QtWidgets import QMessageBox
+    dialog = QMessageBox(host)
+    dialog.setWindowTitle('切换到横屏？')
+    dialog.setTextFormat(Qt.PlainText)
+    dialog.setText(f'「{title}」需要横屏才能完整显示。')
+    dialog.setInformativeText('切换后将使用横屏布局，超出格数的直播间会从画面墙移除。')
+    switch = dialog.addButton('切换到横屏并打开', QMessageBox.AcceptRole)
+    cancel = dialog.addButton('取消', QMessageBox.RejectRole)
+    dialog.setDefaultButton(cancel)
+    dialog.exec()
+    accepted = dialog.clickedButton() is switch
+    dialog.deleteLater()
+    return accepted
+
+
+def prepare_landscape(host, pages, owner, widget):
+    if pages.active is not None and pages.active[1] is widget:
+        return True
+    controls = getattr(getattr(host, 'sidebar', None), 'workspace_controls', None)
+    button = None
+    if controls is not None:
+        candidates = [entry for (name, _), (_, entry) in controls.entries.items() if name == owner]
+        if len(candidates) == 1:
+            button = candidates[0]
+        elif host.sidebar.navigation.active_button in candidates:
+            button = host.sidebar.navigation.active_button
+    title = (button.text() if button is not None else '') or widget.windowTitle() or owner
+    confirmed = confirm_landscape(host, title)
+    if getattr(host, '_closing', False):
+        return False
+    if not confirmed or not pages.close_active():
+        if (button is not None and any(entry is button for _, entry in controls.entries.values())
+                and button is not controls.page_button() and button.isChecked()):
+            (button.defaultAction() or button).setChecked(False)
+        if controls is not None:
+            controls._sync_page_selection()
+        return False
+    host._reshape_window(False)
+    host._apply_orientation('landscape')
+    return host.orientation == 'landscape'
+
+
 def workspace_room_action(sidebar):
     controls = getattr(sidebar, 'workspace_controls', None)
     pages = getattr(controls, 'pages', None)
