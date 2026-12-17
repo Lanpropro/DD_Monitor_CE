@@ -6,10 +6,9 @@ from PySide6.QtGui import QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
 from . import motion
-from .settings_material_paint import glass_tint, window_background_tint
+from .settings_backdrop import apply_blur, set_window_corners
 
 _ALIGNED = .96
-_REVEAL_MS = 54
 _CLOSE_MS = 208
 
 
@@ -19,10 +18,12 @@ def button_center(host):
         return button.mapToGlobal(button.rect().center()).toTuple()
 
 
-def _edge(t, u, origin, target):
+def _edge(t, u, origin, target, *, lag=True):
     # 远端先展开，靠近按钮的一端稍后离开。收起时沿原曲线返回。
-    pin = min(1., max(0., (origin.x() - target.x()) / target.width()))
-    delay = .20 * (1 - abs(u - pin) / max(pin, 1 - pin)) ** 2
+    delay = 0.
+    if lag:
+        pin = min(1., max(0., (origin.x() - target.x()) / target.width()))
+        delay = .20 * (1 - abs(u - pin) / max(pin, 1 - pin)) ** 2
     phase = max(0., min(1., (t - delay) / (_ALIGNED - delay)))
     q = phase * phase * (3 - 2 * phase)
     start = origin.x() + (u - .5) * 24
@@ -47,7 +48,8 @@ class _Sheet(QWidget):
         self.setAttribute(Qt.WA_QuitOnClose, False)
         self.picture = picture
         screen, target = dialog.screen(), dialog.geometry()
-        bounds = target.united(QRect(origin.x() - 12, origin.y() - 8, 24, 16))
+        self.glass = bool(dialog._native_glass)
+        bounds = target if self.glass else target.united(QRect(origin.x() - 12, origin.y() - 8, 24, 16))
         self.setScreen(screen)
         self.setGeometry(bounds)
         self.origin = origin - bounds.topLeft()
@@ -63,23 +65,11 @@ class _Sheet(QWidget):
         if self.owner_window is not None:
             self.winId()
             self.windowHandle().setTransientParent(self.owner_window)
-        self.glass = dialog._native_glass
         if self.glass:
-            # A Windows backdrop blurs the entire layered HWND, even outside
-            # its mask. Composite the current controls over their own tint.
-            tint = glass_tint(dialog, window_background_tint(dialog))
-            tint.setAlpha(255)
-            painter = QPainter(self.picture)
-            painter.setCompositionMode(QPainter.CompositionMode_DestinationOver)
+            self.destination = target
+            self.winId()
             if dialog._native_corners:
-                painter.fillRect(dialog.rect(), tint)
-            else:
-                from .corner_geometry import continuous_path
-                painter.setRenderHint(QPainter.Antialiasing)
-                rect = QRectF(dialog.rect()).adjusted(.5, .5, -.5, -.5)
-                painter.fillPath(continuous_path(rect, 22), tint)
-            painter.end()
-        self.fade = None
+                set_window_corners(self, True)
         self.animation = QTimeLine(_CLOSE_MS, self)
         self.animation.setEasingCurve(QEasingCurve.Linear)
         # QTimeLine has its own timer, independent of the global 16 ms animation tick.
@@ -96,6 +86,8 @@ class _Sheet(QWidget):
         self.progress = start
         if end == 0.:
             self.animation.finished.connect(self.finish)
+        if self.glass:
+            self._position_glass()
         self.show()
         if start == 1. and QApplication.platformName() == 'windows':
             self._present_close_frame()
@@ -123,22 +115,19 @@ class _Sheet(QWidget):
         store.endPaint()
         store.flush(region, self.windowHandle())
 
-    def reveal(self):
-        # Only the aligned snapshot fades. The live controls stay fully opaque.
-        if not self.glass:
-            self.finish()
+    def _position_glass(self):
+        # Windows blurs the whole HWND, even outside a mask. Fit the HWND to
+        # the moving controls and keep both edges on the same curved path.
+        if self.progress >= _ALIGNED:
+            self.setGeometry(self.destination)
             return
-        self.fade = QTimeLine(_REVEAL_MS, self)
-        self.fade.setUpdateInterval(self.animation.updateInterval())
-        self.fade.setDirection(QTimeLine.Backward)
-        self.fade.valueChanged.connect(self.setWindowOpacity)
-        self.fade.finished.connect(self.finish)
-        self.fade.start()
+        left, top, height = _edge(self.progress, 0., self.origin, self.target, lag=False)
+        right, _, _ = _edge(self.progress, 1., self.origin, self.target, lag=False)
+        frame = QRect(round(left), round(top), round(right - left), round(height))
+        self.setGeometry(frame.translated(self.destination.topLeft()))
 
     def finish(self):
         self.animation.stop()
-        if self.fade is not None:
-            self.fade.stop()
         self.hide()
         self.deleteLater()
         _Sheet.active = None
@@ -146,6 +135,8 @@ class _Sheet(QWidget):
     def update_frame(self, value):
         previous = self.progress
         self.progress = self.start + (self.end - self.start) * value
+        if self.glass:
+            self._position_glass()
         if self.progress < _ALIGNED:
             self.update()
         elif previous < _ALIGNED:
@@ -158,6 +149,11 @@ class _Sheet(QWidget):
         t = self.progress
         if t >= _ALIGNED:
             painter.drawPixmap(self.target.topLeft(), self.picture)
+            painter.end()
+            return
+        if self.glass:
+            painter.setRenderHint(QPainter.SmoothPixmapTransform)
+            painter.drawPixmap(self.rect(), self.picture)
             painter.end()
             return
         scale = self.devicePixelRatioF()
@@ -210,7 +206,12 @@ class SettingsGenie(QObject):
         if container is not None and dialog.stack.currentWidget() is container:
             return None
         # Keep the native pixel grid through the last frame.
-        return _Sheet(dialog, self.origin, dialog.grab())
+        sheet = _Sheet(dialog, self.origin, dialog.grab())
+        if sheet.glass and not apply_blur(sheet, True):
+            # Keep live glass instead of switching material during handoff.
+            sheet.deleteLater()
+            return None
+        return sheet
 
     def _open(self):
         if not self.parent().isVisible():
@@ -224,11 +225,7 @@ class SettingsGenie(QObject):
                 self.opening.animation.finished.connect(self._restore)
                 # Reserve the final native paint while the aligned sheet stays visible.
                 elapsed = 0 if self.started is None else round((time.perf_counter() - self.started) * 1000)
-                budget = 332 - elapsed
-                if self.opening.glass:
-                    duration = max(132, min(208, budget - _REVEAL_MS))
-                else:
-                    duration = max(148, min(220, budget))
+                duration = max(148, min(220, 332 - elapsed))
                 self.opening.play(0., 1., duration=duration)
         finally:
             if self.opening is None:
@@ -241,7 +238,7 @@ class SettingsGenie(QObject):
             dialog.repaint()
         dialog.setWindowOpacity(1.)
         if self.opening is not None:
-            self.opening.reveal()
+            self.opening.finish()
             self.opening = None
 
     def _close(self):

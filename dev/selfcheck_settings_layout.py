@@ -100,7 +100,8 @@ class SettingsGenieTests(unittest.TestCase):
 
     @patch('ddm.motion.enabled', return_value=True)
     @patch('ddm.settings_window.apply_blur', return_value=True)
-    def test_glass_reveals_only_after_alignment_and_close_stays_above_host(self, _frame, _enabled):
+    @patch('ddm.settings_genie.apply_blur', return_value=True)
+    def test_glass_tracks_window_in_both_directions_above_host(self, blur, _frame, _enabled):
         from ddm.settings_genie import SettingsGenie, _Sheet
         host = QWidget()
         self.addCleanup(host.close)
@@ -113,15 +114,18 @@ class SettingsGenieTests(unittest.TestCase):
         settle()
         opening = _Sheet.active
         self.assertIs(opening.windowHandle().transientParent(), host.windowHandle())
-        self.assertFalse(hasattr(opening, '_blur_state'))
+        blur.assert_called_once_with(opening, True)
         self.assertTrue(opening.windowHandle().mask().isEmpty())
-        opening.animation.setCurrentTime(opening.animation.duration())
-        self.assertEqual(opening.progress, 1.)
+        opening.animation.setCurrentTime(110)
+        middle = opening.geometry()
+        self.assertLess(middle.width(), self.dialog.width())
+        self.assertLess(middle.height(), self.dialog.height())
+        self.assertEqual(self.dialog.windowOpacity(), 0.)
+        opening.animation.setCurrentTime(215)
+        self.assertEqual(opening.geometry(), self.dialog.geometry())
+        opening.animation.setCurrentTime(220)
+        self.assertIsNone(_Sheet.active)
         self.assertEqual(self.dialog.windowOpacity(), 1.)
-        opening.fade.setCurrentTime(opening.fade.duration() // 2)
-        self.assertAlmostEqual(opening.windowOpacity(), .5, delta=.01)
-        self.assertEqual(self.dialog.windowOpacity(), 1.)
-        # Esc during reveal replaces the fading layer with the current page.
         submitted = []
         present = _Sheet._present_close_frame
 
@@ -135,7 +139,9 @@ class SettingsGenieTests(unittest.TestCase):
         closing = _Sheet.active
         self.assertIsNot(closing, opening)
         self.assertFalse(opening.isVisible())
-        self.assertFalse(hasattr(closing, '_blur_state'))
+        blur.assert_called_with(closing, True)
+        self.assertEqual(blur.call_count, 2)
+        self.assertEqual(closing.geometry(), self.dialog.geometry())
         self.assertEqual(closing.windowOpacity(), 1.)
         self.dialog.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
@@ -147,6 +153,7 @@ class SettingsGenieTests(unittest.TestCase):
         settle()
         closing.animation.setCurrentTime(104)
         self.assertEqual(closing.progress, .5)
+        self.assertEqual(closing.geometry(), middle)
         closing.animation.setCurrentTime(208)
         self.assertIsNone(_Sheet.active)
 
@@ -220,7 +227,8 @@ class SettingsGenieTests(unittest.TestCase):
 
     @patch('ddm.motion.enabled', return_value=True)
     @patch('ddm.settings_window.apply_blur', return_value=True)
-    def test_both_directions_use_current_controls_and_glass_at_native_size(self, _blur, _enabled):
+    @patch('ddm.settings_genie.apply_blur', return_value=True)
+    def test_both_directions_use_current_controls_and_glass_at_native_size(self, _sheet, _blur, _enabled):
         from ddm.settings_genie import SettingsGenie, _Sheet
         self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 36})
         self.dialog.general_page.volume_slider.setValue(18)
@@ -232,7 +240,7 @@ class SettingsGenieTests(unittest.TestCase):
         sheet = _Sheet.active
         self.assertEqual(sheet.picture.deviceIndependentSize().toSize(), self.dialog.size())
         self.assertEqual(sheet.picture.devicePixelRatioF(), self.dialog.devicePixelRatioF())
-        self.assertEqual(sheet.picture.toImage().pixelColor(25, 60).alpha(), 255)
+        self.assertAlmostEqual(sheet.picture.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
         if not self.dialog._native_corners:
             self.assertEqual(sheet.picture.toImage().pixelColor(0, 0).alpha(), 0)
         sheet.animation.setCurrentTime(sheet.animation.duration() - 2)
@@ -246,30 +254,55 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(self.dialog.windowOpacity(), 0)
         sheet.animation.setCurrentTime(sheet.animation.duration())
         self.assertEqual(self.dialog.general_page.volume_slider.value(), 18)
-        sheet.fade.setCurrentTime(0)
         self.assertIsNone(_Sheet.active)
         live = self.dialog.grab()
         self.assertAlmostEqual(live.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
-        # Compare the title over the same theme color used during motion.
+        # The title and its transparency must survive the handoff unchanged.
         title = self.dialog.window_header.breadcrumb
         scale = sheet.picture.devicePixelRatioF()
         area = QRect(title.mapTo(self.dialog, QPoint()) * scale, title.size() * scale)
-        from PySide6.QtGui import QPainter, QPixmap
-        from ddm.settings_material_paint import glass_tint, window_background_tint
-        tint = glass_tint(self.dialog, window_background_tint(self.dialog))
-        tint.setAlpha(255)
-        expected = QPixmap(live.size())
-        expected.setDevicePixelRatio(scale)
-        expected.fill(tint)
-        painter = QPainter(expected)
-        painter.drawPixmap(0, 0, live)
-        painter.end()
-        actual = sheet.picture.toImage().copy(area)
-        self.assertEqual(actual, expected.toImage().copy(area).convertedTo(actual.format()))
+        self.assertEqual(sheet.picture.toImage().copy(area), live.toImage().copy(area))
         self.dialog.reject()
         self.assertEqual(_Sheet.active.picture.deviceIndependentSize().toSize(), self.dialog.size())
         self.assertEqual(_Sheet.active.picture.devicePixelRatioF(), self.dialog.devicePixelRatioF())
-        self.assertEqual(_Sheet.active.picture.toImage().pixelColor(25, 60).alpha(), 255)
+        self.assertAlmostEqual(_Sheet.active.picture.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    @patch('ddm.settings_genie.apply_blur', return_value=True)
+    def test_glass_escape_retraces_bounds_without_restarting_blur(self, blur, _frame, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 10})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        sheet.animation.setCurrentTime(55)
+        early = sheet.geometry()
+        sheet.animation.setCurrentTime(110)
+        middle = sheet.geometry()
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        self.assertEqual(sheet.geometry(), middle)
+        sheet.animation.setCurrentTime(52)
+        self.assertEqual(sheet.geometry(), early)
+        self.assertLess(early.width(), middle.width())
+        blur.assert_called_once_with(sheet, True)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    @patch('ddm.settings_genie.apply_blur', return_value=False)
+    def test_failed_animation_blur_keeps_live_glass(self, _sheet, _frame, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        self.dialog.set_material({'settings_glass_enabled': True})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        self.assertIsNone(_Sheet.active)
+        self.assertTrue(self.dialog._native_glass)
+        self.assertTrue(self.dialog.updatesEnabled())
+        self.assertEqual(self.dialog.windowOpacity(), 1.)
+        self.dialog.reject()
+        self.assertIsNone(_Sheet.active)
 
     @patch('ddm.motion.enabled', return_value=True)
     def test_slow_open_keeps_motion_and_escape_during_handoff_reverses(self, _enabled):
