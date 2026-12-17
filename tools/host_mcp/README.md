@@ -12,6 +12,12 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 
 | 工具 | 用途 |
 | --- | --- |
+| `get_setting_switches` | 返回本体已生效的布尔开关。可传 `keys` 名称列表，省略时读取所有已声明的布尔项，不读取账号或未保存的设置页草稿。 |
+| `get_wall_chat_state` | 查看格位、行列、弹幕栏绑定格、实际来源格和连接标识。来源在本进程内匿名化。所有编号从 1 开始。 |
+| `save_wall_chat_state`、`restore_wall_chat_state` | 在当前自定义网格保存一次内存快照，结束时用返回的 `token` 恢复格位、弹幕关联和跟随开关。恢复前需回到原布局且房间集合不变，成功后令牌失效。 |
+| `set_wall_chat_follow` | 在自定义网格用 `enabled` 设置独立弹幕栏跟随主播。关闭设置窗口后操作。 |
+| `bind_wall_chat` | 将自定义网格中空白格或已有弹幕格 `cell` 关联到画面 `slot`。 |
+| `drag_wall_video` | 将自定义网格中的画面 `slot` 拖到第 `row` 行、第 `column` 列中央，返回操作前后状态及同步耗时。 |
 | `list_settings_pages` | 返回当前本体的设置分类 ID 和名称。 |
 | `get_settings_state` | 返回设置窗口类型（local、worker 或 closed）、可见性和实际选中的分类。 |
 | `open_settings_page` | 按分类 ID 打开或切页。默认走侧栏设置入口。传入 `entry="monitor", page="streamer_defaults"` 可走主播监控面板的设置请求。 |

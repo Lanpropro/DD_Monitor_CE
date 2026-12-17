@@ -44,6 +44,19 @@ class PaneSourceRules:
         wall = self.wall
         wall.free_page = wall.free_layouts.applied[wall.layout_id] = page
 
+    def exchange_vacant(self, source, vacant):
+        # Only this grid exchanged rectangles. Other layouts still use the same tiles.
+        if self.follows_room:
+            return False
+        bindings = self.panes.bindings()
+        main = self.main_cells()
+        changed = False
+        for cell, tile in bindings.items():
+            if cell not in main and (tile is source or tile is vacant):
+                bindings[cell] = vacant if tile is source else source
+                changed = True
+        return changed
+
     def swap(self, first, second, hot):
         # Ordinary bindings point at Tile objects. Free-page bindings point at slots.
         # A hot swap exchanges Tile objects, a cold swap exchanges their rooms.
