@@ -1,0 +1,65 @@
+name: Expire official announcement
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: official-announcement-expiry
+  cancel-in-progress: false
+
+jobs:
+  expire:
+    if: github.repository == 'Lanpropro/DD_Monitor_CE' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Withdraw only the expired announcement on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import base64
+          from datetime import datetime, timezone
+          import json
+          import re
+          import subprocess
+
+          endpoint = 'repos/Lanpropro/DD_Monitor_CE/contents/docs/releases/announcement.json'
+
+          def read():
+              blob = json.loads(subprocess.check_output(['gh', 'api', endpoint + '?ref=main']))
+              return blob['sha'], json.loads(base64.b64decode(blob['content']))
+
+          def expire():
+              sha, item = read()
+              if item is None or 'expires_at' not in item:
+                  print('No expiring announcement.')
+                  return
+              key = item['id']
+              if not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', key):
+                  raise ValueError('Invalid announcement ID')
+              stamp = item['expires_at']
+              fmt = '%Y-%m-%dT%H:%M:%SZ'
+              deadline = datetime.strptime(stamp, fmt).replace(tzinfo=timezone.utc)
+              if deadline.strftime(fmt) != stamp:
+                  raise ValueError('Invalid expiry')
+              if datetime.now(timezone.utc) < deadline:
+                  print('Announcement is still active.')
+                  return
+              current_sha, current = read()
+              if current_sha != sha or not current or current.get('id') != key:
+                  print('Announcement changed, skipping.')
+                  return
+              # The contents API rejects a stale blob SHA even after our second read.
+              data = {'branch': 'main', 'sha': sha, 'message': '自动撤下到期公告 · ' + key,
+                      'content': base64.b64encode(b'null\n').decode('ascii')}
+              subprocess.check_output(['gh', 'api', '--method', 'PUT', endpoint, '--input', '-'],
+                                      input=json.dumps(data).encode())
+              print('Expired announcement withdrawn.')
+
+          expire()
