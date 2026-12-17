@@ -6,6 +6,7 @@ from PySide6.QtGui import QCursor, QDragEnterEvent, QDragLeaveEvent, QDragMoveEv
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QLabel, QWidget
 from shiboken6 import isValid
 
+from .shortcut_actions import LAYOUT_RESIZE_SHORTCUTS, layout_wheel_delta, wheel_action_step
 from .sidebar_hit_test import widget_at
 from .card_drop import remember_card
 from .widget_support import DANMAKU_CELL_MIME, DANMAKU_MIME
@@ -139,6 +140,17 @@ class SidebarDrag(QObject):
         return False
 
     def _wheel(self, event):
+        grid = self.snap_grid
+        if grid is not None and self.mime.hasFormat(TILE_MIME) and grid.interactive():
+            step = wheel_action_step(self.owner.shortcuts, LAYOUT_RESIZE_SHORTCUTS,
+                                     event.modifiers(), layout_wheel_delta(event))
+            if step:
+                self.position = event.globalPosition().toPoint()
+                point = grid.wall.mapFromGlobal(self.position)
+                if grid.resize_drag(self.source, self.mime, point, step):
+                    self._update_target()
+                    event.accept()
+                    return
         area = self.area
         if not area.viewport().rect().contains(area.viewport().mapFromGlobal(event.globalPosition().toPoint())):
             return
