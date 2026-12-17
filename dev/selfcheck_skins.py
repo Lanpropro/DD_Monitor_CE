@@ -243,6 +243,90 @@ def check_compat_background(app):
         root.close()
 
 
+def check_wallpaper_load(app):
+    from types import SimpleNamespace
+    from ddm.skins import BackgroundLayer
+    from ddm.host_mcp import background_state
+    root = QWidget()
+    root.resize(320, 180)
+    layer = BackgroundLayer(root, root)
+    root.skin_controller = SimpleNamespace(layer=layer)
+    root.show()
+    layer.show()
+    app.processEvents()
+    layer.path = 'fixture.mp4'
+    layer.player = SimpleNamespace(source=lambda: QUrl('file:///fixture.mp4'),
+                                   play=Mock(), pause=Mock(), isPlaying=lambda: True)
+    core = Mock()
+    live = SimpleNamespace(player=core, play_session='a', state='playing', paused=False)
+    root.players = {0: live}
+    image = QImage(200, 100, QImage.Format_RGB32)
+    image.fill(QColor('red'))
+    frame = SimpleNamespace(isValid=lambda: True, toImage=lambda: image)
+    try:
+        layer._visibility()
+        load = layer._load
+        assert load.timer.isActive()
+        layer._frame(frame)
+        wait_for(lambda: layer.image is not None)
+        assert load.drops() == 0
+        observers = dict(call.args for call in core.observe_property.call_args_list)
+        display = observers['frame-drop-count']
+        display('frame-drop-count', 300)
+        assert load.drops() == 0
+        display('frame-drop-count', 305)
+        assert load.drops() == 5 and load.drops() == 0
+        display('frame-drop-count', 1)
+        assert load.drops() == 0
+        live.play_session = 'b'
+        display('frame-drop-count', 500)
+        assert load.drops() == 0
+        assert core.unobserve_property.call_count == 2
+        load.sample(35, 0, 0)
+        load.sample(20, 0, 0)
+        assert load.level == 0, 'One slow second should not cause a quality change'
+        load.sample(20, 0, 6)
+        load.sample(20, 0, 6)
+        assert load.level == 1 and layer._frame_rate(time.perf_counter()) == 15
+        load.sample(60, 4, 0)
+        assert load.level == 2 and layer._frame_rate(time.perf_counter()) == 8
+        layer._frame(frame)
+        wait_for(lambda: layer._prepared.width() == round(160 * layer.devicePixelRatioF()))
+        assert layer.grab().toImage().pixelColor(1, 1).red() > 100
+        held = layer.image
+        load.sample(20, 0, 0)
+        load.sample(20, 0, 25)
+        assert load.level == 2, 'A single spike must not freeze the wallpaper'
+        load.sample(20, 0, 25)
+        assert load.level == 3 and background_state(root)['load_paused']
+        layer.player.pause.assert_called_once()
+        skipped = SimpleNamespace(isValid=lambda: True, toImage=Mock())
+        layer._frame(skipped)
+        skipped.toImage.assert_not_called()
+        assert layer.image is held and load.timer.isActive()
+        layer.player.play.reset_mock()
+        for _ in range(4):
+            load.sample(21, 0, 0)
+        assert load.level == 3
+        load.sample(21, 0, 0)
+        layer.player.play.assert_called_once()
+        assert load.level == 2
+        for _ in range(10):
+            load.sample(21, 0, 0)
+        assert load.level == 0
+        layer.mask = 100
+        layer._visibility()
+        assert not load.timer.isActive() and core.unobserve_property.call_count == 4
+        layer.mask = 35
+        layer.video_enabled = False
+        layer._visibility()
+        assert not load.timer.isActive()
+    finally:
+        layer._frame_pool.waitForDone()
+        layer.player = None
+        root.close()
+
+
 def check_wallpaper_damage(app):
     from types import SimpleNamespace
     from ddm.skins import BackgroundLayer
@@ -1140,6 +1224,7 @@ def main():
     check_frame_conversion(app)
     check_compat_background(app)
     check_wallpaper_damage(app)
+    check_wallpaper_load(app)
     check_wallpaper_resolution()
     check_fullscreen_background(app)
     if '--playback-only' not in sys.argv:

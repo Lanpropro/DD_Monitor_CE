@@ -128,7 +128,7 @@ class SkinController(QObject):
         self.changed.emit()
 
     def stop(self):
-        self.layer.stop_gpu()
+        self.layer.stop_rendering()
         self.layer._generation += 1
         if self.layer.player is not None:
             self.layer.player.stop()

@@ -7,6 +7,7 @@ from PySide6.QtGui import QGuiApplication, QImage, QPainter, QRegion
 from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
 from PySide6.QtWidgets import QWidget
 from . import theme
+from .skin_video_load import WallpaperLoad
 from .skin_assets import IMAGES, VIDEOS, asset_file, read_image
 
 
@@ -34,10 +35,13 @@ class _FrameImage(QRunnable):
         image = self.frame.toImage()
         prepared = None
         if self.target and not image.isNull():
-            (size, dpr, mask, color), region = self.target
+            (size, dpr, mask, color), region, scale = self.target
+            dpr *= scale
             prepared = QImage(size * dpr, QImage.Format_RGB32)
             if not prepared.isNull():
                 prepared.setDevicePixelRatio(dpr)
+                if scale < 1:
+                    prepared.fill(color)  # Fractional clip edges can share an output pixel.
                 with QPainter(prepared) as painter:
                     painter.setClipRegion(region)
                     _draw_image(painter, region.boundingRect(), image, size, mask, color)
@@ -60,6 +64,7 @@ class BackgroundLayer(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_OpaquePaintEvent)
         self._window = window
+        self._load = WallpaperLoad(self)
         self.image = None
         self.prepared_image = None
         self.mask = 35
@@ -113,7 +118,7 @@ class BackgroundLayer(QWidget):
         prepared, self.prepared_image = self.prepared_image, None
         if path == self.path and video_enabled == self.video_enabled and video_mode == self.video_mode:
             return
-        self.stop_gpu()
+        self.stop_rendering()
         self.video_mode = video_mode
         self.gpu_error = ''
         self._generation += 1
@@ -161,13 +166,14 @@ class BackgroundLayer(QWidget):
         self.lower()
         self.update()
 
-    def stop_gpu(self):
+    def stop_rendering(self):
+        self._load.set_active(False)
         gpu, self.gpu = self.gpu, None
         if gpu is not None:
             gpu.close_player()
 
     def fallback(self, error):
-        self.stop_gpu()
+        self.stop_rendering()
         self.gpu_error = str(error) or type(error).__name__
         self.player.setSource(self._video_source)
         self._visibility()
@@ -184,6 +190,15 @@ class BackgroundLayer(QWidget):
             self.gpu.start(self._video_source.toLocalFile(), self.video_mode)
         except (OSError, RuntimeError, ValueError, ImportError) as error:
             self.fallback(error)
+
+    def _load_pause_changed(self):
+        if self._load.paused:
+            self._frame_timer.stop()
+            self._latest_frame = None
+            self._awaiting_paint = False
+            self.player.pause()
+        else:
+            self.player.play()
 
     def _scrolling(self):
         self._scroll_until = time.perf_counter() + .3
@@ -209,15 +224,16 @@ class BackgroundLayer(QWidget):
         if ((session is not None and session.active) or getattr(wall, '_border_drag', None) is not None
                 or getattr(canvas, 'drag', None) is not None):
             self._drag_until = now + .3
+        limit = self._load.rates[self._load.level]
         if now < self._drag_until:
-            return 10
-        return 15 if now < self._scroll_until else 30
+            return min(limit, 10)
+        return min(limit, 15) if now < self._scroll_until else limit
 
     def _target(self):
         return self.size(), self.devicePixelRatioF(), self.mask, theme.qcolor(theme.BG)
 
     def _frame(self, frame):
-        if (self.player is None or self.player.source().isEmpty()
+        if (self._load.paused or self.player is None or self.player.source().isEmpty()
                 or Path(self.path).suffix.lower() not in VIDEOS
                 or (self.mask == 100 and self.video_enabled)
                 or (not self.video_enabled and self.image is not None)
@@ -264,7 +280,7 @@ class BackgroundLayer(QWidget):
             # controls and mask cutouts still need the wallpaper underneath.
             region = self.visibleRegion()
             if not region.isEmpty():
-                target = self._target(), region
+                target = self._target(), region, self._load.scales[self._load.level]
             elif self.isVisible() and self.image is not None and not self.receivers(SIGNAL('frameReady()')):
                 return
         self._frame_pending = True
@@ -273,7 +289,7 @@ class BackgroundLayer(QWidget):
 
     def _frame_converted(self, generation, image, target, prepared):
         self._frame_pending = False
-        if (generation != self._generation or self.error or self.player is None
+        if (generation != self._generation or self._load.paused or self.error or self.player is None
                 or self.player.source().isEmpty()
                 or not self._window.isVisible() or self._window.isMinimized()
                 or (self.video_enabled and self.mask == 100)):
@@ -352,11 +368,13 @@ class BackgroundLayer(QWidget):
         ready = self.player is not None and not self.player.source().isEmpty() and not self.error
         visible = self._window.isVisible() and not self._window.isMinimized()
         animated = bool(ready and visible and self.video_enabled and self.mask < 100)
+        self._load.set_active(animated and (self.video_mode == 'compat' or bool(self.gpu_error)
+                                           or QGuiApplication.platformName() != 'windows'))
         set_wallpaper_animation(self._window, animated)
         if not ready:
             return
         needs_frame = not self.video_enabled and self.image is None
-        if animated or (visible and needs_frame):
+        if (animated and not self._load.paused) or (visible and needs_frame):
             self.player.play()
         else:
             self.player.pause()
@@ -380,7 +398,10 @@ class BackgroundLayer(QWidget):
         # outside the worker's clip. Draw those requests from the original.
         if (self._prepared is not None and self._prepared_for[0] == self._target()
                 and ((region if region is not None else QRegion(exposed)) - self._prepared_for[1]).isEmpty()):
-            painter.drawImage(QPoint(), self._prepared)
+            if self._prepared_for[2] < 1:
+                painter.drawImage(QRectF(self.rect()), self._prepared)
+            else:
+                painter.drawImage(QPoint(), self._prepared)
         else:
             _draw_image(painter, exposed, self.image, self.size(), self.mask, theme.qcolor(theme.BG))
         painter.restore()

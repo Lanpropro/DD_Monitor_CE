@@ -30,6 +30,11 @@ def background_state(host):
             result['output_px'] = list(gpu.surface[1].toTuple())
     elif layer.player is not None:
         result.update(renderer='qt', playing=layer.player.isPlaying())
+        load = layer._load
+        result.update(load_level=load.level, load_paused=load.paused,
+                      load_fps_cap=load.rates[load.level])
+        if layer._prepared is not None:
+            result['output_px'] = list(layer._prepared.size().toTuple())
         if layer.image is not None:
             result['frame_px'] = list(layer.image.size().toTuple())
     return result
