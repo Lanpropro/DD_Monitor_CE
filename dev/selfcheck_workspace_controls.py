@@ -127,6 +127,70 @@ class PanelMotionTests(unittest.TestCase):
         self.assertIsNone(child.graphicsEffect())
         self.assertIsNone(self.fx._Surface.active)
 
+    @unittest.skipUnless(APP.platformName() == 'windows', 'requires native Windows visibility')
+    def test_close_commits_while_original_window_is_still_visible(self):
+        import ctypes
+        from ctypes import wintypes
+        visible = ctypes.windll.user32.IsWindowVisible
+        visible.argtypes = [wintypes.HWND]
+        for dismiss in (self.panel.hide, self.panel.close):
+            self.fx.show_panel(self.panel, self.anchor, 'layout')
+            opening = self.fx._Surface.active
+            opening.animation.setCurrentTime(opening.animation.duration())
+            hwnd = int(self.panel.winId())
+            frames = []
+            prime = motion.prime_window
+
+            def record(*args):
+                prime(*args)
+                frames.append(bool(visible(hwnd)))
+
+            with patch.object(motion, 'prime_window', record):
+                dismiss()
+            self.assertEqual(frames, [True])
+            self.assertFalse(visible(hwnd))
+            self.assertFalse(self.fx._Surface.active.opening)
+            self.fx._Surface.active.finish()
+
+    def test_replay_toolbar_animates_plain_plugin_dialog(self):
+        from PySide6.QtCore import QSize
+        from PySide6.QtWidgets import QDialog, QVBoxLayout
+        from ddm.toolbar_panel import ToolbarPanel
+        self.host.sidebar = SimpleNamespace(replay_button=self.anchor)
+        dialog = QDialog(self.host)
+        QVBoxLayout(dialog)
+        toolbar = ToolbarPanel(dialog, self.host, self.anchor, below=False, preferred_size=QSize(240, 180))
+        self.assertTrue(toolbar.attach())
+        dialog.show()
+        opening = self.fx._Surface.active
+        self.assertIsNotNone(opening)
+        self.assertEqual(opening.kind, 'replay')
+        opening.animation.setCurrentTime(opening.animation.duration())
+        dialog.reject()
+        closing = self.fx._Surface.active
+        self.assertFalse(closing.opening)
+        self.assertEqual(closing.kind, 'replay')
+
+    def test_layout_uses_button_in_both_sidebar_states_and_flips_near_top(self):
+        from ddm.sidebar_layout_picker import SidebarLayoutPicker
+        host = self.host
+        host._layout_id = '2x2'
+        host.layout_button = self.anchor
+        host.side = 'left'
+        host._on_layout_chosen = lambda key: None
+        host.resize(620, 610)
+        host.move(APP.primaryScreen().availableGeometry().topLeft() + QPoint(30, 30))
+        picker = SidebarLayoutPicker(host)
+        for host.collapsed, y in ((False, 552), (True, 552), (True, 12)):
+            self.anchor.move(24, y)
+            picker.open_layout_picker()
+            panel = host._picker
+            origin = self.anchor.mapToGlobal(QPoint())
+            expected = origin.y() - panel.height() - 6 if y > 12 else origin.y() + self.anchor.height() + 6
+            # move() positions the outer frame, including the offscreen backend's border.
+            self.assertEqual(panel.windowHandle().framePosition(), QPoint(origin.x(), expected))
+            panel.close()
+
     def test_switch_and_hide_owner_restore_controls(self):
         self.panel.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
         other = QWidget(self.host, Qt.Tool | Qt.FramelessWindowHint)

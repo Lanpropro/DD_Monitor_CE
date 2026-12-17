@@ -1,5 +1,7 @@
 """Short, reversible transitions for the sidebar's floating panels."""
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QVariantAnimation
+from ctypes import wintypes
+
+from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QWidget
 from shiboken6 import isValid
@@ -22,9 +24,12 @@ _PROFILES = {
 
 def show_panel(panel, anchor, kind):
     """Keep popup grabs, focus, hit targets and dismissal on the real widget."""
-    if panel.isVisible():
-        panel.show()
-        return
+    if not panel.isVisible():
+        animate_panel(panel, anchor, kind)
+
+
+def animate_panel(panel, anchor, kind):
+    """Also works from a toolbar dialog's Show event, before the native window appears."""
     previous = _Surface.active
     progress = 0.
     if previous is not None:
@@ -34,14 +39,21 @@ def show_panel(panel, anchor, kind):
     if (not motion.enabled() or anchor is None or not isValid(anchor) or not anchor.isVisible()
             or anchor.window().isMinimized() or not panel.updatesEnabled()
             or (not panel.isWindow() and panel.graphicsEffect() is not None)):
-        panel.show()
+        if not panel.isVisible():
+            panel.show()
         return
     if not hasattr(panel, '_panel_motion'):
         panel._panel_motion = _PanelMotion(panel)
     panel._panel_motion.show(anchor, kind, progress)
 
 
-class _PanelMotion(QObject):
+class _PanelMotion(QObject, QAbstractNativeEventFilter):
+    def __init__(self, panel):
+        QObject.__init__(self, panel)
+        QAbstractNativeEventFilter.__init__(self)
+        self.hwnd = None
+        panel.destroyed.connect(self._stop_native)
+
     def show(self, anchor, kind, progress):
         panel = self.parent()
         self.anchor = anchor
@@ -49,7 +61,8 @@ class _PanelMotion(QObject):
         if panel.isWindow():
             # Keep Windows hit testing active even on the first click.
             panel.setWindowOpacity(1 / 255)
-        panel.show()
+        if not panel.isVisible():
+            panel.show()
         if not panel.isVisible() or panel.screen() != anchor.screen():
             self.restore()
             return
@@ -60,7 +73,28 @@ class _PanelMotion(QObject):
             effect.setOpacity(0.)
             panel.setGraphicsEffect(effect)
         panel.installEventFilter(self)
+        if panel.isWindow() and QApplication.platformName() == 'windows':
+            self.hwnd = int(panel.winId())
+            QApplication.instance().installNativeEventFilter(self)
         _Surface(self, picture).play(True, progress)
+
+    def _stop_native(self):
+        if self.hwnd is not None:
+            self.hwnd = None
+            QApplication.instance().removeNativeEventFilter(self)
+
+    def nativeEventFilter(self, event_type, message):
+        # Qt sends Hide after ShowWindow(SW_HIDE). Submit the first frame while
+        # the old HWND is still on screen, including for hide() without Close.
+        msg = wintypes.MSG.from_address(int(message))
+        if (msg.message == 0x0018 and msg.hWnd == self.hwnd and not msg.wParam
+                and not msg.lParam and _Surface.active is None and self._can_close()):
+            _Surface(self, self.parent().grab()).play(False, 1.)
+        return False, 0
+
+    def _can_close(self):
+        return (isValid(self.anchor) and self.anchor.isVisible() and not self.anchor.window().isMinimized()
+                and self.parent().screen() == self.anchor.screen() and motion.enabled())
 
     def restore(self):
         panel = self.parent()
@@ -73,19 +107,19 @@ class _PanelMotion(QObject):
         if event.type() != QEvent.Hide:
             return False
         panel.removeEventFilter(self)
+        native = self.hwnd is not None
+        self._stop_native()
         surface = _Surface.active
         reversing = surface is not None and surface.opening and surface.controller is self
         if reversing:
             self.restore()
-        if (event.spontaneous() or not isValid(self.anchor) or not self.anchor.isVisible()
-                or self.anchor.window().isMinimized() or panel.screen() != self.anchor.screen()
-                or not motion.enabled()):
+        if event.spontaneous() or not self._can_close():
             if reversing:
                 surface.finish()
         elif reversing:
             surface.play(False, surface.progress)
-        elif surface is None:
-            # Hide reaches this filter before the panel clears its rows or is deleted.
+        elif surface is None and not native:
+            # A late Windows snapshot would show the panel again after a blank frame.
             _Surface(self, panel.grab()).play(False, 1.)
         return False
 
