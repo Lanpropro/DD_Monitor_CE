@@ -1240,6 +1240,10 @@ def main():
             assert layer.player is player and not video_editor.findChildren(QMediaPlayer), 'Preview must reuse the existing decoder'
             assert layer.player.audioOutput() is None and layer.player.loops() == QMediaPlayer.Infinite
             assert layer.player.playbackState() == QMediaPlayer.PlayingState
+            from ddm.host_mcp import background_state
+            snapshot = background_state(window)
+            assert snapshot['renderer'] == 'qt' and snapshot['playing'] and snapshot['mode'] == 'compat'
+            assert snapshot['frame_px'] == [320, 180] and video.name not in str(snapshot)
             video_controls = video_editor.background_controls
             gallery = video_controls.gallery
             item = next(gallery.item(i) for i in range(gallery.count())
@@ -1256,6 +1260,7 @@ def main():
             late_frame = layer.image.copy()
             video_controls.video_toggle.setChecked(False)
             wait_for(lambda: layer.image is not None and layer.player.playbackState() == QMediaPlayer.PausedState)
+            assert background_state(window)['renderer'] == 'static'
             first_frame = layer.image.copy()
             assert first_frame != late_frame and layer.player.position() < 200, 'Static mode must decode the beginning, not freeze the current frame'
             assert not window.settings['skin_video_enabled'] and not video_controls.values()['skin_video_enabled']
@@ -1318,6 +1323,9 @@ def main():
                     assert layer.image is not None and layer.player.source().isEmpty()
                     assert gpu.player.mute
                     check_gpu_visibility(window, gpu)
+                    snapshot = background_state(window)
+                    assert snapshot['renderer'] == 'dcomp' and snapshot['mode'] == mode
+                    assert snapshot['output_px'] == list(gpu.surface[1].toTuple())
                     assert not ctypes.windll.user32.IsWindowEnabled(int(gpu.winId()))
                     assert gpu.mask().contains(window.sidebar.mapTo(gpu.parentWidget(), window.sidebar.rect().center()))
                     assert not gpu.mask().contains(tile.mapTo(gpu.parentWidget(), tile.rect().center()))
@@ -1333,6 +1341,8 @@ def main():
                 layer.fallback(OSError('device removed'))
                 wait_for(lambda: layer.player.isPlaying())
                 assert gpu.player is None and layer.gpu is None and layer.gpu_error
+                snapshot = background_state(window)
+                assert snapshot['renderer'] == 'qt' and snapshot['fallback'] and snapshot['mode'] == 'smooth'
                 with patch.object(VideoWallpaper, 'start', side_effect=OSError('no GPU')) as start:
                     window.set_skin({'skin_video_mode': 'eco'})
                     wait_for(lambda: layer.gpu_error and layer.player.isPlaying())

@@ -117,7 +117,7 @@ async def measure_interactions(pid, seconds, mode, stage):
 
 @server.tool()
 async def measure_sidebar_interactions(pid: int, seconds: int = 30) -> dict:
-    """Observe manual sidebar card drags and scrolling for 1–60 seconds. Returns timings after the window."""
+    """Measure UI heartbeats, background painting, window updates and sidebar gestures for 1–60 seconds."""
     return await measure_interactions(pid, seconds, 'sidebar-performance', 'sidebar-performance')
 
 
@@ -166,7 +166,7 @@ def list_instances() -> dict:
 
 @server.tool()
 async def get_state(pid: int) -> dict:
-    """Read layout, orientation, one-based slots, playing count, PiP and last layout timing."""
+    """Read room status polling, slot name/live/stream flags, PiP, layout timing and background mode, renderer, playback and fallback."""
     return await request(pid, 'state')
 
 

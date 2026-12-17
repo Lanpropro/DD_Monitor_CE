@@ -203,8 +203,10 @@ class RoomStatusTests(unittest.TestCase):
             host.refresh_status(force=True)
         self.assertEqual(len(Poller.instances), 1)
         self.assertTrue(host._refresh_queued)
+        first.status_summary = {'returned': 1}
         first.finish()
         current = host._poller
+        self.assertEqual(host.room_status.last_poll, {'returned': 1})
         self.assertIsNot(current, first)
         self.assertEqual(len(Poller.instances), 2)
         self.assertTrue(first.deleted and host._startup_status_complete)

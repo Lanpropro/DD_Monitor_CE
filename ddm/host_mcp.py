@@ -6,6 +6,35 @@ from .danmaku_float_mcp import change_float, float_state
 from .settings_pages import PAGE_INDEX, SETTINGS_PAGES
 
 
+def background_state(host):
+    # Report the renderer actually in use, without exposing local asset names or errors.
+    from pathlib import Path
+    from .skin_assets import VIDEOS
+    controller = getattr(host, 'skin_controller', None)
+    if controller is None:
+        return None
+    layer = controller.layer
+    kind = 'none' if not layer.path else 'video' if Path(layer.path).suffix.lower() in VIDEOS else 'image'
+    mode = layer.video_mode if layer.video_mode in ('compat', 'eco', 'smooth') else 'compat'
+    result = dict(kind=kind, mode=mode, renderer='none', playing=False,
+                  mask=layer.mask, fallback=bool(layer.gpu_error), error=bool(layer.error))
+    if layer.error or kind == 'none':
+        return result
+    if kind == 'image' or not layer.video_enabled:
+        result['renderer'] = 'static'
+    elif layer.gpu is not None:
+        gpu = layer.gpu
+        result.update(renderer='dcomp' if gpu.ready else 'starting',
+                      playing=gpu.ready and gpu.active, covered=gpu.covered)
+        if gpu.surface:
+            result['output_px'] = list(gpu.surface[1].toTuple())
+    elif layer.player is not None:
+        result.update(renderer='qt', playing=layer.player.isPlaying())
+        if layer.image is not None:
+            result['frame_px'] = list(layer.image.size().toTuple())
+    return result
+
+
 def wall_state(host):
     slots = []
     for index, tile in enumerate(host.wall.tiles, 1):
@@ -13,13 +42,26 @@ def wall_state(host):
         slots.append(dict(slot=index, occupied=bool(tile.room.get('room_id')),
                           visible=tile.isVisible(), state=getattr(player, 'state', 'idle'),
                           paused=bool(tile.paused or getattr(player, 'paused', False))))
+        if slots[-1]['occupied']:
+            room = tile.room
+            rid = str(room['room_id'])
+            name = str(room.get('uname') or '').strip()
+            slots[-1].update(name_resolved=name not in ('', rid, f'房间 {rid}'),
+                             live_known=bool(room.get('live_known', 'live' in room)),
+                             live=bool(room.get('live')), resolving=tile in getattr(host, '_resolvers', ()),
+                             has_stream=bool(getattr(tile, 'stream_url', '')), has_player=player is not None)
         lease = getattr(player, 'caption_playback', None)
         if lease is not None and lease.active:
             slots[-1]['caption_playback'] = dict(lease.metrics, position=lease.position())
+    poller = getattr(host, '_poller', None)
+    status = dict(polling=poller is not None, queued=bool(getattr(host, '_refresh_queued', False)),
+                  current=getattr(poller, 'status_summary', None),
+                  last=getattr(getattr(host, 'room_status', None), 'last_poll', None))
     return dict(layout=host.wall.layout_id, orientation=host.orientation, slots=slots,
+                room_status=status,
                 playing=sum(row['state'] == 'playing' and not row['paused'] for row in slots),
                 picture_in_picture=host.picture_in_picture.active,
-                last_layout_change=host.last_layout_change,
+                background=background_state(host), last_layout_change=host.last_layout_change,
                 startup_diagnostics=getattr(host, 'startup_diagnostics', None))
 
 

@@ -12,6 +12,7 @@ from .streamer_defaults import monitored_streamers
 class RoomStatus:
     def __init__(self, host):
         self.host = host
+        self.last_poll = None
 
     def refresh_stats(self, poller_type) -> None:
         """取画面墙上各房间的"看过"人数（wbi 签名接口，和网页显示一致）。"""
@@ -89,6 +90,7 @@ class RoomStatus:
         poller.deleteLater()
         if host._poller is not poller:
             return
+        self.last_poll = getattr(poller, 'status_summary', None)
         host._poller = None
         if host._closing:
             return
