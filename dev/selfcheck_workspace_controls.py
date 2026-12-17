@@ -58,8 +58,8 @@ class PanelMotionTests(unittest.TestCase):
 
     def test_profiles_keep_real_popup_geometry_and_input(self):
         for kind, up, down in (('layout', 200, 160), ('functions', 160, 120), ('notifications', 180, 140),
-                               ('add', 160, 120), ('remove', 160, 120), ('replace', 140, 100),
-                               ('pip', 180, 140), ('replay', 180, 140)):
+                               ('monitor', 180, 140), ('add', 160, 120), ('remove', 160, 120),
+                               ('replace', 140, 100), ('pip', 180, 140), ('replay', 180, 140)):
             with self.subTest(kind=kind):
                 self.fx.show_panel(self.panel, self.anchor, kind)
                 surface = self.fx._Surface.active
@@ -190,6 +190,30 @@ class PanelMotionTests(unittest.TestCase):
             # move() positions the outer frame, including the offscreen backend's border.
             self.assertEqual(panel.windowHandle().framePosition(), QPoint(origin.x(), expected))
             panel.close()
+
+    def test_monitor_popup_uses_its_button_and_stops_refresh_on_escape(self):
+        from ddm.sidebar_monitor_menu import StreamerMonitorMenu
+        menu = StreamerMonitorMenu(self.anchor)
+        menu.read_rows = lambda: (MonitorEntry('fixture:1', '测试主播', 'monitoring', live=True),)
+        with patch('ddm.streamer_monitor_panel.images.load_room_avatar', return_value=QPixmap()):
+            self.anchor.click()
+        opening = self.fx._Surface.active
+        self.assertIsNotNone(opening)
+        self.assertEqual(opening.kind, 'monitor')
+        self.assertIs(opening.anchor, self.anchor)
+        self.assertIs(APP.activePopupWidget(), menu)
+        self.assertTrue(menu.panel.rows.itemAt(0).widget().isVisible())
+        self.assertTrue(menu.panel._timer.isActive())
+        opening.animation.setCurrentTime(opening.animation.duration())
+        QTest.keyClick(menu.panel.scroll, Qt.Key_Escape)
+        self.assertFalse(self.anchor.isChecked())
+        self.assertFalse(menu.panel._timer.isActive())
+        closing = self.fx._Surface.active
+        self.assertIsNotNone(closing)
+        self.assertFalse(closing.opening)
+        self.assertEqual(closing.kind, 'monitor')
+        closing.animation.setCurrentTime(closing.animation.duration())
+        self.assertIsNone(self.fx._Surface.active)
 
     def test_switch_and_hide_owner_restore_controls(self):
         self.panel.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
