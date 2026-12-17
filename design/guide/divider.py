@@ -3,7 +3,19 @@ from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from ddm.free_layout_adjust import shared_side
+
+def shared_side(panes, cell, edge):
+    """The classic wall exposes outer borders too. Only teach dragging a common edge."""
+    pane = panes[cell]
+    if pane.overlay or pane.locked:
+        return False
+    side = ('left', 'top', 'right', 'bottom').index(edge)
+    axis = 1 - side % 2
+    start, end = pane.box[axis::2]
+    return any(not other.overlay and not other.locked
+               and other.box[(side + 2) % 4] == pane.box[side]
+               and max(start, other.box[axis]) < min(end, other.box[axis + 2])
+               for other in panes)
 
 
 class GuideDivider(QWidget):
