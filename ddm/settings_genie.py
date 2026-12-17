@@ -115,7 +115,7 @@ class _Sheet(QWidget):
 class SettingsGenie(QObject):
     @classmethod
     def attach(cls, dialog, center, *, started=None):
-        if center and motion.enabled():
+        if center and dialog.updatesEnabled() and motion.enabled():
             origin = QPoint(*center)
             if dialog.screen().geometry().contains(origin):
                 dialog.installEventFilter(cls(dialog, origin, started))
@@ -143,20 +143,26 @@ class SettingsGenie(QObject):
         if not self.parent().isVisible():
             return
         try:
+            # A disabled widget's grab omits its children.
+            self.parent().setUpdatesEnabled(True)
             self.opening = self._capture()
             if self.opening is not None:
+                self.parent().setUpdatesEnabled(False)
                 self.opening.animation.finished.connect(self._restore)
-                # Leave room for the first native paint and timer tick. Even a
-                # cache miss gets several motion frames and a real handoff.
+                # Reserve the final native paint while the aligned sheet stays visible.
                 elapsed = 0 if self.started is None else round((time.perf_counter() - self.started) * 1000)
-                duration = max(148, min(240, 360 - elapsed))
+                duration = max(148, min(220, 332 - elapsed))
                 self.opening.play(0., 1., duration=duration)
         finally:
             if self.opening is None:
                 self._restore()
 
     def _restore(self):
-        self.parent().setWindowOpacity(1.)
+        dialog = self.parent()
+        dialog.setUpdatesEnabled(True)
+        if dialog.isVisible():
+            dialog.repaint()
+        dialog.setWindowOpacity(1.)
         if self.opening is not None:
             self.opening.finish()
             self.opening = None
@@ -173,6 +179,9 @@ class SettingsGenie(QObject):
         if event.type() == QEvent.Show and not event.spontaneous():
             if _Sheet.active is not None:
                 _Sheet.active.finish()
+            # grab() renders the controls itself. Avoid another full native paint
+            # in front of the first motion frame while the dialog is invisible.
+            dialog.setUpdatesEnabled(False)
             dialog.setWindowOpacity(0.)
             QTimer.singleShot(0, self, self._open)
         elif event.type() == QEvent.Hide and not event.spontaneous():

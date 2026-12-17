@@ -54,7 +54,8 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual((sheet.target.topLeft() * scale).toPoint() + (sheet.pos() - base) * scale,
                          (self.dialog.pos() - base) * scale)
         self.assertEqual(sheet.target.size().toSize(), self.dialog.size())
-        self.assertEqual(sheet.animation.duration(), 240)
+        self.assertFalse(self.dialog.updatesEnabled())
+        self.assertEqual(sheet.animation.duration(), 220)
         self.assertEqual(sheet.animation.updateInterval(),
                          max(6, round(1000 / max(60, self.dialog.screen().refreshRate()))))
         sheet.animation.setCurrentTime(150)
@@ -62,8 +63,9 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(self.dialog.windowOpacity(), 0)
         # A late tick may go straight from a deformed frame to finished.
         with patch.object(sheet, 'repaint', wraps=sheet.repaint) as repaint:
-            sheet.animation.setCurrentTime(240)
+            sheet.animation.setCurrentTime(220)
             repaint.assert_called_once_with()
+        self.assertTrue(self.dialog.updatesEnabled())
         self.assertIsNone(_Sheet.active)
         self.assertEqual(self.dialog.windowOpacity(), 1)
         self.dialog.nav.setCurrentRow(self.dialog.PAGE_INDEX['danmaku'])
@@ -96,11 +98,12 @@ class SettingsGenieTests(unittest.TestCase):
         self.dialog.show()
         settle()
         sheet = _Sheet.active
-        sheet.animation.setCurrentTime(60)
+        sheet.animation.setCurrentTime(55)
         forward = sheet.grab().toImage()
-        sheet.animation.setCurrentTime(120)
+        sheet.animation.setCurrentTime(110)
         QTest.keyClick(self.dialog, Qt.Key_Escape)
         self.assertFalse(self.dialog.isVisible())
+        self.assertTrue(self.dialog.updatesEnabled())
         self.assertEqual(sheet.animation.duration(), 120)
         sheet.animation.setCurrentTime(60)
         self.assertEqual(sheet.grab().toImage(), forward)
@@ -168,7 +171,7 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(sheet.picture.deviceIndependentSize().toSize(), self.dialog.size())
         self.assertEqual(sheet.picture.devicePixelRatioF(), self.dialog.devicePixelRatioF())
         self.assertAlmostEqual(sheet.picture.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
-        sheet.animation.setCurrentTime(235)
+        sheet.animation.setCurrentTime(215)
         # A later grab of the dialog may already include a new keyboard focus ring.
         # Compare the actual aligned frame against the original controls instead.
         from PySide6.QtCore import QRect
@@ -179,6 +182,11 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(self.dialog.windowOpacity(), 0)
         sheet.animation.setCurrentTime(sheet.animation.duration())
         self.assertEqual(self.dialog.general_page.volume_slider.value(), 18)
+        # The snapshot must contain the visible heading, not just the glass tint.
+        title = self.dialog.window_header.breadcrumb
+        scale = sheet.picture.devicePixelRatioF()
+        area = QRect(title.mapTo(self.dialog, QPoint()) * scale, title.size() * scale)
+        self.assertEqual(sheet.picture.toImage().copy(area), self.dialog.grab().toImage().copy(area))
         self.dialog.reject()
         self.assertEqual(_Sheet.active.picture.deviceIndependentSize().toSize(), self.dialog.size())
         self.assertEqual(_Sheet.active.picture.devicePixelRatioF(), self.dialog.devicePixelRatioF())
@@ -208,6 +216,7 @@ class SettingsGenieTests(unittest.TestCase):
         QTest.keyClick(self.dialog, Qt.Key_Escape)
         settle()
         self.assertFalse(self.dialog.isVisible())
+        self.assertTrue(self.dialog.updatesEnabled())
         self.assertEqual(self.dialog.windowOpacity(), 1)
         self.assertIsNone(_Sheet.active)
 
