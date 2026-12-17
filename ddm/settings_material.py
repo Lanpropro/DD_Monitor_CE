@@ -6,6 +6,7 @@ DEFAULTS = {
     'settings_glass_opacity': 70,
     'settings_no_shadows': False,
     'settings_segment_motion': False,
+    'settings_panel_motion': True,
     'settings_card_layout': 'auto',
 }
 
@@ -43,7 +44,7 @@ def control_stylesheet():
 
 def normalize(values):
     result = {key: values.get(key, default) for key, default in DEFAULTS.items()}
-    for key in ('settings_glass_enabled', 'settings_no_shadows', 'settings_segment_motion'):
+    for key in ('settings_glass_enabled', 'settings_no_shadows', 'settings_segment_motion', 'settings_panel_motion'):
         if type(result[key]) is not bool:
             result[key] = DEFAULTS[key]
     if result['settings_card_layout'] not in ('auto', 'vertical', 'horizontal'):

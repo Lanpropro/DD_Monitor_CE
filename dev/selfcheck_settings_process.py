@@ -68,7 +68,7 @@ def child(action):
                     'volume': self.general_page.volume_slider.value()}), flush=True)
 
         def nativeEvent(self, event_type, message):
-            if coordinates_check or action in ('embed-scroll', 'embed-update-retry'):
+            if coordinates_check or action in ('embed-scroll', 'embed-update-retry', 'embed-appearance'):
                 import ctypes
                 from ctypes import wintypes
                 if wintypes.MSG.from_address(int(message)).message == 0x8051:
@@ -247,6 +247,16 @@ def child(action):
                 self._open_search_result(index, '控制栏', '非全屏时自动收起控制栏')
             elif action == 'embed-storage' and index == PAGE_INDEX['storage']:
                 self._open_search_result(index, '直播快照', '截图保存目录')
+            elif action == 'embed-appearance':
+                from PySide6.QtCore import Qt
+                from PySide6.QtTest import QTest
+                from ddm import motion
+                item = self.nav.item(index)
+                self.nav.scrollToItem(item)
+                QTest.mouseClick(self.nav.viewport(), Qt.LeftButton, pos=self.nav.visualItemRect(item).center())
+                assert self.nav.currentRow() == index
+                if index == PAGE_INDEX['general'] and motion.enabled():
+                    assert self.stack._effect.direction == -1
             else:
                 self.nav.setCurrentRow(index)
             if action == 'embed-footer' and index in settings_process.HOST_PAGES and index != previous:
@@ -276,6 +286,8 @@ def child(action):
                 assert int(self.winId()) == self.shell_hwnd and self.isVisible() and self.isEnabled()
                 assert self.nav.currentRow() == index
                 assert self.general_page.volume_slider.value() == 17
+                if action == 'embed-appearance' and index == PAGE_INDEX['general']:
+                    assert self.property('settings_panel_motion') is False
                 if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
                     assert self.property('settings_wheel_speed') == 3, 'Wheel speed did not reach the worker shell'
                 extra = {}
@@ -302,7 +314,7 @@ def child(action):
                     'glass': self._native_glass,
                     'embedded': self.host_container is not None,
                     'size': [self.width(), self.height()], **extra}), flush=True)
-                if not coordinates_check and action not in ('embed-scroll', 'embed-shutdown', 'embed-update-retry'):
+                if not coordinates_check and action not in ('embed-scroll', 'embed-shutdown', 'embed-update-retry', 'embed-appearance'):
                     QTimer.singleShot(50, self.step)
             QTimer.singleShot(200, self, observed)
 
@@ -925,6 +937,18 @@ def check_host_application(app, action='save', *, installed_controls=False):
             window.show()
         client = window._get_settings_process()
         initial_volume = window.settings['default_volume']
+        if action == 'embed-appearance':
+            from ddm import motion
+            directions = []
+
+            def record_transition(message):
+                if message['kind'] in ('host-page', 'host-attached'):
+                    effect = window._settings_host.stack._effect
+                    if effect is not None:
+                        assert effect.opacity() == .75
+                        directions.append(effect.direction)
+
+            client.hostRequest.connect(record_transition)
         if action == 'embed-storage':
             original_directory = str(Path(temporary) / 'existing-snapshots')
             new_directory = str(Path(temporary) / 'new-snapshots')
@@ -967,6 +991,8 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 assert session.stack.width() > 400 and session.stack.height() > 300, (session.stack.width(), session.stack.height(), message)
                 assert message['embedded']
                 if action == 'embed-appearance':
+                    # A cold page can still be on its first motion frame when the shell reports ready.
+                    wait(app, lambda: session.stack._effect is None, timeout=3)
                     assert message['glass'], 'Worker must use live composition blur while host pages are embedded'
                     assert session.stack.property('settings_glass_enabled')
                     if message['index'] == PAGE_INDEX['appearance']:
@@ -975,6 +1001,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                             assert not page.windowed_auto_hide_controls.isEnabled()
                             page.windowed_transparent_controls.click()
                             page.windowed_auto_hide_controls.click()
+                        page.material_editor.controls['settings_panel_motion'].setChecked(False)
                 assert session.dialog.nav.currentRow() == (message['index'] if message['index'] in settings_process.HOST_PAGES else -1)
                 if action == 'embed-search':
                     page = session.dialog.appearance_page
@@ -1074,7 +1101,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                         page.action.click()
                 if action == 'embed-scroll' and message['index'] == PAGE_INDEX['shortcuts']:
                     wait(app, lambda: session.stack.property('settings_wheel_speed') == 3, timeout=3)
-                if coordinates_check or action == 'embed-scroll':
+                if coordinates_check or action in ('embed-scroll', 'embed-appearance'):
                     # Acknowledge this step only after both process endpoints pass.
                     user32.PostMessageW(ctypes.c_void_p(message['hwnd']), 0x8051, 0, 0)
                 if action == 'embed-update-retry':
@@ -1173,6 +1200,8 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 if action == 'embed-appearance':
                     assert window.settings['windowed_transparent_controls']
                     assert window.settings['windowed_auto_hide_controls']
+                    assert not window.settings['settings_panel_motion']
+                    assert directions == ([1, 1, 1, -1] if motion.enabled() else []), directions
                 assert window.settings['skin_mask'] == 29 and window.shortcuts['fullscreen'] == 'Ctrl+F10'
                 if coordinates_check or action == 'embed-footer':
                     process_pid = client.process.processId()

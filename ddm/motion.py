@@ -267,21 +267,44 @@ class SlidingTabs(QTabWidget):
 
 class PageRevealEffect(QGraphicsOpacityEffect):
     """切页时只合成一张快照，避免每帧重新绘制整页控件。"""
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.reset_snapshot()
-
-    def reset_snapshot(self):
+    def __init__(self, page, direction):
+        super().__init__(page)
+        self.direction = direction
         self._snapshot = None
         self._offset = QPoint()
+
+    def _content_rect(self):
+        from PySide6.QtWidgets import QScrollArea
+        from .ui.basics import TitleLabel
+        page = self.parent()
+        body = page.rect()
+        title = page.findChild(TitleLabel)
+        if title is not None and title.isVisible():
+            body.setTop(max(0, title.mapTo(page, QPoint(0, title.height())).y()))
+        scroll = page if isinstance(page, QScrollArea) else getattr(page, 'scroll', None)
+        if isinstance(scroll, QScrollArea) and scroll.verticalScrollBar().isVisible():
+            body.setRight(scroll.verticalScrollBar().mapTo(page, QPoint()).x() - 1)
+        return body
 
     def draw(self, painter):
         if self._snapshot is None:
             self._snapshot = self.sourcePixmap(Qt.LogicalCoordinates, self._offset)
+            self._body = self._content_rect()
+            self._fixed = QRegion(self.parent().rect()) - QRegion(self._body)
+        # Keep the heading and scrollbar still. Clip both source and destination
+        # so a copy of the heading cannot slide into the first card.
+        painter.save()
+        painter.setClipRegion(self._fixed, Qt.IntersectClip)
+        painter.drawPixmap(self._offset, self._snapshot)
+        painter.restore()
         painter.save()
         painter.setOpacity(self.opacity())
-        shift = 24 * (1 - self.opacity()) / 0.75
-        painter.drawPixmap(QPointF(self._offset) + QPointF(shift, 0), self._snapshot)
+        shift = self.direction * 8 * (1 - self.opacity()) / .25
+        scale = self._snapshot.devicePixelRatio()
+        painter.setClipRect(self._body, Qt.IntersectClip)
+        painter.translate(0, round(shift * scale) / scale)
+        painter.setClipRect(self._body, Qt.IntersectClip)
+        painter.drawPixmap(self._offset, self._snapshot)
         painter.restore()
 
 
@@ -290,11 +313,13 @@ class SettingsStack(QStackedWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._fade = QVariantAnimation(self)
-        self._fade.setDuration(200)
+        self._fade.setDuration(150)
+        self._page_index = 0
         self._fade.setEasingCurve(QEasingCurve.OutCubic)
         self._fade.valueChanged.connect(self._set_opacity)
         self._fade.finished.connect(self.finish_transition)
         self._effect = None
+        self.currentChanged.connect(self.finish_transition)
 
     def hasHeightForWidth(self):
         if self.property('embeddedSettings'):
@@ -308,25 +333,33 @@ class SettingsStack(QStackedWidget):
 
     def finish_transition(self):
         self._fade.stop()
-        self.setGraphicsEffect(None)
-        self._effect = None
+        if self._effect is not None:
+            page = self._effect.parent()
+            self._effect = None
+            page.setGraphicsEffect(None)
 
     def show_page(self, index: int, animate=False):
+        # The five hosted pages share a single extra native container in the worker.
+        direction = 1 if index > self._page_index else -1
+        self._page_index = index
         if index == self.currentIndex():
-            return
-        self._fade.stop()
+            return 0
+        start = self._effect.opacity() if self._effect is not None else .75
+        self.finish_transition()
         self.setCurrentIndex(index)
-        if not animate or not self.isVisible() or not enabled():
-            self.finish_transition()
+        if animate:
+            self.reveal_page(direction, start)
+        return direction
+
+    def reveal_page(self, direction, start=.75):
+        self.finish_transition()
+        page = self.currentWidget()
+        if not direction or not self.isVisible() or not enabled() or page.graphicsEffect() is not None:
             return
-        if self._effect is None:
-            self._effect = PageRevealEffect(self)
-            self._effect.setOpacity(0.25)
-            self.setGraphicsEffect(self._effect)
-        else:
-            self._effect.reset_snapshot()
-        start = self._effect.opacity()
-        self._fade.setCurrentTime(0)
+        # Apply only to the actual page. Never composite the foreign HWND or its siblings.
+        self._effect = PageRevealEffect(page, direction)
+        self._effect.setOpacity(start)
+        page.setGraphicsEffect(self._effect)
         self._fade.setStartValue(start)
         self._fade.setEndValue(1.0)
         self._fade.start()

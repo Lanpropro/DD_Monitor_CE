@@ -23,6 +23,11 @@ _PROFILES = {
 }
 
 
+def _enabled(anchor):
+    settings = getattr(anchor.window(), 'settings', {})
+    return settings.get('settings_panel_motion') is not False and motion.enabled()
+
+
 def show_panel(panel, anchor, kind):
     """Keep popup grabs, focus, hit targets and dismissal on the real widget."""
     if not panel.isVisible():
@@ -37,7 +42,7 @@ def animate_panel(panel, anchor, kind):
         if not previous.opening and previous.kind == kind and previous.anchor is anchor:
             progress = previous.progress
         previous.finish()
-    if (not motion.enabled() or anchor is None or not isValid(anchor) or not anchor.isVisible()
+    if (anchor is None or not isValid(anchor) or not anchor.isVisible() or not _enabled(anchor)
             or anchor.window().isMinimized() or not panel.updatesEnabled()
             or (not panel.isWindow() and panel.graphicsEffect() is not None)):
         if not panel.isVisible():
@@ -95,7 +100,7 @@ class _PanelMotion(QObject, QAbstractNativeEventFilter):
 
     def _can_close(self):
         return (isValid(self.anchor) and self.anchor.isVisible() and not self.anchor.window().isMinimized()
-                and self.parent().screen() == self.anchor.screen() and motion.enabled())
+                and self.parent().screen() == self.anchor.screen() and _enabled(self.anchor))
 
     def restore(self):
         panel = self.parent()

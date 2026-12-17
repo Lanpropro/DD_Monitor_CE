@@ -30,6 +30,10 @@ def check_transition(app):
     stack = motion.SettingsStack()
     stack.resize(600, 400)
     pages = [PaintedPage(color) for color in ('red', 'green', 'blue')]
+    from ddm.ui.basics import TitleLabel
+    title = TitleLabel('Title', pages[1])
+    title.setGeometry(0, 0, 200, 30)
+    title.setStyleSheet('background:#ff00ff')
     for page in pages:
         stack.addWidget(page)
     stack.show()
@@ -37,9 +41,14 @@ def check_transition(app):
     with patch.object(motion, 'enabled', return_value=True):
         stack.show_page(1, animate=True)
         app.processEvents()
+        assert stack._fade.duration() == 150
+        assert stack._effect.opacity() == .75
+        assert stack._effect.direction == 1
+        assert pages[1].graphicsEffect() is stack._effect
+        assert stack.graphicsEffect() is None
         start_paints = pages[1].paints
         # 模拟视频预览等内容持续更新；动画帧只应合成一次取得的页面快照。
-        for frame in range(10, 160, 10):
+        for frame in range(10, 130, 10):
             stack._fade.setCurrentTime(frame)
             pages[1].update()
             app.processEvents()
@@ -56,15 +65,25 @@ def check_transition(app):
         assert stack.graphicsEffect() is None
         assert stack._fade.state() == QAbstractAnimation.Stopped
         assert pages[2].size() == stack.contentsRect().size()
+        assert pages[2].graphicsEffect() is None and pages[1].graphicsEffect() is None
         stack.show_page(1, animate=True)
+        assert stack._effect.direction == -1
+        frame = stack.grab().toImage()
+        scale = frame.devicePixelRatio()
+        for y in (1, 28):
+            assert frame.pixelColor(round(100 * scale), round(y * scale)) == QColor('#ff00ff')
         stack.hide()
+        assert pages[1].graphicsEffect() is None
         assert stack.graphicsEffect() is None
         stack.show()
         stack.show_page(0, animate=False)
-        assert stack.graphicsEffect() is None
+        assert stack._effect is None
         with patch.object(motion, 'enabled', return_value=False):
             stack.show_page(1, animate=True)
-            assert stack.graphicsEffect() is None
+            assert stack._effect is None
+        stack.show_page(2, animate=True)
+        stack.removeWidget(pages[2])
+        assert stack._effect is None and pages[2].graphicsEffect() is None
     stack.close()
     print('PASS: 页面内容在动画期间重复绘制 0 次；切页、缩放、隐藏及关闭动画正常')
 

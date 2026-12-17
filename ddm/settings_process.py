@@ -174,7 +174,7 @@ class SettingsProcess(QObject):
         from PySide6.QtWidgets import QWidget
         if isinstance(self.parent(), QWidget):
             self.pending['owner_hwnd'] = int(self.parent().window().winId())
-        if page is None:
+        if page is None and settings.get('settings_panel_motion') is not False:
             from . import motion
             from .settings_genie import button_center
             center = button_center(self.parent())

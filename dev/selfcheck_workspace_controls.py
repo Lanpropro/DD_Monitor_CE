@@ -56,6 +56,24 @@ class PanelMotionTests(unittest.TestCase):
         APP.sendPostedEvents(None, QEvent.DeferredDelete)
         settle()
 
+    def test_panel_preference_controls_all_profiles_and_interrupts_close(self):
+        self.host.settings = {'settings_panel_motion': False}
+        for kind in self.fx._PROFILES:
+            with self.subTest(kind=kind):
+                self.fx.show_panel(self.panel, self.anchor, kind)
+                self.assertTrue(self.panel.isVisible())
+                self.assertIsNone(self.fx._Surface.active)
+                self.assertEqual(self.panel.windowOpacity(), 1.)
+                self.panel.hide()
+                self.assertIsNone(self.fx._Surface.active)
+        self.host.settings['settings_panel_motion'] = True
+        self.fx.show_panel(self.panel, self.anchor, 'monitor')
+        self.assertIsNotNone(self.fx._Surface.active)
+        self.host.settings['settings_panel_motion'] = False
+        self.panel.hide()
+        self.assertIsNone(self.fx._Surface.active)
+        self.assertEqual(self.panel.windowOpacity(), 1.)
+
     def test_profiles_keep_real_popup_geometry_and_input(self):
         for kind, up, down in (('layout', 200, 160), ('functions', 160, 120), ('notifications', 180, 140),
                                ('monitor', 180, 140), ('add', 160, 120), ('remove', 160, 120),

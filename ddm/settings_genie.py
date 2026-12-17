@@ -212,7 +212,7 @@ class SettingsGenie(QObject):
 
     @classmethod
     def attach(cls, dialog, center, *, started=None):
-        if center and dialog.updatesEnabled() and motion.enabled():
+        if center and dialog.updatesEnabled() and dialog.property('settings_panel_motion') and motion.enabled():
             origin = QPoint(*center)
             if dialog.screen().geometry().contains(origin):
                 dialog.installEventFilter(cls(dialog, origin, started))
@@ -272,7 +272,7 @@ class SettingsGenie(QObject):
     def _close(self):
         # Capture while the controls are available. Wait for Hide to show it.
         dialog = self.parent()
-        if dialog.isVisible() and dialog.windowOpacity() and motion.enabled():
+        if dialog.isVisible() and dialog.windowOpacity() and dialog.property('settings_panel_motion') and motion.enabled():
             self.closing = self._capture()
             if self.closing is not None and QApplication.platformName() == 'windows':
                 try:

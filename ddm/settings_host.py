@@ -28,6 +28,7 @@ class SettingsHost(QObject):
         apply_properties(self.stack, self.dialog.settings())
         self.embedded = False
         self.pending_search = None
+        self.pending_direction = 0
         self.embedded_parent = None
         self.pending_apply = None
         self.recording_settings_entry = None
@@ -119,6 +120,11 @@ class SettingsHost(QObject):
             self.dialog.nav.setCurrentRow(message['index'])
             self.stack.finish_transition()
             self.stack.layout().activate()
+            direction = message.get('direction', 0)
+            if self.stack.isVisible():
+                self.stack.reveal_page(direction)
+            else:
+                self.pending_direction = direction
             self.stack.repaint()
             self.client._send({'kind': 'host-ready', 'hwnd': int(self.stack.winId()),
                                'index': message['index'], 'request': message['request']})
@@ -149,8 +155,13 @@ class SettingsHost(QObject):
             if self.pending_search is not None:
                 self.dialog._reveal_search_result(*self.pending_search)
                 self.pending_search = None
+            else:
+                self.stack.reveal_page(self.pending_direction)
+            self.pending_direction = 0
             self.client._send({'kind': 'host-shown'})
         elif kind == 'host-hidden':
+            self.stack.finish_transition()
+            self.pending_direction = 0
             self.pending_search = None
             self.dialog.nav.setCurrentRow(-1)
         elif kind == 'host-flush':

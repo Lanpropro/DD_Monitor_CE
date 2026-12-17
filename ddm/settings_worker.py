@@ -186,8 +186,6 @@ def run_worker():
         def _on_page_changed(self, index):
             if index not in host_api.HOST_PAGES:
                 super()._on_page_changed(index)
-                if self.host_container is not None:
-                    self.stack.finish_transition()  # Native child windows cannot use opacity effects.
                 if self.host_requested:
                     send({'kind': 'host-hidden'})
                 return
@@ -206,11 +204,12 @@ def run_worker():
                 label = QLabel('正在加载设置…')
                 label.setAlignment(Qt.AlignCenter)
                 layout.addWidget(label)
-            self.stack.setCurrentIndex(index)
+            direction = self.stack.show_page(index)
             self.confirm_button.hide()
             self.reset_button.hide()
             self.reset_button.setText('恢复本页默认')
             send({'kind': 'host-page', 'index': index, 'request': self.host_request,
+                  'direction': direction if QApplication.mouseButtons() else 0,
                   'parent_hwnd': int(self.winId()),
                   'screen_origin': self.screen().geometry().topLeft().toTuple(),
                   'settings': self.settings(), 'shortcuts': self.shortcuts()})
@@ -328,7 +327,7 @@ def run_worker():
             dialog.ensurePolished()
             dialog.layout().activate()
             self.prepared = snapshot, dialog
-            if dialog.property('settings_glass_enabled'):
+            if dialog.property('settings_panel_motion') and dialog.property('settings_glass_enabled'):
                 from .settings_genie_glass import warm
                 warm()
 

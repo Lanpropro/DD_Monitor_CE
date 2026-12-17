@@ -204,6 +204,11 @@ class SettingsGenieTests(unittest.TestCase):
         client = SettingsProcess(host)
         button = host.sidebar.settings_button
         with patch.object(client, 'warm'), patch('ddm.dock_feedback.attach') as feedback:
+            client.open({'settings_panel_motion': False}, {})
+            feedback.assert_not_called()
+            self.assertNotIn('settings_origin', client.pending)
+            self.assertFalse(client._opening)
+            client.dismiss()
             client.open({}, {})
             self.assertTrue(client._opening)
             self.assertIsNone(_Sheet.active)
@@ -476,6 +481,24 @@ class SettingsGenieTests(unittest.TestCase):
             self.assertLess(max(b - a for a, b in zip(xs, xs[1:])), .05 * (xs[-1] - xs[0]))
         self.assertEqual(_edge(.18, 0, origin, target), _edge(0, 0, origin, target))
         self.assertGreater(_edge(.18, 1, origin, target)[0], _edge(0, 1, origin, target)[0])
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_panel_preference_skips_genie_and_applies_before_close(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        self.dialog.set_material({'settings_panel_motion': False})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.assertIsNone(self.dialog.findChild(SettingsGenie))
+        self.dialog.set_material({'settings_panel_motion': True})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        sheet.animation.setCurrentTime(sheet.animation.duration())
+        self.dialog.nav.setCurrentRow(1)
+        self.dialog.appearance_page.material_editor.controls['settings_panel_motion'].click()
+        self.assertFalse(self.dialog.property('settings_panel_motion'))
+        self.dialog.reject()
+        self.assertIsNone(_Sheet.active)
 
     def test_hidden_gear_and_reduced_motion_skip_animation(self):
         from ddm.settings_genie import SettingsGenie, _Sheet, button_center
@@ -932,7 +955,11 @@ class SettingsLayoutTests(unittest.TestCase):
                                         settings_glass_opacity=-10, settings_no_shadows=None)),
                          {**DEFAULTS, 'settings_glass_blur': 40, 'settings_glass_opacity': 0})
         editor = self.page(1).material_editor
-        self.assertEqual(set(editor.controls), {'settings_no_shadows', 'settings_glass_enabled', 'settings_segment_motion'})
+        self.assertEqual(set(editor.controls), {'settings_no_shadows', 'settings_glass_enabled',
+                                                'settings_segment_motion', 'settings_panel_motion'})
+        self.assertTrue(normalize({'settings_panel_motion': 'false'})['settings_panel_motion'])
+        self.assertTrue(editor.controls['settings_panel_motion'].isChecked())
+        editor.controls['settings_panel_motion'].click()
         editor.controls['settings_no_shadows'].setChecked(True)
         self.assertTrue(self.dialog.property('settings_no_shadows'))
         self.assertFalse(self.dialog.property('settings_glass_enabled'))
