@@ -88,6 +88,17 @@ class _GalleryDelegate(QStyledItemDelegate):
                 triangle.lineTo(center + QPointF(-2.5, 4.5))
                 painter.setBrush(Qt.white)
                 painter.drawPath(triangle)
+
+                font = painter.font()
+                font.setPixelSize(11)
+                font.setBold(True)
+                painter.setFont(font)
+                badge = QRectF(rect.left() + 6, rect.top() + 6,
+                               painter.fontMetrics().horizontalAdvance(kind) + 12, 18)
+                painter.setBrush(QColor(0, 0, 0, 165))
+                painter.drawRoundedRect(badge, 5, 5)
+                painter.setPen(Qt.white)
+                painter.drawText(badge, Qt.AlignCenter, kind)
         painter.setBrush(Qt.NoBrush)
         if selected or option.state & QStyle.State_MouseOver:
             painter.setPen(QPen(theme.qcolor(theme.ACCENT if selected else theme.BORDER), 2))
