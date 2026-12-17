@@ -171,10 +171,46 @@ def check_bilibili_palette(panel):
     handler._on_danmaku(client, DanmakuMessage.from_command(info))
     assert events[-1]['medal']['level'] == '1'
 
+    # The worn medal can come from a different room. Only info[7] describes
+    # the sender's fleet membership in the room delivering this message.
+    raw_medal.update(ruid=123, guard_level=1)
+    info[0][15]['user']['medal'] = raw_medal
+    client.room_owner_uid = 123
+    badges = []
+    for privilege in (0, 3, '2', 1):
+        info[7] = privilege
+        handler._on_danmaku(client, DanmakuMessage.from_command(info))
+        medal = events[-1]['medal']
+        assert medal.get('bili_guard_level', 0) == int(privilege)
+        previous = set(panel._images)
+        panel.add_event(events[-1])
+        if privilege:
+            key, = set(panel._images) - previous
+        else:
+            assert set(panel._images) == previous
+            key = neutral
+        badges.append(panel._images[key].toImage())
+    plain, captain, admiral, governor = badges
+    assert all(b.height() == plain.height() and b.width() > plain.width() for b in badges[1:])
+    assert captain != admiral and admiral != governor and captain != governor
+    client.room_owner_uid = 456
+    for privilege in (0, None, True, -1, 4, 'broken'):
+        info[7] = privilege
+        handler._on_danmaku(client, DanmakuMessage.from_command(info))
+        assert 'bili_guard_level' not in events[-1]['medal']
+        assert panel._medal_html(events[-1]['medal']) == panel._medal_html(dict(medal, bili_guard_level=0))
+    info[7] = 3
+    raw_medal['is_light'] = 0
+    handler._on_danmaku(client, DanmakuMessage.from_command(info))
+    assert events[-1]['medal'] == {}
+
     del info[0][15]['user']['medal']
     handler._on_danmaku(client, DanmakuMessage.from_command(info))
     assert events[-1]['medal'] == {}
     del info[0][15]['user']
+    handler._on_danmaku(client, DanmakuMessage.from_command(info))
+    assert events[-1]['medal']['bili_guard_level'] == 3
+    info[7] = 0
     handler._on_danmaku(client, DanmakuMessage.from_command(info))
     assert events[-1]['medal'] == {'name': '旧牌', 'level': '9', 'color': '#185f48'}
 
