@@ -56,6 +56,18 @@ def check_alignment(image, badge, dpr, label):
     assert max(map(abs, offsets)) <= dpr, (label, offsets, dpr)
 
 
+def check_level_alignment():
+    for dpr in (1, 1.25, 1.5, 1.75, 2):
+        for size in (13, 15, 17, 20, 21):
+            for level in ('1', '23', '18', '12', '36', '1000'):
+                # Isolate the digits so the medal name cannot hide a vertical offset.
+                image = _medal_chip('', level, '#105595', size, dpr=dpr).toImage()
+                rows = [y for y in range(image.height())
+                        if any(image.pixelColor(x, y).red() > 200 for x in range(image.width()))]
+                top, bottom = rows[0], image.height() - 1 - rows[-1]
+                assert abs(top - bottom) <= 1, (level, size, dpr, top, bottom)
+
+
 def check_yahei_alignment(app):
     if sys.platform != 'win32':
         return
@@ -190,6 +202,7 @@ def main():
     if args.offscreen:
         assert app.platformName() == 'offscreen'
     theme.apply('dark')
+    check_level_alignment()
     panel = DanmakuPanel()
     panel.setAttribute(Qt.WA_ShowWithoutActivating)
     panel.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
