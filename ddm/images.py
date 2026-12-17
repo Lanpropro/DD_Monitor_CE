@@ -236,9 +236,15 @@ def _prepare_avatar(pixmap):
     return pixmap
 
 
-def _compact_avatar(pixmap, path, stamp, room=None):
+def _prepare_cached_avatar(pixmap):
     prepared = _prepare_avatar(pixmap)
-    if prepared.cacheKey() != pixmap.cacheKey() or not pixmap.toImage().text(_AVATAR_STORAGE_KEY):
+    needs_write = prepared.cacheKey() != pixmap.cacheKey() or not pixmap.toImage().text(_AVATAR_STORAGE_KEY)
+    return prepared, needs_write
+
+
+def _compact_avatar(pixmap, path, stamp, room=None):
+    prepared, needs_write = _prepare_cached_avatar(pixmap)
+    if needs_write:
         _store_image(prepared, path, 'avatars', stamp, room)
     return prepared
 
