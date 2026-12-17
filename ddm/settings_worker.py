@@ -185,6 +185,7 @@ def run_worker():
 
         def _on_page_changed(self, index):
             if index not in host_api.HOST_PAGES:
+                self.stack.setAttribute(Qt.WA_TransparentForMouseEvents, False)
                 super()._on_page_changed(index)
                 if self.host_requested:
                     send({'kind': 'host-hidden'})
@@ -196,28 +197,40 @@ def run_worker():
                         lambda _screen: QTimer.singleShot(0, self, self._publish_host_screen))
                 self.host_requested = True
             self.stack.finish_transition()
-            # The shared native window still contains the previous host page.
             self.host_request += 1
-            placeholder = self.stack.widget(index)
-            if placeholder.layout() is None:
-                layout = QVBoxLayout(placeholder)
-                label = QLabel('正在加载设置…')
-                label.setAlignment(Qt.AlignCenter)
-                layout.addWidget(label)
-            direction = self.stack.show_page(index)
+            direction = self.stack.select_direction(index)
+            if self.isVisible():
+                # Keep the last frame until the requested page can replace it.
+                self.stack.setAttribute(Qt.WA_TransparentForMouseEvents)
+            else:
+                # Direct launches have no previous frame.
+                placeholder = self.stack.widget(index)
+                if placeholder.layout() is None:
+                    layout = QVBoxLayout(placeholder)
+                    label = QLabel('正在加载设置…')
+                    label.setAlignment(Qt.AlignCenter)
+                    layout.addWidget(label)
+                self.stack.setCurrentIndex(index)
             self.confirm_button.hide()
             self.reset_button.hide()
             self.reset_button.setText('恢复本页默认')
+            if self.host_container is None:
+                payload = {'settings': self.settings(), 'shortcuts': self.shortcuts()}
+            else:
+                # The attached host already owns its controls. Avoid collecting values
+                # from every visited page just to switch the visible one.
+                from .settings_material import properties
+                payload = {'settings': {**properties(self),
+                                        'settings_wheel_speed': self.property('settings_wheel_speed')}}
             send({'kind': 'host-page', 'index': index, 'request': self.host_request,
                   'direction': direction if QApplication.mouseButtons() else 0,
+                  'size': [self.stack.width(), self.stack.height()],
                   'parent_hwnd': int(self.winId()),
-                  'screen_origin': self.screen().geometry().topLeft().toTuple(),
-                  'settings': self.settings(), 'shortcuts': self.shortcuts()})
+                  'screen_origin': self.screen().geometry().topLeft().toTuple(), **payload})
 
-        def embed_host(self, hwnd, index, request):
+        def embed_host(self, hwnd, index, request, *, attach=False):
             if request != self.host_request or self.nav.currentRow() != index:
                 return
-            attached = False
             if self.host_container is None:
                 self.foreign = QWindow.fromWinId(hwnd)
                 if self.foreign is None:
@@ -229,13 +242,14 @@ def run_worker():
                     self.wheel_bridge = EmbeddedSettingsWheel(self.host_container,
                         lambda values: send({'kind': 'host-wheel', 'wheel': values}))
                 self.stack.addWidget(self.host_container)
-                attached = True
             self.stack.setCurrentWidget(self.host_container)
+            self.stack.setAttribute(Qt.WA_TransparentForMouseEvents, False)
             self.stack.layout().activate()
             self.confirm_button.setText(self.host_action_text)
             self.confirm_button.setVisible(self.host_action_visible)
-            if attached:
-                send({'kind': 'host-attached', 'size': [self.host_container.width(), self.host_container.height()]})
+            if attach:
+                send({'kind': 'host-attached', 'request': request,
+                      'size': [self.host_container.width(), self.host_container.height()]})
             if app.platformName() == 'windows':
                 self._publish_host_screen()
 
@@ -351,7 +365,8 @@ def run_worker():
                     self.dialog.reject()
                 app.quit()
             elif kind == 'host-ready' and self.dialog is not None:
-                self.dialog.embed_host(message['hwnd'], message['index'], message['request'])
+                self.dialog.embed_host(message['hwnd'], message['index'], message['request'],
+                                       attach=message['attach'])
             elif kind == 'host-shown' and self.dialog is not None:
                 self.dialog.host_surface_ready = True
             elif kind == 'host-flushed' and self.dialog is not None:
@@ -382,7 +397,8 @@ def run_worker():
                 self.dialog.host_action_visible = message.get('action_visible', False)
                 self.dialog.host_action_text = message['save_text']
                 self.dialog.confirm_button.setVisible(self.dialog.host_action_visible and
-                                                      self.dialog.stack.currentWidget() is self.dialog.host_container)
+                                                      self.dialog.stack.currentWidget() is self.dialog.host_container and
+                                                      not self.dialog.stack.testAttribute(Qt.WA_TransparentForMouseEvents))
                 self.dialog.confirm_button.setEnabled(message['save_enabled'])
                 self.dialog.confirm_button.setText(message['save_text'])
                 for key, active in message['marks'].items():

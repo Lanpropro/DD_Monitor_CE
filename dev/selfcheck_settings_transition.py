@@ -88,6 +88,35 @@ def check_transition(app):
     print('PASS: 页面内容在动画期间重复绘制 0 次；切页、缩放、隐藏及关闭动画正常')
 
 
+def check_first_layout(app):
+    from ddm.settings_layout import SettingsColumns
+    dialog = SettingsDialog(config.DEFAULT_SETTINGS, {}, preview=True)
+    dialog.set_host_layout(False, (0, 0, 1600, 1000))
+    dialog.resize(1200, 800)
+    dialog.show()
+    app.processEvents()
+    with patch.object(motion, 'enabled', return_value=True):
+        for key in ('appearance', 'recording', 'playback', 'wall', 'notifications'):
+            index = dialog.PAGE_INDEX[key]
+            page = dialog._page(index)
+            dialog.stack.show_page(index, animate=True)
+            grids = [grid for grid in page.findChildren(SettingsColumns) if grid.isVisible()]
+            assert grids and grids[0].columns == 2, key
+            def positions():
+                return [[card.geometry().getRect()[:3] for _, card, _ in grid.entries] for grid in grids]
+            first = positions()
+            dialog.stack.grab()
+            dialog.stack.finish_transition()
+            for _ in range(5):
+                app.processEvents()
+            assert first == positions(), (key, first, positions())
+        dialog.set_material({'settings_card_layout': 'vertical'})
+        dialog.stack.show_page(dialog.PAGE_INDEX['appearance'], animate=True)
+        assert dialog.appearance_page.sections.columns == 1
+    dialog.reject()
+    print('PASS: 首帧与最终卡片位置一致，保留单列偏好')
+
+
 def check_recording_scroll(app):
     dialog = SettingsDialog(config.DEFAULT_SETTINGS, {})
     dialog.show()
@@ -120,4 +149,5 @@ if __name__ == '__main__':
     app = QApplication([])
     app.setStyleSheet(theme.qss())
     check_transition(app)
+    check_first_layout(app)
     check_recording_scroll(app)

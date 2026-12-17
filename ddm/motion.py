@@ -338,24 +338,29 @@ class SettingsStack(QStackedWidget):
             self._effect = None
             page.setGraphicsEffect(None)
 
-    def show_page(self, index: int, animate=False):
-        # The five hosted pages share a single extra native container in the worker.
+    def select_direction(self, index):
+        # A host request selects a category before its native page is ready.
         direction = 1 if index > self._page_index else -1
         self._page_index = index
+        return direction
+
+    def show_page(self, index: int, animate=False):
+        direction = self.select_direction(index)
         if index == self.currentIndex():
-            return 0
+            return
         start = self._effect.opacity() if self._effect is not None else .75
         self.finish_transition()
         self.setCurrentIndex(index)
         if animate:
             self.reveal_page(direction, start)
-        return direction
 
     def reveal_page(self, direction, start=.75):
         self.finish_transition()
         page = self.currentWidget()
         if not direction or not self.isVisible() or not enabled() or page.graphicsEffect() is not None:
             return
+        from .settings_layout import settle_page_columns
+        settle_page_columns(page)
         # Apply only to the actual page. Never composite the foreign HWND or its siblings.
         self._effect = PageRevealEffect(page, direction)
         self._effect.setOpacity(start)

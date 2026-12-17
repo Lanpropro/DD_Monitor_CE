@@ -243,6 +243,7 @@ def child(action):
                     self.reject()
                 return
             previous = self.nav.currentRow()
+            previous_content = self.stack.currentWidget()
             if action == 'embed-search':
                 self._open_search_result(index, '控制栏', '非全屏时自动收起控制栏')
             elif action == 'embed-storage' and index == PAGE_INDEX['storage']:
@@ -259,12 +260,14 @@ def child(action):
                     assert self.stack._effect.direction == -1
             else:
                 self.nav.setCurrentRow(index)
-            if action == 'embed-footer' and index in settings_process.HOST_PAGES and index != previous:
-                assert self.stack.currentIndex() == index
+            if action in ('embed-footer', 'embed-appearance') and index in settings_process.HOST_PAGES:
+                from PySide6.QtCore import Qt
+                assert self.stack.currentWidget() is previous_content, 'Loading page flashed before ready'
+                assert self.stack.testAttribute(Qt.WA_TransparentForMouseEvents)
                 if self.host_container is not None:
-                    assert not self.host_container.isVisible(), 'Previous host page leaked before ready'
                     self.embed_host(int(self.foreign.winId()), index, self.host_request - 1)
-                    assert not self.host_container.isVisible(), 'Stale host reply exposed a previous page'
+                    assert self.stack.currentWidget() is previous_content
+                    assert self.stack.testAttribute(Qt.WA_TransparentForMouseEvents), 'Stale reply unlocked input'
             if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
                 control = self.general_page.interface.wheel_speed
                 control.setCurrentIndex(control.findData(3))
@@ -279,11 +282,14 @@ def child(action):
                 self.move(self.x() + 9, self.y() + 7)
                 self.resize(self.width() + 8, self.height() + 4)
             def observed():
+                from PySide6.QtCore import Qt
                 if (self.host_container is None or not self.host_surface_ready or
-                        (index in settings_process.HOST_PAGES and not self.host_container.isVisible())):
+                        (index in settings_process.HOST_PAGES and (not self.host_container.isVisible()
+                         or self.stack.testAttribute(Qt.WA_TransparentForMouseEvents)))):
                     QTimer.singleShot(25, self, observed)
                     return
                 assert int(self.winId()) == self.shell_hwnd and self.isVisible() and self.isEnabled()
+                assert not self.stack.testAttribute(Qt.WA_TransparentForMouseEvents)
                 assert self.nav.currentRow() == index
                 assert self.general_page.volume_slider.value() == 17
                 if action == 'embed-appearance' and index == PAGE_INDEX['general']:
@@ -942,6 +948,9 @@ def check_host_application(app, action='save', *, installed_controls=False):
             directions = []
 
             def record_transition(message):
+                if message['kind'] == 'host-page' and directions:
+                    assert 'shortcuts' not in message and 'default_volume' not in message['settings']
+                    assert 'settings_card_layout' in message['settings']
                 if message['kind'] in ('host-page', 'host-attached'):
                     effect = window._settings_host.stack._effect
                     if effect is not None:
