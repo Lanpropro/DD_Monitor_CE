@@ -8,7 +8,6 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStyle, QStyleOp
 from shiboken6 import isValid
 
 from . import theme
-from .free_layout_zoom import is_wall_covered
 from .playback_controls import ReplayLatestButton
 from .player import TilePlayer
 from .ui import SettingsSlider
@@ -170,8 +169,7 @@ class TileReplayView(QObject):
 
     def sync_audio(self):
         if self.in_history:
-            tile = self.tile
-            self.player.sync_audio(int(tile.volume), tile.muted or is_wall_covered(tile), int(tile.audio_channel))
+            self.player.sync_audio(int(self.tile.volume), self.tile.muted, int(self.tile.audio_channel))
 
     def eventFilter(self, watched, event):
         if event.type() in (QEvent.Move, QEvent.Resize, QEvent.Hide):

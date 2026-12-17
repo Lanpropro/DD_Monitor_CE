@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QDialog
 from shiboken6 import isValid
 
 from .danmaku_sources import is_live_danmaku_source
-from .free_layout_zoom import is_wall_covered
 from .recording import RecordingManager, RecordingSession, ffmpeg_path
 from .toolbar_panel import ToolbarPanel
 from .wall_replay_dialog import ReplaySelection
@@ -216,8 +215,7 @@ class WallReplay(QObject):
             source.room = dict(tile.room)
             session = self.recorder.sessions.get(source)
             if view := self._reviews.get(room_id):
-                if (view.tile is not tile or tile.property('pictureInPicture')
-                        or (tile.isHidden() and not is_wall_covered(tile))):
+                if view.tile is not tile or tile.property('pictureInPicture') or tile.isHidden():
                     self._close_review(room_id)
                 else:
                     clips = self._review_clips(session, view.snapshot.clips)

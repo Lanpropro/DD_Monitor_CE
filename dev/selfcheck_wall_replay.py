@@ -15,7 +15,6 @@ from PySide6.QtWidgets import QLineEdit
 from PySide6.QtTest import QTest
 
 from ddm import theme
-from ddm.free_layout_adjust import Zoom
 from ddm.player import EMBEDDED_OPTIONS, TilePlayer, mpv
 from ddm.plugin_controls import TileControl
 from ddm.recording import ffmpeg_path
@@ -436,22 +435,6 @@ class WallReplayTests(unittest.TestCase):
 
             tile.pause_button.click()
             self.assertTrue(view.player.paused)
-            # A temporary cover must not stop a review or leak audio before the next poll.
-            tile.set_muted(False)
-            view.sync_audio()
-            zoom = window.wall._border_interaction.zoom
-            zoom.layers[1] = Zoom((0, 0, 1000, 1000), frozenset({0}), ())
-            zoom.sync({0: tile})
-            self.assertTrue(tile.isHidden())
-            self.assertTrue(view.player.muted)
-            replay.sync()
-            self.assertIs(tile._replay_view, view)
-            self.assertTrue(view.player.muted)
-            zoom.layers.clear()
-            zoom.sync({0: tile})
-            self.assertFalse(view.player.muted)
-            self.assertTrue(view.player.paused)
-            live.set_replay_muted.assert_called_once_with(True)
             before = view.player.playback_timing()[0]
             end = view.slider.maximum()
             loaded = view._media

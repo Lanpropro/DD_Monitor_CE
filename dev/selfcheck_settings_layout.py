@@ -662,14 +662,13 @@ class SettingsLayoutTests(unittest.TestCase):
         self.page('wall')
         self.assertTrue(page.wall.sections.section('display').isAncestorOf(outer))
         self.assertTrue(page.wall.sections.section('display').isAncestorOf(seamless))
-        for key, section in (('pane_danmaku_follows_room', 'exchange'), ('free_layout_zoom_keep_ratio', 'custom')):
-            switch = page._checks[key]
-            self.assertTrue(page.wall.sections.section(section).isAncestorOf(switch))
-            self.assertTrue(switch.isChecked())
-            switch.click()
-            self.assertFalse(page.values()[key])
-            page.reset('wall')
-            self.assertTrue(switch.isChecked())
+        switch = page._checks['pane_danmaku_follows_room']
+        self.assertTrue(page.wall.sections.section('exchange').isAncestorOf(switch))
+        self.assertTrue(switch.isChecked())
+        switch.click()
+        self.assertFalse(page.values()['pane_danmaku_follows_room'])
+        page.reset('wall')
+        self.assertTrue(switch.isChecked())
         self.assertTrue(seamless.isVisible())
         seamless.click()
         self.assertTrue(self.dialog.settings()['wall_seamless'])

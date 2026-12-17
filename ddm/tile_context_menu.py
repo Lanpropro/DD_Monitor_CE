@@ -24,22 +24,6 @@ class TileContextMenu:
         if self.screenshot is not None:
             self.screenshot.capture()
 
-    def add_layout_action(self, menu):
-        tile = self.host
-        wall = tile.parentWidget()
-        if (not getattr(wall, 'free_page', None) or wall._border_interaction.drawing_active
-                or wall.fullscreen_tile is not None or wall.picture_in_picture_tiles is not None):
-            return
-
-        def edit():
-            from .free_layout_editor import FreeLayoutEditor
-            if wall.free_page and tile in wall.tiles:
-                editor = FreeLayoutEditor.open_on_wall(wall.window(), live=True)
-                if editor is not None:
-                    editor.sync(wall.tiles.index(tile))
-
-        menu.addAction('继续编辑自由布局', lambda: QTimer.singleShot(0, tile, edit)).setData('edit_free_layout')
-
     def build_menu(self, *, menu_type, float_position=None) -> QMenu:
         QMenu = menu_type
         """右键菜单：音量滑条 + 画质 + 声道 + 常规操作。"""
@@ -133,7 +117,6 @@ class TileContextMenu:
         if not independent:
             menu.addSeparator()
             if not (host.property("pictureInPicture") or host.property("fullscreen")):
-                self.add_layout_action(menu)
                 menu.addAction("切换为弹幕", host.paneEditRequested.emit).setData('switch_danmaku')
             menu.addAction("关闭这一路", lambda: host.closeRequested.emit(host.room)).setData('close')
         from .tile_menu import OPEN_ROOM_BROWSER, arrange_menu, menu_choices
