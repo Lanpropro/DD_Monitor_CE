@@ -224,6 +224,9 @@ class BackgroundLayer(QWidget):
                 or not self._window.isVisible() or self._window.isMinimized()
                 or self.error or not frame.isValid()):
             return
+        if not self.video_enabled:
+            # Hold the first delivered frame even when the worker is still busy.
+            self.player.pause()
         covered = self.video_enabled and self._covered_by_video()
         if covered:
             self._awaiting_paint = False
@@ -279,8 +282,6 @@ class BackgroundLayer(QWidget):
         if not image.isNull():
             self.image = image
             self._prepared_for, self._prepared = target, prepared
-            if not self.video_enabled:
-                self.player.pause()
             # Layout may have changed while the worker was composing.
             region = QRegion() if self._covered_by_video() else self.visibleRegion()
             if not region.isEmpty():
@@ -294,6 +295,8 @@ class BackgroundLayer(QWidget):
                     and QGuiApplication.platformName() == 'windows'):
                 self._start_gpu()
             self.frameReady.emit()
+        elif not self.video_enabled:
+            self._visibility()  # A failed conversion needs another frame.
         if not self._awaiting_paint:
             self._convert_latest()
 

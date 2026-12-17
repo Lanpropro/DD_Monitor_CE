@@ -166,6 +166,14 @@ def check_frame_conversion(app):
         assert layer.image == image
         wait_for(lambda: layer.image == newest and not layer._frame_pending)
         dropped.toImage.assert_not_called()
+
+        layer.image = None
+        layer.video_enabled = False
+        layer.player.pause = Mock()
+        layer._frame(frame)
+        layer.player.pause.assert_called_once()
+        assert layer.image is None, 'Static playback must pause before conversion completes'
+        wait_for(lambda: layer.image == image)
     finally:
         release.set()
         layer._frame_pool.waitForDone()
