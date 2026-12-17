@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import time
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QRect, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QProcess, QProcessEnvironment, QRect, Qt, QTimer, Signal
 
 PREFIX = 'DDM_SETTINGS:'
 from .settings_pages import PAGE_INDEX
@@ -92,6 +92,7 @@ class SettingsProcess(QObject):
         self.ready = self.visible = self.closing = False
         self.pending = None
         self._focus_serial = 0
+        self._opening = None
         self.current_page = None
         self.worker_pid = None
         self.window_hwnd = 0
@@ -138,6 +139,7 @@ class SettingsProcess(QObject):
         if self.pending is not None:
             if page is not None:
                 self.pending['page'] = page
+                self._end_opening()
             return True
         # A newer request wins even when the controller opens it locally.
         self._focus_serial += 1
@@ -156,15 +158,17 @@ class SettingsProcess(QObject):
             key: settings.get(key, value) for key, value in DEFAULT_SETTINGS.items()},
             'shortcuts': dict(shortcuts), 'page': page}
         self.pending['guide_progress'] = guide_progress(self.parent())
-        if page is None:
-            from .settings_genie import button_center
-            self.pending['settings_origin'] = button_center(self.parent())
         self.pending['sc_preview_context'] = sc_preview_context or {}
         self.pending.update(host_layout_context(self.parent()))
         self.pending['streamer_rooms'] = streamer_rooms or {}
         from PySide6.QtWidgets import QWidget
         if isinstance(self.parent(), QWidget):
             self.pending['owner_hwnd'] = int(self.parent().window().winId())
+        if page is None:
+            from .settings_genie import start_opening
+            self._opening = start_opening(self.parent(), self.pending)
+            if self._opening is not None:
+                self.parent().installEventFilter(self)
         if self.ready:
             self._open_pending()
         else:
@@ -173,7 +177,27 @@ class SettingsProcess(QObject):
     def _send(self, message):
         self.process.write((json.dumps(message) + '\n').encode('utf-8'))
 
+    def eventFilter(self, watched, event):
+        if (self._opening is not None and event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress)
+                and event.key() == Qt.Key_Escape):
+            if event.type() == QEvent.ShortcutOverride:
+                event.accept()  # The host also binds Esc to exit fullscreen.
+            else:
+                self.dismiss()
+            return True
+        return False
+
+    def _end_opening(self, *, reverse=False):
+        sheet, self._opening = self._opening, None
+        if sheet is not None:
+            self.parent().removeEventFilter(self)
+            if reverse:
+                sheet.play(sheet.progress, 0.)
+            else:
+                sheet.finish()
+
     def dismiss(self):
+        self._end_opening(reverse=True)
         self.pending = None
         if self.visible and not self.closing:
             self._send({'kind': 'host-cancel'})
@@ -249,7 +273,10 @@ class SettingsProcess(QObject):
                 self.hostRequest.emit(message)
             elif kind == 'focus-missed' and not self.closing and message['serial'] == self._focus_serial:
                 self.reopenRequested.emit(message['page'])
+            elif kind == 'settings-revealed':
+                self._end_opening()
             elif kind == 'result':
+                self._end_opening(reverse=True)
                 started = _save_trace('host.result.received')
                 self.visible = False
                 self.current_page = None
@@ -284,6 +311,7 @@ class SettingsProcess(QObject):
             self._finished()
 
     def _finished(self, *_args):
+        self._end_opening()
         self.start_timer.stop()
         self.kill_timer.stop()
         was_visible = self.visible
@@ -300,6 +328,7 @@ class SettingsProcess(QObject):
             self.failed.emit(self.process.errorString())
 
     def stop(self):
+        self._end_opening()
         self.closing = True
         if sys.platform == 'win32' and self.window_hwnd and self.worker_pid:
             import ctypes

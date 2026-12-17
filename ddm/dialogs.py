@@ -97,11 +97,20 @@ class SettingsDialog(SettingsWindow):
         else:
             self.stack = SettingsStack()
         self.stack.setObjectName("SettingsStack")
+        # Install the scroll area before populating it to avoid reparenting
+        # the entire settings tree through the stack and content layout.
+        right.addWidget(self.stack, 1)
+        self.general_scroll = QScrollArea()
+        self.general_scroll.setFrameShape(QFrame.NoFrame)
+        self.general_scroll.setWidgetResizable(True)
+        self.general_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.stack.addWidget(self.general_scroll)
         if hosted:
             from .settings_host_general import HostedGeneralPage
             self.general_page = HostedGeneralPage(settings)
         else:
-            self.general_page = GeneralSettingsPage(settings, streamer_rooms=streamer_rooms)
+            self.general_page = GeneralSettingsPage(settings, self.general_scroll.viewport(),
+                                                    streamer_rooms=streamer_rooms)
             viewing = self.general_page.viewing_options
             viewing.medalsRequested.connect(self.medalsRequested)
             self.medalsReady.connect(viewing.medalsReady)
@@ -144,15 +153,9 @@ class SettingsDialog(SettingsWindow):
             # update/download workers or reading an installation result.
             self._page_factories[PAGE_INDEX['plugins']] = QWidget
             self._page_factories[PAGE_INDEX['updates']] = QWidget
-        self.general_scroll = QScrollArea()
-        self.general_scroll.setFrameShape(QFrame.NoFrame)
-        self.general_scroll.setWidgetResizable(True)
-        self.general_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.general_scroll.setWidget(self.general_page)
-        self.stack.addWidget(self.general_scroll)
         for _index in range(len(self.PAGES) - 1):
             self.stack.addWidget(QWidget())
-        right.addWidget(self.stack, 1)
 
         from .settings_autosave import SettingsAutoSave
         self._auto_save_enabled = False

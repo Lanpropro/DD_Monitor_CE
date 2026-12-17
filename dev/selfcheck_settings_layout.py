@@ -50,11 +50,11 @@ class SettingsGenieTests(unittest.TestCase):
         sheet = _Sheet.active
         self.assertEqual(sheet.mapToGlobal(sheet.origin).toTuple(), self.origin)
         self.assertEqual(sheet.target.translated(sheet.pos()), self.dialog.geometry())
-        self.assertEqual(sheet.animation.duration(), 320)
+        self.assertEqual(sheet.animation.duration(), 280)
         sheet.animation.setCurrentTime(150)
         self.assertFalse(sheet.grab().isNull())
         self.assertEqual(self.dialog.windowOpacity(), 0)
-        sheet.animation.setCurrentTime(320)
+        sheet.animation.setCurrentTime(280)
         self.assertIsNone(_Sheet.active)
         self.assertEqual(self.dialog.windowOpacity(), 1)
         self.dialog.nav.setCurrentRow(self.dialog.PAGE_INDEX['danmaku'])
@@ -74,7 +74,7 @@ class SettingsGenieTests(unittest.TestCase):
         self.dialog.show()
         settle()
         sheet = _Sheet.active
-        sheet.animation.setCurrentTime(160)
+        sheet.animation.setCurrentTime(140)
         QTest.keyClick(self.dialog, Qt.Key_Escape)
         self.assertFalse(self.dialog.isVisible())
         self.assertEqual(sheet.animation.duration(), 120)
@@ -85,6 +85,76 @@ class SettingsGenieTests(unittest.TestCase):
         settle()
         self.assertIsNone(_Sheet.active)
         self.assertEqual(self.dialog.windowOpacity(), 1)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_host_starts_before_worker_ready_and_escape_cancels(self, _enabled):
+        from types import SimpleNamespace
+        from PySide6.QtGui import QKeySequence, QShortcut
+        from ddm.settings_genie import _Sheet
+        from ddm.settings_process import SettingsProcess
+        host = QWidget()
+        host.sidebar = SimpleNamespace(settings_button=QPushButton(host))
+        shortcut = QShortcut(QKeySequence('Esc'), host)
+        triggered = []
+        shortcut.activated.connect(lambda: triggered.append(True))
+        host.show()
+        host.activateWindow()
+        settle()
+        client = SettingsProcess(host)
+        with patch.object(client, 'warm'):
+            client.open({}, {})
+            sheet = _Sheet.active
+            self.assertEqual(sheet.mapToGlobal(sheet.origin).toTuple(), client.pending['settings_origin'])
+            self.assertIsNone(sheet.picture)
+            self.assertEqual(sheet.target.translated(sheet.pos()), self.dialog.geometry())
+            self.assertFalse(sheet.grab().isNull())
+            client.open({}, {})
+            self.assertIs(_Sheet.active, sheet)
+            sheet.animation.setCurrentTime(140)
+            QTest.keyClick(host, Qt.Key_Escape)
+            self.assertEqual(triggered, [])
+            self.assertIsNone(client.pending)
+            if host.isActiveWindow():
+                QTest.keyClick(host, Qt.Key_Escape)
+                self.assertEqual(triggered, [True])
+            self.assertEqual(sheet.animation.duration(), 120)
+            sheet.animation.setCurrentTime(120)
+            self.assertIsNone(_Sheet.active)
+            client.open({}, {}, page='general')
+            self.assertIsNone(_Sheet.active)
+            client.dismiss()
+            client.open({}, {})
+            client.stop()
+            self.assertIsNone(_Sheet.active)
+        host.close()
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_worker_reveals_live_controls_without_opening_snapshot(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        revealed = []
+        SettingsGenie.attach(self.dialog, self.origin, revealed=lambda: revealed.append(True))
+        self.dialog.show()
+        genie = self.dialog.findChild(SettingsGenie)
+        self.assertIsNone(_Sheet.active)
+        self.assertEqual(self.dialog.windowOpacity(), 0)
+        genie.fade.setCurrentTime(genie.fade.duration())
+        self.assertEqual(revealed, [True])
+        self.assertEqual(self.dialog.windowOpacity(), 1)
+        self.dialog.reject()
+        self.assertEqual(_Sheet.active.picture.size(), self.dialog.size())
+        self.assertEqual(_Sheet.active.picture.devicePixelRatio(), 1)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_worker_escape_during_reveal_leaves_reversal_to_host(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        revealed = []
+        SettingsGenie.attach(self.dialog, self.origin, revealed=lambda: revealed.append(True))
+        self.dialog.show()
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        settle()
+        self.assertFalse(self.dialog.isVisible())
+        self.assertEqual(revealed, [])
+        self.assertIsNone(_Sheet.active)
 
     def test_edge_starts_pinned_and_ends_at_actual_bounds(self):
         from PySide6.QtCore import QRect

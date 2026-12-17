@@ -380,7 +380,8 @@ def run_worker():
                 self.dialog = dialog
                 if message.get('settings_origin') and not message.get('page'):
                     from .settings_genie import SettingsGenie
-                    SettingsGenie.attach(dialog, message['settings_origin'])
+                    SettingsGenie.attach(dialog, message['settings_origin'],
+                                         revealed=lambda: send({'kind': 'settings-revealed'}))
                 dialog.finished.connect(self.finished)
                 send({'kind': 'window', 'hwnd': int(dialog.winId())})
                 from .settings_pages import SETTINGS_PAGES
