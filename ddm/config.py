@@ -104,6 +104,7 @@ DEFAULT_SETTINGS = {
     "keep_screen_awake": False,
     "wall_seamless": False,
     "wall_outer_seamless": False,
+    "in_tile_replacement": True,
     "video_fit": False,
     "inherit_custom_grid_layout": False,
     "show_custom_grid_drag_dashes": True,

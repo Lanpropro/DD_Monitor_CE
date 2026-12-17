@@ -149,7 +149,9 @@ class RoomCatalog:
         focus_on_close = None
         if target is not None:
             focus_on_close = target.replace_room_button if self._replacement_room is not None else target.add_room_button
+        local = self._replacement_room is not None and host.settings.get('in_tile_replacement', True)
         self._add_panel.open(can_choose_followed=target is not None,
+                             replacement_tile=target if local else None,
                              replacing=self._replacement_room is not None,
                              focus_on_close=focus_on_close)
 

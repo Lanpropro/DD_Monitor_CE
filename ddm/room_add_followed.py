@@ -78,6 +78,8 @@ class _FollowedRoomsModel(QAbstractTableModel):
 
 
 class _FollowedRoomDelegate(QStyledItemDelegate):
+    avatar_size = 28
+
     def paint(self, painter, option, index):
         entry = index.model().entry(index)
         if entry is None:
@@ -95,8 +97,7 @@ class _FollowedRoomDelegate(QStyledItemDelegate):
             self._paint_card(painter, option, entry)
         painter.restore()
 
-    @staticmethod
-    def _paint_card(painter, option, entry, caption=""):
+    def _paint_card(self, painter, option, entry, caption=""):
         rect = option.rect.adjusted(3, 3, -3, -3)
         focused = bool(option.state & QStyle.State_HasFocus)
         highlighted = option.state & (QStyle.State_MouseOver | QStyle.State_Selected)
@@ -105,11 +106,12 @@ class _FollowedRoomDelegate(QStyledItemDelegate):
         painter.setBrush(theme.qcolor(theme.CONTENT_HOVER if highlighted else theme.CONTENT))
         painter.drawPath(path)
 
-        avatar = QRect(rect.center().x() - 13, rect.top() + 5, 28, 28)
+        side = self.avatar_size
+        avatar = QRect(rect.center().x() - (side - 1) // 2, rect.top() + 5, side, side)
         face = QPixmap(entry.avatar_path) if entry.avatar_path else entry.face
         if face is not None and not face.isNull():
             ratio = painter.device().devicePixelRatioF()
-            pixels = round(28 * ratio)
+            pixels = round(side * ratio)
             key = f'followed-room-avatar:{face.cacheKey()}:{pixels}'
             pixmap = QPixmapCache.find(key)
             if pixmap is None:
@@ -122,7 +124,7 @@ class _FollowedRoomDelegate(QStyledItemDelegate):
             painter.drawEllipse(avatar)
             painter.setPen(Qt.white)
             painter.drawText(avatar, Qt.AlignCenter, entry.name[:1])
-        name = rect.adjusted(4, 34, -4, -2)
+        name = rect.adjusted(4, side + 6, -4, -2)
         if entry.platform:
             from .room_artwork import room_platform
             extra = option.fontMetrics.horizontalAdvance(caption) + 5 if caption else 0
@@ -253,6 +255,13 @@ class FollowedRoomPicker(RoomCardPicker):
         self.live_only = QCheckBox('直播中', self)
         self.live_only.toggled.connect(self._arrange)
         self.filters.addWidget(self.live_only)
+
+    def _arrange(self):
+        # Sidebar pickers have up to three columns. Use extra space only in wider tiles.
+        extra = min(16, max(0, self._column_count() - 4) * 4)
+        self.scroll.itemDelegate().avatar_size = 28 + extra
+        self.row_height = RoomCardPicker.row_height + extra
+        super()._arrange()
 
     def load(self, occupied):
         sidebar = self.sidebar
