@@ -1,7 +1,8 @@
 """Image/video background surface independent of live stream players."""
+from math import ceil
 from pathlib import Path
 import time
-from PySide6.QtCore import QEvent, QPoint, QRunnable, QRectF, Qt, QThreadPool, QUrl, SIGNAL, Signal, Slot
+from PySide6.QtCore import QEvent, QPoint, QRunnable, QRectF, Qt, QThreadPool, QTimer, QUrl, SIGNAL, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QImage, QPainter, QRegion
 from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
 from PySide6.QtWidgets import QWidget
@@ -9,15 +10,40 @@ from . import theme
 from .skin_assets import IMAGES, VIDEOS, asset_file, read_image
 
 
+def _draw_image(painter, exposed, image, size, mask, color):
+    painter.fillRect(exposed, color)
+    if mask == 100 or image is None or image.isNull():
+        return
+    painter.setRenderHint(QPainter.SmoothPixmapTransform)
+    scale = max(size.width() / image.width(), size.height() / image.height())
+    width, height = image.width() * scale, image.height() * scale
+    painter.drawImage(QRectF((size.width()-width)/2, (size.height()-height)/2, width, height), image)
+    if mask:
+        veil = color.toRgb()
+        veil.setAlpha(round(255 * mask / 100))
+        painter.fillRect(exposed, veil)
+
+
 class _FrameImage(QRunnable):
-    def __init__(self, frame, generation, completed):
+    def __init__(self, frame, generation, completed, target):
         super().__init__()
         self.frame, self.generation, self.completed = frame, generation, completed
+        self.target = target
 
     def run(self):
         image = self.frame.toImage()
+        prepared = None
+        if self.target and not image.isNull():
+            size, dpr, mask, color = self.target
+            prepared = QImage(size * dpr, QImage.Format_RGB32)
+            if not prepared.isNull():
+                prepared.setDevicePixelRatio(dpr)
+                with QPainter(prepared) as painter:
+                    _draw_image(painter, prepared.rect(), image, size, mask, color)
+            else:
+                prepared = None
         try:
-            self.completed.emit(self.generation, image)
+            self.completed.emit(self.generation, image, self.target, prepared)
         except RuntimeError:
             pass  # 关闭窗口后，已销毁的接收者不再接收转换结果。
 
@@ -26,7 +52,7 @@ class BackgroundLayer(QWidget):
     failed = Signal(str)
     frameReady = Signal()
     gpuFallback = Signal()
-    _converted = Signal(int, QImage)
+    _converted = Signal(int, QImage, object, object)
 
     def __init__(self, root, window):
         super().__init__(root)
@@ -47,6 +73,22 @@ class BackgroundLayer(QWidget):
         self._frame_pool = QThreadPool(self)
         self._frame_pool.setMaxThreadCount(1)
         self._converted.connect(self._frame_converted)
+        self._prepared = self._prepared_for = None
+        self._last_frame = self._pause_until = self._scroll_until = self._drag_until = 0.
+        self._settings_open = False
+        self._frame_timer = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer)
+        self._frame_timer.timeout.connect(self._resume_frame)
+        self._yield_until = 0.
+        scroll = getattr(getattr(window, 'sidebar', None), 'scroll', None)
+        if scroll is not None:
+            for bar in (scroll.verticalScrollBar(), scroll.horizontalScrollBar()):
+                bar.valueChanged.connect(self._scrolling)
+        wall = getattr(window, 'wall', None)
+        if wall is not None:
+            for name in ('layoutChanged', 'layoutRatiosChanged', 'cornerRatiosChanged'):
+                signal = getattr(wall, name, None)
+                if signal is not None:
+                    signal.connect(self._layout_changed)
         self.player = None
         self.gpu = None
         self.video_mode = 'compat'
@@ -74,6 +116,9 @@ class BackgroundLayer(QWidget):
         self.video_mode = video_mode
         self.gpu_error = ''
         self._generation += 1
+        self._frame_timer.stop()
+        self._last_frame = self._pause_until = self._yield_until = 0.
+        self._prepared = self._prepared_for = None
         if self.player is not None:
             self.player.stop()
             self.player.setSource(QUrl())
@@ -139,6 +184,37 @@ class BackgroundLayer(QWidget):
         except (OSError, RuntimeError, ValueError, ImportError) as error:
             self.fallback(error)
 
+    def _scrolling(self):
+        self._scroll_until = time.perf_counter() + .3
+
+    def _layout_changed(self):
+        self._drag_until = time.perf_counter() + .3
+
+    def _frame_rate(self, now):
+        window = self._window
+        client = getattr(window, '_settings_process', None)
+        opened = (getattr(window, '_local_settings_dialog', None) is not None
+                  or (client is not None and (client.visible or client.pending is not None)))
+        if opened != self._settings_open or getattr(window, '_interactive_resize', False):
+            self._settings_open = opened
+            self._pause_until = now + .3
+        if now < self._pause_until:
+            return 0
+        sidebar = getattr(window, 'sidebar', None)
+        session = getattr(sidebar, 'drag_session', None)
+        pages = getattr(getattr(sidebar, 'workspace_controls', None), 'pages', None)
+        canvas = getattr(pages.active[1], 'canvas', None) if pages and pages.active else None
+        wall = getattr(window, 'wall', None)
+        if ((session is not None and session.active) or getattr(wall, '_border_drag', None) is not None
+                or getattr(canvas, 'drag', None) is not None):
+            self._drag_until = now + .3
+        if now < self._drag_until:
+            return 10
+        return 15 if now < self._scroll_until else 30
+
+    def _target(self):
+        return self.size(), self.devicePixelRatioF(), self.mask, theme.qcolor(theme.BG)
+
     def _frame(self, frame):
         if (self.player is None or self.player.source().isEmpty()
                 or Path(self.path).suffix.lower() not in VIDEOS
@@ -147,13 +223,14 @@ class BackgroundLayer(QWidget):
                 or not self._window.isVisible() or self._window.isMinimized()
                 or self.error or not frame.isValid()):
             return
-        if self.video_enabled and self._covered_by_video():
+        covered = self.video_enabled and self._covered_by_video()
+        if covered:
             self._awaiting_paint = False
             if not self.receivers(SIGNAL('frameReady()')):
                 self._latest_frame = None
                 return
         elif (self._awaiting_paint and self.receivers(SIGNAL('frameReady()'))
-              and time.monotonic() >= self._preview_due):
+              and time.perf_counter() >= self._preview_due):
             # An occluded/offscreen window may receive no Paint at all while
             # the settings preview still consumes its video.
             self._awaiting_paint = False
@@ -164,12 +241,26 @@ class BackgroundLayer(QWidget):
                                       and self._latest_frame is None):
                 self._latest_frame = self._generation, frame
             return
+        now = time.perf_counter()
+        if self.video_enabled and self.image is not None:
+            rate = self._frame_rate(now)
+            due = max(self._yield_until, self._last_frame + 1 / rate) if rate else self._pause_until
+            if now < due:
+                self._latest_frame = self._generation, frame
+                if not self._frame_timer.isActive():
+                    self._frame_timer.start(ceil((due - now) * 1000))
+                return
+        self._frame_timer.stop()
+        self._last_frame = now
         self._latest_frame = None
         self._frame_pending = True
         self._converting_generation = self._generation
-        self._frame_pool.start(_FrameImage(frame, self._generation, self._converted))
+        prepare = (self.video_enabled and not covered and not self.size().isEmpty()
+                   and (self.video_mode == 'compat' or self.gpu_error or QGuiApplication.platformName() != 'windows'))
+        self._frame_pool.start(_FrameImage(frame, self._generation, self._converted,
+                                          self._target() if prepare else None))
 
-    def _frame_converted(self, generation, image):
+    def _frame_converted(self, generation, image, target, prepared):
         self._frame_pending = False
         if (generation != self._generation or self.error or self.player is None
                 or self.player.source().isEmpty()
@@ -179,11 +270,12 @@ class BackgroundLayer(QWidget):
             return
         if not image.isNull():
             self.image = image
+            self._prepared_for, self._prepared = target, prepared
             if not self.video_enabled:
                 self.player.pause()
             if not self._covered_by_video():
                 self._awaiting_paint = self.isVisible() and self.video_enabled
-                self._preview_due = time.monotonic() + 1 / 30
+                self._preview_due = time.perf_counter() + 1 / 30
                 self.update()
                 refresh = getattr(getattr(self._window, 'wall', None), 'refresh_fitted_video_corners', None)
                 if refresh is not None:
@@ -194,6 +286,14 @@ class BackgroundLayer(QWidget):
             self.frameReady.emit()
         if not self._awaiting_paint:
             self._convert_latest()
+
+    def _resume_frame(self):
+        if self._awaiting_paint:
+            # The parent and translucent children finish painting after this layer.
+            # Give input a turn before starting another full-window update.
+            self._awaiting_paint = False
+            self._yield_until = time.perf_counter() + .008
+        self._convert_latest()
 
     def _convert_latest(self):
         latest, self._latest_frame = self._latest_frame, None
@@ -225,6 +325,7 @@ class BackgroundLayer(QWidget):
             return
         self.player.stop()
         self.image = None
+        self._prepared = self._prepared_for = None
         self.update()
         self.error = '视频背景无法播放：' + message
         self._visibility()
@@ -250,6 +351,8 @@ class BackgroundLayer(QWidget):
     def eventFilter(self, watched, event):
         if watched is self.parentWidget() and event.type() == QEvent.Resize:
             self.setGeometry(watched.rect())
+            if self._prepared is not None:
+                self._pause_until = time.perf_counter() + .3
         if watched is self._window and event.type() in (QEvent.Show, QEvent.Hide, QEvent.WindowStateChange):
             self._visibility()
         return False
@@ -260,20 +363,14 @@ class BackgroundLayer(QWidget):
             return
         painter.save()
         painter.setClipRect(exposed, Qt.IntersectClip)
-        painter.fillRect(exposed, theme.qcolor(theme.BG))
-        if self.mask < 100 and self.image is not None and not self.image.isNull():
-            painter.setRenderHint(QPainter.SmoothPixmapTransform)
-            scale = max(self.width() / self.image.width(), self.height() / self.image.height())
-            width, height = self.image.width() * scale, self.image.height() * scale
-            painter.drawImage(QRectF((self.width()-width)/2, (self.height()-height)/2, width, height), self.image)
-            veil = theme.qcolor(theme.BG)
-            veil.setAlpha(round(255 * self.mask / 100))
-            painter.fillRect(exposed, veil)
+        if self._prepared is not None and self._prepared_for == self._target():
+            painter.drawImage(QPoint(), self._prepared)
+        else:
+            _draw_image(painter, exposed, self.image, self.size(), self.mask, theme.qcolor(theme.BG))
         painter.restore()
 
     def paintEvent(self, event):
         with QPainter(self) as painter:
             self.paint_background(painter, event.rect())
         if self._awaiting_paint:
-            self._awaiting_paint = False
-            self._convert_latest()
+            self._frame_timer.start(0)

@@ -164,12 +164,72 @@ def check_frame_conversion(app):
         layer._frame_pool.waitForDone()
         app.processEvents()
         assert layer.image == image
-        layer._frame_pool.waitForDone()
-        app.processEvents()
-        assert layer.image == newest and not layer._frame_pending
+        wait_for(lambda: layer.image == newest and not layer._frame_pending)
         dropped.toImage.assert_not_called()
     finally:
         release.set()
+        layer._frame_pool.waitForDone()
+        layer.player = None
+        root.close()
+
+
+def check_compat_background(app):
+    from types import SimpleNamespace
+    from ddm.skins import BackgroundLayer
+    root = QWidget()
+    root.resize(160, 100)
+    root.sidebar = SimpleNamespace(scroll=QScrollArea(root), drag_session=SimpleNamespace(active=False))
+    layer = BackgroundLayer(root, root)
+    root.show()
+    layer.show()
+    app.processEvents()
+    layer.path = 'fixture.mp4'
+    layer.player = SimpleNamespace(source=lambda: QUrl('file:///fixture.mp4'))
+    image = QImage(200, 100, QImage.Format_RGB32)
+    image.fill(QColor('red'))
+    frame = SimpleNamespace(isValid=lambda: True, toImage=lambda: image)
+    try:
+        layer._frame(frame)
+        wait_for(lambda: layer.image is not None)
+        assert layer._prepared is not None
+        assert layer._prepared.size() == root.size() * root.devicePixelRatioF()
+        assert layer.image == image, 'Preview needs the original without a second mask'
+        cached = layer.grab().toImage()
+        layer.mask = 0
+        assert layer.grab().toImage() != cached, 'Mask changes must invalidate the cached composite'
+        layer.mask = 35
+        assert layer.grab().toImage() == cached
+        now = time.perf_counter()
+        assert layer._frame_rate(now) == 30
+        root.sidebar.scroll.verticalScrollBar().setRange(0, 100)
+        root.sidebar.scroll.verticalScrollBar().setValue(1)
+        assert layer._frame_rate(now) == 15
+        root.sidebar.drag_session.active = True
+        assert layer._frame_rate(now) == 10
+        root.sidebar.drag_session.active = False
+        assert layer._frame_rate(now + .2) == 10 and layer._frame_rate(now + .4) == 30
+        root._interactive_resize = True
+        layer._frame(frame)
+        assert not layer._frame_pending and layer._latest_frame is not None
+        root._interactive_resize = False
+        root._local_settings_dialog = object()
+        assert layer._frame_rate(now) == 0
+        root._local_settings_dialog = None
+        assert layer._frame_rate(now + .1) == 0
+        assert layer._frame_rate(now + .5) == 30
+        skipped = SimpleNamespace(isValid=lambda: True, toImage=Mock())
+        layer._frame(skipped)
+        latest = image.copy()
+        latest.fill(QColor('blue'))
+        layer._frame(SimpleNamespace(isValid=lambda: True, toImage=lambda: latest))
+        wait_for(lambda: layer.image == latest)
+        skipped.toImage.assert_not_called()
+        layer._layout_changed()
+        assert layer._frame_rate(time.perf_counter()) == 10
+        layer.player = None
+        layer.load('')
+        assert layer._prepared is None and layer._latest_frame is None and not layer._frame_timer.isActive()
+    finally:
         layer._frame_pool.waitForDone()
         layer.player = None
         root.close()
@@ -1009,6 +1069,7 @@ def main():
     app = QApplication([])
     QFontDatabase.addApplicationFont('C:/Windows/Fonts/msyh.ttc')
     check_frame_conversion(app)
+    check_compat_background(app)
     check_wallpaper_resolution()
     check_fullscreen_background(app)
     if '--playback-only' not in sys.argv:
