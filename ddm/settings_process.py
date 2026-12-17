@@ -156,6 +156,9 @@ class SettingsProcess(QObject):
             key: settings.get(key, value) for key, value in DEFAULT_SETTINGS.items()},
             'shortcuts': dict(shortcuts), 'page': page}
         self.pending['guide_progress'] = guide_progress(self.parent())
+        if page is None:
+            from .settings_genie import button_center
+            self.pending['settings_origin'] = button_center(self.parent())
         self.pending['sc_preview_context'] = sc_preview_context or {}
         self.pending.update(host_layout_context(self.parent()))
         self.pending['streamer_rooms'] = streamer_rooms or {}

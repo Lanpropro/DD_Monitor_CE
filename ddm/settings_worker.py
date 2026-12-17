@@ -378,6 +378,9 @@ def run_worker():
                 dialog.guide_progress = message.get('guide_progress', {})
                 dialog.navigation.add_guide_entry(dialog)
                 self.dialog = dialog
+                if message.get('settings_origin') and not message.get('page'):
+                    from .settings_genie import SettingsGenie
+                    SettingsGenie.attach(dialog, message['settings_origin'])
                 dialog.finished.connect(self.finished)
                 send({'kind': 'window', 'hwnd': int(dialog.winId())})
                 from .settings_pages import SETTINGS_PAGES

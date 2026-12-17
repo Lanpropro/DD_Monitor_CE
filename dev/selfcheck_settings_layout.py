@@ -24,6 +24,96 @@ def settle():
         APP.processEvents()
 
 
+class SettingsGenieTests(unittest.TestCase):
+    def setUp(self):
+        self.dialog = SettingsDialog(dict(config.DEFAULT_SETTINGS), {}, preview=True)
+        self.dialog.setStyleSheet(theme.qss())
+        self.dialog.set_host_layout(False)
+        self.origin = (self.dialog.screen().geometry().bottomLeft() + QPoint(26, -40)).toTuple()
+
+    def tearDown(self):
+        from ddm.settings_genie import _Sheet
+        if self.dialog is not None:
+            self.dialog.close()
+            self.dialog.deleteLater()
+        if _Sheet.active is not None:
+            _Sheet.active.finish()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        settle()
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_gear_animation_restores_input_and_outlives_close(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        self.assertEqual(sheet.mapToGlobal(sheet.origin).toTuple(), self.origin)
+        self.assertEqual(sheet.target.translated(sheet.pos()), self.dialog.geometry())
+        self.assertEqual(sheet.animation.duration(), 320)
+        sheet.animation.setCurrentTime(150)
+        self.assertFalse(sheet.grab().isNull())
+        self.assertEqual(self.dialog.windowOpacity(), 0)
+        sheet.animation.setCurrentTime(320)
+        self.assertIsNone(_Sheet.active)
+        self.assertEqual(self.dialog.windowOpacity(), 1)
+        self.dialog.nav.setCurrentRow(self.dialog.PAGE_INDEX['danmaku'])
+        self.dialog.window_header.close_button.click()
+        self.assertFalse(self.dialog.isVisible())
+        self.assertEqual(_Sheet.active.animation.duration(), 240)
+        self.dialog.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        _Sheet.active.animation.setCurrentTime(240)
+        self.assertIsNone(_Sheet.active)
+        self.dialog = None
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_escape_reverses_and_reopen_clears_old_sheet(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        sheet.animation.setCurrentTime(160)
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        self.assertFalse(self.dialog.isVisible())
+        self.assertEqual(sheet.animation.duration(), 120)
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        self.assertFalse(sheet.isVisible())
+        self.dialog.reject()
+        settle()
+        self.assertIsNone(_Sheet.active)
+        self.assertEqual(self.dialog.windowOpacity(), 1)
+
+    def test_edge_starts_pinned_and_ends_at_actual_bounds(self):
+        from PySide6.QtCore import QRect
+        from ddm.settings_genie import _edge
+        target = QRect(-1650, 100, 1200, 800)
+        for origin in (QPoint(-1900, 970), QPoint(-180, 30), QPoint(-1050, 26)):
+            edges = [_edge(.26, i / 100, origin, target)[0] for i in range(101)]
+            self.assertEqual(edges, sorted(edges))
+            self.assertEqual(_edge(0, .5, origin, target), (origin.x(), origin.y() - 8, 16))
+            self.assertEqual(_edge(1, 0, origin, target), (-1650, 100, 800))
+            self.assertEqual(_edge(1, 1, origin, target), (-450, 100, 800))
+
+    def test_hidden_gear_and_reduced_motion_skip_animation(self):
+        from ddm.settings_genie import SettingsGenie, _Sheet, button_center
+        button = QPushButton()
+        from types import SimpleNamespace
+        host = SimpleNamespace(sidebar=SimpleNamespace(settings_button=button))
+        self.assertIsNone(button_center(host))
+        button.show()
+        self.assertEqual(button_center(host), button.mapToGlobal(button.rect().center()).toTuple())
+        button.close()
+        with patch('ddm.motion.enabled', return_value=False):
+            SettingsGenie.attach(self.dialog, self.origin)
+            self.dialog.show()
+            settle()
+            self.assertIsNone(_Sheet.active)
+            self.assertEqual(self.dialog.windowOpacity(), 1)
+
+
 class SettingsLayoutTests(unittest.TestCase):
     def setUp(self):
         self.dialog = SettingsDialog(dict(config.DEFAULT_SETTINGS), {}, preview=True)
