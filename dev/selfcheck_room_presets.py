@@ -1589,6 +1589,8 @@ def main():
                 restored.sidebar._picker.close()
             finally:
                 restored.close()
+            # Deliver the second window's pending popup deactivation before reopening the first.
+            app.processEvents()
             picker.show()
             picker.set_group('直播间组合')
             page = picker.presets_page
