@@ -3,7 +3,7 @@ from pathlib import Path
 from datetime import datetime
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QThreadPool, Signal, Slot
-from PySide6.QtGui import QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QListView, QListWidget, QListWidgetItem, QStyle, QStyledItemDelegate
 
 from . import theme
@@ -12,17 +12,17 @@ from .skin_controls import SkinAssetDropArea
 
 
 def _paint_placeholder(painter, rect, kind):
-    painter.setPen(QPen(theme.qcolor(theme.TEXT3), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.setPen(QPen(theme.qcolor(theme.TEXT2), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     painter.setBrush(Qt.NoBrush)
-    box = QRectF(rect.center().x() - 14, rect.center().y() - 11, 28, 22)
-    painter.drawRoundedRect(box, 3, 3)
-    painter.drawEllipse(box.topLeft() + QPointF(8, 7), 2, 2)
+    center = rect.center() - QPointF(0, 11)
     if kind == '默认':
+        box = QRectF(center - QPointF(10, 8), QSize(20, 16))
+        painter.drawRoundedRect(box, 3, 3)
         painter.drawLine(box.topLeft(), box.bottomRight())
     else:
-        painter.drawLine(int(box.center().x()), int(box.bottom() + 6), int(box.center().x()), int(box.bottom() - 7))
-        painter.drawLine(int(box.center().x()), int(box.bottom() - 7), int(box.center().x() - 4), int(box.bottom() - 3))
-        painter.drawLine(int(box.center().x()), int(box.bottom() - 7), int(box.center().x() + 4), int(box.bottom() - 3))
+        painter.drawLine(center - QPointF(8, 0), center + QPointF(8, 0))
+        painter.drawLine(center - QPointF(0, 8), center + QPointF(0, 8))
+    painter.drawText(rect.adjusted(0, 29, 0, 0), Qt.AlignCenter, kind + '背景')
 
 
 class _GalleryImportButton(SkinAssetDropArea):
@@ -42,7 +42,7 @@ class _GalleryImportButton(SkinAssetDropArea):
             painter.setOpacity(.45)
         rect = QRectF(self.rect()).adjusted(4, 4, -4, -4)
         active = self.underMouse() or self.hasFocus() or self.property('dragging')
-        painter.setPen(QPen(theme.qcolor(theme.ACCENT), 2) if active else Qt.NoPen)
+        painter.setPen(QPen(theme.qcolor(theme.ACCENT if active else theme.TEXT3), 1.5, Qt.DashLine))
         painter.setBrush(theme.qcolor(base_color(self, 'control', theme.CONTENT)))
         painter.drawRoundedRect(rect, 8, 8)
         _paint_placeholder(painter, rect, '导入')
@@ -67,15 +67,6 @@ class _GalleryDelegate(QStyledItemDelegate):
         kind = index.data(Qt.UserRole + 1)
         if kind == '默认':
             _paint_placeholder(painter, rect, kind)
-        elif kind == '视频':
-            triangle = QPainterPath()
-            triangle.moveTo(rect.center().x() - 8, rect.center().y() - 12)
-            triangle.lineTo(rect.center().x() + 12, rect.center().y())
-            triangle.lineTo(rect.center().x() - 8, rect.center().y() + 12)
-            triangle.closeSubpath()
-            painter.setBrush(theme.qcolor(theme.ACCENT))
-            painter.setPen(Qt.NoPen)
-            painter.drawPath(triangle)
         else:
             pixmap = index.data(Qt.UserRole + 2)
             if pixmap is not None and not pixmap.isNull():
@@ -88,6 +79,15 @@ class _GalleryDelegate(QStyledItemDelegate):
                 source.moveCenter(QRectF(pixmap.rect()).center())
                 painter.drawPixmap(rect, pixmap, source)
                 painter.restore()
+            if kind == '视频':
+                center = rect.bottomRight() - QPointF(16, 16) if pixmap else rect.center()
+                painter.setBrush(QColor(0, 0, 0, 165))
+                painter.drawEllipse(center, 10, 10)
+                triangle = QPainterPath(center + QPointF(-2.5, -4.5))
+                triangle.lineTo(center + QPointF(4.5, 0))
+                triangle.lineTo(center + QPointF(-2.5, 4.5))
+                painter.setBrush(Qt.white)
+                painter.drawPath(triangle)
         painter.setBrush(Qt.NoBrush)
         if selected or option.state & QStyle.State_MouseOver:
             painter.setPen(QPen(theme.qcolor(theme.ACCENT if selected else theme.BORDER), 2))
@@ -169,9 +169,8 @@ class SkinGallery(QListWidget):
             item = self._append_asset(name, relative, kind)
             imported = datetime.fromtimestamp(path.stat().st_mtime).strftime('%Y-%m-%d %H:%M:%S')
             item.setToolTip(f'{name}\n类型：{kind}\n导入时间：{imported}\n位置：{path.resolve()}')
-            if path.suffix.lower() in IMAGES:
-                self._thumbnail_items[relative] = item
-                thumbnails.append((path, relative))
+            self._thumbnail_items[relative] = item
+            thumbnails.append((path, relative))
         self._loaded = True
         self.set_current(self._current)
         if thumbnails:

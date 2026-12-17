@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QForm
     QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTabBar, QVBoxLayout, QWidget)
 
 from .settings_layout import SettingsColumns, SettingsSection
-from .ui import ElidedLabel, SegmentedControl, SettingsSlider, SettingsValueLabel, ToggleSwitch
+from .ui import ActionButton, ElidedLabel, SegmentedControl, SettingsSlider, SettingsValueLabel, ToggleSwitch
 from .skins import AssetImport
 from .folder_icons import IconDropArea
 
@@ -18,6 +18,7 @@ from .skin_controls import (_background_name, SkinAssetDropArea)
 
 class SkinSettings(QWidget):
     changed = Signal(dict)
+    videoRowsChanged = Signal()
     _imageReady = Signal(str, QImage, str)
 
     def __init__(self, settings, controller=None, parent=None):
@@ -34,6 +35,7 @@ class SkinSettings(QWidget):
                            ('skin_background_override', 'skin_mask_override', 'skin_sidebar_override')}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
         title = QLabel('背景皮肤')
         title.setObjectName('SettingsTitle')
         layout.addWidget(title)
@@ -54,8 +56,8 @@ class SkinSettings(QWidget):
         gallery_actions = QHBoxLayout()
         gallery_actions.addWidget(gallery_label, 1)
         layout.addLayout(gallery_actions)
-        self.gallery_folder = QPushButton('打开素材目录')
-        self.gallery_folder.setObjectName('IconButton')
+        self.gallery_folder = ActionButton('打开素材目录')
+        self.gallery_folder.setObjectName('SettingsRelatedAction')
         self.gallery_folder.setFixedWidth(180)
         self.gallery_folder.setAutoDefault(False)
         self.gallery_folder.clicked.connect(self._open_gallery_folder)
@@ -68,8 +70,9 @@ class SkinSettings(QWidget):
         self.choose.setToolTip(self.choose.toolTip() + '\n重复导入会保留副本。')
         self.choose.clicked.connect(self._choose)
         self.choose.fileDropped.connect(self.import_file)
-        self.clear = QPushButton('恢复默认背景')
-        self.clear.setObjectName('IconButton')
+        self.clear = ActionButton('恢复默认背景')
+        self.clear.setObjectName('SettingsRelatedAction')
+        self.clear.setAutoDefault(False)
         self.clear.setFixedWidth(180)
         self.clear.clicked.connect(self.reset)
         layout.addWidget(self.clear, 0, Qt.AlignRight)
@@ -107,13 +110,15 @@ class SkinSettings(QWidget):
         self.video_mode_row = QWidget(self)
         modes = QHBoxLayout(self.video_mode_row)
         modes.setContentsMargins(0, 0, 0, 0)
-        modes.addWidget(QLabel('视频背景性能'), 1)
+        modes.addWidget(QLabel('视频背景性能'))
         self.video_mode = SegmentedControl([('compat', '兼容'), ('eco', '节能'), ('smooth', '流畅')])
+        self.video_mode.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.video_mode.setMaximumWidth(222)
         self.video_mode.setAccessibleName('视频背景性能')
         self.video_mode.setToolTip('兼容使用原有播放器。节能以 30 帧/秒输出背景。流畅跟随视频帧率。后两档优先使用 GPU。')
         self._sync_mode(settings)
         self.video_mode.valueChanged.connect(lambda _value: self.changed.emit(self.values()))
-        modes.addWidget(self.video_mode)
+        modes.addWidget(self.video_mode, 1)
         layout.addWidget(self.video_mode_row)
         self.gallery.setToolTip('图片居中铺满。')
         self.video_row.setToolTip('视频静音循环，最小化时暂停。关闭“启用视频”后使用视频首帧作为静态背景。')
@@ -179,6 +184,7 @@ class SkinSettings(QWidget):
         from .skins import VIDEOS
         path = self.controller.layer.path if self.controller else self.path
         video = Path(path).suffix.lower() in VIDEOS
+        was_video = not self.video_row.isHidden()
         self.video_row.setVisible(video)
         self.video_mode_row.setVisible(video)
         self.video_mode.setEnabled(not locked and self._video_enabled)
@@ -205,6 +211,8 @@ class SkinSettings(QWidget):
             self._set_background_status('当前背景', _background_name(path))
         else:
             self._set_background_status('当前：默认背景')
+        if was_video != video:
+            self.videoRowsChanged.emit()
 
     def _set_background_status(self, text, filename=''):
         self.status.setText(text)

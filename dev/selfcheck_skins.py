@@ -1221,6 +1221,7 @@ def main():
             subprocess.run([ffmpeg_path(), '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
                 '-i', 'testsrc2=size=320x180:rate=15', '-f', 'lavfi',
                 '-i', 'sine=frequency=440:sample_rate=44100', '-t', '1', '-c:v', 'libx264', '-c:a', 'aac',
+                '-vf', r'drawbox=color=red:t=fill:enable=eq(n\,0)',
                 '-pix_fmt', 'yuv420p', str(video)], check=True)
             video_path = import_asset(video)
             video_editor = PartSettings(window)
@@ -1240,6 +1241,16 @@ def main():
             assert layer.player.audioOutput() is None and layer.player.loops() == QMediaPlayer.Infinite
             assert layer.player.playbackState() == QMediaPlayer.PlayingState
             video_controls = video_editor.background_controls
+            gallery = video_controls.gallery
+            item = next(gallery.item(i) for i in range(gallery.count())
+                        if gallery.item(i).data(Qt.UserRole) == video_path)
+            wait_for(lambda: item.data(Qt.UserRole + 2) is not None)
+            cover = item.data(Qt.UserRole + 2).toImage()
+            assert cover.width() <= 288 and cover.height() <= 180
+            for point in (cover.rect().center(), QPoint(10, 10)):
+                color = cover.pixelColor(point)
+                assert color.red() > 240 and color.green() < 15 and color.blue() < 15
+            assert item.isSelected() and item.data(Qt.UserRole + 1) == '视频'
             assert video_controls.video_toggle.isVisible() and video_controls.video_toggle.isChecked()
             wait_for(lambda: layer.player.position() >= 350)
             late_frame = layer.image.copy()
