@@ -1,7 +1,7 @@
 """In-window room entry anchored to the sidebar or replacement tile; never replaces search or follow content."""
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QPainter, QPen, QShortcut
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QMenu,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLayout, QMenu,
     QPlainTextEdit, QVBoxLayout, QWidget)
 from shiboken6 import isValid
 from . import theme
@@ -132,12 +132,22 @@ class RoomAddPanel(QFrame):
         self.error.setStyleSheet(f'color:{theme.ERROR};')
         self.update()
 
+    def _embedded(self):
+        tile = self._replacement_tile
+        # Smaller tiles cannot fit the search controls and one complete row.
+        return tile is not None and isValid(tile) and tile.width() >= 280 and tile.height() >= 190
+
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setBrush(theme.qcolor(theme.CONTENT))
-        painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1))
-        painter.drawPath(continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 11.5))
+        if self._embedded():
+            painter.setPen(Qt.NoPen)
+            radius = 0 if self._replacement_tile.wall_seamless else 8
+            painter.drawPath(continuous_path(QRectF(self.rect()), radius))
+        else:
+            painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1))
+            painter.drawPath(continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 11.5))
 
     def _sidebar_add_button(self):
         navigation = self.sidebar.navigation
@@ -316,6 +326,8 @@ class RoomAddPanel(QFrame):
     def showEvent(self, event):
         super().showEvent(event)
         QApplication.instance().installEventFilter(self)
+        if self._embedded():
+            self._fit_timer.start(0)
 
     def hideEvent(self, event):
         QApplication.instance().removeEventFilter(self)
@@ -344,6 +356,22 @@ class RoomAddPanel(QFrame):
             self.preset_button.setChecked(False)
             self.entry.setFocus(Qt.OtherFocusReason)
 
+    def _cover_tile(self, tile):
+        # The video and controls have their own HWNDs. Match the tile in physical
+        # pixels even when Windows gives this surface a different monitor DPI.
+        if self.isWindow() and self.isVisible() and tile.internalWinId():
+            import ctypes
+            from ctypes import wintypes
+
+            rect = wintypes.RECT()
+            user32 = ctypes.windll.user32
+            if user32.GetWindowRect(wintypes.HWND(int(tile.internalWinId())), ctypes.byref(rect)):
+                if user32.SetWindowPos(wintypes.HWND(int(self.winId())), None, rect.left, rect.top,
+                                       rect.right - rect.left, rect.bottom - rect.top, 0x14):  # no Z-order or focus change
+                    return
+        origin = tile.mapToGlobal(QPoint()) if self.isWindow() else tile.mapTo(self.parentWidget(), QPoint())
+        self.setGeometry(QRect(origin, tile.size()))
+
     def fit_to_search(self):
         sidebar = self.sidebar
         parent = self.parentWidget()
@@ -352,19 +380,30 @@ class RoomAddPanel(QFrame):
         if tile is not None and not isValid(tile):
             self.close_editor()
             return
+        embedded = self._embedded()
         quick = tile is not None and self.followed_toggle.isChecked()
-        height = (18 + max(24, self.manual_button.sizeHint().height()) if quick else 132)
+        self.layout().setSizeConstraint(QLayout.SetNoConstraint if embedded else QLayout.SetDefaultConstraint)
+        if embedded:
+            self.setMinimumSize(0, 0)
+            self._cover_tile(tile)
+            width = self.width()
+            inset = max(10, min(32, width // 40), (width - (960 if quick else 560) + 1) // 2)
+        else:
+            inset = 10
+        height = 18 + max(24, self.manual_button.sizeHint().height()) if quick else 132
         if not self.error.isHidden():
             height += 24
         expanded = self.presets if self.preset_button.isChecked() else self.followed
         if expanded is not None and not expanded.isHidden():
             desired_height = 280 if expanded is self.followed or self.presets.rooms else expanded.sizeHint().height()
-            if quick:
-                # Keep the picker inside the tile when at least two rows fit.
-                desired_height = min(desired_height, max(192, tile.height() - height - 6))
-            expanded_height = max(0, min(desired_height, parent.height() - height - 6))
+            if embedded and quick:
+                desired_height = 580
+            available = self.height() if embedded else parent.height()
+            expanded_height = max(0, min(desired_height, available - height - 6))
             expanded.setFixedHeight(expanded_height)
             height += expanded_height + 6
+        padding = max(0, (self.height() - height) // 2) if embedded else 0
+        self.layout().setContentsMargins(inset, 8 + padding, inset, 10 + padding)
         if tile is not None:
             point = tile.mapTo(parent, QPoint((tile.width() - width) // 2, (tile.height() - height) // 2))
         elif sidebar.side == 'left':
@@ -377,11 +416,13 @@ class RoomAddPanel(QFrame):
         preset_width = self.preset_button.width() + 6 if not self.preset_button.isHidden() else 0
         cancel_width = self.cancel_button.sizeHint().width() + 6 if not self.cancel_button.isHidden() else 0
         used = 38 + icon_space + preset_width + self.submit_button.sizeHint().width() + cancel_width
-        folder_width = max(52, min(120, width - used))
+        folder_width = max(52, min(120, width - 2 * (inset - 10) - used))
         self.folder_button.setMaximumWidth(folder_width)
         if hasattr(self, '_folder_name'):
             self.folder_button.setText(self.folder_button.fontMetrics().elidedText(
                 self._folder_name, Qt.ElideRight, max(20, folder_width - 30)))
+        if embedded:
+            return
         point.setX(max(8, min(point.x(), parent.width() - width - 8)))
         point.setY(max(0, min(point.y(), parent.height() - height)))
         if self.isWindow():
@@ -406,6 +447,10 @@ class RoomAddPanel(QFrame):
                 QTimer.singleShot(0, self, self._close_if_owner_hidden)
             elif watched is owner and event.type() in (QEvent.Resize, QEvent.Move) and self.isWindow():
                 self.fit_to_search()
+            elif watched is self and event.type() in (QEvent.Resize, QEvent.DevicePixelRatioChange) and self._embedded():
+                self._fit_timer.start(0)
+            elif watched is self._replacement_tile and event.type() == QEvent.Hide:
+                self.close_editor()
             elif watched is self._replacement_tile and event.type() in (QEvent.Move, QEvent.Resize):
                 self._fit_timer.start(0)
             elif watched in (self.sidebar, self.sidebar.search, self.sidebar.scroll, owner) and event.type() in (

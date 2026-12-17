@@ -664,15 +664,34 @@ class InlineRoomAddTests(unittest.TestCase):
         self.assertIs(self.app.focusWidget(), panel.followed.search)
         self.assertTrue(panel.entry.isHidden())
         self.assertTrue(self.host.sidebar.collapsed)
-        for size in ((1000, 800), (1500, 960), (700, 520)):
+        for size in ((1000, 800), (1500, 960), (2300, 1400), (700, 520)):
             self.host.resize(*size)
             self.pump()
             tile = QRect(target.mapTo(self.host, QPoint()), target.size())
             rect = self.panel_geometry(panel)
-            self.assertTrue(self.host.rect().contains(rect), rect)
-            self.assertTrue(rect.contains(tile.center()), (rect, tile))
-            if tile.width() >= 400 and tile.height() >= 270:
-                self.assertTrue(tile.contains(rect), (rect, tile))
+            if tile.width() >= 280 and tile.height() >= 190:
+                if panel.isWindow() and target.internalWinId():
+                    def pixels(widget):
+                        bounds = wintypes.RECT()
+                        self.assertTrue(ctypes.windll.user32.GetWindowRect(
+                            wintypes.HWND(int(widget.winId())), ctypes.byref(bounds)))
+                        return bounds.left, bounds.top, bounds.right, bounds.bottom
+                    # Qt rounds the last physical pixel on fractional DPI screens.
+                    bounds, expected = pixels(panel), pixels(target)
+                    self.assertTrue(all(abs(a - b) <= 1 for a, b in zip(bounds, expected)), (bounds, expected))
+                else:
+                    self.assertEqual(rect, tile)
+                self.assertTrue(panel.rect().contains(panel.followed.geometry()))
+            else:
+                self.assertTrue(self.host.rect().contains(rect), rect)
+                self.assertTrue(rect.contains(tile.center()), (rect, tile))
+            if panel.width() >= 600:
+                self.assertGreater(panel.followed.width(), 500)
+                self.assertGreater(panel.followed.model.columns, 3)
+                self.assertGreater(panel.followed.height(), 280)
+                self.assertLessEqual(panel.followed.width(), 960)
+                self.assertGreater(panel.followed.scroll.itemDelegate().avatar_size, 28)
+        self.assertEqual(panel.followed.scroll.itemDelegate().avatar_size, 28)
         QTest.keyClick(panel.followed.search, Qt.Key_Escape)
         self.pump()
         self.assertFalse(panel.isVisible())
@@ -699,10 +718,13 @@ class InlineRoomAddTests(unittest.TestCase):
         self.open(wall.tiles[0])
         self.assertFalse(panel.followed_toggle.isChecked())
         self.assertTrue(panel.entry.isVisible())
+        self.assertEqual(panel.width(), 400)
 
     def test_offline_slot_replaces_from_followed_and_then_by_room_id(self):
         wall = self.install_wall()
         target = wall.tiles[0]
+        self.host.resize(1680, 1020)
+        self.pump()
         self.host.sidebar.add_room(dict(room_id='1002', uname='第二个主播', live=False))
         target.set_room(dict(room_id='old', uname='测试关注', live=False))
         QTest.mouseClick(target.replace_room_button, Qt.LeftButton)
@@ -710,6 +732,8 @@ class InlineRoomAddTests(unittest.TestCase):
         self.assertEqual(panel.submit_button.text(), '替换')
         self.pump()
         self.assertTrue(panel.followed.isVisible())
+        self.assertEqual(panel.size(), target.size())
+        self.assertGreater(panel.followed.height(), 200)
         self.assertIs(self.app.focusWidget(), panel.followed.search)
         QTest.mouseClick(panel.manual_button, Qt.LeftButton)
         self.pump()
