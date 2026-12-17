@@ -347,6 +347,40 @@ class BiliPluginBoundaryTests(unittest.TestCase):
                 edit.deselect()
                 self.assertTrue(edit._caret_visible)
 
+    def test_emoticon_follows_composer_between_video_and_panel(self):
+        from ddm import theme
+        tile = self.window.wall.tiles[0]
+        composer, = tile.bottom.findChildren(DanmakuComposer)
+        button = composer.emote_button
+        self.window.show()
+        panel = DanmakuPanel()
+        panel.resize(430, 250)
+        panel.show()
+        self.addCleanup(theme.apply, theme.mode())
+        self.addCleanup(panel.close)
+        self.addCleanup(tile.bottom.set_fullscreen, False)
+        self.addCleanup(tile._plugin_controls.set_panel, None)
+
+        def glyph():
+            APP.processEvents()
+            button.setAttribute(Qt.WA_UnderMouse, False)
+            image = QImage(button.size(), QImage.Format_ARGB32_Premultiplied)
+            image.fill(Qt.transparent)
+            button.render(image)
+            return image.pixelColor(button.width() // 2, 5)
+
+        theme.apply('light')
+        for fullscreen in (False, True):
+            tile.bottom.set_fullscreen(fullscreen, windowed_overlay=not fullscreen)
+            self.assertGreater(glyph().lightness(), 200)
+            tile._plugin_controls.set_panel(panel)
+            self.assertTrue(panel.isAncestorOf(button))
+            self.assertLess(glyph().lightness(), 150)
+            self.assertIs(button.property('fullscreen'), False)
+            tile._plugin_controls.set_panel(None)
+            self.assertGreater(glyph().lightness(), 200)
+            self.assertIs(button.property('fullscreen'), fullscreen)
+
     def test_video_emoticon_uses_the_gift_button_surface(self):
         from ddm import theme
         tile = self.window.wall.tiles[0]

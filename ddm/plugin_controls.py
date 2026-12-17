@@ -210,6 +210,12 @@ class TileControls:
             self._bottom_layout_pending = True
             self._flush_bottom_layout()
 
+    @staticmethod
+    def _sync_video_properties(root, bottom):
+        for widget in (root, *root.findChildren(QWidget)):
+            for name in ('fullscreen', 'overVideo'):
+                widget.setProperty(name, bottom.property(name) if bottom is not None else False)
+
     def set_panel(self, panel):
         """Move the same controls, keeping drafts and plugin ownership intact."""
         if panel is self._panel:
@@ -223,6 +229,7 @@ class TileControls:
             tile.bottom.layout().removeWidget(self.widget)
         self._panel = panel
         self.widget.hide()
+        self._sync_video_properties(self.widget, tile.bottom if panel is None else None)
         if panel is not None:
             self.widget.setParent(panel.composer_bar)
             panel.composer_bar.layout().addWidget(self.widget)
@@ -325,12 +332,12 @@ class TileControls:
             if timeline is not None:
                 timeline.hide()
                 timeline.setParent(control.widget)
-            for widget in (wrapper, control.widget, *control.widget.findChildren(QWidget)):
-                for name in ('fullscreen', 'overVideo'):
-                    widget.setProperty(name, False if self._floating else
-                                       group.property(name) or tile.bottom.property(name))
+            on_bottom = not self._floating and group.parentWidget() is tile.bottom
+            self._sync_video_properties(wrapper, tile.bottom if on_bottom else None)
             if timeline is not None and not self._floating:
                 timeline.setParent(tile.bottom)
+                if not on_bottom:
+                    self._sync_video_properties(timeline, tile.bottom)
         except Exception:
             ctx._active = False
             traceback.print_exc()

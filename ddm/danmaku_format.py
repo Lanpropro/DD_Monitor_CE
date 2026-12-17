@@ -119,8 +119,13 @@ def _medal_chip(name: str, level: str, color: str, font_size: int, *,
     painter.setFont(name_font)
     painter.drawText(QRectF(padding, 0, name_width, height), Qt.AlignCenter, name)
     if level:
-        painter.setFont(level_font)
-        painter.drawText(QRectF(padding + name_width + gap, 0, level_width, height), Qt.AlignCenter, level)
+        # Center the visible digits, excluding the font's ascent and descent margins.
+        ink = QPainterPath()
+        ink.addText(0, 0, level_font, level)
+        center = ink.boundingRect().center()
+        ink.translate(padding + name_width + gap + level_width / 2 - center.x(),
+                      pixmap.deviceIndependentSize().height() / 2 - center.y())
+        painter.fillPath(ink, painter.pen().color())
     painter.end()
     return pixmap
 
