@@ -42,6 +42,15 @@ def main() -> None:
     assert status["8001"]["live"] is True
     assert status["8001"]["viewers"] == "1.2万"
 
+    partial = {'1001': {}, '1002': {'live_status': False}, '1003': {'live_status': 2},
+               '1004': {'live_status': -1}, '1005': {'live_status': '1'}}
+    with patch.object(bili.requests, 'get', return_value=Response(
+            {'code': 0, 'data': {'by_room_ids': partial}})), \
+            patch.object(bili, '_resolve_room_id', return_value='1001'):
+        status = bili.rooms_status(list(partial))
+        assert set(status) == {'1003'} and status['1003']['live'] is False, status
+        assert bili.room_info('1001') is None
+
     with patch.object(bili.requests, "get", return_value=Response({"code": 0, "data": {
             "by_room_ids": {"8001": {"live_status": 1, "uid": 123, "uname": "test"}}}})), \
             patch.object(bili, "_faces_by_room", return_value={"8001": "https://test/avatar.jpg"}) as faces:
