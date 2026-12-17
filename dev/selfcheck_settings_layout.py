@@ -26,6 +26,9 @@ def settle():
 
 class SettingsGenieTests(unittest.TestCase):
     def setUp(self):
+        from ddm import settings_genie_glass
+        self.create_layer = settings_genie_glass.create
+        self.layer = self.enterContext(patch('ddm.settings_genie_glass.create', return_value=None))
         self.dialog = SettingsDialog(dict(config.DEFAULT_SETTINGS), {}, preview=True)
         self.dialog.setStyleSheet(theme.qss())
         self.dialog.set_host_layout(False)
@@ -131,11 +134,11 @@ class SettingsGenieTests(unittest.TestCase):
 
         def submit(sheet):
             present(sheet)
-            submitted.append((self.dialog.isVisible(), sheet.progress))
+            submitted.append((self.dialog.isVisible(), sheet.isVisible(), sheet.progress))
 
         with patch.object(_Sheet, '_present_close_frame', submit):
             QTest.keyClick(self.dialog, Qt.Key_Escape)
-        self.assertEqual(submitted, [(True, 1.)] if APP.platformName() == 'windows' else [])
+        self.assertEqual(submitted, [(True, False, 1.)] if APP.platformName() == 'windows' else [])
         closing = _Sheet.active
         self.assertIsNot(closing, opening)
         self.assertFalse(opening.isVisible())
@@ -303,6 +306,114 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(self.dialog.windowOpacity(), 1.)
         self.dialog.reject()
         self.assertIsNone(_Sheet.active)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    @patch('ddm.settings_genie.apply_blur')
+    def test_composition_bends_glass_and_controls_and_never_shows_two_close_layers(self, blur, *_):
+        from unittest.mock import Mock
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        frames = []
+
+        def create(sheet, picture):
+            self.assertAlmostEqual(picture.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
+            layer = Mock()
+            layer.draw.side_effect = lambda strips, alpha: frames.append(
+                (list(strips), alpha, self.dialog.isVisible(), sheet.isVisible()))
+            return layer
+
+        self.layer.side_effect = create
+        self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 36})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        sheet.animation.setCurrentTime(110)
+        middle = frames[-1][0]
+        self.assertGreater(len(middle), 100)
+        self.assertGreater(len({r[1] for r in middle}), 10)
+        self.assertTrue(all(a[2] == b[0] for a, b in zip(middle, middle[1:])))
+        sheet.animation.setCurrentTime(220)
+        aligned = frames[-1][0]
+        self.assertEqual(len(aligned), 1)
+        x, y = (sheet.target.topLeft() * sheet.devicePixelRatioF()).toPoint().toTuple()
+        w, h = sheet.picture.size().toTuple()
+        self.assertEqual(aligned[0], (x, y, x + w, y + h, 0, w))
+        sheet.layer.close.assert_called_once_with()
+        self.assertIsNone(_Sheet.active)
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        closing = _Sheet.active
+        self.assertFalse(self.dialog.isVisible())
+        self.assertTrue(closing.isVisible())
+        if APP.platformName() == 'windows':
+            self.assertEqual(frames[-1], (aligned, 1., True, False))
+        settle()
+        closing.animation.setCurrentTime(104)
+        self.assertEqual(frames[-1], (middle, 1., False, True))
+        closing.animation.setCurrentTime(208)
+        closing.layer.close.assert_called_once_with()
+        blur.assert_not_called()
+
+    @unittest.skipUnless(APP.platformName() == 'windows', 'requires Windows composition')
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_native_glass_precommits_at_the_final_physical_position(self, _enabled):
+        import ctypes
+        from ctypes import wintypes
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        from ddm.settings_genie_glass import _library
+        if _library() is None:
+            self.skipTest('requires DDMonitorGenie.dll on Windows 11')
+
+        def rect(widget):
+            bounds = wintypes.RECT()
+            self.assertTrue(ctypes.windll.user32.GetWindowRect(
+                wintypes.HWND(int(widget.winId())), ctypes.byref(bounds)))
+            return bounds.left, bounds.top, bounds.right, bounds.bottom
+
+        self.layer.side_effect = self.create_layer
+        self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 36})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        opening = _Sheet.active
+        self.assertIsNotNone(opening.layer)
+        opening.animation.setCurrentTime(110)
+        opening.animation.setCurrentTime(220)
+        self.assertIsNone(_Sheet.active)
+        expected = rect(self.dialog)
+        submitted = []
+        present = _Sheet._present_close_frame
+
+        def submit(sheet):
+            present(sheet)
+            left, top, right, bottom, _, _ = next(sheet._strips())
+            x, y, _, _ = rect(sheet)
+            submitted.append((sheet.isVisible(), (x + left, y + top, x + right, y + bottom)))
+
+        with patch.object(_Sheet, '_present_close_frame', submit):
+            self.dialog.reject()
+        self.assertEqual(submitted, [(False, expected)])
+        self.assertIsNotNone(_Sheet.active.layer)
+        self.assertFalse(self.dialog.isVisible())
+        self.assertTrue(_Sheet.active.isVisible())
+
+    @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    def test_glass_device_loss_restores_real_controls(self, *_):
+        from unittest.mock import Mock
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        self.layer.return_value = Mock()
+        self.dialog.set_material({'settings_glass_enabled': True})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        sheet.layer.draw.side_effect = OSError('device removed')
+        sheet.animation.setCurrentTime(100)
+        self.assertIsNone(_Sheet.active)
+        self.assertTrue(self.dialog.updatesEnabled())
+        self.assertEqual(self.dialog.windowOpacity(), 1.)
+        self.layer.return_value = None
 
     @patch('ddm.motion.enabled', return_value=True)
     def test_slow_open_keeps_motion_and_escape_during_handoff_reverses(self, _enabled):

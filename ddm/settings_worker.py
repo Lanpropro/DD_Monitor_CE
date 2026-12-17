@@ -328,6 +328,9 @@ def run_worker():
             dialog.ensurePolished()
             dialog.layout().activate()
             self.prepared = snapshot, dialog
+            if dialog.property('settings_glass_enabled'):
+                from .settings_genie_glass import warm
+                warm()
 
         def activate(self, dialog):
             if self.dialog is dialog:

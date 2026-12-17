@@ -5,7 +5,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, 
 from PySide6.QtGui import QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
-from . import motion
+from . import motion, settings_genie_glass
 from .settings_backdrop import apply_blur, set_window_corners
 
 _ALIGNED = .96
@@ -49,9 +49,16 @@ class _Sheet(QWidget):
         self.picture = picture
         screen, target = dialog.screen(), dialog.geometry()
         self.glass = bool(dialog._native_glass)
-        bounds = target if self.glass else target.united(QRect(origin.x() - 12, origin.y() - 8, 24, 16))
         self.setScreen(screen)
+        # Set the size before winId() creates the hidden native target. Qt
+        # defers later geometry changes until show(), after our first commit.
+        bounds = target.united(QRect(origin.x() - 12, origin.y() - 8, 24, 16))
         self.setGeometry(bounds)
+        self.layer = settings_genie_glass.create(self, picture) if self.glass else None
+        self.rectangular = self.glass and self.layer is None
+        if self.rectangular:
+            bounds = target
+            self.setGeometry(bounds)
         self.origin = origin - bounds.topLeft()
         # Windows rounds both window positions separately at fractional DPI.
         # Rounding the relative offset instead can shift the text by one pixel.
@@ -65,7 +72,7 @@ class _Sheet(QWidget):
         if self.owner_window is not None:
             self.winId()
             self.windowHandle().setTransientParent(self.owner_window)
-        if self.glass:
+        if self.rectangular:
             self.destination = target
             self.winId()
             if dialog._native_corners:
@@ -86,11 +93,10 @@ class _Sheet(QWidget):
         self.progress = start
         if end == 0.:
             self.animation.finished.connect(self.finish)
-        if self.glass:
+        if self.rectangular:
             self._position_glass()
         self.show()
         if start == 1. and QApplication.platformName() == 'windows':
-            self._present_close_frame()
             # The dialog teardown can occupy the next turn of the event loop.
             QTimer.singleShot(0, self, self._start_close)
         else:
@@ -101,8 +107,13 @@ class _Sheet(QWidget):
             self.animation.start()
 
     def _present_close_frame(self):
-        # A new HWND has not been exposed yet, so repaint() alone won't submit
-        # the initial frame before QDialog.done hides the original window.
+        # Commit while hidden. Showing the sheet over the live dialog would
+        # briefly apply two translucent backgrounds to the same pixels.
+        self.progress = 1.
+        if self.layer is not None:
+            self._draw_glass()
+            return
+        self.winId()
         store = self.backingStore()
         region = QRegion(self.rect())
         store.resize(self.size())
@@ -129,13 +140,23 @@ class _Sheet(QWidget):
     def finish(self):
         self.animation.stop()
         self.hide()
+        if self.layer is not None:
+            self.layer.close()
         self.deleteLater()
         _Sheet.active = None
 
     def update_frame(self, value):
         previous = self.progress
         self.progress = self.start + (self.end - self.start) * value
-        if self.glass:
+        if self.layer is not None:
+            try:
+                self._draw_glass()
+            except OSError:
+                # A lost device must not strand the hidden settings dialog.
+                self.animation.stop()
+                self.animation.finished.emit()
+            return
+        if self.rectangular:
             self._position_glass()
         if self.progress < _ALIGNED:
             self.update()
@@ -143,7 +164,12 @@ class _Sheet(QWidget):
             # finished can hide the sheet before a queued update reaches paintEvent.
             self.repaint()
 
+    def _draw_glass(self):
+        self.layer.draw(self._strips(), min(1., self.progress * 7))
+
     def paintEvent(self, event):
+        if self.layer is not None:
+            return
         painter = QPainter(self)
         painter.setOpacity(min(1., self.progress * 7))
         t = self.progress
@@ -151,13 +177,27 @@ class _Sheet(QWidget):
             painter.drawPixmap(self.target.topLeft(), self.picture)
             painter.end()
             return
-        if self.glass:
+        if self.rectangular:
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
             painter.drawPixmap(self.rect(), self.picture)
             painter.end()
             return
         scale = self.devicePixelRatioF()
-        count = min(128, self.picture.width())
+        for left, top, right, bottom, start, end in self._strips():
+            dest = QRectF(left / scale, top / scale, (right - left) / scale, (bottom - top) / scale)
+            src = QRectF(start, 0, end - start, self.picture.height())
+            painter.drawPixmap(dest, self.picture, src)
+        painter.end()
+
+    def _strips(self):
+        # One set of physical pixel bounds for the controls and live backdrop.
+        t = self.progress
+        scale = self.devicePixelRatioF()
+        if t >= _ALIGNED:
+            left, top = (self.target.topLeft() * scale).toPoint().toTuple()
+            yield left, top, left + self.picture.width(), top + self.picture.height(), 0, self.picture.width()
+            return
+        count = min(settings_genie_glass.MAX_STRIPS, self.picture.width())
         step = self.picture.width() / count
         x, y, h = _edge(t, 0, self.origin, self.target)
         left = round(x * scale)
@@ -165,12 +205,10 @@ class _Sheet(QWidget):
             x, top, height = _edge(t, i / count, self.origin, self.target)
             right = round(x * scale)
             if right > left:
-                dest = QRectF(left / scale, (y + top) / 2, (right - left) / scale, (h + height) / 2)
-                start = round((i - 1) * step)
-                src = QRectF(start, 0, round(i * step) - start, self.picture.height())
-                painter.drawPixmap(dest, self.picture, src)
+                upper = round((y + top) * scale / 2)
+                lower = round((y + top + h + height) * scale / 2)
+                yield left, upper, right, lower, round((i - 1) * step), round(i * step)
             left, y, h = right, top, height
-        painter.end()
 
 
 class SettingsGenie(QObject):
@@ -196,6 +234,7 @@ class SettingsGenie(QObject):
         self.started = started
         dialog.aboutToFinish.connect(self._close)
         self.opening = None
+        self.closing = None
 
     def _capture(self):
         dialog = self.parent()
@@ -207,7 +246,7 @@ class SettingsGenie(QObject):
             return None
         # Keep the native pixel grid through the last frame.
         sheet = _Sheet(dialog, self.origin, dialog.grab())
-        if sheet.glass and not apply_blur(sheet, True):
+        if sheet.rectangular and not apply_blur(sheet, True):
             # Keep live glass instead of switching material during handoff.
             sheet.deleteLater()
             return None
@@ -242,12 +281,16 @@ class SettingsGenie(QObject):
             self.opening = None
 
     def _close(self):
-        # Hide arrives after Windows has already removed the original HWND.
+        # Capture while the controls are available. Wait for Hide to show it.
         dialog = self.parent()
         if dialog.isVisible() and dialog.windowOpacity() and motion.enabled():
-            sheet = self._capture()
-            if sheet is not None:
-                sheet.play(1., 0.)
+            self.closing = self._capture()
+            if self.closing is not None and QApplication.platformName() == 'windows':
+                try:
+                    self.closing._present_close_frame()
+                except OSError:
+                    self.closing.finish()
+                    self.closing = None
 
     def eventFilter(self, dialog, event):
         if event.type() == QEvent.Show and not event.spontaneous():
@@ -268,6 +311,9 @@ class SettingsGenie(QObject):
                 self.opening = None
                 self._restore()
                 sheet.play(sheet.progress, 0.)
+            elif self.closing is not None:
+                self.closing.play(1., 0.)
+                self.closing = None
             elif dialog.windowOpacity() == 0:
                 self._restore()
         return False
