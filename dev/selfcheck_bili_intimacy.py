@@ -76,18 +76,142 @@ class IntimacyParsingTests(unittest.TestCase):
         pages = [page(1, [dict(roomid=101, is_lighted=0)]),
                  page(2, [dict(roomid='102', is_lighted='1'), dict(roomid=0, is_lighted=1)])]
         with patch.object(intimacy, 'request_json', side_effect=pages) as request:
-            self.assertEqual(intimacy.fetch_my_medals({'SESSDATA': 'fixture'}, lambda: False),
-                             {'101': False, '102': True})
+            self.assertEqual(intimacy._fetch_legacy_medals({'SESSDATA': 'fixture'}, lambda: False),
+                             intimacy.MedalIndex({}, {'101': ('', False), '102': ('', True)}))
             self.assertEqual([call.kwargs['params']['page'] for call in request.call_args_list], [1, 2])
         with patch.object(intimacy, 'request_json', side_effect=[pages[0], dict(code=-101)]):
             with self.assertRaises(intimacy.LoginRequired):
-                intimacy.fetch_my_medals({'SESSDATA': 'fixture'}, lambda: False)
+                intimacy._fetch_legacy_medals({'SESSDATA': 'fixture'}, lambda: False)
         with patch.object(intimacy, 'request_json', return_value=dict(code=0, data={})):
             with self.assertRaises(IntimacyError):
-                intimacy.fetch_my_medals({'SESSDATA': 'fixture'}, lambda: False)
+                intimacy._fetch_legacy_medals({'SESSDATA': 'fixture'}, lambda: False)
         with patch.object(intimacy, 'request_json') as request:
-            self.assertEqual(intimacy.fetch_my_medals({'SESSDATA': 'fixture'}, lambda: True), {})
+            self.assertEqual(intimacy._fetch_legacy_medals({'SESSDATA': 'fixture'}, lambda: True), intimacy.MedalIndex({}, {}))
             request.assert_not_called()
+
+    @staticmethod
+    def medal_pages(count, *, last_page=None):
+        items = [dict(roomid=100000+i, target_id=str(200000+i), is_lighted=i % 2)
+                 for i in range(count)]
+        total = (count + 9) // 10
+        return [dict(code=0, data=dict(count=count, items=items[start:start+10],
+                                      page_info=dict(cur_page=start//10+1, total_page=last_page or total)))
+                for start in range(0, count, 10)]
+
+    def test_large_medal_lists_read_past_page_ten_and_match_by_uid(self):
+        for count in (102, 200):
+            with self.subTest(count=count):
+                pages = self.medal_pages(count, last_page=10)
+                pages[-1]['data']['items'][0]['roomid'] = 0
+                with patch.object(intimacy, 'request_json', side_effect=pages) as request:
+                    medals = intimacy._fetch_legacy_medals({}, lambda: False)
+                self.assertEqual([call.kwargs['params']['page'] for call in request.call_args_list],
+                                 list(range(1, len(pages)+1)))
+                for i in range(count):
+                    self.assertEqual(medals.lighted('123', 200000+i), bool(i % 2))
+                self.assertIsNone(medals.lighted('100000', 999))
+                self.assertIsNone(medals.lighted('other:123', 200000))
+                self.assertIs(medals.lighted('100000', None), False)
+
+    def test_missing_page_without_count_restarts_and_cancellation_stops_fetching(self):
+        pages = self.medal_pages(12)
+        for page in pages:
+            del page['data']['count']
+        empty = dict(code=0, data=dict(items=[], page_info=dict(cur_page=1, total_page=2)))
+        with patch.object(intimacy, 'request_json', side_effect=[empty, *pages]) as req:
+            medals = intimacy._fetch_legacy_medals({}, lambda: False)
+            self.assertEqual([call.kwargs['params']['page'] for call in req.call_args_list], [1, 1, 2])
+            self.assertEqual(len(medals.by_uid), 12)
+        with patch.object(intimacy, 'request_json', side_effect=pages) as req:
+            medals = intimacy._fetch_legacy_medals({}, lambda: req.call_count == 1)
+            self.assertFalse(medals.by_uid)
+            self.assertEqual(req.call_count, 1)
+
+    def test_duplicate_or_incomplete_medal_list_retries_only_once(self):
+        for issue in ('duplicate', 'short'):
+            with self.subTest(issue=issue):
+                pages = self.medal_pages(102)
+                tail = pages[-1]['data']['items']
+                if issue == 'duplicate':
+                    tail[0] = pages[-2]['data']['items'][-1]
+                else:
+                    tail.pop()
+                with patch.object(intimacy, 'request_json', side_effect=pages + self.medal_pages(102)) as req:
+                    medals = intimacy._fetch_legacy_medals({}, lambda: False)
+                self.assertEqual(req.call_count, 22)
+                self.assertIs(medals.lighted('100100', 200100), False)
+                with patch.object(intimacy, 'request_json', side_effect=pages * 2) as req:
+                    with self.assertRaisesRegex(IntimacyError, '未读取完整'):
+                        intimacy._fetch_legacy_medals({}, lambda: False)
+                self.assertEqual(req.call_count, 22)
+
+    @staticmethod
+    def panel_pages(count):
+        items = [dict(medal=dict(target_id=80000+i, is_lighted=i % 2), room_info=dict(room_id=70000+i))
+                 for i in range(count)]
+        pages = []
+        for start in range(0, count, 50):
+            page = start // 50 + 1
+            info = dict(current_page=page, total_page=(count+49)//50, has_more=True, next_page=page+1)
+            batch = items[start:start+50]
+            data = dict(total_number=count, page_info=info, special_list=[batch.pop(0)] if page == 1 else None,
+                        list=batch)
+            pages.append(dict(code=0, data=data))
+        return pages
+
+    def test_panel_combines_special_and_regular_and_stops_at_unique_total(self):
+        for count in (1, 50, 99, 102, 200):
+            with self.subTest(count=count):
+                pages = self.panel_pages(count)
+                if len(pages) > 1:
+                    pages[1]['data']['special_list'] = pages[0]['data']['special_list']
+                with patch.object(intimacy, 'request_json', side_effect=pages) as req:
+                    index = intimacy.fetch_my_medals({}, lambda: False)
+                self.assertEqual([c.kwargs['params'] for c in req.call_args_list],
+                                 [dict(page=p+1, page_size=50) for p in range(len(pages))])
+                self.assertTrue(all(c.args[2].endswith('/fansMedal/panel') for c in req.call_args_list))
+                self.assertEqual(len(index.by_uid), count)
+                self.assertEqual(len(index.by_room), count)
+                self.assertIs(index.lighted('123', 80000), False)
+                self.assertIs(index.lighted(str(69999+count), None), bool((count-1) % 2))
+
+    def test_incomplete_panel_discards_partial_result_before_legacy_read(self):
+        for issue in ('missing', 'duplicate', 'empty', 'null', 'wrong_page', 'changed_count', 'bad_light'):
+            with self.subTest(issue=issue):
+                pages = self.panel_pages(52)
+                data = pages[-1]['data']
+                if issue == 'missing':
+                    data['list'].pop()
+                elif issue == 'duplicate':
+                    data['list'][0] = data['list'][1]
+                elif issue == 'empty':
+                    pages = [dict(code=0, data=dict(total_number=0, page_info={}, list=[]))]
+                elif issue == 'null':
+                    pages = [dict(code=0, data=None)]
+                elif issue == 'wrong_page':
+                    data['page_info']['current_page'] = 1
+                elif issue == 'changed_count':
+                    data['total_number'] = 51
+                else:
+                    data['list'][0]['medal'].pop('is_lighted')
+                with patch.object(intimacy, 'request_json', side_effect=pages+self.medal_pages(2)) as req:
+                    result = intimacy.fetch_my_medals({}, lambda: False)
+                self.assertTrue(req.call_args.args[2].endswith('/GetMyMedals'))
+                self.assertEqual(req.call_args.kwargs['params'], dict(page=1, page_size=10))
+                self.assertEqual(result.by_uid, {'200000': False, '200001': True})
+
+    def test_panel_does_not_fall_back_after_login_errors_rate_limits_or_cancellation(self):
+        first = self.panel_pages(99)[0]
+        for code in (-101, -111, -352, -412, 429):
+            with self.subTest(code=code), patch.object(intimacy, 'request_json',
+                                                       side_effect=[first, dict(code=code)]) as req:
+                with self.assertRaises(intimacy.LoginRequired if code == -101 else IntimacyError):
+                    intimacy.fetch_my_medals({}, lambda: False)
+                self.assertEqual(req.call_count, 2)
+        with patch.object(intimacy, 'request_json', return_value=first) as req:
+            result = intimacy.fetch_my_medals({}, lambda: req.call_count > 0)
+            self.assertFalse(result.by_uid)
+            self.assertEqual(req.call_count, 1)
 
     def test_watch_duration_parses_minutes_not_rounds(self):
         for title, expected in [('观看直播满 8 分钟', 8), ('每日 5 轮', 15), ('0分钟', 15)]:
@@ -290,6 +414,16 @@ class IntimacyParsingTests(unittest.TestCase):
         with self.assertRaises(IntimacyError):
             parse_medal_info({})
 
+    def test_daily_intimacy_reads_share_the_request_cooldown(self):
+        from ddm import bili_request_policy as limits
+        response = Mock(status_code=429, headers={'Retry-After': '60'}, json=lambda: {})
+        with patch.object(limits, 'policy', limits.RequestPolicy()), \
+                patch.object(intimacy.requests, 'get', return_value=response) as request:
+            for _ in range(2):
+                with self.assertRaises(limits.RequestPaused):
+                    intimacy.fetch_progress(34, dict(COOKIES))
+            request.assert_called_once()
+
     def test_fetch_uses_login_cookies_and_medal_query(self):
         payload = {'code': 0, 'data': {'is_lighted': 1, 'task_info': [
             {'jump_type': 'like', 'title': '点赞30次',
@@ -399,7 +533,7 @@ class IntimacyServiceTests(unittest.TestCase):
         self.host.isVisible = lambda: True
         self.host.isMinimized = lambda: False
         self.service = BiliIntimacyService(self.host)
-        self.service.medals = Mock(rooms={'101': True})
+        self.service.medals = Mock(rooms=intimacy.MedalIndex({}, {'101': ('', True)}))
         self.addCleanup(self.service.configure, False)
 
     def _fake_thread(self, target, args, daemon=False):
@@ -594,7 +728,7 @@ class IntimacyServiceTests(unittest.TestCase):
     def test_only_owned_rooms_get_rows_even_for_identical_unlit_tasks(self):
         member = self.add_tile()
         unknown = self.add_tile('102', 35)
-        self.service.medals = Mock(rooms={'101': False})
+        self.service.medals = Mock(rooms=intimacy.MedalIndex({'34': False}, {'99001': ('34', False)}))
         self.service.configure(True)
         self.assertFalse(unknown.intimacy_bar.enabled)
         self.assertEqual(len(self.threads), 1)
@@ -605,7 +739,7 @@ class IntimacyServiceTests(unittest.TestCase):
         self.assertIn('粉丝牌未点亮', member.intimacy_bar.view.text)
         self.assertEqual(member.intimacy_bar.view.action, '点赞点亮')
         self.assertFalse(unknown.intimacy_bar.enabled)
-        self.service.medals.rooms = {}
+        self.service.medals.rooms = intimacy.MedalIndex({}, {})
         self.service.tick()
         self.assertFalse(member.intimacy_bar.enabled)
         self.service.request_like(member)
@@ -1092,14 +1226,14 @@ class IntimacyUiTests(unittest.TestCase):
         self.owner.wall = SimpleNamespace(tiles=[self.tile])
         self.owner._is_bili_tile = lambda tile: True
         service = BiliIntimacyService(self.owner)
-        service.medals = Mock(rooms={})
+        service.medals = Mock(rooms=intimacy.MedalIndex({}, {}))
         self.tile.set_controls_visible(True)
         self.tile._control_hover_timer.stop()
         with patch.object(bili, '_cookies', return_value=dict(COOKIES)), patch.object(service, '_start_load'):
             service.configure(True)
             self.addCleanup(service.configure, False)
             self.assertFalse(self.bar.isVisible())
-            service.medals.rooms = {'1001': False}
+            service.medals.rooms = intimacy.MedalIndex({}, {'1001': ('', False)})
             service.tick()
             entry = service.entries[('1001', 34)]
             entry.progress = UNLIT_PROGRESS

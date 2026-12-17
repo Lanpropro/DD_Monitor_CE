@@ -260,19 +260,50 @@ class SettingsControlTests(unittest.TestCase):
         self.assertEqual((rooms['1002']['folder_id'], rooms['1002']['folder_order']), ('music', 0))
         self.assertEqual((rooms['1001']['folder'], rooms['1001']['folder_order']), ('关注', 1))
 
+    def test_priority_picker_searches_and_adds_last_two_of_102_owned_rooms(self):
+        from ddm.bili_intimacy import fetch_my_medals
+        from ddm.settings_viewing import PriorityDialog
+
+        items = [dict(room_info=dict(room_id=70000+i), medal=dict(target_id=80000+i, is_lighted=i % 2))
+                 for i in range(102)]
+        pages = [dict(code=0, data=dict(total_number=102, list=items[start:start+50],
+                                      page_info=dict(current_page=start//50+1, total_page=3)))
+                 for start in range(0, 102, 50)]
+        with patch('ddm.bili_intimacy.request_json', side_effect=pages):
+            medals = fetch_my_medals({}, lambda: False)
+        rooms = [dict(room_id=str(1000+i), uid=80000+i) for i in range(103)]
+        self.host.sidebar.rooms = lambda: rooms
+        self.host.bili_intimacy = SimpleNamespace(request_medals=lambda reply: reply(medals, ''))
+        dialog = PriorityDialog({r['room_id']: '示例主播' for r in rooms}, [])
+        self.addCleanup(dialog.deleteLater)
+        cards = dialog.picker
+        cards.load()
+        self.host.settings_control._request_medals(
+            lambda data, error: cards.receive_medals(cards.pending, data, error))
+        self.assertEqual(sum(len(row) for row in cards.model.rows if isinstance(row, list)), 102)
+        for rid in ('1100', '1101'):
+            cards.search.setText(rid)
+            cards.select_first()
+        self.assertEqual(dialog.priority, ['1100', '1101'])
+        self.assertIn('未点亮', dialog.listing.item(0).text())
+        self.assertIn('已点亮', dialog.listing.item(1).text())
+
     def test_medals_read_on_demand_without_passing_account_to_settings(self):
         host = self.host
         host._platform_info_running = set()
         from ddm.bili_intimacy_service import BiliIntimacyService
         host.bili_intimacy = BiliIntimacyService(host)
         client = host._settings_process = Mock(visible=True, closing=False)
-        host.sidebar.rooms = lambda: [{'room_id': '101'}, {'room_id': '102'}]
+        from ddm.bili_intimacy import MedalIndex
+        medals = MedalIndex({'501': False, '502': True}, {'999': ('501', False), '111': ('502', True)})
+        host.sidebar.rooms = lambda: [{'room_id': '101', 'uid': 501}, {'room_id': '102'},
+                                      {'room_id': 'other:111', 'uid': 502}]
         message = {'kind': 'viewing-medals', 'token': 'fixture'}
         with patch('ddm.bili._cookies', return_value={}):
             host.settings_control.settings_host_request(message)
         self.assertIn('登录', client._send.call_args.args[0]['error'])
         with patch('ddm.bili._cookies', return_value={'SESSDATA': 'secret'}), \
-                patch('ddm.bili_intimacy.fetch_my_medals', return_value={'101': False, '999': True}) as fetch:
+                patch('ddm.bili_intimacy.fetch_my_medals', return_value=medals) as fetch:
             service = host.bili_intimacy
             cookies = {'SESSDATA': 'secret'}
             service.sync_account(cookies)
@@ -282,7 +313,7 @@ class SettingsControlTests(unittest.TestCase):
                 if not host._platform_info_running:
                     break
                 QTest.qWait(10)
-            self.assertEqual(service.medals.rooms, {'101': False, '999': True})
+            self.assertEqual(service.medals.rooms, medals)
             service.medals.request(cookies)
             fetch.assert_called_once()
             service.sync_account({'SESSDATA': 'different'})

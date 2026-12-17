@@ -173,6 +173,7 @@ class FullscreenPresentation(QObject):
             # A rounded native window region stays at the old pixel size when
             # its HWND grows. Fullscreen is rectangular from its first resize.
             fullscreen_region = QRegion(QRect(QPoint(), geometry.size()))
+            tile.video_danmaku.surface_control.prepare_fullscreen()
             tile.video.setMask(fullscreen_region)
             tile.video_danmaku.setMask(fullscreen_region)
             if in_main_window:

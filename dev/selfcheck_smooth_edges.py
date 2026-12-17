@@ -28,6 +28,23 @@ def canvas(width, height, scale):
 
 
 class SmoothEdges(unittest.TestCase):
+    @unittest.skipUnless(APP.platformName() == 'windows', 'Windows native badge snapshot')
+    def test_native_badge_snapshot_before_first_expose(self):
+        owner = QWidget()
+        owner.move(-8000, -8000)
+        badge = StreamBadge(owner)
+        badge.setAttribute(Qt.WA_NativeWindow)
+        try:
+            owner.show()
+            self.assertTrue(badge.isVisible())
+            self.assertFalse(badge.windowHandle().isExposed())
+            image = badge.grab().toImage()
+            self.assertFalse(image.isNull())
+            self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+            self.assertGreater(image.pixelColor(image.width() // 2, image.height() // 2).alpha(), 0)
+        finally:
+            owner.close()
+
     def test_native_upload_is_deferred_and_reentrant_paints_are_coalesced(self):
         if APP.platformName() != 'windows':
             self.skipTest('Windows native alpha upload')

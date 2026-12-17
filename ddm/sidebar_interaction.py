@@ -125,10 +125,11 @@ class SidebarInteraction:
         host.scroll.setFocus()
 
     def focus_search(self) -> None:
-        """Ctrl+F：展开关注栏并把输入焦点交给搜索框。"""
+        """Ctrl+F：聚焦关注搜索，保留当前收放状态。"""
         host = self.host
         host.set_follow_hidden(False)
         if host.collapsed:
-            host.set_collapsed(False, animate=False)
+            host.navigation.open_search()
+            return
         host.search.setFocus(Qt.ShortcutFocusReason)
         host.search.selectAll()

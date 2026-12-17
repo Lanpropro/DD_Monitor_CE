@@ -223,10 +223,10 @@ set "DDM_NO_SAVE=1"
 set "DDM_CHECK_MODE=offline"
 set "QT_QPA_PLATFORM=windows"
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_picture_in_picture.py" --native
-if errorlevel 1 exit /b %errorlevel%
+if not "%errorlevel%"=="0" exit /b %errorlevel%
 set "QT_QPA_PLATFORM=offscreen"
 "%CHECK_PY%" "%PROJ%dev\checks\bootstrap.py" "%PROJ%dev\selfcheck_picture_in_picture.py"
-if errorlevel 1 exit /b %errorlevel%
+if not "%errorlevel%"=="0" exit /b %errorlevel%
 "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_pip_picker
 exit /b %errorlevel%
 

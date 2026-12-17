@@ -175,6 +175,7 @@ class GeneralSettingsPage(QWidget):
         ("sidebar_platform_logos", "显示关注栏平台 Logo"),
         ("wall_seamless", "内部无边界"),
         ("wall_outer_seamless", "外部无边界"),
+        ("in_tile_replacement", "画面内替换面板"),
         ("inherit_custom_grid_layout", "切入自定义网格时沿用原布局"),
         ("bili_live_catchup", "B 站直播默认开启自动追帧"),
         ("show_custom_grid_drag_dashes", "显示自定义网格拖动虚线"),
@@ -255,6 +256,10 @@ class GeneralSettingsPage(QWidget):
                 box.setToolTip("移除相邻格子之间的间距")
             if key == "wall_outer_seamless":
                 box.setToolTip("移除画面墙四周的留白，让画面贴近窗口和侧栏")
+            if key == "in_tile_replacement":
+                tip = "替换未开播或已下播的主播时，在画面附近直接选择关注主播。关闭后从侧栏打开添加面板。"
+                box.setToolTip(tip)
+                title.setToolTip(tip)
             if key == "inherit_custom_grid_layout":
                 box.setToolTip("开启时尽量沿用原布局的格子形状；关闭时按顺序填入单格。手动保存的目标预设优先。")
             if key == "show_custom_grid_drag_dashes":
@@ -362,7 +367,7 @@ class GeneralSettingsPage(QWidget):
             ('normalization', '音量均衡', (rows['volume_normalization'], row), True),
             ('display', '画面显示', (rows['wall_seamless'], rows['wall_outer_seamless'], rows['video_fit']), False),
             ('exchange', '格子交换', (rows['audio_follows_room'], rows['danmaku_follows_room'],
-                                     rows['pane_danmaku_follows_room']), False),
+                                     rows['pane_danmaku_follows_room'], rows['in_tile_replacement']), False),
             ('custom', '自定义布局', (rows['inherit_custom_grid_layout'], rows['show_custom_grid_drag_dashes']), False),
             ('fullscreen', '全屏行为', (), False),
             ('following', '关注列表', (0, rows['sidebar_auto_compact'], rows['sidebar_auto_compact'] + 1), False),
@@ -494,7 +499,7 @@ class GeneralSettingsPage(QWidget):
                 combo.setCurrentIndex(combo.findData(defaults[key]))
         if category in (None, 'wall'):
             reset_checks('wall_seamless', 'wall_outer_seamless', 'video_fit', 'audio_follows_room', 'danmaku_follows_room',
-                         'inherit_custom_grid_layout', 'show_custom_grid_drag_dashes',
+                         'inherit_custom_grid_layout', 'show_custom_grid_drag_dashes', 'in_tile_replacement',
                          'pane_danmaku_follows_room')
             self.fullscreen_close_action.setValue(defaults["fullscreen_close_action"])
         if category in (None, 'streamer_defaults'):

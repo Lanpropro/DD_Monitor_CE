@@ -1983,7 +1983,7 @@ QLineEdit#ShortcutEdit[mouseShortcut="true"]:focus {{
     border-top-right-radius: 10px;
 }}
 #DanmakuDot {{
-    color: {PINK};
+    color: {ACCENT};
     font-size: 8px;
     background: transparent;
 }}

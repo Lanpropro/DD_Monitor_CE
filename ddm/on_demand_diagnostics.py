@@ -86,8 +86,40 @@ class OneDrag(QObject):
                 self.emit('internal-drag-ended', native=self.native())
                 self.finish('attempt-finished')
         self.wrap(session, '_cleanup', end_internal)
+        interaction = getattr(getattr(self.window, 'wall', None), '_border_interaction', None)
+        if interaction is not None:
+            self.wrap(interaction, 'move_capture', self)
         QApplication.instance().installEventFilter(self)
         self.timer.start(60000)
+
+    def free_move_started(self):
+        self.frames = []
+        self.emit('free-move-started')
+
+    def free_move_frame(self, started, before_layout, input_at, changed):
+        now = time.perf_counter()
+        if len(self.frames) < 3600:
+            self.frames.append((started, started - input_at, before_layout - started,
+                                now - before_layout if changed else None))
+
+    def free_move_ended(self, outcome, commit_started):
+        def summarize(values):
+            values = sorted(value * 1000 for value in values)
+            if not values:
+                return None
+            return {name: round(value, 3) for name, value in
+                    [('median', values[len(values) // 2]), ('p95', values[(len(values) - 1) * 95 // 100]),
+                     ('max', values[-1])]}
+
+        frames = self.frames
+        self.emit('free-move-summary', outcome=outcome, frames=len(frames),
+                  applied_frames=sum(row[3] is not None for row in frames),
+                  input_wait_ms=summarize(row[1] for row in frames),
+                  constraint_ms=summarize(row[2] for row in frames),
+                  geometry_ms=summarize(row[3] for row in frames if row[3] is not None),
+                  frame_gap_ms=summarize(b[0] - a[0] for a, b in zip(frames, frames[1:])),
+                  release_ms=round((time.perf_counter() - commit_started) * 1000, 3))
+        self.finish('attempt-finished')
 
     @staticmethod
     def native():

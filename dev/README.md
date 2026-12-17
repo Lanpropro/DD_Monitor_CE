@@ -59,6 +59,9 @@ python dev/run_checks.py --suite repository
 
 ## 独立设置进程原型
 
+Windows 11 下要在开发版同时测试弯曲神灯和实时毛玻璃，使用装有 Visual Studio C++ x64 工具和 Windows 11 SDK 的终端，从仓库根目录执行 `dev\build_settings_genie.cmd`，然后运行根 `run.cmd`。
+[设置窗口合成组件](../tools/settings_genie/genie.cpp) 生成在 `work/settings-genie/DDMonitorGenie.dll`，只在独立设置进程的界面线程使用。每次开关上传一次当前页面，逐帧同步更新实时背景与控件的切片位置。未构建时，开启毛玻璃的动画回退到原生窗口缩放。发布脚本会从对应提交构建并附带该组件。
+
 开发版的 `run.cmd` 和 `run-console.cmd` 已启用独立设置进程，使用本目录原有配置与插件直接测试。
 直接执行 `python main.py` 时，需先设置 `$env:DDM_SETTINGS_PROCESS='1'`。
 程序启动一秒后异步预热一个设置进程，点击关注栏设置时发送配置快照；保存只将变化的字段交回主程序，取消不应用。

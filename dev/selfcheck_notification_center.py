@@ -460,6 +460,24 @@ class NotificationTests(unittest.TestCase):
         self.center.rows[entry].remove_button.click()
         self.assertIsNone(self.center.add('版本更新', kind='update', key=key))
 
+    def test_first_open_snapshot_includes_new_notification_rows(self):
+        from ddm.notification_center import NoticeRow
+        from ddm.panel_motion import _Surface
+        entry = self.center.add('新通知')
+        painted = []
+        paint = NoticeRow.paintEvent
+
+        def record(row, event):
+            painted.append(row)
+            paint(row, event)
+
+        with patch.object(motion, 'enabled', return_value=True), patch.object(NoticeRow, 'paintEvent', record):
+            self.button.click()
+            self.assertIsNotNone(_Surface.active)
+            row = self.center.rows[entry]
+            self.assertIn(row, painted)
+            self.assertEqual(row.width(), self.center.scroll.viewport().width())
+
     def test_unread_indicator_open_read_and_new_while_open(self):
         self.assertEqual(self.center.title.text(), '通知')
         self.center.add('新通知')

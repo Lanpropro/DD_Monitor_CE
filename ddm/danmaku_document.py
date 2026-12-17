@@ -291,9 +291,14 @@ class DanmakuDocument:
         key = f"medal:{name}|{level}|{color}"
         if colors:
             key += "|" + "|".join(colors)
+        guard = medal.get('bili_guard_level', 0) if host.show_guard_badges else 0
+        if type(guard) is not int or guard not in (1, 2, 3):
+            guard = 0
+        if guard:
+            key += f"|guard:{guard}"
         if key not in host._images:
             host._images[key] = _medal_chip(name, level, color, size, font_family=family, dpr=dpr,
-                                            palette=colors)
+                                            palette=colors, guard=guard)
         chip = host._images[key]
         host._register_image(key, chip)          # 不注册的话新到的弹幕会画成白块
         logical = chip.deviceIndependentSize()

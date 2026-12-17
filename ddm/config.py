@@ -69,6 +69,7 @@ DEFAULT_SETTINGS = {
     "skin_background": "",
     "skin_sidebar": True,
     "skin_video_enabled": True,
+    "skin_video_mode": "compat",
     "skin_mask": 35,
     "skin_mask_enabled": True,
     "skin_parts": {},
@@ -103,6 +104,7 @@ DEFAULT_SETTINGS = {
     "keep_screen_awake": False,
     "wall_seamless": False,
     "wall_outer_seamless": False,
+    "in_tile_replacement": True,
     "video_fit": False,
     "inherit_custom_grid_layout": False,
     "show_custom_grid_drag_dashes": True,
@@ -180,6 +182,7 @@ DEFAULT_SETTINGS = {
     "danmaku_font": "",       # 空 = 弹幕栏使用微软雅黑 UI，画面弹幕使用内置思源黑体
     "danmaku_font_size": 13,  # 弹幕字号（面板上也能拖滑块实时改）
     "danmaku_font_slider_visible": False,
+    "danmaku_show_guard_badges": True,
     "danmaku_obs_capture": False,
     "danmaku_emoticon_scale": 100,
     "danmaku_official_emoticon_scale": 100,

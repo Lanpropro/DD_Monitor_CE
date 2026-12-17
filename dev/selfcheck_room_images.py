@@ -63,13 +63,15 @@ def item(room):
         thumb.set_face(picture)
         return picture
 
-    return SimpleNamespace(room=room, thumb=thumb, set_room_avatar=set_room_avatar)
+    return SimpleNamespace(room=room, thumb=thumb, set_room_avatar=set_room_avatar,
+                           visibleRegion=Mock(return_value=SimpleNamespace(isEmpty=lambda: True)))
 
 
 class Host(QObject):
     def __init__(self, rooms):
         super().__init__()
         self.sidebar = SimpleNamespace(rooms=lambda: rooms, _items=[item(room) for room in rooms],
+            _smart_cards={}, _head_strip=SimpleNamespace(_avatars={}),
             set_room_face=Mock(), notification_button=SimpleNamespace(center=SimpleNamespace(rows={})),
             navigation=SimpleNamespace(monitor_menu=Mock()))
         self.wall = SimpleNamespace(pane_danmaku=Mock())
@@ -118,6 +120,17 @@ class RoomImageTests(unittest.TestCase):
             getattr(host.sidebar._items[0].thumb, setter).assert_called_once_with(picture)
             loader.finished.emit()
             self.assertTrue(loader.deleted)
+
+    def test_startup_prioritizes_visible_cards_and_strip_without_skipping_hidden_rooms(self):
+        host = Host([{'room_id': key} for key in (1, 2, 3, 4, 5)])
+        sidebar = host.sidebar
+        sidebar._smart_cards['folder', '3'] = item({'room_id': 3})
+        sidebar._head_strip._avatars['5'] = item({'room_id': 5})
+        for card in (sidebar._items[3], sidebar._smart_cards['folder', '3'], sidebar._head_strip._avatars['5']):
+            card.visibleRegion.return_value = SimpleNamespace(isEmpty=lambda: False)
+        host.load_cached_avatars()
+        self.assertEqual(host._avatar_cache_loader.items, ['3', '4', '5', '1', '2'])
+        self.assertEqual([room['room_id'] for room in sidebar.rooms()], [1, 2, 3, 4, 5])
 
     def test_full_refresh_leaves_cache_reads_and_delivery_to_workers(self):
         host = Host([{'room_id': '1001', 'face': 'face-a', 'cover_url': 'cover-a'},

@@ -181,6 +181,18 @@ def check_raster_fallback(app):
                                                ctypes.byref(alpha), ctypes.byref(flags))
         assert flags.value & 1 and not overlay.mask().intersected(overlay.rect()).isEmpty(), \
             'Raster fallback must keep its visible color-key canvas'
+        opacity = alpha.value
+        overlay.surface_control.prepare_fullscreen()
+        owner.resize(800, 480)
+        overlay.setMask(QRegion(owner.rect()))
+        overlay.setGeometry(owner.rect())
+        assert user32.GetLayeredWindowAttributes(int(overlay.winId()), ctypes.byref(key),
+                                               ctypes.byref(alpha), ctypes.byref(flags))
+        assert alpha.value == 0, 'Unpainted fullscreen pixels must be transparent'
+        settle(app, .1)
+        assert user32.GetLayeredWindowAttributes(int(overlay.winId()), ctypes.byref(key),
+                                               ctypes.byref(alpha), ctypes.byref(flags))
+        assert alpha.value == opacity > 0 and flags.value & 1, 'Restore opacity after color-key paint'
     finally:
         owner.close()
 

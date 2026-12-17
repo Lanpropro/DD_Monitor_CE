@@ -268,8 +268,7 @@ def check_folder_collapse_mode(app):
     print('PASS: folder collapse choice, following section, reset, autosave delta, temporary persistence, startup and remote apply')
 
 
-def check_custom_grid_drag_dashes():
-    key = 'show_custom_grid_drag_dashes'
+def check_wall_toggle(key, section_key):
     dialog = SettingsDialog({}, {}, preview=True)
     try:
         requests = []
@@ -279,7 +278,7 @@ def check_custom_grid_drag_dashes():
         toggle = page._checks[key]
         assert toggle.isChecked()
         dialog.nav.setCurrentRow(dialog.PAGE_INDEX['wall'])
-        section = page.wall.sections.section('custom')
+        section = page.wall.sections.section(section_key)
         assert section.isAncestorOf(toggle)
         label = next(label for label in section.findChildren(QLabel) if label.buddy() is toggle)
         dialog.show()
@@ -686,7 +685,8 @@ def main():
     if '--screen-awake-only' in sys.argv:
         return
     check_entry_quality(app)
-    check_custom_grid_drag_dashes()
+    check_wall_toggle('show_custom_grid_drag_dashes', 'custom')
+    check_wall_toggle('in_tile_replacement', 'exchange')
     check_bili_viewing_report(app)
     assert config.DEFAULT_SETTINGS['video_fit'] is False
     fit_page = GeneralSettingsPage({})

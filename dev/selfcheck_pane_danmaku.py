@@ -2065,6 +2065,32 @@ class PaneDanmakuTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '录制'):
             window.configure_wall_panes({panes.cell_for_tile(second): None})
 
+    def test_grid_chat_stays_at_vacated_position_unless_following_room(self):
+        for layout, follow, overlay in (('custom_grid16', False, True), ('custom_grid16', False, False),
+                                        ('custom_grid16', True, False), ('custom_grid9', False, False),
+                                        ('custom_grid16_169', False, True)):
+            with self.subTest(layout=layout, follow=follow, overlay=overlay):
+                window = self.wall_window()
+                window._on_layout_changed(layout)
+                window.settings.update(pane_danmaku_follows_room=follow, danmaku_follows_room=overlay)
+                wall = window.wall
+                panes, grid = wall.pane_danmaku, wall.snap_grid
+                first, vacant = wall.tiles[0], wall.tiles[5]
+                window.configure_wall_panes({8: first})
+                panel = panes.panels[8]
+                panes.settings['2x2'] = {3: first}
+                original = grid.cells()[0]
+                for destination, expected in ((grid.cells()[5], first if follow else vacant), (original, first)):
+                    mime = QMimeData()
+                    mime.setData(TILE_MIME, b'1001')
+                    self.assertTrue(grid.mark_drag(mime, first, first.rect().center()))
+                    self.assertTrue(grid.drop(mime, grid.geometry([destination])[0].center()))
+                    self.assertEqual(grid.cells()[0], destination)
+                    self.assertIs(panes.bindings()[8], expected)
+                    self.assertIs(panes.settings['2x2'][3], first)
+                    self.assertEqual(panel._linked_room_id, '1001' if expected is first else '')
+                    self.assertIs(panes.target(panel), first if expected is first else None)
+
     def test_custom_grid16_video_swap_keeps_danmaku_panes_bound_to_rooms(self):
         for hot_swap in (True, False):
             for follows_room in (True, False):

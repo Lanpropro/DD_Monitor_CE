@@ -518,7 +518,8 @@ class MainWindow(QMainWindow):
         cached = online.load_plugin_cache(Path(config_module.data_root()) / 'cache' / 'plugin-catalog.json')
         self._set_plugin_updates(cached.get('offers', []))
         if os.environ.get("DDM_SETTINGS_PROCESS") == "1":
-            QTimer.singleShot(1000, self._get_settings_process().warm)
+            # Start the child process before the first wall paint occupies the event loop.
+            self._get_settings_process().warm()
         self._startup_update_timer.start()
 
     def _check_startup_update(self) -> None:

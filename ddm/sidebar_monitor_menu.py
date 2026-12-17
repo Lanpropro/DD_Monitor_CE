@@ -62,7 +62,8 @@ class StreamerMonitorMenu(QFrame):
                 y = anchor.y() - button.height() - self.height() - 7
         self.move(max(area.left(), min(x, area.right() + 1 - self.width())),
                   max(area.top(), min(y, area.bottom() + 1 - self.height())))
-        self.show()
+        from .panel_motion import show_panel
+        show_panel(self, button, 'monitor')
         self.panel.scroll.setFocus(Qt.PopupFocusReason)
 
     def _dismiss(self):

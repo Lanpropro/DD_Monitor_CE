@@ -157,7 +157,7 @@ class WorkspaceControls(QFrame):
             widget = entry[1]
             if self.sidebar.navigation.active_button is widget:
                 self.sidebar.navigation.activate(self.sidebar.navigation.follow_button)
-            self.buttons.removeWidget(widget)
+            widget.parentWidget().layout().removeWidget(widget)
             widget.hide()
             widget.setParent(self.sidebar)
             widget.deleteLater()
@@ -210,12 +210,13 @@ class WorkspaceControls(QFrame):
         if navigation is None:
             return
         top = self.sidebar.side == 'top'
+        portrait = self.sidebar.presentation_control.orientation.portrait
         self.launcher.setProperty('dockRail', True)
         if close_popup:
             self.popup.hide()
         self.sidebar._detach_from_rows(self.launcher)
         if top and self.sidebar._bar_row_box is not None:
-            self.sidebar.presentation_control.orientation.portrait.place_launcher()
+            portrait.place_launcher()
         elif not top:
             if self.parentWidget() is not navigation.pin_holder:
                 self.setParent(navigation.pin_holder)
@@ -229,12 +230,16 @@ class WorkspaceControls(QFrame):
         navigation.tools_divider.setVisible(not top and bool(pinned))
         for identity in self.ordered():
             widget = self.entries[identity][1]
-            widget.setProperty('dockRail', not top)
+            widget.setProperty('dockRail', True)
+            if self.sidebar._bar_row_box is not None:
+                portrait.pin_box.removeWidget(widget)
             self.buttons.removeWidget(widget)
             widget.hide()
+            if widget.parentWidget() is not self.row and (not top or identity not in pinned):
+                widget.setParent(self.row)
         for identity in pinned:
             widget = self.entries[identity][1]
-            self.buttons.addWidget(widget)
+            (portrait.pin_box if top else self.buttons).addWidget(widget)
             widget.setObjectName('NavigationButton')
             widget.setToolButtonStyle(Qt.ToolButtonIconOnly)
             widget.setIconSize(QSize(18, 18))
@@ -243,7 +248,10 @@ class WorkspaceControls(QFrame):
             if not widget.toolTip():
                 widget.setToolTip(widget.text())
             widget.setAccessibleName(widget.text())
-            widget.setVisible(not top)
+            if not top:
+                widget.show()
+        if top:
+            portrait.fit_pins()
         self.setVisible(not top and bool(pinned))
 
     def _entry_toggled(self, widget, checked):
@@ -343,7 +351,8 @@ class WorkspaceControls(QFrame):
         self.popup.resize(min(352, area.width()), height)
         self.popup.move(max(area.left(), min(anchor.x(), area.right()-self.popup.width()+1)),
                         max(area.top(), min(anchor.y(), area.bottom()-self.popup.height()+1)))
-        self.popup.show()
+        from .panel_motion import show_panel
+        show_panel(self.popup, self.launcher, 'functions')
         self.launcher.setChecked(True)
         self.search.setFocus(Qt.PopupFocusReason)
 

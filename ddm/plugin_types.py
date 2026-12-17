@@ -391,8 +391,9 @@ class PluginContext:
         if session is not None and session.plugin_owner == self.name:
             session.cancel()
 
-    def show_workspace(self, widget, *, manages_content=False, pause_wall_playback=False) -> bool:
-        """Show one embedded page, closing the previous page.
+    def show_workspace(self, widget, *, manages_content=False, pause_wall_playback=False,
+                       supports_portrait=False) -> bool:
+        """Show one embedded page, asking before turning a landscape-only page.
 
         An optional widget.workspace_room_action() returns (label, add_rooms)
         for follow-card activation and live notices, or None for wall placement.
@@ -402,9 +403,13 @@ class PluginContext:
         container = getattr(self.window, '_content', None)
         if container is None:
             return False
-        from .workspace_pages import host_workspace
-        return host_workspace(self.window, self._manager).show_page(
-            self.name, widget, manages_content=manages_content, pause_wall_playback=pause_wall_playback)
+        from .workspace_pages import host_workspace, prepare_landscape
+        pages = host_workspace(self.window, self._manager)
+        if not supports_portrait and getattr(self.window, 'orientation', None) == 'portrait':
+            if not prepare_landscape(self.window, pages, self.name, widget) or not self._active:
+                return False
+        return pages.show_page(self.name, widget, manages_content=manages_content,
+                               pause_wall_playback=pause_wall_playback)
 
     def collapse_workspace_follow(self) -> bool:
         """Collapse the host follow sidebar for the currently embedded plugin."""

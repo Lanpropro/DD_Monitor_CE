@@ -24,8 +24,14 @@ class SettingsControl:
 
     def _request_medals(self, reply):
         def followed_only(medals, error):
-            followed = {str(room.get('room_id')) for room in self.host.sidebar.rooms()}
-            reply({rid: lit for rid, lit in medals.items() if rid in followed}, error)
+            matched = {}
+            if not error:
+                for room in self.host.sidebar.rooms():
+                    rid = str(room.get('room_id'))
+                    lit = medals.lighted(rid, room.get('uid'))
+                    if lit is not None:
+                        matched[rid] = lit
+            reply(matched, error)
 
         self.host.bili_intimacy.request_medals(followed_only)
 
@@ -255,6 +261,9 @@ class SettingsControl:
         try:
             print(f"[设置耗时] 准备窗口 {(time.perf_counter() - started) * 1000:.1f}ms", file=sys.stderr, flush=True)
             self._select_page(dialog, page or 'general')
+            if prefer_process and page is None:
+                from .settings_genie import SettingsGenie, button_center
+                SettingsGenie.attach(dialog, button_center(host))
             if dialog.exec() != dialog_class.Accepted:
                 return False
             host._local_settings_dialog = None
@@ -321,6 +330,7 @@ class SettingsControl:
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
                                        'pane_danmaku_follows_room',
                                        'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit',
+                                       'in_tile_replacement',
                                        'bili_viewing_priority', 'bili_viewing_order', 'bili_viewing_strategy'})
         host.settings.update(updated_settings)
         if 'feature_marks' in changed_keys and hasattr(host, 'feature_marks'):

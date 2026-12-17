@@ -169,6 +169,14 @@ class HelpButton(QPushButton):
         self.setAttribute(Qt.WA_Hover)
         self.setCursor(Qt.PointingHandCursor)
 
+    def mouseReleaseEvent(self, event):
+        # clicked() fires on release, after QApplication.mouseButtons() has cleared.
+        nav = self.parentWidget().nav
+        previous = nav.currentRow()
+        super().mouseReleaseEvent(event)
+        if previous != nav.currentRow() and nav.currentRow() == PAGE_INDEX['guide']:
+            self.window().stack.reveal_page(1)
+
     def paintEvent(self, event):
         view = self.parentWidget().nav
         option = QStyleOptionViewItem()

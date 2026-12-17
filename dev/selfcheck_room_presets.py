@@ -1094,6 +1094,67 @@ def check_vacant_grid_drop(app):
             assert wall.pane_danmaku.target(panel) is video
             assert saved.count() == 1 and snap_grid.validate(size, after) == after
             assert window.room_preset_snapshot()['layout']['ratios']['grid'] == after
+
+            # Drag the single video back into the vacant square without moving its neighbours.
+            from PySide6.QtCore import QPointF
+            from PySide6.QtGui import QWheelEvent
+
+            def scroll(point, delta, modifiers=Qt.ControlModifier):
+                event = QWheelEvent(QPointF(point), QPointF(wall.mapToGlobal(point)), QPoint(),
+                                    QPoint(0, delta), Qt.LeftButton, modifiers, Qt.NoScrollPhase, False)
+                QApplication.sendEvent(wall, event)
+                assert event.isAccepted()
+
+            def start_drag():
+                mime = QMimeData()
+                mime.setData(TILE_MIME, b'701')
+                press = video.rect().center()
+                assert grid.mark_drag(mime, video, press)
+                assert session.start(video, mime, QPixmap(), press, video.mapToGlobal(press))
+                session.position = wall.mapToGlobal(anchor)
+                session._update_target()
+                assert guide.action == 'inside'
+
+            anchor = grid.drag_units()[0].center()
+            before = video.geometry()
+            with patch('ddm.sidebar_drag.widget_at', return_value=wall):
+                start_drag()
+                single = guide.target
+                scroll(anchor, 120, Qt.NoModifier)
+                assert guide.target == single
+                scroll(anchor, 120)
+                enlarged = guide.target
+                assert enlarged.width() > single.width() and enlarged.height() > single.height(), base
+                assert grid.cells() == after and video.geometry() == before and saved.count() == 1
+                scroll(anchor, -120)
+                assert guide.target == single
+                scroll(anchor, 120)
+                QTest.keyClick(window, Qt.Key_Escape)
+                assert not session.active and not guide.isVisible()
+                assert grid.cells() == after and saved.count() == 1
+
+                start_drag()
+                assert guide.target == single
+                scroll(anchor, 120)
+                session.position = wall.mapToGlobal(grid.drag_units()[-1].center())
+                session._update_target()
+                assert guide.action == 'blocked' and not session.finish()
+                assert grid.cells() == after and saved.count() == 1
+
+                start_drag()
+                scroll(anchor, 120)
+                if size == 3:
+                    scroll(anchor, 120)  # The other video and chat leave no room for 3x3.
+                assert guide.target == enlarged
+                release = grid.drag_units()[span - 2].center()
+                session.position = wall.mapToGlobal(release)
+                session._update_target()
+                expected = guide.target
+                assert session.finish()
+                assert video.geometry() == expected and saved.count() == 2
+                assert grid.cells()[0] == (0, span - 2, 2, 2)
+                assert grid.cells()[1:size + 1] == after[1:size + 1]
+                assert wall.pane_danmaku.target(panel) is video
         finally:
             session.cancel()
             close_grid_window(window)
@@ -1527,6 +1588,8 @@ def main():
                 restored.sidebar._picker.close()
             finally:
                 restored.close()
+            # Deliver the second window's pending popup deactivation before reopening the first.
+            app.processEvents()
             picker.show()
             picker.set_group('直播间组合')
             page = picker.presets_page

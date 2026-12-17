@@ -281,7 +281,8 @@ class DanmakuLifecycle:
         panel._danmaku_blocking = host.danmaku_blocking
         panel.apply_style(str(host.settings.get('danmaku_font') or ''),
                           int(host.settings.get('danmaku_font_size') or 13),
-                          emoticon_scales=config_module.danmaku_emoticon_scales(host.settings))
+                          emoticon_scales=config_module.danmaku_emoticon_scales(host.settings),
+                          show_guard_badges=host.settings.get('danmaku_show_guard_badges', True))
         panel.set_font_slider_visible(host.settings.get('danmaku_font_slider_visible') is True)
         panel.set_max_blocks(int(host.settings.get('danmaku_max_blocks') or 3000))
         panel.apply_super_chat_settings(host.settings)
@@ -383,7 +384,8 @@ class DanmakuLifecycle:
             if picker := getattr(panel, 'source_picker', None):
                 picker.mix.apply_settings(host.settings)
             panel.apply_style(str(host.settings.get("danmaku_font") or ""),
-                              int(host.settings.get("danmaku_font_size") or 13), emoticon_scales=scales)
+                              int(host.settings.get("danmaku_font_size") or 13), emoticon_scales=scales,
+                              show_guard_badges=host.settings.get('danmaku_show_guard_badges', True))
             panel.set_font_slider_visible(show_font_slider)
             panel.set_max_blocks(int(host.settings.get("danmaku_max_blocks") or 3000))
             panel.apply_super_chat_settings(host.settings)

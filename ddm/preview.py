@@ -7,7 +7,7 @@ import sys
 
 from PySide6.QtCore import QObject, QPoint, Qt, QTimer
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QApplication, QFrame
+from PySide6.QtWidgets import QApplication, QFrame, QLabel
 
 from .bili import StreamResolver
 from .player import TilePlayer
@@ -56,6 +56,10 @@ class HoverPreview(QObject):
         self._popup_video = QFrame(self._popup)
         self._popup_video.setObjectName("NavPreviewPopupVideo")
         self._popup_video.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._popup_hint = QLabel(self._popup)
+        self._popup_hint.setObjectName("NavThumbHint")
+        self._popup_hint.setAlignment(Qt.AlignCenter)
+        self._popup_hint.hide()
         self._size_popup(CAROUSEL_WIDTH)
         self._popup.hide()
         self._popup_player: TilePlayer | None = None
@@ -143,7 +147,10 @@ class HoverPreview(QObject):
         item = self._item
         if item is not None:
             try:
-                item.thumb.set_hint("连接中…")
+                if self.sidebar.collapsed:
+                    self._show_popup(item, "连接中…")
+                else:
+                    item.thumb.set_hint("连接中…")
             except RuntimeError:
                 self._stop_now()
                 return
@@ -231,20 +238,14 @@ class HoverPreview(QObject):
                 self._stop_now()
                 return
             if self._needs_popup():
-                item.thumb.set_hint("")
-                self._place_popup(item)
+                if not self.sidebar.collapsed:
+                    item.thumb.set_hint("")
+                    self._show_popup(item)
                 if self._popup_player is None:
                     self._popup_player = TilePlayer(self._popup_video, self, silent=True)
                     self._popup_player.freeze_watch = False
                 self._popup_player.set_muted(True)
                 self._popup_player.set_volume(0)
-                self._popup.show()
-                # 画面墙的格子是**原生子窗口**，会盖住普通子控件。预览要压在它们
-                # 上面，自己也得是原生窗口；而且必须在 show() 之后再设，否则 Qt
-                # 会抱怨「不是顶层窗口」。
-                if not self._popup.testAttribute(Qt.WA_NativeWindow):
-                    self._popup.setAttribute(Qt.WA_NativeWindow, True)
-                self._popup.raise_()
                 self._popup_playing = True
                 self._popup_player.play(url, profile, headers=headers, options=PREVIEW_MEDIA_OPTIONS)
             else:
@@ -252,6 +253,17 @@ class HoverPreview(QObject):
                                 viewport=self.sidebar.scroll.viewport())
         except RuntimeError:
             self._stop_now()
+
+    def _show_popup(self, item, hint="") -> None:
+        self._place_popup(item)
+        self._popup_hint.setText(hint)
+        self._popup_hint.setVisible(bool(hint))
+        self._popup_video.setVisible(not hint)
+        self._popup.show()
+        # 画面墙使用原生子窗口，浮层也要在 show 后设为原生窗口才能盖住它。
+        if not self._popup.testAttribute(Qt.WA_NativeWindow):
+            self._popup.setAttribute(Qt.WA_NativeWindow, True)
+        self._popup.raise_()
 
     def _needs_popup(self) -> bool:
         """什么时候用浮层预览，而不是直接播在卡片的缩略图里。
@@ -275,6 +287,7 @@ class HoverPreview(QObject):
         self._popup.setFixedSize(width, PREVIEW_HEIGHT)
         self._popup_video.setGeometry(
             2, 2, max(1, width - 4), max(1, PREVIEW_HEIGHT - 4))
+        self._popup_hint.setGeometry(self._popup_video.geometry())
 
     def _place_popup(self, item) -> None:
         """摆浮层：横屏压在卡片右侧 1/3 并垂直居中；竖屏改成向下弹。
@@ -343,6 +356,13 @@ class HoverPreview(QObject):
         if item is not None and self._cursor_on_item(item):
             self._grace.stop()
             item._set_hovered(True)
+            # 取到 URL 时可能还没有画面。复用悬停检查，仅在等首帧时查询播放器。
+            if self._popup_playing and self._popup_video.isHidden():
+                if self._popup_player.state == "error":
+                    self._popup_hint.setText("播放失败")
+                elif self._popup_player._picture_signature() is not None:
+                    self._popup_hint.hide()
+                    self._popup_video.show()
             return
         if item is not None:
             item._set_hovered(False)
@@ -383,7 +403,11 @@ class HoverPreview(QObject):
         item = self._item
         if item is not None:
             try:
-                item.thumb.set_hint("大航海限定" if guard_only else "取流失败")
+                text = "大航海限定" if guard_only else "取流失败"
+                if self.sidebar.collapsed:
+                    self._popup_hint.setText(text)
+                else:
+                    item.thumb.set_hint(text)
             except RuntimeError:
                 self._item = None
 

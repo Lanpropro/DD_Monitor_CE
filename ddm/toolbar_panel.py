@@ -132,6 +132,11 @@ class ToolbarPanel(QObject):
         if not dialog.isVisible():
             return False
         kind = event.type()
+        if (watched is dialog and kind == QEvent.Show and not event.spontaneous()
+                and self.anchor is getattr(getattr(self.host, 'sidebar', None), 'replay_button', None)):
+            # Replacement replay pickers share this anchor but own their show() call.
+            from .panel_motion import animate_panel
+            animate_panel(dialog, self.anchor, 'replay')
         if watched is self.host:
             if kind in (QEvent.Move, QEvent.Resize):
                 self._end_gesture()

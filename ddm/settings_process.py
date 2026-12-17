@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import time
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QRect, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QProcess, QProcessEnvironment, QRect, Qt, QTimer, Signal
 
 PREFIX = 'DDM_SETTINGS:'
 from .settings_pages import PAGE_INDEX
@@ -92,6 +92,7 @@ class SettingsProcess(QObject):
         self.ready = self.visible = self.closing = False
         self.pending = None
         self._focus_serial = 0
+        self._opening = False
         self.current_page = None
         self.worker_pid = None
         self.window_hwnd = 0
@@ -138,6 +139,7 @@ class SettingsProcess(QObject):
         if self.pending is not None:
             if page is not None:
                 self.pending['page'] = page
+                self._end_opening()
             return True
         # A newer request wins even when the controller opens it locally.
         self._focus_serial += 1
@@ -148,20 +150,41 @@ class SettingsProcess(QObject):
                     **host_layout_context(self.parent())})
         return True
 
+    @staticmethod
+    def _snapshot(settings, shortcuts, streamer_rooms):
+        from .config import DEFAULT_SETTINGS
+        return {'settings': {key: settings.get(key, value) for key, value in DEFAULT_SETTINGS.items()},
+                'shortcuts': dict(shortcuts), 'streamer_rooms': streamer_rooms or {}}
+
+    def _prepare(self):
+        host = self.parent()
+        if (self.ready and not self.closing and not self.visible and self.pending is None
+                and getattr(host, 'settings_control', None) is not None and not host._closing):
+            snapshot = self._snapshot(host.settings, host.shortcuts, host.settings_control.streamer_rooms())
+            self._send(dict(snapshot, kind='prepare'))
+
     def open(self, settings, shortcuts, sc_preview_context=None, *, streamer_rooms=None, page=None):
         if self.closing or self.focus(page):
             return
-        from .config import DEFAULT_SETTINGS
-        self.pending = {'kind': 'open', 'settings': {
-            key: settings.get(key, value) for key, value in DEFAULT_SETTINGS.items()},
-            'shortcuts': dict(shortcuts), 'page': page}
+        started = time.perf_counter()
+        self.pending = dict(self._snapshot(settings, shortcuts, streamer_rooms), kind='open', page=page)
         self.pending['guide_progress'] = guide_progress(self.parent())
         self.pending['sc_preview_context'] = sc_preview_context or {}
         self.pending.update(host_layout_context(self.parent()))
-        self.pending['streamer_rooms'] = streamer_rooms or {}
         from PySide6.QtWidgets import QWidget
         if isinstance(self.parent(), QWidget):
             self.pending['owner_hwnd'] = int(self.parent().window().winId())
+        if page is None and settings.get('settings_panel_motion') is not False:
+            from . import motion
+            from .settings_genie import button_center
+            center = button_center(self.parent())
+            if center and motion.enabled():
+                from .dock_feedback import attach
+                attach(self.parent().sidebar.settings_button).pulse()
+                self.pending['settings_origin'] = center
+                self.pending['settings_started'] = started
+                self._opening = True
+                self.parent().installEventFilter(self)
         if self.ready:
             self._open_pending()
         else:
@@ -170,7 +193,23 @@ class SettingsProcess(QObject):
     def _send(self, message):
         self.process.write((json.dumps(message) + '\n').encode('utf-8'))
 
+    def eventFilter(self, watched, event):
+        if (self._opening and event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress)
+                and event.key() == Qt.Key_Escape):
+            if event.type() == QEvent.ShortcutOverride:
+                event.accept()  # The host also binds Esc to exit fullscreen.
+            else:
+                self.dismiss()
+            return True
+        return False
+
+    def _end_opening(self):
+        if self._opening:
+            self.parent().removeEventFilter(self)
+            self._opening = False
+
     def dismiss(self):
+        self._end_opening()
         self.pending = None
         if self.visible and not self.closing:
             self._send({'kind': 'host-cancel'})
@@ -232,7 +271,10 @@ class SettingsProcess(QObject):
                 self.worker_pid = message['pid']
                 self.ready = True
                 if not self.closing:
-                    self._open_pending()
+                    if self.pending is None:
+                        self._prepare()
+                    else:
+                        self._open_pending()
             elif kind == 'window' and self.visible and not self.closing:
                 self.window_hwnd = int(message['hwnd'])
                 self._set_occlusion(self.occlusion, force=True)
@@ -246,7 +288,10 @@ class SettingsProcess(QObject):
                 self.hostRequest.emit(message)
             elif kind == 'focus-missed' and not self.closing and message['serial'] == self._focus_serial:
                 self.reopenRequested.emit(message['page'])
+            elif kind == 'painted':
+                self._end_opening()
             elif kind == 'result':
+                self._end_opening()
                 started = _save_trace('host.result.received')
                 self.visible = False
                 self.current_page = None
@@ -263,6 +308,8 @@ class SettingsProcess(QObject):
                 if not self.closing and message.get('guide_requested'):
                     self.guideRequested.emit(message['guide_requested'])
                 _save_trace('host.result.applied', started)
+                # The worker knows whether a closing animation is still running.
+                QTimer.singleShot(0, self, self._prepare)
             elif kind in ('host-general', 'host-page', 'host-screen', 'host-save', 'host-reset', 'host-attached',
                           'host-hidden', 'host-retry', 'host-flush', 'host-wheel', 'host-plugin-store',
                           'host-find-setting') and not self.closing:
@@ -281,6 +328,7 @@ class SettingsProcess(QObject):
             self._finished()
 
     def _finished(self, *_args):
+        self._end_opening()
         self.start_timer.stop()
         self.kill_timer.stop()
         was_visible = self.visible
@@ -297,6 +345,7 @@ class SettingsProcess(QObject):
             self.failed.emit(self.process.errorString())
 
     def stop(self):
+        self._end_opening()
         self.closing = True
         if sys.platform == 'win32' and self.window_hwnd and self.worker_pid:
             import ctypes

@@ -97,21 +97,30 @@ def resize_height(size, cell, step):
     return min(row, size - rows), col, rows, width
 
 
-def resize(size, cells, index, step, occupied):
-    row, col, height, width = cells[index]
+def resize_targets(size, cell, step, *, anchor=None):
+    row, col, height, width = cell
     units = gcd(height, width)
     span = units + step
     rows, columns = height // units * span, width // units * span
     if span <= 0 or max(rows, columns) > size:
-        return cells
+        return
     if step <= 0:
-        return place(size, cells, index, (row, col, rows, columns), occupied)
+        if anchor is not None:
+            row = max(row, anchor[0] - rows + 1)
+            col = max(col, anchor[1] - columns + 1)
+        yield row, col, rows, columns
+        return
 
     # Keep the current footprint inside the larger rectangle and move its top-left as little as possible.
     up = range(max(0, row + rows - size), min(row, rows - height) + 1)
     left = range(max(0, col + columns - size), min(col, columns - width) + 1)
     for dy, dx in sorted(product(up, left), key=lambda shift: (sum(shift), shift[1])):
-        result = place(size, cells, index, (row - dy, col - dx, rows, columns), occupied)
+        yield row - dy, col - dx, rows, columns
+
+
+def resize(size, cells, index, step, occupied):
+    for target in resize_targets(size, cells[index], step):
+        result = place(size, cells, index, target, occupied)
         if result != cells:
             return result
     return cells

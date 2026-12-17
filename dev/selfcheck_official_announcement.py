@@ -1,4 +1,5 @@
 """Startup announcements use one background request and one notification per ID."""
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
@@ -28,6 +29,14 @@ def check_parsing():
 
     key, title, body, url, markdown = parse(ANNOUNCEMENT)
     assert not markdown
+    with patch.object(bulletin, "datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 12, 25, tzinfo=timezone.utc)
+        assert parse(dict(ANNOUNCEMENT, expires_at="2026-12-25T00:00:01Z")) == parse(ANNOUNCEMENT)
+        assert parse(dict(ANNOUNCEMENT, expires_at="2026-12-25T00:00:00Z")) is None
+    for deadline in ("2000-01-01T00:00:00Z", "2026-02-30T00:00:00Z", "2999-01-01", "", None, 1):
+        assert parse(dict(ANNOUNCEMENT, expires_at=deadline)) is None
+    past = json.dumps(dict(ANNOUNCEMENT, expires_at="2000-01-01T00:00:00Z")).encode()
+    assert bulletin.parse_announcement(past, include_expired=True) == parse(ANNOUNCEMENT)
     assert (key, title, body) == tuple(ANNOUNCEMENT[name] for name in ("id", "title", "body"))
     assert url == QUrl(ANNOUNCEMENT["link"])
     assert parse(dict(ANNOUNCEMENT, link=""))[3].isEmpty()
@@ -148,6 +157,7 @@ def main():
         "/picture-bad": (200, b"not an image"),
         "/picture-pending": (200, b""),
         "/active": (200, json.dumps(ANNOUNCEMENT).encode()),
+        "/expired": (200, json.dumps(dict(ANNOUNCEMENT, expires_at="2000-01-01T00:00:00Z")).encode()),
         "/empty": (200, b"null"),
         "/missing": (404, b""),
         "/oversize": (200, b" " * (bulletin.MAX_RESPONSE_BYTES + 1)),
@@ -249,9 +259,11 @@ def main():
             host.close()
             host.deleteLater()
 
-            for path, saved in (("/active", state.copy()), ("/empty", {}), ("/missing", {}), ("/oversize", {})):
+            for path, saved in (("/active", state.copy()), ("/expired", {}), ("/empty", {}), ("/missing", {}), ("/oversize", {})):
                 host, controller = launch(path, saved)
                 assert not host.sidebar.notification_button.center.entries
+                if path == "/expired":
+                    assert "official_announcement_id" not in saved
                 host._save_timer.start.assert_not_called()
                 host.deleteLater()
 
@@ -274,7 +286,7 @@ def main():
             host.deleteLater()
 
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-            assert paths == ["/active", "/active", "/empty", "/missing", "/oversize", "/pending"], paths
+            assert paths == ["/active", "/active", "/expired", "/empty", "/missing", "/oversize", "/pending"], paths
             check_picture_download(server, picture)
             host, controller = launch("/rich", {}, visible=True)
             with patch.object(bulletin.NoticeDialog, "exec", return_value=0):

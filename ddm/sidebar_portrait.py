@@ -1,5 +1,5 @@
 """Portrait toolbar and follow strip; borrow the landscape controls and signals."""
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLayout, QSizePolicy, QVBoxLayout, QWidget
 from shiboken6 import delete
 from .dock_feedback import attach
@@ -37,6 +37,14 @@ class PortraitSidebar:
         self.follow_box = QHBoxLayout(self.follow_group)
         self.follow_box.setContentsMargins(0, 0, 0, 0)
         self.follow_box.setSpacing(2)
+        self.pin_bar = PortraitBar(host._bar_row)
+        self.pin_bar.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.pin_box = QHBoxLayout(self.pin_bar)
+        self.pin_box.setSizeConstraint(QLayout.SetNoConstraint)
+        self.pin_box.setContentsMargins(0, 0, 0, 0)
+        self.pin_box.setSpacing(6)
+        self.pin_box.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.pin_bar.resized.connect(self.fit_pins)
         self.divider = QFrame(host._bar_row)
         self.divider.setObjectName('NavigationDivider')
         self.divider.setFixedSize(2, 18)
@@ -68,12 +76,22 @@ class PortraitSidebar:
             launcher.setParent(host._bar_row)
             host._bar_row_box.insertWidget(1, launcher)
 
+    def fit_pins(self):
+        # 只使用两组常驻按钮间的伸缩空间，放不下的入口仍保留在功能中心。
+        remaining = self.pin_bar.width()
+        for index in range(self.pin_box.count()):
+            button = self.pin_box.itemAt(index).widget()
+            remaining -= button.width()
+            button.setVisible(remaining >= 0)
+            remaining -= self.pin_box.spacing()
+
     def _animated_buttons(self):
         host, nav = self.host, self.host.navigation
         return (host.layout_button, host.wall_settings_button, host.replay_button, host.picture_in_picture_button,
                 host.clear_wall_button, nav.monitor_button, host.notification_button, host.appearance_button,
                 host.settings_button, nav.all_button, nav.live_button, nav.folder_toggle_button, host.batch_button,
-                host.refresh_button, host.toggle_button, nav.add_button, nav.manage_button, nav.collapsed_add_button)
+                host.refresh_button, host.toggle_button, nav.add_button, nav.manage_button,
+                nav.collapsed_search_button, nav.collapsed_add_button)
 
     def adopt(self):
         host, nav = self.host, self.host.navigation
@@ -86,7 +104,7 @@ class PortraitSidebar:
                            host.wall_settings_button, host.picture_in_picture_button, host.replay_button, host.clear_wall_button,
                            host.settings_button, host.account_row, host.toggle_button, nav.monitor_button,
                            nav.follow_button, nav.filters, nav.folder_toggle_button, nav.add_button, nav.manage_button,
-                           host.batch_button, host.refresh_button):
+                           nav.collapsed_search_button, host.batch_button, host.refresh_button):
                 self._detach(widget)
             while host._bar_row_box.count():
                 host._bar_row_box.takeAt(0)
@@ -95,7 +113,7 @@ class PortraitSidebar:
                 self.follow_box.addWidget(widget)
             host._bar_row_box.addWidget(self.follow_group)
             self.place_launcher()
-            host._bar_row_box.addStretch(1)
+            host._bar_row_box.addWidget(self.pin_bar, 1)
             for widget in (host.layout_button, host.wall_settings_button, host.replay_button,
                            host.picture_in_picture_button, host.clear_wall_button):
                 host._bar_row_box.addWidget(widget)
@@ -107,7 +125,7 @@ class PortraitSidebar:
             for widget in (host.search, host._head_scroll, host.batch_bar):
                 self.controls_box.addWidget(widget, 1)
             for widget in (nav.filters, nav.folder_toggle_button, host.batch_button, host.refresh_button,
-                           host.toggle_button, nav.add_button, nav.manage_button):
+                           nav.collapsed_search_button, host.toggle_button, nav.add_button, nav.manage_button):
                 self.controls_box.addWidget(widget)
             nav.filters.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             host.search.setMinimumWidth(96)
@@ -246,8 +264,8 @@ class PortraitSidebar:
         for button in self._animated_buttons():
             button.setProperty('portraitDockMotion', False)
         for widget in (nav.follow_button, host.toggle_button, nav.filters, nav.folder_toggle_button, nav.add_button,
-                       nav.manage_button, host.batch_button, host.refresh_button, host.clear_wall_button, nav.monitor_button,
-                       *host._column_order):
+                       nav.manage_button, nav.collapsed_search_button, host.batch_button, host.refresh_button, host.clear_wall_button,
+                       nav.monitor_button, *host._column_order):
             self._detach(widget)
         for widget in host._column_order:
             host._layout.addWidget(widget)

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / 'dev')]
 os.environ['DDM_NO_SAVE'] = '1'
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QRect, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QObject, QPoint, QPointF, QRect, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QFocusEvent, QMouseEvent, QPixmap, QRegion, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
@@ -22,6 +22,27 @@ from ddm.app import MainWindow
 from ddm.pip_composition import FREE_LAYOUT, GRID_LAYOUT, MAIN_LAYOUT
 from ddm.picture_in_picture import (PictureInPictureDialog, PictureInPictureWindow,
     FOCUS_LAYOUT, composition_ratio, pane_rectangles, video_aspect)
+
+
+def wait_ms(ms):
+    # QtTest.qWait can hold the GIL while Qt Quick waits for a Python frameSwapped
+    # callback. Run the Qt event loop as the application does instead.
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    # A physical mouse move during a synthetic grab can resize the off-screen
+    # preview to the distance between it and the actual desktop cursor.
+    flags = QEventLoop.ExcludeUserInputEvents if QWidget.mouseGrabber() else QEventLoop.AllEvents
+    result = loop.exec(flags)
+    assert result == 0, 'The shared Qt event loop has already exited'
+
+
+def wait_for_start(pip, *, minimized=False):
+    # Mounting the wall, starting tiles and minimizing the owner span multiple turns.
+    deadline = time.monotonic() + 3
+    while pip._pending_start is not None or (minimized and not pip.host.isMinimized()):
+        if time.monotonic() >= deadline:
+            raise AssertionError(('PiP start timed out', pip._pending_start is not None, pip.host.isMinimized()))
+        wait_ms(10)
 
 
 def pointer(surface, kind, local, global_pos, button, buttons):
@@ -162,7 +183,7 @@ def check_floating_style(pip, wall, tiles, layer):
             assert floating.size() == floating.minimumSize()
             assert floating.geometry().bottomRight() == bounds.bottomRight()
     floating.setGeometry(bounds)
-    QTest.qWait(50)
+    wait_ms(50)
 
 
 def check_audio_controls(pip):
@@ -207,7 +228,7 @@ def check_audio_controls(pip):
         # including the scroll viewport rather than an opaque inner rectangle.
         for mode in ('light', 'dark'):
             pip.host.set_appearance(mode)
-            QTest.qWait(30)
+            wait_ms(30)
             panel.refresh()
             image = panel.grab().toImage()
             scale = panel.devicePixelRatioF()
@@ -352,13 +373,13 @@ def check_move_burst(pip):
             target = start + QPoint(29, 24)
             pointer(surface, QEvent.MouseButtonRelease, surface.mapFromGlobal(target), target, Qt.LeftButton, Qt.NoButton)
             assert floating.pos() == bounds.topLeft() + QPoint(29, 24), 'Release must apply the final pointer position'
-            QTest.qWait(120)
+            wait_ms(120)
             assert floating.tools.isVisible() and floating.audio_tools.isVisible()
             assert tools_move.call_count == audio_move.call_count == 1
         assert floating._gesture is None and QWidget.mouseGrabber() is not floating
         assert floating._live_move is None
     floating.setGeometry(bounds)
-    QTest.qWait(30)
+    wait_ms(30)
 
 
 def check_native_corners(pip):
@@ -377,7 +398,7 @@ def check_native_corners(pip):
         backdrop.show()
         floating.move(origin + QPoint(24, 24))
         floating.raise_()
-        QTest.qWait(350)
+        wait_ms(350)
         position = floating.pos()
         image = floating.screen().grabWindow(0, position.x(), position.y(), floating.width(), floating.height()).toImage()
         output = ROOT / 'work/pip-previews'
@@ -397,25 +418,25 @@ def check_native_corners(pip):
         backdrop.hide()
         with patch('ddm.picture_in_picture.QApplication.widgetAt', return_value=None):
             QCursor.setPos(floating.mapToGlobal(floating.rect().center()))
-            QTest.qWait(150)
+            wait_ms(150)
             assert floating._pointer_over() and floating.tools.isVisible()
             for pinned in (False, True):
                 QCursor.setPos(floating.pin.mapToGlobal(floating.pin.rect().center()))
                 floating.pin.click()
-                QTest.qWait(150)
+                wait_ms(150)
                 assert pip.pinned is pinned and floating.tools.isVisible()
             QCursor.setPos(origin + QPoint(2, 2))
-            QTest.qWait(150)
+            wait_ms(150)
             assert not floating.tools.isVisible()
             QCursor.setPos(floating.mapToGlobal(floating.rect().center()))
-            QTest.qWait(150)
+            wait_ms(150)
             assert floating.tools.isVisible(), 'Re-entering native video must restore all icons'
     finally:
         QCursor.setPos(previous_cursor)
         floating.setGeometry(previous)
         backdrop.close()
         backdrop.deleteLater()
-        QTest.qWait(80)
+        wait_ms(80)
 
 
 def check_resize_corner_motion():
@@ -479,7 +500,7 @@ def check_resize_burst(pip, wall):
     # This checks event coalescing and geometry consistency, not live-stream FPS
     # or compositor tearing. The user's native trace is separate evidence.
     floating.setGeometry(bounds)
-    QTest.qWait(50)
+    wait_ms(50)
 
 
 def check_native_system_move(pip):
@@ -642,7 +663,7 @@ def check_live_resize(pip, players, layer):
         assert live is not None and live.preview.isVisible()
         assert floating.size() == bounds.size(), 'The live source must keep its playback size during dragging'
         assert floating.saveGeometry() == live.preview.saveGeometry(), 'Persist the on-screen geometry, not the parked source'
-        QTest.qWait(150)
+        wait_ms(150)
         floating._poll_tools()
         assert not floating.tools.isVisible(), 'Resize must not leave detached floating controls'
         expected_sources = {int(floating.winId()), int(layer.window.winId())}
@@ -651,7 +672,7 @@ def check_live_resize(pip, players, layer):
         image = None
         for index, width in enumerate((bounds.width() + 150, bounds.width() + 40, bounds.width() + 100)):
             live.set_geometry(QRect(bounds.topLeft(), QSize(width, round(width / floating.aspect))))
-            QTest.qWait(140)
+            wait_ms(140)
             assert floating.size() == bounds.size()
             assert [tile.video.size() for tile in tiles] == sizes
             if '--live-resize' in sys.argv:
@@ -662,7 +683,7 @@ def check_live_resize(pip, players, layer):
                 image.save(str(output / f'live-resize-{index}.png'))
         assert all(player._prop('time-pos') > position + .2 for player, position in zip(players, positions)), 'Playback must continue during live scaling'
         if image is not None:
-            QTest.qWait(250)
+            wait_ms(250)
             next_image = live.preview.screen().grabWindow(0, point.x(), point.y(), live.preview.width(), live.preview.height()).toImage()
             area = QRect(0, image.height() * 2 // 3, image.width() // 2, image.height() // 3)
             assert image.copy(area) != next_image.copy(area), 'At a fixed output size, the video pixels must advance rather than display one frozen screenshot'
@@ -676,7 +697,7 @@ def check_live_resize(pip, players, layer):
         pointer(live.preview, QEvent.MouseButtonPress, QPoint(20, 20), point, Qt.LeftButton, Qt.LeftButton)
         assert floating._live_resize is None
         pointer(floating, QEvent.MouseButtonRelease, QPoint(20, 20), point, Qt.LeftButton, Qt.NoButton)
-        QTest.qWait(120)
+        wait_ms(120)
         assert not live.thumbnails and not isValid(live.preview)
         with patch.object(floating, '_pointer_over', return_value=True):
             floating._poll_tools()
@@ -699,7 +720,7 @@ def check_live_resize(pip, players, layer):
             assert apply_geometry.call_count == 1, 'Apply one final native player resize on release'
         target = live.preview.geometry()
         assert floating.geometry() == target
-        QTest.qWait(140)
+        wait_ms(140)
         assert floating._live_resize is None and not live.thumbnails
         # Failed registration keeps the original live resize path.
         failed = LiveResize(floating)
@@ -713,7 +734,7 @@ def check_live_resize(pip, players, layer):
         floating._gesture = None
         floating.releaseMouse()
         floating.setGeometry(previous)
-        QTest.qWait(100)
+        wait_ms(100)
 
 
 def exercise(app, window, native, directory):
@@ -762,7 +783,7 @@ def exercise(app, window, native, directory):
             assert owner.add_event({'text': 'Local PiP comment'})
             owner.set_super_chats([dict(kind='super_chat', id='local-pip', uid='1', uname='Local',
                 price=30, message='Local PiP SC', start_time=now, end_time=now + 120)])
-        QTest.qWait(150)
+        wait_ms(150)
     pip.manage()
     assert len(pip.dialog.checks) == 4
     for check in pip.dialog.checks.values():
@@ -784,7 +805,7 @@ def exercise(app, window, native, directory):
         tile.installEventFilter(probe)
     try:
         pip.dialog.start.click()
-        QTest.qWait(150)
+        wait_for_start(pip, minimized=True)
     finally:
         for tile in tiles[2:]:
             tile.removeEventFilter(probe)
@@ -825,23 +846,23 @@ def exercise(app, window, native, directory):
             assert overlay.windowHandle().transientParent() is pip.floating.windowHandle()
         pip.manage()
         pip.dialog.start.click()
-        QTest.qWait(60)
+        wait_for_start(pip)
         assert all(tile.video_danmaku.super_chat_overlay.isVisible() for tile in tiles[:2]), 'Applying an unchanged composition must retain SC'
         pip.manage()
-        QTest.qWait(40)
+        wait_ms(40)
         pip.dialog.reject()
-        QTest.qWait(60)
+        wait_ms(60)
         assert all(tile.video_danmaku.super_chat_overlay.isVisible() for tile in tiles[:2]), 'Cancel must restore SC after closing the modal picker'
     assert wall.corner_ratios() == original_ratios[0] and wall.layout_ratios() == original_ratios[1]
     for mode in ('light', 'dark'):
         window.set_appearance(mode)
-        QTest.qWait(100)
+        wait_ms(100)
         assert wall.geometry() == pip.floating.rect()
         assert all(tile.video.geometry() == tile.rect() for tile in tiles[:2])
         assert not pip.floating.property('presentationMask').contains(QPoint(0, 0))
     for size in ((360, 240), (440, 540), (800, 320)):
         pip.floating.resize(*size)
-        QTest.qWait(50)
+        wait_ms(50)
         assert wall.rect().contains(tiles[0].geometry()) and wall.rect().contains(tiles[1].geometry())
         assert not tiles[0].geometry().intersects(tiles[1].geometry())
         assert abs(pip.floating.height() - pip.floating.width() / pip.floating.aspect) <= 1
@@ -856,7 +877,7 @@ def exercise(app, window, native, directory):
         for pinned in (False, True, False, True):
             visibility.events.clear()
             pip.floating.pin.click()
-            QTest.qWait(25)
+            wait_ms(25)
             assert pip.pinned is pinned and pip.floating.pin.isChecked() is pinned
             if not native:
                 assert bool(pip.floating.windowHandle().flags() & Qt.WindowStaysOnTopHint) is pinned
@@ -911,7 +932,7 @@ def exercise(app, window, native, directory):
     before_aspects = list(wall.picture_in_picture_aspects)
     window.players[tiles[0]] = Mock(_prop=lambda name: {'dw': 800, 'dh': 600})
     pip._refresh_aspects()
-    QTest.qWait(50)
+    wait_ms(50)
     assert wall.picture_in_picture_aspects[0] == 4 / 3
     assert abs(tiles[0].width() - tiles[0].height() * 4 / 3) <= 2
     # Missing metadata while the same room reconnects retains its known ratio.
@@ -927,7 +948,7 @@ def exercise(app, window, native, directory):
     assert wall.picture_in_picture_aspects == before_aspects
     with patch.object(window._tray, 'available', return_value=True), patch.object(window._tray, 'icon', Mock()):
         window._tray.hide()
-    QTest.qWait(50)
+    wait_ms(50)
     assert not window._tray.playback_suspended
     assert pip.floating.isVisible() and all(tile.isVisible() for tile in tiles[:2])
     window.showNormal()
@@ -935,7 +956,7 @@ def exercise(app, window, native, directory):
     for index, check in pip.dialog.checks.items():
         check.setChecked(index in (1, 3))
     pip.dialog.start.click()
-    QTest.qWait(80)
+    wait_for_start(pip)
     assert wall.visible_tiles() == [tiles[1], tiles[3]]
     assert not window.isMinimized(), 'Editing an existing PiP must not minimize the main window again'
     state = window.current_state()
@@ -956,7 +977,7 @@ def exercise(app, window, native, directory):
     with patch.object(wall, 'set_picture_in_picture', side_effect=check_return_layout) as layout:
         pip.restore()
         layout.assert_called_once_with(None)
-    QTest.qWait(100)
+    wait_ms(100)
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     assert not pip.active and wall.parentWidget() is window._content
     assert wall.visible_tiles() == tiles and all(tile.bottom.isVisible() for tile in tiles)
@@ -973,7 +994,7 @@ def exercise(app, window, native, directory):
         assert layer.window.transientParent() is window.windowHandle()
     pip.start([0, 1], 1)
     assert pip.active and pip.floating is not None
-    QTest.qWait(80)
+    wait_for_start(pip)
     assert tiles[0].y() < tiles[1].y() and tiles[0].x() == tiles[1].x()
     attach = window._content.layout().insertWidget
     def check_return_attach(*args):
@@ -982,25 +1003,25 @@ def exercise(app, window, native, directory):
     with patch.object(window._content.layout(), 'insertWidget', side_effect=check_return_attach) as mount:
         pip.floating.tools.back.click()
         mount.assert_called_once()
-    QTest.qWait(80)
+    wait_ms(80)
     assert not pip.active and window.isVisible()
     assert not window.isMinimized(), 'Closing PiP must restore the main window'
     # Minimized/tray-hidden lifecycle needs a native window manager.
     if native:
         pip.start([0, 1], 0)
-        QTest.qWait(80)
+        wait_for_start(pip, minimized=True)
         assert window.isMinimized()
         pip.floating.tools.close_only.click()
-        QTest.qWait(80)
+        wait_ms(80)
         assert not pip.active and window.isMinimized(), 'Close-only must keep the main window minimized'
         window.showNormal()
         pip.start([0, 1], 0)
-        QTest.qWait(80)
+        wait_for_start(pip, minimized=True)
         with patch.object(window._tray, 'available', return_value=True), patch.object(window._tray, 'icon', Mock()):
             window._tray.hide()
         assert not window.isVisible()
         pip.floating.tools.close_only.click()
-        QTest.qWait(80)
+        wait_ms(80)
         assert not pip.active and not window.isVisible(), 'Close-only must not wake a tray-hidden monitor'
         window.showNormal()
     if native:
@@ -1013,13 +1034,13 @@ def exercise(app, window, native, directory):
     window.start_tile.assert_not_called()
     pip.start([0], 0)
     window.close()
-    QTest.qWait(50)
+    wait_ms(50)
     assert not pip.active and all(player._released for player in players)
 
 
 def check_transparent_gaps(pip, native):
     assert pip.start([0, 1, 2], GRID_LAYOUT)
-    QTest.qWait(100)
+    wait_for_start(pip)
     floating = pip.floating
     panes = pip.display_wall.visible_tiles()
 
@@ -1056,10 +1077,10 @@ def check_transparent_gaps(pip, native):
                 live.finish(immediate=True)
             check_mask(floating.mask(), floating.size())
     floating.resize_to_width(floating.width() + 65)
-    QTest.qWait(30)
+    wait_ms(30)
     check_mask(floating.mask(), floating.size())
     assert pip.start([0, 1, 2], 0)
-    QTest.qWait(100)
+    wait_for_start(pip)
     lower = pip.display_wall.visible_tiles()[-1].geometry()
     assert abs(lower.width() - floating.width()) <= 1
     assert abs(lower.bottom() - floating.rect().bottom()) <= 1
@@ -1068,12 +1089,12 @@ def check_transparent_gaps(pip, native):
     assert floating._tool_position(floating.audio_tools.size(), bottom=True) == (
         QPoint(floating.width() - 32, floating.height() - 32))
     assert pip.start([0, 1], 0)
-    QTest.qWait(100)
+    wait_for_start(pip)
     assert floating.property('presentationMask').contains(floating.rect().bottomLeft() + QPoint(15, -15))
     if floating._native_rounding:
         assert floating.mask().isEmpty(), 'Filled layouts must return to native rounded corners'
     pip.restore()
-    QTest.qWait(80)
+    wait_ms(80)
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
 
@@ -1147,7 +1168,7 @@ def exercise_focus(app, native, directory):
         positions = [player._prop('time-pos') for player in players]
         pip.manage()
         dialog = pip.dialog
-        QTest.qWait(30)
+        wait_ms(30)
         assert dialog.arrangements.mode == FOCUS_LAYOUT
         assert dialog._primary == 4 and not hasattr(dialog, 'primary_row')
         assert dialog.rect().contains(dialog.start.geometry()) and dialog.start.isVisible()
@@ -1159,18 +1180,18 @@ def exercise_focus(app, native, directory):
         drag_preview(dialog, 0, 4)
         assert dialog._primary == 0 and not any(label.text().startswith('主画面') for label in dialog.preview.labels)
         dialog.start.click()
-        QTest.qWait(100)
+        wait_for_start(pip)
         assert pip.columns == FOCUS_LAYOUT and pip.primary == 0 and wall.picture_in_picture_primary == pip.selection.index(0)
         assert wall.visible_tiles() == tiles
         panel = pip.floating.audio_panel
         panel.toggle()
-        QTest.qWait(30)
+        wait_ms(30)
         assert len(panel.rows) == 6 and panel.height() < 320
         assert panel.scroll.verticalScrollBar().maximum() == 0, 'Six compact rows should fit without scrolling'
         if '--audio-preview' in sys.argv:
             for mode in ('light', 'dark'):
                 window.set_appearance(mode)
-                QTest.qWait(30)
+                wait_ms(30)
                 panel.grab().save(str(ROOT / 'work/pip-previews' / f'audio-six-{mode}.png'))
         panel.hide()
         before = [tile.geometry() for tile in tiles]
@@ -1181,7 +1202,7 @@ def exercise_focus(app, native, directory):
         pip.manage()
         drag_preview(pip.dialog, 1, 0)
         pip.dialog.start.click()
-        QTest.qWait(100)
+        wait_for_start(pip)
         assert pip.primary == 1 and wall.picture_in_picture_primary == pip.selection.index(1)
         expected = pane_rectangles(6, wall.rect(), FOCUS_LAYOUT, pip.aspects_for(pip.selection), pip.selection.index(1))
         assert [tile.geometry() for tile in wall.picture_in_picture_tiles] == expected
@@ -1195,7 +1216,7 @@ def exercise_focus(app, native, directory):
         state = window.current_state()['ui']['picture_in_picture']
         assert state['primary'] == 1 and state['columns'] == FOCUS_LAYOUT
         pip.restore()
-        QTest.qWait(50)
+        wait_ms(50)
         assert wall.tiles == tiles and wall.layout_id == '3x2'
         assert all(tile.spinner._presentation_scale == 1 for tile in tiles)
         pip.manage()
@@ -1215,14 +1236,14 @@ def exercise_focus(app, native, directory):
         assert set(dialog._selected()) == {0, 3, 4, 5}
         assert len(dialog.preview.labels) == 4
         if native and os.environ.get('DDM_PIP_CHAT_PREVIEW_IMAGE'):
-            QTest.qWait(30)
+            wait_ms(30)
             dialog.grab().save(os.environ['DDM_PIP_CHAT_PREVIEW_IMAGE'])
         dialog.start.click()
-        QTest.qWait(50)
+        wait_for_start(pip)
         assert pip.active and not wall.has_danmaku
         assert all(panel.isHidden() for panel in panels.values())
         pip.floating.resize_to_width(820)
-        QTest.qWait(50)
+        wait_ms(50)
         for cell, panel in panels.items():
             assert panel.isHidden()
             assert panel.body.document() is documents[cell]
@@ -1233,13 +1254,13 @@ def exercise_focus(app, native, directory):
         assert [player.player for player in players] == chat_cores
         assert [int(tile.video.winId()) for tile in tiles] == chat_handles
         pip.restore()
-        QTest.qWait(30)
+        wait_ms(30)
         assert wall.pane_danmaku.state() == bindings
         assert 'chat during PiP' in panels[1].body.toPlainText()
         assert all(panel.body.document() is documents[cell] for cell, panel in panels.items())
     finally:
         window.close()
-        QTest.qWait(100)
+        wait_ms(100)
     assert not pip.active and all(player._released for player in players)
 
 
@@ -1256,7 +1277,7 @@ def exercise_live_room_picker(app, native, directory):
     window.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
     window.setGeometry(-12000, 0, 1100, 750)
     window.show()
-    QTest.qWait(80)
+    wait_ms(80)
     pip, wall = window.picture_in_picture, window.wall
     original_tiles = list(wall.tiles)
     original_state = window.current_state()['wall']
@@ -1283,7 +1304,7 @@ def exercise_live_room_picker(app, native, directory):
         assert len(dialog._selected()) == 6, 'Search must not unselect hidden rows'
         dialog.search.clear()
         dialog.start.click()
-        QTest.qWait(50)
+        wait_for_start(pip)
         assert pip.active and len(wall.picture_in_picture_tiles) == 6
         assert set(pip._extra_tiles) == {'3101', '3102', '3103', '3104'}
         assert wall.tiles[:len(original_tiles)] == original_tiles
@@ -1320,7 +1341,7 @@ def exercise_live_room_picker(app, native, directory):
         dialog.checks['3101'].setChecked(False)
         dialog.checks['3105'].setChecked(True)
         dialog.start.click()
-        QTest.qWait(50)
+        wait_for_start(pip)
         assert '3101' not in pip._extra_tiles and removed not in wall.tiles
         assert removed not in window.players
         if old_player is not None:
@@ -1390,7 +1411,7 @@ def exercise_live_room_picker(app, native, directory):
         if focused is not None:
             focused.clearFocus()
         window.close()
-        QTest.qWait(100)
+        wait_ms(100)
         app.processEvents()
 
 
@@ -1411,30 +1432,49 @@ def check_resize_handoff(floating):
         assert int(floating.winId()) in live.thumbnails, "The native preview includes the PiP window"
         controls = (floating.tools, floating.audio_tools, floating.audio_panel)
         assert all(int(widget.winId()) not in live.thumbnails for widget in controls), "Exclude PiP controls"
-        QTest.qWait(60)
+        preview = live.preview.geometry()
+        wait_ms(60)
+        assert live.preview.geometry() == preview, (preview, live.preview.geometry())
         assert floating.size() == bounds.size()
         apply = floating.setGeometry
 
-        def check_before_applying(rect):
+        # Qt can swallow assertion errors in a mouse event callback. Capture the
+        # pre-resize evidence here and check it after the real geometry is applied.
+        captured = []
+
+        def capture_before_applying(rect):
             frame = live.preview.frame.toImage()
-            assert live.preview.isVisible() and not live.thumbnails
-            assert not frame.isNull(), 'Freeze the composed frame before resizing the source'
-            assert frame.size() == live._client_rect(live.preview).size()
-            live.dwm.DwmFlush()
-            painted = print_window(int(live.preview.winId()), frame.width(), frame.height(), client_only=True)
-            for pane in (0, 1):
-                samples = [(frame.width() * (5 * pane + x) // 10, frame.height() * y // 5)
-                           for x in (1, 2, 3, 4) for y in (1, 2, 3, 4)]
-                colors = [frame.pixel(x, y) for x, y in samples]
-                assert len(set(colors)) > 4, 'The handoff frame must include both native videos'
-                assert [painted.pixel(x, y) for x, y in samples] == colors, 'Paint before exposing the native resize'
+            size = live._client_rect(live.preview).size()
+            # PrintWindow can still read the black background immediately after
+            # unregistering DWM thumbnails. Do not process Qt events or repaint:
+            # the frozen frame must already be submitted before applying rect.
+            deadline = time.monotonic() + .08
+            while True:
+                live.dwm.DwmFlush()
+                painted = print_window(int(live.preview.winId()), size.width(), size.height(), client_only=True)
+                if painted == frame or time.monotonic() >= deadline:
+                    break
+                time.sleep(.005)
+            captured.append((live.preview.isVisible(), bool(live.thumbnails), size, frame, painted))
             apply(rect)
 
-        with patch.object(floating, 'setGeometry', side_effect=check_before_applying) as apply_geometry:
+        with patch.object(floating, 'setGeometry', side_effect=capture_before_applying) as apply_geometry:
             pointer(floating, QEvent.MouseButtonRelease, local + delta, start + delta, Qt.LeftButton, Qt.NoButton)
             apply_geometry.assert_called_once()
-        assert floating.geometry() == live.preview.geometry()
-        QTest.qWait(140)
+        visible, thumbnails, size, frame, painted = captured[0]
+        assert visible and not thumbnails
+        assert not frame.isNull(), 'Freeze the composed frame before resizing the source'
+        assert frame.size() == size
+        assert painted.size() == size
+        for pane in (0, 1):
+            samples = [(frame.width() * (5 * pane + x) // 10, frame.height() * y // 5)
+                       for x in (1, 2, 3, 4) for y in (1, 2, 3, 4)]
+            colors = [frame.pixel(x, y) for x, y in samples]
+            assert len(set(colors)) > 4, ('The handoff frame must include both native videos', pane, size)
+            assert [painted.pixel(x, y) for x, y in samples] == colors, 'Paint before exposing the native resize'
+        assert floating.geometry() == live.preview.geometry(), (
+            bounds, apply_geometry.call_args.args[0], floating.geometry(), live.preview.geometry())
+        wait_ms(140)
         assert floating._live_resize is None
     floating.setGeometry(initial)
 
@@ -1480,7 +1520,7 @@ def exercise_parallel(app, window, directory):
     def wait_for_players(tiles):
         deadline = time.monotonic() + 5
         while not all(tile in window.players for tile in tiles) and time.monotonic() < deadline:
-            QTest.qWait(40)
+            wait_ms(40)
         assert all(tile in window.players for tile in tiles), [tile._status_text for tile in tiles]
 
     pip, wall = window.picture_in_picture, window.wall
@@ -1529,13 +1569,13 @@ def exercise_parallel(app, window, directory):
         assert panes[1].height() > panes[2].height()
         placement = ((0, 30, 320, 180), (320, 0, 152, 270), (0, 210, 286, 161))
         assert pip.start([0, '3199', '3198'], FREE_LAYOUT, parallel=True, placement=placement, chat_slots=())
-        QTest.qWait(80)
+        wait_for_start(pip)
         assert [tile.geometry() for tile in pip.audio_tiles()] == pane_rectangles(
             3, pip.display_wall.rect(), FREE_LAYOUT, placement=placement)
         assert [window.players[pane] for pane in panes[:2]] == retained
         assert pip.state()['placement'] == placement
         pip.floating.close()
-        QTest.qWait(100)
+        wait_ms(100)
         assert not pip.active and all(pane not in window.players for pane in panes)
         assert window.players[main] is main_player and main_player.state_generation == generation
         assert int(main.video.winId()) == handle and wall.parentWidget() is main_parent
@@ -1593,6 +1633,9 @@ def main():
     assert video_aspect(Mock(_prop=lambda name: {'dw': 1920, 'dh': 1080, 'rotate': 90})) == 9 / 16
     assert video_aspect(Mock(_prop=lambda name: None)) is None
     with tempfile.TemporaryDirectory(prefix='ddm-pip-') as directory, ExitStack() as stack:
+        # Closing one MainWindow must not stop the shared event loop for the
+        # following windows. Keep the real closeEvent and player teardown.
+        stack.enter_context(patch.object(app, 'exit'))
         stack.enter_context(patch.object(config, 'REPO', directory))
         stack.enter_context(patch.object(config, 'CONFIG_PATH', str(Path(directory) / 'config.json')))
         stack.enter_context(patch.object(plugins, 'DEFAULT_PLUGINS_DIR', str(Path(directory) / 'plugins')))
@@ -1637,7 +1680,7 @@ def main():
             window.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
             window.setGeometry(-12000, 0, 1100, 750)
             window.show()
-            QTest.qWait(100)
+            wait_ms(100)
             return window
 
         if native and '--gaps-only' not in sys.argv:
@@ -1660,7 +1703,7 @@ def main():
             if shortcuts_only:
                 pip = window.picture_in_picture
                 assert pip.start([0, 1])
-                QTest.qWait(150)
+                wait_for_start(pip)
                 check_audio_controls(pip)
                 print('PASS: PiP audio and exit shortcuts are isolated from main-window bindings')
                 return

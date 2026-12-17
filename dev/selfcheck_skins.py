@@ -164,12 +164,225 @@ def check_frame_conversion(app):
         layer._frame_pool.waitForDone()
         app.processEvents()
         assert layer.image == image
-        layer._frame_pool.waitForDone()
-        app.processEvents()
-        assert layer.image == newest and not layer._frame_pending
+        wait_for(lambda: layer.image == newest and not layer._frame_pending)
         dropped.toImage.assert_not_called()
+
+        layer.image = None
+        layer.video_enabled = False
+        layer.player.pause = Mock()
+        layer._frame(frame)
+        layer.player.pause.assert_called_once()
+        assert layer.image is None, 'Static playback must pause before conversion completes'
+        wait_for(lambda: layer.image == image)
     finally:
         release.set()
+        layer._frame_pool.waitForDone()
+        layer.player = None
+        root.close()
+
+
+def check_compat_background(app):
+    from types import SimpleNamespace
+    from ddm.skins import BackgroundLayer
+    root = QWidget()
+    root.resize(160, 100)
+    root.sidebar = SimpleNamespace(scroll=QScrollArea(root), drag_session=SimpleNamespace(active=False))
+    layer = BackgroundLayer(root, root)
+    root.show()
+    layer.show()
+    app.processEvents()
+    layer.path = 'fixture.mp4'
+    layer.player = SimpleNamespace(source=lambda: QUrl('file:///fixture.mp4'))
+    image = QImage(200, 100, QImage.Format_RGB32)
+    image.fill(QColor('red'))
+    frame = SimpleNamespace(isValid=lambda: True, toImage=lambda: image)
+    try:
+        layer._frame(frame)
+        wait_for(lambda: layer.image is not None)
+        assert layer._prepared is not None
+        assert layer._prepared.size() == root.size() * root.devicePixelRatioF()
+        assert layer.image == image, 'Preview needs the original without a second mask'
+        cached = layer.grab().toImage()
+        layer.mask = 0
+        assert layer.grab().toImage() != cached, 'Mask changes must invalidate the cached composite'
+        layer.mask = 35
+        assert layer.grab().toImage() == cached
+        now = time.perf_counter()
+        assert layer._frame_rate(now) == 30
+        root.sidebar.scroll.verticalScrollBar().setRange(0, 100)
+        root.sidebar.scroll.verticalScrollBar().setValue(1)
+        assert layer._frame_rate(now) == 15
+        root.sidebar.drag_session.active = True
+        assert layer._frame_rate(now) == 10
+        root.sidebar.drag_session.active = False
+        assert layer._frame_rate(now + .2) == 10 and layer._frame_rate(now + .4) == 30
+        root._interactive_resize = True
+        layer._frame(frame)
+        assert not layer._frame_pending and layer._latest_frame is not None
+        root._interactive_resize = False
+        root._local_settings_dialog = object()
+        assert layer._frame_rate(now) == 0
+        root._local_settings_dialog = None
+        assert layer._frame_rate(now + .1) == 0
+        assert layer._frame_rate(now + .5) == 30
+        skipped = SimpleNamespace(isValid=lambda: True, toImage=Mock())
+        layer._frame(skipped)
+        latest = image.copy()
+        latest.fill(QColor('blue'))
+        layer._frame(SimpleNamespace(isValid=lambda: True, toImage=lambda: latest))
+        wait_for(lambda: layer.image == latest)
+        skipped.toImage.assert_not_called()
+        layer._layout_changed()
+        assert layer._frame_rate(time.perf_counter()) == 10
+        layer.player = None
+        layer.load('')
+        assert layer._prepared is None and layer._latest_frame is None and not layer._frame_timer.isActive()
+    finally:
+        layer._frame_pool.waitForDone()
+        layer.player = None
+        root.close()
+
+
+def check_wallpaper_load(app):
+    from types import SimpleNamespace
+    from ddm.skins import BackgroundLayer
+    from ddm.host_mcp import background_state
+    root = QWidget()
+    root.resize(320, 180)
+    layer = BackgroundLayer(root, root)
+    root.skin_controller = SimpleNamespace(layer=layer)
+    root.show()
+    layer.show()
+    app.processEvents()
+    layer.path = 'fixture.mp4'
+    layer.player = SimpleNamespace(source=lambda: QUrl('file:///fixture.mp4'),
+                                   play=Mock(), pause=Mock(), isPlaying=lambda: True)
+    core = Mock()
+    live = SimpleNamespace(player=core, play_session='a', state='playing', paused=False)
+    root.players = {0: live}
+    image = QImage(200, 100, QImage.Format_RGB32)
+    image.fill(QColor('red'))
+    frame = SimpleNamespace(isValid=lambda: True, toImage=lambda: image)
+    try:
+        layer._visibility()
+        load = layer._load
+        assert load.timer.isActive()
+        layer._frame(frame)
+        wait_for(lambda: layer.image is not None)
+        assert load.drops() == 0
+        observers = dict(call.args for call in core.observe_property.call_args_list)
+        display = observers['frame-drop-count']
+        display('frame-drop-count', 300)
+        assert load.drops() == 0
+        display('frame-drop-count', 305)
+        assert load.drops() == 5 and load.drops() == 0
+        display('frame-drop-count', 1)
+        assert load.drops() == 0
+        live.play_session = 'b'
+        display('frame-drop-count', 500)
+        assert load.drops() == 0
+        assert core.unobserve_property.call_count == 2
+        load.sample(35, 0, 0)
+        load.sample(20, 0, 0)
+        assert load.level == 0, 'One slow second should not cause a quality change'
+        load.sample(20, 0, 6)
+        load.sample(20, 0, 6)
+        assert load.level == 1 and layer._frame_rate(time.perf_counter()) == 15
+        load.sample(60, 4, 0)
+        assert load.level == 2 and layer._frame_rate(time.perf_counter()) == 8
+        layer._frame(frame)
+        wait_for(lambda: layer._prepared.width() == round(160 * layer.devicePixelRatioF()))
+        assert layer.grab().toImage().pixelColor(1, 1).red() > 100
+        held = layer.image
+        load.sample(20, 0, 0)
+        load.sample(20, 0, 25)
+        assert load.level == 2, 'A single spike must not freeze the wallpaper'
+        load.sample(20, 0, 25)
+        assert load.level == 3 and background_state(root)['load_paused']
+        layer.player.pause.assert_called_once()
+        skipped = SimpleNamespace(isValid=lambda: True, toImage=Mock())
+        layer._frame(skipped)
+        skipped.toImage.assert_not_called()
+        assert layer.image is held and load.timer.isActive()
+        layer.player.play.reset_mock()
+        for _ in range(4):
+            load.sample(21, 0, 0)
+        assert load.level == 3
+        load.sample(21, 0, 0)
+        layer.player.play.assert_called_once()
+        assert load.level == 2
+        for _ in range(10):
+            load.sample(21, 0, 0)
+        assert load.level == 0
+        layer.mask = 100
+        layer._visibility()
+        assert not load.timer.isActive() and core.unobserve_property.call_count == 4
+        layer.mask = 35
+        layer.video_enabled = False
+        layer._visibility()
+        assert not load.timer.isActive()
+    finally:
+        layer._frame_pool.waitForDone()
+        layer.player = None
+        root.close()
+
+
+def check_wallpaper_damage(app):
+    from types import SimpleNamespace
+    from ddm.skins import BackgroundLayer
+    root = QWidget()
+    root.resize(240, 160)
+    layer = BackgroundLayer(root, root)
+    cover = QWidget(root)
+    cover.setAttribute(Qt.WA_OpaquePaintEvent)
+    cover.setGeometry(40, 20, 120, 100)
+    cover.setMask(QRegion(cover.rect()) - QRegion(0, 0, 12, 12))
+    root.show()
+    layer.show()
+    app.processEvents()
+    layer.path = 'fixture.mp4'
+    layer.player = SimpleNamespace(source=lambda: QUrl('file:///fixture.mp4'))
+    image = QImage(200, 100, QImage.Format_RGB32)
+    image.fill(QColor('red'))
+    frame = SimpleNamespace(isValid=lambda: True, toImage=lambda: image)
+    try:
+        visible = QRegion(layer.rect()) - cover.mask().translated(cover.pos())
+        assert layer.visibleRegion() == visible
+        with patch.object(layer, 'update', wraps=layer.update) as update:
+            layer._frame(frame)
+            wait_for(lambda: layer.image is not None)
+            update.assert_called_with(visible)
+            assert layer._prepared_for[1] == visible
+        # A video may move before another frame arrives. Its old footprint must
+        # expose the same masked image, including at fractional display scaling.
+        cover.hide()
+        app.processEvents()
+        revealed = layer.grab().toImage()
+        scale = layer.devicePixelRatioF()
+        assert revealed.pixelColor(round(90*scale), round(60*scale)) == revealed.pixelColor(1, 1)
+        cover.clearMask()
+        cover.setGeometry(root.rect())
+        cover.show()
+        app.processEvents()
+        assert layer.visibleRegion().isEmpty()
+        layer._last_frame = 0  # Exercise occlusion independently of rate limiting.
+        skipped = SimpleNamespace(isValid=lambda: True, toImage=Mock())
+        layer._frame(skipped)
+        assert not layer._frame_pending and not layer._awaiting_paint
+        skipped.toImage.assert_not_called()
+        green = image.copy()
+        green.fill(QColor('green'))
+        layer.frameReady.connect(lambda: None)
+        layer._frame(SimpleNamespace(isValid=lambda: True, toImage=lambda: green))
+        wait_for(lambda: layer.image == green)
+        assert layer._prepared is None and not layer._awaiting_paint
+        cover.hide()
+        blue = image.copy()
+        blue.fill(QColor('blue'))
+        layer._frame(SimpleNamespace(isValid=lambda: True, toImage=lambda: blue))
+        wait_for(lambda: layer.image == blue)
+        assert layer.grab().toImage().pixelColor(1, 1) != revealed.pixelColor(1, 1)
+    finally:
         layer._frame_pool.waitForDone()
         layer.player = None
         root.close()
@@ -953,11 +1166,66 @@ def wait_for(predicate):
     assert predicate(), 'Skin operation did not finish'
 
 
+def check_wallpaper_resolution():
+    from PySide6.QtCore import QSize
+    from ddm.skin_video_gpu import _output_size, _render_limit
+
+    for percent, limit in ((9, 720), (10, 1080), (29, 1080), (30, 1440), (59, 1440), (60, 0)):
+        region = QRegion(0, 0, 4, 100) | QRegion(100 - percent + 4, 0, percent - 4, 100)
+        assert _render_limit(region, QSize(100, 100)) == limit
+    assert _output_size(QSize(3840, 2160), 1080) == QSize(1920, 1080)
+    assert _output_size(QSize(2160, 3840), 720) == QSize(720, 1280)
+    assert _output_size(QSize(800, 600), 1080) == QSize(800, 600)
+    assert _output_size(QSize(3840, 2160), 0) == QSize(3840, 2160)
+
+
+def check_gpu_visibility(window, gpu):
+    player = gpu.player
+    chain = player.display_swapchain
+    assert chain and player.video_sync == 'audio'
+    native = gpu.size() * gpu.devicePixelRatioF()
+    with patch('ddm.skin_video_gpu._render_limit', return_value=0) as limit:
+        gpu.sync()
+        assert gpu.surface == (native, native)
+        limit.return_value = 720
+        gpu.sync()
+        assert gpu.settle.isActive() and gpu.surface == (native, native)
+        limit.return_value = 0
+        gpu.sync()
+        assert not gpu.settle.isActive()
+        limit.return_value = 720
+        gpu.sync()
+        wait_for(lambda: gpu.limit == 720 and player.osd_dimensions['h'] <= 720)
+        assert gpu.surface[1].width() <= 1280
+        limit.return_value = 0
+        gpu.sync()
+        assert gpu.surface == (native, native)
+        wait_for(lambda: player.osd_dimensions['w'] == native.width())
+        assert player.display_swapchain == chain
+    with patch.object(gpu.scene.dll, 'wallpaper_covered', return_value=True):
+        with patch.dict(window.settings, danmaku_obs_capture=False):
+            gpu.check_player()
+            assert gpu.isHidden() and player.pause
+        with patch.dict(window.settings, danmaku_obs_capture=True):
+            gpu.check_player()
+            assert gpu.isVisible() and not player.pause
+    with patch.object(window.wall, 'isVisible', return_value=False), \
+            patch.object(window.sidebar, 'isVisible', return_value=False):
+        gpu.sync()
+        assert gpu.isHidden() and player.pause
+    gpu.sync()
+    assert gpu.isVisible() and not player.pause
+
+
 def main():
     config.DEFAULT_SETTINGS["close_behavior"] = "exit"
     app = QApplication([])
     QFontDatabase.addApplicationFont('C:/Windows/Fonts/msyh.ttc')
     check_frame_conversion(app)
+    check_compat_background(app)
+    check_wallpaper_damage(app)
+    check_wallpaper_load(app)
+    check_wallpaper_resolution()
     check_fullscreen_background(app)
     if '--playback-only' not in sys.argv:
         check_builtin_only_parts()
@@ -1008,6 +1276,19 @@ def main():
         default_controls = SkinSettings(window.settings, window.skin_controller, window)
         assert not hasattr(default_controls, 'sidebar_toggle'), 'Sidebar coverage is always enabled'
         assert default_controls.video_toggle.isHidden() and default_controls.values()['skin_video_enabled']
+        assert default_controls.video_mode_row.isHidden()
+        assert default_controls.values()['skin_video_mode'] == 'compat'
+        modes = SkinSettings({'skin_background': 'demo.mp4', 'skin_video_mode': 'unknown'})
+        assert not modes.video_mode_row.isHidden() and modes.video_mode.value() == 'compat'
+        changes = []
+        modes.changed.connect(changes.append)
+        for mode in ('eco', 'smooth', 'compat'):
+            modes.video_mode.buttons[mode].click()
+            assert changes[-1]['skin_video_mode'] == mode
+            assert modes.values()['skin_video_mode'] == mode
+        modes.video_toggle.click()
+        assert not modes.video_mode.isEnabled()
+        modes.deleteLater()
         default_controls.deleteLater()
         hwnd = int(window.wall.tiles[0].video.winId())
         with patch.object(motion, 'enabled', return_value=False), patch.object(config, 'save') as save:
@@ -1156,6 +1437,7 @@ def main():
             subprocess.run([ffmpeg_path(), '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
                 '-i', 'testsrc2=size=320x180:rate=15', '-f', 'lavfi',
                 '-i', 'sine=frequency=440:sample_rate=44100', '-t', '1', '-c:v', 'libx264', '-c:a', 'aac',
+                '-vf', r'drawbox=color=red:t=fill:enable=eq(n\,0)',
                 '-pix_fmt', 'yuv420p', str(video)], check=True)
             video_path = import_asset(video)
             video_editor = PartSettings(window)
@@ -1174,12 +1456,27 @@ def main():
             assert layer.player is player and not video_editor.findChildren(QMediaPlayer), 'Preview must reuse the existing decoder'
             assert layer.player.audioOutput() is None and layer.player.loops() == QMediaPlayer.Infinite
             assert layer.player.playbackState() == QMediaPlayer.PlayingState
+            from ddm.host_mcp import background_state
+            snapshot = background_state(window)
+            assert snapshot['renderer'] == 'qt' and snapshot['playing'] and snapshot['mode'] == 'compat'
+            assert snapshot['frame_px'] == [320, 180] and video.name not in str(snapshot)
             video_controls = video_editor.background_controls
+            gallery = video_controls.gallery
+            item = next(gallery.item(i) for i in range(gallery.count())
+                        if gallery.item(i).data(Qt.UserRole) == video_path)
+            wait_for(lambda: item.data(Qt.UserRole + 2) is not None)
+            cover = item.data(Qt.UserRole + 2).toImage()
+            assert cover.width() <= 288 and cover.height() <= 180
+            for point in (cover.rect().center(), QPoint(10, 10)):
+                color = cover.pixelColor(point)
+                assert color.red() > 240 and color.green() < 15 and color.blue() < 15
+            assert item.isSelected() and item.data(Qt.UserRole + 1) == '视频'
             assert video_controls.video_toggle.isVisible() and video_controls.video_toggle.isChecked()
             wait_for(lambda: layer.player.position() >= 350)
             late_frame = layer.image.copy()
             video_controls.video_toggle.setChecked(False)
             wait_for(lambda: layer.image is not None and layer.player.playbackState() == QMediaPlayer.PausedState)
+            assert background_state(window)['renderer'] == 'static'
             first_frame = layer.image.copy()
             assert first_frame != late_frame and layer.player.position() < 200, 'Static mode must decode the beginning, not freeze the current frame'
             assert not window.settings['skin_video_enabled'] and not video_controls.values()['skin_video_enabled']
@@ -1231,6 +1528,45 @@ def main():
             assert layer.player.playbackState() == QMediaPlayer.PausedState
             window.show()
             wait_for(lambda: layer.player.playbackState() == QMediaPlayer.PlayingState)
+            if '--gpu' in sys.argv:
+                import ctypes
+                from ddm.skin_video_gpu import VideoWallpaper
+                for mode in ('eco', 'smooth'):
+                    video_controls.video_mode.buttons[mode].click()
+                    wait_for(lambda: layer.gpu is not None and layer.gpu.isVisible())
+                    gpu = layer.gpu
+                    assert save.call_args.args[0]['settings']['skin_video_mode'] == mode
+                    assert layer.image is not None and layer.player.source().isEmpty()
+                    assert gpu.player.mute
+                    check_gpu_visibility(window, gpu)
+                    snapshot = background_state(window)
+                    assert snapshot['renderer'] == 'dcomp' and snapshot['mode'] == mode
+                    assert snapshot['output_px'] == list(gpu.surface[1].toTuple())
+                    assert not ctypes.windll.user32.IsWindowEnabled(int(gpu.winId()))
+                    assert gpu.mask().contains(window.sidebar.mapTo(gpu.parentWidget(), window.sidebar.rect().center()))
+                    assert not gpu.mask().contains(tile.mapTo(gpu.parentWidget(), tile.rect().center()))
+                    window.set_skin({'skin_mask': 100})
+                    wait_for(lambda: gpu.isHidden() and gpu.player.pause)
+                    window.set_skin({'skin_mask': 35})
+                    wait_for(lambda: gpu.isVisible() and not gpu.player.pause)
+                    window.hide()
+                    wait_for(lambda: gpu.isHidden() and gpu.player.pause)
+                    window.show()
+                    wait_for(lambda: gpu.isVisible() and not gpu.player.pause)
+                    assert window.players[tile] is live and int(tile.video.winId()) == hwnd
+                layer.fallback(OSError('device removed'))
+                wait_for(lambda: layer.player.isPlaying())
+                assert gpu.player is None and layer.gpu is None and layer.gpu_error
+                snapshot = background_state(window)
+                assert snapshot['renderer'] == 'qt' and snapshot['fallback'] and snapshot['mode'] == 'smooth'
+                with patch.object(VideoWallpaper, 'start', side_effect=OSError('no GPU')) as start:
+                    window.set_skin({'skin_video_mode': 'eco'})
+                    wait_for(lambda: layer.gpu_error and layer.player.isPlaying())
+                    QTest.qWait(150)
+                    start.assert_called_once()
+                window.set_skin({'skin_video_mode': 'compat'})
+                wait_for(lambda: layer.image is not None and layer.player.isPlaying())
+                assert layer.gpu is None and not layer.gpu_error
             invalid_video = folder/'invalid.mp4'
             invalid_video.write_bytes(b'not a video')
             window.set_skin({'skin_background': import_asset(invalid_video), 'skin_mask': 35})
