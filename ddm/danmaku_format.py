@@ -26,8 +26,41 @@ def _medal_css_color(value: str, fallback: QColor) -> QColor:
     return parsed if parsed.isValid() else fallback
 
 
+# Current-room Bilibili fleet ranks: governor, admiral, captain.
+_GUARD_COLORS = {
+    1: ('#dc274a', '#ff9452', '#ffd36b'),
+    2: ('#752cdb', '#e292ff', '#efbbff'),
+    3: ('#0755ee', '#46cafa', '#addefe'),
+}
+
+
+def _paint_guard(painter, height, guard):
+    painter.save()
+    painter.scale(height / 24, height / 24)
+    top, bottom, rim = _GUARD_COLORS[guard]
+    gradient = QLinearGradient(0, 1, 0, 23)
+    gradient.setColorAt(0, QColor(top))
+    gradient.setColorAt(1, QColor(bottom))
+    painter.setBrush(gradient)
+    painter.setPen(QPen(QColor(rim), 1.2))
+    painter.drawEllipse(QRectF(0.75, 0.75, 22.5, 22.5))
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(Qt.white, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    painter.drawEllipse(QRectF(10, 3.8, 4, 4))
+    anchor = QPainterPath()
+    anchor.moveTo(12, 8)
+    anchor.lineTo(12, 20)
+    anchor.moveTo(8, 10.5)
+    anchor.lineTo(16, 10.5)
+    anchor.moveTo(5, 13)
+    anchor.quadTo(5, 18, 12, 20)
+    anchor.quadTo(19, 18, 19, 13)
+    painter.drawPath(anchor)
+    painter.restore()
+
+
 def _medal_chip(name: str, level: str, color: str, font_size: int, *,
-                font_family: str = '', dpr: float = 1.0, palette: tuple = ()) -> QPixmap:
+                font_family: str = '', dpr: float = 1.0, palette: tuple = (), guard: int = 0) -> QPixmap:
     """粉丝牌底：圆角小色块 + 名字和等级。
 
     QTextDocument 的富文本不支持圆角，所以直接把牌子画成图片贴进弹幕行里。
@@ -47,7 +80,8 @@ def _medal_chip(name: str, level: str, color: str, font_size: int, *,
     gap = max(2, round(font_size * 0.14)) if level else 0
     padding = max(3, round(font_size * 0.33))
     height = max(12, round(font_size * 1.2))
-    width = padding * 2 + name_width + gap + level_width
+    inset = height - padding + 3 if guard in _GUARD_COLORS else 0
+    width = padding * 2 + name_width + gap + level_width + inset
     pixmap = QPixmap(round(width * dpr), round(height * dpr))
     pixmap.setDevicePixelRatio(dpr)
     pixmap.fill(Qt.transparent)
@@ -79,6 +113,9 @@ def _medal_chip(name: str, level: str, color: str, font_size: int, *,
         painter.setBrush(QColor(color))
         painter.drawRoundedRect(rect, height / 2, height / 2)
         painter.setPen(QColor("#14161a" if _brightness(color) > 150 else "#ffffff"))
+    if inset:
+        _paint_guard(painter, height, guard)
+        painter.translate(inset, 0)
     painter.setFont(name_font)
     painter.drawText(QRectF(padding, 0, name_width, height), Qt.AlignCenter, name)
     if level:
