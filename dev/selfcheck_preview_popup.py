@@ -14,7 +14,7 @@ import sys
 import time
 from unittest.mock import patch
 
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QEvent, QPoint
 from PySide6.QtWidgets import QApplication
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -64,11 +64,15 @@ def main() -> None:
         pass
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.qss())
-    # 只测浮层位置；假房间的异步取流不应参与这个 UI 自检。
-    for method in ("start_tile", "refresh_status", "sync_danmaku"):
+    # 仅测预览浮层，隔离本机插件、设置预热和假房间的后台请求。
+    os.environ["DDM_SETTINGS_PROCESS"] = "0"
+    patch("ddm.plugins.PluginManager.load").start()
+    for method in ("start_tile", "refresh_status", "refresh_stats", "refresh_account",
+                   "load_cached_covers", "load_cached_avatars", "load_room_avatars",
+                   "sync_danmaku", "_check_startup_update", "_check_startup_plugins"):
         patch.object(MainWindow, method, return_value=None).start()
     window = MainWindow([dict(room) for room in ROOMS],
-                        [dict(room) for room in ROOMS], state={})
+                        [dict(room) for room in ROOMS], state={"settings": {"close_behavior": "exit"}})
     window.setGeometry(-9000, -9000, 1300, 800)
     window.show()
     settle(app, 0.6)
@@ -126,7 +130,8 @@ def main() -> None:
         print("\n=== 3. 竖屏 + 紧凑：改成向下弹出 ===")
         sidebar.set_compact_policy(card_mode=False, auto_compact=False,
                                   compact_threshold=99)
-        window.resize(560, 1000)
+        # 横屏布局会限制最小宽度，留足高度让实际宽高比进入竖屏。
+        window.resize(900, 1400)
         settle(app, 0.6)
         assert window.orientation == "portrait", window.orientation
         assert sidebar.side == "top"
@@ -203,11 +208,11 @@ def main() -> None:
     finally:
         window.close()
         settle(app, 0.25)
+        window.deleteLater()
+        app.sendPostedEvents(None, QEvent.DeferredDelete)
+        patch.stopall()
     print("\n全部通过")
 
 
 if __name__ == "__main__":
     main()
-    sys.stdout.flush()
-    sys.stderr.flush()
-    os._exit(0)
