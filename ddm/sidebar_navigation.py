@@ -5,7 +5,7 @@ from PySide6.QtCore import (QAbstractAnimation, QByteArray, QEvent, QObject, QPo
                            Signal, QVariantAnimation)
 from PySide6.QtGui import QCursor, QPainter
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
                               QSizePolicy, QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
@@ -29,6 +29,7 @@ PATHS = {
     'import_follows': '<circle cx="8" cy="7" r="3"/><path d="M2 20v-2a6 6 0 0 1 12 0v2m8-8h-7m3-3-3 3 3 3"/>',
     'tv': '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="m8 3 4 4 4-4"/>',
     'open_folder': '<path d="M3 19V6a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19l3-8h16l-3 8Z"/>',
+    'search': '<circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5"/>',
     'plus': '<path d="M12 5v14M5 12h14"/>',
     'danmaku': '<path d="M4 4h16v14h-8l-5 3v-3H4ZM8 9h8M8 13h5"/>',
     'replace': '<path d="M4 8h16m-4-4 4 4-4 4m4 4H4m4-4-4 4 4 4"/>',
@@ -150,6 +151,106 @@ class NavigationButton(QPushButton):
                   if self.kind == 'filter_live' else '') + '</svg>')
         QSvgRenderer(QByteArray(svg.encode())).render(
             painter, QRectF(-9, -9, 18, 18))
+
+
+class CollapsedSearch(QFrame):
+    """Non-modal so filtered avatars remain clickable and draggable over live video."""
+
+    def __init__(self, sidebar, anchor):
+        super().__init__(sidebar, Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.sidebar = sidebar
+        self.anchor = anchor
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        box = QHBoxLayout(self)
+        box.setContentsMargins(6, 6, 6, 6)
+        box.setSpacing(4)
+        self.input = QLineEdit(self)
+        self.input.setObjectName('Search')
+        self.input.setPlaceholderText(sidebar.search.placeholderText())
+        self.input.setToolTip(sidebar.search.toolTip())
+        self.input.setAccessibleName('搜索关注')
+        self.input.textChanged.connect(sidebar.search.setText)
+        self.input.returnPressed.connect(self.focus_results)
+        box.addWidget(self.input, 1)
+        self.close_button = NavigationButton('关闭并清空搜索', 'close', self)
+        self.close_button.setFixedSize(24, 24)
+        self.close_button.clicked.connect(self.dismiss)
+        box.addWidget(self.close_button)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(theme.qcolor(theme.BORDER_STRONG))
+        painter.setBrush(theme.qcolor(theme.CONTENT))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 10, 10)
+
+    def open(self):
+        self.input.setText(self.sidebar.search.text())
+        self.fit()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.input.setFocus(Qt.ShortcutFocusReason)
+        self.input.selectAll()
+
+    def fit(self):
+        sidebar, anchor = self.sidebar, self.anchor
+        area = anchor.screen().availableGeometry()
+        owner = sidebar.window()
+        self.resize(min(310, max(200, owner.width() - 16)), self.sizeHint().height())
+        point = anchor.mapToGlobal(anchor.rect().center())
+        if sidebar.side == 'left':
+            point.setX(sidebar.mapToGlobal(QPoint(sidebar.width() + 4, 0)).x())
+            point.setY(point.y() - self.height() // 2)
+        else:
+            point.setX(min(point.x() - self.width() // 2,
+                           owner.mapToGlobal(QPoint(owner.width() - self.width() - 8, 0)).x()))
+            point.setY(sidebar.mapToGlobal(QPoint(0, sidebar.height() + 4)).y())
+        self.move(max(area.left(), min(point.x(), area.right() - self.width() + 1)),
+                  max(area.top(), min(point.y(), area.bottom() - self.height() + 1)))
+
+    def focus_results(self):
+        self.sidebar.window().activateWindow()
+        results = self.sidebar.scroll if self.sidebar.side == 'left' else self.sidebar._head_scroll
+        results.setFocus(Qt.OtherFocusReason)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QApplication.instance().installEventFilter(self)
+
+    def hideEvent(self, event):
+        QApplication.instance().removeEventFilter(self)
+        self.input.clear()
+        super().hideEvent(event)
+
+    def dismiss(self):
+        owner = self.sidebar.window()
+        restore = owner.isVisible() and (self.isActiveWindow() or owner.isActiveWindow())
+        self.hide()
+        if restore:
+            owner.activateWindow()
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind == QEvent.ApplicationDeactivate:
+            self.hide()
+        elif kind == QEvent.Hide and watched is self.anchor:
+            self.dismiss()
+        elif kind in (QEvent.Move, QEvent.Resize) and watched in (self.anchor, self.sidebar, self.sidebar.window()):
+            self.fit()
+        elif kind == QEvent.MouseButtonPress and isinstance(watched, QWidget) and watched.window() is self.sidebar.window():
+            pos = event.globalPosition().toPoint()
+            results = self.sidebar.scroll if self.sidebar.side == 'left' else self.sidebar._head_scroll
+            if not any(w.rect().contains(w.mapFromGlobal(pos)) for w in (self.anchor, results)):
+                self.dismiss()
+        elif kind == QEvent.KeyPress and isinstance(watched, QWidget) and watched.window() in (self, self.sidebar.window()):
+            if event.key() == Qt.Key_Escape:
+                self.dismiss()
+                return True
+            if event.key() == Qt.Key_F and event.modifiers() == Qt.ControlModifier:
+                self.open()
+                return True
+        return False
 
 
 class AddRoomButton(NavigationButton):
@@ -295,6 +396,11 @@ class SidebarNavigation(QObject):
         header.addStretch(1)
         self.add_button = AddRoomButton(self.header)
         self.add_button.openRequested.connect(self.open_add_menu)
+        self.collapsed_search_button = NavigationButton('搜索关注（Ctrl+F）', 'search', sidebar._column)
+        self.collapsed_search_button.setFixedSize(24, 24)
+        self.collapsed_search_button.hide()
+        self.search_popup = None
+        self.collapsed_search_button.clicked.connect(self.toggle_search)
         self.collapsed_add_button = NavigationButton('添加与导入', 'plus', self.rail)
         self.collapsed_add_button.clicked.connect(lambda: self.open_add_menu(anchor=self.collapsed_add_button))
         self.top.addWidget(self.collapsed_add_button, 0, Qt.AlignHCenter)
@@ -333,6 +439,17 @@ class SidebarNavigation(QObject):
         from .sidebar_icon_drag import SidebarIconDrag
         self.icon_drag = SidebarIconDrag(self)
         QApplication.instance().installEventFilter(self)
+
+    def toggle_search(self):
+        if self.search_popup is not None and self.search_popup.isVisible():
+            self.search_popup.dismiss()
+        else:
+            self.sidebar.focus_search()
+
+    def open_search(self):
+        if self.search_popup is None:
+            self.search_popup = CollapsedSearch(self.sidebar, self.collapsed_search_button)
+        self.search_popup.open()
 
     def sync_pointer_hover(self):
         hit = None
@@ -559,6 +676,7 @@ class SidebarNavigation(QObject):
             add.setParent(holder)
             (sidebar._layout if left else sidebar._bar_row_box).addWidget(add)
         add.setVisible(holder is not None and sidebar.collapsed)
+        self.collapsed_search_button.setVisible(holder is not None and sidebar.collapsed)
         self.header.setVisible(left)
         self.filters.setVisible(not sidebar.collapsed and (left or not sidebar.select_mode))
         self.folder_toggle_button.setVisible(left or (not sidebar.collapsed and not sidebar.select_mode))
@@ -623,7 +741,9 @@ class SidebarNavigation(QObject):
             tail = next(index for index in range(header.count()) if header.itemAt(index) is self._header_tail)
             header.insertWidget(tail, control)
         header.setStretch(header.count() - 1, 1 if sidebar.collapsed else 0)
-        sidebar._layout.insertWidget(sidebar._layout.indexOf(self.header) + 1, add, 0,
+        index = sidebar._layout.indexOf(self.header) + 1
+        sidebar._layout.insertWidget(index, self.collapsed_search_button, 0, Qt.AlignHCenter)
+        sidebar._layout.insertWidget(index + 1, add, 0,
                                      Qt.AlignHCenter if sidebar.collapsed else Qt.AlignRight)
         self._sort_tools()
         self.sync_count()

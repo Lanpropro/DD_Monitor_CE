@@ -13,6 +13,7 @@ const labSourceGlyphs = [
   ["侧栏与功能栏", "rail-import_follows", "导入关注", "ddm/sidebar_navigation.py", "<circle cx=\"8\" cy=\"7\" r=\"3\"/><path d=\"M2 20v-2a6 6 0 0 1 12 0v2m8-8h-7m3-3-3 3 3 3\"/>"],
   ["侧栏与功能栏", "rail-tv", "频道预设", "ddm/sidebar_navigation.py", "<rect x=\"3\" y=\"7\" width=\"18\" height=\"13\" rx=\"2\"/><path d=\"m8 3 4 4 4-4\"/>"],
   ["侧栏与功能栏", "rail-open_folder", "打开文件夹", "ddm/sidebar_navigation.py", "<path d=\"M3 19V6a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19l3-8h16l-3 8Z\"/>"],
+  ["侧栏与功能栏", "rail-search", "搜索关注", "ddm/sidebar_navigation.py", "<circle cx=\"10\" cy=\"10\" r=\"6.5\"/><path d=\"m15 15 5 5\"/>"],
   ["侧栏与功能栏", "rail-plus", "添加", "ddm/sidebar_navigation.py", "<path d=\"M12 5v14M5 12h14\"/>"],
   ["画面墙", "rail-replace", "替换直播间", "ddm/sidebar_navigation.py", "<path d=\"M4 8h16m-4-4 4 4-4 4m4 4H4m4-4-4 4 4 4\"/>"],
   ["设置控件", "rail-reset", "恢复本组", "ddm/sidebar_navigation.py", "<path d=\"M4 5v5h5M4 10a8 8 0 1 1 1.5 7\"/>"],

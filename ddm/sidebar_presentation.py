@@ -205,5 +205,5 @@ class SidebarPresentation:
         return self.host.interaction_control.focus_room_list()
 
     def focus_search(self) -> None:
-        """Ctrl+F：展开关注栏并把输入焦点交给搜索框。"""
+        """Ctrl+F：聚焦关注搜索，保留当前收放状态。"""
         return self.host.interaction_control.focus_search()
