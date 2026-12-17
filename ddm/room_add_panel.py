@@ -1,7 +1,7 @@
 """In-window room entry anchored to the sidebar or replacement tile; never replaces search or follow content."""
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QPainter, QPen, QShortcut
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLayout, QMenu,
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLayout, QMenu,
     QPlainTextEdit, QVBoxLayout, QWidget)
 from shiboken6 import isValid
 from . import theme
@@ -58,6 +58,9 @@ class RoomAddPanel(QFrame):
         self.entry.textChanged.connect(self._update_count)
         self.entry.installEventFilter(self)
         top.addWidget(self.entry, 1)
+        self.replacement_prefix = QLabel('替换 ·')
+        self.replacement_prefix.hide()
+        top.addWidget(self.replacement_prefix)
         self.replacement_avatar = None
         self.replacement_title = ElidedLabel()
         self.replacement_title.setTextFormat(Qt.PlainText)
@@ -159,6 +162,7 @@ class RoomAddPanel(QFrame):
                 self.layout().insertWidget(1, self.entry, 1)
             self.layout().setStretch(0, 1 if tile is None else 0)
             self._top.setAlignment(self.close_button, Qt.AlignTop if tile is None else Qt.AlignVCenter)
+            self.replacement_prefix.setVisible(tile is not None)
             self.replacement_title.setVisible(tile is not None)
             label = '关闭添加' if tile is None else '关闭替换'
             self.close_button.setToolTip(label)
@@ -167,12 +171,12 @@ class RoomAddPanel(QFrame):
         if tile is not None:
             room = tile.room
             name = str(room.get('uname') or room['room_id'])
-            self.replacement_title.setText(f'替换 · {name}')
+            self.replacement_title.setText(name)
             avatar = self.replacement_avatar = Avatar(name, 0, size=28, parent=self)
             face = next((item.thumb.face_pixmap() for item in self.sidebar.items()
                          if str(item.room['room_id']) == str(room['room_id'])), None)
             avatar.set_pixmap_image(face)
-            self._top.insertWidget(0, avatar)
+            self._top.insertWidget(self._top.indexOf(self.replacement_title), avatar)
             avatar.show()
 
     def _embedded(self):
