@@ -1,12 +1,32 @@
 """One native wallpaper beneath cached Qt chrome, clipped around live widgets."""
 import ctypes
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QImage, QPainter, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
 from . import theme
 from .video_danmaku_composition import Composition
+
+
+def _render_limit(region, size):
+    visible = sum(rect.width() * rect.height() for rect in region)
+    total = size.width() * size.height()
+    for percent, limit in ((10, 720), (30, 1080), (60, 1440)):
+        if visible * 100 < total * percent:
+            return limit
+    return 0
+
+
+def _output_size(size, limit):
+    if not limit:
+        return size
+    bounds = QSize(limit * 16 // 9, limit)
+    if size.height() > size.width():
+        bounds.transpose()
+    if size.width() <= bounds.width() and size.height() <= bounds.height():
+        return size
+    return size.scaled(bounds, Qt.KeepAspectRatio)
 
 
 class VideoWallpaper(QWidget):
@@ -18,8 +38,13 @@ class VideoWallpaper(QWidget):
         self.rendering = False
         self.ready = False
         self.active = True
+        self.covered = False
         self.textures = {}
         self.sidebar_dirty = True
+        self.limit = self.pending_limit = 0
+        self.surface = None
+        self.settle = QTimer(self, singleShot=True, interval=1000)
+        self.settle.timeout.connect(self._settled)
         self.layout_timer = QTimer(self, singleShot=True)
         self.layout_timer.timeout.connect(self.sync)
         self.watch = QTimer(self, interval=500)
@@ -42,8 +67,17 @@ class VideoWallpaper(QWidget):
         # Mouse transparency in Qt alone does not exclude the child HWND from hit testing.
         ctypes.windll.user32.EnableWindow(ctypes.c_void_p(hwnd), False)
         self.scene = Composition(hwnd)
-        options = {'vf': 'fps=fps=30'} if mode == 'eco' else {'video_sync': 'display-resample'}
-        self.player = mpv.MPV(wid=str(hwnd), vo='gpu', gpu_api='d3d11', gpu_context='d3d11',
+        if not hasattr(self.scene.dll, 'set_wallpaper') or not hasattr(self.scene.dll, 'wallpaper_covered'):
+            raise RuntimeError('Missing wallpaper composition support')
+        self.scene.dll.wallpaper_covered.argtypes = [ctypes.c_void_p]
+        self.scene.dll.wallpaper_covered.restype = ctypes.c_int
+        self.scene.dll.set_wallpaper.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                                 ctypes.c_float, ctypes.c_float]
+        size = self.size() * self.devicePixelRatioF()
+        options = {'vf': 'fps=fps=30'} if mode == 'eco' else {}
+        self.player = mpv.MPV(vo='gpu', gpu_api='d3d11', gpu_context='d3d11',
+                              d3d11_output_mode='composition', video_sync='audio',
+                              d3d11_composition_size=f'{size.width()}x{size.height()}',
                               hwdec='d3d11va', audio='no', ao='null', mute=True, panscan=1.,
                               loop_file='inf', dither_depth='no', osd_level=0, input_default_bindings=False,
                               input_vo_keyboard=False, input_cursor=False,
@@ -58,6 +92,7 @@ class VideoWallpaper(QWidget):
             widget.installEventFilter(self)
 
     def close_player(self):
+        self.settle.stop()
         self.watch.stop()
         self.layout_timer.stop()
         self.hide()
@@ -72,6 +107,14 @@ class VideoWallpaper(QWidget):
     def check_player(self):
         try:
             self.scene.dll.check_canvas(self.scene.handle)
+            # A window capture keeps consuming frames even behind another app.
+            covered = (not self.host.settings.get('danmaku_obs_capture')
+                       and bool(self.scene.dll.wallpaper_covered(self.scene.hwnd)))
+            if covered != self.covered:
+                self.covered = covered
+                self.sync()
+                if self.player is None:
+                    return
             if self.player.video_out_params:
                 if not self.ready:
                     self.ready = True
@@ -81,7 +124,7 @@ class VideoWallpaper(QWidget):
                 self.attempts += 1
                 if self.attempts >= 10:
                     self.layer.fallback('No video output')
-        except (OSError, RuntimeError) as error:
+        except (OSError, RuntimeError, ValueError, AttributeError) as error:
             self.layer.fallback(error)
 
     def eventFilter(self, obj, event):
@@ -124,10 +167,46 @@ class VideoWallpaper(QWidget):
         self.rendering = True
         try:
             self._sync()
-        except (OSError, RuntimeError) as error:
+        except (OSError, RuntimeError, ValueError, AttributeError) as error:
             self.layer.fallback(error)
         finally:
             self.rendering = False
+
+    def _settled(self):
+        self.limit = self.pending_limit
+        self.sync()
+
+    def _scale_video(self, region):
+        limit = _render_limit(region, self.size())
+        # Wait before lowering quality, but restore it immediately on expansion.
+        if not limit or (self.limit and limit >= self.limit):
+            self.settle.stop()
+            self.limit = self.pending_limit = limit
+        elif limit != self.pending_limit:
+            self.pending_limit = limit
+            self.settle.start()
+        target = self.size() * self.devicePixelRatioF()
+        output = _output_size(target, self.limit)
+        if self.surface == (target, output):
+            return False
+        if not self.surface or output != self.surface[1]:
+            self.player.d3d11_composition_size = f'{output.width()}x{output.height()}'
+        chain = self.player.display_swapchain
+        if not chain:
+            raise RuntimeError('No D3D11 video swap chain')
+        self.scene.dll.set_wallpaper(self.scene.handle, chain, target.width() / output.width(),
+                                     target.height() / output.height())
+        self.surface = target, output
+        return True
+
+    def _set_active(self, active):
+        if self.active != active:
+            self.active = active
+            self.player.pause = not active
+        if not active:
+            self.settle.stop()
+            self.pending_limit = self.limit
+            self.hide()
 
     def _sync(self):
         host = self.host
@@ -135,11 +214,8 @@ class VideoWallpaper(QWidget):
         sidebar = host.sidebar
         active = (host.isVisible() and not host.isMinimized() and self.layer.mask < 100
                   and wall.fullscreen_tile is None and not getattr(host, '_closing', False))
-        if self.active != active:
-            self.active = active
-            self.player.pause = not active
-        if not active or not self.ready:
-            self.hide()
+        if not active or self.covered:
+            self._set_active(False)
             return
         root = self.parentWidget()
         self.setGeometry(root.rect())
@@ -158,12 +234,14 @@ class VideoWallpaper(QWidget):
             for child in wall.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
                 if child.isVisible() and not child.isWindow():
                     region -= QRegion(child.geometry().translated(offset))
-        if region.isEmpty():
-            self.hide()
+        region &= QRegion(root.rect())
+        self._set_active(not region.isEmpty())
+        if not self.active or not self.ready:
             return
+        scaled = self._scale_video(region)
         if self.mask() != region:
             self.setMask(region)
-        if parts != self.textures or self.sidebar_dirty:
+        if scaled or parts != self.textures or self.sidebar_dirty:
             for key in self.textures.keys() - parts.keys():
                 self.scene.dll.remove_text(self.scene.handle, key)
             for key, signature in parts.items():

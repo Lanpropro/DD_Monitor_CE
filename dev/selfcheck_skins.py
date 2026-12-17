@@ -953,11 +953,63 @@ def wait_for(predicate):
     assert predicate(), 'Skin operation did not finish'
 
 
+def check_wallpaper_resolution():
+    from PySide6.QtCore import QSize
+    from ddm.skin_video_gpu import _output_size, _render_limit
+
+    for percent, limit in ((9, 720), (10, 1080), (29, 1080), (30, 1440), (59, 1440), (60, 0)):
+        region = QRegion(0, 0, 4, 100) | QRegion(100 - percent + 4, 0, percent - 4, 100)
+        assert _render_limit(region, QSize(100, 100)) == limit
+    assert _output_size(QSize(3840, 2160), 1080) == QSize(1920, 1080)
+    assert _output_size(QSize(2160, 3840), 720) == QSize(720, 1280)
+    assert _output_size(QSize(800, 600), 1080) == QSize(800, 600)
+    assert _output_size(QSize(3840, 2160), 0) == QSize(3840, 2160)
+
+
+def check_gpu_visibility(window, gpu):
+    player = gpu.player
+    chain = player.display_swapchain
+    assert chain and player.video_sync == 'audio'
+    native = gpu.size() * gpu.devicePixelRatioF()
+    with patch('ddm.skin_video_gpu._render_limit', return_value=0) as limit:
+        gpu.sync()
+        assert gpu.surface == (native, native)
+        limit.return_value = 720
+        gpu.sync()
+        assert gpu.settle.isActive() and gpu.surface == (native, native)
+        limit.return_value = 0
+        gpu.sync()
+        assert not gpu.settle.isActive()
+        limit.return_value = 720
+        gpu.sync()
+        wait_for(lambda: gpu.limit == 720 and player.osd_dimensions['h'] <= 720)
+        assert gpu.surface[1].width() <= 1280
+        limit.return_value = 0
+        gpu.sync()
+        assert gpu.surface == (native, native)
+        wait_for(lambda: player.osd_dimensions['w'] == native.width())
+        assert player.display_swapchain == chain
+    with patch.object(gpu.scene.dll, 'wallpaper_covered', return_value=True):
+        with patch.dict(window.settings, danmaku_obs_capture=False):
+            gpu.check_player()
+            assert gpu.isHidden() and player.pause
+        with patch.dict(window.settings, danmaku_obs_capture=True):
+            gpu.check_player()
+            assert gpu.isVisible() and not player.pause
+    with patch.object(window.wall, 'isVisible', return_value=False), \
+            patch.object(window.sidebar, 'isVisible', return_value=False):
+        gpu.sync()
+        assert gpu.isHidden() and player.pause
+    gpu.sync()
+    assert gpu.isVisible() and not player.pause
+
+
 def main():
     config.DEFAULT_SETTINGS["close_behavior"] = "exit"
     app = QApplication([])
     QFontDatabase.addApplicationFont('C:/Windows/Fonts/msyh.ttc')
     check_frame_conversion(app)
+    check_wallpaper_resolution()
     check_fullscreen_background(app)
     if '--playback-only' not in sys.argv:
         check_builtin_only_parts()
@@ -1254,6 +1306,7 @@ def main():
                     assert save.call_args.args[0]['settings']['skin_video_mode'] == mode
                     assert layer.image is not None and layer.player.source().isEmpty()
                     assert gpu.player.mute
+                    check_gpu_visibility(window, gpu)
                     assert not ctypes.windll.user32.IsWindowEnabled(int(gpu.winId()))
                     assert gpu.mask().contains(window.sidebar.mapTo(gpu.parentWidget(), window.sidebar.rect().center()))
                     assert not gpu.mask().contains(tile.mapTo(gpu.parentWidget(), tile.rect().center()))
