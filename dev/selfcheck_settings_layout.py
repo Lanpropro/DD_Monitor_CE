@@ -87,15 +87,15 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(_Sheet.active.animation.duration(), 240)
         self.dialog.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        settle()
         _Sheet.active.animation.setCurrentTime(240)
         self.assertIsNone(_Sheet.active)
         self.dialog = None
 
     @patch('ddm.motion.enabled', return_value=True)
     @patch('ddm.settings_window.apply_blur', return_value=True)
-    @patch('ddm.settings_genie.apply_blur', return_value=True)
-    def test_glass_tracks_sheet_and_close_stays_above_host(self, blur, _frame, _enabled):
-        from ddm.settings_genie import SettingsGenie, _Sheet, _edge
+    def test_glass_reveals_only_after_alignment_and_close_stays_above_host(self, _frame, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
         host = QWidget()
         self.addCleanup(host.close)
         host.show()
@@ -106,19 +106,31 @@ class SettingsGenieTests(unittest.TestCase):
         self.dialog.show()
         settle()
         opening = _Sheet.active
-        blur.assert_called_once_with(opening, True)
         self.assertIs(opening.windowHandle().transientParent(), host.windowHandle())
-        opening.animation.setCurrentTime(110)
-        mask = opening.windowHandle().mask()
-        x, y, h = _edge(.5, .5, opening.origin, opening.target)
-        self.assertTrue(mask.contains(QPoint(round(x), round(y + h / 2))))
-        self.assertLess(mask.boundingRect().width(), opening.target.width())
-        opening.animation.setCurrentTime(215)
-        self.assertEqual(opening.windowHandle().mask().boundingRect(), opening.target.toAlignedRect())
-        opening.animation.setCurrentTime(220)
-        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        self.assertFalse(hasattr(opening, '_blur_state'))
+        self.assertTrue(opening.windowHandle().mask().isEmpty())
+        opening.animation.setCurrentTime(opening.animation.duration())
+        self.assertEqual(opening.progress, 1.)
+        self.assertEqual(self.dialog.windowOpacity(), 1.)
+        opening.fade.setCurrentTime(opening.fade.duration() // 2)
+        self.assertAlmostEqual(opening.windowOpacity(), .5, delta=.01)
+        self.assertEqual(self.dialog.windowOpacity(), 1.)
+        # Esc during reveal replaces the fading layer with the current page.
+        submitted = []
+        present = _Sheet._present_close_frame
+
+        def submit(sheet):
+            present(sheet)
+            submitted.append((self.dialog.isVisible(), sheet.progress))
+
+        with patch.object(_Sheet, '_present_close_frame', submit):
+            QTest.keyClick(self.dialog, Qt.Key_Escape)
+        self.assertEqual(submitted, [(True, 1.)] if APP.platformName() == 'windows' else [])
         closing = _Sheet.active
-        blur.assert_called_with(closing, True)
+        self.assertIsNot(closing, opening)
+        self.assertFalse(opening.isVisible())
+        self.assertFalse(hasattr(closing, '_blur_state'))
+        self.assertEqual(closing.windowOpacity(), 1.)
         self.dialog.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.dialog = None
@@ -126,8 +138,9 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertTrue(closing.testAttribute(Qt.WA_ShowWithoutActivating))
         self.assertTrue(closing.windowFlags() & Qt.WindowTransparentForInput)
         self.assertFalse(closing.windowFlags() & Qt.WindowStaysOnTopHint)
+        settle()
         closing.animation.setCurrentTime(120)
-        self.assertEqual(closing.windowHandle().mask(), mask)
+        self.assertEqual(closing.progress, .5)
         closing.animation.setCurrentTime(240)
         self.assertIsNone(_Sheet.active)
 
@@ -210,8 +223,10 @@ class SettingsGenieTests(unittest.TestCase):
         sheet = _Sheet.active
         self.assertEqual(sheet.picture.deviceIndependentSize().toSize(), self.dialog.size())
         self.assertEqual(sheet.picture.devicePixelRatioF(), self.dialog.devicePixelRatioF())
-        self.assertAlmostEqual(sheet.picture.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
-        sheet.animation.setCurrentTime(215)
+        self.assertEqual(sheet.picture.toImage().pixelColor(25, 60).alpha(), 255)
+        if not self.dialog._native_corners:
+            self.assertEqual(sheet.picture.toImage().pixelColor(0, 0).alpha(), 0)
+        sheet.animation.setCurrentTime(sheet.animation.duration() - 2)
         # A later grab of the dialog may already include a new keyboard focus ring.
         # Compare the actual aligned frame against the original controls instead.
         from PySide6.QtCore import QRect
@@ -222,14 +237,30 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(self.dialog.windowOpacity(), 0)
         sheet.animation.setCurrentTime(sheet.animation.duration())
         self.assertEqual(self.dialog.general_page.volume_slider.value(), 18)
-        # The snapshot must contain the visible heading, not just the glass tint.
+        sheet.fade.setCurrentTime(0)
+        self.assertIsNone(_Sheet.active)
+        live = self.dialog.grab()
+        self.assertAlmostEqual(live.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
+        # Compare the title over the same theme color used during motion.
         title = self.dialog.window_header.breadcrumb
         scale = sheet.picture.devicePixelRatioF()
         area = QRect(title.mapTo(self.dialog, QPoint()) * scale, title.size() * scale)
-        self.assertEqual(sheet.picture.toImage().copy(area), self.dialog.grab().toImage().copy(area))
+        from PySide6.QtGui import QPainter, QPixmap
+        from ddm.settings_material_paint import glass_tint, window_background_tint
+        tint = glass_tint(self.dialog, window_background_tint(self.dialog))
+        tint.setAlpha(255)
+        expected = QPixmap(live.size())
+        expected.setDevicePixelRatio(scale)
+        expected.fill(tint)
+        painter = QPainter(expected)
+        painter.drawPixmap(0, 0, live)
+        painter.end()
+        actual = sheet.picture.toImage().copy(area)
+        self.assertEqual(actual, expected.toImage().copy(area).convertedTo(actual.format()))
         self.dialog.reject()
         self.assertEqual(_Sheet.active.picture.deviceIndependentSize().toSize(), self.dialog.size())
         self.assertEqual(_Sheet.active.picture.devicePixelRatioF(), self.dialog.devicePixelRatioF())
+        self.assertEqual(_Sheet.active.picture.toImage().pixelColor(25, 60).alpha(), 255)
 
     @patch('ddm.motion.enabled', return_value=True)
     def test_slow_open_keeps_motion_and_escape_during_handoff_reverses(self, _enabled):
