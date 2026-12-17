@@ -291,7 +291,7 @@ class DanmakuDocument:
         key = f"medal:{name}|{level}|{color}"
         if colors:
             key += "|" + "|".join(colors)
-        guard = medal.get('bili_guard_level', 0)
+        guard = medal.get('bili_guard_level', 0) if host.show_guard_badges else 0
         if type(guard) is not int or guard not in (1, 2, 3):
             guard = 0
         if guard:

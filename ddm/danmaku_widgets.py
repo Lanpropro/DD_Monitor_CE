@@ -628,8 +628,10 @@ class DanmakuPanel(QFrame):
             old, new = ("#8a8f98", "#5e6a7d") if theme.is_light() else ("#5e6a7d", "#8a8f98")
             self.body.setHtml(self.body.toHtml().replace(old, new))
 
-    def apply_style(self, font_family: str = "", font_size: int = BASE_FONT_SIZE, *, emoticon_scales=(100, 100)) -> None:
-        """应用字体、字号及表情大小。"""
+    def apply_style(self, font_family: str = "", font_size: int = BASE_FONT_SIZE, *,
+                    emoticon_scales=(100, 100), show_guard_badges=True) -> None:
+        """应用字体、字号、表情大小及舰队标识。"""
+        self.show_guard_badges = show_guard_badges
         return self.document_control.apply_style(font_family, font_size, emoticon_scales=emoticon_scales)
 
     def _font_size(self) -> int:

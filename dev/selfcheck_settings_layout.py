@@ -747,11 +747,11 @@ class SettingsLayoutTests(unittest.TestCase):
         labels = font_card.findChildren(QLabel, options=Qt.FindDirectChildrenOnly)
         self.assertEqual([label.text() for label in labels if label.isVisible()],
                          ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '显示弹幕栏字号滑块',
-                          '最多保留', '表情大小', '联动调整'])
+                          '显示 B 站舰队标识', '最多保留', '表情大小', '联动调整'])
         for row, control, hint in (
             (0, page.font_box, '字体共用于弹幕格和画面弹幕。'),
             (1, page.size_spin, '仅控制弹幕栏字号。'),
-            (3, page.keep_spin, '超过保留上限后移除最早的内容。'),
+            (4, page.keep_spin, '超过保留上限后移除最早的内容。'),
         ):
             self.assertEqual(font_card.grid.itemAtPosition(row, 0).widget().toolTip(), hint)
             self.assertIn(hint, control.toolTip())
@@ -978,6 +978,35 @@ class SettingsLayoutTests(unittest.TestCase):
         page.reset()
         self.assertEqual([page.values()[key] for key in keys], [False, False])
 
+    def test_bili_guard_badges_preview_autosave_reopen_and_reset(self):
+        from ddm.settings_search import CATALOG
+
+        key = 'danmaku_show_guard_badges'
+        self.assertIn('显示 B 站舰队标识', dict(CATALOG['danmaku'])['弹幕字体与记录'].split('|'))
+        page = self.page('danmaku')
+        self.assertTrue(page.show_guard_badges.isVisible())
+        self.assertLess(page.font_slider_visible.y(), page.show_guard_badges.y())
+        self.assertLess(page.show_guard_badges.y(), page.keep_stepper.y())
+        self.assertLess(page.emoticon_scales_linked.y(), page.emoticon_preview.y())
+        self.assertTrue(page.values()[key])
+        self.assertIn('guard:3', page.emoticon_preview.body.toHtml())
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        page.show_guard_badges.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {key: False})
+        self.dialog.auto_save.acknowledge()
+        self.assertNotIn('guard:', page.emoticon_preview.body.toHtml())
+        self.assertIn('medal:', page.emoticon_preview.body.toHtml())
+        reopened = type(page)(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertFalse(reopened.show_guard_badges.isChecked())
+        self.assertNotIn('guard:', reopened.emoticon_preview.body.toHtml())
+        reopened.reset()
+        self.assertTrue(reopened.values()[key])
+        self.assertIn('guard:3', reopened.emoticon_preview.body.toHtml())
+
     def test_danmaku_emoticon_sizes_preview_link_autosave_and_reset(self):
         from PySide6.QtGui import QTextFormat
 
@@ -1002,7 +1031,7 @@ class SettingsLayoutTests(unittest.TestCase):
             while block.isValid():
                 for fragment in block:
                     fmt = fragment.fragment().charFormat()
-                    if fmt.isImageFormat():
+                    if fmt.isImageFormat() and fmt.toImageFormat().name().startswith("preview:"):
                         image = fmt.toImageFormat()
                         pixmap = preview._images[image.name()]
                         sizes.append(round(image.width() * pixmap.height() / pixmap.width()))

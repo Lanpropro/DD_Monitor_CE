@@ -728,6 +728,29 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             send.assert_not_called()
             self.assertIn('无法使用此表情', composer.feedback.text())
 
+    def test_guard_badges_rerender_history_and_follow_new_panels(self):
+        key = 'danmaku_show_guard_badges'
+        panel = self.window.wall.danmaku
+        event = {'uname': '测试', 'text': '保留弹幕',
+                 'medal': {'name': '星光', 'level': '32', 'bili_guard_level': 2}}
+        panel.add_event(event)
+        self.assertIn('guard:2', panel.body.toHtml())
+        self.window._on_video_danmaku_settings_changed({key: False})
+        self.assertNotIn('guard:', panel.body.toHtml())
+        self.assertIn('medal:', panel.body.toHtml())
+        panel.font_slider.setValue(19)
+        panel.add_event(event)
+        self.assertNotIn('guard:', panel.body.toHtml())
+        another = DanmakuPanel()
+        self.addCleanup(another.close)
+        self.window.danmaku_lifecycle.connect_danmaku_panel(another)
+        another.add_event(event)
+        self.assertIn('medal:', another.body.toHtml())
+        self.assertNotIn('guard:', another.body.toHtml())
+        self.window._on_video_danmaku_settings_changed({key: True})
+        self.assertEqual(panel.body.toHtml().count('guard:2'), 2)
+        self.assertEqual(panel.body.toPlainText().count('保留弹幕'), 2)
+
     def test_danmaku_font_slider_follows_saved_settings(self):
         panel = self.window.wall.danmaku
         self.assertTrue(panel.font_slider.isHidden())
