@@ -62,6 +62,10 @@ def run_worker():
             self.medalsRequested.connect(lambda token: send({'kind': 'viewing-medals', 'token': token}))
             self.streamerQualityRequested.connect(lambda room_id, token: send({
                 'kind': 'streamer-quality', 'room_id': room_id, 'token': token}))
+            self.navigation.add_guide_entry(self)
+
+        def bind_request(self, snapshot):
+            self.guide_progress = snapshot.get('guide_progress', {})
             self.set_host_layout(bool(snapshot.get('portrait', False)), snapshot.get('work_area'))
             self._auto_save_enabled = True
             self.auto_save.requested.connect(lambda changes: send({'kind': 'auto-save', 'changes': changes}))
@@ -272,8 +276,18 @@ def run_worker():
         def __init__(self):
             super().__init__()
             self.dialog = None
+            self.prepared = None
             self.focus_after_close = None
             self.request.connect(self.handle)
+
+        @staticmethod
+        def build(snapshot):
+            settings = snapshot['settings']
+            app_icon.apply_icon(settings.get('app_icon_style'))
+            mode = theme.normalize_mode(settings.get('appearance_mode'))
+            theme.configure_appearance(settings)
+            theme.apply(mode)
+            return RemoteDialog(snapshot)
 
         def activate(self, dialog):
             if self.dialog is dialog:
@@ -369,19 +383,29 @@ def run_worker():
                     dialog.set_host_layout(bool(message['portrait']), message.get('work_area'))
                 dialog.select_page(message.get('page'))
                 QTimer.singleShot(0, dialog, lambda: self.activate(dialog))
+            elif kind == 'prepare' and self.dialog is None and self.prepared is None:
+                # A single unused editor, never a previously displayed dialog.
+                # Keep native ownership, autosave and live preview data out of warmup.
+                dialog = self.build(message)
+                dialog.ensurePolished()
+                self.prepared = message, dialog
             elif kind == 'open' and self.dialog is None:
-                app_icon.apply_icon(message['settings'].get('app_icon_style'))
-                mode = theme.normalize_mode(message['settings'].get('appearance_mode'))
-                theme.configure_appearance(message['settings'])
-                theme.apply(mode)
-                dialog = RemoteDialog(message)
-                dialog.guide_progress = message.get('guide_progress', {})
-                dialog.navigation.add_guide_entry(dialog)
+                dialog = None
+                if self.prepared is not None:
+                    snapshot, candidate = self.prepared
+                    self.prepared = None
+                    if all(snapshot[key] == message.get(key) for key in ('settings', 'shortcuts', 'streamer_rooms')):
+                        dialog = candidate
+                        dialog._created_at = time.perf_counter()
+                    else:
+                        candidate.deleteLater()
+                if dialog is None:
+                    dialog = self.build(message)
+                dialog.bind_request(message)
                 self.dialog = dialog
                 if message.get('settings_origin') and not message.get('page'):
                     from .settings_genie import SettingsGenie
-                    SettingsGenie.attach(dialog, message['settings_origin'],
-                                         revealed=lambda: send({'kind': 'settings-revealed'}))
+                    SettingsGenie.attach(dialog, message['settings_origin'])
                 dialog.finished.connect(self.finished)
                 send({'kind': 'window', 'hwnd': int(dialog.winId())})
                 from .settings_pages import SETTINGS_PAGES
@@ -417,9 +441,6 @@ def run_worker():
         config.REPO = temporary
         config.CONFIG_PATH = str(Path(temporary) / 'config.json')
         theme.apply('dark')
-        warm = SettingsDialog(dict(config.DEFAULT_SETTINGS), {}, preview=True)
-        warm.ensurePolished()
-        warm.deleteLater()
         worker = Worker()
 
         def read_requests():

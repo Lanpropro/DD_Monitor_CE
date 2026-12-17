@@ -60,6 +60,13 @@ def child(action):
     cross_screen = action == 'embed-coordinates-cross-screen'
 
     class AutomatedDialog(original):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            if action == 'save':
+                assert not self.isVisible() and not self._auto_save_enabled
+                print(settings_process.PREFIX + json.dumps({'kind': 'built',
+                    'volume': self.general_page.volume_slider.value()}), flush=True)
+
         def nativeEvent(self, event_type, message):
             if coordinates_check or action in ('embed-scroll', 'embed-update-retry'):
                 import ctypes
@@ -401,6 +408,11 @@ def check_worker(app, action):
             process_pid = client.process.processId()
             assert pid != os.getpid()
             initial = dict(config.DEFAULT_SETTINGS, default_volume=42, seen_update_versions={'app': '0.5.1'})
+            if action == 'save':
+                prepared = client._snapshot(initial, {}, {'1001': 'Fixture', 'fixture:7': 'Other'})
+                client._send(dict(prepared, kind='prepare'))
+                wait(app, lambda: any(m['kind'] == 'built' for m in messages))
+                assert not grant.called and not client.visible and not saves
             context = {'panel': {'size': [800, 450], 'cards': [{'message': '', 'collapsed': False}]}}
             client.open(initial, {}, context, streamer_rooms={'1001': 'Fixture', 'fixture:7': 'Other'})
             client.open(initial, {})  # Pending/visible clicks must not recreate the window.
@@ -446,10 +458,17 @@ def check_worker(app, action):
                 assert maximum < 0.15, maximum
                 assert len(ticks) > 60, len(ticks)
                 print(f'Worker busy 600ms: host maximum heartbeat gap {maximum * 1000:.1f}ms')
+            if action == 'save':
+                assert [m['volume'] for m in messages if m['kind'] == 'built'] == [42]
             # Closing and reopening uses the same prewarmed process.
             messages.clear()
+            if action == 'save':
+                prepared['settings']['default_volume'] = 18
+                client._send(dict(prepared, kind='prepare'))
             client.open(initial, {}, context, streamer_rooms={'1001': 'Fixture', 'fixture:7': 'Other'})
             wait(app, lambda: any(m['kind'] == 'result' for m in messages))
+            if action == 'save':
+                assert [m['volume'] for m in messages if m['kind'] == 'built'] == [18, 42]
             assert client.process.processId() == process_pid
             assert next(m['pid'] for m in messages if m['kind'] == 'painted') == pid
         finally:
