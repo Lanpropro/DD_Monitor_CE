@@ -67,6 +67,8 @@ class SidebarFilter:
         """列表一条都露不出来时说的话（列表区就摆它一个）。"""
         host = self.host
         if host.filter_text:
+            if host.collapsed and host.side == "left":
+                return "没有\n匹配"
             return f"没有匹配「{host.filter_text}」的直播间"
         if host.live_only:
             return '当前没有正在直播的关注'
