@@ -16,6 +16,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ProjectWorkflowTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt', 'Windows batch exit codes')
+    def test_pip_check_propagates_native_crash_before_next_stage(self):
+        runner = (ROOT / 'run.cmd').read_text(encoding='utf-8')
+        block = runner.split('\n:pictureInPictureCheck\n', 1)[1].split('\n:', 1)[0]
+        commands = [line for line in block.splitlines() if line.startswith('"%CHECK_PY%"')]
+        self.assertEqual(len(commands), 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'check.cmd'
+            for stage in (0, 1):
+                stub = block
+                for index, command in enumerate(commands):
+                    code = -1073741819 if index == stage else 0
+                    stub = stub.replace(command, f'cmd.exe /d /c exit {code}')
+                script.write_text('@echo off\n' + stub, encoding='ascii')
+                result = subprocess.run(['cmd.exe', '/d', '/c', 'check.cmd'], cwd=tmp)
+                self.assertEqual(result.returncode, 0xC0000005, stage)
+
     def test_issue_forms_classify_feedback_without_claiming_a_fix(self):
         folder = ROOT / '.github/ISSUE_TEMPLATE'
         for filename, category in (('1-bug.yml', 'bug'), ('2-feature.yml', 'enhancement'), ('3-question.yml', 'question')):
