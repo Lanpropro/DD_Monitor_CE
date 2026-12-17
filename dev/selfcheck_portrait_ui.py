@@ -386,6 +386,7 @@ class PortraitUiTests(unittest.TestCase):
         button.click()
         popup.input.setText('99999')
         self.assertFalse(sidebar.visible_items())
+        self.assertEqual(sidebar.list_box.empty_hint.text(), '没有\n匹配')
         QTest.mouseClick(self.host._content, Qt.LeftButton)
         self.assertFalse(popup.isVisible())
         self.assertEqual(len(sidebar.visible_items()), 6)
