@@ -580,7 +580,7 @@ class Sidebar(QFrame):
         return self.items_control.refresh_strip()
 
     def focus_search(self) -> None:
-        """Ctrl+F：展开关注栏并把输入焦点交给搜索框。"""
+        """Ctrl+F：聚焦关注搜索，保留当前收放状态。"""
         return self.presentation_control.focus_search()
 
     def set_wall_rooms(self, room_ids) -> None:

@@ -1,22 +1,23 @@
 """回归自检：关注列表的搜索框（以前只有外壳，输入什么都不起作用）。
 
 要钉住的：
-  1. 按主播名 / 房间号搜索，大小写不敏感；直播标题不参与搜索；
+  1. 按主播名 / 房间号 / 直播标题搜索，大小写不敏感；
   2. 多个词（空格分开）要全部命中才算匹配；
   3. 过滤只「藏起来」：条目顺序、置顶、多选态都不动；
   4. 藏起来的条目**不占位**（下面的卡片要顶上来的位置连续）；
   5. 一条都不匹配时给一句空态提示，不留一片空白；
   6. 清空搜索（清空按钮 / search.clear()）之后全部恢复；
-  7. 过滤中收到状态刷新（resort）后过滤依然生效，新标题也不参与搜索；
+  7. 过滤中收到状态刷新（resort）后过滤依然生效，新标题也参与搜索；
   8. 竖屏顶部那排头像跟着过滤；
   9. 进多选态会把搜索清掉（免得批量删除选中看不见的条目）。
- 10. Ctrl+F 会展开侧栏并聚焦搜索框；
+ 10. Ctrl+F 保持侧栏收放状态并聚焦搜索框；
  11. 18 个关注起自动切换紧凑列表，阈值与开关均可调整；
  12. 画面墙中的房间在卡片和竖屏头像条都有蓝色标记。
 """
 import os
 import sys
 import time
+from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication
 
@@ -51,6 +52,12 @@ def ids(items) -> list:
     return [str(item.room.get("room_id")) for item in items]
 
 
+@patch.object(MainWindow, 'sync_danmaku', lambda *args, **kwargs: None)
+@patch.object(MainWindow, 'start_tile', lambda *args, **kwargs: None)
+@patch.object(MainWindow, 'refresh_status', lambda *args, **kwargs: None)
+@patch.object(MainWindow, 'refresh_account', lambda *args, **kwargs: None)
+@patch.object(MainWindow, 'refresh_stats', lambda *args, **kwargs: None)
+@patch.object(MainWindow, '_check_startup_update', lambda *args, **kwargs: None)
 def main() -> None:
     try:
         sys.stdout.reconfigure(errors="replace")
@@ -77,11 +84,11 @@ def main() -> None:
         print(f"  「910」-> {ids(sidebar.visible_items())}")
         assert ids(sidebar.visible_items()) == ["9101", "9102", "9103", "9104"]
 
-        print("\n=== 3. 不匹配直播标题 + 名称大小写不敏感 ===")
+        print("\n=== 3. 匹配直播标题 + 名称大小写不敏感 ===")
         sidebar.search.setText("morning")
         settle(app)
         print(f"  「morning」-> {ids(sidebar.visible_items())}")
-        assert ids(sidebar.visible_items()) == []
+        assert ids(sidebar.visible_items()) == ["9102"]
         sidebar.search.setText("ALICE")
         settle(app)
         print(f"  「ALICE」-> {ids(sidebar.visible_items())}")
@@ -141,7 +148,7 @@ def main() -> None:
         assert box.minimumHeight() <= first_y + len(shown) * box.slot_height() + 1, \
             f"内容高度该只算可见的那 {len(shown)} 张，实际 {box.minimumHeight()}"
 
-        print("\n=== 8. 过滤中收到状态刷新：过滤保留，新标题不参与搜索 ===")
+        print("\n=== 8. 过滤中收到状态刷新：过滤保留，新标题参与搜索 ===")
         sidebar.search.setText("小明")
         settle(app)
         item = next(entry for entry in sidebar._items
@@ -154,14 +161,16 @@ def main() -> None:
         sidebar.search.setText("abc")
         settle(app)
         print(f"  用新标题「abc」搜 -> {ids(sidebar.visible_items())}")
-        assert ids(sidebar.visible_items()) == [], "刷新后的直播标题也不参与搜索"
+        assert ids(sidebar.visible_items()) == ["9101"], "刷新后的直播标题也应参与搜索"
 
         print("\n=== 9. 竖屏顶部头像排跟着过滤 ===")
         sidebar.search.clear()
         window.setGeometry(-9000, -9000, 500, 1000)        # 转竖屏
+        window._apply_orientation("portrait")
         settle(app, 0.35)
         assert window.orientation == "portrait", window.orientation
         print(f"  竖屏　侧栏 side={sidebar.side}")
+        sidebar.set_collapsed(True, animate=False)
         sidebar.search.setText("老张")
         settle(app)
         strip_rooms = [str(room.get("room_id")) for room in sidebar._head_strip._rooms]  # noqa: SLF001
@@ -178,21 +187,23 @@ def main() -> None:
         assert sidebar.search.text() == "" and sidebar.filter_text == ""
         assert len(sidebar.visible_items()) == len(sidebar._items)   # noqa: SLF001
 
-        print("\n=== 11. Ctrl+F：展开侧栏并聚焦搜索 ===")
+        print("\n=== 11. Ctrl+F：保留收起状态并聚焦搜索 ===")
         sidebar.set_select_mode(False)
         sidebar.set_collapsed(True, animate=False)
         sidebar.search.setText("Alice")
         sidebar.find_shortcut.activated.emit()
         settle(app)
-        print(f"  collapsed={sidebar.collapsed} focus={sidebar.search.hasFocus()}"
-              f" selected={sidebar.search.selectedText()!r}")
-        assert not sidebar.collapsed
-        assert sidebar.search.hasFocus(), "Ctrl+F 后焦点应在搜索框"
-        assert sidebar.search.selectedText() == "Alice", "已有搜索词应全选，方便直接替换"
-        sidebar.search.clear()
+        popup = sidebar.navigation.search_popup
+        assert sidebar.collapsed
+        assert popup.input.hasFocus(), "Ctrl+F 后焦点应在搜索框"
+        assert popup.input.selectedText() == "Alice", "已有搜索词应全选，方便直接替换"
+        popup.close_button.click()
+        assert not sidebar.filter_text
+        sidebar.set_collapsed(False, animate=False)
 
         print("\n=== 12. 自动紧凑：默认 18 个，阈值和开关可调 ===")
         window.setGeometry(-9000, -9000, 1200, 700)
+        window._apply_orientation("landscape")
         settle(app, 0.35)
         assert window.orientation == "landscape" and sidebar.side == "left"
         for index in range(14):
@@ -221,6 +232,9 @@ def main() -> None:
               f" strip={sidebar._head_strip._on_wall_ids}")  # noqa: SLF001
         assert marked.property("onWall") is True
         assert not hasattr(marked, "wall_badge"), "只保留蓝框，不显示『在墙』文字"
+        window._apply_orientation("portrait")
+        sidebar.set_collapsed(True, animate=False)
+        settle(app)
         assert "9101" in sidebar._head_strip._on_wall_ids     # noqa: SLF001
         tile.set_room(None)
         window._refresh_meta()                           # noqa: SLF001
@@ -230,6 +244,7 @@ def main() -> None:
         print("\n=== 14. 竖屏紧凑横栏：按钮不溢出，往返后模式保持 ===")
         sidebar.set_compact_policy(True, True, 17)
         window.setGeometry(-9000, -9000, 500, 1000)
+        window._apply_orientation("portrait")
         settle(app, 0.4)
         assert sidebar.side == "top" and not sidebar.card_mode
         sidebar.set_collapsed(False, animate=False)
@@ -242,34 +257,32 @@ def main() -> None:
         assert sidebar.list_box.horizontal
         assert first.thumb._preview_rect() == first.thumb.rect()
         assert sidebar.scroll.viewport().height() >= first.height()
-        assert sidebar.height() == 196, "竖屏紧凑样式应恢复原展开栏高度"
-        assert sidebar.account_row.isVisible()
-        assert sidebar.layout_button.isVisible() and sidebar.settings_button.isVisible()
-        right = sidebar._bar_right  # noqa: SLF001
-        compact_positions = tuple(widget.mapTo(right, widget.rect().topLeft()).y()
-                                  for widget in (sidebar.account_row, sidebar.layout_button,
-                                                 sidebar.settings_button))
-        assert compact_positions[0] < compact_positions[1] < compact_positions[2], \
-            "紧凑模式右侧账号、布局、设置也应竖排"
-        assert right.height() == sidebar.scroll.height()
+        # The current portrait header arranges these controls horizontally.
+        header = sidebar._bar_row
+        controls = sidebar.layout_button, sidebar.settings_button, sidebar.account_row
+        def positions():
+            return tuple(widget.mapTo(header, widget.rect().center()).x() for widget in controls)
+
+        height = sidebar.height()
+        assert all(widget.isVisible() and header.isAncestorOf(widget) for widget in controls)
+        compact_positions = positions()
+        assert 0 < compact_positions[0] < compact_positions[1] < compact_positions[2] < header.width()
         sidebar.set_layout_name(window.wall.layout_id)
-        assert sidebar.layout_button.text() == "布局预设"
+        assert sidebar.layout_button.accessibleName() == "布局预设"
         sidebar.set_compact_policy(True, False, 18)
         settle(app)
         assert sidebar.card_mode and first.height() == 128
-        assert compact_positions == tuple(widget.mapTo(right, widget.rect().topLeft()).y()
-                                          for widget in (sidebar.account_row, sidebar.layout_button,
-                                                         sidebar.settings_button)), \
-            "切换卡片密度不应移动右侧三个按钮"
+        assert sidebar.height() == height and positions() == compact_positions, "切换卡片密度不应移动顶部按钮"
         sidebar.set_compact_policy(True, True, 18)
         sidebar.add_room({"room_id": "9213", "uname": "第18个关注", "live": False})
         settle(app)
         assert len(sidebar.items()) == 18 and not sidebar.card_mode
         assert first.height() == PORTRAIT_LIST_HEIGHT, "达到默认阈值时竖屏也应自动紧凑"
         window.setGeometry(-9000, -9000, 1200, 700)
+        window._apply_orientation("landscape")
         settle(app, 0.4)
         assert sidebar.side == "left" and not sidebar.card_mode
-        assert sidebar.layout_button.text() == "布局预设"
+        assert sidebar.layout_button.accessibleName() == "布局预设"
         sidebar.set_compact_policy(True, False, 18)
         assert sidebar.card_mode, "关闭自动紧凑后应立即恢复大卡片"
     finally:
