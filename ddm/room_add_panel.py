@@ -1,4 +1,4 @@
-"""In-window room entry anchored to the sidebar; never replaces search or follow content."""
+"""In-window room entry anchored to the sidebar or replacement tile; never replaces search or follow content."""
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QMenu,
@@ -34,6 +34,7 @@ class RoomAddPanel(QFrame):
         self.dismissed.connect(self._header_add_button.panel_dismissed)
         self.busy = False
         self._replacing = False
+        self._replacement_tile = None
         self._focus_on_close = None
         self.folder_id = ''
         self.folder_names = set()
@@ -46,7 +47,7 @@ class RoomAddPanel(QFrame):
         box = QVBoxLayout(self)
         box.setContentsMargins(10, 8, 10, 10)
         box.setSpacing(6)
-        top = QHBoxLayout()
+        self._top = top = QHBoxLayout()
         top.setSpacing(4)
         self.entry = QPlainTextEdit()
         self.entry.setObjectName('InlineRoomInput')
@@ -56,6 +57,14 @@ class RoomAddPanel(QFrame):
         self.entry.textChanged.connect(self._update_count)
         self.entry.installEventFilter(self)
         top.addWidget(self.entry, 1)
+        self.replacement_title = ElidedLabel()
+        self.replacement_title.setTextFormat(Qt.PlainText)
+        self.replacement_title.hide()
+        top.addWidget(self.replacement_title, 1)
+        self.manual_button = ActionButton('输入房间号或链接')
+        self.manual_button.hide()
+        self.manual_button.clicked.connect(lambda: self.followed_toggle.setChecked(False))
+        top.addWidget(self.manual_button)
         self.close_button = NavigationButton('关闭添加', 'close')
         self.close_button.setFixedSize(24, 24)
         self.close_button.clicked.connect(self.close_editor)
@@ -65,7 +74,9 @@ class RoomAddPanel(QFrame):
         self.error.setToolTip('')
         self.error.hide()
         box.addWidget(self.error)
-        footer = QHBoxLayout()
+        self.footer = QWidget(self)
+        footer = QHBoxLayout(self.footer)
+        footer.setContentsMargins(0, 0, 0, 0)
         footer.setSpacing(6)
         self.folder_button = ActionButton()
         self.folder_button.setMaximumWidth(120)
@@ -98,7 +109,7 @@ class RoomAddPanel(QFrame):
         self.submit_button.setObjectName('PrimaryButton')
         self.submit_button.clicked.connect(lambda: self.submitted.emit(self.entry.toPlainText(), self.folder_id))
         footer.addWidget(self.submit_button)
-        box.addLayout(footer)
+        box.addWidget(self.footer)
         self.followed = None
         self._initial_live_only = followed_live_only
         self.followed_toggle.toggled.connect(self._toggle_followed)
@@ -132,13 +143,14 @@ class RoomAddPanel(QFrame):
         navigation = self.sidebar.navigation
         return navigation.collapsed_add_button if self.sidebar.collapsed else navigation.add_button
 
-    def open(self, *, can_choose_followed=False, focus_on_close=None, replacing=False):
+    def open(self, *, can_choose_followed=False, focus_on_close=None, replacing=False, replacement_tile=None):
         self._focus_on_close = self._sidebar_add_button() if focus_on_close is None else focus_on_close
         if not self.busy:
             self._replacing = replacing
             self.entry.setPlaceholderText('输入要替换到此格的房间号或链接' if replacing else '房间号或链接，每行一个')
             self._update_count()
             self.followed_toggle.setChecked(False)
+            self._replacement_tile = replacement_tile
             self.followed_toggle.setVisible(can_choose_followed)
             if self.followed is not None:
                 self.followed.search.clear()
@@ -150,6 +162,12 @@ class RoomAddPanel(QFrame):
                 self.folder_id = ''
                 selected = self.sidebar.default_folder()
             self._set_folder_label(selected['name'])
+            if replacement_tile is not None:
+                room = replacement_tile.room
+                self.replacement_title.setText(f"替换 · {room.get('uname') or room['room_id']}")
+                self.followed_toggle.setChecked(True)
+                if not self.followed.groups:
+                    self.followed_toggle.setChecked(False)
         self.fit_to_search()
         self.ensurePolished()
         self.layout().activate()
@@ -157,7 +175,8 @@ class RoomAddPanel(QFrame):
         self.raise_()
         if self.isWindow():
             self.activateWindow()
-        self.entry.setFocus(Qt.OtherFocusReason)
+        focus = self.followed.search if self.followed_toggle.isChecked() else self.entry
+        focus.setFocus(Qt.OtherFocusReason)
 
     def _toggle_followed(self, expanded):
         if expanded:
@@ -169,13 +188,20 @@ class RoomAddPanel(QFrame):
                 self.followed.selected.connect(self.followed_selected)
                 self.layout().addWidget(self.followed)
             self.followed_requested.emit()
+        if self._replacement_tile is not None:
+            self._top.setAlignment(self.close_button, Qt.AlignVCenter if expanded else Qt.AlignTop)
+            self.entry.setVisible(not expanded)
+            self.footer.setVisible(not expanded)
+            self.replacement_title.setVisible(expanded)
+            self.manual_button.setVisible(expanded)
         self.followed.setVisible(expanded)
         if self.isVisible():
             self.fit_to_search()
         if expanded:
             self.followed.search.setFocus(Qt.OtherFocusReason)
         elif self.isVisible():
-            self.followed_toggle.setFocus(Qt.OtherFocusReason)
+            focus = self.entry if self._replacement_tile is not None else self.followed_toggle
+            focus.setFocus(Qt.OtherFocusReason)
 
     def _toggle_presets(self, expanded):
         if expanded:
@@ -275,6 +301,7 @@ class RoomAddPanel(QFrame):
             owner.activateWindow()
         self.followed_toggle.setChecked(False)
         self.preset_button.setChecked(False)
+        self._replacement_tile = None
         self.dismissed.emit()
 
     def _close_if_owner_hidden(self):
@@ -321,14 +348,26 @@ class RoomAddPanel(QFrame):
         sidebar = self.sidebar
         parent = self.parentWidget()
         width = max(160, min(400, parent.width() - 16))
-        height = 132 if self.error.isHidden() else 156
+        tile = self._replacement_tile
+        if tile is not None and not isValid(tile):
+            self.close_editor()
+            return
+        quick = tile is not None and self.followed_toggle.isChecked()
+        height = (18 + max(24, self.manual_button.sizeHint().height()) if quick else 132)
+        if not self.error.isHidden():
+            height += 24
         expanded = self.presets if self.preset_button.isChecked() else self.followed
         if expanded is not None and not expanded.isHidden():
             desired_height = 280 if expanded is self.followed or self.presets.rooms else expanded.sizeHint().height()
+            if quick:
+                # Keep the picker inside the tile when at least two rows fit.
+                desired_height = min(desired_height, max(192, tile.height() - height - 6))
             expanded_height = max(0, min(desired_height, parent.height() - height - 6))
             expanded.setFixedHeight(expanded_height)
             height += expanded_height + 6
-        if sidebar.side == 'left':
+        if tile is not None:
+            point = tile.mapTo(parent, QPoint((tile.width() - width) // 2, (tile.height() - height) // 2))
+        elif sidebar.side == 'left':
             point = sidebar.mapTo(parent, QPoint(sidebar.width() + 4, 12))
         else:
             button = self._sidebar_add_button()
@@ -367,6 +406,8 @@ class RoomAddPanel(QFrame):
                 QTimer.singleShot(0, self, self._close_if_owner_hidden)
             elif watched is owner and event.type() in (QEvent.Resize, QEvent.Move) and self.isWindow():
                 self.fit_to_search()
+            elif watched is self._replacement_tile and event.type() in (QEvent.Move, QEvent.Resize):
+                self._fit_timer.start(0)
             elif watched in (self.sidebar, self.sidebar.search, self.sidebar.scroll, owner) and event.type() in (
                     QEvent.Resize, QEvent.Move, QEvent.LayoutRequest, QEvent.Show):
                 self._fit_timer.start(0)
