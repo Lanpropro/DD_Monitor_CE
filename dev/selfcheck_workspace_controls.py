@@ -14,7 +14,7 @@ from PySide6.QtCore import QAbstractAnimation, QEvent, QObject, QPoint, QPointF,
 from PySide6.QtGui import (QAction, QColor, QEnterEvent, QFocusEvent, QIcon, QImage, QInputDevice,
                           QMouseEvent, QPainter, QPixmap, QPointingDevice, QTransform, QWheelEvent)
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QStyle, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QStyle, QToolButton, QVBoxLayout, QWidget
 from ddm import continuous_corners as corners, motion, theme
 from ddm.auto_recording import AutoRecording
 from ddm.capture_control import CaptureControl, MonitorEntry
@@ -29,6 +29,114 @@ APP = QApplication.instance() or QApplication([])
 def settle():
     for _ in range(5):
         APP.processEvents()
+
+
+class PanelMotionTests(unittest.TestCase):
+    def setUp(self):
+        from ddm import panel_motion
+        from PySide6.QtWidgets import QFrame
+        self.fx = panel_motion
+        self.enabled = self.enterContext(patch.object(motion, 'enabled', return_value=True))
+        self.host = QWidget()
+        self.anchor = QToolButton(self.host)
+        self.anchor.setGeometry(8, 10, 32, 32)
+        self.host.setGeometry(35, 35, 470, 370)
+        self.host.show()
+        self.panel = QFrame(self.host, Qt.Popup | Qt.FramelessWindowHint)
+        self.panel.setStyleSheet('background:#123456')
+        self.edit = QLineEdit(self.panel)
+        self.edit.setText('test')
+        self.panel.setGeometry(self.anchor.mapToGlobal(QPoint(46, 0)).x(), 60, 260, 160)
+        settle()
+
+    def tearDown(self):
+        self.host.hide()
+        self.panel.hide()
+        self.host.deleteLater()
+        APP.sendPostedEvents(None, QEvent.DeferredDelete)
+        settle()
+
+    def test_profiles_keep_real_popup_geometry_and_input(self):
+        for kind, up, down in (('layout', 200, 160), ('functions', 160, 120), ('notifications', 180, 140),
+                               ('add', 160, 120), ('remove', 160, 120), ('replace', 140, 100),
+                               ('pip', 180, 140), ('replay', 180, 140)):
+            with self.subTest(kind=kind):
+                self.fx.show_panel(self.panel, self.anchor, kind)
+                surface = self.fx._Surface.active
+                self.assertEqual(surface.kind, kind)
+                self.assertEqual(surface.animation.duration(), up)
+                self.assertTrue(surface.testAttribute(Qt.WA_ShowWithoutActivating))
+                self.assertTrue(surface.windowFlags() & Qt.WindowTransparentForInput)
+                self.assertTrue(self.panel.isVisible())
+                self.assertIs(APP.activePopupWidget(), self.panel)
+                target = self.panel.geometry()
+                surface.animation.setCurrentTime(up // 2)
+                self.assertEqual(self.panel.geometry(), target)
+                frame = surface.grab().toImage()
+                self.assertFalse(frame.isNull())
+                surface.animation.setCurrentTime(up)
+                self.assertEqual(self.panel.windowOpacity(), 1.)
+                self.assertIsNone(self.fx._Surface.active)
+                self.panel.hide()
+                self.assertFalse(self.panel.isVisible())
+                closing = self.fx._Surface.active
+                self.assertFalse(closing.opening)
+                self.assertEqual(closing.animation.duration(), down)
+                closing.animation.setCurrentTime(down)
+                self.assertIsNone(self.fx._Surface.active)
+
+    def test_reversal_reopen_input_and_reduced_motion(self):
+        self.fx.show_panel(self.panel, self.anchor, 'functions')
+        surface = self.fx._Surface.active
+        surface.animation.setCurrentTime(80)
+        self.panel.hide()
+        self.assertIs(self.fx._Surface.active, surface)
+        self.assertAlmostEqual(surface.progress, .5)
+        self.assertEqual(surface.animation.duration(), 60)
+        surface.animation.setCurrentTime(30)
+        self.fx.show_panel(self.panel, self.anchor, 'functions')
+        reopened = self.fx._Surface.active
+        self.assertTrue(reopened.opening)
+        self.assertAlmostEqual(reopened.progress, .25)
+        self.fx.show_panel(self.panel, self.anchor, 'functions')
+        self.assertIs(self.fx._Surface.active, reopened)
+        QTest.keyClicks(self.edit, 'a')
+        self.assertEqual(self.edit.text(), 'testa')
+        self.assertEqual(self.panel.windowOpacity(), 1.)
+        self.assertIsNone(self.fx._Surface.active)
+        self.enabled.return_value = False
+        self.panel.hide()
+        self.fx.show_panel(self.panel, self.anchor, 'layout')
+        self.assertTrue(self.panel.isVisible())
+        self.assertIsNone(self.fx._Surface.active)
+        self.panel.hide()
+        self.assertIsNone(self.fx._Surface.active)
+
+    def test_child_panel_hands_off_on_typing_without_hiding_siblings(self):
+        child = QWidget(self.host)
+        edit = QLineEdit(child)
+        self.fx.show_panel(child, self.anchor, 'add')
+        surface = self.fx._Surface.active
+        self.assertFalse(surface.isWindow())
+        self.assertTrue(surface.testAttribute(Qt.WA_TransparentForMouseEvents))
+        self.assertEqual(surface.mapToGlobal(QPoint()), child.mapToGlobal(QPoint()))
+        QTest.keyClicks(self.anchor, 'x')
+        self.assertIs(self.fx._Surface.active, surface)
+        QTest.keyClicks(edit, 'a')
+        self.assertEqual(edit.text(), 'a')
+        self.assertIsNone(child.graphicsEffect())
+        self.assertIsNone(self.fx._Surface.active)
+
+    def test_switch_and_hide_owner_restore_controls(self):
+        self.panel.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+        other = QWidget(self.host, Qt.Tool | Qt.FramelessWindowHint)
+        self.fx.show_panel(self.panel, self.anchor, 'pip')
+        self.fx.show_panel(other, self.anchor, 'replay')
+        self.assertEqual(self.panel.windowOpacity(), 1.)
+        self.assertEqual(self.fx._Surface.active.kind, 'replay')
+        self.host.hide()
+        self.assertEqual(other.windowOpacity(), 1.)
+        self.assertIsNone(self.fx._Surface.active)
 
 
 class WorkspaceControlTests(unittest.TestCase):

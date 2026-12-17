@@ -132,7 +132,8 @@ class WallReplay(QObject):
                              preferred_size=QSize(*self.picker_size) if self.picker_size else dialog.COMPACT_SIZE,
                              remember_size=self._remember_picker_size)
         if panel.attach():
-            dialog.show()
+            from .panel_motion import show_panel
+            show_panel(dialog, anchor, 'replay')
             dialog.activateWindow()
 
     def _finish_selection(self, result):

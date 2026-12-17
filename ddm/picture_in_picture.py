@@ -195,7 +195,8 @@ class PictureInPicture(QObject):
         if anchor is None:
             self.dialog.open()
         elif self.dialog.attach_to_toolbar(anchor, below=below):
-            self.dialog.show()
+            from .panel_motion import show_panel
+            show_panel(self.dialog, anchor, 'pip')
             self.dialog.activateWindow()
 
     def remember_picker_size(self, size):

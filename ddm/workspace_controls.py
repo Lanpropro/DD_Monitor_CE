@@ -343,7 +343,8 @@ class WorkspaceControls(QFrame):
         self.popup.resize(min(352, area.width()), height)
         self.popup.move(max(area.left(), min(anchor.x(), area.right()-self.popup.width()+1)),
                         max(area.top(), min(anchor.y(), area.bottom()-self.popup.height()+1)))
-        self.popup.show()
+        from .panel_motion import show_panel
+        show_panel(self.popup, self.launcher, 'functions')
         self.launcher.setChecked(True)
         self.search.setFocus(Qt.PopupFocusReason)
 

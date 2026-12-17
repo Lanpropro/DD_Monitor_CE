@@ -91,7 +91,8 @@ class SidebarLayoutPicker(QObject):
             x = max(6, min(x, max(6, 1200 - picker.width() - 6)))
             y = max(6, y)
         picker.move(x, y)
-        picker.show()
+        from .panel_motion import show_panel
+        show_panel(picker, source, 'layout')
         host._picker = picker
 
     def on_layout_chosen(self, layout_id: str) -> None:

@@ -4,7 +4,7 @@ import math
 import sys
 
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QPoint, QPointF, QRectF, QPropertyAnimation, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QPainterPath, QPixmap, QPolygonF, QTransform
+from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QPainterPath, QPixmap, QPolygonF, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QGraphicsOpacityEffect, QMenu, QStackedWidget, QTabBar, QTabWidget
 from .corner_geometry import continuous_path
 
@@ -25,6 +25,22 @@ def enabled() -> bool:
         if ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(allowed), 0):
             return bool(allowed.value)
     return True
+
+
+def prime_window(window, picture=None, offset=QPointF()):
+    """Submit the layered HWND before dialog teardown can delay its first Qt paint."""
+    window.winId()
+    store = window.backingStore()
+    region = QRegion(window.rect())
+    store.resize(window.size())
+    store.beginPaint(region)
+    with QPainter(store.paintDevice()) as painter:
+        painter.setCompositionMode(QPainter.CompositionMode_Source)
+        painter.fillRect(window.rect(), Qt.transparent)
+        if picture is not None:
+            painter.drawPixmap(offset, picture)
+    store.endPaint()
+    store.flush(region, window.windowHandle())
 
 
 def spring_step(value, velocity, target, elapsed, *, response=.5, damping_ratio=.84):

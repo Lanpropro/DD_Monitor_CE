@@ -2,7 +2,7 @@
 import time
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QEasingCurve, QTimeLine, QTimer
-from PySide6.QtGui import QPainter, QRegion
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
 from . import motion, settings_genie_glass
@@ -112,22 +112,8 @@ class _Sheet(QWidget):
         self.progress = 1.
         if self.layer is not None:
             self._draw_glass()
-        # The composition commit alone does not initialize Qt's layered HWND.
-        # Flush its transparent surface now, before dialog teardown can delay
-        # the first Qt paint. The native layer already contains the controls.
-        self.winId()
-        store = self.backingStore()
-        region = QRegion(self.rect())
-        store.resize(self.size())
-        store.beginPaint(region)
-        painter = QPainter(store.paintDevice())
-        painter.setCompositionMode(QPainter.CompositionMode_Source)
-        painter.fillRect(self.rect(), Qt.transparent)
-        if self.layer is None:
-            painter.drawPixmap(self.target.topLeft(), self.picture)
-        painter.end()
-        store.endPaint()
-        store.flush(region, self.windowHandle())
+        # The native composition already contains the controls.
+        motion.prime_window(self, self.picture if self.layer is None else None, self.target.topLeft())
 
     def _position_glass(self):
         # Windows blurs the whole HWND, even outside a mask. Fit the HWND to

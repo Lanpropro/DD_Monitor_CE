@@ -111,6 +111,17 @@ class InlineRoomAddTests(unittest.TestCase):
         return [index for row in range(model.rowCount()) for column in range(model.columnCount())
                 if (index := model.index(row, column)).data(Qt.UserRole)]
 
+    def test_escape_closes_editor_with_host_restore_shortcut(self):
+        from PySide6.QtGui import QKeySequence, QShortcut
+        shortcut = QShortcut(QKeySequence(Qt.Key_Escape), self.host)
+        restored = QSignalSpy(shortcut.activated)
+        with patch.object(motion, 'enabled', return_value=True):
+            panel = self.open()
+            QTest.keyClick(panel.entry, Qt.Key_Escape)
+            self.assertFalse(panel.isVisible())
+            self.assertEqual(restored.count(), 0)
+            self.assertEqual(panel.windowOpacity(), 1.)
+
     def test_dismissing_add_panel_from_empty_tile_returns_focus_to_its_button(self):
         wall = self.install_wall()
         button = wall.tiles[0].add_room_button
