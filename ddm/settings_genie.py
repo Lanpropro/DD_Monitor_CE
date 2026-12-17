@@ -2,10 +2,11 @@
 import time
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QEasingCurve, QTimeLine, QTimer
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QPainter, QPolygon, QRegion
 from PySide6.QtWidgets import QWidget
 
 from . import motion
+from .settings_backdrop import apply_blur
 
 _ALIGNED = .96
 
@@ -36,13 +37,14 @@ class _Sheet(QWidget):
     # 收起时对话框已交还给原关闭流程，快照仅保留到动画结束。
     active = None
 
-    def __init__(self, screen, origin, target, picture):
+    def __init__(self, dialog, origin, picture):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
                          | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_QuitOnClose, False)
         self.picture = picture
+        screen, target = dialog.screen(), dialog.geometry()
         bounds = target.united(QRect(origin.x() - 12, origin.y() - 8, 24, 16))
         self.setScreen(screen)
         self.setGeometry(bounds)
@@ -53,6 +55,13 @@ class _Sheet(QWidget):
         scale = picture.devicePixelRatioF()
         offset = (target.topLeft() - base) * scale - (bounds.topLeft() - base) * scale
         self.target = QRectF(QPointF(offset) / scale, picture.deviceIndependentSize())
+        # Keep the host's foreign QWindow alive after the dialog is destroyed.
+        # Otherwise Windows raises the host over the entire closing animation.
+        self.owner_window = dialog.windowHandle().transientParent()
+        if self.owner_window is not None:
+            self.winId()
+            self.windowHandle().setTransientParent(self.owner_window)
+        self.glass = dialog._native_glass and apply_blur(self, True)
         self.animation = QTimeLine(240, self)
         self.animation.setEasingCurve(QEasingCurve.Linear)
         # QTimeLine has its own timer, independent of the global 16 ms animation tick.
@@ -69,6 +78,8 @@ class _Sheet(QWidget):
         self.progress = start
         if end == 0.:
             self.animation.finished.connect(self.finish)
+        if self.glass:
+            self._clip_glass()
         self.show()
         self.animation.start()
 
@@ -78,9 +89,24 @@ class _Sheet(QWidget):
         self.deleteLater()
         _Sheet.active = None
 
+    def _clip_glass(self):
+        # DWM blurs the whole HWND, including the transparent space between
+        # the gear and the dialog. Restrict it to the moving surface.
+        if self.progress >= _ALIGNED:
+            self.windowHandle().setMask(QRegion(self.target.toAlignedRect()))
+            return
+        top, bottom = [], []
+        for i in range(33):
+            x, y, h = _edge(self.progress, i / 32, self.origin, self.target)
+            top.append(QPoint(round(x), round(y)))
+            bottom.append(QPoint(round(x), round(y + h)))
+        self.windowHandle().setMask(QRegion(QPolygon(top + bottom[::-1])))
+
     def update_frame(self, value):
         previous = self.progress
         self.progress = self.start + (self.end - self.start) * value
+        if self.glass and min(previous, self.progress) < _ALIGNED:
+            self._clip_glass()
         if self.progress < _ALIGNED:
             self.update()
         elif previous < _ALIGNED:
@@ -136,8 +162,7 @@ class SettingsGenie(QObject):
         if container is not None and dialog.stack.currentWidget() is container:
             return None
         # Keep the native pixel grid through the last frame, including glass alpha.
-        picture = dialog.grab()
-        return _Sheet(dialog.screen(), self.origin, dialog.geometry(), picture)
+        return _Sheet(dialog, self.origin, dialog.grab())
 
     def _open(self):
         if not self.parent().isVisible():

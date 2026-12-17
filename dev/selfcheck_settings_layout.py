@@ -92,6 +92,46 @@ class SettingsGenieTests(unittest.TestCase):
         self.dialog = None
 
     @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    @patch('ddm.settings_genie.apply_blur', return_value=True)
+    def test_glass_tracks_sheet_and_close_stays_above_host(self, blur, _frame, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet, _edge
+        host = QWidget()
+        self.addCleanup(host.close)
+        host.show()
+        self.dialog.winId()
+        self.dialog.windowHandle().setTransientParent(host.windowHandle())
+        self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 36})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        opening = _Sheet.active
+        blur.assert_called_once_with(opening, True)
+        self.assertIs(opening.windowHandle().transientParent(), host.windowHandle())
+        opening.animation.setCurrentTime(110)
+        mask = opening.windowHandle().mask()
+        x, y, h = _edge(.5, .5, opening.origin, opening.target)
+        self.assertTrue(mask.contains(QPoint(round(x), round(y + h / 2))))
+        self.assertLess(mask.boundingRect().width(), opening.target.width())
+        opening.animation.setCurrentTime(215)
+        self.assertEqual(opening.windowHandle().mask().boundingRect(), opening.target.toAlignedRect())
+        opening.animation.setCurrentTime(220)
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        closing = _Sheet.active
+        blur.assert_called_with(closing, True)
+        self.dialog.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.dialog = None
+        self.assertIs(closing.windowHandle().transientParent(), host.windowHandle())
+        self.assertTrue(closing.testAttribute(Qt.WA_ShowWithoutActivating))
+        self.assertTrue(closing.windowFlags() & Qt.WindowTransparentForInput)
+        self.assertFalse(closing.windowFlags() & Qt.WindowStaysOnTopHint)
+        closing.animation.setCurrentTime(120)
+        self.assertEqual(closing.windowHandle().mask(), mask)
+        closing.animation.setCurrentTime(240)
+        self.assertIsNone(_Sheet.active)
+
+    @patch('ddm.motion.enabled', return_value=True)
     def test_escape_reverses_and_reopen_clears_old_sheet(self, _enabled):
         from ddm.settings_genie import SettingsGenie, _Sheet
         SettingsGenie.attach(self.dialog, self.origin)
