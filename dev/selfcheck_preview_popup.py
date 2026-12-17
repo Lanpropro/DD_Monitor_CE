@@ -126,7 +126,8 @@ def main() -> None:
         print("\n=== 3. 竖屏 + 紧凑：改成向下弹出 ===")
         sidebar.set_compact_policy(card_mode=False, auto_compact=False,
                                   compact_threshold=99)
-        window.resize(560, 1000)
+        # 横屏布局会限制最小宽度，留足高度让实际宽高比进入竖屏。
+        window.resize(900, 1400)
         settle(app, 0.6)
         assert window.orientation == "portrait", window.orientation
         assert sidebar.side == "top"

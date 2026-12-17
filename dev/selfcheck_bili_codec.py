@@ -603,7 +603,7 @@ def check_guard_preview_feedback() -> None:
     from ddm.preview import HoverPreview
 
     set_hint = Mock()
-    preview = SimpleNamespace(_generation=2, _ready_to_show=False,
+    preview = SimpleNamespace(_generation=2, _ready_to_show=False, sidebar=SimpleNamespace(collapsed=False),
                               _item=SimpleNamespace(thumb=SimpleNamespace(set_hint=set_hint)))
     HoverPreview._on_failed(preview, 1, "1001", "stale failure", True)
     assert not hasattr(preview, "_pending_failure")
