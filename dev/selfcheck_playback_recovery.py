@@ -219,6 +219,60 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(self.recovery.retry_timers)
         self.assertFalse(self.recovery.freeze_retry_timers)
 
+    def test_bili_missing_sources_recheck_until_recovery_or_confirmed_end(self):
+        from ddm.app import MainWindow, StreamResolver
+        from ddm.plugins import PluginManager, RoomInfo
+
+        room = RoomInfo('1001', uname='fixture', live=True).as_dict()
+        with patch.object(PluginManager, 'load'), patch('ddm.app.QTimer.singleShot'), \
+                patch.object(StreamResolver, 'start'), patch.object(MainWindow, 'refresh_status'):
+            window = MainWindow([room], [dict(room)], layout_id='1x1',
+                state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
+            self.addCleanup(window.close)
+            tile = window.wall.tiles[0]
+
+            def fail(gone):
+                resolver = window._resolvers[tile]
+                resolver.sources_gone = gone
+                resolver.failed.emit('1001', 'unavailable')
+                resolver.finished.emit()
+                return window._retry_timers[tile]
+
+            window.start_tile(tile)
+            for gone in (True, False, True):
+                timer = fail(gone)
+                self.assertNotIn('疑似已下播', tile._status_text)
+                timer.timeout.emit()
+            timer = fail(True)
+            self.assertIn('疑似已下播', tile._status_text)
+            self.assertEqual(timer.interval(), 60000)
+            self.assertTrue(tile.room['live'])
+            self.assertTrue(window.sidebar.items()[0].room['live'])
+            timer.timeout.emit()
+            resolver = window._resolvers[tile]
+            with patch.object(window, '_play_on') as play:
+                resolver.resolved.emit('1001', 'restored', 250, 'web', [])
+                resolver.finished.emit()
+                play.assert_called_once()
+            window._on_player_state(tile, 'playing')
+            self.assertFalse(window._retry_timers)
+            self.assertEqual(tile._status_text, '')
+
+            tile.stream_url = 'previous'
+            window.start_tile(tile)
+            timer = fail(True)
+            self.assertNotIn('疑似已下播', tile._status_text)
+            timer.timeout.emit()
+            timer = fail(True)
+            self.assertIn('疑似已下播', tile._status_text)
+            window._on_status_updated({'1001': dict(room, live=False, live_known=True)})
+            self.assertFalse(timer.isActive())
+            self.assertFalse(window._retry_timers)
+            self.assertFalse(tile.room['live'])
+            with patch.object(window, 'start_tile') as restart:
+                window._on_status_updated({'1001': dict(room, live=True, live_known=True)})
+                restart.assert_called_once_with(tile)
+
     def test_main_window_compatibility_views_and_playing_event(self):
         from ddm.app import MainWindow
         from ddm.plugins import EVENT_TILE_PLAYING, PluginManager

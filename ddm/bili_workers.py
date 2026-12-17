@@ -37,6 +37,7 @@ class StreamResolver(QThread):
         self.headers: dict = {}          # 本次取流的请求头，交给播放器/插件
         self.login_required = False
         self.live_ended = False
+        self.sources_gone = False
         self.failure_user_message = ""
         self.failure_quality_options = []
         self.streamer_height = None
@@ -224,6 +225,7 @@ class StreamResolver(QThread):
                     self.failure_user_message = message.strip()[:600]
             elif isinstance(error, api.PlaySourcesUnavailable) and not self.strict_codec and not self._cancelled:
                 self.failure_user_message = api.guard_viewing_message(self.room_id, cancelled=self.is_cancelled)
+                self.sources_gone = isinstance(error, api.PlaySourcesGone) and not self.failure_user_message
                 if self.failure_user_message and not self._cancelled:
                     print(f"[取流验权] {self.room_id}: {self.failure_user_message}", file=sys.stderr, flush=True)
             self.codec_unavailable = isinstance(error, StreamCodecUnavailable)

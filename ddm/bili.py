@@ -145,6 +145,12 @@ def remember_buvid3(value: str) -> str:
         return BUVID3
 
 
+def _room_live(info: dict) -> bool | None:
+    """仅明确的未开播或轮播状态可以结束当前直播。"""
+    status = info.get("live_status") if isinstance(info, dict) else None
+    return status == 1 if type(status) is int and status in (0, 1, 2) else None
+
+
 def room_info(room_id: str) -> dict | None:
     """房间基础信息（直播状态、标题、主播、封面）。"""
     room_id = _resolve_room_id(room_id)
@@ -158,7 +164,9 @@ def room_info(room_id: str) -> dict | None:
         raise
     except Exception:  # noqa: BLE001
         return None
-    live = info.get("live_status") == 1
+    live = _room_live(info)
+    if live is None:
+        return None
     online = info.get("online")
     viewers = ""
     if live and isinstance(online, int) and online > 0:
@@ -386,13 +394,15 @@ def _lookup_danmaku_conf(room_id, cookies, user_agent):
     return int(real) if str(real).isdigit() else 0, data.get('token') or '', hosts, owner
 
 
-def _fetchable(url: str, headers: dict) -> bool:
-    """用播放器实际会发送的请求头确认 CDN 地址能拉流。"""
+def _fetchable(url: str, headers: dict) -> bool | None:
+    """探测 CDN；仅 404/410 返回 None，区分地址已失效和其他连接失败。"""
     try:
         with policy.slot("live-cdn"):
             response = requests.get(url, headers=headers, stream=True, timeout=8)
             try:
                 policy.inspect("live-cdn", response.status_code, getattr(response, "headers", None))
+                if response.status_code in (404, 410):
+                    return None
                 chunk = next(response.iter_content(16), b"")
                 return response.status_code == 200 and bool(chunk)
             finally:
@@ -523,6 +533,10 @@ class PlaySourcesUnavailable(RuntimeError):
     """All enabled Bilibili playback routes failed."""
 
 
+class PlaySourcesGone(PlaySourcesUnavailable):
+    """Every candidate returned HTTP 404 or 410, without other lookup errors."""
+
+
 def guard_viewing_message(room_id: str, *, cancelled=None) -> str:
     """Confirm guard-only viewing using the official browser's access check."""
     cookies = _cookies()
@@ -588,6 +602,8 @@ def play_url(room_id: str, quality: int = 250,
     if codec not in HLS_ONLY_CODECS:
         sources.append((_web_play_urls, STREAM_WEB))
     errors = []
+    probed = False
+    all_gone = True
     for source, headers in sources:
         if _cancelled():
             raise Cancelled()
@@ -598,7 +614,11 @@ def play_url(room_id: str, quality: int = 250,
                 for url in urls[offset:] + urls[:offset]:
                     if _cancelled():
                         raise Cancelled()
-                    if _fetchable(url, headers):
+                    available = _fetchable(url, headers)
+                    probed = True
+                    if available is not None:
+                        all_gone = False
+                    if available:
                         if _cancelled():
                             raise Cancelled()
                         print(f"[取流] {room_id} 通道={profile} 请求画质={quality} 实际给到={current}",
@@ -616,12 +636,15 @@ def play_url(room_id: str, quality: int = 250,
             return play_url(room_id, quality, cancelled=cancelled,
                             source_offset=source_offset, codec="avc")
         except Exception as error:  # noqa: BLE001
+            all_gone = False
             errors.append(f"{source.__name__}: {error}")
         else:
             errors.append(f"{source.__name__}: 地址不可用（CDN 拒绝）")
     detail = "；".join(errors) or "取流失败"
     if codec in HLS_ONLY_CODECS:
         detail = f"{codec.upper()} 流取不到（{detail}）"
+    if probed and all_gone:
+        raise PlaySourcesGone(detail)
     raise PlaySourcesUnavailable(detail)
 
 
@@ -831,7 +854,9 @@ def _rooms_status_base(room_ids: list[str], *, resolve_missing=True, timeout=15)
                     if fallback is not None:
                         result[room_id] = fallback
                 continue
-            live = info.get("live_status") == 1
+            live = _room_live(info)
+            if live is None:
+                continue
             online = info.get("online") or 0
             result[room_id] = {
                 "uid": info.get("uid") or 0,

@@ -598,6 +598,28 @@ def check_guard_resolver() -> None:
         assert worker.failure_user_message == ""
 
 
+def check_missing_live_sources() -> None:
+    for statuses, guard, expected in (
+        ((404, 410, 404), '', True),
+        ((404, 403, 404), '', False),
+        ((404, 500, 404), '', False),
+        ((404, 404, 404), '大航海限定', False),
+    ):
+        replies = [Mock(status_code=status, iter_content=lambda _: iter(())) for status in statuses]
+        worker = bili.StreamResolver('1001')
+        with (
+            patch.object(bili, '_app_play_urls', lambda *_: [(['a', 'b'], 250, 'app')]),
+            patch.object(bili, '_web_play_urls', lambda *_: [(['c'], 250, 'web')]),
+            patch.object(bili.requests, 'get', side_effect=replies),
+            patch.object(bili, 'guard_viewing_message', return_value=guard),
+        ):
+            worker.run()
+        assert worker.sources_gone is expected and not worker.live_ended, (statuses, guard)
+        assert worker.failure_user_message == guard
+        for reply in replies:
+            reply.close.assert_called_once()
+
+
 def check_guard_preview_feedback() -> None:
     from types import SimpleNamespace
     from ddm.preview import HoverPreview
@@ -1112,6 +1134,7 @@ def main() -> None:
                         ("取流线程", check_resolver),
                         ("大航海验权、拒绝条件与失败回退", check_guard_viewing_access),
                         ("大航海验权在普通取流耗尽后触发", check_guard_resolver),
+                        ("直播地址全部失效与其他错误的区分", check_missing_live_sources),
                         ("大航海悬停预览及过期结果保护", check_guard_preview_feedback),
                         ("严格编码探测", check_strict_codec),
                         ("原画档位切换条件与初始回退", check_original_quality_gate)):

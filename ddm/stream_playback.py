@@ -156,7 +156,10 @@ class StreamPlayback:
             tile.codec_probe_note = ""
             if not keeping_picture:
                 tile.set_paused(False)    # 重新取流就恢复播放状态
-                tile.set_status("连接中…", detail=host.playback_recovery.feedback_detail(tile))
+                if host.playback_recovery.suspected_offline(tile) is True:
+                    tile.set_status("疑似已下播", detail="正在复查直播流…")
+                else:
+                    tile.set_status("连接中…", detail=host.playback_recovery.feedback_detail(tile))
         # 以格子上的画质为准（信号带过来的字典是副本，不能当数据源）
         quality = int(tile.quality or room.get("quality", 250))
         source_offset = host._stream_attempts.get(tile, 0)
@@ -211,6 +214,8 @@ class StreamPlayback:
                 return
             host._resolvers.pop(tile, None)
             self._refreshing(tile, False)
+            if platform is None:
+                host.playback_recovery.note_bili_sources(tile, False)
             if tile.paused and not preserving_pause:
                 discard_wall_stream(url)
                 tile.codec_reconnect_pending = True
@@ -281,6 +286,8 @@ class StreamPlayback:
                                       quality_note=getattr(resolver, "original_quality_note", ""))
             else:
                 tile.codec_probe_note = f"取流失败：{reason}"
+                if platform is None:
+                    host.playback_recovery.note_bili_sources(tile, getattr(resolver, 'sources_gone', False) is True)
                 host._on_resolve_failed(tile, reason, requested_quality=quality,
                                         login_required=resolver.login_required, user_message=user_message)
 
@@ -531,6 +538,8 @@ class StreamPlayback:
         if not retry:
             return
         host.refresh_status()       # 取不到流时立刻确认是否已经下播
+        if host.playback_recovery.suspected_offline(tile) is True:
+            host._clear_freeze_recovery(tile)
         if tile in host._freeze_refreshed:
             host._on_picture_frozen(tile)
         elif tile.room.get("room_id") and tile.room.get("live") and not tile.paused:
