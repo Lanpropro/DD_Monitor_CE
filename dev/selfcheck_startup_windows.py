@@ -83,12 +83,12 @@ class StartupWindowsTests(unittest.TestCase):
             sidebar.deleteLater()
             self.app.processEvents()
 
-    def test_settings_warmup_is_queued_without_showing_a_window(self):
+    def test_settings_warmup_starts_before_first_paint_without_showing_a_window(self):
         with patch.dict(os.environ, DDM_SETTINGS_PROCESS='1'), patch('ddm.settings_process.SettingsProcess.warm') as warm:
             window = MainWindow([], [], layout_id='1x1', state={
                 'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
             try:
-                warm.assert_not_called()
+                warm.assert_called_once_with()
                 self.app.processEvents()
                 warm.assert_called_once_with()
                 self.assertFalse(window._settings_process.visible)

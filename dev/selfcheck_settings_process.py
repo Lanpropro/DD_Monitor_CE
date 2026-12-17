@@ -854,7 +854,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
         for name in ('start_all', 'refresh_account', 'refresh_status', 'refresh_stats', '_check_startup_update',
                      'load_cached_covers', 'load_cached_avatars', 'load_room_avatars'):
             stack.enter_context(patch.object(host.MainWindow, name))
-        with patch.object(host.QTimer, 'singleShot'):
+        with patch.object(host.QTimer, 'singleShot'), patch.dict(os.environ, DDM_SETTINGS_PROCESS='0'):
             window = host.MainWindow([], [], layout_id='1x1', state={
                 'plugins_enabled': [], 'settings': {'seen_update_versions': {'app': '0.5.1'},
                                                    'close_behavior': 'exit',
@@ -1274,7 +1274,7 @@ def restart_host_fixture(action, path, archive=None):
         for name in ('start_all', 'refresh_account', 'refresh_status', 'refresh_stats',
                      'load_cached_covers', 'load_cached_avatars', 'load_room_avatars'):
             patches.enter_context(patch.object(host.MainWindow, name))
-        with patch.object(host.QTimer, 'singleShot'):
+        with patch.object(host.QTimer, 'singleShot'), patch.dict(os.environ, DDM_SETTINGS_PROCESS='0'):
             window = host.MainWindow([], [], state={'plugins_enabled': [],
                                                     'settings': {'close_behavior': 'exit'}})
         window.setAttribute(Qt.WA_ShowWithoutActivating)
