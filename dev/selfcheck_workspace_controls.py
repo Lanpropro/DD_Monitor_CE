@@ -1236,6 +1236,73 @@ class WorkspaceControlTests(unittest.TestCase):
         self.assertFalse(panel.isVisible())
         self.assertTrue(panel.launcher.isVisible())
 
+    def test_portrait_pins_fit_in_order_and_overflow_stays_launchable(self):
+        panel = self.sidebar.workspace_controls
+        items = [self.add(str(index), f'工具{index}', index) for index in range(8)]
+        pins = [['workspace-test', str(i)] for i in reversed(range(len(items)))]
+        panel.restore_pins(pins)
+        self.sidebar.set_side('top')
+        for width in (1000, 720, 480, 360, 720):
+            self.host.resize(width, 1050)
+            settle()
+            row = self.sidebar._bar_row
+            start = panel.launcher.mapTo(row, panel.launcher.rect().topRight()).x()
+            end = self.sidebar.layout_button.mapTo(row, QPoint()).x()
+            visible = [b for b, _ in reversed(items) if b.isVisible()]
+            if width == 1000:
+                self.assertEqual(len(visible), 8)
+            elif width == 720:
+                self.assertTrue(0 < len(visible) < 8)
+            elif width == 360:
+                self.assertFalse(visible)
+            self.assertEqual(visible, [b for b, _ in reversed(items)][:len(visible)])
+            for button in visible:
+                self.assertGreater(button.mapTo(row, QPoint()).x(), start)
+                start = button.mapTo(row, button.rect().topRight()).x()
+                self.assertLess(start, end)
+                self.assertTrue(button.visibleRegion().contains(button.rect().center()))
+            self.assertEqual(panel.pin_state(), pins)
+        QTest.mouseClick(items[-1][0], Qt.LeftButton)
+        self.assertTrue(items[-1][1].isChecked())
+        panel.launcher.click()
+        panel._rows[('workspace-test', '0')][1].click()
+        self.assertTrue(items[0][1].isChecked())
+        panel.toggle_pin(('workspace-test', '7'))
+        settle()
+        self.assertFalse(items[-1][0].isVisible())
+        self.assertTrue(items[-2][0].isVisible())
+        self.context.unregister_workspace_control('6')
+        settle()
+        self.assertTrue(items[-3][0].isVisible())
+        self.sidebar.set_side('left')
+        settle()
+        self.assertIs(items[-3][0].parentWidget(), panel.row)
+        self.assertTrue(items[0][1].isChecked())
+
+    def test_cancel_portrait_page_resets_action_from_toolbar_and_center(self):
+        self.host._content = QWidget(self.host)
+        self.host.orientation = 'portrait'
+        panel = self.sidebar.workspace_controls
+        entry, action = self.add('page', '比赛页面')
+        tool, standalone = self.add('tool', '独立工具')
+        self.sidebar.set_side('top')
+        settle()
+        page = QWidget()
+        action.triggered.connect(lambda checked: checked and self.context.show_workspace(page))
+        with patch('ddm.workspace_pages.confirm_landscape', return_value=False) as ask:
+            QTest.mouseClick(tool, Qt.LeftButton)
+            ask.assert_not_called()
+            QTest.mouseClick(entry, Qt.LeftButton)
+            ask.assert_called_once_with(self.host, '比赛页面')
+            self.assertFalse(action.isChecked())
+            panel.launcher.click()
+            panel._rows[('workspace-test', 'page')][1].click()
+            self.assertEqual(ask.call_count, 2)
+            self.assertFalse(action.isChecked())
+            self.assertTrue(standalone.isChecked())
+            self.assertTrue(page.isHidden())
+            self.assertEqual(self.host.orientation, 'portrait')
+
     def test_many_pins_scroll_without_hiding_global_tools(self):
         panel = self.sidebar.workspace_controls
         follow_height = self.sidebar.scroll.height()
