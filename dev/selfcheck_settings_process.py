@@ -62,7 +62,7 @@ def child(action):
     class AutomatedDialog(original):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
-            if action == 'save':
+            if action in ('save', 'theme'):
                 assert not self.isVisible() and not self._auto_save_enabled
                 print(settings_process.PREFIX + json.dumps({'kind': 'built',
                     'volume': self.general_page.volume_slider.value()}), flush=True)
@@ -90,11 +90,14 @@ def child(action):
                         'visible': self.isVisible(), 'hwnd': int(self.winId()),
                         'accent': theme.ACCENT, 'font': theme.FONT_FAMILY, 'font_size': theme.FONT_CONTROL,
                         'columns': self.general_page.sections.columns,
+                        'layout': self.general_page.interface.card_layout.value(),
+                        'glass': self.property('settings_glass_opacity'),
                         'volume': self.general_page.volume_slider.value()}), flush=True)
                 if not getattr(self, '_theme_report_connected', False):
                     self._theme_report_connected = True
                     self.general_page.volume_slider.setValue(17)
                     theme.signals().changed.connect(report)
+                    self.finished.connect(lambda: theme.signals().changed.disconnect(report))
                 report(theme.mode())
                 return
             if action == 'streamer-defaults':
@@ -508,6 +511,18 @@ def check_theme_sync(app):
                 assert 'Segoe UI' in row['font'] and row['columns'] == 1, row
                 assert row['visible'] and row['hwnd'] == hwnd, row
                 messages.clear()
+            client._send({'kind': 'host-cancel'})
+            wait(app, lambda: not client.visible)
+            messages.clear()
+            client._send(dict(client._snapshot(config.DEFAULT_SETTINGS, {}, {}), kind='prepare'))
+            client.open(dict(config.DEFAULT_SETTINGS, appearance_mode='light', settings_card_layout='vertical',
+                             appearance_font_size=16, appearance_accent='#8866ee', app_icon_style='b',
+                             settings_glass_enabled=True, settings_glass_opacity=36), {})
+            wait(app, lambda: any(m['kind'] == 'theme-state' for m in messages))
+            assert sum(m['kind'] == 'built' for m in messages) == 1
+            row = next(m for m in messages if m['kind'] == 'theme-state')
+            assert row['font_size'] == 16 and row['accent'].lower() != '#007ba8', row
+            assert row['light'] and row['layout'] == 'vertical' and row['columns'] == 1 and row['glass'] == 36, row
             client._send({'kind': 'host-cancel'})
             wait(app, lambda: not client.visible)
         finally:

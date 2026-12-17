@@ -64,6 +64,21 @@ def run_worker():
                 'kind': 'streamer-quality', 'room_id': room_id, 'token': token}))
             self.navigation.add_guide_entry(self)
 
+        def refresh_appearance(self, changes):
+            # Only for an unused editor, before binding live preview and autosave.
+            from .settings_material import normalize
+            settings = self._initial_settings
+            settings.update(changes)
+            mode = theme.normalize_mode(settings.get('appearance_mode'))
+            if theme.configure_appearance(settings) or theme.mode() != mode:
+                theme.apply(mode)
+            if 'app_icon_style' in changes:
+                app_icon.apply_icon(settings['app_icon_style'], self)
+                self.navigation.set_footer_icon(settings['app_icon_style'])
+            if 'settings_card_layout' in changes:
+                self.general_page.interface.card_layout.setValue(normalize(settings)['settings_card_layout'])
+            self.set_material(settings)
+
         def bind_request(self, snapshot):
             self.guide_progress = snapshot.get('guide_progress', {})
             self.set_host_layout(bool(snapshot.get('portrait', False)), snapshot.get('work_area'))
@@ -280,9 +295,24 @@ def run_worker():
             self.focus_after_close = None
             self.request.connect(self.handle)
 
-        @staticmethod
-        def build(snapshot):
+        def build(self, snapshot):
             settings = snapshot['settings']
+            if self.prepared is not None:
+                old, dialog = self.prepared
+                self.prepared = None
+                from .appearance_preferences import DEFAULTS as THEME_DEFAULTS
+                from .settings_material import DEFAULTS as MATERIAL_DEFAULTS
+                appearance = THEME_DEFAULTS.keys() | MATERIAL_DEFAULTS.keys() | {'appearance_mode', 'app_icon_style'}
+                changed = {key for key, value in settings.items() if old['settings'].get(key) != value}
+                if (old['shortcuts'] == snapshot['shortcuts'] and old['streamer_rooms'] == snapshot['streamer_rooms']
+                        and changed <= appearance):
+                    if changed:
+                        # Lazy page factories still refer to the original settings.
+                        old['settings'].update(settings)
+                        dialog.refresh_appearance({key: settings[key] for key in changed})
+                    dialog._created_at = time.perf_counter()
+                    return dialog
+                dialog.deleteLater()
             app_icon.apply_icon(settings.get('app_icon_style'))
             mode = theme.normalize_mode(settings.get('appearance_mode'))
             theme.configure_appearance(settings)
@@ -384,28 +414,18 @@ def run_worker():
                 dialog.select_page(message.get('page'))
                 QTimer.singleShot(0, dialog, lambda: self.activate(dialog))
             elif kind == 'prepare' and self.dialog is None and self.prepared is None:
-                # A single unused editor, never a previously displayed dialog.
-                # Keep native ownership, autosave and live preview data out of warmup.
+                # Prepare one unused editor. Ownership and live data bind only on open.
                 dialog = self.build(message)
                 dialog.ensurePolished()
+                dialog.layout().activate()
                 self.prepared = message, dialog
             elif kind == 'open' and self.dialog is None:
-                dialog = None
-                if self.prepared is not None:
-                    snapshot, candidate = self.prepared
-                    self.prepared = None
-                    if all(snapshot[key] == message.get(key) for key in ('settings', 'shortcuts', 'streamer_rooms')):
-                        dialog = candidate
-                        dialog._created_at = time.perf_counter()
-                    else:
-                        candidate.deleteLater()
-                if dialog is None:
-                    dialog = self.build(message)
+                dialog = self.build(message)
                 dialog.bind_request(message)
                 self.dialog = dialog
                 if message.get('settings_origin') and not message.get('page'):
                     from .settings_genie import SettingsGenie
-                    SettingsGenie.attach(dialog, message['settings_origin'])
+                    SettingsGenie.attach(dialog, message['settings_origin'], started=message.get('settings_started'))
                 dialog.finished.connect(self.finished)
                 send({'kind': 'window', 'hwnd': int(dialog.winId())})
                 from .settings_pages import SETTINGS_PAGES

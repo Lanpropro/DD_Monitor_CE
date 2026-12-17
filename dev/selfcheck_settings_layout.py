@@ -54,6 +54,10 @@ class SettingsGenieTests(unittest.TestCase):
         sheet.animation.setCurrentTime(150)
         self.assertFalse(sheet.grab().isNull())
         self.assertEqual(self.dialog.windowOpacity(), 0)
+        sheet.animation.setCurrentTime(195)
+        self.assertGreater(sheet.windowOpacity(), 0)
+        self.assertLess(sheet.windowOpacity(), 1)
+        self.assertEqual(self.dialog.windowOpacity(), 1)
         sheet.animation.setCurrentTime(220)
         self.assertIsNone(_Sheet.active)
         self.assertEqual(self.dialog.windowOpacity(), 1)
@@ -143,10 +147,34 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(sheet.picture.size(), self.dialog.size())
         self.assertEqual(sheet.picture.devicePixelRatio(), 1)
         self.assertAlmostEqual(sheet.picture.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
+        for ms in (178, 195, 212):
+            sheet.animation.setCurrentTime(ms)
+            front = sheet.windowOpacity() * .36
+            back = self.dialog.windowOpacity() * .36
+            self.assertGreater(back, 0)
+            self.assertLess(back, .36)
+            self.assertAlmostEqual(front + (1 - front) * back, .36, delta=.005)
         sheet.animation.setCurrentTime(sheet.animation.duration())
         self.assertEqual(self.dialog.general_page.volume_slider.value(), 18)
         self.dialog.reject()
         self.assertEqual(_Sheet.active.picture.size(), self.dialog.size())
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_slow_open_keeps_motion_and_escape_during_handoff_reverses(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        SettingsGenie.attach(self.dialog, self.origin, started=0.)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        self.assertEqual(sheet.animation.duration(), 128)
+        sheet.animation.setCurrentTime(112)
+        self.assertLess(sheet.windowOpacity(), 1)
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        self.assertFalse(self.dialog.isVisible())
+        self.assertEqual(sheet.windowOpacity(), 1)
+        self.assertEqual(self.dialog.windowOpacity(), 1)
+        sheet.animation.setCurrentTime(sheet.animation.duration())
+        self.assertIsNone(_Sheet.active)
 
     @patch('ddm.motion.enabled', return_value=True)
     def test_escape_before_capture_leaves_no_sheet(self, _enabled):

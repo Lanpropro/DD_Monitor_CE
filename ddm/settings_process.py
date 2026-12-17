@@ -166,6 +166,7 @@ class SettingsProcess(QObject):
     def open(self, settings, shortcuts, sc_preview_context=None, *, streamer_rooms=None, page=None):
         if self.closing or self.focus(page):
             return
+        started = time.perf_counter()
         self.pending = dict(self._snapshot(settings, shortcuts, streamer_rooms), kind='open', page=page)
         self.pending['guide_progress'] = guide_progress(self.parent())
         self.pending['sc_preview_context'] = sc_preview_context or {}
@@ -181,6 +182,7 @@ class SettingsProcess(QObject):
                 from .dock_feedback import attach
                 attach(self.parent().sidebar.settings_button).pulse()
                 self.pending['settings_origin'] = center
+                self.pending['settings_started'] = started
                 self._opening = True
                 self.parent().installEventFilter(self)
         if self.ready:
@@ -307,7 +309,7 @@ class SettingsProcess(QObject):
                     self.guideRequested.emit(message['guide_requested'])
                 _save_trace('host.result.applied', started)
                 # Let the closing animation finish before preparing another window.
-                QTimer.singleShot(400, self, self._prepare)
+                QTimer.singleShot(280, self, self._prepare)
             elif kind in ('host-general', 'host-page', 'host-screen', 'host-save', 'host-reset', 'host-attached',
                           'host-hidden', 'host-retry', 'host-flush', 'host-wheel', 'host-plugin-store',
                           'host-find-setting') and not self.closing:

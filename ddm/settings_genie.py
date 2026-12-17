@@ -1,4 +1,6 @@
 """设置窗口与侧栏设置按钮之间的轻量神灯动效。"""
+import time
+
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
@@ -27,6 +29,9 @@ def _edge(t, u, origin, target):
     return x, center - height / 2, height
 
 
+_HANDOFF_START = .78
+
+
 class _Sheet(QWidget):
     # 收起时对话框已交还给原关闭流程，快照仅保留到动画结束。
     active = None
@@ -47,12 +52,12 @@ class _Sheet(QWidget):
         self.animation.valueChanged.connect(self.update_frame)
         self.animation.finished.connect(self.finish)
 
-    def play(self, start, end):
+    def play(self, start, end, *, duration=240):
         if _Sheet.active is not None and _Sheet.active is not self:
             _Sheet.active.finish()
         _Sheet.active = self
         self.animation.stop()
-        self.animation.setDuration(max(1, round(abs(end - start) * (220 if end else 240))))
+        self.animation.setDuration(max(1, round(abs(end - start) * duration)))
         self.animation.setStartValue(start)
         self.animation.setEndValue(end)
         self.progress = start
@@ -75,7 +80,10 @@ class _Sheet(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setOpacity(min(1., self.progress * 7))
-        if self.progress >= .90:
+        # Settle the last strips before mixing in the native controls.
+        opening = self.animation.startValue() != 1.
+        t = min(1., self.progress + .25 * self.progress ** 2) if opening else self.progress
+        if t >= (.96 if opening else .90):
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
             painter.drawPixmap(self.target, self.picture)
             painter.end()
@@ -83,10 +91,10 @@ class _Sheet(QWidget):
         scale = self.devicePixelRatioF()
         count = min(160, self.picture.width())
         step = self.picture.width() / count
-        x, y, h = _edge(self.progress, 0, self.origin, self.target)
+        x, y, h = _edge(t, 0, self.origin, self.target)
         left = round(x * scale)
         for i in range(1, count + 1):
-            x, top, height = _edge(self.progress, i / count, self.origin, self.target)
+            x, top, height = _edge(t, i / count, self.origin, self.target)
             right = round(x * scale)
             if right > left:
                 dest = QRectF(left / scale, (y + top) / 2, (right - left) / scale, (h + height) / 2)
@@ -98,15 +106,16 @@ class _Sheet(QWidget):
 
 class SettingsGenie(QObject):
     @classmethod
-    def attach(cls, dialog, center):
+    def attach(cls, dialog, center, *, started=None):
         if center and motion.enabled():
             origin = QPoint(*center)
             if dialog.screen().geometry().contains(origin):
-                dialog.installEventFilter(cls(dialog, origin))
+                dialog.installEventFilter(cls(dialog, origin, started))
 
-    def __init__(self, dialog, origin):
+    def __init__(self, dialog, origin, started):
         super().__init__(dialog)
         self.origin = origin
+        self.started = started
         self.opening = None
 
     def _capture(self):
@@ -129,11 +138,26 @@ class SettingsGenie(QObject):
         try:
             self.opening = self._capture()
             if self.opening is not None:
+                self.opening.animation.valueChanged.connect(self._handoff)
                 self.opening.animation.finished.connect(self._restore)
-                self.opening.play(0., 1.)
+                # Leave room for the first native paint and timer tick. Even a
+                # cache miss gets several motion frames and a real handoff.
+                elapsed = 0 if self.started is None else round((time.perf_counter() - self.started) * 1000)
+                duration = max(128, min(220, 332 - elapsed))
+                self.opening.play(0., 1., duration=duration)
         finally:
             if self.opening is None:
                 self._restore()
+
+    def _handoff(self, progress):
+        if progress <= _HANDOFF_START:
+            return
+        blend = (progress - _HANDOFF_START) / (1. - _HANDOFF_START)
+        dialog = self.parent()
+        # Keep the background alpha constant while the snapshot fades out.
+        alpha = dialog.property('settings_glass_opacity') / 100 if dialog._native_glass else 1.
+        dialog.setWindowOpacity(blend / (1. - alpha * (1. - blend)))
+        self.opening.setWindowOpacity(1. - blend)
 
     def _restore(self):
         self.opening = None
@@ -150,7 +174,9 @@ class SettingsGenie(QObject):
             self.deleteLater()
             sheet = self.opening
             if sheet is not None:
+                sheet.animation.valueChanged.disconnect(self._handoff)
                 sheet.animation.finished.disconnect(self._restore)
+                sheet.setWindowOpacity(1.)
                 self._restore()
                 sheet.play(sheet.progress, 0.)
             elif dialog.windowOpacity() == 0:
