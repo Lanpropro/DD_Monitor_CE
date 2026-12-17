@@ -71,6 +71,7 @@ class SettingsTitleBar(QWidget):
 
 class SettingsWindow(QDialog):
     occlusionChanged = Signal()
+    aboutToFinish = Signal()
     PORTRAIT_WIDTH = 840
     SINGLE_COLUMN_WIDTH = 1040
     DEFAULT_WIDTH = 1200
@@ -102,6 +103,10 @@ class SettingsWindow(QDialog):
         if event.type() in (QEvent.Show, QEvent.Hide, QEvent.Move, QEvent.Resize, QEvent.WindowStateChange):
             self.occlusionChanged.emit()
         return result
+
+    def done(self, result):
+        self.aboutToFinish.emit()
+        super().done(result)
 
     def _sync_frame(self):
         if self.isVisible():

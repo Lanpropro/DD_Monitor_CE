@@ -49,20 +49,38 @@ class SettingsGenieTests(unittest.TestCase):
         settle()
         sheet = _Sheet.active
         self.assertEqual(sheet.mapToGlobal(sheet.origin).toTuple(), self.origin)
-        self.assertEqual(sheet.target.translated(sheet.pos()), self.dialog.geometry())
-        self.assertEqual(sheet.animation.duration(), 220)
+        scale = self.dialog.devicePixelRatioF()
+        base = self.dialog.screen().geometry().topLeft()
+        self.assertEqual((sheet.target.topLeft() * scale).toPoint() + (sheet.pos() - base) * scale,
+                         (self.dialog.pos() - base) * scale)
+        self.assertEqual(sheet.target.size().toSize(), self.dialog.size())
+        self.assertEqual(sheet.animation.duration(), 240)
+        self.assertEqual(sheet.animation.updateInterval(),
+                         max(6, round(1000 / max(60, self.dialog.screen().refreshRate()))))
         sheet.animation.setCurrentTime(150)
         self.assertFalse(sheet.grab().isNull())
         self.assertEqual(self.dialog.windowOpacity(), 0)
-        sheet.animation.setCurrentTime(195)
-        self.assertGreater(sheet.windowOpacity(), 0)
-        self.assertLess(sheet.windowOpacity(), 1)
-        self.assertEqual(self.dialog.windowOpacity(), 1)
-        sheet.animation.setCurrentTime(220)
+        # A late tick may go straight from a deformed frame to finished.
+        with patch.object(sheet, 'repaint', wraps=sheet.repaint) as repaint:
+            sheet.animation.setCurrentTime(240)
+            repaint.assert_called_once_with()
         self.assertIsNone(_Sheet.active)
         self.assertEqual(self.dialog.windowOpacity(), 1)
         self.dialog.nav.setCurrentRow(self.dialog.PAGE_INDEX['danmaku'])
-        self.dialog.window_header.close_button.click()
+        with patch.object(self.dialog.auto_save, 'request_close', return_value=False):
+            self.dialog.window_header.close_button.click()
+        self.assertTrue(self.dialog.isVisible())
+        self.assertIsNone(_Sheet.active)
+        captures = []
+        grab = self.dialog.grab
+
+        def capture():
+            captures.append(self.dialog.isVisible())
+            return grab()
+
+        with patch.object(self.dialog, 'grab', capture):
+            self.dialog.window_header.close_button.click()
+        self.assertEqual(captures, [True])
         self.assertFalse(self.dialog.isVisible())
         self.assertEqual(_Sheet.active.animation.duration(), 240)
         self.dialog.deleteLater()
@@ -78,10 +96,14 @@ class SettingsGenieTests(unittest.TestCase):
         self.dialog.show()
         settle()
         sheet = _Sheet.active
-        sheet.animation.setCurrentTime(110)
+        sheet.animation.setCurrentTime(60)
+        forward = sheet.grab().toImage()
+        sheet.animation.setCurrentTime(120)
         QTest.keyClick(self.dialog, Qt.Key_Escape)
         self.assertFalse(self.dialog.isVisible())
         self.assertEqual(sheet.animation.duration(), 120)
+        sheet.animation.setCurrentTime(60)
+        self.assertEqual(sheet.grab().toImage(), forward)
         SettingsGenie.attach(self.dialog, self.origin)
         self.dialog.show()
         self.assertFalse(sheet.isVisible())
@@ -133,31 +155,33 @@ class SettingsGenieTests(unittest.TestCase):
 
     @patch('ddm.motion.enabled', return_value=True)
     @patch('ddm.settings_window.apply_blur', return_value=True)
-    def test_opening_uses_current_controls_and_glass_at_logical_size(self, _blur, _enabled):
+    def test_both_directions_use_current_controls_and_glass_at_native_size(self, _blur, _enabled):
         from ddm.settings_genie import SettingsGenie, _Sheet
         self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 36})
         self.dialog.general_page.volume_slider.setValue(18)
         SettingsGenie.attach(self.dialog, self.origin)
-        with patch.object(self.dialog, 'render', wraps=self.dialog.render) as render:
+        with patch.object(self.dialog, 'grab', wraps=self.dialog.grab) as grab:
             self.dialog.show()
             settle()
-            sheet = _Sheet.active
-            render.assert_called_once_with(sheet.picture)
-        self.assertGreater(sheet.progress, 0)
-        self.assertEqual(sheet.picture.size(), self.dialog.size())
-        self.assertEqual(sheet.picture.devicePixelRatio(), 1)
+            grab.assert_called_once_with()
+        sheet = _Sheet.active
+        self.assertEqual(sheet.picture.deviceIndependentSize().toSize(), self.dialog.size())
+        self.assertEqual(sheet.picture.devicePixelRatioF(), self.dialog.devicePixelRatioF())
         self.assertAlmostEqual(sheet.picture.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
-        for ms in (178, 195, 212):
-            sheet.animation.setCurrentTime(ms)
-            front = sheet.windowOpacity() * .36
-            back = self.dialog.windowOpacity() * .36
-            self.assertGreater(back, 0)
-            self.assertLess(back, .36)
-            self.assertAlmostEqual(front + (1 - front) * back, .36, delta=.005)
+        sheet.animation.setCurrentTime(235)
+        # A later grab of the dialog may already include a new keyboard focus ring.
+        # Compare the actual aligned frame against the original controls instead.
+        from PySide6.QtCore import QRect
+        offset = (sheet.target.topLeft() * sheet.devicePixelRatioF()).toPoint()
+        frame = sheet.grab().toImage().copy(QRect(offset, sheet.picture.size()))
+        self.assertEqual(frame, sheet.picture.toImage())
+        self.assertEqual(sheet.windowOpacity(), 1)
+        self.assertEqual(self.dialog.windowOpacity(), 0)
         sheet.animation.setCurrentTime(sheet.animation.duration())
         self.assertEqual(self.dialog.general_page.volume_slider.value(), 18)
         self.dialog.reject()
-        self.assertEqual(_Sheet.active.picture.size(), self.dialog.size())
+        self.assertEqual(_Sheet.active.picture.deviceIndependentSize().toSize(), self.dialog.size())
+        self.assertEqual(_Sheet.active.picture.devicePixelRatioF(), self.dialog.devicePixelRatioF())
 
     @patch('ddm.motion.enabled', return_value=True)
     def test_slow_open_keeps_motion_and_escape_during_handoff_reverses(self, _enabled):
@@ -166,9 +190,9 @@ class SettingsGenieTests(unittest.TestCase):
         self.dialog.show()
         settle()
         sheet = _Sheet.active
-        self.assertEqual(sheet.animation.duration(), 128)
-        sheet.animation.setCurrentTime(112)
-        self.assertLess(sheet.windowOpacity(), 1)
+        self.assertEqual(sheet.animation.duration(), 148)
+        sheet.animation.setCurrentTime(144)
+        self.assertEqual(self.dialog.windowOpacity(), 0)
         QTest.keyClick(self.dialog, Qt.Key_Escape)
         self.assertFalse(self.dialog.isVisible())
         self.assertEqual(sheet.windowOpacity(), 1)
@@ -197,6 +221,19 @@ class SettingsGenieTests(unittest.TestCase):
             self.assertEqual(_edge(0, .5, origin, target), (origin.x(), origin.y() - 8, 16))
             self.assertEqual(_edge(1, 0, origin, target), (-1650, 100, 800))
             self.assertEqual(_edge(1, 1, origin, target), (-450, 100, 800))
+
+    def test_near_edge_lags_without_jumping_at_either_end(self):
+        from PySide6.QtCore import QRect
+        from ddm.settings_genie import _edge
+        origin = QPoint(0, 1100)
+        target = QRect(650, 0, 1200, 800)
+        for u in (0., .5, 1.):
+            xs = [_edge(i / 40, u, origin, target)[0] for i in range(41)]
+            self.assertEqual(xs, sorted(xs))
+            self.assertEqual(xs[-2], xs[-1])
+            self.assertLess(max(b - a for a, b in zip(xs, xs[1:])), .05 * (xs[-1] - xs[0]))
+        self.assertEqual(_edge(.18, 0, origin, target), _edge(0, 0, origin, target))
+        self.assertGreater(_edge(.18, 1, origin, target)[0], _edge(0, 1, origin, target)[0])
 
     def test_hidden_gear_and_reduced_motion_skip_animation(self):
         from ddm.settings_genie import SettingsGenie, _Sheet, button_center
