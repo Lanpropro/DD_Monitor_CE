@@ -235,6 +235,67 @@ def check_compat_background(app):
         root.close()
 
 
+def check_wallpaper_damage(app):
+    from types import SimpleNamespace
+    from ddm.skins import BackgroundLayer
+    root = QWidget()
+    root.resize(240, 160)
+    layer = BackgroundLayer(root, root)
+    cover = QWidget(root)
+    cover.setAttribute(Qt.WA_OpaquePaintEvent)
+    cover.setGeometry(40, 20, 120, 100)
+    cover.setMask(QRegion(cover.rect()) - QRegion(0, 0, 12, 12))
+    root.show()
+    layer.show()
+    app.processEvents()
+    layer.path = 'fixture.mp4'
+    layer.player = SimpleNamespace(source=lambda: QUrl('file:///fixture.mp4'))
+    image = QImage(200, 100, QImage.Format_RGB32)
+    image.fill(QColor('red'))
+    frame = SimpleNamespace(isValid=lambda: True, toImage=lambda: image)
+    try:
+        visible = QRegion(layer.rect()) - cover.mask().translated(cover.pos())
+        assert layer.visibleRegion() == visible
+        with patch.object(layer, 'update', wraps=layer.update) as update:
+            layer._frame(frame)
+            wait_for(lambda: layer.image is not None)
+            update.assert_called_with(visible)
+            assert layer._prepared_for[1] == visible
+        # A video may move before another frame arrives. Its old footprint must
+        # expose the same masked image, including at fractional display scaling.
+        cover.hide()
+        app.processEvents()
+        revealed = layer.grab().toImage()
+        scale = layer.devicePixelRatioF()
+        assert revealed.pixelColor(round(90*scale), round(60*scale)) == revealed.pixelColor(1, 1)
+        cover.clearMask()
+        cover.setGeometry(root.rect())
+        cover.show()
+        app.processEvents()
+        assert layer.visibleRegion().isEmpty()
+        layer._last_frame = 0  # Exercise occlusion independently of rate limiting.
+        skipped = SimpleNamespace(isValid=lambda: True, toImage=Mock())
+        layer._frame(skipped)
+        assert not layer._frame_pending and not layer._awaiting_paint
+        skipped.toImage.assert_not_called()
+        green = image.copy()
+        green.fill(QColor('green'))
+        layer.frameReady.connect(lambda: None)
+        layer._frame(SimpleNamespace(isValid=lambda: True, toImage=lambda: green))
+        wait_for(lambda: layer.image == green)
+        assert layer._prepared is None and not layer._awaiting_paint
+        cover.hide()
+        blue = image.copy()
+        blue.fill(QColor('blue'))
+        layer._frame(SimpleNamespace(isValid=lambda: True, toImage=lambda: blue))
+        wait_for(lambda: layer.image == blue)
+        assert layer.grab().toImage().pixelColor(1, 1) != revealed.pixelColor(1, 1)
+    finally:
+        layer._frame_pool.waitForDone()
+        layer.player = None
+        root.close()
+
+
 def check_fullscreen_background(app):
     from types import SimpleNamespace
     from PySide6.QtCore import QRect
@@ -1070,6 +1131,7 @@ def main():
     QFontDatabase.addApplicationFont('C:/Windows/Fonts/msyh.ttc')
     check_frame_conversion(app)
     check_compat_background(app)
+    check_wallpaper_damage(app)
     check_wallpaper_resolution()
     check_fullscreen_background(app)
     if '--playback-only' not in sys.argv:

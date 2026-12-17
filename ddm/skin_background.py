@@ -34,12 +34,13 @@ class _FrameImage(QRunnable):
         image = self.frame.toImage()
         prepared = None
         if self.target and not image.isNull():
-            size, dpr, mask, color = self.target
+            (size, dpr, mask, color), region = self.target
             prepared = QImage(size * dpr, QImage.Format_RGB32)
             if not prepared.isNull():
                 prepared.setDevicePixelRatio(dpr)
                 with QPainter(prepared) as painter:
-                    _draw_image(painter, prepared.rect(), image, size, mask, color)
+                    painter.setClipRegion(region)
+                    _draw_image(painter, region.boundingRect(), image, size, mask, color)
             else:
                 prepared = None
         try:
@@ -253,12 +254,19 @@ class BackgroundLayer(QWidget):
         self._frame_timer.stop()
         self._last_frame = now
         self._latest_frame = None
+        target = None
+        if (self.video_enabled and not covered and
+                (self.video_mode == 'compat' or self.gpu_error or QGuiApplication.platformName() != 'windows')):
+            # Take the Qt visibility snapshot on the GUI thread. Transparent
+            # controls and mask cutouts still need the wallpaper underneath.
+            region = self.visibleRegion()
+            if not region.isEmpty():
+                target = self._target(), region
+            elif self.isVisible() and self.image is not None and not self.receivers(SIGNAL('frameReady()')):
+                return
         self._frame_pending = True
         self._converting_generation = self._generation
-        prepare = (self.video_enabled and not covered and not self.size().isEmpty()
-                   and (self.video_mode == 'compat' or self.gpu_error or QGuiApplication.platformName() != 'windows'))
-        self._frame_pool.start(_FrameImage(frame, self._generation, self._converted,
-                                          self._target() if prepare else None))
+        self._frame_pool.start(_FrameImage(frame, self._generation, self._converted, target))
 
     def _frame_converted(self, generation, image, target, prepared):
         self._frame_pending = False
@@ -273,10 +281,12 @@ class BackgroundLayer(QWidget):
             self._prepared_for, self._prepared = target, prepared
             if not self.video_enabled:
                 self.player.pause()
-            if not self._covered_by_video():
-                self._awaiting_paint = self.isVisible() and self.video_enabled
+            # Layout may have changed while the worker was composing.
+            region = QRegion() if self._covered_by_video() else self.visibleRegion()
+            if not region.isEmpty():
+                self._awaiting_paint = self.video_enabled
                 self._preview_due = time.perf_counter() + 1 / 30
-                self.update()
+                self.update(region)
                 refresh = getattr(getattr(self._window, 'wall', None), 'refresh_fitted_video_corners', None)
                 if refresh is not None:
                     refresh()
@@ -290,7 +300,7 @@ class BackgroundLayer(QWidget):
     def _resume_frame(self):
         if self._awaiting_paint:
             # The parent and translucent children finish painting after this layer.
-            # Give input a turn before starting another full-window update.
+            # Give input a turn before starting another frame.
             self._awaiting_paint = False
             self._yield_until = time.perf_counter() + .008
         self._convert_latest()
@@ -357,13 +367,16 @@ class BackgroundLayer(QWidget):
             self._visibility()
         return False
 
-    def paint_background(self, painter, exposed):
+    def paint_background(self, painter, exposed, region=None):
         exposed = exposed.intersected(self.rect())
         if exposed.isEmpty():
             return
         painter.save()
         painter.setClipRect(exposed, Qt.IntersectClip)
-        if self._prepared is not None and self._prepared_for == self._target():
+        # A moved player or an independent corner paint can expose pixels
+        # outside the worker's clip. Draw those requests from the original.
+        if (self._prepared is not None and self._prepared_for[0] == self._target()
+                and ((region if region is not None else QRegion(exposed)) - self._prepared_for[1]).isEmpty()):
             painter.drawImage(QPoint(), self._prepared)
         else:
             _draw_image(painter, exposed, self.image, self.size(), self.mask, theme.qcolor(theme.BG))
@@ -371,6 +384,6 @@ class BackgroundLayer(QWidget):
 
     def paintEvent(self, event):
         with QPainter(self) as painter:
-            self.paint_background(painter, event.rect())
+            self.paint_background(painter, event.rect(), event.region())
         if self._awaiting_paint:
             self._frame_timer.start(0)
