@@ -112,7 +112,9 @@ class _Sheet(QWidget):
         self.progress = 1.
         if self.layer is not None:
             self._draw_glass()
-            return
+        # The composition commit alone does not initialize Qt's layered HWND.
+        # Flush its transparent surface now, before dialog teardown can delay
+        # the first Qt paint. The native layer already contains the controls.
         self.winId()
         store = self.backingStore()
         region = QRegion(self.rect())
@@ -121,7 +123,8 @@ class _Sheet(QWidget):
         painter = QPainter(store.paintDevice())
         painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.fillRect(self.rect(), Qt.transparent)
-        painter.drawPixmap(self.target.topLeft(), self.picture)
+        if self.layer is None:
+            painter.drawPixmap(self.target.topLeft(), self.picture)
         painter.end()
         store.endPaint()
         store.flush(region, self.windowHandle())

@@ -532,6 +532,8 @@
 - `dev/match_quick_trial.py`
 - `dev/benchmark_match_sync_ocr.ps1`
 - `dev/build_release.ps1`
+- `dev/build_settings_genie.cmd`
+- `tools/settings_genie/genie.cpp`
 - `dev/build_windows_version.py`
 - `dev/fetch_mpv.py`
 - `dev/probe_danmaku_live.py`

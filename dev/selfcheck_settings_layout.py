@@ -380,9 +380,16 @@ class SettingsGenieTests(unittest.TestCase):
         opening.animation.setCurrentTime(110)
         opening.animation.setCurrentTime(220)
         self.assertIsNone(_Sheet.active)
+        from PySide6.QtGui import QBackingStore
         expected = rect(self.dialog)
         submitted = []
+        flushed = []
         present = _Sheet._present_close_frame
+        flush = QBackingStore.flush
+
+        def record_flush(store, region, window):
+            flush(store, region, window)
+            flushed.append((self.dialog.isVisible(), window.isVisible(), store.size(), region.boundingRect()))
 
         def submit(sheet):
             present(sheet)
@@ -390,9 +397,11 @@ class SettingsGenieTests(unittest.TestCase):
             x, y, _, _ = rect(sheet)
             submitted.append((sheet.isVisible(), (x + left, y + top, x + right, y + bottom)))
 
-        with patch.object(_Sheet, '_present_close_frame', submit):
+        with patch.object(QBackingStore, 'flush', record_flush), patch.object(_Sheet, '_present_close_frame', submit):
             self.dialog.reject()
         self.assertEqual(submitted, [(False, expected)])
+        closing = _Sheet.active
+        self.assertEqual(flushed, [(True, False, closing.size(), closing.rect())])
         self.assertIsNotNone(_Sheet.active.layer)
         self.assertFalse(self.dialog.isVisible())
         self.assertTrue(_Sheet.active.isVisible())
