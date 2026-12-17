@@ -308,8 +308,8 @@ class SettingsProcess(QObject):
                 if not self.closing and message.get('guide_requested'):
                     self.guideRequested.emit(message['guide_requested'])
                 _save_trace('host.result.applied', started)
-                # Let the closing animation finish before preparing another window.
-                QTimer.singleShot(280, self, self._prepare)
+                # The worker knows whether a closing animation is still running.
+                QTimer.singleShot(0, self, self._prepare)
             elif kind in ('host-general', 'host-page', 'host-screen', 'host-save', 'host-reset', 'host-attached',
                           'host-hidden', 'host-retry', 'host-flush', 'host-wheel', 'host-plugin-store',
                           'host-find-setting') and not self.closing:

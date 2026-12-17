@@ -10,6 +10,7 @@ from .settings_material_paint import glass_tint, window_background_tint
 
 _ALIGNED = .96
 _REVEAL_MS = 54
+_CLOSE_MS = 208
 
 
 def button_center(host):
@@ -79,13 +80,13 @@ class _Sheet(QWidget):
                 painter.fillPath(continuous_path(rect, 22), tint)
             painter.end()
         self.fade = None
-        self.animation = QTimeLine(240, self)
+        self.animation = QTimeLine(_CLOSE_MS, self)
         self.animation.setEasingCurve(QEasingCurve.Linear)
         # QTimeLine has its own timer, independent of the global 16 ms animation tick.
         self.animation.setUpdateInterval(max(6, round(1000 / max(60, screen.refreshRate()))))
         self.animation.valueChanged.connect(self.update_frame)
 
-    def play(self, start, end, *, duration=240):
+    def play(self, start, end, *, duration=_CLOSE_MS):
         if _Sheet.active is not None and _Sheet.active is not self:
             _Sheet.active.finish()
         _Sheet.active = self
@@ -177,6 +178,15 @@ class _Sheet(QWidget):
 
 
 class SettingsGenie(QObject):
+    @staticmethod
+    def after_close(callback):
+        sheet = _Sheet.active
+        if sheet is not None and sheet.end == 0.:
+            # A reopen cancels the old timeline and its pending preparation.
+            sheet.animation.finished.connect(callback)
+        else:
+            callback()
+
     @classmethod
     def attach(cls, dialog, center, *, started=None):
         if center and dialog.updatesEnabled() and motion.enabled():

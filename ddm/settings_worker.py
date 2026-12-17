@@ -26,6 +26,7 @@ def run_worker():
     from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QVBoxLayout, QWidget
     from . import app_icon, config, theme
     from .dialogs import SettingsDialog
+    from .settings_genie import SettingsGenie
     from .shortcut_actions import SHORTCUT_ACTIONS
 
     app = QApplication([])
@@ -319,6 +320,15 @@ def run_worker():
             theme.apply(mode)
             return RemoteDialog(snapshot)
 
+        def prepare(self, snapshot):
+            if self.dialog is not None or self.prepared is not None:
+                return
+            # Ownership and live data bind only on open.
+            dialog = self.build(snapshot)
+            dialog.ensurePolished()
+            dialog.layout().activate()
+            self.prepared = snapshot, dialog
+
         def activate(self, dialog):
             if self.dialog is dialog:
                 host_api._activate_dialog(dialog)
@@ -413,18 +423,13 @@ def run_worker():
                     dialog.set_host_layout(bool(message['portrait']), message.get('work_area'))
                 dialog.select_page(message.get('page'))
                 QTimer.singleShot(0, dialog, lambda: self.activate(dialog))
-            elif kind == 'prepare' and self.dialog is None and self.prepared is None:
-                # Prepare one unused editor. Ownership and live data bind only on open.
-                dialog = self.build(message)
-                dialog.ensurePolished()
-                dialog.layout().activate()
-                self.prepared = message, dialog
+            elif kind == 'prepare':
+                SettingsGenie.after_close(lambda: self.prepare(message))
             elif kind == 'open' and self.dialog is None:
                 dialog = self.build(message)
                 dialog.bind_request(message)
                 self.dialog = dialog
                 if message.get('settings_origin') and not message.get('page'):
-                    from .settings_genie import SettingsGenie
                     SettingsGenie.attach(dialog, message['settings_origin'], started=message.get('settings_started'))
                 dialog.finished.connect(self.finished)
                 send({'kind': 'window', 'hwnd': int(dialog.winId())})
