@@ -28,6 +28,8 @@ class SettingsHost(QObject):
         apply_properties(self.stack, self.dialog.settings())
         self.embedded = False
         self.pending_search = None
+        self.pending_direction = 0
+        self.pending_request = None
         self.embedded_parent = None
         self.pending_apply = None
         self.recording_settings_entry = None
@@ -113,19 +115,32 @@ class SettingsHost(QObject):
                 self.wheel_bridge = EmbeddedSettingsWheel(
                     self.stack, lambda values: deliver(self.stack, values))
                 self.embedded = True
+            # When moving between two hosted pages the same HWND stays visible.
+            # Freeze its old frame until the worker accepts this request.
+            if self.stack.isVisible() and self.dialog.nav.currentRow() >= 0:
+                self.stack.setUpdatesEnabled(False)
+                self.stack.setAttribute(Qt.WA_TransparentForMouseEvents)
+            self.stack.resize(*message['size'])
             from .settings_material import apply_properties
             apply_properties(self.stack, message['settings'])
             self.stack_input_focus.set_wheel_speed(message['settings'].get('settings_wheel_speed'))
             self.dialog.nav.setCurrentRow(message['index'])
             self.stack.finish_transition()
             self.stack.layout().activate()
-            self.stack.repaint()
+            direction = message.get('direction', 0)
+            if self.stack.isVisible() and self.stack.updatesEnabled():
+                self.stack.reveal_page(direction)
+                self.stack.repaint()
+            else:
+                self.pending_request = message['request']
+                self.pending_direction = direction
             self.client._send({'kind': 'host-ready', 'hwnd': int(self.stack.winId()),
+                               'attach': self.pending_request is not None,
                                'index': message['index'], 'request': message['request']})
             self.sync()
         elif kind == 'host-find-setting':
             target = (message['index'], message['section'], message['label'])
-            if self.stack.isVisible():
+            if self.pending_request is None:
                 self.dialog._reveal_search_result(*target)
             else:
                 self.pending_search = target
@@ -144,13 +159,26 @@ class SettingsHost(QObject):
             self.dialog._reset_current()
             self.sync()
         elif kind == 'host-attached':
+            if message['request'] != self.pending_request:
+                return
+            self.pending_request = None
+            self.stack.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+            self.stack.setUpdatesEnabled(True)
             self.stack.resize(*message['size'])
             self.stack.show()
             if self.pending_search is not None:
                 self.dialog._reveal_search_result(*self.pending_search)
                 self.pending_search = None
+            else:
+                self.stack.reveal_page(self.pending_direction)
+            self.pending_direction = 0
             self.client._send({'kind': 'host-shown'})
         elif kind == 'host-hidden':
+            self.pending_request = None
+            self.stack.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+            self.stack.setUpdatesEnabled(True)
+            self.stack.finish_transition()
+            self.pending_direction = 0
             self.pending_search = None
             self.dialog.nav.setCurrentRow(-1)
         elif kind == 'host-flush':

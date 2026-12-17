@@ -83,6 +83,21 @@ class StartupWindowsTests(unittest.TestCase):
             sidebar.deleteLater()
             self.app.processEvents()
 
+    def test_settings_warmup_starts_before_first_paint_without_showing_a_window(self):
+        with patch.dict(os.environ, DDM_SETTINGS_PROCESS='1'), patch('ddm.settings_process.SettingsProcess.warm') as warm:
+            window = MainWindow([], [], layout_id='1x1', state={
+                'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
+            try:
+                warm.assert_called_once_with()
+                self.app.processEvents()
+                warm.assert_called_once_with()
+                self.assertFalse(window._settings_process.visible)
+                self.assertIsNone(window._settings_process.pending)
+            finally:
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
+
     def test_startup_sets_saved_icon_on_window_and_first_tray_icon(self):
         from ddm import app_icon, system_tray
         from selfcheck_system_tray import FakeTray

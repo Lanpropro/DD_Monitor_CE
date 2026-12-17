@@ -261,6 +261,9 @@ class SettingsControl:
         try:
             print(f"[设置耗时] 准备窗口 {(time.perf_counter() - started) * 1000:.1f}ms", file=sys.stderr, flush=True)
             self._select_page(dialog, page or 'general')
+            if prefer_process and page is None:
+                from .settings_genie import SettingsGenie, button_center
+                SettingsGenie.attach(dialog, button_center(host))
             if dialog.exec() != dialog_class.Accepted:
                 return False
             host._local_settings_dialog = None

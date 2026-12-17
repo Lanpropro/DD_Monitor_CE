@@ -1,6 +1,6 @@
 """In-window room entry anchored to the sidebar or replacement tile; never replaces search or follow content."""
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, QTimer, Qt, Signal
-from PySide6.QtGui import QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLayout, QMenu,
     QPlainTextEdit, QVBoxLayout, QWidget)
 from shiboken6 import isValid
@@ -122,9 +122,6 @@ class RoomAddPanel(QFrame):
         self.presets = None
         self._initial_presets = []
         self.preset_button.toggled.connect(self._toggle_presets)
-        escape = QShortcut(QKeySequence(Qt.Key_Escape), self)
-        escape.setContext(Qt.WidgetWithChildrenShortcut)
-        escape.activated.connect(self.close_editor)
         self._fit_timer = QTimer(self)
         self._fit_timer.setSingleShot(True)
         self._fit_timer.timeout.connect(self.fit_to_search)
@@ -226,7 +223,11 @@ class RoomAddPanel(QFrame):
         self.fit_to_search()
         self.ensurePolished()
         self.layout().activate()
-        self.show()
+        from .panel_motion import show_panel
+        if self._embedded():
+            show_panel(self, self._replacement_tile, 'replace')
+        else:
+            show_panel(self, self._focus_on_close, 'add')
         self.raise_()
         if self.isWindow():
             self.activateWindow()
@@ -480,6 +481,16 @@ class RoomAddPanel(QFrame):
             self.raise_()
 
     def eventFilter(self, watched, event):
+        # A tool window shares the host's Esc shortcut for leaving fullscreen.
+        if (event.type() in (QEvent.ShortcutOverride, QEvent.KeyPress)
+                and event.key() == Qt.Key_Escape and not event.modifiers()
+                and isinstance(watched, QWidget) and watched.window() is self.window()
+                and (watched is self or self.isAncestorOf(watched)) and self.isVisible()
+                and QApplication.activePopupWidget() is None):
+            event.accept()
+            if event.type() == QEvent.KeyPress:
+                self.close_editor()
+            return True
         if watched is self.entry and event.type() == QEvent.KeyPress:
             if event.key() in (Qt.Key_Return, Qt.Key_Enter) and event.modifiers() & Qt.ControlModifier:
                 if self.submit_button.isEnabled():

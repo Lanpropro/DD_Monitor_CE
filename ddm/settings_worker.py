@@ -26,6 +26,7 @@ def run_worker():
     from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QVBoxLayout, QWidget
     from . import app_icon, config, theme
     from .dialogs import SettingsDialog
+    from .settings_genie import SettingsGenie
     from .shortcut_actions import SHORTCUT_ACTIONS
 
     app = QApplication([])
@@ -62,6 +63,25 @@ def run_worker():
             self.medalsRequested.connect(lambda token: send({'kind': 'viewing-medals', 'token': token}))
             self.streamerQualityRequested.connect(lambda room_id, token: send({
                 'kind': 'streamer-quality', 'room_id': room_id, 'token': token}))
+            self.navigation.add_guide_entry(self)
+
+        def refresh_appearance(self, changes):
+            # Only for an unused editor, before binding live preview and autosave.
+            from .settings_material import normalize
+            settings = self._initial_settings
+            settings.update(changes)
+            mode = theme.normalize_mode(settings.get('appearance_mode'))
+            if theme.configure_appearance(settings) or theme.mode() != mode:
+                theme.apply(mode)
+            if 'app_icon_style' in changes:
+                app_icon.apply_icon(settings['app_icon_style'], self)
+                self.navigation.set_footer_icon(settings['app_icon_style'])
+            if 'settings_card_layout' in changes:
+                self.general_page.interface.card_layout.setValue(normalize(settings)['settings_card_layout'])
+            self.set_material(settings)
+
+        def bind_request(self, snapshot):
+            self.guide_progress = snapshot.get('guide_progress', {})
             self.set_host_layout(bool(snapshot.get('portrait', False)), snapshot.get('work_area'))
             self._auto_save_enabled = True
             self.auto_save.requested.connect(lambda changes: send({'kind': 'auto-save', 'changes': changes}))
@@ -165,9 +185,8 @@ def run_worker():
 
         def _on_page_changed(self, index):
             if index not in host_api.HOST_PAGES:
+                self.stack.setAttribute(Qt.WA_TransparentForMouseEvents, False)
                 super()._on_page_changed(index)
-                if self.host_container is not None:
-                    self.stack.finish_transition()  # Native child windows cannot use opacity effects.
                 if self.host_requested:
                     send({'kind': 'host-hidden'})
                 return
@@ -178,27 +197,40 @@ def run_worker():
                         lambda _screen: QTimer.singleShot(0, self, self._publish_host_screen))
                 self.host_requested = True
             self.stack.finish_transition()
-            # The shared native window still contains the previous host page.
             self.host_request += 1
-            placeholder = self.stack.widget(index)
-            if placeholder.layout() is None:
-                layout = QVBoxLayout(placeholder)
-                label = QLabel('正在加载设置…')
-                label.setAlignment(Qt.AlignCenter)
-                layout.addWidget(label)
-            self.stack.setCurrentIndex(index)
+            direction = self.stack.select_direction(index)
+            if self.isVisible():
+                # Keep the last frame until the requested page can replace it.
+                self.stack.setAttribute(Qt.WA_TransparentForMouseEvents)
+            else:
+                # Direct launches have no previous frame.
+                placeholder = self.stack.widget(index)
+                if placeholder.layout() is None:
+                    layout = QVBoxLayout(placeholder)
+                    label = QLabel('正在加载设置…')
+                    label.setAlignment(Qt.AlignCenter)
+                    layout.addWidget(label)
+                self.stack.setCurrentIndex(index)
             self.confirm_button.hide()
             self.reset_button.hide()
             self.reset_button.setText('恢复本页默认')
+            if self.host_container is None:
+                payload = {'settings': self.settings(), 'shortcuts': self.shortcuts()}
+            else:
+                # The attached host already owns its controls. Avoid collecting values
+                # from every visited page just to switch the visible one.
+                from .settings_material import properties
+                payload = {'settings': {**properties(self),
+                                        'settings_wheel_speed': self.property('settings_wheel_speed')}}
             send({'kind': 'host-page', 'index': index, 'request': self.host_request,
+                  'direction': direction if QApplication.mouseButtons() else 0,
+                  'size': [self.stack.width(), self.stack.height()],
                   'parent_hwnd': int(self.winId()),
-                  'screen_origin': self.screen().geometry().topLeft().toTuple(),
-                  'settings': self.settings(), 'shortcuts': self.shortcuts()})
+                  'screen_origin': self.screen().geometry().topLeft().toTuple(), **payload})
 
-        def embed_host(self, hwnd, index, request):
+        def embed_host(self, hwnd, index, request, *, attach=False):
             if request != self.host_request or self.nav.currentRow() != index:
                 return
-            attached = False
             if self.host_container is None:
                 self.foreign = QWindow.fromWinId(hwnd)
                 if self.foreign is None:
@@ -210,13 +242,14 @@ def run_worker():
                     self.wheel_bridge = EmbeddedSettingsWheel(self.host_container,
                         lambda values: send({'kind': 'host-wheel', 'wheel': values}))
                 self.stack.addWidget(self.host_container)
-                attached = True
             self.stack.setCurrentWidget(self.host_container)
+            self.stack.setAttribute(Qt.WA_TransparentForMouseEvents, False)
             self.stack.layout().activate()
             self.confirm_button.setText(self.host_action_text)
             self.confirm_button.setVisible(self.host_action_visible)
-            if attached:
-                send({'kind': 'host-attached', 'size': [self.host_container.width(), self.host_container.height()]})
+            if attach:
+                send({'kind': 'host-attached', 'request': request,
+                      'size': [self.host_container.width(), self.host_container.height()]})
             if app.platformName() == 'windows':
                 self._publish_host_screen()
 
@@ -272,8 +305,45 @@ def run_worker():
         def __init__(self):
             super().__init__()
             self.dialog = None
+            self.prepared = None
             self.focus_after_close = None
             self.request.connect(self.handle)
+
+        def build(self, snapshot):
+            settings = snapshot['settings']
+            if self.prepared is not None:
+                old, dialog = self.prepared
+                self.prepared = None
+                from .appearance_preferences import DEFAULTS as THEME_DEFAULTS
+                from .settings_material import DEFAULTS as MATERIAL_DEFAULTS
+                appearance = THEME_DEFAULTS.keys() | MATERIAL_DEFAULTS.keys() | {'appearance_mode', 'app_icon_style'}
+                changed = {key for key, value in settings.items() if old['settings'].get(key) != value}
+                if (old['shortcuts'] == snapshot['shortcuts'] and old['streamer_rooms'] == snapshot['streamer_rooms']
+                        and changed <= appearance):
+                    if changed:
+                        # Lazy page factories still refer to the original settings.
+                        old['settings'].update(settings)
+                        dialog.refresh_appearance({key: settings[key] for key in changed})
+                    dialog._created_at = time.perf_counter()
+                    return dialog
+                dialog.deleteLater()
+            app_icon.apply_icon(settings.get('app_icon_style'))
+            mode = theme.normalize_mode(settings.get('appearance_mode'))
+            theme.configure_appearance(settings)
+            theme.apply(mode)
+            return RemoteDialog(snapshot)
+
+        def prepare(self, snapshot):
+            if self.dialog is not None or self.prepared is not None:
+                return
+            # Ownership and live data bind only on open.
+            dialog = self.build(snapshot)
+            dialog.ensurePolished()
+            dialog.layout().activate()
+            self.prepared = snapshot, dialog
+            if dialog.property('settings_panel_motion') and dialog.property('settings_glass_enabled'):
+                from .settings_genie_glass import warm
+                warm()
 
         def activate(self, dialog):
             if self.dialog is dialog:
@@ -295,7 +365,8 @@ def run_worker():
                     self.dialog.reject()
                 app.quit()
             elif kind == 'host-ready' and self.dialog is not None:
-                self.dialog.embed_host(message['hwnd'], message['index'], message['request'])
+                self.dialog.embed_host(message['hwnd'], message['index'], message['request'],
+                                       attach=message['attach'])
             elif kind == 'host-shown' and self.dialog is not None:
                 self.dialog.host_surface_ready = True
             elif kind == 'host-flushed' and self.dialog is not None:
@@ -326,7 +397,8 @@ def run_worker():
                 self.dialog.host_action_visible = message.get('action_visible', False)
                 self.dialog.host_action_text = message['save_text']
                 self.dialog.confirm_button.setVisible(self.dialog.host_action_visible and
-                                                      self.dialog.stack.currentWidget() is self.dialog.host_container)
+                                                      self.dialog.stack.currentWidget() is self.dialog.host_container and
+                                                      not self.dialog.stack.testAttribute(Qt.WA_TransparentForMouseEvents))
                 self.dialog.confirm_button.setEnabled(message['save_enabled'])
                 self.dialog.confirm_button.setText(message['save_text'])
                 for key, active in message['marks'].items():
@@ -369,15 +441,14 @@ def run_worker():
                     dialog.set_host_layout(bool(message['portrait']), message.get('work_area'))
                 dialog.select_page(message.get('page'))
                 QTimer.singleShot(0, dialog, lambda: self.activate(dialog))
+            elif kind == 'prepare':
+                SettingsGenie.after_close(lambda: self.prepare(message))
             elif kind == 'open' and self.dialog is None:
-                app_icon.apply_icon(message['settings'].get('app_icon_style'))
-                mode = theme.normalize_mode(message['settings'].get('appearance_mode'))
-                theme.configure_appearance(message['settings'])
-                theme.apply(mode)
-                dialog = RemoteDialog(message)
-                dialog.guide_progress = message.get('guide_progress', {})
-                dialog.navigation.add_guide_entry(dialog)
+                dialog = self.build(message)
+                dialog.bind_request(message)
                 self.dialog = dialog
+                if message.get('settings_origin') and not message.get('page'):
+                    SettingsGenie.attach(dialog, message['settings_origin'], started=message.get('settings_started'))
                 dialog.finished.connect(self.finished)
                 send({'kind': 'window', 'hwnd': int(dialog.winId())})
                 from .settings_pages import SETTINGS_PAGES
@@ -413,9 +484,6 @@ def run_worker():
         config.REPO = temporary
         config.CONFIG_PATH = str(Path(temporary) / 'config.json')
         theme.apply('dark')
-        warm = SettingsDialog(dict(config.DEFAULT_SETTINGS), {}, preview=True)
-        warm.ensurePolished()
-        warm.deleteLater()
         worker = Worker()
 
         def read_requests():

@@ -220,7 +220,8 @@ class WallRemoval(QObject):
         self.menu.resize(min(440, area.width()), min(560, area.height()))
         self.menu.move(max(area.left(), min(anchor.x(), area.right() - self.menu.width() + 1)),
                        max(area.top(), min(anchor.y(), area.bottom() - self.menu.height() + 1)))
-        self.menu.show()
+        from .panel_motion import show_panel
+        show_panel(self.menu, button, 'remove')
 
     def select(self, scope):
         self.selected = {tile for tile in self.host.wall.tiles if room_id(tile)
