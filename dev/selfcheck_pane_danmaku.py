@@ -1785,11 +1785,18 @@ class PaneDanmakuTests(unittest.TestCase):
         panel.float_button.click()
         self.assertTrue(panel.float_button.isHidden())
 
-    def test_wall_menu_converts_restores_and_preserves_room_and_sound(self):
+    def test_wall_menu_clears_room_and_preserves_sound(self):
         window = self.wall_window()
         wall, panes = window.wall, window.wall.pane_danmaku
         backing, source = wall.tiles[1], wall.tiles[0]
-        original = deepcopy(backing.room), backing.volume, backing.muted
+        original = deepcopy(source.room), backing.volume, backing.muted
+        self.assertTrue(backing.room.get('room_id'))
+        with patch.dict(window._pending_capture, {backing: True}), patch.object(window, '_show_notice') as notice:
+            window.switch_tile_to_danmaku(1)
+            self.assertIn('录制', notice.call_args.args[0])
+            self.assertTrue(backing.room.get('room_id'))
+            self.assertFalse(panes.panels)
+        retired = window.players[backing] = Mock()
         menu = backing.build_menu()
         self.addCleanup(menu.deleteLater)
         self.assertNotIn('格子内容…', [action.text() for action in menu.actions()])
@@ -1797,6 +1804,8 @@ class PaneDanmakuTests(unittest.TestCase):
         panel = panes.panels[1]
         self.assertTrue(panel.isVisible())
         self.assertTrue(backing.isHidden())
+        retired.release.assert_called_once_with()
+        self.assertNotIn(backing, window.players)
         self.app.processEvents()
         picker = panel.source_picker
         self.assertTrue(picker.expanded)
@@ -1816,14 +1825,16 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertLess(picker.x() - picker.mix_button.geometry().right(), 10)
         self.assertLessEqual(picker.geometry().right(), panel.count.x())
         self.assertLess(panel.count.x() - picker.geometry().right(), 10)
-        self.assertEqual((backing.room, backing.volume, backing.muted), original)
+        self.assertFalse(backing.room.get('room_id'))
+        self.assertEqual((source.room, backing.volume, backing.muted), original)
         menu = panes.create_menu(1)
         self.addCleanup(menu.deleteLater)
-        self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面', '跟随主画面'])
-        next(action for action in menu.actions() if action.text() == '恢复直播画面').trigger()
+        self.assertEqual([action.text() for action in menu.actions()], ['切换为画面', '跟随主画面'])
+        next(action for action in menu.actions() if action.text() == '切换为画面').trigger()
         self.assertFalse(panes.panels)
         self.assertTrue(backing.isVisible())
-        self.assertEqual((backing.room, backing.volume, backing.muted), original)
+        self.assertFalse(backing.room.get('room_id'))
+        self.assertEqual((source.room, backing.volume, backing.muted), original)
         source.setProperty('pictureInPicture', True)
         menu = source.build_menu()
         self.addCleanup(menu.deleteLater)
@@ -2053,6 +2064,32 @@ class PaneDanmakuTests(unittest.TestCase):
         self.addCleanup(window.recorder.sessions.clear)
         with self.assertRaisesRegex(ValueError, '录制'):
             window.configure_wall_panes({panes.cell_for_tile(second): None})
+
+    def test_grid_chat_stays_at_vacated_position_unless_following_room(self):
+        for layout, follow, overlay in (('custom_grid16', False, True), ('custom_grid16', False, False),
+                                        ('custom_grid16', True, False), ('custom_grid9', False, False),
+                                        ('custom_grid16_169', False, True)):
+            with self.subTest(layout=layout, follow=follow, overlay=overlay):
+                window = self.wall_window()
+                window._on_layout_changed(layout)
+                window.settings.update(pane_danmaku_follows_room=follow, danmaku_follows_room=overlay)
+                wall = window.wall
+                panes, grid = wall.pane_danmaku, wall.snap_grid
+                first, vacant = wall.tiles[0], wall.tiles[5]
+                window.configure_wall_panes({8: first})
+                panel = panes.panels[8]
+                panes.settings['2x2'] = {3: first}
+                original = grid.cells()[0]
+                for destination, expected in ((grid.cells()[5], first if follow else vacant), (original, first)):
+                    mime = QMimeData()
+                    mime.setData(TILE_MIME, b'1001')
+                    self.assertTrue(grid.mark_drag(mime, first, first.rect().center()))
+                    self.assertTrue(grid.drop(mime, grid.geometry([destination])[0].center()))
+                    self.assertEqual(grid.cells()[0], destination)
+                    self.assertIs(panes.bindings()[8], expected)
+                    self.assertIs(panes.settings['2x2'][3], first)
+                    self.assertEqual(panel._linked_room_id, '1001' if expected is first else '')
+                    self.assertIs(panes.target(panel), first if expected is first else None)
 
     def test_custom_grid16_video_swap_keeps_danmaku_panes_bound_to_rooms(self):
         for hot_swap in (True, False):
@@ -2654,13 +2691,14 @@ class PaneDanmakuTests(unittest.TestCase):
                 def restore(cell, _point):
                     menu = panes.create_menu(cell)
                     self.addCleanup(menu.deleteLater)
-                    self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面', '跟随主画面'])
+                    self.assertEqual([action.text() for action in menu.actions()], ['切换为画面', '跟随主画面'])
                     menu.actions()[0].trigger()
 
                 with patch.object(panes, 'open_menu', side_effect=restore):
                     self.app.sendEvent(viewport, event)
                 self.assertEqual(panes.bindings(), {remaining: source})
                 self.assertTrue(panes.cell_tiles()[clicked].isVisible())
+                self.assertFalse(panes.cell_tiles()[clicked].room.get('room_id'))
                 self.assertIs(panes.rendered()[0], merged)
                 self.assertEqual(merged._blocks[-1]['text'], '保留的消息')
                 self.assertEqual(merged.geometry(), panes.rectangles[remaining])

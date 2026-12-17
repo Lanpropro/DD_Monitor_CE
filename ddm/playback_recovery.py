@@ -18,6 +18,16 @@ class PlaybackRecovery(QObject):
         self.freeze_refreshed: set[object] = set()
         self.freeze_retry_timers: dict[object, QTimer] = {}
         self.failure_details: dict[object, tuple[str, bool]] = {}
+        self.missing_sources: dict[object, int] = {}
+
+    def note_bili_sources(self, tile, gone):
+        if gone and tile.room.get("live") and tile.room.get("live_known", True):
+            self.missing_sources[tile] = self.missing_sources.get(tile, 0) + 1
+        else:
+            self.missing_sources.pop(tile, None)
+
+    def suspected_offline(self, tile):
+        return self.missing_sources.get(tile, 0) >= 2
 
     def record_failure(self, tile, *, reason=None, decoder_error=False, user_message=''):
         player = self.host.players.get(tile) if reason is None else None
@@ -41,8 +51,10 @@ class PlaybackRecovery(QObject):
             timer.deleteLater()
         if reset_attempts:
             self.retry_count.pop(tile, None)
+            self.missing_sources.pop(tile, None)
 
     def reset_retry_after_playing(self, tile):
+        self.missing_sources.pop(tile, None)
         self.failure_details.pop(tile, None)
         if str(tile.room.get("room_id", "")).startswith(("huya:", "douyu:")):
             player = self.host.players.get(tile)
@@ -65,6 +77,7 @@ class PlaybackRecovery(QObject):
         self.retry_count.clear()
         self.freeze_refreshed.clear()
         self.failure_details.clear()
+        self.missing_sources.clear()
 
     def reset_stable_retry(self, tile, player, generation):
         if (not self.host._closing and self.host.players.get(tile) is player and player.state == "playing"
@@ -149,8 +162,12 @@ class PlaybackRecovery(QObject):
                 delay = min(attempt, 5)
             print(f"[平台诊断] 阶段=recovery_schedule 房间={tile.room['room_id']} 次数={attempt} 等待秒数={delay}",
                   file=sys.stderr, flush=True)
-        tile.set_status(f"断流，{delay} 秒后重连（第 {attempt} 次）",
-                        detail=self.feedback_detail(tile))
+        if self.suspected_offline(tile):
+            delay = RETRY_MAX_SECONDS
+            tile.set_status("疑似已下播", detail=f"直播地址持续失效，{delay} 秒后自动复查")
+        else:
+            tile.set_status(f"断流，{delay} 秒后重连（第 {attempt} 次）",
+                            detail=self.feedback_detail(tile))
         timer = QTimer(self)
         timer.setSingleShot(True)
         timer.timeout.connect(lambda t=tile: self.retry_now(t))

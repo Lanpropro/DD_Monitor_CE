@@ -137,7 +137,7 @@ def part_layouts() -> None:
     print(f"  分组: {names}")
     assert names == ["普通布局", "竖屏布局", "自定义布局"], names
     group = dict(layouts.GROUPS)["竖屏布局"]
-    assert len(group) == 6, f"竖屏组应该 6 个预设，实际 {len(group)}"
+    assert len(group) == 3, f"竖屏组应该 3 个预设，实际 {len(group)}"
 
 
 def part_portrait(app) -> None:

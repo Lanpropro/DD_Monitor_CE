@@ -172,6 +172,7 @@ def main() -> None:
     app_module.SuperChatSnapshot = FakeSuperChatSnapshot
     MainWindow.refresh_status = lambda self: None
     MainWindow.refresh_stats = lambda self: None
+    MainWindow._check_startup_plugins = lambda self: None
     image_workers.queue_chat_image = skip_emoticon_download
     FakeDanmakuClient.instances = []
     app = QApplication(sys.argv)

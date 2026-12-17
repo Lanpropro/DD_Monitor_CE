@@ -38,7 +38,8 @@ class Host:
         self._root_layout.isEnabled.return_value = True
         self._root_layout.indexOf.side_effect = lambda widget: 0 if widget is self.sidebar else 1
         self.wall = SimpleNamespace(layout_id='2x2', free_page=None, tiles=[], _capacity=lambda: 4,
-            pane_danmaku=SimpleNamespace(settings={}, reset_preset=Mock(return_value=False)),
+            pane_danmaku=SimpleNamespace(settings={}, bindings=lambda: {}, reset_preset=Mock(return_value=False)),
+            _cell_order=lambda: list(range(len(self.wall.tiles))),
             relayout=Mock(), reset_layout_ratios=Mock(), setMinimumSize=Mock(),
             set_interactive_resize=Mock())
         self.wall.set_layout = Mock(side_effect=lambda identifier, **_: setattr(self.wall, 'layout_id', identifier))
@@ -192,6 +193,32 @@ class WindowLayoutTests(unittest.TestCase):
         recording.hide.assert_called_once_with()
         self.assertEqual(host.wall.tiles, [kept])
         self.assertEqual(host._preset_retired_tiles, {recording})
+
+    def test_shrink_keeps_right_main_and_top_left_before_bottom_left(self):
+        host = Host()
+        host.wall.layout_id = 'left2_right1'
+        top, bottom, main = [Tile(str(i), True) for i in range(3)]
+        host.wall.tiles = [top, bottom, main]
+        host._prioritize_live_tiles('1x2')
+        self.assertEqual(host.wall.tiles[:2], [main, top])
+
+    def test_shrink_skips_chat_and_places_first_room_in_mirrored_main(self):
+        host = Host()
+        chat, first, second, third = [Tile(str(i), True) for i in range(4)]
+        host.wall.tiles = [chat, first, second, third]
+        host.wall.pane_danmaku.bindings = lambda: {0: first}
+        host._prioritize_live_tiles('left2_right1')
+        self.assertEqual(host.wall.tiles, [second, third, first, chat])
+
+    def test_legacy_left_chat_does_not_shift_video_indices_on_shrink(self):
+        host = Host()
+        host.wall.layout_id = 'dm_left'
+        host.wall._cell_order = lambda: [1, 2, 3]
+        host.wall.pane_danmaku.bindings = lambda: {0: None}
+        main, top, bottom = [Tile(str(i), True) for i in range(3)]
+        host.wall.tiles = [main, top, bottom]
+        host._prioritize_live_tiles('1x2')
+        self.assertEqual(host.wall.tiles[:2], [main, top])
 
     def test_shrinking_keeps_sound_at_position_and_preserves_player_identity(self):
         host = Host()

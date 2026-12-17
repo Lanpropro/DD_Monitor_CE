@@ -1,6 +1,6 @@
 """Responsive settings sections; pages keep ownership of controls and values."""
-from PySide6.QtCore import QEvent, QSize, Qt, Signal
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QCoreApplication, QEvent, QSize, Qt, Signal
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 from .ui import SettingsSurface
 
 
@@ -148,6 +148,25 @@ class SettingsColumns(QWidget):
         super().showEvent(event)
         self._watch_window()
         self._arrange()
+
+
+def settle_page_columns(page):
+    """Resolve nested cards and the scrollbar before caching the first animation frame."""
+    grids = page.findChildren(SettingsColumns)
+    if not grids:
+        return
+    for columns in reversed(grids):
+        if columns.isVisible():
+            columns.grid.activate()
+            layout = columns.parentWidget().layout()
+            if layout is not None:
+                layout.activate()
+    scroll = page if isinstance(page, QScrollArea) else getattr(page, 'scroll', None)
+    if isinstance(scroll, QScrollArea):
+        # A two-column page may no longer overflow. Only flush this scroll area's
+        # layout requests, never pump input, timers or another settings request.
+        QCoreApplication.sendEvent(scroll, QEvent(QEvent.LayoutRequest))
+        QCoreApplication.sendPostedEvents(scroll, QEvent.LayoutRequest)
 
 
 def section_grid(grid, groups, *, anchor=None, full_width_rows=(), destinations=None, extra_rows=None):

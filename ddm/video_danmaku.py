@@ -708,6 +708,7 @@ class VideoDanmaku(BadgeSurface):
         painter = QPainter(self)
         if self._native_layered():
             painter.fillRect(rect, self.COLOR_KEY)
+            self.surface_control.color_key_painted()
         else:
             painter.setOpacity(int(self.settings.get("video_danmaku_opacity") or 80) / 100)
         if self.surface_control.composition is not None:

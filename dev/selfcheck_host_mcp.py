@@ -20,6 +20,44 @@ from ddm.player import TilePlayer
 from ddm.settings_pages import SETTINGS_PAGES
 
 
+def check_room_lookup(window, call):
+    from ddm.bili import StatusPoller
+    from ddm.room_configuration import build_rooms
+
+    tile = window.wall.tiles[0]
+    original = dict(tile.room)
+    try:
+        rooms, _ = build_rooms({'rooms': ['101']})
+        tile.room.update(rooms[0])
+        state = call('state')['result']
+        slot = state['slots'][0]
+        assert not slot['name_resolved'] and not slot['live_known']
+        assert not slot['resolving'] and not slot['has_stream']
+        assert not state['room_status']['queued']
+        tile.room.update(uname='private-name', live=False, live_known=True)
+        slot = call('state')['result']['slots'][0]
+        assert slot['name_resolved'] and slot['live_known'] and not slot['live']
+        assert 'private-name' not in json.dumps(slot)
+    finally:
+        tile.room.clear()
+        tile.room.update(original)
+
+    platform = SimpleNamespace(label='private-platform', rooms_status=lambda ids: {ids[0]: {'live': True}})
+    with patch('ddm.bili._rooms_status_base', return_value=({'101': {'live': False}}, {})), \
+            patch('ddm.bili._fill_faces'):
+        poller = StatusPoller(['101', '102', 'fixture:3'], platforms={'fixture': platform})
+        poller.run()
+        result = poller.status_summary
+        assert result['requested'] == 3 and result['returned'] == 2 and result['errors'] == 0
+        assert result['elapsed_ms'] >= 0
+    with patch('ddm.bili._rooms_status_base', side_effect=RuntimeError('private-error')), \
+            patch('ddm.bili._fill_faces'):
+        poller = StatusPoller(['101'])
+        poller.run()
+        assert poller.status_summary['errors'] == 1 and poller.status_summary['returned'] == 0
+        assert 'private' not in json.dumps(poller.status_summary)
+
+
 def check_danmaku_floats(window, call):
     panes = window.wall.pane_danmaku
     first, _, third = window.wall.tiles[:3]
@@ -81,6 +119,39 @@ def check_danmaku_floats(window, call):
     assert panes.state() == before
 
 
+def check_wall_chat(window, call):
+    key = 'pane_danmaku_follows_room'
+    assert call('setting_switches', keys=['room_id'])['reason'] == 'invalid-switch'
+    assert call('setting_switches', keys=key)['reason'] == 'invalid-switch'
+    assert call('setting_switches', keys=[key])['result']['switches'] == {key: True}
+    assert all(type(value) is bool for value in call('setting_switches', keys=None)['result']['switches'].values())
+    assert call('wall_chat_save')['reason'] == 'grid-unavailable'
+    assert call('set_layout', layout='custom_grid16')['status'] == 'complete'
+    first = window.wall.tiles[0]
+    original = first.video_danmaku_overrides
+    first.video_danmaku_overrides = {'video_danmaku_size': 43}
+    window.sidebar.set_collapsed(True, animate=False)
+    saved = call('wall_chat_save')['result']
+    assert call('wall_chat_save')['reason'] == 'checkpoint-exists'
+    assert call('wall_chat_restore', token='wrong')['reason'] == 'invalid-checkpoint'
+    assert call('wall_chat_follow', enabled=1)['reason'] == 'invalid-switch'
+    assert call('wall_chat_bind', cell=1, slot=1)['reason'] == 'cell-unavailable'
+    assert call('wall_chat_bind', cell=3, slot=True)['reason'] == 'invalid-grid-position'
+    assert call('wall_video_drag', slot=1, row=0, column=4)['reason'] == 'invalid-grid-position'
+    assert not call('wall_chat_follow', enabled=False)['result']['state']['follows_room']
+    assert not call('setting_switches', keys=[key])['result']['switches'][key]
+    bound = call('wall_chat_bind', cell=9, slot=1)['result']['state']
+    assert bound['panes'][0]['bound_slot'] == 1 and bound['cells'][0]['source'] != '101'
+    moved = call('wall_video_drag', slot=1, row=2, column=2)['result']
+    assert moved['before'] == bound and moved['state']['cells'][0]['row'] == 2
+    assert call('wall_chat_restore', token=saved['token'])['result']['state'] == saved['state']
+    assert window.sidebar.collapsed and first.video_danmaku_overrides == {'video_danmaku_size': 43}
+    first.video_danmaku_overrides = original
+    window.sidebar.set_collapsed(False, animate=False)
+    assert call('wall_chat_restore', token=saved['token'])['reason'] == 'invalid-checkpoint'
+    assert call('set_layout', layout='2x2')['status'] == 'complete'
+
+
 def main():
     fixture = MainNoticesTests()
     fixture.setUpClass()
@@ -130,11 +201,13 @@ def main():
                     return contents
 
                 assert call('state')['result']['slots'][0]['occupied']
+                check_room_lookup(window, call)
                 assert response(capture('douyu', 61))['reason'] == 'invalid-request'
                 assert response(capture('notices', True))['reason'] == 'invalid-request'
                 assert not any(Path(directory).iterdir())
 
                 check_danmaku_floats(window, call)
+                check_wall_chat(window, call)
 
                 def toggle_fullscreen():
                     tile = window.wall.tiles[0]
@@ -218,12 +291,20 @@ def main():
                         time.sleep(.001)
                     assert endpoint.active is None and getattr(owner, name) is original
 
+                layer = window.skin_controller.layer
+                assert call('state')['result']['background']['kind'] == 'none'
                 pages = call('settings_pages')['result']['pages']
                 assert call('pip_picker', visible=1)['reason'] == 'invalid-visibility'
                 socket = capture('sidebar-performance', seconds=2)
                 assert response(socket)['status'] == 'armed'
+                window.update()
+                layer.grab()
                 assert call('pip_picker', visible=True)['result']['visible']
                 report = next(row for row in response(socket)['records'] if row['stage'] == 'sidebar-performance')
+                assert report['background_start'] == report['background_end']
+                assert report['paint']['background-paint']['calls'] > 0
+                assert report['paint']['window-update']['calls'] > 0
+                assert 'paint_background' not in vars(layer) and 'event' not in vars(window)
                 assert len(report['picker_first_paint_ms']) == 1 and report['phases']['picker-choice']['calls'] > 0
                 assert not call('pip_picker', visible=False)['result']['visible']
                 assert pages == [dict(id=key, label=label) for key, label in SETTINGS_PAGES]

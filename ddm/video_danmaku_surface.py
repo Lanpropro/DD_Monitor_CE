@@ -14,6 +14,7 @@ class VideoDanmakuSurface:
         self._obs_capture = False
         self.composition = None
         self._composition_failed = False
+        self._restore_opacity = None
         host.destroyed.connect(self.close_composition)
 
     def close_composition(self):
@@ -108,6 +109,29 @@ class VideoDanmakuSurface:
         return (host.native_video and sys.platform == "win32"
                 and QApplication.platformName() == "windows")
 
+    def prepare_fullscreen(self):
+        host = self.host
+        if host._quick_requested or host.native_alpha or not self.native_layered():
+            return
+        # Windows exposes the growing HWND before Qt fills the new area with
+        # the color key, even when DirectComposition draws all the text.
+        if self._restore_opacity is None:
+            self._restore_opacity = QTimer(host, singleShot=True)
+            self._restore_opacity.timeout.connect(self._finish_fullscreen_paint)
+        self._restore_opacity.stop()
+        self.apply_layered()
+        host.update()
+
+    def color_key_painted(self):
+        if self._restore_opacity is not None:
+            # Let Qt flush the backing store before exposing the native surface.
+            self._restore_opacity.start(0)
+
+    def _finish_fullscreen_paint(self):
+        self._restore_opacity.deleteLater()
+        self._restore_opacity = None
+        self.apply_layered()
+
     def apply_layered(self) -> None:
         host = self.host
         if host._quick_requested:
@@ -134,6 +158,8 @@ class VideoDanmakuSurface:
             return
         key = host.COLOR_KEY.red() | host.COLOR_KEY.green() << 8 | host.COLOR_KEY.blue() << 16
         alpha = round(int(host.settings.get("video_danmaku_opacity") or 80) * 255 / 100)
+        if self._restore_opacity is not None:
+            alpha = 0
         user32.SetLayeredWindowAttributes(hwnd, key, alpha, 0x00000001 | 0x00000002)
 
     def set_windowed_quick_layer(self, layer, occluders=None) -> None:

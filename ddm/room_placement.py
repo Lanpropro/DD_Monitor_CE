@@ -38,6 +38,7 @@ class RoomPlacement:
         self.replacement.place(rooms)
 
     def drop_room(self, tile, room_id: str, *, room=None) -> None:
+        from .room_status import query_unknown_status
         host = self.host
         try:
             position = host.wall.tiles.index(tile) + 1
@@ -50,6 +51,7 @@ class RoomPlacement:
         host.sidebar.watch_history.select(str(room_id))
         other = host._tile_of(room_id)
         if other is tile:
+            query_unknown_status(host, tile)
             return
         if other is not None and other is not tile and host._hot_swap(other, tile):
             # 拖进来的这个直播间本来就在别的格子里：两边直接对调画面
@@ -93,7 +95,8 @@ class RoomPlacement:
                 tile.sync_audio_ui()
         to_start.append(tile)
         for candidate in to_start:
-            host.start_tile(candidate)
+            if not query_unknown_status(host, candidate):
+                host.start_tile(candidate)
         host._refresh_meta()
         print(f"{room.get('uname')} → 第 {position} 个格子")
 
@@ -120,7 +123,13 @@ class RoomPlacement:
         self.swap_tile_widgets(self.host._tile_of(source_room_id), target_tile)
 
     def preserve_vacant_slot_danmaku(self, source, vacant) -> None:
+        wall = self.host.wall
+        rebound = wall.pane_danmaku.sources.exchange_vacant(source, vacant)
+        if rebound:
+            wall._sync_danmaku_controls()
         if self._danmaku_follows_room():
+            if rebound:
+                self.host.sync_danmaku()
             return
         # The custom grid already exchanged the rectangles and kept the player on its tile.
         enabled = vacant.danmaku_button.isChecked(), source.danmaku_button.isChecked()

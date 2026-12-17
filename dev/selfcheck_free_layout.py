@@ -3597,12 +3597,13 @@ class PlaybackWallTests(unittest.TestCase):
         key, _, path = self.save_design(host, [left, right])
         self.assertTrue(host.layout_presets.apply(key))
         original = path.read_bytes()
-        survivor = host.wall.tiles[1]
+        removed, survivor = host.wall.tiles
         player = host.players[survivor] = Mock()
         editor = self.open_live_tools(host)
         editor.sync(0)
         self.assertTrue(editor.convert_video.isEnabled())
         QTest.mouseClick(editor.convert_video, Qt.LeftButton)
+        self.assertFalse(removed.room.get('room_id'))
         video, chat = host.wall.free_page.panes
         self.assertEqual(video, right)
         self.assertEqual((chat.kind, chat.box), ('弹幕', left.box))
@@ -3724,6 +3725,7 @@ class PlaybackWallTests(unittest.TestCase):
                          [compact[i].box for i in (1, 2, 3, 0)])
         self.assertIs(wall.tiles[0], second)
         self.assertTrue(first.isHidden())
+        self.assertFalse(first.room.get('room_id'))
         retired.release.assert_called_once_with()
         self.assertIs(w.players[second], player)
         self.assertEqual(second.geometry(), second_box)

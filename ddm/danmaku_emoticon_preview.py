@@ -29,6 +29,8 @@ class DanmakuEmoticonPreview(DanmakuPanel):
             {'uname': 'Unicode Emoji', 'text': '晚上好！ 😀'},
             {'uname': '图片表情', 'text': '[贴贴]', 'emoticon': sample},
             {'uname': 'B 站默认表情', 'text': '[dog]', 'emoticons': {'[dog]': default}, 'bilibili_inline_emoji': True},
+            {'uname': '小星', 'text': '大家好！',
+             'medal': {'name': '星光', 'level': '32', 'color': '#388edb', 'bili_guard_level': 3}},
         ))
 
     def _fit_document(self, size):

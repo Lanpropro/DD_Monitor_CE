@@ -71,6 +71,7 @@ class SettingsTitleBar(QWidget):
 
 class SettingsWindow(QDialog):
     occlusionChanged = Signal()
+    aboutToFinish = Signal()
     PORTRAIT_WIDTH = 840
     SINGLE_COLUMN_WIDTH = 1040
     DEFAULT_WIDTH = 1200
@@ -103,6 +104,10 @@ class SettingsWindow(QDialog):
             self.occlusionChanged.emit()
         return result
 
+    def done(self, result):
+        self.aboutToFinish.emit()
+        super().done(result)
+
     def _sync_frame(self):
         if self.isVisible():
             self._native_corners = apply_frame(self, theme.is_light())
@@ -129,21 +134,22 @@ class SettingsWindow(QDialog):
         self._fit_settings_window(initial=previous is None,
                                   center=previous is None or not previous.intersects(area))
 
+    @classmethod
+    def initial_size(cls, mode, portrait):
+        width = cls.SINGLE_COLUMN_WIDTH if mode == 'vertical' else cls.DEFAULT_WIDTH
+        limit = cls.PORTRAIT_WIDTH if portrait and mode != 'horizontal' else (
+            cls.SINGLE_COLUMN_WIDTH if mode == 'vertical' else None)
+        return width, cls.DEFAULT_HEIGHT, limit
+
     def _fit_settings_window(self, *, initial=False, center=False):
         if self.isMaximized():
             return
         area = self._host_work_area or self.screen().availableGeometry()
         bounds = area.adjusted(24, 36, -24, -36)
         mode = self.property('settings_card_layout')
-        width, height = self.width(), self.height()
-        if initial:
-            width = self.SINGLE_COLUMN_WIDTH if mode == 'vertical' else self.DEFAULT_WIDTH
-            height = self.DEFAULT_HEIGHT
-        limit = None
-        if self.property('settings_portrait') and mode != 'horizontal':
-            limit = self.PORTRAIT_WIDTH
-        elif mode == 'vertical':
-            limit = self.SINGLE_COLUMN_WIDTH
+        width, height, limit = self.initial_size(mode, self.property('settings_portrait'))
+        if not initial:
+            width, height = self.width(), self.height()
         if limit is not None and width > limit:
             if self._layout_restore_width is None:
                 self._layout_restore_width = width

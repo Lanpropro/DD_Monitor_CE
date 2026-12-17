@@ -89,7 +89,7 @@ def main():
         for name in ('start_all', 'refresh_account', 'refresh_status', 'refresh_stats',
                      'load_cached_covers', 'load_cached_avatars', 'load_room_avatars'):
             stack.enter_context(patch.object(host.MainWindow, name))
-        with patch.object(host.QTimer, 'singleShot'):
+        with patch.object(host.QTimer, 'singleShot'), patch.dict(os.environ, DDM_SETTINGS_PROCESS='0'):
             window = host.MainWindow([], [], layout_id='1x1', state={'plugins_enabled': []})
         command = (sys.executable, [str(root / 'dev/selfcheck_settings_process.py'), '--worker-check', args.settings_action])
         stack.enter_context(patch.object(settings_process, 'worker_command', return_value=command))

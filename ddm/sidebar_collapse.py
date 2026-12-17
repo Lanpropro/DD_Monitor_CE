@@ -2,6 +2,7 @@
 from PySide6.QtCore import Qt
 from . import theme
 from .sidebar_navigation import RAIL_WIDTH
+from .widget_support import NAV_ITEM_GAP
 from PySide6.QtCore import QPoint, QRect, QRectF, QTimer, Qt, Signal
 from . import follow_folders, layouts, motion, theme, version as version_module
 
@@ -77,10 +78,26 @@ class SidebarCollapse:
         self._set_left_column(collapsed, host._column.isHidden())
         host.collapsedChanged.emit(collapsed)
 
+    def _center_entry(self):
+        host = self.host
+        viewport = host.scroll.viewport()
+        y = host.list_box.mapFrom(viewport, viewport.rect().center()).y()
+        # 同一主播可能在智能文件夹中另有副本，保留当前显示的那一行。
+        for entry in (*host._items, *host._smart_cards.values(), *host._folder_buttons.values()):
+            if entry.isVisible() and entry.y() <= y < entry.y() + entry.height() + NAV_ITEM_GAP:
+                return entry
+        return None
+
     def _set_left_column(self, collapsed, hidden):
         host = self.host
         updates_enabled = host.updatesEnabled()
         items = host._items
+        bar = host.scroll.verticalScrollBar()
+        viewport = host.scroll.viewport()
+        reposition = host.collapsed != collapsed and host.scroll.isVisible() and bar.value() > 0
+        # 连续收放时滚动条最大值可能还没更新，按实际排版高度判断是否贴底。
+        at_bottom = reposition and bar.value() + viewport.height() >= host.list_box.minimumHeight()
+        anchor = self._center_entry() if reposition and not at_bottom else None
         host.setUpdatesEnabled(False)
         host._collapse_animating = True
         try:
@@ -104,6 +121,10 @@ class SidebarCollapse:
             host._outer_layout.activate()
             host._layout.activate()
             host.list_box.relayout(animate=False)
+            if at_bottom or anchor is not None:
+                end = host.list_box.minimumHeight() - viewport.height()
+                target = end if at_bottom else anchor.geometry().center().y() - viewport.rect().center().y()
+                bar.setValue(min(target, end))
             for item in items:
                 item.layout().activate()
                 item.thumb.set_cover_hold(False)

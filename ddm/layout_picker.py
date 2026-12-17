@@ -84,8 +84,7 @@ class LayoutPicker(QFrame):
         # A saved shortcut or divider edit must remain reachable after removing
         # the separate chat category. A fresh installation shows only shapes.
         saved = self.layout_presets.overrides if self.layout_presets else {}
-        for name, legacy in (('普通布局', layouts.DANMAKU_LAYOUTS),
-                             ('竖屏布局', layouts.PORTRAIT_DANMAKU_LAYOUTS)):
+        for name, legacy in layouts.LEGACY_GROUPS:
             extra = [item for item in legacy if item['id'] in saved or item['id'] == current]
             if extra:
                 groups = [(tab, group + extra if tab == name else group) for tab, group in groups]

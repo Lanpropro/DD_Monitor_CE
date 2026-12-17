@@ -630,6 +630,44 @@ print('30 native reparent cycles completed', flush=True)
         self.assertEqual(self.sidebar.width(), theme.SIDEBAR_WIDTH + RAIL_WIDTH)
         self.assertEqual(collapsed, [True, False])
 
+    def test_left_collapse_keeps_the_centered_follow_and_scroll_edges(self):
+        sidebar = self.sidebar
+        sidebar.add_rooms([{'room_id': f'fixture:{i}', 'uname': f'Room {i}'}
+                           for i in range(2, 32)])
+        copies = sidebar.create_folder('Copies', rule={'status': 'any', 'display': 'copy'})
+        sidebar.resize(sidebar.width(), 720)
+        sidebar.setStyleSheet(theme.qss())
+        sidebar.show()
+        self.app.processEvents()
+        viewport = sidebar.scroll.viewport()
+        bar = sidebar.scroll.verticalScrollBar()
+
+        def offset(entry):
+            return entry.mapTo(viewport, entry.rect().center()).y() - viewport.rect().center().y()
+
+        # Scroll again while collapsed. The smart copy and original share a room ID.
+        original = sidebar.visible_items()[15]
+        copy = sidebar._smart_cards[(copies, original.room['room_id'])]
+        for entry in (original, copy):
+            bar.setValue(bar.value() + offset(entry) + 17)
+            self.assertEqual(offset(entry), -17)
+            sidebar.toggle_button.click()
+            self.app.processEvents()
+            self.assertAlmostEqual(offset(entry), 0, delta=1)
+
+        for edge in (bar.minimum, bar.maximum):
+            bar.setValue(edge())
+            for collapsed in (True, False):
+                sidebar.set_collapsed(collapsed)
+                self.app.processEvents()
+                self.assertEqual(bar.value(), edge())
+
+        # Reverse immediately, before Qt has processed the shorter list's layout request.
+        sidebar.toggle_collapsed()
+        sidebar.toggle_collapsed()
+        self.app.processEvents()
+        self.assertEqual(bar.value(), bar.maximum())
+
     def test_adding_follows_while_collapsed_keeps_avatars_in_their_rows(self):
         sidebar = self.sidebar
         sidebar.resize(sidebar.width(), 720)

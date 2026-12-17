@@ -7,7 +7,7 @@ import sys
 from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
-from pydantic import StrictInt
+from pydantic import StrictBool, StrictInt
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -117,7 +117,7 @@ async def measure_interactions(pid, seconds, mode, stage):
 
 @server.tool()
 async def measure_sidebar_interactions(pid: int, seconds: int = 30) -> dict:
-    """Observe manual sidebar card drags and scrolling for 1–60 seconds. Returns timings after the window."""
+    """Measure UI heartbeats, background painting, window updates and sidebar gestures for 1–60 seconds."""
     return await measure_interactions(pid, seconds, 'sidebar-performance', 'sidebar-performance')
 
 
@@ -125,6 +125,48 @@ async def measure_sidebar_interactions(pid: int, seconds: int = 30) -> dict:
 async def measure_danmaku_float_interactions(pid: StrictInt, seconds: StrictInt = 30) -> dict:
     """Observe floating chat moves, resizing and rendering for 1–60 seconds without collecting chat text."""
     return await measure_interactions(pid, seconds, 'danmaku-float', 'danmaku-float-summary')
+
+
+@server.tool()
+async def get_setting_switches(pid: StrictInt, keys: list[str] | None = None) -> dict:
+    """Read effective host boolean settings. Omit keys for all declared switches."""
+    return await request(pid, 'setting_switches', keys=keys)
+
+
+@server.tool()
+async def get_wall_chat_state(pid: StrictInt) -> dict:
+    """Read one-based cells, slots, grid positions, chat bindings and process-local source IDs."""
+    return await request(pid, 'wall_chat')
+
+
+@server.tool()
+async def save_wall_chat_state(pid: StrictInt) -> dict:
+    """Checkpoint the current custom grid, chat bindings and follow switch in this process."""
+    return await request(pid, 'wall_chat_save')
+
+
+@server.tool()
+async def restore_wall_chat_state(pid: StrictInt, token: str) -> dict:
+    """Restore the checkpoint on the same custom grid with the same rooms."""
+    return await request(pid, 'wall_chat_restore', token=token)
+
+
+@server.tool()
+async def set_wall_chat_follow(pid: StrictInt, enabled: StrictBool) -> dict:
+    """Set independent chat following on a custom grid. False keeps the original position."""
+    return await request(pid, 'wall_chat_follow', enabled=enabled)
+
+
+@server.tool()
+async def bind_wall_chat(pid: StrictInt, cell: StrictInt, slot: StrictInt) -> dict:
+    """Link a docked chat or an empty grid cell to a video slot. Both indexes start at one."""
+    return await request(pid, 'wall_chat_bind', cell=cell, slot=slot)
+
+
+@server.tool()
+async def drag_wall_video(pid: StrictInt, slot: StrictInt, row: StrictInt, column: StrictInt) -> dict:
+    """Drop a video at the center of a custom-grid unit. All indexes start at one."""
+    return await request(pid, 'wall_video_drag', slot=slot, row=row, column=column)
 
 
 @server.tool()
@@ -166,7 +208,7 @@ def list_instances() -> dict:
 
 @server.tool()
 async def get_state(pid: int) -> dict:
-    """Read layout, orientation, one-based slots, playing count, PiP and last layout timing."""
+    """Read room status polling, slot name/live/stream flags, PiP, layout timing and background mode, renderer, playback and fallback."""
     return await request(pid, 'state')
 
 

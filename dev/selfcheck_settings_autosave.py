@@ -263,9 +263,12 @@ class AutoSaveTests(unittest.TestCase):
                 material = dialog.appearance_page.material_editor
                 with patch.object(window, 'apply_danmaku_settings', wraps=window.apply_danmaku_settings) as apply_chat:
                     material.controls['settings_segment_motion'].click()
+                    material.controls['settings_panel_motion'].click()
                     dialog.auto_save.flush()
                     apply_chat.assert_not_called()
-                self.assertEqual(set(material.controls), {'settings_no_shadows', 'settings_glass_enabled', 'settings_segment_motion'})
+                self.assertEqual(set(material.controls), {'settings_no_shadows', 'settings_glass_enabled',
+                                                         'settings_segment_motion', 'settings_panel_motion'})
+                self.assertFalse(window.settings['settings_panel_motion'])
                 material.controls['settings_no_shadows'].setChecked(True)
                 dialog.auto_save.flush()
                 self.assertEqual(window.settings['settings_glass_opacity'], 55)
@@ -313,6 +316,8 @@ window = SettingsDialog({**config.DEFAULT_SETTINGS, **values}, {}, preview=True)
 window.show()
 window.nav.setCurrentRow(1)
 app.processEvents()
+assert values['settings_panel_motion'] is False and window.property('settings_panel_motion') is False
+assert not window.appearance_page.material_editor.controls['settings_panel_motion'].isChecked()
 for key in ('settings_glass_enabled', 'settings_segment_motion'):
     switch = window.appearance_page.material_editor.controls[key]
     assert values[key] is True and window.property(key) is True

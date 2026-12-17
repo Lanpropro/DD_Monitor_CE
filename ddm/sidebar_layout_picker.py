@@ -49,7 +49,7 @@ class SidebarLayoutPicker(QObject):
             editor = workspace.active[1]
             if isinstance(editor, FreeLayoutEditor) and not editor.live and not workspace.close_active():
                 return
-        source = host.account_row if host.collapsed and not host._column.isHidden() else host.layout_button
+        source = host.layout_button
         anchor = source.mapToGlobal(source.rect().topLeft())
         screen = (QApplication.screenAt(anchor)
                   or QApplication.screenAt(QCursor.pos())
@@ -71,8 +71,6 @@ class SidebarLayoutPicker(QObject):
         picker.chosen.connect(host._on_layout_chosen)
         picker.sizeChanged.connect(self._remember_size)
         x = anchor.x()
-        if host.collapsed:
-            x = anchor.x() + source.width() + 6
         y = anchor.y() - picker.height() - 6
         if available.isValid():
             x = max(available.left() + 6,
@@ -91,7 +89,8 @@ class SidebarLayoutPicker(QObject):
             x = max(6, min(x, max(6, 1200 - picker.width() - 6)))
             y = max(6, y)
         picker.move(x, y)
-        picker.show()
+        from .panel_motion import show_panel
+        show_panel(picker, source, 'layout')
         host._picker = picker
 
     def on_layout_chosen(self, layout_id: str) -> None:

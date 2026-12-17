@@ -741,6 +741,7 @@ class PaneDanmaku:
     def convert_free_video(self, cell):
         wall = self.wall
         page = wall.free_page.video_as_chat(cell)
+        wall.window()._clear_tile_room(wall.tiles[cell])
         wall._cancel_border_drag()
         # Keep the backing tile behind active video slots, as in a smaller free layout.
         tile = wall.tiles.pop(cell)
@@ -960,7 +961,7 @@ class PaneDanmaku:
                 if not exchange.isEmpty():
                     menu.addMenu(exchange)
         elif cell in range(len(self.wall._cells())) and cell in self.bindings():
-            label = '移除弹幕格' if self.wall.snap_grid.size else '恢复直播画面'
+            label = '移除弹幕格' if self.wall.snap_grid.size else '切换为画面'
             menu.addAction(label, lambda: self.request(cell, video=True))
         if cell in self.bindings():
             follow = menu.addAction('跟随主画面')

@@ -37,6 +37,7 @@ class StreamResolver(QThread):
         self.headers: dict = {}          # 本次取流的请求头，交给播放器/插件
         self.login_required = False
         self.live_ended = False
+        self.sources_gone = False
         self.failure_user_message = ""
         self.failure_quality_options = []
         self.streamer_height = None
@@ -224,6 +225,7 @@ class StreamResolver(QThread):
                     self.failure_user_message = message.strip()[:600]
             elif isinstance(error, api.PlaySourcesUnavailable) and not self.strict_codec and not self._cancelled:
                 self.failure_user_message = api.guard_viewing_message(self.room_id, cancelled=self.is_cancelled)
+                self.sources_gone = isinstance(error, api.PlaySourcesGone) and not self.failure_user_message
                 if self.failure_user_message and not self._cancelled:
                     print(f"[取流验权] {self.room_id}: {self.failure_user_message}", file=sys.stderr, flush=True)
             self.codec_unavailable = isinstance(error, StreamCodecUnavailable)
@@ -410,10 +412,14 @@ class StatusPoller(QThread):
     @qt_lifecycle.running
     def run(self) -> None:
         from . import bili as api
+        started = time.monotonic()
+        returned = set()
+        errors = 0
         bili_ids = [rid for rid in self.room_ids if str(rid).isdigit()]
         status, uids = {}, {}
         try:
             status, uids = api._rooms_status_base(bili_ids)
+            returned.update(status)
             if status:
                 # 后续补头像会修改原字典，不能改变已排队的状态快照。
                 self.updated.emit({rid: dict(info) for rid, info in status.items()})
@@ -421,6 +427,7 @@ class StatusPoller(QThread):
             if missing:
                 self.failed.emit(f"{len(missing)} 个房间没有返回状态")
         except Exception as error:  # noqa: BLE001
+            errors += 1
             self.failed.emit(str(error))
         # 各平台查完就送达；失败不阻塞其他平台，也不误标成下播。
         for kind, platform in self.platforms.items():
@@ -428,9 +435,16 @@ class StatusPoller(QThread):
             if not ids:
                 continue
             try:
-                self.updated.emit(platform.rooms_status(ids))
+                results = platform.rooms_status(ids)
+                returned.update(results)
+                self.updated.emit(results)
             except Exception:  # noqa: BLE001
+                errors += 1
                 self.failed.emit(f"{platform.label or kind} 状态获取失败")
+        # Snapshot before avatar enrichment, which may emit the same rooms again.
+        requested = set(self.room_ids)
+        self.status_summary = dict(requested=len(requested), returned=len(returned & requested),
+                                   errors=errors, elapsed_ms=round((time.monotonic() - started) * 1000, 2))
         self.status_ready.emit()
         before = {rid: info.get("face") for rid, info in status.items()}
         api._fill_faces(status, uids)
