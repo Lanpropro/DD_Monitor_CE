@@ -49,13 +49,14 @@ def check_portrait_preset_cards():
     try:
         assert picker.group() == '竖屏布局'
         cards = picker._cards[picker.group()]
-        assert len(cards) == 6
+        assert len(cards) == 3
         for width, columns in ((568, 3), (320, 2), (568, 3)):
             picker.resize(width, 532)
             QTest.qWait(20)
             assert len({card.x() for card in cards}) == columns, width
-            assert len({card.y() for card in cards}) == 6 // columns
-            assert cards[columns].y() == cards[0].height() + picker._grid.spacing()
+            assert len({card.y() for card in cards}) == (len(cards) + columns - 1) // columns
+            if len(cards) > columns:
+                assert cards[columns].y() == cards[0].height() + picker._grid.spacing()
             for card in cards:
                 assert card.isVisible() and card.height() > card.width()
                 assert card.iconSize().height() >= 100
@@ -378,7 +379,7 @@ def check_snap_grid_and_other_presets(app):
             assert len(wall.snap_grid.guide.units) == 16
 
     try:
-        for group, base in (('普通布局', 'main_side'), ('竖屏布局', 'portrait_bottom2')):
+        for group, base in (('普通布局', '1x2'), ('竖屏布局', 'portrait_main2')):
             editor = open_from(group, base)
             assert wall.layout_id == 'corner'
             view = editor.preview

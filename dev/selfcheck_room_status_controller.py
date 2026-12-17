@@ -298,6 +298,20 @@ class RoomStatusTests(unittest.TestCase):
         self.assertIsNot(host._poller, deleted)
         self.assertTrue(host._poller.running)
 
+    def test_verification_only_resumes_after_explicit_confirmation(self):
+        from PySide6.QtWidgets import QMessageBox
+        from ddm import bili_request_policy as limits
+        from ddm import room_status
+        host = Host()
+        with patch.object(limits, 'policy', limits.RequestPolicy()), patch.object(
+                room_status, 'policy', limits.policy):
+            with self.assertRaises(limits.RequestPaused):
+                limits.policy.inspect('intimacy', payload={'v_voucher': 'fixture'})
+            for answer in (QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes):
+                with patch.object(QMessageBox, 'question', return_value=answer):
+                    host.room_status.refresh_follow()
+                self.assertEqual(limits.policy.verification_required(), answer == QMessageBox.StandardButton.No)
+
     def test_empty_follow_refresh_restores_feedback_and_failure_is_visible(self):
         host = Host()
         host.bili_intimacy = Mock()

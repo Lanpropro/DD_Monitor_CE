@@ -1785,11 +1785,18 @@ class PaneDanmakuTests(unittest.TestCase):
         panel.float_button.click()
         self.assertTrue(panel.float_button.isHidden())
 
-    def test_wall_menu_converts_restores_and_preserves_room_and_sound(self):
+    def test_wall_menu_clears_room_and_preserves_sound(self):
         window = self.wall_window()
         wall, panes = window.wall, window.wall.pane_danmaku
         backing, source = wall.tiles[1], wall.tiles[0]
-        original = deepcopy(backing.room), backing.volume, backing.muted
+        original = deepcopy(source.room), backing.volume, backing.muted
+        self.assertTrue(backing.room.get('room_id'))
+        with patch.dict(window._pending_capture, {backing: True}), patch.object(window, '_show_notice') as notice:
+            window.switch_tile_to_danmaku(1)
+            self.assertIn('录制', notice.call_args.args[0])
+            self.assertTrue(backing.room.get('room_id'))
+            self.assertFalse(panes.panels)
+        retired = window.players[backing] = Mock()
         menu = backing.build_menu()
         self.addCleanup(menu.deleteLater)
         self.assertNotIn('格子内容…', [action.text() for action in menu.actions()])
@@ -1797,6 +1804,8 @@ class PaneDanmakuTests(unittest.TestCase):
         panel = panes.panels[1]
         self.assertTrue(panel.isVisible())
         self.assertTrue(backing.isHidden())
+        retired.release.assert_called_once_with()
+        self.assertNotIn(backing, window.players)
         self.app.processEvents()
         picker = panel.source_picker
         self.assertTrue(picker.expanded)
@@ -1816,14 +1825,16 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertLess(picker.x() - picker.mix_button.geometry().right(), 10)
         self.assertLessEqual(picker.geometry().right(), panel.count.x())
         self.assertLess(panel.count.x() - picker.geometry().right(), 10)
-        self.assertEqual((backing.room, backing.volume, backing.muted), original)
+        self.assertFalse(backing.room.get('room_id'))
+        self.assertEqual((source.room, backing.volume, backing.muted), original)
         menu = panes.create_menu(1)
         self.addCleanup(menu.deleteLater)
-        self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面', '跟随主画面'])
-        next(action for action in menu.actions() if action.text() == '恢复直播画面').trigger()
+        self.assertEqual([action.text() for action in menu.actions()], ['切换为画面', '跟随主画面'])
+        next(action for action in menu.actions() if action.text() == '切换为画面').trigger()
         self.assertFalse(panes.panels)
         self.assertTrue(backing.isVisible())
-        self.assertEqual((backing.room, backing.volume, backing.muted), original)
+        self.assertFalse(backing.room.get('room_id'))
+        self.assertEqual((source.room, backing.volume, backing.muted), original)
         source.setProperty('pictureInPicture', True)
         menu = source.build_menu()
         self.addCleanup(menu.deleteLater)
@@ -2680,13 +2691,14 @@ class PaneDanmakuTests(unittest.TestCase):
                 def restore(cell, _point):
                     menu = panes.create_menu(cell)
                     self.addCleanup(menu.deleteLater)
-                    self.assertEqual([action.text() for action in menu.actions()], ['恢复直播画面', '跟随主画面'])
+                    self.assertEqual([action.text() for action in menu.actions()], ['切换为画面', '跟随主画面'])
                     menu.actions()[0].trigger()
 
                 with patch.object(panes, 'open_menu', side_effect=restore):
                     self.app.sendEvent(viewport, event)
                 self.assertEqual(panes.bindings(), {remaining: source})
                 self.assertTrue(panes.cell_tiles()[clicked].isVisible())
+                self.assertFalse(panes.cell_tiles()[clicked].room.get('room_id'))
                 self.assertIs(panes.rendered()[0], merged)
                 self.assertEqual(merged._blocks[-1]['text'], '保留的消息')
                 self.assertEqual(merged.geometry(), panes.rectangles[remaining])

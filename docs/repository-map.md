@@ -95,6 +95,7 @@
 - `.github/ISSUE_TEMPLATE/config.yml`
 - `.github/workflows/repository-checks.yml`
 - `.github/workflows/issue-reproducibility.yml`
+- `.github/workflows/announcement-expiry.yml`
 
 ### 专项检查脚本
 
@@ -570,6 +571,7 @@
 
 - `docs/releases/RELEASE-v1.1.2.md`
 - `docs/releases/RELEASE-v1.1.3.md`
+- `docs/releases/RELEASE-v1.1.4.md`
 - `docs/releases/RELEASE-v1.1.1.md`
 - `docs/releases/RELEASE-v1.0.1.md`
 - `docs/releases/RELEASE-v1.0.md`

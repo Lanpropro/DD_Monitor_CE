@@ -158,13 +158,12 @@ def _portrait_layouts() -> tuple[list[dict], list[dict]]:
 
 PORTRAIT_LAYOUTS, PORTRAIT_DANMAKU_LAYOUTS = _portrait_layouts()
 
-# Preserve legacy IDs for saved walls, shortcuts and room combinations. New
-# presets describe geometry only. Four legacy shapes already have plain twins.
-LAYOUTS.extend([
+# Keep narrow side and bottom strips for saved walls, shortcuts and combinations.
+SIDE_LAYOUTS = [
     {"id": "main_side", "name": "主画面 + 右侧栏", "spec": _SIDE_PAIR, "main_cells": (0,)},
     {"id": "side_main2", "name": "左侧栏 + 主画面 + 2 小",
      "spec": _SIDE_MAIN, "main_cells": (1,)},
-])
+]
 PORTRAIT_BOTTOM_LAYOUTS = [
     dict(id=f"portrait_bottom{small}", name=f"主画面 + {small} 小 + 下栏",
          spec=portrait_danmaku_cells(small)[:3], portrait="stack", main_cells=(0,))
@@ -185,12 +184,16 @@ DEFAULT_LAYOUT = "3x3"
 # 布局菜单里的子菜单，用顶部的按钮来回切
 GROUPS: list[tuple[str, list[dict]]] = [
     ("普通布局", LAYOUTS),
-    ("竖屏布局", PORTRAIT_LAYOUTS + PORTRAIT_BOTTOM_LAYOUTS),
+    ("竖屏布局", PORTRAIT_LAYOUTS),
     (CUSTOM_GRID_GROUP, CUSTOM_GRID_LAYOUTS),
 ]
 
 BY_ID = {layout["id"]: layout for _group, entries in GROUPS for layout in entries}
-BY_ID.update((item["id"], item) for item in DANMAKU_LAYOUTS + PORTRAIT_DANMAKU_LAYOUTS)
+LEGACY_GROUPS = [
+    ("普通布局", DANMAKU_LAYOUTS + SIDE_LAYOUTS),
+    ("竖屏布局", PORTRAIT_DANMAKU_LAYOUTS + PORTRAIT_BOTTOM_LAYOUTS),
+]
+BY_ID.update((item["id"], item) for _, group in LEGACY_GROUPS for item in group)
 
 
 def snap_grid_size(layout_id):
@@ -231,7 +234,7 @@ def counterpart(layout_id: str, portrait: bool) -> str | None:
     target = capacity(layout_id)
     candidates = [item for item in BY_ID.values()
                   if item.get("spec") is not None
-                  and (item not in PORTRAIT_BOTTOM_LAYOUTS or item is source)
+                  and (item is source or (item not in SIDE_LAYOUTS and item not in PORTRAIT_BOTTOM_LAYOUTS))
                   and is_portrait_layout(item["id"]) == bool(portrait)
                   and (item.get("danmaku") is not None) == wanted_danmaku]
     if not candidates:
