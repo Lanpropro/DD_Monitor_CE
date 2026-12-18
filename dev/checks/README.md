@@ -1,6 +1,6 @@
 # 专项检查分类索引
 
-按功能列出 Git 已跟踪的全部 `selfcheck_*.py` 与 `check_*.py`，不收录本机未跟踪脚本。
+按功能列出仓库内（包括本轮新增未提交）的全部 `selfcheck_*.py` 与 `check_*.py`。
 表中的套件名对应 [suites.json](suites.json)；执行条件与命令见[验证指南](../../docs/development/testing.md)。
 
 已核对隔离条件的脚本才进入批量套件。标记“单项执行前核对”的历史脚本保留其用途，执行前需确认配置读取、网络、图形后端、媒体与发布包依赖，不推断其适合自动运行。
@@ -11,6 +11,10 @@
 
 | 脚本 | 执行分类 |
 | --- | --- |
+| [selfcheck_calendar_ocr](../selfcheck_calendar_ocr.py) | `offline`；OCR 系统分派；Mac 真实识别使用 `--native` 单项，不上传图片 |
+| [selfcheck_media_processes](../selfcheck_media_processes.py) | `offline`；合成媒体进程的标准流、退出码、终止及宿主被强制结束后的回收 |
+| [selfcheck_system_notifications](../selfcheck_system_notifications.py) | `offline`；通知系统分派、授权结果、静默更新；使用替身，不发送通知 |
+| [selfcheck_source_updates](../selfcheck_source_updates.py) | `offline`；Mac 源码正式版本选择与发布页动作；不下载或执行更新 |
 | [selfcheck_playback_account_ui](../selfcheck_playback_account_ui.py) | `offline`；隔离平台状态、账号切换、等待取消、侧栏退出以及已安装插件入口 |
 | [selfcheck_pending_room_follow](../selfcheck_pending_room_follow.py) | 离屏单项；用模拟平台和临时数据验证待识别房间的关注及刷新 |
 | [selfcheck_bili_builtin_recent](../selfcheck_bili_builtin_recent.py) | `regression` / `offline`；用合成目录和替身发送验证内置表情最近使用 |
@@ -472,3 +476,19 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | --- | --- |
 | [selfcheck_settings_diagnostics](../selfcheck_settings_diagnostics.py) | 离屏单项；临时安装、实际C#后端导出、设置默认值、关闭清理、生命周期；不读取账号，不复现真实故障 |
 | [selfcheck_native_diagnostics](../selfcheck_native_diagnostics.py) | Windows单项；需要MSVC x64，受控原生子进程异常/退出码、模块偏移栈、显式转储有效性；不代表复现issue222 |
+
+## 平台边界专项
+
+`python dev/checks/bootstrap.py dev/selfcheck_platforms.py`（`QT_QPA_PLATFORM=offscreen`）：无外网、模拟账号及钥匙串、临时控件；不启动真实 caffeinate 或浏览器。未纳入批量套件，需安装 Qt 和 pycryptodome 后执行，原生桌面另行验收。
+
+| 脚本 | 执行分类 |
+| --- | --- |
+| [selfcheck_platforms](../selfcheck_platforms.py) | 手动离屏专项；平台参数、模拟钥匙串和浏览器、防熄屏收尾与窗口回退 |
+
+| 脚本 | 执行分类 |
+| --- | --- |
+| [check_macos_playback](../check_macos_playback.py) | macOS cocoa 原生单项；本地合成视频，双路静音播放、截图、缩放、全屏、主窗口/设置与释放；需 libmpv/FFmpeg，不联网、不读取账号 |
+
+| 脚本 | 执行分类 |
+| --- | --- |
+| [check_macos_features](../check_macos_features.py) | Mac Cocoa 原生专项；本地合成数据覆盖 14 类功能，临时配置和禁用安装插件；仅显式 `--live-room` 开启匿名公开视频/弹幕只读接收，不发送消息或使用账号；`--output` 保存逐项结果 |

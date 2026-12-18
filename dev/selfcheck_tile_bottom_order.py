@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("DDM_NO_SAVE", "1")
 
 from ddm import theme
+from ddm.shortcut_actions import DEFAULT_HOVER_WHEEL_VOLUME_STEP
 from ddm.widgets import DanmakuToggleButton, ElidedLabel, Tile, VolumeButton
 
 
@@ -82,7 +83,7 @@ def check_volume_unmutes(app, tile):
             event = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, delta),
                                 Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
             QApplication.sendEvent(tile.volume_button, event)
-            expected = 47 if delta > 0 else 37
+            expected = 42 + (DEFAULT_HOVER_WHEEL_VOLUME_STEP if delta > 0 else -DEFAULT_HOVER_WHEEL_VOLUME_STEP)
         else:
             tile.set_volume(60)
             expected = 60

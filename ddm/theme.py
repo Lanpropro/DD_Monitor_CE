@@ -205,7 +205,7 @@ TEXT4 = "rgba(170, 175, 184, 0.55)"
 BORDER = "rgba(131, 131, 145, 0.16)"
 BORDER_STRONG = "rgba(255, 255, 255, 0.12)"
 
-FONT_DEFAULT = "Microsoft YaHei UI"
+FONT_DEFAULT = "PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei UI"
 FONT_DANMAKU = "Source Han Sans SC"
 DANMAKU_FALLBACK_FAMILIES = ("Segoe UI Historic",)
 DANMAKU_FALLBACK_RANGES = ((0x12000, 0x123FF), (0x12400, 0x1247F))
@@ -213,7 +213,8 @@ DANMAKU_FALLBACK_RANGES = ((0x12000, 0x123FF), (0x12400, 0x1247F))
 
 def _control_font_family(primary: str) -> str:
     """Keep the historic-Unicode fallback available to every Qt text control."""
-    families = [primary, "Microsoft YaHei", "Segoe UI", *DANMAKU_FALLBACK_FAMILIES, "sans-serif"]
+    fallbacks = ["PingFang SC", "Helvetica Neue", "Apple Color Emoji"] if sys.platform == "darwin" else ["Microsoft YaHei", "Segoe UI"]
+    families = [primary, *fallbacks, *DANMAKU_FALLBACK_FAMILIES, "sans-serif"]
     return ", ".join(f'"{family}"' if family != "sans-serif" else family
                       for family in dict.fromkeys(families) if family)
 
@@ -670,6 +671,8 @@ def apply(value):
     """重绘主题，不重建控件、播放器或视频窗口。"""
     global _mode, _light, _applied_typography
     app = QApplication.instance()
+    from .platforms.dialogs import install_message_boxes
+    install_message_boxes()
     signals()
     value = normalize_mode(value)
     light = value == "light" or (value == "system" and

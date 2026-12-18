@@ -228,7 +228,11 @@
       "selfcheck_ui_components",
       "selfcheck_logging",
       "selfcheck_qt_log",
-      "selfcheck_system_tray"
+      "selfcheck_system_tray",
+      "selfcheck_calendar_ocr",
+      "selfcheck_system_notifications",
+      "selfcheck_media_processes",
+      "selfcheck_source_updates"
     ]
   },
   "native": {

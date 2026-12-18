@@ -189,7 +189,7 @@ class RecordingServiceTests(unittest.TestCase):
         host = SimpleNamespace(settings={}, _closing=False, _show_notice=Mock())
         notices = AppNotices(host)
         room = {'room_id': '1001', 'uname': '示例主播'}
-        with patch('ddm.windows_recording_notifications.send_recording_notification') as send:
+        with patch('ddm.recording_notifications.send_recording_notification') as send:
             notices.record_notice('示例主播 开始自动录制', room)
             send.assert_not_called()
             notices.background_recording_transition('started', room)

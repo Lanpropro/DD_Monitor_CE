@@ -111,6 +111,7 @@ def main():
             patch.object(app_module.watchdog, "stop"), \
             patch.object(app, "exec", return_value=0), \
             patch.object(app_module.os, "_exit", side_effect=SystemExit(0)), \
+            patch("ddm.feature_mark_ui.install"), \
             patch.object(app_module, "MainWindow") as window, \
             patch.object(app_module.TilePlayer, "backend_version", return_value="test"):
         os.environ.pop("DDM_NO_SAVE", None)
@@ -126,8 +127,13 @@ def main():
         window.assert_called_once()
         window.return_value.show_initial_maximized.assert_called_once()
         start_cleanup.assert_called_once_with(config.REPO)
-        app_module.QTimer.singleShot.assert_called_once_with(
-            0, window.return_value, window.return_value.notice_control.check_official_announcement)
+        calls = app_module.QTimer.singleShot.call_args_list
+        assert len(calls) == 2
+        assert calls[0].args == (0, window.return_value, window.return_value.open_guide)
+        assert calls[1].args[:2] == (0, window.return_value)
+        window.return_value.guide = None
+        calls[1].args[2]()
+        window.return_value.notice_control.check_official_announcement.assert_called_once()
         save.assert_called_once_with(unconfirmed, raise_errors=True)
         assert unconfirmed["user_notice_accepted"] is True
 

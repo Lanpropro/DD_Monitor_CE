@@ -70,7 +70,7 @@ class AppNotices:
             if not live:
                 tag = None
             elif was_live is False and host._startup_status_complete:
-                from .windows_recording_notifications import send_recording_notification
+                from .recording_notifications import send_recording_notification
                 tag = uuid4().hex[:16]
                 name = info.get('uname') or profile.get('name') or room_id
                 send_recording_notification(f'{name} 开播了', info.get('title') or '', room_id=room_id, tag=tag)
@@ -82,7 +82,7 @@ class AppNotices:
             return
         if not room_defaults(host.settings, room['room_id']).get('windows_recording_notice'):
             return
-        from .windows_recording_notifications import send_recording_notification
+        from .recording_notifications import send_recording_notification
         if event == 'stopped_schedule':
             title = '时段已结束 · 已停止定时录制'
         elif event == 'started' and room.get('scheduled_recording'):

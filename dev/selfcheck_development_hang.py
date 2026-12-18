@@ -15,6 +15,7 @@ from dev import watch_development_hang as monitor
 
 class DevelopmentHangTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(subprocess, "CREATE_NO_WINDOW", 0, create=True))
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

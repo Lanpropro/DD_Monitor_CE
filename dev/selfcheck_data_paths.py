@@ -19,7 +19,7 @@ class DataPathTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='ddm-data-paths-')
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.program = self.root / 'program'
         self.program.mkdir()
         self.home = self.root / 'local-appdata'
@@ -250,7 +250,11 @@ class DataPathTests(unittest.TestCase):
         from ddm import web_login
         with patch.object(config, 'DATA_ROOT', str(self.target)), patch.object(web_login, '_profile', None), patch.object(web_login, 'QWebEngineProfile') as profile:
             web_login._shared_profile()
-            profile.return_value.setCachePath.assert_called_once_with(str(self.target / 'cache/web-login'))
+            if sys.platform == 'darwin':
+                profile.return_value.setCachePath.assert_not_called()
+                profile.return_value.setHttpCacheType.assert_called_once_with(profile.MemoryHttpCache)
+            else:
+                profile.return_value.setCachePath.assert_called_once_with(str(self.target / 'cache/web-login'))
 
     def test_plugin_installs_and_updates_record_only_package_files(self):
         from ddm.plugins import PluginManager, PLUGIN_INVENTORY

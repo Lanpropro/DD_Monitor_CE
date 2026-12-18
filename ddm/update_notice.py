@@ -253,7 +253,7 @@ class UpdateNotice(QFrame):
         height = self.layout().totalHeightForWidth(width)
         if height < 0:
             height = self.layout().totalSizeHint().height()
-        height = max(76, height)
+        height = max(76, height, self.layout().totalSizeHint().height())
         if details_visible:
             margins = self.layout().contentsMargins()
             document = self.details.document()
@@ -479,6 +479,8 @@ class UpdateNotice(QFrame):
                 _repolish(button)
             button.setEnabled(entry.get('enabled', True))
             button.setToolTip(entry.get('hint', ''))
+            if not button.property('phase'):
+                button.setText(entry.get('action', '下载更新'))
         self._layout_update_rows([entry['key'] for entry in entries])
         if self._detail_entries != entries:
             self._detail_entries = list(entries)
@@ -497,7 +499,10 @@ class UpdateNotice(QFrame):
             _repolish(self.title)
         if entries:
             self.title.setText(entries[0]['title'] + ' 可更新' if single else f'有 {len(entries)} 项更新')
-        self.description.setText('下载完成后可选择重启。')
+        source = any(entry.get('source_only') for entry in entries)
+        self.description.setText('源码版本请查看发布说明，再通过 Git 更新。' if source else '下载完成后可选择重启。')
+        if source:
+            self.action.setText('查看更新')
         self._resize_to_content()
         self.reposition()
 

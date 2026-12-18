@@ -507,8 +507,8 @@ class FollowImportUITests(unittest.TestCase):
                         rect = button.rect().translated(button.mapTo(tabs, QPoint()))
                         self.assertTrue(tabs.rect().contains(rect), (width, rect, tabs.rect()))
             self.assertTrue(dialog.windowFlags() & Qt.FramelessWindowHint)
-            self.assertEqual(dialog.testAttribute(Qt.WA_TranslucentBackground), sys.platform != 'win32')
-            if sys.platform == 'win32':
+            self.assertEqual(dialog.testAttribute(Qt.WA_TranslucentBackground), sys.platform not in ('win32', 'darwin'))
+            if sys.platform in ('win32', 'darwin'):
                 native_corners = getattr(dialog, '_native_corners', False)
                 self.assertEqual(dialog.mask().isEmpty(), native_corners)
                 if not native_corners:

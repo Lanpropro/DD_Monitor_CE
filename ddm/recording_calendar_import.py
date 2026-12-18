@@ -13,7 +13,7 @@ from . import theme
 from .recording_calendar import CalendarEntry, extract_calendar, next_monday
 from .recording_calendar_image import CALENDAR_IMAGE_FILTER, CalendarImageLoader, dropped_calendar_image
 from .ui import ActionButton, HintLabel, NavigationButton, SelectControl
-from .windows_calendar_ocr import calendar_ocr_command
+from .platforms.calendar_ocr import calendar_ocr_command
 
 
 class _CalendarDropButton(ActionButton):
@@ -170,8 +170,14 @@ class RecordingCalendarImport(QWidget):
         self._update_preview(False)
         self.drop_area.hide()
         self.preview_box.show()
-        self._status('正在使用本机 Windows OCR 识别周表…')
-        program, arguments, environment = calendar_ocr_command(path)
+        self._status('正在使用本机文字识别读取周表…')
+        try:
+            program, arguments, environment = calendar_ocr_command(path)
+        except OSError as error:
+            self.image_file = None
+            self._status(f'{error}，可以手动补录。')
+            self.review.show()
+            return
         self.process.setProcessEnvironment(environment)
         self.timeout.start()
         self.process.start(program, arguments)
@@ -291,7 +297,7 @@ class RecordingCalendarImport(QWidget):
         if error == QProcess.FailedToStart:
             self.timeout.stop()
             self.image_file = None
-            self._status('无法启动 Windows OCR，可以手动补录。')
+            self._status('无法启动本机文字识别，可以手动补录。')
             self.review.show()
 
     def _recognized(self, code, _status):
@@ -302,7 +308,9 @@ class RecordingCalendarImport(QWidget):
         except (UnicodeError, ValueError):
             result = {}
         if result.get('error') == 'language':
-            result_hint = '当前 Windows 没有可用的 OCR 语言包，可以手动补录。'
+            result_hint = '当前系统没有可用的文字识别语言包，可以手动补录。'
+        elif result.get('error') == 'dependency':
+            result_hint = '缺少本机文字识别依赖，请重新运行安装脚本，也可以手动补录。'
         elif 'passes' not in result:
             result_hint = '无法识别此图片，可以更换图片或手动补录。'
         else:

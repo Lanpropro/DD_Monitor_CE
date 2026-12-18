@@ -102,6 +102,7 @@ class RecordingSettingsPage(QWidget):
         encoder_options = {
             'auto': ('自动', '优先使用可用的显卡编码器。不可用或编码失败时回退 CPU。'),
             'cpu': ('CPU', '使用 libx264 软件编码，兼容性最好。'),
+            'videotoolbox': ('Apple VideoToolbox', '使用 Mac 的硬件 H.264 编码。不可用或编码失败时回退 CPU。'),
             'nvenc': ('NVIDIA NVENC', '使用支持 NVENC 的 NVIDIA 显卡编码。不可用时回退 CPU。'),
             'qsv': ('Intel QSV', '使用 Intel Quick Sync 硬件编码。不可用时回退 CPU。'),
             'amf': ('AMD AMF', '使用支持 AMF 的 AMD 显卡编码。不可用时回退 CPU。'),

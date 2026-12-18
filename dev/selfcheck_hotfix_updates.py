@@ -28,6 +28,10 @@ def manifest(number=1, version='0.7.1', tag=None):
 
 
 class HotfixTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise the Windows feed contract even when this check runs on Mac.
+        self.enterContext(patch("ddm.platforms.runtime.native_app_updates_supported", return_value=True))
+
     def check(self, entry, current='0.7.1', number=0):
         with patch.object(online, 'latest_manifest', return_value=entry), \
                 patch.object(online, 'release_notes', return_value='Published notes'):

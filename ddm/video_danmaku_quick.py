@@ -1,5 +1,6 @@
 """Experimental shared Qt Quick texture layer for native video danmaku."""
 import os
+import sys
 import threading
 import time
 from shiboken6 import isValid
@@ -34,6 +35,10 @@ def _native_occluder(layer, widget):
 
 def _stack_below(window, anchors):
     """Leave an owned overlay behind the lowest of its native occluders."""
+    if sys.platform != "win32" or QApplication.platformName() != "windows":
+        for anchor in anchors:
+            anchor.raise_()
+        return bool(anchors)
     import ctypes
     from ctypes import wintypes
 
@@ -439,6 +444,8 @@ class QuickDanmakuLayer(QObject):
         return component
 
     def _set_layered(self):
+        if sys.platform != "win32" or QApplication.platformName() != "windows":
+            return  # Qt WindowTransparentForInput and the alpha surface are sufficient.
         import ctypes
         from ctypes import wintypes
 

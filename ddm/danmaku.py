@@ -15,6 +15,7 @@ import time
 
 from PySide6.QtCore import QThread, Signal
 
+from .platforms.network import tls_context
 from . import bili
 from . import config as config_module
 from .bili_request_policy import RequestPaused, policy
@@ -94,6 +95,7 @@ class DanmakuClient(QThread):
                 cookies[name]["domain"] = "bilibili.com"
             async with aiohttp.ClientSession(
                     headers=bili.HEADERS,
+                    connector=aiohttp.TCPConnector(ssl=tls_context()),
                     timeout=aiohttp.ClientTimeout(total=None, connect=15)) as session:
                 session.cookie_jar.update_cookies(cookies)
                 try:

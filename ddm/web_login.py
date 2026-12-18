@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from . import bili
 from . import config
@@ -24,8 +24,12 @@ def _log(message: str) -> None:
 def _shared_profile() -> QWebEngineProfile:
     global _profile
     if _profile is None:
-        _profile = QWebEngineProfile(PROFILE_NAME)
-        _profile.setCachePath(str(Path(config.data_root()) / 'cache' / 'web-login'))
+        if sys.platform == 'darwin':
+            _profile = QWebEngineProfile(QApplication.instance())
+            _profile.setHttpCacheType(QWebEngineProfile.MemoryHttpCache)
+        else:
+            _profile = QWebEngineProfile(PROFILE_NAME)
+            _profile.setCachePath(str(Path(config.data_root()) / 'cache' / 'web-login'))
     from .cache_cleanup import complete_http_clear, http_request
     root = config.data_root()
     token = http_request(root)
@@ -59,6 +63,9 @@ class WebLoginWindow(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        if sys.platform == "darwin":
+            from .platforms.qt_browser_lifetime import protect_browser
+            protect_browser(self)
         self.setWindowTitle("账号密码登录 B 站")
         self.resize(980, 640)
         self.sessdata = ""

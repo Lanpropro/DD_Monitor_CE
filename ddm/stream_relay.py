@@ -2,6 +2,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 import subprocess
+from .platforms.processes import popen
 import threading
 import uuid
 
@@ -67,7 +68,7 @@ class StreamRelay:
                         self.send_error(404)
                         return
                     try:
-                        process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                        process = popen(command, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
                     except OSError:

@@ -52,6 +52,13 @@ def release_notes(client, release_version, release_tag=None):
 
 
 def app_release(client, current_version, current_revision=0):
+    from .platforms.runtime import native_app_updates_supported
+    if not native_app_updates_supported():
+        import sys
+        if sys.platform == 'darwin':
+            from .platforms.source_updates import latest_release
+            return latest_release(client, current_version, current_revision)
+        return None
     from . import online as api
     current = update_key(current_version, current_revision)
     try:

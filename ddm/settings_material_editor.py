@@ -90,7 +90,7 @@ class SettingsMaterialEditor(SettingsSurface):
             slider.setEnabled(self.controls['settings_glass_enabled'].isChecked())
             label.setEnabled(slider.isEnabled())
         from .settings_backdrop import blur_available
-        hint = ('系统实时模糊的程度由 Windows 控制。' if blur_available()
+        hint = ('系统实时模糊的程度由操作系统控制。' if blur_available()
                 else '当前平台不支持系统模糊。设置窗口、公告详情和直播流信息使用纯色底板。')
         self.glass_heading.setToolTip(hint)
         self.glass_parameters.setToolTip(hint)

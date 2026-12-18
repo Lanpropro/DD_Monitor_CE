@@ -150,6 +150,8 @@ class VideoSurface(QFrame):
 
     def exposed_player_rect(self):
         """Opaque libmpv client pixels, relative to the Qt surface in logical coordinates."""
+        if sys.platform != "win32" or QApplication.platformName() != "windows":
+            return self.rect() if self.isVisible() else QRect()
         root = wintypes.HWND(int(self.internalWinId()))
         output = wintypes.HWND(self._mpv_output)
         if not root or not output:

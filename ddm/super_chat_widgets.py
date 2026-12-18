@@ -1,6 +1,6 @@
 """Super Chat cards and stacks inside chat panes; state stays with each Qt widget."""
 from PySide6.QtCore import QEvent, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QTextOption
+from PySide6.QtGui import QColor, QFont, QPainter, QTextOption
 from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QTextBrowser, QVBoxLayout, QWidget
 from . import motion, theme
 from .super_chat_model import SC_CONTENT_COLOR, SC_PRICE_COLOR, SC_USER_COLOR, format_price, format_remaining, order_super_chats, remaining_seconds, super_chat_palette
@@ -147,7 +147,7 @@ class SuperChatCard(QFrame):
             f"QFrame#SuperChatCard QLabel#SuperChatName {{color:{header_text};font-size:{max(12, round(13 * self._scale))}px;}}"
             f"QFrame#SuperChatCard QLabel#SuperChatPrice {{color:{SC_PRICE_COLOR};font-size:{round((13 if self._collapsed else 15) * self._scale)}px;}}"
             f"QFrame#SuperChatCard QLabel#SuperChatTime {{font-size:{max(11, round(11 * self._scale))}px;color:{header_text};}}"
-            f"QFrame#SuperChatCard QTextBrowser#SuperChatMessage {{background:transparent;border:0;padding:0;color:{SC_CONTENT_COLOR};font-size:{max(1, round(14 * self._scale))}px;}}")
+            f"QFrame#SuperChatCard QTextBrowser#SuperChatMessage {{font-family:'{theme.FONT_DEFAULT}';background:transparent;border:0;padding:0;color:{SC_CONTENT_COLOR};font-size:{max(1, round(14 * self._scale))}px;}}")
 
     def _refresh_avatar(self):
         self.avatar.update()
@@ -172,6 +172,10 @@ class SuperChatCard(QFrame):
         self.header.layout().setSpacing(round(6 * scale))
         self.avatar.setFixedSize(round((24 if collapsed else 36) * scale), round((24 if collapsed else 36) * scale))
         self.close_button.setFixedSize(round(20 * scale), round(20 * scale))
+        font = QFont(theme.FONT_DEFAULT)
+        font.setPixelSize(max(1, round(14 * scale)))
+        self.message.setFont(font)
+        self.message.document().setDefaultFont(font)
         padding = sc_body_padding(scale)
         self.message.setViewportMargins(round(11 * scale), padding, round(11 * scale), padding)
         self.message.setVisible(not collapsed)

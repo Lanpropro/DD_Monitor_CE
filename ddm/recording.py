@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+from .platforms.processes import popen
 import sys
 import time
 import uuid
@@ -219,7 +220,7 @@ class RecordingManager(QObject):
         log_path = parts_dir / f"{safe_name(session.name)}_{nonce}.log"
         session.log_path = log_path
         with log_path.open("wb") as log:
-            session.process = subprocess.Popen(command, stdin=subprocess.PIPE,
+            session.process = popen(command, stdin=subprocess.PIPE,
                                                stdout=subprocess.DEVNULL, stderr=log,
                                                creationflags=_FFMPEG_FLAGS)
         _adopt_process(session.process)

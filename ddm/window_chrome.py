@@ -24,8 +24,8 @@ class WindowTitleBar(SettingsTitleBar):
         self.row.setStretch(0, 1)
         self.row.setStretch(1, 0)
         self.breadcrumb.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.breadcrumb.setText(window.windowTitle())
-        window.windowTitleChanged.connect(self.breadcrumb.setText)
+        self.breadcrumb.setText(window.property('appDialogTitle') or window.windowTitle())
+        window.windowTitleChanged.connect(lambda title: self.breadcrumb.setText(window.property('appDialogTitle') or title))
         flags = window.windowFlags()
         self.maximize = None
         if flags & Qt.WindowMinimizeButtonHint:

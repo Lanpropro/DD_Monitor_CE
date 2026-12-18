@@ -695,6 +695,17 @@
 - `tools/diagnostics/CommandLine.cs`
 - `tools/native_diagnostics/capture.cpp`
 
+- `run.command`
+- `dev/selfcheck_platforms.py`
+- `docs/architecture/platform-compatibility.md`
+
+- `setup-macos.command`
+- `dev/check_macos_playback.py`
+- `docs/development/macos.md`
+
+- `dev/check_macos_features.py`
+- `docs/development/macos-verification.md`
+
 ## 仅本机存在的其他资料
 
 此处只列目录和文件入口，不展开真实配置、账号、缓存、录制内容或临时依赖。

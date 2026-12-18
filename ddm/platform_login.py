@@ -1,5 +1,6 @@
 """平台关注导入：官方网页登录、隔离 Cookie 和可取消的后台分页。"""
 import os
+import sys
 import json
 import threading
 import time
@@ -28,6 +29,9 @@ class PlatformFollowDialog(QDialog):
     def __init__(self, platform, parent=None, *, login_only=False, embedded=False, owner=None,
                  defer_login=False):
         super().__init__(parent)
+        if sys.platform == "darwin":
+            from .platforms.qt_browser_lifetime import protect_browser
+            protect_browser(self)
         if embedded:
             # 在浏览器创建前设为子控件，避免图形控件随独立窗口迁移。
             self.setWindowFlags(Qt.Widget)

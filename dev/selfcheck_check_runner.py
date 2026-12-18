@@ -466,7 +466,7 @@ if __name__ == '__main__':
         self.assertIn('*.cmd text eol=crlf', (runner.ROOT / '.gitattributes').read_text())
 
     def test_every_tracked_check_has_a_topic_index(self):
-        tracked = subprocess.check_output(['git', 'ls-files', 'dev'], cwd=runner.ROOT, text=True).splitlines()
+        tracked = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard', 'dev'], cwd=runner.ROOT, text=True).splitlines()
         checks = {Path(path).name for path in tracked if Path(path).name.startswith(('selfcheck_', 'check_'))
                   and path.endswith('.py')}
         index = (runner.ROOT / 'dev/checks/README.md').read_text(encoding='utf-8')

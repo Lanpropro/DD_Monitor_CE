@@ -14,7 +14,7 @@ class ReleaseStartupTests(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.program = self.root / 'work' / 'release-builds' / 'v1.1.1' / probe.DISPLAY_NAME
         (self.program / '_internal').mkdir(parents=True)
         self.exe = self.program / (probe.DISPLAY_NAME + '.exe')

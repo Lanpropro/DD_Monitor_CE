@@ -59,15 +59,7 @@ def live_notice_action(parent):
     return '放入画面墙'
 
 
-def reveal_file(path):
-    path = Path(path)
-    if sys.platform == 'win32' and path.is_file():
-        try:
-            subprocess.Popen(['explorer.exe', '/select,', str(path)])
-            return
-        except OSError:
-            pass
-    QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+from .platforms.files import reveal_file
 
 
 @dataclass(eq=False)
@@ -366,7 +358,7 @@ class NotificationCenter(QFrame):
         labels.addWidget(title)
         self.summary = QLabel()
         self.summary.setObjectName('NotificationSummary')
-        self.summary.setWordWrap(True)
+        self.summary.setWordWrap(False)
         labels.addWidget(self.summary)
         heading.addLayout(labels, 1)
         self.clear_button = NavigationButton('清空通知', 'clear', self.heading)

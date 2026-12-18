@@ -131,7 +131,7 @@ class RoomStatusTests(unittest.TestCase):
         self.assertEqual(poller.kwargs['platforms'], host.plugins.platforms)
         host._on_status_updated.side_effect = host.room_status.apply_status
         both = {'room_id': '1001', 'uname': '同时录制', 'title': '今晚的直播 <上半场>'}
-        with patch('ddm.windows_recording_notifications.send_recording_notification') as send:
+        with patch('ddm.recording_notifications.send_recording_notification') as send:
             # Initial status and unknown offline results must not replay an opening alert.
             poller.updated.emit({'fixture:2': {'live': True}, '1001': {'live': False}})
             poller.finish()

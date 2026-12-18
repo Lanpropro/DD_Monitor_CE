@@ -1,5 +1,5 @@
 """Layout presets and saved room combinations in one anchored popup."""
-from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetrics, QIcon, QWindow
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QScrollArea, QSizePolicy, QStyle,
@@ -114,6 +114,9 @@ class LayoutPicker(QFrame):
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setWidgetResizable(True)
+        self._reflow_timer = QTimer(self, singleShot=True)
+        self._reflow_timer.timeout.connect(self._reflow)
+        self.scroll.viewport().installEventFilter(self)
         board = QWidget()
         board.setObjectName('LayoutPresetBoard')
         board_layout = QVBoxLayout(board)
@@ -219,7 +222,9 @@ class LayoutPicker(QFrame):
 
     def _reflow(self):
         margins = self.layout().contentsMargins()
-        width = self.width() - margins.left() - margins.right() - self.style().pixelMetric(QStyle.PM_ScrollBarExtent)
+        width = max(1, min(self.scroll.viewport().width(),
+                           self.width() - margins.left() - margins.right()
+                           - self.style().pixelMetric(QStyle.PM_ScrollBarExtent)))
         spacing = self._grid.spacing()
         cards = self._cards[self._group]
         portrait = self._group == self._portrait_group
@@ -236,6 +241,7 @@ class LayoutPicker(QFrame):
             card.setFixedSize(cell_width, height)
         arrangement = self._group, columns
         if arrangement == self._grid_arrangement:
+            self._fit_board()
             return
         self._grid_arrangement = arrangement
         while self._grid.count():
@@ -257,6 +263,15 @@ class LayoutPicker(QFrame):
             column += 1
             if column == columns:
                 row, column = row + 1, 0
+
+        self._fit_board()
+
+    def _fit_board(self):
+        board = self.scroll.widget()
+        board.layout().invalidate()
+        board.layout().activate()
+        board.resize(self.scroll.viewport().width(), board.height())
+        self._grid.activate()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -304,6 +319,8 @@ class LayoutPicker(QFrame):
     def showEvent(self, event):
         super().showEvent(event)
         QApplication.instance().installEventFilter(self)
+        self.layout().activate()
+        self._reflow()
 
     def hideEvent(self, event):
         self._hide_card_actions()
@@ -316,6 +333,8 @@ class LayoutPicker(QFrame):
         super().hideEvent(event)
 
     def eventFilter(self, watched, event):
+        if watched is self.scroll.viewport() and event.type() == QEvent.Resize:
+            self._reflow_timer.start(0)
         if event.type() in (QEvent.MouseButtonPress, QEvent.NonClientAreaMouseButtonPress):
             # A popup grab can deliver clicks outside its bounds to the picker itself.
             if (self._resize_gesture is None

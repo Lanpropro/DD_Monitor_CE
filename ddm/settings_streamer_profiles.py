@@ -179,11 +179,11 @@ class StreamerProfileCard(QFrame):
             'monitor_live', dict.fromkeys(self.editing_rooms, enabled)))
         playback_form.addRow('监控开播状态', self.monitor_live)
         playback_form.labelForField(self.monitor_live).setMinimumHeight(theme.CONTROL_HEIGHT)
-        self.live_notice = ToggleSwitch('开播时发送 Windows 通知')
+        self.live_notice = ToggleSwitch('开播时发送 系统通知')
         self.live_notice.setToolTip('应用内开播提醒跟随「设置 → 通知」。')
         self.live_notice.toggled.connect(lambda enabled: page.edit(
             'windows_live_notice', dict.fromkeys(self.editing_rooms, True if enabled else None)))
-        playback_form.addRow('开播时发送 Windows 通知', self.live_notice)
+        playback_form.addRow('开播时发送 系统通知', self.live_notice)
         playback_form.addRow(QLabel('播放偏好', objectName='SettingsSectionTitle'))
         capture_form.addRow(QLabel('自动录制', objectName='SettingsSectionTitle'))
         self.auto_record = SelectControl()
@@ -206,12 +206,12 @@ class StreamerProfileCard(QFrame):
         capture_form.labelForField(recording_strategy).setBuddy(self.auto_record)
         self.schedule_hint = QLabel(objectName='SettingsHint')
         self.schedule_hint.setWordWrap(True)
-        self.windows_notice = ToggleSwitch('录制时发送 Windows 通知')
+        self.windows_notice = ToggleSwitch('录制时发送 系统通知')
         self.windows_notice.setToolTip('自动开录、确认下播或计划结束时通知。')
         self.windows_notice.setAccessibleDescription(self.windows_notice.toolTip())
         self.windows_notice.toggled.connect(lambda enabled: page.edit(
             'windows_recording_notice', dict.fromkeys(self.editing_rooms, True if enabled else None)))
-        capture_form.addRow('录制时发送 Windows 通知', self.windows_notice)
+        capture_form.addRow('录制时发送 系统通知', self.windows_notice)
         capture_form.addRow(self.schedule_hint)
         self.playback, self.recording = SelectControl(), SelectControl()
         for key, label, control, form in (('playback', '默认播放画质', self.playback, playback_form),
@@ -364,8 +364,8 @@ class StreamerProfileCard(QFrame):
             if enabled)
         for indicator, hint in (
                 (self.auto_record_summary, self.auto_record_summary.text()),
-                (self.windows_notice_summary, f'Windows 通知 · {notice_events}' if windows_active
-                 else f'Windows 通知未生效 · {notice_events}'),
+                (self.windows_notice_summary, f'系统通知 · {notice_events}' if windows_active
+                 else f'系统通知未生效 · {notice_events}'),
                 (self.mode_summary_icon, f'自动录制方式 · {mode_hint}'),
                 (self.mode_summary_value, f'自动录制方式 · {mode_hint}')):
             indicator.setAccessibleName(hint)
