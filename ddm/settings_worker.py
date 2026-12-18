@@ -9,6 +9,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 
 def run_worker():
+    from .platforms.runtime import prepare_gui_runtime
+    prepare_gui_runtime()
     check_evidence = None
     if os.environ.get('DDM_CHECK_EVIDENCE_DIR'):
         from .check_diagnostics import start

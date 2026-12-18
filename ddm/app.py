@@ -1763,6 +1763,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     except Exception:  # noqa: BLE001
         pass
     app = QApplication(argv)
+    from .platforms.runtime import prepare_mpv_runtime
+    prepare_mpv_runtime()
     guide_accept = not getattr(sys, 'frozen', False) and '--guide-accept' in argv
     if guide_accept:
         from PySide6.QtCore import QLockFile

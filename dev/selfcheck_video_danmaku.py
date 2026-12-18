@@ -727,7 +727,7 @@ def check_fonts(app):
     assert QFontInfo(font).family() == family, "必须使用真实字体，不能回退系统字体"
     raw = QRawFont.fromFont(font)
     assert all(raw.supportsCharacter(ord(char)) for char in "弹幕测试简體中文ABC123")
-    assert theme.FONT_DEFAULT == "Microsoft YaHei UI", "不修改界面默认字体"
+    assert theme.FONT_DEFAULT == ("PingFang SC" if sys.platform == "darwin" else "Microsoft YaHei UI"), "保留平台默认界面字体"
 
     for settings in ({}, dict(config.DEFAULT_SETTINGS)):
         page = DanmakuSettingsPage(settings)

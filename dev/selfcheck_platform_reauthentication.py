@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -35,18 +36,19 @@ def check_windows_browser_input(dialog):
         QTest.qWait(25)
     assert browser.title() == 'ready', "The local browser fixture must load"
     point = browser.mapTo(dialog, QPoint(36, 36))
-    user32 = ctypes.windll.user32
-    user32.WindowFromPoint.argtypes = [wintypes.POINT]
-    user32.WindowFromPoint.restype = wintypes.HWND
-    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
-    user32.GetAncestor.restype = wintypes.HWND
-    hwnd = wintypes.HWND(int(dialog.winId()))
-    rect = wintypes.RECT()
-    assert user32.GetWindowRect(hwnd, ctypes.byref(rect))
-    scale = dialog.devicePixelRatioF()
-    hit = user32.WindowFromPoint(wintypes.POINT(rect.left + round(point.x() * scale),
-                                               rect.top + round(point.y() * scale)))
-    assert user32.GetAncestor(hit, 2) == hwnd.value, "Windows must hit the account window over the browser"
+    if QApplication.platformName() == 'windows':
+        user32 = ctypes.windll.user32
+        user32.WindowFromPoint.argtypes = [wintypes.POINT]
+        user32.WindowFromPoint.restype = wintypes.HWND
+        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.GetAncestor.restype = wintypes.HWND
+        hwnd = wintypes.HWND(int(dialog.winId()))
+        rect = wintypes.RECT()
+        assert user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        scale = dialog.devicePixelRatioF()
+        hit = user32.WindowFromPoint(wintypes.POINT(rect.left + round(point.x() * scale),
+                                                   rect.top + round(point.y() * scale)))
+        assert user32.GetAncestor(hit, 2) == hwnd.value, "Windows must hit the account window over the browser"
     QTest.mouseClick(dialog.windowHandle(), Qt.LeftButton, Qt.NoModifier, point)
     for _ in range(20):
         if browser.title() == 'focused':
@@ -62,7 +64,7 @@ def check_windows_browser_input(dialog):
             break
         QTest.qWait(25)
     assert browser.title() == 'dropped', "The HTML input must receive press, drag and release"
-    print(f"PASS: Windows hit, click and drag (import_follows={dialog.import_follows})")
+    print(f"PASS: native browser click and drag (import_follows={dialog.import_follows})")
 
 
 def main():
@@ -141,6 +143,7 @@ def main():
                 if app.platformName() == "windows":
                     assert not login.testAttribute(Qt.WA_TranslucentBackground)
                     assert login.mask().isEmpty() == getattr(login, "_native_corners", False)
+                if app.platformName() in ("windows", "cocoa"):
                     check_windows_browser_input(login)
                 overflow = next(kind for kind in providers if picker.actions[kind].isVisible())
                 picker.actions[overflow].trigger()
@@ -166,11 +169,33 @@ def main():
             finally:
                 follow_import.reject()
                 follow_import.deleteLater()
+        if sys.platform == 'darwin':
+            from PySide6.QtCore import QUrl
+            from ddm.web_login import WebLoginWindow
+            with patch.object(WebLoginWindow, '_reload', lambda page: page.browser.load(QUrl('about:blank'))):
+                website = WebLoginWindow(owner)
+                try:
+                    assert website._profile.isOffTheRecord(), 'Mac website cookies must stay in memory'
+                    website.show()
+                    QTest.qWait(80)
+                    assert website.reload_button.isEnabled()
+                finally:
+                    website.reject()
+                    website.deleteLater()
     finally:
         owner.close(); app.processEvents()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        if sys.platform == 'darwin':
+            QTest.qWait(100)
+            from ddm.platforms.qt_browser_lifetime import _gate
+            assert _gate.count == 0 and not _gate.suspended
+            assert _gate.observers(), 'Application filters must be restored after the browser closes'
     print("PASS: embedded login loads after mounting; force reauthentication resets only the target")
 
 
 if __name__ == "__main__":
-    main()
+    with tempfile.TemporaryDirectory(prefix="ddm-reauth-") as directory, \
+            patch("ddm.config.DATA_ROOT", directory), \
+            patch("ddm.plugins.DEFAULT_PLUGINS_DIR", str(Path(directory) / "plugins")), \
+            patch("ddm.images.REPO", directory):
+        main()

@@ -1,5 +1,7 @@
 # 运行这个程序需要的包
-PySide6==6.11.2
+PySide6==6.11.2; sys_platform != "darwin"
+# PYSIDE-3409 / PYSIDE-3469: browser and layout lifetime fixes
+PySide6==6.12.1; sys_platform == "darwin"
 python-mpv==1.0.8
 # 验证插件商店的 Ed25519 目录签名
 pycryptodome>=3.23,<4
@@ -16,3 +18,10 @@ av>=17.1,<18
 # 自动对齐使用批量图像比较，避免 Python 循环阻塞播放
 numpy>=2.2,<3
 opencv-python-headless==4.13.0.92
+
+# macOS 登录密钥使用系统钥匙串，不落盘明文
+keyring>=25,<26; sys_platform == "darwin"
+
+# macOS 周表图片识别使用本机 Vision，在独立进程执行
+pyobjc-framework-Vision>=12.2,<13; sys_platform == "darwin"
+pyobjc-framework-UserNotifications>=12.2,<14; sys_platform == "darwin"

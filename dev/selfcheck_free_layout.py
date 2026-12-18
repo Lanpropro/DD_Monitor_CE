@@ -1181,7 +1181,7 @@ class PlaybackWallTests(unittest.TestCase):
     def test_portrait_single_pane_preview_matches_first_sidebar_collapse(self):
         w = self.host(1, '2x2')
         w.resize(910, 1455)
-        w._build_arrangement('portrait')
+        w.window_layout.apply_orientation('portrait')
         e = self.start_drawing(w)
         pane = Pane('画面', 1, (0, 0, 350, 220))
         e.commit_edit([pane], 0)

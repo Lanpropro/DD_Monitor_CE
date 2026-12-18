@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 import aiohttp
 from PySide6.QtCore import QThread, Signal
 
+from .platforms.network import tls_context
 from .live_danmaku_protocol import (MAX_PACKET, douyu_packet, douyu_messages, tars_int, tars_bytes, tars_fields, huya_events, varint, proto_field, proto_fields, proto_first, douyin_events, douyin_signature)
 DOUYU_HEARTBEAT = 20.0
 DOUYU_RECEIVE_TIMEOUT = 45.0
@@ -88,6 +89,7 @@ class LiveDanmakuClient(QThread):
             self._connected = False
             try:
                 async with aiohttp.ClientSession(headers={"User-Agent": USER_AGENT},
+                        connector=aiohttp.TCPConnector(ssl=tls_context()),
                         timeout=aiohttp.ClientTimeout(total=12, connect=5)) as session:
                     if self.platform.kind == "douyu":
                         await self._douyu(retries)

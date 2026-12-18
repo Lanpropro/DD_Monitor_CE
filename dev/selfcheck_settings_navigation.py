@@ -652,7 +652,7 @@ class SettingsNavigationTests(unittest.TestCase):
             page = dialog._loaded_pages[streamer]
             card = page.cards[('1001',)]
             self.assertEqual(card.windows_notice.isEnabled(), first == notifications)
-            self.assertEqual(page.windows_notice_hint.text(), '在「通知」开启 Windows 通知。')
+            self.assertEqual(page.windows_notice_hint.text(), '在「通知」开启 系统通知。')
             self.assertEqual(page.windows_notice_hint.isHidden(), first == notifications)
             self.assertEqual(card.mode_summary_value.text(), '切片')
             self.assertFalse(card.auto_record_summary.isHidden())
@@ -987,8 +987,8 @@ class SettingsNavigationTests(unittest.TestCase):
             if columns == 2:
                 self.assertEqual(live_label.mapTo(card.details, live_label.rect().center()).y(),
                                  recording_label.mapTo(card.details, recording_label.rect().center()).y())
-            self.assertEqual(live_label.text(), '开播时发送 Windows 通知')
-            self.assertEqual(recording_label.text(), '录制时发送 Windows 通知')
+            self.assertEqual(live_label.text(), '开播时发送 系统通知')
+            self.assertEqual(recording_label.text(), '录制时发送 系统通知')
             self.assertLess(strategy.y(), card.windows_notice.y())
             self.assertLess(card.windows_notice.y(), card.recording.y())
             for control in capture_fields:

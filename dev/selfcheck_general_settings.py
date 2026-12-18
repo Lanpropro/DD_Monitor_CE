@@ -376,7 +376,7 @@ def check_keep_screen_awake(app):
         dialog.auto_save.start()
         page = dialog.general_page
         toggle = page._checks[key]
-        assert toggle.isEnabled() == (sys.platform == 'win32')
+        assert toggle.isEnabled() == (sys.platform in ('win32', 'darwin'))
         assert not toggle.isChecked()
         toggle.setChecked(True)
         dialog.auto_save.flush()
@@ -501,7 +501,12 @@ def check_settings_lifetime(app):
 
 
 def check_codecs(app):
-    expected = ("auto", "d3d11va-copy", "none", "d3d11va", "dxva2")
+    expected = {
+        "win32": ("auto", "d3d11va-copy", "none", "d3d11va", "dxva2"),
+        "darwin": ("auto", "videotoolbox-copy", "none", "videotoolbox"),
+    }.get(sys.platform, ("auto", "none"))
+    hardware = "videotoolbox" if sys.platform == "darwin" else "dxva2" if sys.platform == "win32" else "none"
+    compatibility_mode = "videotoolbox-copy" if sys.platform == "darwin" else "d3d11va-copy" if sys.platform == "win32" else "none"
     assert tuple(config.DECODE_LABELS) == expected
     assert config.DEFAULT_SETTINGS["bili_codec"] == "avc"
     assert config.codec_settings({})["bili_codec"] == "avc"
@@ -512,22 +517,22 @@ def check_codecs(app):
     assert basic.bili_codec.accessibleName() == "直播源格式"
     assert "AV1（仅B站）" in basic.bili_codec.itemText(basic.bili_codec.findData("av1"))
     assert any(label.text() == "直播源格式" for label in basic.findChildren(QLabel))
-    assert basic.decode_mode.count() == 5
-    assert tuple(basic.decode_mode.itemData(i) for i in range(5)) == expected
+    assert basic.decode_mode.count() == len(expected)
+    assert tuple(basic.decode_mode.itemData(i) for i in range(len(expected))) == expected
     assert not hasattr(basic, "advanced_decode") and not events
-    basic.decode_mode.setCurrentIndex(basic.decode_mode.findData("dxva2"))
-    assert basic.values()["decode_mode"] == "dxva2"
+    basic.decode_mode.setCurrentIndex(basic.decode_mode.findData(hardware))
+    assert basic.values()["decode_mode"] == hardware
     basic.decode_mode.setCurrentIndex(basic.decode_mode.findData("auto"))
-    assert basic.decode_mode.count() == 5 and len(events) == 2
+    assert basic.decode_mode.count() == len(expected) and len(events) == 2
     for mode in expected:
         saved = {"bili_codec": "av1", "decode_mode": mode}
         restored = CodecSettingsPanel(config.codec_settings(saved))
         assert restored.values() == saved
-        assert restored.decode_mode.count() == 5
-    inherited = CodecSettingsPanel({}, defaults={"bili_codec": "avc", "decode_mode": "dxva2"})
+        assert restored.decode_mode.count() == len(expected)
+    inherited = CodecSettingsPanel({}, defaults={"bili_codec": "avc", "decode_mode": hardware})
     inherited.changed.connect(events.append)
-    assert inherited.decode_mode.count() == 6
-    assert inherited.values() == {} and "颜色" in inherited.decode_hint.text()
+    assert inherited.decode_mode.count() == len(expected) + 1
+    assert inherited.values() == {} and inherited.decode_hint.text()
     inherited.set_defaults({"bili_codec": "av1", "decode_mode": "auto"})
     assert inherited.values() == {} and len(events) == 2
     assert "多窗" in inherited.decode_hint.text()
@@ -535,10 +540,10 @@ def check_codecs(app):
     assert config.codec_overrides({"bili_codec": "bad", "decode_mode": "none", "x": 1}) == {
         "decode_mode": "none"}
     assert config.codec_overrides(None) == {}
-    assert config.codec_overrides({"decode_mode": "d3d11va-copy"}) == {
-        "decode_mode": "d3d11va-copy"}
-    compatibility = CodecSettingsPanel({"bili_codec": "avc", "decode_mode": "d3d11va-copy"})
-    assert compatibility.values()["decode_mode"] == "d3d11va-copy"
+    assert config.codec_overrides({"decode_mode": compatibility_mode}) == {
+        "decode_mode": compatibility_mode}
+    compatibility = CodecSettingsPanel({"bili_codec": "avc", "decode_mode": compatibility_mode})
+    assert compatibility.values()["decode_mode"] == compatibility_mode
     compatibility_page = GeneralSettingsPage(compatibility.values())
     assert "兼容硬解" in compatibility_page.codec_editor.decode_control.currentText()
     panel = CodecSettingsPanel({"bili_codec": "av1", "decode_mode": "none"})
@@ -549,11 +554,11 @@ def check_codecs(app):
     with patch("ddm.dialogs.CodecSettingsDialog") as mocked:
         assert not page.codec_editor.isHidden()
         page.codec_editor.source_buttons['hevc'].click()
-        page.codec_editor.decode_control.setCurrentIndex(page.codec_editor.decode_control.findData('d3d11va'))
+        page.codec_editor.decode_control.setCurrentIndex(page.codec_editor.decode_control.findData(hardware))
         mocked.assert_not_called()
     assert not page.codec_editor.isHidden()
     assert page.values()['bili_codec'] == 'hevc'
-    assert page.values()['decode_mode'] == 'd3d11va'
+    assert page.values()['decode_mode'] == hardware
     rooms = [{"room_id": str(1001 + i), "uname": f"测试{i}", "live": True}
              for i in range(3)]
     settings = {"bili_codec": "av1", "recording_enabled": False,
@@ -595,7 +600,7 @@ def check_codecs(app):
                 player.decode_mode = "none"
                 assert "H.264" in window._codec_status(first)
                 assert "首选 HEVC" in window._codec_status(first)
-                first.codec_overrides["decode_mode"] = "d3d11va"
+                first.codec_overrides["decode_mode"] = hardware
                 assert "故障回退" in window._codec_status(first)
                 player.decode_mode = "auto"
                 first.codec_overrides["decode_mode"] = "auto"
@@ -638,14 +643,14 @@ def check_codecs(app):
                     assert [call.args[0] for call in restart.call_args_list] == [other, plugin_tile]
                     assert "AV1（仅B站）" in dialog.controls.bili_codec.itemText(0)
                     restart.reset_mock()
-                    global_dialog.return_value.settings.return_value = {"decode_mode": "dxva2"}
+                    global_dialog.return_value.settings.return_value = {"decode_mode": hardware}
                     window.open_settings()
                     assert [call.args[0] for call in restart.call_args_list] == [other, plugin_tile], \
                         "全局解码变化应影响跟随的所有平台，保留独立窗口"
                 first.set_paused(True)
                 with patch.object(window, "start_tile") as restart:
                     dialog.controls.decode_mode.setCurrentIndex(
-                        dialog.controls.decode_mode.findData("d3d11va"))
+                        dialog.controls.decode_mode.findData(hardware))
                     restart.assert_not_called()
                     assert first.codec_reconnect_pending
                     assert "恢复播放" in window._codec_status(first)

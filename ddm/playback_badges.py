@@ -174,8 +174,15 @@ class TimeBadge(_TopBadge):
         self._rebuild()
         self.update()
 
+    def _font(self):
+        font = _badge_font()
+        if sys.platform == "darwin":
+            font.setFamily("Menlo")
+            font.setFixedPitch(True)
+        return font
+
     def _rebuild(self) -> None:
-        metrics = QFontMetrics(_badge_font())
+        metrics = QFontMetrics(self._font())
         width = metrics.horizontalAdvance(self.text or "0:00:00") + 20
         self.resize(width, BADGE_HEIGHT)
         path = QPainterPath()
@@ -187,7 +194,7 @@ class TimeBadge(_TopBadge):
         painter.setRenderHint(QPainter.Antialiasing, True)
         painter.fillPath(self.badge_path, self._backing_color())
         painter.setPen(_top_badge_color(self, "#eef1f5", "#4A5565"))
-        painter.setFont(_badge_font())
+        painter.setFont(self._font())
         painter.drawText(self.rect(), int(Qt.AlignCenter), self.text)
 
     def danmaku_mask_key(self):

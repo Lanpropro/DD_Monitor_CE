@@ -1,6 +1,6 @@
 """FFmpeg 硬件编码器探测与选择。
 
-录制重编码默认优先用显卡编码器（NVENC / QSV / AMF），降低 CPU 负载。
+录制重编码默认优先用系统硬件编码器（VideoToolbox / NVENC / QSV / AMF），降低 CPU 负载。
 硬件编码要求显卡、驱动和 FFmpeg 构建同时支持，因此实际编码一帧进行探测。
 
 探测结果按 FFmpeg 可执行文件路径缓存：一次运行里每格录制都会问同一份结果，
@@ -22,16 +22,19 @@ ENCODER_CHOICES = (
     ("qsv", "Intel Quick Sync"),
     ("amf", "AMD AMF"),
 )
+if sys.platform == "darwin":
+    ENCODER_CHOICES = ENCODER_CHOICES[:2] + (("videotoolbox", "Apple VideoToolbox"),)
 
 #: 硬件方案 -> (FFmpeg 编码器名, 推荐附加参数)。
 HARDWARE_ENCODERS = {
+    "videotoolbox": ("h264_videotoolbox", ["-allow_sw", "0"]),
     "nvenc": ("h264_nvenc", ["-preset", "p5", "-tune", "hq"]),
     "qsv": ("h264_qsv", ["-preset", "medium"]),
     "amf": ("h264_amf", ["-quality", "balanced"]),
 }
 
-#: 自动模式下的尝试顺序。NVENC 覆盖率最高，排在前面。
-AUTO_ORDER = ("nvenc", "qsv", "amf")
+#: 每个系统优先探测本机硬件方案，避免尝试其他系统的驱动。
+AUTO_ORDER = ("videotoolbox",) if sys.platform == "darwin" else ("nvenc", "qsv", "amf")
 
 #: 回退方案：libx264 软件编码器。
 SOFTWARE_ENCODER = "libx264"
@@ -49,7 +52,7 @@ def _probe_one(executable: str, encoder: str) -> bool:
     """真起一次编码，退出码 0 才算这个编码器在这台机器上可用。"""
     extra = next(args for name, args in HARDWARE_ENCODERS.values() if name == encoder)
     command = [executable, "-hide_banner", "-loglevel", "error", *_PROBE_INPUT,
-               "-c:v", encoder, *extra, "-an", "-f", "null", "-"]
+               "-c:v", encoder, *extra, "-b:v", "6000k", "-an", "-f", "null", "-"]
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     try:
         result = subprocess.run(command, stdin=subprocess.DEVNULL,

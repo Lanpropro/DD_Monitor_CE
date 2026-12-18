@@ -12,7 +12,8 @@ DATA_DIRS = ('utils', 'plugins_user', 'cache', 'logs')
 
 
 def user_home():
-    return Path(os.environ.get('LOCALAPPDATA') or Path.home() / '.local/share') / 'DDMonitorCE'
+    from .platforms.runtime import user_data_home
+    return user_data_home()
 
 
 def location_file(program_root, home=None):

@@ -51,6 +51,7 @@ class Window(QObject):
         self.sidebar = sidebar
         self.wall = SimpleNamespace(tiles=[])
         self._closing = False
+        self.settings = {}
         self._poller = None
         self._refresh_queued = False
         self.plugins = SimpleNamespace(platforms={})
@@ -65,7 +66,10 @@ class Window(QObject):
 
 def has_color(button, color):
     image = button.grab().toImage()
-    return any(image.pixelColor(x, y) == QColor(color)
+    target = QColor(color)
+    return any(max(abs(image.pixelColor(x, y).red() - target.red()),
+                   abs(image.pixelColor(x, y).green() - target.green()),
+                   abs(image.pixelColor(x, y).blue() - target.blue())) <= 8
                for x in range(image.width()) for y in range(image.height()))
 
 

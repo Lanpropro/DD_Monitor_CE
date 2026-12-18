@@ -137,12 +137,16 @@ class AppUpdatePage(OnlinePage):
     def _busy(self, busy):
         self.check.setEnabled(not busy and not self.plan_path)
         self.action.setEnabled(not busy and bool(self.plan_path or self.offer)
-                               and bool(getattr(sys, 'frozen', False)))
+                               and bool(getattr(sys, 'frozen', False) or (self.offer or {}).get('source_only')))
         if busy:
             text, hint = (('正在下载…', '正在下载和校验更新包，请等待完成') if self.offer else
                           ('检查中…', '正在查询正式版本，请等待检查结果'))
         elif self.plan_path:
             text, hint = '重启并更新', '更新包已准备完成，点击保存设置并重启安装'
+        elif (self.offer or {}).get('source_only'):
+            text, hint = '查看源码更新', '打开正式发布说明；本地代码通过 Git 更新'
+        elif sys.platform == 'darwin' and not getattr(sys, 'frozen', False):
+            text, hint = '暂无源码更新' if self._checked else '请先检查更新', '查看正式版本和发布说明，通过 Git 更新源码'
         elif not getattr(sys, 'frozen', False):
             text, hint = '仅 EXE 版可更新', '当前为源码运行，请通过仓库更新源码'
         elif self.offer:
@@ -216,10 +220,15 @@ class AppUpdatePage(OnlinePage):
         else:
             self.show_current_notes()
         self.status.setText('发现新版 ' + release_label(offer) if offer else '当前已是最新正式版本。')
-        if offer and not getattr(sys, 'frozen', False):
+        if offer and offer.get('source_only'):
+            self.status.setText('发现新版 ' + release_label(offer) + '；查看发布说明后通过 Git 更新本地源码。')
+        elif offer and not getattr(sys, 'frozen', False):
             self.status.setText('发现新版 ' + release_label(offer) + '；源码版请从仓库更新，EXE 版可自动安装。')
 
     def download_update(self):
+        if not self.jobs and not self.stopping and (self.offer or {}).get('source_only'):
+            QDesktopServices.openUrl(QUrl(self.offer['release_url']))
+            return
         if self.jobs or self.stopping or not getattr(sys, 'frozen', False):
             return
         if self.plan_path:

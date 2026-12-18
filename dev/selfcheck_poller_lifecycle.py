@@ -46,6 +46,7 @@ class Window(QObject):
     def __init__(self):
         super().__init__()
         self._closing = False
+        self.settings = {}
         self._stats_poller = None
         self._poller = None
         self._refresh_queued = False

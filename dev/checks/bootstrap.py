@@ -47,6 +47,8 @@ def main():
     path = Path(sys.argv.pop(1)).resolve()
     sys.argv[0] = str(path)
     sys.path[:0] = [str(path.parent), str(Path(__file__).resolve().parents[2])]
+    from ddm.platforms.runtime import prepare_gui_runtime
+    prepare_gui_runtime()
     from ddm.check_diagnostics import start
     evidence = start(path.name)
     native_stack = evidence.native_stack if evidence is not None else install_native_stack()

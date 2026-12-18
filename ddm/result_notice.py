@@ -46,14 +46,8 @@ class ResultNotice(UpdateNotice):
         self._motion.finished.connect(self._live_timer.stop)
 
     def _open_file_location(self):
-        path = Path(self._file_path)
-        if sys.platform == 'win32' and path.is_file():
-            try:
-                subprocess.Popen(['explorer.exe', '/select,', str(path)])
-                return
-            except OSError:
-                pass
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+        from .platforms.files import reveal_file
+        reveal_file(self._file_path)
 
     def contextMenuEvent(self, event):
         from .online_ui import QMenu

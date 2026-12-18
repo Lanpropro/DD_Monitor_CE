@@ -1,6 +1,6 @@
 """Shared compact selector using Qt's model, popup placement and input handling."""
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QFont, QFontDatabase, QStandardItemModel, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QLabel, QLineEdit, QListView, QSizePolicy, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget
 
 from .. import theme
@@ -37,7 +37,11 @@ class SelectControl(QComboBox):
         self._popup_prepared = False
         self._hint_key = None
         self._hint_width = None
-        self._watch_size_model(self.model())
+        # Own an explicit model; Qt-created model wrappers can be recycled
+        # with an unrelated Python type during repeated dialog destruction.
+        model = QStandardItemModel(self)
+        super().setModel(model)
+        self._watch_size_model(model)
         self.setProperty('customControlSurface', True)
         self.setFixedHeight(theme.CONTROL_HEIGHT)
         self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)

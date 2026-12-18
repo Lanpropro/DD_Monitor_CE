@@ -33,7 +33,7 @@ def main():
     process = Process()
     with patch.object(stream_relay, "ffmpeg_path", return_value="mock-ffmpeg"), \
             patch.object(stream_relay, "_adopt_process") as adopt, \
-            patch.object(stream_relay.subprocess, "Popen", return_value=process) as start:
+            patch.object(stream_relay, "popen", return_value=process) as start:
         relay = stream_relay.StreamRelay("https://cdn.test/live.m3u8", {"Referer": "https://www.huya.com/"})
         try:
             assert not relay.needs_restart()
@@ -65,7 +65,7 @@ def main():
         assert not relay.needs_restart()  # 主动停止不能触发重新连接。
         assert relay._server.socket.fileno() == -1
     with patch.object(stream_relay, "ffmpeg_path", return_value="mock-ffmpeg"), \
-            patch.object(stream_relay.subprocess, "Popen") as start:
+            patch.object(stream_relay, "popen") as start:
         relay = stream_relay.StreamRelay("https://cdn.test/live.m3u8", {})
         relay.stop()
         start.assert_not_called()
@@ -78,7 +78,7 @@ def main():
         process = Process()
         with patch.object(stream_relay, "ffmpeg_path", return_value="mock-ffmpeg"), \
                 patch.object(stream_relay, "_adopt_process"), \
-                patch.object(stream_relay.subprocess, "Popen", return_value=process) as start:
+                patch.object(stream_relay, "popen", return_value=process) as start:
             relay = stream_relay.StreamRelay("https://cdn.test/live.m3u8", {},
                                             container=stream_relay.container_for_codec(codec))
             try:
@@ -102,7 +102,7 @@ def main():
     process = Process()
     with patch.object(stream_relay, "ffmpeg_path", return_value="mock-ffmpeg"), \
             patch.object(stream_relay, "_adopt_process"), \
-            patch.object(stream_relay.subprocess, "Popen", return_value=process):
+            patch.object(stream_relay, "popen", return_value=process):
         relay = stream_relay.StreamRelay("https://cdn.test/live.m3u8", {},
                                         container="matroska")
         try:
@@ -120,7 +120,7 @@ def main():
     process = Process()
     with patch.object(stream_relay, "ffmpeg_path", return_value="mock-ffmpeg"), \
             patch.object(stream_relay, "_adopt_process"), \
-            patch.object(stream_relay.subprocess, "Popen", return_value=process) as start:
+            patch.object(stream_relay, "popen", return_value=process) as start:
         relay = stream_relay.StreamRelay("https://cdn.test/live.m3u8", {},
                                         proxy="http://127.0.0.1:7890", hls_retry=True)
         try:

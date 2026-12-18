@@ -2,6 +2,7 @@
 import hashlib
 import ast
 import json
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -153,12 +154,16 @@ def main():
     assert 'release_tag = $ReleaseTag' in source
     # 实际解析 PowerShell，防止只验证字符串而漏掉脚本语法。
     import subprocess
-    result = subprocess.run(['powershell', '-NoProfile', '-Command',
-        "$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile("
-        "(Join-Path (Get-Location) 'dev/build_release.ps1'), [ref]$tokens, [ref]$errors) | Out-Null; "
-        "if ($errors.Count -gt 0) { $errors | ForEach-Object { $_.Message }; exit 1 }"],
-        capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr
+    shell = shutil.which('powershell') or shutil.which('pwsh')
+    if shell:
+        result = subprocess.run([shell, '-NoProfile', '-Command',
+            "$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile("
+            "(Join-Path (Get-Location) 'dev/build_release.ps1'), [ref]$tokens, [ref]$errors) | Out-Null; "
+            "if ($errors.Count -gt 0) { $errors | ForEach-Object { $_.Message }; exit 1 }"],
+            capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+    else:
+        print('SKIP: Windows release builder syntax requires PowerShell; Python metadata checks continue')
     # The EXE must use the same default rendering path as the accepted run.cmd.
     import os
     import runpy

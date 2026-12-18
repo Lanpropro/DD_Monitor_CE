@@ -271,16 +271,14 @@ def video_danmaku_overrides(values):
     return {key: values.get(key, DEFAULT_SETTINGS[key]) for key in VIDEO_DANMAKU_SETTING_KEYS}
 
 
-DECODE_MODES = (
-    ("自动解码（推荐）", "auto"),
-    ("兼容硬解（回传内存）", "d3d11va-copy"),
-    ("软件解码（CPU）", "none"),
-    ("D3D11VA 显卡解码", "d3d11va"),
-    ("DXVA2 显卡解码（旧设备）", "dxva2"),
-)
+from .platforms.runtime import decode_modes
+
+DECODE_MODES = decode_modes()
 DECODE_LABELS = {value: label for label, value in DECODE_MODES}
 DECODE_HWDEC = {value: "no" if value == "none" else value for _, value in DECODE_MODES}
 DECODE_HINTS = {
+    "videotoolbox": "使用 macOS VideoToolbox 硬件解码。",
+    "videotoolbox-copy": "使用 macOS 硬件解码并回传内存，兼容性更好。",
     "auto": "优先使用可用的显卡解码方式；不可用或解码异常时回退 CPU。多窗观看推荐使用。",
     "d3d11va-copy": "显卡解码后回传系统内存再显示，可排查黑屏或画面互操作问题；CPU、内存与传输开销较高。",
     "none": "由 CPU 解码，显卡仍负责画面显示；适合硬解异常或显卡不支持该编码时使用。",

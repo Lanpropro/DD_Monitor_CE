@@ -12,17 +12,7 @@ from urllib.request import getproxies
 import aiohttp
 
 
-def find_browser():
-    for base in (os.environ.get('PROGRAMFILES', r'C:\Program Files'),
-                 os.environ.get('PROGRAMFILES(X86)', r'C:\Program Files (x86)'),
-                 os.environ.get('LOCALAPPDATA', '')):
-        if not base:
-            continue
-        for relative in ('Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe'):
-            path = Path(base) / relative
-            if path.is_file():
-                return str(path)
-    raise RuntimeError('未找到 Chrome 或 Edge，请安装其中一个浏览器，或使用 OAuth 授权')
+from .platforms.browser import find_browser
 
 
 def browser_proxy():
@@ -130,7 +120,7 @@ class AccountBrowser:
                 if os.name == 'nt':
                     subprocess.run(['taskkill', '/PID', str(self.process.pid), '/T', '/F'],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                   creationflags=subprocess.CREATE_NO_WINDOW, timeout=5)
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=5)
                 else:
                     self.process.terminate()
                 try:

@@ -844,7 +844,7 @@ class AppearanceOptionsTests(unittest.TestCase):
             self.assertTrue(all(slider.isEnabled() for slider, _label in editor.sliders.values()))
             with patch('ddm.settings_backdrop.blur_available', return_value=True):
                 editor._sync_enabled()
-                self.assertIn('由 Windows 控制', editor.glass_heading.toolTip())
+                self.assertIn('由操作系统控制', editor.glass_heading.toolTip())
         finally:
             dispose(dialog)
 

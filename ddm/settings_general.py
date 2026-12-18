@@ -1,5 +1,6 @@
 """Settings general; owned page implementations with legacy exports in dialogs."""
 import sys
+from .platforms.runtime import screen_awake_supported
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -251,10 +252,10 @@ class GeneralSettingsPage(QWidget):
                 box.setToolTip(tip)
                 title.setToolTip(tip)
             if key == "keep_screen_awake":
-                tip = "Windows 下，软件运行期间保持屏幕亮起并阻止空闲睡眠。"
+                tip = "软件运行期间保持屏幕亮起并阻止空闲睡眠。"
                 box.setToolTip(tip)
                 title.setToolTip(tip)
-                box.setEnabled(sys.platform == "win32")
+                box.setEnabled(screen_awake_supported())
             if key == "wall_seamless":
                 box.setToolTip("移除相邻格子之间的间距")
             if key == "wall_outer_seamless":

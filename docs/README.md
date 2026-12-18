@@ -10,6 +10,7 @@
 | 我想… | 先看 |
 | --- | --- |
 | 下载、了解功能与插件 | [项目介绍](../README.md) |
+| 在 Mac 安装与运行 | [Mac 使用指南](development/macos.md)、[测试结果与登录验收](development/macos-verification.md) |
 | 第一次参与开发 | [贡献指南](../CONTRIBUTING.md) → [开发指南](development/README.md) |
 | 知道代码怎么分层、该改哪里 | [架构总览](architecture/overview.md) |
 | 新增或整理文档 | [开发文档规范](standards/documentation.md) |

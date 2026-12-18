@@ -104,6 +104,9 @@ if __name__ == "__main__":
         from ddm.plugin_packages import wait_for_removal_restart
         wait_for_removal_restart(sys.argv)
 
+from ddm.platforms.runtime import prepare_gui_runtime
+prepare_gui_runtime()
+
 from ddm.app import main         # noqa: E402
 
 

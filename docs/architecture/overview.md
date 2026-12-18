@@ -41,7 +41,9 @@ DD监控室CE 是 Windows 桌面应用，核心能力是同一面画面墙里播
 技术栈：Python + PySide6（固定 6.11.2）、libmpv（`python-mpv`，运行库 `libmpv-2.dll`）、
 外部 FFmpeg（录制与转码）、Qt Quick（部分弹幕/主题表面）。依赖清单以 `requirements.txt` 为准。
 
-本架构只描述 Windows 桌面端。仓库中的 `mobile/` 是独立移动端实验，开发尚未完成，不参与桌面端的启动、
+本页以 Windows 桌面端为主；macOS 源码适配边界见[操作系统兼容清单](platform-compatibility.md)。
+
+本架构只描述桌面端。仓库中的 `mobile/` 是独立移动端实验，开发尚未完成，不参与桌面端的启动、
 插件装载和发布流程；完成后再补独立的架构与发布文档。
 
 ## 2. 进程与运行形态

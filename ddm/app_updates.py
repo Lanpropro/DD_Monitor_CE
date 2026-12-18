@@ -308,9 +308,11 @@ class AppUpdates:
         entries = ([dict(key='app', title='软件 v' + release_label(app_offer),
                          version=update_identity(app_offer), release_tag=app_offer.get('release_tag'),
                          published_at=app_offer.get('published_at'), notes=app_offer.get('notes'),
-                         enabled=bool(getattr(sys, 'frozen', False)),
+                         enabled=bool(getattr(sys, 'frozen', False) or app_offer.get('source_only')),
                          hint='' if getattr(sys, 'frozen', False) else '源码版请通过仓库更新')]
                    if app_offer else [])
+        if app_offer and app_offer.get('source_only'):
+            entries[0].update(action='查看源码更新', source_only=True)
         entries.extend(dict(key=offer['id'], title=offer['name'] + ' v' + offer['version'], version=offer['version'],
                             published_at=offer.get('published_at'), notes=offer.get('notes'))
                        for offer in plugin_rows)

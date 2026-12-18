@@ -51,7 +51,7 @@ class StreamerDefaultsPage(QWidget):
         if following is not None:
             layout.addWidget(following)
             following.show()
-        self.windows_notice_hint = QLabel('在「通知」开启 Windows 通知。', objectName='SettingsHint')
+        self.windows_notice_hint = QLabel('在「通知」开启 系统通知。', objectName='SettingsHint')
         self.windows_notice_hint.setWordWrap(True)
         self.windows_notice_hint.setVisible(not self.windows_notice_available)
         layout.addWidget(self.windows_notice_hint)

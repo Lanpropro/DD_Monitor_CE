@@ -30,8 +30,8 @@ class AccountPlatformDialog(QDialog):
         self.owner = owner
         self.providers = {p.kind: p for p in providers.values()}
         self.import_follows = import_follows
-        # A transparent Windows dialog can pass clicks through WebEngine to the window behind it.
-        self._opaque_login = sys.platform == "win32"
+        # Native browser surfaces require an opaque host on Windows and Cocoa.
+        self._opaque_login = sys.platform in ("win32", "darwin")
         self.setWindowFlag(Qt.FramelessWindowHint, True)
         if not self._opaque_login:
             self.setAttribute(Qt.WA_TranslucentBackground)

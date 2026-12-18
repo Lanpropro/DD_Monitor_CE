@@ -2,6 +2,7 @@
 import math
 import shutil
 import subprocess
+from .platforms.processes import popen
 import time
 import uuid
 from pathlib import Path
@@ -152,7 +153,7 @@ class RecordingReplay:
             command += [str(result)]
             log = result.with_suffix(".ffmpeg.log")
             with log.open("wb") as handle:
-                process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                process = popen(command, stdin=subprocess.DEVNULL,
                                            stdout=subprocess.DEVNULL, stderr=handle,
                                            creationflags=_FFMPEG_FLAGS)
             _adopt_process(process)         # 导出同样是后台活，别跟游戏抢盘

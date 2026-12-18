@@ -3,6 +3,7 @@ import ast
 from pathlib import Path
 import re
 import subprocess
+import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -129,6 +130,7 @@ class RepositoryMapTests(unittest.TestCase):
             show(ui)
             ui.notes.setMarkdown.assert_called_with("# Source notes")
 
+    @unittest.skipUnless(shutil.which("powershell") or shutil.which("pwsh"), "Windows release document copy requires PowerShell")
     def test_portable_build_copies_relocated_documents(self):
         source = (ROOT / "dev/build_release.ps1").read_text(encoding="utf-8")
         start = source.index('    foreach ($file in @("LICENSE", "docs/NOTICE.md"')
@@ -147,7 +149,7 @@ class RepositoryMapTests(unittest.TestCase):
                 with self.subTest(tag=tag):
                     output = root / tag
                     output.mkdir()
-                    result = subprocess.run(["powershell", "-NoProfile", "-File", str(script),
+                    result = subprocess.run([shutil.which("powershell") or shutil.which("pwsh"), "-NoProfile", "-File", str(script),
                                              "-repo", str(root), "-exeDir", str(output),
                                              "-version", "vtest", "-ReleaseTag", tag], capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

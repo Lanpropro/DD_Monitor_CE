@@ -842,13 +842,13 @@ class SettingsLayoutTests(unittest.TestCase):
         restored = None
         try:
             draft.general_page.codec_editor.source_buttons['av1'].click()
-            draft.general_page.codec_editor.decode_control.setCurrentIndex(draft.general_page.codec_editor.decode_control.findData('dxva2'))
+            draft.general_page.codec_editor.decode_control.setCurrentIndex(draft.general_page.codec_editor.decode_control.findData('videotoolbox' if sys.platform == 'darwin' else 'dxva2'))
             saved = draft.settings()
             draft.reject()
             self.assertEqual(original, config.DEFAULT_SETTINGS)
             restored = SettingsDialog(saved, {}, preview=True)
             self.assertEqual(restored.settings()['bili_codec'], 'av1')
-            self.assertEqual(restored.settings()['decode_mode'], 'dxva2')
+            self.assertEqual(restored.settings()['decode_mode'], 'videotoolbox' if sys.platform == 'darwin' else 'dxva2')
             self.assertFalse(restored.general_page.codec_editor.isHidden())
             self.assertTrue(restored.general_page.codec_editor.decode_hint.isHidden())
         finally:
@@ -1840,6 +1840,10 @@ class SettingsLayoutTests(unittest.TestCase):
             'qsv': '使用 Intel Quick Sync 硬件编码。不可用时回退 CPU。',
             'amf': '使用支持 AMF 的 AMD 显卡编码。不可用时回退 CPU。',
         }
+        if sys.platform == 'darwin':
+            encoder_hints = {key: value for key, value in encoder_hints.items() if key in ('auto', 'cpu')}
+            encoder_hints['videotoolbox'] = '使用 Mac 的硬件 H.264 编码。不可用或编码失败时回退 CPU。'
+        self.assertEqual(page.encoder.count(), len(encoder_hints))
         for key, hint in encoder_hints.items():
             index = page.encoder.findData(key)
             page.encoder.setCurrentIndex(index)

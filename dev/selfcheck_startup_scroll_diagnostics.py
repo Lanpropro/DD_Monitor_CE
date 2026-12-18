@@ -225,8 +225,9 @@ with tempfile.TemporaryDirectory() as directory:
             clock = itertools.count(0, .02)
             with patch('ddm.responsiveness.time.perf_counter', side_effect=lambda: next(clock)):
                 player.bind()
-                self.assertIsInstance(player.player, Core)
-                self.assertEqual(player.player.options['wid'], str(int(video.winId())))
+                core = getattr(player.player, "_core", player.player)
+                self.assertIsInstance(core, Core)
+                self.assertEqual(core.options['wid'], str(int(video.winId())))
                 self.assertEqual(self.probe.active, [])
                 player.player = None
                 Core.fail = True

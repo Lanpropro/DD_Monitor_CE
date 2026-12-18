@@ -30,7 +30,8 @@ def main():
     ffmpeg = ffmpeg_path(DEFAULT_SETTINGS)
     assert ffmpeg, "本机需有 FFmpeg 才能完成编码器自检"
 
-    with patch.dict(encoder_module._probe_cache, {}, clear=True), \
+    with patch.object(encoder_module, "AUTO_ORDER", ("nvenc", "qsv", "amf")), \
+            patch.dict(encoder_module._probe_cache, {}, clear=True), \
             patch.object(encoder_module, "_probe_one", side_effect=[False, True]) as check:
         assert resolve_encoder("auto", "test-ffmpeg")[2] == "qsv"
         assert [call.args[1] for call in check.call_args_list] == ["h264_nvenc", "h264_qsv"]
@@ -45,6 +46,17 @@ def main():
         executable.write_bytes(b"updated-binary")
         resolve_encoder("nvenc", str(executable))
         assert check.call_count == 2, "同一路径的 FFmpeg 更新后不能继续使用旧探测结果"
+
+    if sys.platform == "darwin":
+        assert AUTO_ORDER == ("videotoolbox",)
+        with patch.dict(encoder_module._probe_cache, {}, clear=True), \
+                patch.object(encoder_module, "_probe_one", return_value=True) as check:
+            assert resolve_encoder("auto", "test-ffmpeg")[2] == "videotoolbox"
+            assert check.call_args.args[1] == "h264_videotoolbox"
+        with patch.dict(encoder_module._probe_cache, {}, clear=True), \
+                patch.object(encoder_module, "_probe_one", return_value=False):
+            assert resolve_encoder("auto", "test-ffmpeg")[2] == "cpu"
+    assert gop_args("videotoolbox", 30, 10) == ["-g", "300"]
 
     started, release = threading.Event(), threading.Event()
     def slow_probe(*_args):

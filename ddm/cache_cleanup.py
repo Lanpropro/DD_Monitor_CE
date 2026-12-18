@@ -134,7 +134,8 @@ def usage(root):
 def _delete_inactive(path):
     """An exclusive delete handle rejects files still owned by logging/diagnostic writers."""
     if os.name != 'nt':
-        raise OSError('Historical log clearing requires Windows exclusive-file checks')
+        from .platforms.files import delete_inactive_log
+        return delete_inactive_log(path)
     import ctypes
     from ctypes import wintypes
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)

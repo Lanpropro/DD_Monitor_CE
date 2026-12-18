@@ -78,6 +78,8 @@
 
 [查看 1.1.4 更新说明](docs/releases/RELEASE-v1.1.4.md) · [查看所有版本](https://github.com/Lanpropro/DD_Monitor_CE/releases)
 
+macOS 源码适配版先运行 `setup-macos.command`，以后通过 `run.command` 启动。详见[Mac 安装与使用](docs/development/macos.md)及[兼容清单](docs/architecture/platform-compatibility.md)。
+
 ## 快速开始
 
 1. 首次启动可以跳过登录和导入，在导览中用临时主播练习上墙、换位和查看弹幕。退出导览后临时主播会自动移除。

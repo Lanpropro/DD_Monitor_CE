@@ -202,7 +202,7 @@ def main():
         theme.configure_appearance({'appearance_font': theme.danmaku_font_family()})
         theme.apply('dark')
         window = UpdatePreview(temporary, server)
-        proxy = SimpleNamespace(frozen=True, executable=sys.executable, stderr=sys.stderr)
+        proxy = SimpleNamespace(frozen=True, platform=sys.platform, executable=sys.executable, stderr=sys.stderr)
         stack.enter_context(patch.object(app_update_ui, 'sys', proxy))
         stack.enter_context(patch.object(app_updates, 'sys', proxy))
         stack.enter_context(patch.object(update_install, 'prepare', window.prepare))

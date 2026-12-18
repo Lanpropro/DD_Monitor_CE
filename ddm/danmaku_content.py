@@ -1,10 +1,11 @@
 """Shared text/image runs for the chat list and video overlay."""
 import html
 import re
+import sys
 from PySide6.QtCore import QTextBoundaryFinder
 
 
-EMOJI_FONT = 'Segoe UI Emoji'
+EMOJI_FONT = 'Apple Color Emoji' if sys.platform == 'darwin' else 'Segoe UI Emoji'
 
 
 # Unicode 17.0 Emoji_Presentation ranges, merged from ucd/emoji/emoji-data.txt.

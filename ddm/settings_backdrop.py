@@ -1,77 +1,33 @@
-"""Native settings corners and compositor blur of the content behind the HWND."""
-import ctypes
-from ctypes import wintypes
+"""System window materials with lazy OS-specific backends."""
 import sys
-
 from PySide6.QtWidgets import QApplication
 
 
-class _Margins(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_int) for name in ('left', 'right', 'top', 'bottom')]
-
-
-class _AccentPolicy(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_int) for name in ('state', 'flags', 'color', 'animation')]
-
-
-class _CompositionData(ctypes.Structure):
-    _fields_ = [('attribute', ctypes.c_int), ('data', ctypes.c_void_p), ('size', ctypes.c_size_t)]
+def _backend():
+    if sys.platform == 'darwin' and QApplication.platformName() == 'cocoa':
+        from .platforms import macos_backdrop
+        return macos_backdrop
+    if sys.platform == 'win32' and QApplication.platformName() == 'windows':
+        from .platforms import windows_backdrop
+        return windows_backdrop
+    return None
 
 
 def blur_available():
-    return (sys.platform == 'win32' and QApplication.platformName() == 'windows'
-            and hasattr(ctypes.windll.user32, 'SetWindowCompositionAttribute'))
+    backend = _backend()
+    return backend is not None and backend.blur_available()
 
 
 def apply_blur(widget, enabled):
-    """Leave flags, HWND ownership and the Qt layered-window surface unchanged."""
-    if not blur_available():
-        return False
-    hwnd = int(widget.winId())
-    state = (hwnd, bool(enabled))
-    if getattr(widget, '_blur_state', None) == state:
-        return bool(enabled)
-    # WCA_ACCENT_POLICY / ACCENT_ENABLE_BLURBEHIND. DWM's system backdrop
-    # (DWMSBT_TRANSIENTWINDOW) does not render behind Qt's layered surface.
-    policy = _AccentPolicy(3 if enabled else 0, 0, 0, 0)
-    data = _CompositionData(19, ctypes.addressof(policy), ctypes.sizeof(policy))
-    function = ctypes.windll.user32.SetWindowCompositionAttribute
-    function.argtypes = (wintypes.HWND, ctypes.POINTER(_CompositionData))
-    function.restype = wintypes.BOOL
-    if not function(hwnd, ctypes.byref(data)):
-        return False
-    widget._blur_state = state
-    return bool(enabled)
+    backend = _backend()
+    return backend.apply_blur(widget, enabled) if backend is not None else False
 
 
 def set_window_corners(widget, enabled):
-    """Have DWM round the whole surface, including any backdrop blur."""
-    if (sys.platform != 'win32' or QApplication.platformName() != 'windows'
-            or sys.getwindowsversion().build < 22000):
-        return False
-    from .window_fullscreen import _dwm_set
-    hwnd = int(widget.winId())
-    result = _dwm_set(hwnd, 33, 2 if enabled else 1)  # DWMWCP_ROUND / DWMWCP_DONOTROUND
-    if enabled:
-        _dwm_set(hwnd, 34, 0xFFFFFFFE)  # DWMWA_COLOR_NONE: no second native outline.
-    return enabled and result == 0
+    backend = _backend()
+    return backend.set_window_corners(widget, enabled) if backend is not None else False
 
 
 def apply_frame(widget, light):
-    if (sys.platform != 'win32' or QApplication.platformName() != 'windows'
-            or sys.getwindowsversion().build < 22621):
-        return False
-    from .window_fullscreen import _dwm_set
-    hwnd = int(widget.winId())
-    _dwm_set(hwnd, 20, int(not light))
-    if getattr(widget, '_frame_hwnd', None) == hwnd:
-        return widget._native_corners
-    function = ctypes.windll.dwmapi.DwmExtendFrameIntoClientArea
-    function.argtypes = (wintypes.HWND, ctypes.POINTER(_Margins))
-    margins = _Margins(0, 0, 0, 0)
-    widget._native_corners = set_window_corners(widget, True)
-    extended = function(hwnd, ctypes.byref(margins)) == 0
-    applied = _dwm_set(hwnd, 38, 1) == 0 and extended  # DWMSBT_NONE.
-    if applied:
-        widget._frame_hwnd = hwnd
-    return widget._native_corners
+    backend = _backend()
+    return backend.apply_frame(widget, light) if backend is not None else False

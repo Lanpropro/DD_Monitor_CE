@@ -136,7 +136,7 @@ def check_chzzk_recording_input():
                     (room_id, 'local.m3u8', False, [])):
                 tile = FakeTile('录制输入测试', rid, url)
                 tile.stream_headers = headers
-                with patch('ddm.recording.subprocess.Popen') as launch, patch('ddm.recording._adopt_process'):
+                with patch('ddm.recording.popen') as launch, patch('ddm.recording._adopt_process'):
                     assert manager.start(tile, recording=recording)
                 command = launch.call_args.args[0]
                 assert command[2:command.index('-i') + 2] == expected + input_args(url, headers), command
@@ -609,7 +609,7 @@ def main():
         check_recording_rotation_settings(root)
         for offline in (True, False):
             check_background_recording(app, root, source, offline=offline)
-        bundled = root / "ffmpeg.exe"
+        bundled = root / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
         bundled.write_bytes(b"test")
         with patch("ddm.recording.config.REPO", str(root)):
             assert ffmpeg_path() == str(bundled), "发布包应优先自动使用相邻的 FFmpeg"
@@ -808,7 +808,8 @@ def main():
         assert queued not in manager.sessions, "停止等待中的会话后不能在后台启动录制"
 
         failed = Future()
-        failed.set_result(("h264_nvenc", ["-gpu", "999"], "nvenc"))
+        failed.set_result(("h264_nvenc", ["-gpu", "999"], "nvenc") if os.name == "nt"
+                          else ("ddm_nonexistent_encoder", [], "fixture-hardware"))
         fallback = FakeTile("运行时回退", "29200", str(source))
         with patch("ddm.recording.resolve_encoder_async", return_value=failed):
             assert manager.start(fallback, recording=True)

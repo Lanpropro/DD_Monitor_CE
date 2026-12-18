@@ -11,6 +11,8 @@ from typing import ClassVar
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Signal
 
+from .platforms.runtime import playback_options, prepare_mpv_runtime
+from .platforms.player_backend import create_mpv
 from .audio_output import audio_filters, linear_volume
 from .audio_normalization import LiveVolumeNormalizer, normalize_curve
 from .auto_quality import AutoQuality, OVERSEAS_PLATFORMS
@@ -61,6 +63,7 @@ class TilePlayer(QObject):
     @classmethod
     def backend_version(cls) -> str:
         if cls._version == "?":
+            prepare_mpv_runtime()
             core = mpv.MPV(vo="null", ao="null", **EMBEDDED_OPTIONS)
             try:
                 cls._version = str(core.mpv_version)
@@ -207,12 +210,12 @@ class TilePlayer(QObject):
         if self.player is not None and hwnd != self._bound_hwnd:
             self._destroy_core()
         if self.player is None:
-            self.player = mpv.MPV(
-                wid=str(hwnd), vo="gpu", gpu_api="d3d11", gpu_context="d3d11",
+            self.player = create_mpv(
+                wid=str(hwnd), **playback_options(self.silent),
                 # Open GPU output on mpv's playback thread once media is ready.
                 force_window=False,
                 hwdec=HWDEC[self.decode_mode], vd_lavc_threads=2,
-                ao="null" if self.silent else "wasapi", audio="no" if self.silent else "auto",
+                audio="no" if self.silent else "auto",
                 audio_channels="stereo", volume=linear_volume(self.volume), mute=self.muted or self._replay_muted,
                 **EMBEDDED_OPTIONS,
                 **(PREVIEW_STARTUP_OPTIONS if self.silent else {}),
@@ -443,7 +446,9 @@ class TilePlayer(QObject):
         if self.player is not None and not self.silent and not self._released:
             # The synchronous API runs WASAPI uninit on its caller and can tear
             # down Qt's COM STA. Dispatch to mpv's core, then wait for the result.
-            self.player.command_async("ao-reload").result()
+            request = self.player.command_async("ao-reload")
+            if sys.platform != "darwin":
+                request.result()
 
     def set_paused(self, paused: bool) -> None:
         self.paused = bool(paused)

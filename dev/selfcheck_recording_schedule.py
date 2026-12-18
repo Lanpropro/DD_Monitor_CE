@@ -256,7 +256,7 @@ class RecordingScheduleTests(unittest.TestCase):
                                   streamer_defaults={'1001': {'windows_recording_notice': True}})
         notices._windows_live['1001'] = True, 'old-live-reminder'
         room = {'room_id': '1001', 'scheduled_recording': True}
-        with patch('ddm.windows_recording_notifications.send_recording_notification') as send:
+        with patch('ddm.recording_notifications.send_recording_notification') as send:
             notices.background_recording_transition('started', room)
             self.assertIsNone(send.call_args.kwargs['tag'])
             self.assertFalse(send.call_args.kwargs['suppress_popup'])

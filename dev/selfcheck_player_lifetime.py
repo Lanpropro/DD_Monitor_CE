@@ -30,7 +30,7 @@ class PlayerLifetimeTests(unittest.TestCase):
         player = TilePlayer(video, silent=True)
         try:
             with patch.object(video, 'winId', side_effect=RuntimeError('fixture')), \
-                    patch('ddm.player.mpv.MPV') as core:
+                    patch('ddm.player.create_mpv') as core:
                 with self.assertRaisesRegex(RuntimeError, 'fixture'):
                     player.bind()
                 core.assert_not_called()
@@ -41,14 +41,14 @@ class PlayerLifetimeTests(unittest.TestCase):
 
     def test_audio_output_is_not_retained_until_gui_thread_termination(self):
         for silent in (False, True):
-            with self.subTest(silent=silent), patch('ddm.player.mpv.MPV') as create:
+            with self.subTest(silent=silent), patch('ddm.player.create_mpv') as create:
                 widget = QWidget()
                 player = TilePlayer(widget, silent=silent)
                 try:
                     player.bind()
                     options = create.call_args.kwargs
                     self.assertIs(options.get('gapless_audio'), False)
-                    self.assertEqual(options['ao'], 'null' if silent else 'wasapi')
+                    self.assertEqual(options['ao'], 'null' if silent else 'coreaudio' if sys.platform == 'darwin' else 'wasapi' if sys.platform == 'win32' else 'auto')
                     self.assertEqual(options['audio'], 'no' if silent else 'auto')
                     self.assertIs(options['force_window'], False)
                     self.assertTrue(options['idle'])
@@ -65,7 +65,7 @@ class PlayerLifetimeTests(unittest.TestCase):
     def test_rebound_core_keeps_the_audio_teardown_option(self):
         widget = Mock()
         widget.winId.side_effect = (100, 200)
-        with patch('ddm.player.mpv.MPV', side_effect=(Mock(), Mock())) as create:
+        with patch('ddm.player.create_mpv', side_effect=(Mock(), Mock())) as create:
             player = TilePlayer(widget)
             try:
                 player.bind()
@@ -174,17 +174,20 @@ class PlayerLifetimeTests(unittest.TestCase):
         core.command_async.assert_called_once_with('stop')
         core.terminate.assert_called_once_with()
 
-    def test_audio_refresh_uses_core_thread_and_waits_for_completion(self):
+    def test_audio_refresh_uses_core_thread_without_blocking_cocoa(self):
         player = TilePlayer(Mock())
         core = player.player = Mock()
         try:
             player.refresh_audio_device()
             core.command.assert_not_called()
             core.command_async.assert_called_once_with('ao-reload')
-            core.command_async.return_value.result.assert_called_once_with()
-            core.command_async.return_value.result.side_effect = RuntimeError('reload failed')
-            with self.assertRaisesRegex(RuntimeError, 'reload failed'):
-                player.refresh_audio_device()
+            if sys.platform == "darwin":
+                core.command_async.return_value.result.assert_not_called()
+            else:
+                core.command_async.return_value.result.assert_called_once_with()
+                core.command_async.return_value.result.side_effect = RuntimeError('reload failed')
+                with self.assertRaisesRegex(RuntimeError, 'reload failed'):
+                    player.refresh_audio_device()
         finally:
             player.release()
 
@@ -205,7 +208,7 @@ class PlayerLifetimeTests(unittest.TestCase):
 
     def test_shared_popup_keeps_one_idle_core_but_releases_media_and_watchers(self):
         widget = QWidget()
-        with patch('ddm.player.mpv.MPV') as create:
+        with patch('ddm.player.create_mpv') as create:
             player = TilePlayer(widget, silent=True)
             try:
                 player.bind()
@@ -235,7 +238,7 @@ class PlayerLifetimeTests(unittest.TestCase):
 
     def test_normal_thumbnail_stop_still_destroys_its_silent_core(self):
         widget = QWidget()
-        with patch('ddm.player.mpv.MPV') as create:
+        with patch('ddm.player.create_mpv') as create:
             player = TilePlayer(widget, silent=True)
             try:
                 player.bind()
@@ -251,7 +254,7 @@ class PlayerLifetimeTests(unittest.TestCase):
             with self.subTest(profile=profile):
                 widget = QWidget()
                 relay = Mock(url='http://127.0.0.1:34567/test.m3u8')
-                with patch('ddm.player.mpv.MPV'), patch('ddm.hls_proxy.HlsProxy', return_value=relay) as create, \
+                with patch('ddm.player.create_mpv'), patch('ddm.hls_proxy.HlsProxy', return_value=relay) as create, \
                         patch('ddm.global_danmaku.request_proxy', return_value=None):
                     player = TilePlayer(widget)
                     try:
