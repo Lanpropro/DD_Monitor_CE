@@ -1345,7 +1345,45 @@ class WorkspaceControlTests(unittest.TestCase):
             self.assertEqual(clicked.count(), 1)
             self.assertTrue(action.isChecked())
 
-    def test_running_badge_survives_final_dock_tint_and_selected_surface(self):
+    def test_plugin_icons_keep_colors_in_rail_and_function_center(self):
+        self.addCleanup(theme.apply, theme.mode())
+        panel = self.sidebar.workspace_controls
+        colors = (QColor('#ef3456'), QColor('#15aadb'))
+        glyph = QPixmap(36, 36)
+        with QPainter(glyph) as painter:
+            for i, color in enumerate(colors):
+                painter.fillRect(i * 18, 0, 18, 36, color)
+        icon = QIcon(glyph)
+        for use_action in (False, True):
+            button = QToolButton(self.host)
+            key = str(use_action)
+            if use_action:
+                action = QAction(icon, key, button)
+                action.setCheckable(True)
+                button.setDefaultAction(action)
+            else:
+                button.setText(key)
+                button.setIcon(icon)
+                button.setCheckable(True)
+            self.context.register_workspace_control(key, button)
+            launch = panel._rows[('workspace-test', key)][1]
+            self.assertEqual(launch.icon().cacheKey(), icon.cacheKey())
+            self.assertEqual(button.icon().cacheKey(), icon.cacheKey())
+            for mode in ('dark', 'light'):
+                theme.apply(mode)
+                self.host.setStyleSheet(theme.qss())
+                for selected in (True, False):
+                    button.setChecked(selected)
+                    settle()
+                    image = button.grab().toImage()
+                    offset = round(4 * image.devicePixelRatio())
+                    for sign, color in zip((-1, 1), colors):
+                        self.assertEqual(image.pixelColor(image.width() // 2 + sign * offset, image.height() // 2),
+                                         color, (mode, selected, use_action))
+        action.setIcon(self.host.style().standardIcon(QStyle.SP_MediaPlay))
+        self.assertEqual(launch.icon().cacheKey(), action.icon().cacheKey())
+
+    def test_running_badge_survives_plugin_icon_and_selected_surface(self):
         self.addCleanup(theme.apply, theme.mode())
         button, _action = self.add('running', '运行状态')
         for mode in ('dark', 'light'):

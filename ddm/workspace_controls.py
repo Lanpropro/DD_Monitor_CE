@@ -1,38 +1,11 @@
 """Scrollable plugin rail and searchable function center; plugins own their actions."""
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QIconEngine, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, Signal
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit,
                               QPushButton, QScrollArea, QSizePolicy, QToolButton,
                               QVBoxLayout, QWidget)
-from . import theme
 from .sidebar_navigation import NavigationButton
 from .dock_feedback import attach
 from .search import matches_query
-
-
-class WorkspaceIcon(QIconEngine):
-    def __init__(self, source):
-        super().__init__()
-        self.source = QIcon(source)
-
-    def clone(self):
-        return WorkspaceIcon(self.source)
-
-    def pixmap(self, size, mode, state):
-        result = QPixmap(size)
-        result.fill(Qt.transparent)
-        painter = QPainter(result)
-        self.paint(painter, QRect(0, 0, size.width(), size.height()), mode, state)
-        painter.end()
-        return result
-
-    def paint(self, painter, rect, mode, state):
-        pixmap = self.source.pixmap(rect.size(), mode, state)
-        tint = QPainter(pixmap)
-        tint.setCompositionMode(QPainter.CompositionMode_SourceIn)
-        tint.fillRect(pixmap.rect(), theme.qcolor(theme.TEXT2))
-        tint.end()
-        painter.drawPixmap(rect, pixmap)
 
 
 class WorkspaceControls(QFrame):
@@ -112,15 +85,11 @@ class WorkspaceControls(QFrame):
         if not key or identity in self.entries or not isinstance(widget, QToolButton):
             raise ValueError('workspace control needs a unique ID and QToolButton')
         self.entries[identity] = (int(priority), widget)
-        icon = QIcon(WorkspaceIcon(widget.icon()))
         if widget.defaultAction() is not None:
             action = widget.defaultAction()
-            action.setIcon(icon)
             action.changed.connect(lambda identity=identity: self._sync_rows())
-        else:
-            widget.setIcon(icon)
         widget.setParent(self.row)
-        attach(widget)
+        attach(widget).preserve_icon = True
         widget.installEventFilter(self)
         widget.toggled.connect(self._sync_rows)
         widget.toggled.connect(lambda checked, widget=widget: self._entry_toggled(widget, checked))

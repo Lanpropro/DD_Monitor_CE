@@ -52,6 +52,7 @@ class DockFeedback(QObject):
     def __init__(self, button):
         super().__init__(button)
         self.button = button
+        self.preserve_icon = False
         self.scale = 1.0
         self.keyboard = False
         self.animation = QVariantAnimation(self)
@@ -231,23 +232,25 @@ class DockFeedback(QObject):
             pixmap = watched.icon().pixmap(size, watched.devicePixelRatioF(),
                                           QIcon.Normal if watched.isEnabled() else QIcon.Disabled,
                                           QIcon.On if watched.isChecked() else QIcon.Off)
-            tinted = QPixmap(pixmap.size())
-            tinted.setDevicePixelRatio(pixmap.devicePixelRatioF())
-            tinted.fill(Qt.transparent)
-            tint = QPainter(tinted)
-            tint.drawPixmap(0, 0, pixmap)
-            tint.setCompositionMode(QPainter.CompositionMode_SourceIn)
-            color = (theme.qcolor(theme.TEXT2) if self.has_speed_lines and watched.isEnabled()
-                     and not active(watched) else icon_color(watched))
-            tint.fillRect(tinted.rect(), color)
-            tint.end()
+            if not self.preserve_icon:
+                tinted = QPixmap(pixmap.size())
+                tinted.setDevicePixelRatio(pixmap.devicePixelRatioF())
+                tinted.fill(Qt.transparent)
+                tint = QPainter(tinted)
+                tint.drawPixmap(0, 0, pixmap)
+                tint.setCompositionMode(QPainter.CompositionMode_SourceIn)
+                color = (theme.qcolor(theme.TEXT2) if self.has_speed_lines and watched.isEnabled()
+                         and not active(watched) else icon_color(watched))
+                tint.fillRect(tinted.rect(), color)
+                tint.end()
+                pixmap = tinted
             width, height = size.width(), size.height()
             painter.save()
             painter.translate(watched.width()/2, watched.height()/2)
             self.transform(painter)
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
             painter.drawPixmap(QRectF(-width/2, -height/2, width, height),
-                               tinted, QRectF(tinted.rect()))
+                               pixmap, QRectF(pixmap.rect()))
             painter.restore()
             if watched.property('workspaceRunning'):
                 painter.setRenderHint(QPainter.Antialiasing)
