@@ -1,10 +1,17 @@
 """Shared compact selector using Qt's model, popup placement and input handling."""
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QLabel, QLineEdit, QListView, QSizePolicy, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget
 
 from .. import theme
 from ..search import matches_query
+
+
+def _paint_item_icon(painter, rect, icon):
+    if not isinstance(icon, QIcon) or icon.isNull():
+        return 0
+    icon.paint(painter, round(rect.left()) + 10, round(rect.center().y()) - 10, 20, 20)
+    return 26
 
 
 class _SelectDelegate(QStyledItemDelegate):
@@ -26,8 +33,9 @@ class _SelectDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(rect, theme.RADIUS_MD, theme.RADIUS_MD)
         painter.setPen(theme.qcolor(theme.ACCENT if selected else theme.TEXT1))
         painter.setFont(option.font)
-        painter.drawText(rect.adjusted(10, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft,
-                         option.fontMetrics.elidedText(str(index.data()), Qt.ElideRight, max(0, int(rect.width()) - 20)))
+        inset = _paint_item_icon(painter, rect, index.data(Qt.DecorationRole)) if self.show_icons else 0
+        painter.drawText(rect.adjusted(10 + inset, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                         option.fontMetrics.elidedText(str(index.data()), Qt.ElideRight, max(0, int(rect.width()) - 20 - inset)))
         painter.restore()
 
 
@@ -58,7 +66,9 @@ class SelectControl(QComboBox):
         view.setProperty('customItemSurface', True)
         view.setStyleSheet('QListView {background: transparent; border: none; padding: 4px;}')
         view.viewport().setAutoFillBackground(False)
-        view.setItemDelegate(_SelectDelegate(view))
+        delegate = _SelectDelegate(view)
+        delegate.show_icons = bool(self.property('showItemIcons'))
+        view.setItemDelegate(delegate)
         super().setView(view)
         popup = view.window()
         popup.setObjectName('SelectPopup')
@@ -98,7 +108,9 @@ class SelectControl(QComboBox):
                self.modelColumn(), self.rootModelIndex())
         if self._hint_width is None or self._hint_key != key:
             metrics = self.fontMetrics()
+            icons = self.property('showItemIcons')
             self._hint_width = max((metrics.horizontalAdvance(self.itemText(index))
+                                    + (26 if icons and not self.itemIcon(index).isNull() else 0)
                                     for index in range(self.count())), default=80) + 46
             self._hint_key = key
         return QSize(self._hint_width, theme.CONTROL_HEIGHT)
@@ -135,8 +147,10 @@ class SelectControl(QComboBox):
                                      base_color(self, 'control', theme.CONTENT)))
         painter.drawRoundedRect(rect, theme.RADIUS_MD, theme.RADIUS_MD)
         painter.setPen(theme.qcolor(theme.TEXT1))
-        painter.drawText(rect.adjusted(12, 0, -32, 0), Qt.AlignVCenter | Qt.AlignLeft,
-                         self.fontMetrics().elidedText(self.currentText(), Qt.ElideRight, max(0, self.width() - 46)))
+        inset = (_paint_item_icon(painter, rect, self.itemIcon(self.currentIndex()))
+                 if self.property('showItemIcons') else 0)
+        painter.drawText(rect.adjusted(12 + inset, 0, -32, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                         self.fontMetrics().elidedText(self.currentText(), Qt.ElideRight, max(0, self.width() - 46 - inset)))
         center, middle = self.width() - 18, self.height() / 2
         direction = -1 if opened else 1
         arrow = QPainterPath()

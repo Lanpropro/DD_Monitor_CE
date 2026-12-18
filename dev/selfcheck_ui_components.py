@@ -1241,6 +1241,30 @@ for before, component, after in (
             parent.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_select_room_icons_opt_in_for_field_and_popup(self):
+        from PySide6.QtGui import QIcon, QPixmap
+        face = QPixmap(20, 20)
+        face.fill(Qt.magenta)
+        for enabled in (False, True):
+            control = ui.SelectControl()
+            control.setProperty('showItemIcons', enabled)
+            control.addItem(QIcon(face), 'Room', 12)
+            control.resize(180, control.height())
+            control.show()
+            try:
+                self.app.processEvents()
+                color = control.grab().toImage().pixelColor(18, control.height() // 2)
+                self.assertEqual(color.name() == '#ff00ff', enabled)
+                control.showPopup()
+                self.app.processEvents()
+                view = control.view()
+                rect = view.visualRect(control.model().index(0, 0))
+                pixel = view.viewport().grab().toImage().pixelColor(rect.left() + 18, rect.center().y())
+                self.assertEqual(pixel.name() == '#ff00ff', enabled)
+            finally:
+                control.hidePopup()
+                control.close()
+
     def test_select_popup_keeps_layout_and_native_keyboard_commit_cancel(self):
         parent = QWidget()
         box = QVBoxLayout(parent)
