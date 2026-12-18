@@ -952,6 +952,31 @@ for before, component, after in (
             root.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_solid_settings_material_is_local_and_tracks_theme(self):
+        from ddm.settings_material import BASE_COLORS, base_color
+        from PySide6.QtGui import QPixmap
+        self.addCleanup(theme.apply, theme.mode())
+        root = QWidget()
+        self.addCleanup(root.deleteLater)
+        card = ui.SettingsSurface(root)
+        card.setProperty('settingsSolid', True)
+        card.resize(210, 130)
+        control = ui.SelectControl(card)
+        control.setProperty('settingsSolid', True)
+        control.hide()
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            palette = BASE_COLORS[mode == 'light']
+            self.assertEqual(ui.settings_color('background'), palette['background'])
+            self.assertEqual(base_color(root, 'control', 'unchanged'), 'unchanged')
+            self.assertEqual(base_color(control, 'control', ''), palette['control'])
+            self.assertEqual(card.grab().toImage().pixelColor(100, 60).name(), palette['card'])
+        self.assertTrue(ui.frosted_pixmap(QPixmap()).isNull())
+        source = QPixmap(1500, 900)
+        source.fill(Qt.red)
+        self.assertEqual(ui.frosted_pixmap(source, 32).width(), 960)
+        self.assertEqual(source.width(), 1500)
+
     def test_curve_editor_has_distinct_panel_plot_grid_and_white_nodes(self):
         from ddm.settings_material import BASE_COLORS
         root = QWidget()

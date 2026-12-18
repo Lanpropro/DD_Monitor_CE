@@ -6,7 +6,8 @@ from .basics import ActionButton, HintLabel, TitleLabel, page_header, step_butto
 _MODULES = {
     'ui.progress': ('SettingsProgressBar',),
     'ui.disclosure': ('DisclosureButton',),
-    'ui.settings_surface': ('SettingsSurface',),
+    'ui.settings_surface': ('SettingsSurface', 'frosted_pixmap'),
+    'settings_material': ('settings_color',),
     'ui.selection': ('ToggleSwitch', 'SegmentedControl'),
     'ui.select': ('SelectControl', 'SearchSelectControl', 'FontSelectControl'),
     'ui.stepper': ('StepperControl',),

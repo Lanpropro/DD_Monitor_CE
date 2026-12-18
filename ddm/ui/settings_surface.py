@@ -12,7 +12,11 @@ from ..corner_geometry import continuous_path
 
 @lru_cache(maxsize=4)
 def _frosted_image(path, modified, size, blur=24):
-    source = QPixmap(path)
+    return frosted_pixmap(QPixmap(path), blur)
+
+
+def frosted_pixmap(source: QPixmap, blur=24):
+    """Return a bounded static backdrop. Call on the UI thread, outside paint events."""
     if source.isNull():
         return source
     if not blur:
@@ -93,7 +97,8 @@ class SettingsSurface(QFrame):
         glass_shell = bool(self.window().property('settingsGlassWindow') or
                            self.window().property('settingsGlassContent'))
         from ..settings_material import base_color, shadows_enabled
-        if glass_shell:
+        solid = bool(self.property('settingsSolid'))
+        if glass_shell or solid:
             painter.setClipping(False)
             rect = QRectF(self.rect()).adjusted(3, 2, -3, -7)
             path = continuous_path(rect, theme.RADIUS_LG)
@@ -107,7 +112,7 @@ class SettingsSurface(QFrame):
                     painter.fillPath(continuous_path(shadow, theme.RADIUS_LG + spread), QColor(0, 0, 0, alpha))
                 painter.restore()
             from ..settings_material_paint import glass_active, paint_glass_border
-            if glass_active(self):
+            if not solid and glass_active(self):
                 self._paint_glass_fill(painter, path)
                 paint_glass_border(painter, path)
             else:
