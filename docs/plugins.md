@@ -32,6 +32,12 @@
 
 所有插件搜索框遵守[搜索框统一约定](development/ui-components.md#搜索框统一约定)。此接口已在当前开发源码实现，版本号本身不证明旧安装包已包含；插件应在配套要求中写明所需本体能力，缺接口时不能静默降为普通子串匹配。
 
+## 本机互动记录（配套开发接口）
+
+`context.local_bili_account()` 返回本体已确认的 uid、uname、generation，未登录、登录失效或换号待确认时返回 None。`context.local_bili_rooms()` 合并左侧关注与当前画面墙的 B 站房间，followed、wall、playing 分别表示已关注、位于画面墙、正在可见播放。均不发起请求。
+
+`context.register_local_interactions(callback, monitor_label=..., open_records=...)` 在主播监控弹窗添加查看入口。仅订阅者在主线程收到本机已确认操作的字典副本，卸载时失效。字段为 uid、generation、room_id、ts（毫秒）和 kind。danmu 携带 text，like 携带 quantity，gift 携带 text（名称）、quantity 和 coins，sc 携带 text 和 coins。金额单位为金瓜子，背包为零。回调不得阻塞界面。插件需说明保存范围，不得从直播间公屏推测本机行为。
+
 ## 独立工作进程启动（配套开发接口）
 
 `ddm.plugins.worker_command(__file__, 'worker_module')`返回程序路径和参数列表，供插件自己的`QProcess`使用；源码与打包EXE共用`--plugin-worker`入口。模块必须是插件目录内的单个Python模块，提供无参数`run()`，返回退出码。入口只建立相对导入包，不执行`plugin.py/on_load`、发现其他插件或初始化主窗口/账号配置。插件自行管理进程、界面、数据协议与退出清理，不跨进程传递Qt对象。

@@ -193,6 +193,8 @@ class PluginContext:
         self._manager = manager
         self.name = name
         self._active = not manager._unloaded
+        self._local_activity = None
+        self._monitor_action = None
         self._recording = None
         self._caption_playbacks = set()
         self._caption_edits = weakref.WeakKeyDictionary()
@@ -470,6 +472,23 @@ class PluginContext:
             if plugin.context.name == plugin_id:
                 return plugin.create_embedded_widget(capability, parent, self, **options)
         return None
+
+    def local_bili_account(self):
+        """Return the verified profile and generation without login credentials."""
+        if self._active and self.window is not None:
+            return self.window.account_control.local_bili_account()
+        return None
+
+    def local_bili_rooms(self):
+        """Snapshot of the local follow list and wall, without a network request."""
+        from .local_interactions import room_snapshot
+        return room_snapshot(self.window) if self._active and self.window is not None else []
+
+    def register_local_interactions(self, callback, *, monitor_label, open_records):
+        """Receive confirmed local actions and expose records in the monitor menu."""
+        if self._active:
+            self._local_activity = callback
+            self._monitor_action = (monitor_label, open_records)
 
     def credentials(self, platform) -> CredentialSnapshot | None:
         return self._manager.credentials(platform)

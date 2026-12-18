@@ -100,6 +100,7 @@ class DanmakuEdit(QLineEdit):
 class DanmakuComposer(QWidget):
     deviceCookieReady = Signal()
     danmakuSent = Signal(str)
+    localSent = Signal(int, str, str)
     HEIGHT = 26
 
     def __init__(self, session, parent=None, *, coordinator=None, catalog_cache=None, notifier=None,
@@ -284,7 +285,7 @@ class DanmakuComposer(QWidget):
                            "登录缺少 bili_jct，请退出 B 站账号后重新登录", error="请重新登录 B 站", login_required=True)
             return
         keys = self.recent.sent_keys(message, dm_type, self._packages or [])
-        context = (*self._context(), self._revision, dm_type, keys)
+        context = (*self._context(), self._revision, dm_type, keys, self._account_generation(), message)
         self._pending = context
         if self.popup and (dm_type == 0 or close_picker):
             self.popup.hide()
@@ -349,11 +350,12 @@ class DanmakuComposer(QWidget):
     def _sent(self, context, _result):
         self.deviceCookieReady.emit()
         if self._finish_send(context):
-            revision, dm_type, sent_emotes = context[3:]
+            revision, dm_type, sent_emotes, generation, message = context[3:]
             self.recent.record(sent_emotes)
             if dm_type == 0 and revision == self._revision:
                 self.edit.clear()
             self._feedback("")
+            self.localSent.emit(generation, self._room_id, message)
             self.danmakuSent.emit(self._room_id)
 
     def _send_failed(self, context, error):

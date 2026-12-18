@@ -1438,6 +1438,7 @@ class IntimacyUiTests(unittest.TestCase):
         class FakeComposer:
             def __init__(self, session, parent_widget, **kwargs):
                 self.danmakuSent = FakeSignal()
+                self.localSent = FakeSignal()
                 created.append(self)
 
         interaction = BiliInteraction.__new__(BiliInteraction)
@@ -1452,6 +1453,7 @@ class IntimacyUiTests(unittest.TestCase):
             interaction._make_control(SimpleNamespace(
                 parent=parent, invalidate_layout=lambda: None))
         self.assertEqual(len(created), 1)
+        self.assertEqual(len(created[0].localSent.callbacks), 1)
         created[0].danmakuSent.emit('101')
         service.note_danmaku_sent.assert_called_once_with('101')
 

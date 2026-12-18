@@ -23,6 +23,7 @@ class GiftPanelState:
 
 class GiftCoordinator(QObject):
     completed = Signal(object,object,object)
+    confirmed = Signal(int,object)
     busyChanged = Signal(bool)
     invalidated = Signal(int,object,object)
 
@@ -56,6 +57,7 @@ class GiftCoordinator(QObject):
     def _finished(self):
         # Release only after the actual thread ends, even if its view vanished.
         result,error,token,debit=self._result,self._error,self._token,self._debit
+        activity=getattr(self._worker,'local_activity',None)
         self._worker=self._token=None
         self._debit=0
         if result is not None or getattr(error,'uncertain',False):
@@ -63,6 +65,8 @@ class GiftCoordinator(QObject):
             # The reservation owns the captured cost even if the sending tile
             # closed or switched rooms before the confirmed response arrived.
             self.invalidated.emit(self.revision,token,debit if result is not None else None)
+        if activity and result is not None and error is None and not getattr(result,'pending',False):
+            self.confirmed.emit(token[2],dict(activity,coins=debit))
         self.busyChanged.emit(False)
         self.completed.emit(token,result,error)
 
@@ -176,6 +180,7 @@ class GiftController(QObject):
             return api.send_gift(target,item,quantity,cookies=cookies,wallet=wallet,still_current=worker.still_current)
         worker=Request(token,operation,cookies=snapshot.values,account_generation=snapshot.generation,require_device=True)
         worker.deviceReady.connect(self.session.publish_device)
+        worker.local_activity=dict(room_id=room,kind='gift',text=item.name,quantity=quantity)
         self._send=worker
         self._update(feedback='正在赠送…')
         self.coordinator.submit(worker,token,debit=item.price*quantity if item.source=='gold' else 0)

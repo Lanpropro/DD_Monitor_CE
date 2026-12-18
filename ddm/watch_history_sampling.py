@@ -11,6 +11,12 @@ def tick_watch_history(host):
         return
     present = {str(tile.room.get("room_id")) for tile in host.wall.tiles
                if tile.room.get("room_id")}
+    active = active_rooms(host)
+    if history.sample(present, active, elapsed):
+        host._save_timer.start()
+
+
+def active_rooms(host):
     active = set()
     if host.isVisible() and not host.isMinimized():
         for tile in host.wall.visible_tiles():
@@ -18,5 +24,4 @@ def tick_watch_history(host):
             if (tile.isVisible() and not tile.paused and player is not None
                     and player.state == "playing" and not player.paused):
                 active.add(str(tile.room.get("room_id")))
-    if history.sample(present, active, elapsed):
-        host._save_timer.start()
+    return active

@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt
 
 from ..plugin_controls import TileControl
 from ..plugin_types import PluginContext
+from ..local_interactions import confirmed
 from .composer import DanmakuComposer
 from .gift_controller import GiftCoordinator
 from .notifications import NotificationReporter
@@ -48,6 +49,7 @@ class BiliInteraction:
         accounts = getattr(manager.window, 'account_control', None)
         self.session = BiliSession(self.context, account_profile=getattr(accounts, 'bili_display_profile', None))
         self.coordinator = GiftCoordinator()
+        self.coordinator.confirmed.connect(lambda generation, event: confirmed(manager, generation, **event))
         self.recent = RecentEmoticons(self.context)
         self.controls = weakref.WeakSet()
         self.context.register_tile_control('interaction', self._make_control, priority=100)
@@ -56,6 +58,8 @@ class BiliInteraction:
         composer = DanmakuComposer(self.session, context.parent, coordinator=self.coordinator,
                                    notifier=NotificationReporter(self.context), recent=self.recent)
         composer.danmakuSent.connect(self._danmaku_sent)
+        composer.localSent.connect(lambda generation, rid, text:
+                                   confirmed(self.context.manager, generation, rid, 'danmu', text=text))
         control = BiliTileControl(composer, context)
         self.controls.add(control)
         return control
