@@ -8,7 +8,7 @@ _MODULES = {
     'ui.disclosure': ('DisclosureButton',),
     'ui.settings_surface': ('SettingsSurface',),
     'ui.selection': ('ToggleSwitch', 'SegmentedControl'),
-    'ui.select': ('SelectControl', 'FontSelectControl'),
+    'ui.select': ('SelectControl', 'SearchSelectControl', 'FontSelectControl'),
     'ui.stepper': ('StepperControl',),
     'ui.slider': ('SettingsSlider', 'SettingsValueLabel'),
     'ui.color_dialog': ('ColorDialog',),

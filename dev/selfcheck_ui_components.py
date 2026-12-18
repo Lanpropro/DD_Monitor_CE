@@ -984,6 +984,32 @@ for before, component, after in (
             root.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_search_select_filters_items_and_preserves_selection_on_escape(self):
+        control = ui.SearchSelectControl(placeholder='搜索主播', empty_text='没有匹配的主播', show_icons=True)
+        control.addItem('山茶 123', 123)
+        control.addItem('山猫 456', 456)
+        control.show()
+        try:
+            self.assertTrue(control.view().itemDelegate().show_icons)
+            control.showPopup()
+            self.app.processEvents()
+            self.assertEqual(control.search.accessibleName(), '搜索主播')
+            control.search.setText('789')
+            self.assertTrue(control.empty.isVisible())
+            control.search.setText('猫')
+            self.assertTrue(control.view().isRowHidden(0))
+            self.assertFalse(control.view().isRowHidden(1))
+            QTest.keyClick(control.search, Qt.Key_Escape)
+            self.assertEqual(control.currentData(), 123)
+            control.showPopup()
+            self.assertFalse(control.view().isRowHidden(0))
+            control.search.setText('456')
+            QTest.keyClick(control.search, Qt.Key_Return)
+            self.assertEqual(control.currentData(), 456)
+        finally:
+            control.close()
+            control.deleteLater()
+
     def test_font_selector_preserves_family_api_and_emits_edits(self):
         from PySide6.QtGui import QFont
         from PySide6.QtTest import QSignalSpy

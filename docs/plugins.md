@@ -36,6 +36,8 @@
 
 `context.local_bili_avatars(generation)` 在界面线程返回当前账号头像和按 B 站房间号字符串索引的关注列表头像，类型为 `(QPixmap | None, dict[str, QPixmap])`。只复用已加载的图像。代次不符、账号未确认或插件停用时返回 `(None, {})`。不要把 Qt 对象传给工作进程。 在添加选项及首次打开菜单前对 `ddm.ui.SelectControl` 设置 `setProperty("showItemIcons", True)`，可在当前值与下拉列表展示选项的 QIcon。
 
+列表较长时可使用 `ddm.ui.SearchSelectControl(placeholder="搜索主播", empty_text="没有匹配的主播", show_icons=True)`。搜索匹配选项文字，回车确认，Esc 放弃搜索，重新打开时恢复完整列表。
+
 `context.local_bili_account()` 返回本体已确认的 uid、uname、generation，未登录、登录失效或换号待确认时返回 None。`context.local_bili_rooms()` 合并左侧关注与当前画面墙的 B 站房间，followed、wall、playing 分别表示已关注、位于画面墙、正在可见播放。均不发起请求。
 
 `context.register_local_interactions(callback)` 只订阅本机操作。插件可通过 `context.register_workspace_control` 单独注册功能栏入口，沿用用户的固定设置。仅订阅者在主线程收到本机已确认操作的字典副本，卸载时失效。字段为 uid、generation、room_id、ts（毫秒）和 kind。danmu 携带 text，like 携带 quantity，gift 携带 text（名称）、quantity 和 coins，sc 携带 text 和 coins。金额单位为金瓜子，背包为零。回调不得阻塞界面。插件需说明保存范围，不得从直播间公屏推测本机行为。

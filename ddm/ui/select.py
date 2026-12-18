@@ -163,31 +163,29 @@ class SelectControl(QComboBox):
         painter.drawPath(arrow)
 
 
-class FontSelectControl(SelectControl):
-    """Installed font families with the same compact surface and popup as settings."""
-    currentFontChanged = Signal(QFont)
+class SearchSelectControl(SelectControl):
+    """Filter the popup list without changing the committed selection."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, placeholder='搜索', empty_text='没有匹配的选项', show_icons=False):
         super().__init__(parent)
-        self.addItems(QFontDatabase.families())
-        self.currentTextChanged.connect(lambda family: self.currentFontChanged.emit(QFont(family)))
+        self.setProperty('showItemIcons', show_icons)
         popup = self.view().window()
         header = QWidget(popup)
         header.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         layout = QVBoxLayout(header)
         layout.setContentsMargins(8, 8, 8, 4)
         self.search = QLineEdit(header)
-        self.search.setPlaceholderText('搜索字体名称')
-        self.search.setAccessibleName('搜索字体名称')
+        self.search.setPlaceholderText(placeholder)
+        self.search.setAccessibleName(placeholder)
         self.search.setClearButtonEnabled(True)
         self.search.setFixedHeight(theme.CONTROL_HEIGHT)
         layout.addWidget(self.search)
-        self.empty = QLabel('没有匹配的字体', header)
+        self.empty = QLabel(empty_text, header)
         self.empty.setObjectName('SettingsHint')
         self.empty.hide()
         layout.addWidget(self.empty)
         popup.layout().insertWidget(0, header)
-        self.search.textChanged.connect(self._filter_fonts)
+        self.search.textChanged.connect(self._filter_items)
         self.search.installEventFilter(self)
         self.view().installEventFilter(self)
 
@@ -226,7 +224,7 @@ class FontSelectControl(SelectControl):
         popup.move(max(bounds.left(), min(popup.x(), bounds.right() - popup.width() + 1)),
                    max(bounds.top(), min(top, bounds.bottom() - popup.height() + 1)))
 
-    def _filter_fonts(self, text):
+    def _filter_items(self, text):
         view = self.view()
         visible = []
         for row in range(self.count()):
@@ -272,6 +270,16 @@ class FontSelectControl(SelectControl):
                 QApplication.sendEvent(self.search, event)
                 return True
         return super().eventFilter(watched, event)
+
+
+class FontSelectControl(SearchSelectControl):
+    """Installed font families with the same compact surface and popup as settings."""
+    currentFontChanged = Signal(QFont)
+
+    def __init__(self, parent=None):
+        super().__init__(parent, placeholder='搜索字体名称', empty_text='没有匹配的字体')
+        self.addItems(QFontDatabase.families())
+        self.currentTextChanged.connect(lambda family: self.currentFontChanged.emit(QFont(family)))
 
     def currentFont(self):
         return QFont(self.currentText())
