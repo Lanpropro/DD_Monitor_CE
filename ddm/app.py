@@ -1420,15 +1420,7 @@ class MainWindow(QMainWindow):
         else:
             collected.append(("● 开始录制这一路", lambda t=tile:
                               self._start_capture(t, recording=True)))
-        if self._replay_enabled():
-            if session:
-                minutes = int(session.settings.get("recording_replay_minutes", 3))
-                collected.append((f"保存最近约 {minutes} 分钟", lambda t=tile:
-                                  self.recorder.save_replay(t)))
-                if not session.recording:
-                    collected.append(("停止即时回放缓存", lambda t=tile: self._stop_replay(t)))
-            elif tile.room.get("room_id"):
-                collected.append(("开启即时回放缓存", lambda t=tile: self._start_replay(t)))
+        collected.extend(self.capture_control.replay_actions(tile))
         if manager is not None:
             for label, callback, name in manager.tile_actions(tile):
                 collected.append((label, lambda cb=callback: manager.run_action(cb)))

@@ -11,9 +11,10 @@ from shiboken6 import isValid
 from .danmaku_sources import is_live_danmaku_source
 from .free_layout_zoom import is_wall_covered
 from .recording import RecordingManager, RecordingSession, ffmpeg_path
+from .recording_memory import SharedReplay
 from .toolbar_panel import ToolbarPanel
 from .wall_replay_dialog import ReplaySelection
-from .wall_replay_settings import MAX_MINUTES, cache_minutes
+from .wall_replay_settings import MAX_MINUTES, cache_minutes, use_memory
 from .wall_replay_timeline import ReplayTimeline, completed_clips, replay_index_path
 from .wall_replay_view import TileReplayView
 
@@ -87,6 +88,8 @@ class WallReplay(QObject):
         self._reviews = {}
         self._buttons = set()
         self._muted_players = {}
+        self.memory = SharedReplay(self)
+        self._ram = use_memory(host.settings)
         self.recorder = None
         self._directory = None
         self._timer = QTimer(self, interval=500)
@@ -152,6 +155,7 @@ class WallReplay(QObject):
         return dict(individual=self.individual, shared_minutes=self.shared_minutes, picker_size=self.picker_size)
 
     def configure(self, durations, *, remember_room_durations=True):
+        self.sync_storage()
         rooms = self._wall_rooms()
         before = set(self.sources)
         selected = {room_id: rooms[room_id] for room_id in durations
@@ -164,67 +168,99 @@ class WallReplay(QObject):
             if not ffmpeg_path(self.host.settings):
                 self.host._record_notice('找不到 FFmpeg，无法开启直播回放缓存。', {})
                 return
-            try:
-                self._directory = TemporaryDirectory(prefix='ddm-wall-replay-')
-            except OSError as error:
-                self.host._record_notice(f'无法创建回放缓存目录：{error}', {})
+            if not self._ram and not self._open_disk():
                 return
-            settings = dict(self.host.settings, recording_dir=self._directory.name,
-                            recording_codec='copy', recording_format='mkv')
-            self.recorder = _ReplayRecorder(settings, self)
-            self.recorder.session_factory = _ReplaySession
-            self.recorder.noticeWithRoom.connect(self.host._record_notice)
         for room_id in self.sources.keys() - selected.keys():
             self._remove(room_id)
-        if self.recorder is None:
-            return
         for room_id, tile in selected.items():
+            self.memory.failed.pop(room_id, None)
             minutes = updated[room_id]
             source = self.sources.setdefault(room_id, _ReplaySource(dict(tile.room), minutes))
             source.minutes = minutes
             self._trim_comments(source, time.time())
             if view := self._reviews.get(room_id):
                 view.set_limit(minutes * 60)
+            if self._ram:
+                continue
             session = self.recorder.sessions.get(source)
             if session is not None:
-                session.settings['recording_replay_minutes'] = minutes
+                session.settings["recording_replay_minutes"] = minutes
                 session.pruned_at = 0
             else:
-                source.stream_url = ''   # Confirming again retries a failed start.
+                source.stream_url = ""
         self.sync()
-        if self.sources:
-            self._timer.start()
         if before != set(self.sources):
             self.host.sync_danmaku()
 
-    def sync(self):
-        if not self.sources:
-            self._sync_buttons(())
-            self._timer.stop()
+    def _open_disk(self):
+        try:
+            self._directory = TemporaryDirectory(prefix='ddm-wall-replay-')
+        except OSError as error:
+            self.host._record_notice(f'无法创建回放缓存目录：{error}', {})
+            return False
+        settings = dict(self.host.settings, recording_dir=self._directory.name,
+                        recording_codec='copy', recording_format='mkv')
+        self.recorder = _ReplayRecorder(settings, self)
+        self.recorder.session_factory = _ReplaySession
+        self.recorder.noticeWithRoom.connect(self.host._record_notice)
+        return True
+
+    def _close_disk(self):
+        if self.recorder is not None:
+            self.recorder.shutdown()
+            self._directory.cleanup()
+            self.recorder = None
+
+    def sync_storage(self):
+        ram = use_memory(self.host.settings)
+        if self._ram == ram:
             return
+        for room in tuple(self._reviews):
+            self._close_review(room)
+        self.memory.clear()
+        self._close_disk()
+        self._ram = ram
+        for source in self.sources.values():
+            source.stream_url = ''
+            source.comments.clear()
+        if self.sources and not ram and not self._open_disk():
+            self.sources.clear()
+        for tile in self.host.wall.tiles:
+            self.host.capture_control.sync_tile_recording(tile)
+
+    def sync(self):
+        if self.host._closing:
+            return
+        self.sync_storage()
         rooms = self._wall_rooms()
         pip = self.host.picture_in_picture
         moved = pip.moved_room_ids
         rooms.update((str(tile.room['room_id']), tile) for tile in pip.moved_tiles)
-        removed = False
+        removed = self.sources.keys() - rooms.keys()
+        for room_id in removed:
+            self._remove(room_id)
+        pending = self._ram and self.memory.sync(rooms)
+        if self.sources or pending:
+            if not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
         for room_id, source in tuple(self.sources.items()):
-            if room_id not in rooms:
-                self._remove(room_id)
-                removed = True
-                continue
             tile = rooms[room_id]
             source.room = dict(tile.room)
-            session = self.recorder.sessions.get(source)
             if view := self._reviews.get(room_id):
                 if (view.tile is not tile or tile.property('pictureInPicture')
                         or (tile.isHidden() and not is_wall_covered(tile))):
                     self._close_review(room_id)
                 else:
-                    clips = self._review_clips(session, view.snapshot.clips)
-                    if clips and clips != view.snapshot.clips:
-                        view.update_timeline(ReplayTimeline(clips, view.snapshot), source.comments)
+                    snapshot = self._timeline(room_id, view.snapshot)
+                    if snapshot is not view.snapshot:
+                        view.update_timeline(snapshot, source.comments)
                     view.sync_audio()
                     self._set_live_mute(room_id, self.host.players.get(tile) if view.in_history else None)
+            if self._ram:
+                continue
+            session = self.recorder.sessions.get(source)
             if tile.room.get('live') is False and tile.room.get('live_known', True):
                 if source.stream_url and session is not None:
                     session.next_url = ''
@@ -242,8 +278,6 @@ class WallReplay(QObject):
                 else:
                     self.recorder.on_resolved(source)
         self._sync_buttons(rooms[room_id] for room_id in self.sources if room_id not in moved)
-        if not self.sources:
-            self._timer.stop()
         if removed:
             self.host.sync_danmaku()
 
@@ -265,6 +299,19 @@ class WallReplay(QObject):
         if player is not None:
             player.set_replay_muted(True)
             self._muted_players[room_id] = player
+
+    def _timeline(self, room, previous=None):
+        source = self.sources[room]
+        if self._ram:
+            cache = self.memory.caches.get(room)
+            if cache is None:
+                return previous or ReplayTimeline(())
+            return ReplayTimeline.from_memory(cache.capture, previous, source.minutes * 60)
+        session = self.recorder.sessions.get(source)
+        clips = self._review_clips(session, previous.clips if previous else ())
+        if previous and (not clips or clips == previous.clips):
+            return previous
+        return ReplayTimeline(clips, previous)
 
     def _review_clips(self, session, current=()):
         if session is None:
@@ -292,8 +339,7 @@ class WallReplay(QObject):
             self._close_review(room_id)
             return
         source = self.sources[room_id]
-        session = self.recorder.sessions.get(source)
-        snapshot = ReplayTimeline(self._review_clips(session))
+        snapshot = self._timeline(room_id)
         view = TileReplayView(tile, snapshot, snapshot.comments(source.comments), source.minutes * 60,
                               ffmpeg_path(self.host.settings), self.recorder, parent=self)
         self._reviews[room_id] = tile._replay_view = view
@@ -325,7 +371,9 @@ class WallReplay(QObject):
 
     def _remove(self, room_id):
         self._close_review(room_id)
-        self.recorder.stop(self.sources.pop(room_id))
+        source = self.sources.pop(room_id)
+        if self.recorder is not None:
+            self.recorder.stop(source)
 
     def shutdown(self):
         if self.dialog is not None:
@@ -334,7 +382,5 @@ class WallReplay(QObject):
         for room_id in tuple(self.sources):
             self._remove(room_id)
         self._sync_buttons(())
-        if self.recorder is not None:
-            self.recorder.shutdown()
-            self._directory.cleanup()
-            self.recorder = None
+        self.memory.shutdown()
+        self._close_disk()

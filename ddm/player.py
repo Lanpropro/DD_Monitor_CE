@@ -75,6 +75,7 @@ class TilePlayer(QObject):
         self._live_rewind = bool(live_rewind) and not self.silent
         self.muted = self.silent
         self._replay_muted = False
+        self._replay_capture = False
         self.volume = 0 if self.silent else DEFAULT_VOLUME
         self.audio_channel = 0
         self.volume_normalization = False
@@ -337,7 +338,19 @@ class TilePlayer(QObject):
             self.player.command("loadfile", self._media, "replace", *file_options)
             self._set("pause", self.paused)
 
+    def can_capture_replay(self, url, codec):
+        return (not self._released and self.player is not None and self._play_request is not None
+                and self._play_request[0] == url and self.caption_playback is None
+                and codec in ('', 'avc', 'hevc', 'h264', 'h265')
+                and urlsplit(url).scheme in ('http', 'https'))
+
+    def set_replay_capture(self, destination):
+        if self.player is not None and not self._released and (destination or self._replay_capture):
+            self.player.command_async('set', 'stream-record', destination)
+            self._replay_capture = bool(destination)
+
     def _stop_media(self, next_url=None):
+        self.set_replay_capture('')
         lease, self.caption_playback = self.caption_playback, None
         if lease is not None:
             lease.detach(next_url)

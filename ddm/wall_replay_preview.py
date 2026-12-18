@@ -80,9 +80,21 @@ class ReplayPreview(QObject):
             return
         path, seconds = self._running = self._request
         self._running_time = self._time_text
+        seek = ['-ss', f'{seconds:.3f}']
+        media = ['-i', str(path)]
+        # Local RAM segments are served as a forward-only TS response.
+        filters = 'scale=224:126:force_original_aspect_ratio=decrease:out_range=full'
+        if isinstance(path, str):
+            # The initial segment can include audio before the first keyframe.
+            # Use its last video frame for requests in the audio-only tail.
+            filters += f',tpad=stop_mode=clone:stop_duration={seconds:.3f}'
+            args = media + seek
+        else:
+            args = seek + media
         self.process.start(self.executable, ['-nostdin', '-hide_banner', '-loglevel', 'error',
-            '-ss', f'{seconds:.3f}', '-i', str(path), '-frames:v', '1',
-            '-vf', 'scale=224:126:force_original_aspect_ratio=decrease', '-threads', '1',
+            *args, '-frames:v', '1',
+            '-vf', filters,
+            '-pix_fmt', 'yuvj420p', '-threads', '1',
             '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1'])
 
     def _finished(self, code, _status):

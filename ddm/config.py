@@ -156,8 +156,11 @@ DEFAULT_SETTINGS = {
     "recording_segment_enabled": True,
     "recording_segment_minutes": 60,  # 自动保存为独立文件的时长（分钟）
     "recording_replay_minutes": 3,
+    "recording_replay_storage": "ram",
+    "recording_replay_memory_mb": 700,  # 每个窗口共享的压缩媒体预算，另有播放器和在途读写开销
+    "recording_replay_fullscreen": True,
     #: 即时回放（右键「保存最近 N 分钟」）总开关。关掉之后：
-    #:   1) 不给任何格子开缓存，已经在跑的纯缓存会话也会被停掉；
+    #:   1) 停止即时缓存，侧栏选择的直播回放继续工作；
     #:   2) 右键菜单里不再出现「保存最近约 N 分钟」；
     #:   3) 结束录制时不再顺手存一份回放。
     #: 录制本身不受影响，照常写完整文件。
@@ -169,14 +172,9 @@ DEFAULT_SETTINGS = {
     #: 缓存是**临时**的：没点「保存」的话，这一格停播/下播/关软件时就把分段清掉，
     #: 不会在保存目录里留下垃圾。
     #:
-    #: 默认值本来是 "all"，改成 "recorded"：每开一格缓存就是**再拉一路同样的流**
-    #: （带宽翻倍）加一个 ffmpeg 进程。用户实测 8 格在播时 "all" 会一次拉起 8 个
-    #: ffmpeg —— 8 格就是 16 路同时下载、1.2 GB 常驻内存，打网游时延迟直接抖起来。
-    #: 想「随时都能回放」的用户可以调回 "all"，并用下面的上限封顶。
+    #: RAM 模式复用播放器，磁盘模式为每个纯缓存额外拉流。
     "recording_replay_scope": "recorded",
-    #: "all" 时最多给几个格子开缓存；<= 0 表示不限制。
-    #: 每格缓存都是一路独立取流（带宽）+ 一个 ffmpeg 进程（约 155 MB 内存），
-    #: 格子一多就线性叠加，所以默认只开 3 格。
+    #: 自动缓存格子上限，0 表示不限制。手动选择和临时全屏独立。
     "recording_replay_max_tiles": 3,
     "recording_min_free_mb": 2048,
     "recording_lock_quality": True,  # 录制期间锁定原画，结束后恢复画质

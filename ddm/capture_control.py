@@ -6,6 +6,7 @@ from . import bili
 from .recording_schedule import WEEKDAYS, plan_hint
 from .recording_session import BackgroundRecordingSource
 from .room_artwork import room_platform
+from .wall_replay_settings import cache_minutes, use_memory
 from .streamer_defaults import (QUALITY_LABELS, monitored_streamers, quality_tiers, room_defaults, source_quality_option,
                                 streamer_profile_group)
 
@@ -97,15 +98,15 @@ class CaptureControl:
         """按「即时回放总开关 + 范围」自动开 / 关各格的缓存。
 
         ``recorded``：手动开启，录制时自动提供回放。保留手动缓存，停止自动缓存。
-        ``all``：所有播放中的格子都开一份缓存，随时都能「保存最近 N 分钟」，
-        但**最多开 ``recording_replay_max_tiles`` 格** —— 每开一格都是再拉一路
-        同样的流（带宽翻倍）加一个 ffmpeg 进程（约 155 MB 内存）。用户实测过
-        8 格全开：16 路同时下载、1.2 GB 常驻内存，打网游时延迟直接抖起来。
-
-        注意这里**直接调 recorder.start()**、不走 ``_start_capture()`` —— 后者会为了
-        录制把画质锁到原画，而「所有格子都锁原画」会把带宽吃光。
+        ``all``：按格子上限自动开启。内存缓存复用播放器，磁盘模式额外取流，
+        直接调用 recorder.start() 避免触发完整录制的原画锁定。
         """
         host = self.host
+        host.wall_replay.sync_storage()
+        if use_memory(host.settings):
+            host._drop_pure_caches()
+            host.wall_replay.sync()
+            return
         if not host._replay_enabled():
             # 总开关关闭时，所有纯缓存都停止；完整录制继续。
             host._drop_pure_caches()
@@ -141,12 +142,57 @@ class CaptureControl:
         if not host.recorder.directory_setting:
             if not host.open_settings("recording") or host._closing or not host._replay_enabled():
                 return
+            if not host.recorder.directory_setting:
+                return
+        if use_memory(host.settings):
+            room = str(tile.room.get('room_id') or '')
+            if room and tile.room.get('live'):
+                host._replay_suppressed.pop(tile, None)
+                host.wall_replay.memory.manual.add(room)
+                host.wall_replay.memory.failed.pop(room, None)
+                host.wall_replay.sync()
+            return
         host._replay_suppressed.pop(tile, None)
         if host.recorder.start(tile, recording=False):
             host.recorder.sessions[tile].manual_replay = True
 
+    def replay_actions(self, tile):
+        host = self.host
+        if not host._replay_enabled() or not tile.room.get('room_id'):
+            return []
+        session = host.recorder.sessions.get(tile)
+        memory = host.wall_replay.memory
+        actions = []
+        room = str(tile.room['room_id'])
+        if use_memory(host.settings) and room in memory.caches:
+            minutes = cache_minutes(host.settings.get('recording_replay_minutes'))
+            actions.append((f'保存最近约 {minutes} 分钟', lambda: memory.save(tile)))
+            if session and session.recording:
+                return actions
+            if memory.has_instant(tile):
+                actions.append(('停止即时回放缓存', lambda: host._stop_replay(tile)))
+                return actions
+        elif session:
+            minutes = int(session.settings.get('recording_replay_minutes', 3))
+            actions.append((f'保存最近约 {minutes} 分钟', lambda: host.recorder.save_replay(tile)))
+            if not session.recording:
+                actions.append(('停止即时回放缓存', lambda: host._stop_replay(tile)))
+            return actions
+        actions.append(('开启即时回放缓存', lambda: host._start_replay(tile)))
+        return actions
+
     def stop_replay(self, tile) -> None:
         host = self.host
+        if use_memory(host.settings):
+            memory = host.wall_replay.memory
+            if memory.has_instant(tile):
+                # Stop even if the first segment is incomplete or no output folder was selected.
+                memory.save(tile)
+                room = str(tile.room['room_id'])
+                host._replay_suppressed[tile] = room
+                memory.manual.discard(room)
+                host.wall_replay.sync()
+            return
         session = host.recorder.sessions.get(tile)
         if session is not None and not session.recording:
             host._replay_suppressed[tile] = str(tile.room.get("room_id") or "")
@@ -387,6 +433,8 @@ class CaptureControl:
         recording = bool(session and session.recording and not session.stopping)
         state = "record" if recording else (
             "cache" if session and not session.stopping else "")
+        if not state and hasattr(host, 'wall_replay') and host.wall_replay.memory.has_instant(tile):
+            state = 'cache'
         tile.set_recording_state(state, managed=managed)
         if recording:
             # 记下开录时刻，交给 _tick_record_clock() 每秒刷「● REC 00:12:34」
