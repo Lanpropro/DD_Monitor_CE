@@ -878,7 +878,7 @@ class LocalInteractionTests(unittest.TestCase):
         manager.register_credentials('bilibili', cookies.copy, identity_keys=('SESSDATA',))
         ctx = plugins.PluginContext(manager, 'fixture')
         received = []
-        ctx.register_local_interactions(received.append, monitor_label='记录', open_records=lambda: None)
+        ctx.register_local_interactions(received.append)
         self.assertIsNone(ctx.local_bili_account())
         window.account_control.on_account_loaded(dict(uid=12, uname='Test', private='hidden'))
         self.assertEqual(ctx.local_bili_account(), dict(uid=12, uname='Test', generation=1))

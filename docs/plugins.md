@@ -36,7 +36,7 @@
 
 `context.local_bili_account()` 返回本体已确认的 uid、uname、generation，未登录、登录失效或换号待确认时返回 None。`context.local_bili_rooms()` 合并左侧关注与当前画面墙的 B 站房间，followed、wall、playing 分别表示已关注、位于画面墙、正在可见播放。均不发起请求。
 
-`context.register_local_interactions(callback, monitor_label=..., open_records=...)` 在主播监控弹窗添加查看入口。仅订阅者在主线程收到本机已确认操作的字典副本，卸载时失效。字段为 uid、generation、room_id、ts（毫秒）和 kind。danmu 携带 text，like 携带 quantity，gift 携带 text（名称）、quantity 和 coins，sc 携带 text 和 coins。金额单位为金瓜子，背包为零。回调不得阻塞界面。插件需说明保存范围，不得从直播间公屏推测本机行为。
+`context.register_local_interactions(callback)` 只订阅本机操作。插件可通过 `context.register_workspace_control` 单独注册功能栏入口，沿用用户的固定设置。仅订阅者在主线程收到本机已确认操作的字典副本，卸载时失效。字段为 uid、generation、room_id、ts（毫秒）和 kind。danmu 携带 text，like 携带 quantity，gift 携带 text（名称）、quantity 和 coins，sc 携带 text 和 coins。金额单位为金瓜子，背包为零。回调不得阻塞界面。插件需说明保存范围，不得从直播间公屏推测本机行为。
 
 ## 独立工作进程启动（配套开发接口）
 

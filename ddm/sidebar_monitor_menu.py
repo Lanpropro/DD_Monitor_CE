@@ -35,9 +35,7 @@ class StreamerMonitorMenu(QFrame):
         layout.addWidget(self.panel)
         self.settings_button = QPushButton('主播监控设置', self, objectName='IconButton')
         self.settings_button.clicked.connect(self._open_settings)
-        self.actions = QHBoxLayout()
-        self.actions.addWidget(self.settings_button)
-        layout.addLayout(self.actions)
+        layout.addWidget(self.settings_button)
 
         button.setCheckable(True)
         button.clicked.connect(self._toggle)
@@ -47,7 +45,6 @@ class StreamerMonitorMenu(QFrame):
         if not checked:
             self.hide()
             return
-        self._refresh_actions()
         self.panel.refresh()
         button = self.button
         anchor = button.mapToGlobal(QPoint(0, button.height()))
@@ -68,24 +65,6 @@ class StreamerMonitorMenu(QFrame):
         from .panel_motion import show_panel
         show_panel(self, button, 'monitor')
         self.panel.scroll.setFocus(Qt.PopupFocusReason)
-
-    def _refresh_actions(self):
-        from .plugins import manager
-        while self.actions.count() > 1:
-            old = self.actions.takeAt(1).widget()
-            old.hide()
-            old.deleteLater()
-        for context in tuple(getattr(manager(), '_contexts', ())):
-            if context._active and context._monitor_action:
-                label, _ = context._monitor_action
-                action = QPushButton(label, self, objectName='IconButton')
-                action.clicked.connect(lambda checked=False, ctx=context: self._open_records(ctx))
-                self.actions.addWidget(action)
-
-    def _open_records(self, context):
-        self._dismiss()
-        if context._active:
-            context._monitor_action[1]()
 
     def _dismiss(self):
         self.hide()

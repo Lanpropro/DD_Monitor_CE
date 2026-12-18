@@ -194,7 +194,6 @@ class PluginContext:
         self.name = name
         self._active = not manager._unloaded
         self._local_activity = None
-        self._monitor_action = None
         self._recording = None
         self._caption_playbacks = set()
         self._caption_edits = weakref.WeakKeyDictionary()
@@ -484,11 +483,10 @@ class PluginContext:
         from .local_interactions import room_snapshot
         return room_snapshot(self.window) if self._active and self.window is not None else []
 
-    def register_local_interactions(self, callback, *, monitor_label, open_records):
-        """Receive confirmed local actions and expose records in the monitor menu."""
+    def register_local_interactions(self, callback):
+        """Receive confirmed local actions on the GUI thread."""
         if self._active:
             self._local_activity = callback
-            self._monitor_action = (monitor_label, open_records)
 
     def credentials(self, platform) -> CredentialSnapshot | None:
         return self._manager.credentials(platform)
