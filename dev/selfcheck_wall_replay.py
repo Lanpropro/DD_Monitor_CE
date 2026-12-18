@@ -130,6 +130,35 @@ class WallReplayTests(unittest.TestCase):
                 self.assertGreater(pixels[0], 200)
                 self.assertGreater(pixels[-1], 200)
 
+    def test_memory_seek_accepts_stable_first_frame_after_input_gap(self):
+        from ddm.wall_replay_view import TileReplayView
+
+        capture = Mock()
+        capture.history_missed.return_value = False
+        capture.buffer.history.return_value = ((1, 0, 5.888, 1006), (2, 5.888, 9, 1009),
+                                               (3, 9, 14, 1025))
+        capture.buffer.discontinuities.return_value = {3}
+        media = ReplayTimeline.from_memory(capture, None, 60)
+        for target, actual, resume, accepted in (
+                (2, 2.888, True, True), (10, 11.2, True, True), (10, 11.2, False, True),
+                (6, 7, True, False), (2, 6, True, False), (10, 9.2, True, False)):
+            with self.subTest(target=target, actual=actual, resume=resume):
+                view = Mock(_media=media, snapshot=media, _pending_seek=target, _seek_started=True,
+                            _resume_after_seek=resume, _limit=60, _cursor=0, comments=[])
+                view.player.playback_timing.return_value = actual, 14
+                view.player.paused = True
+                view.player._prop.return_value = True
+                TileReplayView.update_position(view)
+                view.player._prop.return_value = False
+                TileReplayView.update_position(view)
+                self.assertEqual(view._pending_seek, target)
+                TileReplayView.update_position(view)
+                self.assertEqual(view._pending_seek, None if accepted else target)
+                if accepted and resume:
+                    view.player.set_paused.assert_called_once_with(False)
+                else:
+                    view.player.set_paused.assert_not_called()
+
     def test_memory_budget_export_window_and_retained_read(self):
         from io import BytesIO
         from ddm.recording_memory_buffer import ReplayBuffer
