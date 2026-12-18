@@ -478,6 +478,23 @@ class PluginContext:
             return self.window.account_control.local_bili_account()
         return None
 
+    def local_bili_avatars(self, generation):
+        """GUI thread only. Return shared, copy-on-write snapshots without network or disk I/O."""
+        from PySide6.QtGui import QPixmap
+        account = self.local_bili_account()
+        if not account or account['generation'] != generation:
+            return None, {}
+        _, _, profile = self.window.account_control.bili_display_profile(generation)
+        rooms = {}
+        for item in self.window.sidebar.items():
+            room_id = str(item.room.get('room_id') or '')
+            if item.room.get('platform', 'bilibili') != 'bilibili' or not room_id.isdecimal():
+                continue
+            face = item.thumb.face_pixmap()
+            if face is not None and not face.isNull():
+                rooms[room_id] = QPixmap(face)
+        return QPixmap(profile) if profile is not None and not profile.isNull() else None, rooms
+
     def local_bili_rooms(self):
         """Snapshot of the local follow list and wall, without a network request."""
         from .local_interactions import room_snapshot

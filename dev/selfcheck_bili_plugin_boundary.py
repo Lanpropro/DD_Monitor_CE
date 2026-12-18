@@ -893,6 +893,30 @@ class LocalInteractionTests(unittest.TestCase):
         self.assertEqual(len(received), 1)
         self.assertEqual(set(received[0]), {'uid', 'generation', 'room_id', 'kind', 'ts', 'text'})
 
+    def test_local_avatars_are_cached_and_generation_bound(self):
+        from types import SimpleNamespace
+        face = QPixmap(16, 16)
+        face.fill(Qt.red)
+        account = Mock()
+        account.local_bili_account.return_value = dict(uid=12, generation=3)
+        account.bili_display_profile.return_value = ('Test', 'ignored', face)
+        def item(rid, kind, pixmap):
+            return SimpleNamespace(room=dict(room_id=rid, platform=kind),
+                                   thumb=SimpleNamespace(face_pixmap=lambda: pixmap))
+        sidebar = SimpleNamespace(items=lambda: [item('7', 'bilibili', face), item('8', 'bilibili', None),
+                                                 item('9', 'other', face)])
+        window = SimpleNamespace(account_control=account, sidebar=sidebar)
+        ctx = plugins.PluginContext(plugins.PluginManager(window, enabled=[]), 'fixture')
+        self.assertEqual(ctx.local_bili_avatars(2), (None, {}))
+        account.bili_display_profile.assert_not_called()
+        profile, rooms = ctx.local_bili_avatars(3)
+        self.assertEqual(set(rooms), {'7'})
+        self.assertEqual(profile.cacheKey(), face.cacheKey())
+        rooms['7'].fill(Qt.green)
+        self.assertEqual(face.toImage().pixelColor(0, 0), QColor(Qt.red))
+        ctx._active = False
+        self.assertEqual(ctx.local_bili_avatars(3), (None, {}))
+
     def test_confirmed_payments_only(self):
         from types import SimpleNamespace
         from ddm.bili_interaction.gift_controller import GiftCoordinator
