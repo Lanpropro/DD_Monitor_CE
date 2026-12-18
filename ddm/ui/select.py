@@ -1,5 +1,5 @@
 """Shared compact selector using Qt's model, popup placement and input handling."""
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QLabel, QLineEdit, QListView, QSizePolicy, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget
 
@@ -192,6 +192,8 @@ class SearchSelectControl(SelectControl):
     def showPopup(self):
         self.search.clear()
         super().showPopup()
+        # Esc 可能留下未确认的搜索高亮，重新打开时以已提交值为准。
+        self.view().setCurrentIndex(self.model().index(self.currentIndex(), self.modelColumn()))
         self._resize_popup()
         self.search.setFocus(Qt.PopupFocusReason)
 
@@ -239,6 +241,9 @@ class SearchSelectControl(SelectControl):
         self._resize_popup()
 
     def eventFilter(self, watched, event):
+        if watched is self.view() and event.type() == QEvent.Show:
+            # Windows 弹出动画可能在 showPopup 返回后才完成布局。
+            QTimer.singleShot(0, self, self._resize_popup)
         if watched in (self.search, self.view()) and event.type() == QEvent.KeyPress:
             if event.key() == Qt.Key_Escape:
                 self.hidePopup()
