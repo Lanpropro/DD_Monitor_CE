@@ -245,7 +245,8 @@ class TileReplayView(QObject):
             return
         self._media = self.snapshot
         old_lease = self._lease
-        self._lease = self._recorder.pin_parts([clip.path for clip in self._media.clips])
+        if self._recorder is not None:
+            self._lease = self._recorder.pin_parts([clip.path for clip in self._media.clips])
         try:
             options = (f'start={position - self._media.start:.6f}',) if continuous else ()
             self.player.play(self._media.media_url(), options=options)
@@ -300,6 +301,11 @@ class TileReplayView(QObject):
         if not self.in_history:
             self._sync_slider(None)
             return
+        capture = self._media.capture
+        if capture is not None and capture.history_missed(self.player.url) and self.snapshot.clips:
+            self._media = None
+            self._seek(self.snapshot.start)
+            return
         local, duration = self.player.playback_timing()
         if local is None or not duration:
             self._sync_slider(self._pending_seek)
@@ -341,6 +347,8 @@ class TileReplayView(QObject):
             self._comment_through = max(self._comment_through, position)
 
     def _release_lease(self):
+        if self.snapshot.capture is not None:
+            self.snapshot.capture.clear_history()
         if self._lease is not None:
             self._recorder.release_parts(self._lease)
             self._lease = None

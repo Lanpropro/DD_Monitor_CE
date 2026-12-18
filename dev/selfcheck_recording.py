@@ -882,7 +882,7 @@ def main():
         window.show()
         app.processEvents()
         tile = window.wall.tiles[0]
-        window.settings.update(dict(settings, recording_lock_quality=False))
+        window.settings.update(dict(settings, recording_lock_quality=False, recording_replay_storage="disk"))
         assert tile.recording_button.text() == "● 录制"
         assert tile.volume_label.x() < tile.status_label.x() < tile.recording_button.x(), \
             "音量控件应在底栏左侧，录制按钮在右侧"

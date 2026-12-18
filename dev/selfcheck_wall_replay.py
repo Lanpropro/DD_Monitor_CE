@@ -35,9 +35,205 @@ class WallReplayTests(unittest.TestCase):
             QTest.qWait(25)
         self.assertTrue(predicate(), detail())
 
+    def test_memory_budget_export_window_and_retained_read(self):
+        from io import BytesIO
+        from ddm.recording_memory_buffer import ReplayBuffer
+
+        ring = ReplayBuffer(180, 12)
+        for number in range(3):
+            self.assertTrue(ring.open_part(number))
+            self.assertTrue(ring.append(number, bytes([number]) * 4))
+            ring.finish_part(number)
+            ring.describe(number, number * 40, (number + 1) * 40)
+        snapshot = ring.begin_export(60)
+        with ring.read_part(0) as (size, chunks):
+            ring.configure(60, 8)
+            self.assertEqual([part[0] for part in ring.history()], [1, 2])
+            self.assertEqual((size, b''.join(chunks)), (4, bytes(4)))
+        ring.close()
+        data = BytesIO()
+        snapshot.write_to(data)
+        snapshot.close()
+        self.assertEqual(data.getvalue(), bytes([1]) * 4 + bytes([2]) * 4)
+
+    def test_memory_preferences_and_shared_lifetime(self):
+        from ddm.settings_recording import RecordingSettingsPage
+        from ddm.recording_memory_capture import Capture
+
+        window = self.window([dict(room_id=str(i), uname=str(i), live=True) for i in (1, 2)], offscreen=True)
+        page = RecordingSettingsPage(window.settings)
+        self.addCleanup(page.deleteLater)
+        self.assertEqual(page.values()['recording_replay_storage'], 'ram')
+        self.assertTrue(page.replay_fullscreen.isChecked())
+        page.replay_storage.setCurrentIndex(page.replay_storage.findData('disk'))
+        self.assertFalse(page.replay_budget_stepper.isEnabled())
+        self.assertFalse(page.replay_fullscreen.isEnabled())
+        page.replay_storage.setCurrentIndex(page.replay_storage.findData('ram'))
+        page.replay_budget.setValue(500)
+        window.settings.update(page.values())
+        wall = window.wall_replay
+        memory = wall.memory
+        first, second = window.wall.tiles[:2]
+        for tile in (first, second):
+            tile.stream_url = 'http://127.0.0.1/live.flv'
+            window.players[tile] = Mock(state='playing', play_session='one')
+        self.addCleanup(window.players.clear)
+        with patch.object(Capture, 'start_from_player', return_value='tcp://127.0.0.1:9') as start:
+            wall.configure({'1': 5})
+            original = memory.caches['1']
+            with patch.object(window, 'open_settings', return_value=False) as settings:
+                window._start_replay(first)
+                settings.assert_called_once_with('recording')
+                self.assertFalse(memory.manual)
+            window.settings['recording_dir'] = self.enterContext(tempfile.TemporaryDirectory())
+            window._start_replay(first)
+            self.assertIs(memory.caches['1'], original)
+            self.assertEqual(original.capture.buffer._duration, 300)
+            start.assert_called_once()
+            window._fullscreen_tile = second
+            wall.sync()
+            self.assertEqual(set(memory.caches), {'1', '2'})
+            self.assertEqual(original.capture.buffer._limit, 250_000_000)
+            window._fullscreen_tile = None
+            wall.sync()
+            self.assertEqual(set(memory.caches), {'1'})
+            self.assertEqual(original.capture.buffer._limit, 500_000_000)
+            wall.configure({})
+            self.assertIs(memory.caches['1'], original)
+            self.assertEqual(original.capture.buffer._duration, 180)
+            wall.configure({'1': 5})
+            window.settings['recording_replay_enabled'] = False
+            window._sync_replay_scope()
+            self.assertIs(memory.caches['1'], original)
+            self.assertFalse(memory.instant)
+            wall.configure({})
+            self.assertFalse(memory.caches)
+            window.players[first].set_replay_capture.assert_called_with('')
+            window.settings.update(recording_replay_enabled=True, recording_replay_fullscreen=False,
+                                   recording_replay_scope='all', recording_replay_max_tiles=1)
+            window._sync_replay_scope()
+            self.assertEqual(set(memory.caches), {'1'})
+            window._stop_replay(first)
+            self.assertEqual(set(memory.caches), {'2'})  # The next tile takes the vacant slot.
+            window.settings['recording_replay_scope'] = 'recorded'
+            window._start_replay(first)
+            self.assertIn('1', memory.manual)
+            first.room['live'] = False
+            wall.sync()
+            self.assertFalse(memory.manual)
+            self.assertFalse(memory.caches)
+            first.room['live'] = True
+            window._fullscreen_tile = second
+            wall.sync()
+            self.assertFalse(memory.caches)
+            window._fullscreen_tile = None
+            wall.configure({'1': 3})
+            window.settings['recording_replay_storage'] = 'disk'
+            with patch.object(_ReplayRecorder, '_launch', autospec=True):
+                wall.sync()
+                self.assertFalse(memory.caches)
+                self.assertIn(wall.sources['1'], wall.recorder.sessions)
+                window.settings['recording_replay_storage'] = 'ram'
+                wall.sync()
+                self.assertIsNone(wall.recorder)
+                self.assertIn('1', memory.caches)
+            wall.configure({})
+
+    def test_shared_memory_live_history_preview_and_save_one_connection(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+
+        executable = ffmpeg_path()
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        media = folder / 'live.flv'
+        subprocess.run([executable, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25',
+                        '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '35', '-c:v', 'libx264',
+                        '-preset', 'ultrafast', '-threads', '1', '-g', '25', '-sc_threshold', '0',
+                        '-b:v', '2M', '-minrate', '2M', '-maxrate', '2M', '-bufsize', '2M',
+                        '-x264-params', 'nal-hrd=cbr', '-c:a', 'aac', str(media)], check=True, timeout=20)
+        calls = []
+
+        class Source(BaseHTTPRequestHandler):
+            def do_GET(self):
+                calls.append(self.path)
+                self.send_response(200)
+                self.send_header('Content-Type', 'video/x-flv')
+                self.end_headers()
+                with media.open('rb') as data:
+                    try:
+                        while block := data.read(16384):
+                            self.wfile.write(block)
+                            time.sleep(.046)
+                    except OSError:
+                        pass
+
+        def bind(player):
+            if player.player is None:
+                player.player = mpv.MPV(vo='null', ao='null', idle=True, keep_open=True, **EMBEDDED_OPTIONS)
+            player._bound = True
+
+        server = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), Source))
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        if self.app.platformName() != 'windows':
+            self.enterContext(patch.object(TilePlayer, 'bind', bind))
+        window = self.window([dict(room_id='1', uname='回放', live=True)], offscreen=True, layout_id='1x1')
+        window.settings.update(recording_dir=str(folder), recording_replay_minutes=1)
+        tile = window.wall.tiles[0]
+        wall = window.wall_replay
+        url = f'http://127.0.0.1:{server.server_port}/live.flv'
+        window._play_on(tile, url, profile='app', source_codec='avc')
+        live = window.players[tile]
+        session = live.play_session
+        window._start_replay(tile)
+        self.wait_for(lambda: '1' in wall.memory.caches, detail=lambda: (live.state, wall.memory.failed))
+        capture = wall.memory.caches['1'].capture
+        wall.configure({'1': 4})
+        self.assertIs(wall.memory.caches['1'].capture, capture)
+        self.assertIsNone(wall.recorder)
+        self.assertNotIn(tile, window.recorder.sessions)
+        self.wait_for(lambda: len(capture.buffer.history()) >= 4, timeout=15,
+                      detail=lambda: (live.state, capture.ended, capture.buffer.history(), wall.memory.failed))
+        stamp = capture.buffer.history()[1][3] - .25
+        wall.sources['1'].comments.append((stamp, {'kind': 'danmaku', 'text': '缓存弹幕'}))
+        tile.replay_button.click()
+        view = wall._reviews['1']
+        self.assertTrue(view.comments)
+        self.wait_for(view.slider.isEnabled)
+        QTest.qWait(200)
+        view.slider.setSliderDown(True)
+        view.slider.setSliderPosition(1)
+        self.wait_for(lambda: view.preview._displayed is not None, detail=lambda: (
+            view.preview._request, view.preview._running, view.preview.caption.text(),
+            view.preview.process.exitCode(), view.snapshot.frame_source(1)))
+        with patch.object(tile.video_danmaku, 'add_event', return_value=True) as emit:
+            view.slider.setSliderDown(False)
+            self.wait_for(lambda: emit.called, detail=lambda: (
+                view.player.state, view.player.playback_timing(), view._pending_seek, view.comments))
+            self.assertEqual(emit.call_args.args[0]['text'], '缓存弹幕')
+        view.latest.click()
+        self.assertFalse(view.in_history)
+        self.assertFalse(live._replay_muted)
+        window._fill_plugin_menu(tile)
+        actions = dict(tile.plugin_actions)
+        self.assertIn('保存最近约 1 分钟', actions)
+        actions['停止即时回放缓存']()
+        self.assertFalse(wall.memory.has_instant(tile))
+        self.assertIs(wall.memory.caches['1'].capture, capture)
+        wall.configure({})
+        self.assertFalse(wall.memory.caches)
+        self.wait_for(lambda: list((folder / 'replays').glob('*.mp4')))
+        saved, = (folder / 'replays').glob('*.mp4')
+        subprocess.run([executable, '-v', 'error', '-xerror', '-i', str(saved), '-f', 'null', '-'],
+                       check=True, timeout=10)
+        self.wait_for(lambda: capture.ended)
+        self.assertEqual(live.play_session, session)
+        self.assertEqual(calls, ['/live.flv'])
+
     def window_with_live_rooms(self):
         window = self.window([dict(room_id='1', uname='测试主播一', live=True),
                               dict(room_id='2', uname='测试主播二', live=True)], offscreen=True)
+        window.settings['recording_replay_storage'] = 'disk'
         window._record_notice = Mock()
         self.assertFalse(window.settings.get('recording_dir'))
         return window

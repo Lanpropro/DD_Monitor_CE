@@ -13,7 +13,7 @@ from .pip_placement import fit_placement
 from .room_choice import PreviewAvatar
 from .settings_window import SettingsTitleBar
 from .ui import ActionButton, ElidedLabel, StepperControl, ToggleSwitch, page_header
-from .wall_replay_settings import DEFAULT_MINUTES, MAX_MINUTES
+from .wall_replay_settings import DEFAULT_MINUTES, MAX_MINUTES, memory_budget_mb, use_memory
 
 
 FALLBACK_MBPS = 6
@@ -206,9 +206,13 @@ class ReplaySelection(QDialog):
             spin.valueChanged.connect(self._update_estimates)
         self.shared_minutes.valueChanged.connect(self._update_estimates)
         self.individual.toggled.connect(self._update_estimates)
-        hint = QLabel('确认后每路会额外拉取一个直播流用于缓存。点击直播格控制栏的回放图标打开时间轴，'
-                      '取消勾选或下墙会清理缓存。',
-                      wordWrap=True, objectName='SettingsHint')
+        if use_memory(parent.settings):
+            budget = memory_budget_mb(parent.settings)
+            message = (f'内存模式与即时回放共用播放器数据，各路共享 {budget} MB 媒体缓存。'
+                       '空间不足时实际可回看时长会缩短。')
+        else:
+            message = '磁盘缓存会为每路额外拉取一个直播流。'
+        hint = QLabel(message + '点击格内回放图标打开时间轴。', wordWrap=True, objectName='SettingsHint')
         layout.addWidget(hint)
 
         outer.addWidget(self.total_estimate)
