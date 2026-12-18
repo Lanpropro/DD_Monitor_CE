@@ -2,7 +2,7 @@
 import threading
 import time
 
-from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 
 from .heartbeat_stacks import HeartbeatStacks
 from .sidebar_drag import ROOM_MIME
@@ -69,12 +69,22 @@ class SidebarPerformance(QObject):
                                   ('_refresh', 'picker-preview'), ('attach_to_toolbar', 'picker-attach'),
                                   ('show', 'picker-show'), ('paintEvent', 'picker-paint')):
                 self.hook(PictureInPictureDialog, method, label, own_dialog)
-        self.sampler.pulse(time.perf_counter())
+        from .host_mcp import background_state
+        host = self.parent()
+        self.background = background_state(host)
+        self.paint = {}
+        self.hook(host, 'event', 'window-update', lambda event: event.type() == QEvent.UpdateRequest,
+                  paint=True)
+        if self.background is not None:
+            self.hook(host.skin_controller.layer, 'paint_background', 'background-paint',
+                      lambda *_: True, paint=True)
+        self.started = time.perf_counter()
+        self.sampler.pulse(self.started)
         self.sampler.worker.start()
         self.beat.start(16)
         self.limit.start(self.seconds * 1000)
 
-    def hook(self, owner, name, label, relevant):
+    def hook(self, owner, name, label, relevant, *, paint=False):
         original = getattr(owner, name)
         existed = name in vars(owner)
         if label.startswith('pip-return'):
@@ -87,7 +97,8 @@ class SidebarPerformance(QObject):
         def measured(*args, **kwargs):
             if self.stopped.is_set() or not relevant(*args, **kwargs):
                 return original(*args, **kwargs)
-            self.activities.add(activity)
+            if not paint:
+                self.activities.add(activity)
             if label == 'pip-return':
                 self.returning_wall = True
             if label == 'drop':
@@ -108,7 +119,8 @@ class SidebarPerformance(QObject):
                 if label == 'drop':
                     self.dropping = False
                 elapsed = round((time.perf_counter() - started) * 1000, 3)
-                phase = self.phases.setdefault(label, dict(calls=0, max_ms=0, total_ms=0))
+                timings = self.paint if paint else self.phases
+                phase = timings.setdefault(label, dict(calls=0, max_ms=0, total_ms=0))
                 phase['calls'] += 1
                 phase['total_ms'] = round(phase['total_ms'] + elapsed, 3)
                 phase['max_ms'] = max(phase['max_ms'], elapsed)
@@ -140,6 +152,8 @@ class SidebarPerformance(QObject):
         self.activities.clear()
         stats = self.heartbeat.setdefault(label, dict(intervals=0, max_ms=0, over_50_ms=0, over_250_ms=0))
         stats['intervals'] += 1
+        stats['total_ms'] = round(stats.get('total_ms', 0) + elapsed, 3)
+        stats['over_33_ms'] = stats.get('over_33_ms', 0) + (elapsed >= 33)
         stats['max_ms'] = max(stats['max_ms'], elapsed)
         stats['over_50_ms'] += elapsed >= 50
         stats['over_250_ms'] += elapsed >= 250
@@ -150,9 +164,12 @@ class SidebarPerformance(QObject):
             del longest[3:]
 
     def finish(self):
+        from .host_mcp import background_state
         self.pulse()
         self.scroll.finish()
         self.emit('sidebar-performance', phases=self.phases, drag_outcomes=self.outcomes,
+                  background_start=self.background, background_end=background_state(self.parent()),
+                  paint=self.paint, duration_ms=round((time.perf_counter() - self.started) * 1000, 3),
                   scroll=self.scrolling, viewport_wheels=self.scroll.total_wheels, heartbeat=self.heartbeat,
                   slow_intervals=self.slow_intervals, picker_first_paint_ms=self.picker_paints)
         self.done('window-ended')

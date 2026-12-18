@@ -9,9 +9,31 @@ from .qt_lifecycle import delete_requested
 from .streamer_defaults import monitored_streamers
 
 
+def _unknown_bili(room):
+    return (str(room.get('room_id') or '').isdigit() and not room.get('live')
+            and room.get('live_known') is False)
+
+
+def query_unknown_status(host, tile):
+    """A drop or a manual reload can precede the first successful status poll."""
+    if not _unknown_bili(tile.room):
+        return False
+    tile.set_cover(None)
+    tile.set_status('正在查询开播状态')
+    poller = host._poller
+    if poller is None:
+        host.refresh_status()
+    elif (str(tile.room['room_id']) not in poller.room_ids
+          or getattr(poller, 'status_summary', None) is not None):
+        # This round missed the room or is only fetching avatars. Queue one follow-up.
+        host.refresh_status(force=True)
+    return True
+
+
 class RoomStatus:
     def __init__(self, host):
         self.host = host
+        self.last_poll = None
 
     def refresh_stats(self, poller_type) -> None:
         """取画面墙上各房间的"看过"人数（wbi 签名接口，和网页显示一致）。"""
@@ -77,11 +99,21 @@ class RoomStatus:
         if hasattr(poller, "failed"):
             poller.failed.connect(host._on_status_failed)
         if hasattr(poller, "status_ready"):
-            poller.status_ready.connect(lambda p=poller:
-                host.sidebar.set_refreshing(False) if host._poller is p and not host._closing else None)
+            poller.status_ready.connect(lambda p=poller: self.status_ready(p))
         poller.finished.connect(lambda p=poller: host._on_poller_finished(p))
         host._poller = poller
         poller.start()
+
+    def status_ready(self, poller) -> None:
+        host = self.host
+        if host._poller is not poller or host._closing:
+            return
+        host.sidebar.set_refreshing(False)
+        if host._refresh_queued:
+            return
+        for tile in host.wall.tiles:
+            if _unknown_bili(tile.room) and str(tile.room['room_id']) in poller.room_ids:
+                tile.set_status('开播状态查询失败，请刷新重试')
 
     def status_finished(self, poller) -> None:
         host = self.host
@@ -89,6 +121,7 @@ class RoomStatus:
         poller.deleteLater()
         if host._poller is not poller:
             return
+        self.last_poll = getattr(poller, 'status_summary', None)
         host._poller = None
         if host._closing:
             return

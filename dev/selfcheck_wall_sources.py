@@ -6,7 +6,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 import selfcheck_pane_danmaku as fixtures
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
+from ddm import layouts, room_presets
 from PySide6.QtTest import QTest
 from ddm.free_layout import CollapsedLayout, Pane, primary_video
 from ddm.free_layout_editor import FreeLayoutEditor, capture_wall
@@ -41,6 +42,42 @@ class WallSourcesTests(unittest.TestCase):
             host.configure_wall_panes({2: wall.tiles[0], 3: wall.tiles[1]})
         self.app.processEvents()
         return host, wall, wall.pane_danmaku
+
+    def test_side_and_bottom_shapes_are_only_available_for_legacy_layouts(self):
+        hidden = {'main_side', 'side_main2', 'portrait_bottom2', 'portrait_bottom4', 'portrait_bottom6'}
+        self.assertTrue(hidden.issubset(layouts.BY_ID))
+        for _, group in layouts.GROUPS:
+            for item in group:
+                self.assertNotIn(item['id'], hidden)
+                self.assertNotIn(layouts.counterpart(item['id'], not layouts.is_portrait_layout(item['id'])), hidden)
+        for small in (2, 4, 6):
+            key, legacy = f'portrait_bottom{small}', f'portrait_dm{small}'
+            self.assertIsNone(layouts.danmaku_cell(key))
+            self.assertEqual(layouts.danmaku_cell(legacy), small + 1)
+            def geometry(identifier):
+                snapshot = {'layout': {'id': identifier, 'ratios': {}}}
+                return room_presets.thumbnail_geometry(snapshot, QRect(0, 0, 480, 960))
+            self.assertEqual(geometry(key), geometry(legacy))
+        host, wall, panes = self.host(free=False)
+        from ddm.layout_picker import LayoutPicker
+        with patch.dict(host.layout_presets.overrides, {'side_main2': {'ratios': {}}}):
+            picker = LayoutPicker('main_side', presets_host=host)
+            self.addCleanup(picker.deleteLater)
+            self.assertTrue({'main_side', 'side_main2'}.issubset(picker.card_ids()))
+            picker.set_group('竖屏布局')
+            self.assertTrue(hidden.isdisjoint(picker.card_ids()))
+        host._on_layout_changed('main_side')
+        self.assertFalse(panes.bindings())
+        first, second = wall.tiles
+        rect = second.geometry()
+        host.switch_tile_to_danmaku(1)
+        self.app.processEvents()
+        self.assertTrue(panes.panels[1].source_picker.expanded)
+        self.assertIsNone(panes.target(panes.panels[1]))
+        panes.request(1, video=True)
+        self.assertEqual(wall.tiles, [first, second])
+        self.assertEqual(second.geometry(), rect)
+        self.assertFalse(second.room.get("room_id"))
 
     def test_global_policy_on_hot_and_cold_swap_and_room_replacement(self):
         for free in (False, True):

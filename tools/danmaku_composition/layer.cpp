@@ -30,6 +30,7 @@ struct Canvas {
     ComPtr<IDCompositionTarget> target;
     ComPtr<IDCompositionVisual> root;
     ComPtr<IDCompositionEffectGroup> effect;
+    ComPtr<IDCompositionVisual> wallpaper;
     std::map<UINT64, ComPtr<IDCompositionVisual>> text;
 };
 
@@ -52,6 +53,44 @@ API HRESULT create_canvas(HWND video, Canvas** output) try {
     return S_OK;
 } catch (const std::bad_alloc&) {
     return E_OUTOFMEMORY;
+}
+
+// mpv owns the swap chain and resizes its buffers in place. Only the video
+// visual is stretched; the Qt chrome above it stays at native resolution.
+API HRESULT set_wallpaper(Canvas* tile, IUnknown* chain, float scaleX, float scaleY) {
+    if (!chain || scaleX <= 0 || scaleY <= 0) return E_INVALIDARG;
+    if (!tile->wallpaper) {
+        CHECK(tile->device->dc->CreateVisual(&tile->wallpaper));
+        CHECK(tile->root->AddVisual(tile->wallpaper.Get(), TRUE, nullptr));
+    }
+    CHECK(tile->wallpaper->SetContent(chain));
+    D2D_MATRIX_3X2_F matrix{scaleX, 0, 0, scaleY, 0, 0};
+    return tile->wallpaper->SetTransform(matrix);
+}
+
+// Only count a single ordinary foreground window whose client area covers
+// the entire wallpaper. Ignore popups, shaped and translucent windows.
+API BOOL wallpaper_covered(HWND wallpaper) {
+    HWND front = GetForegroundWindow();
+    HWND host = GetAncestor(wallpaper, GA_ROOT);
+    if (!front || !host || front == host || IsIconic(front) || !IsWindowVisible(front))
+        return FALSE;
+    DWORD process = 0;
+    GetWindowThreadProcessId(front, &process);
+    if (process == GetCurrentProcessId() || (GetWindowLongW(host, GWL_EXSTYLE) & WS_EX_TOPMOST))
+        return FALSE;
+    if (GetWindowLongW(front, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT |
+            WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP))
+        return FALSE;
+    RECT cover{}, area{}, shape{};
+    if (!GetClientRect(front, &cover) || !GetWindowRect(wallpaper, &area) || IsRectEmpty(&area))
+        return FALSE;
+    if (GetWindowRgnBox(front, &shape) != ERROR) return FALSE;
+    POINT origin{};
+    if (!ClientToScreen(front, &origin)) return FALSE;
+    OffsetRect(&cover, origin.x, origin.y);
+    return cover.left <= area.left && cover.top <= area.top &&
+           cover.right >= area.right && cover.bottom >= area.bottom;
 }
 
 API HRESULT remove_text(Canvas* tile, UINT64 id) {
@@ -103,7 +142,9 @@ API HRESULT set_text(Canvas* tile, UINT64 id, const void* bgra, UINT width, UINT
     } else {
         CHECK(visual->SetOffsetX(x));
     }
-    return tile->root->AddVisual(visual.Get(), TRUE, nullptr);
+    // With a null reference TRUE inserts at the bottom. On wallpaper canvases
+    // anchor every refreshed chrome texture explicitly above the video.
+    return tile->root->AddVisual(visual.Get(), TRUE, tile->wallpaper.Get());
 } catch (const std::bad_alloc&) {
     return E_OUTOFMEMORY;
 }

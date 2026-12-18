@@ -116,23 +116,12 @@ class WallGrid(QWidget):
         # 一大五小保留原播放格及父窗口，边框交互只改变几何。
         self.restore_corner_ratios(corner_ratios)
 
-        self._partitions = {}
-        for identifier, preset in layouts.BY_ID.items():
-            if identifier == "corner":
-                continue
-            cells = preset["spec"][2]
-            if layouts.is_portrait_layout(identifier):
-                small = len(cells) - 1 - int(preset.get("danmaku") is not None)
-                tree = resize_layout.portrait_partition(
-                    small, preset.get("danmaku") is not None, layouts.PORTRAIT_SMALL_COLUMNS)
-            else:
-                tree = resize_layout.build_partition(cells)
-            self._partitions[identifier] = tree
+        from .room_presets import partition, validate_ratios
+        self._partitions = {key: partition(key) for key in layouts.BY_ID if key != "corner"}
         saved = layout_ratios if isinstance(layout_ratios, dict) else {}
         self._layout_ratios = {
             identifier: resize_layout.validated_weights(saved.get(identifier), tree)
             for identifier, tree in self._partitions.items()}
-        from .room_presets import validate_ratios
         for identifier in self._partitions:
             if layouts.snap_grid_size(identifier):
                 try:

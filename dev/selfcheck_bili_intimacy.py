@@ -414,6 +414,16 @@ class IntimacyParsingTests(unittest.TestCase):
         with self.assertRaises(IntimacyError):
             parse_medal_info({})
 
+    def test_daily_intimacy_reads_share_the_request_cooldown(self):
+        from ddm import bili_request_policy as limits
+        response = Mock(status_code=429, headers={'Retry-After': '60'}, json=lambda: {})
+        with patch.object(limits, 'policy', limits.RequestPolicy()), \
+                patch.object(intimacy.requests, 'get', return_value=response) as request:
+            for _ in range(2):
+                with self.assertRaises(limits.RequestPaused):
+                    intimacy.fetch_progress(34, dict(COOKIES))
+            request.assert_called_once()
+
     def test_fetch_uses_login_cookies_and_medal_query(self):
         payload = {'code': 0, 'data': {'is_lighted': 1, 'task_info': [
             {'jump_type': 'like', 'title': '点赞30次',

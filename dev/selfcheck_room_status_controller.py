@@ -203,8 +203,10 @@ class RoomStatusTests(unittest.TestCase):
             host.refresh_status(force=True)
         self.assertEqual(len(Poller.instances), 1)
         self.assertTrue(host._refresh_queued)
+        first.status_summary = {'returned': 1}
         first.finish()
         current = host._poller
+        self.assertEqual(host.room_status.last_poll, {'returned': 1})
         self.assertIsNot(current, first)
         self.assertEqual(len(Poller.instances), 2)
         self.assertTrue(first.deleted and host._startup_status_complete)
@@ -215,6 +217,30 @@ class RoomStatusTests(unittest.TestCase):
         current.status_ready.emit()
         host.sidebar.set_refreshing.assert_called_once_with(False)
         self.assertTrue(current.running)
+
+    def test_replaced_room_not_in_running_poll_queues_only_one_new_round(self):
+        from ddm.room_status import query_unknown_status
+        tile = SimpleNamespace(room=dict(room_id='1001', live_known=False, live=False),
+                               set_cover=Mock(), set_status=Mock())
+        host = Host(tiles=[tile])
+        host.refresh_status()
+        first = host._poller
+        tile.room = dict(room_id='1002', live_known=False, live=False)
+        for _ in range(2):
+            self.assertTrue(query_unknown_status(host, tile))
+        self.assertTrue(host._refresh_queued)
+        first.status_ready.emit()
+        first.finish()
+        self.assertEqual(len(Poller.instances), 2)
+        self.assertEqual(host._poller.room_ids, ['1002'])
+        first.status_ready.emit()
+        tile.set_status.assert_called_with('正在查询开播状态')
+        tile.room = dict(room_id='1003', live_known=True, live=True)
+        tile.set_status.reset_mock()
+        host._poller.status_ready.emit()
+        host._poller.finish()
+        tile.set_status.assert_not_called()
+        self.assertFalse(query_unknown_status(host, tile))
 
     def test_stale_finished_deletes_only_its_sender(self):
         host = Host([{'room_id': '1001'}])
@@ -271,6 +297,20 @@ class RoomStatusTests(unittest.TestCase):
         host.refresh_status()
         self.assertIsNot(host._poller, deleted)
         self.assertTrue(host._poller.running)
+
+    def test_verification_only_resumes_after_explicit_confirmation(self):
+        from PySide6.QtWidgets import QMessageBox
+        from ddm import bili_request_policy as limits
+        from ddm import room_status
+        host = Host()
+        with patch.object(limits, 'policy', limits.RequestPolicy()), patch.object(
+                room_status, 'policy', limits.policy):
+            with self.assertRaises(limits.RequestPaused):
+                limits.policy.inspect('intimacy', payload={'v_voucher': 'fixture'})
+            for answer in (QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes):
+                with patch.object(QMessageBox, 'question', return_value=answer):
+                    host.room_status.refresh_follow()
+                self.assertEqual(limits.policy.verification_required(), answer == QMessageBox.StandardButton.No)
 
     def test_empty_follow_refresh_restores_feedback_and_failure_is_visible(self):
         host = Host()

@@ -299,6 +299,10 @@ class SettingsNavigationTests(unittest.TestCase):
                          [key for key, _label in self.dialog.PAGES])
         search = self.navigation.search
         search.setFocus()
+        for term in ('功能栏视觉效果', '神灯', '面板动效'):
+            search.setText(term)
+            self.assertEqual(search.results.item(0).data(Qt.UserRole),
+                             (PAGE_INDEX['appearance'], '视觉效果', '功能栏视觉效果'))
         search.setText('功能标记')
         self.assertEqual(search.results.item(0).data(Qt.UserRole), (PAGE_INDEX['guide'], '功能标记', '功能标记'))
         search.setText('防')

@@ -1,4 +1,5 @@
 """Fetch a single official bulletin once per application launch."""
+from datetime import datetime, timezone
 import json
 import re
 from urllib.parse import urljoin, urlsplit
@@ -16,7 +17,7 @@ ANNOUNCEMENT_URL = "https://raw.githubusercontent.com/Lanpropro/DD_Monitor_CE/ma
 MAX_RESPONSE_BYTES = 32 * 1024
 
 
-def parse_announcement(payload):
+def parse_announcement(payload, *, include_expired=False):
     if len(payload) > MAX_RESPONSE_BYTES:
         return None
     try:
@@ -25,6 +26,15 @@ def parse_announcement(payload):
         return None
     if not isinstance(item, dict):
         return None
+    if "expires_at" in item:
+        stamp = item["expires_at"]
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        try:
+            deadline = datetime.strptime(stamp, fmt).replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            return None
+        if deadline.strftime(fmt) != stamp or (not include_expired and datetime.now(timezone.utc) >= deadline):
+            return None
     key, title, body, link = (item.get(field, "") for field in ("id", "title", "body", "link"))
     if not all(isinstance(value, str) for value in (key, title, body, link)):
         return None
@@ -64,7 +74,7 @@ def _fetch_announcement(url, cancelled):
             if cancelled() or len(payload) + len(chunk) > MAX_RESPONSE_BYTES:
                 return None
             payload.extend(chunk)
-    return parse_announcement(payload)
+    return payload
 
 
 class OfficialAnnouncement(QObject):
@@ -86,8 +96,12 @@ class OfficialAnnouncement(QObject):
 
     @Slot(object)
     def _ready(self, result):
-        task, announcement = result
-        if task is self.task and announcement is not None and not self.host._closing:
+        task, payload = result
+        if task is not self.task or payload is None or self.host._closing:
+            return
+        # Check expiry on delivery, including time spent waiting in the Qt event queue.
+        announcement = parse_announcement(payload)
+        if announcement is not None:
             self.deliver(announcement)
 
     @Slot()

@@ -60,8 +60,15 @@ def child(action):
     cross_screen = action == 'embed-coordinates-cross-screen'
 
     class AutomatedDialog(original):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            if action in ('save', 'theme'):
+                assert not self.isVisible() and not self._auto_save_enabled
+                print(settings_process.PREFIX + json.dumps({'kind': 'built',
+                    'volume': self.general_page.volume_slider.value()}), flush=True)
+
         def nativeEvent(self, event_type, message):
-            if coordinates_check or action in ('embed-scroll', 'embed-update-retry'):
+            if coordinates_check or action in ('embed-scroll', 'embed-update-retry', 'embed-appearance'):
                 import ctypes
                 from ctypes import wintypes
                 if wintypes.MSG.from_address(int(message)).message == 0x8051:
@@ -83,11 +90,14 @@ def child(action):
                         'visible': self.isVisible(), 'hwnd': int(self.winId()),
                         'accent': theme.ACCENT, 'font': theme.FONT_FAMILY, 'font_size': theme.FONT_CONTROL,
                         'columns': self.general_page.sections.columns,
+                        'layout': self.general_page.interface.card_layout.value(),
+                        'glass': self.property('settings_glass_opacity'),
                         'volume': self.general_page.volume_slider.value()}), flush=True)
                 if not getattr(self, '_theme_report_connected', False):
                     self._theme_report_connected = True
                     self.general_page.volume_slider.setValue(17)
                     theme.signals().changed.connect(report)
+                    self.finished.connect(lambda: theme.signals().changed.disconnect(report))
                 report(theme.mode())
                 return
             if action == 'streamer-defaults':
@@ -233,18 +243,31 @@ def child(action):
                     self.reject()
                 return
             previous = self.nav.currentRow()
+            previous_content = self.stack.currentWidget()
             if action == 'embed-search':
                 self._open_search_result(index, '控制栏', '非全屏时自动收起控制栏')
             elif action == 'embed-storage' and index == PAGE_INDEX['storage']:
                 self._open_search_result(index, '直播快照', '截图保存目录')
+            elif action == 'embed-appearance':
+                from PySide6.QtCore import Qt
+                from PySide6.QtTest import QTest
+                from ddm import motion
+                item = self.nav.item(index)
+                self.nav.scrollToItem(item)
+                QTest.mouseClick(self.nav.viewport(), Qt.LeftButton, pos=self.nav.visualItemRect(item).center())
+                assert self.nav.currentRow() == index
+                if index == PAGE_INDEX['general'] and motion.enabled():
+                    assert self.stack._effect.direction == -1
             else:
                 self.nav.setCurrentRow(index)
-            if action == 'embed-footer' and index in settings_process.HOST_PAGES and index != previous:
-                assert self.stack.currentIndex() == index
+            if action in ('embed-footer', 'embed-appearance') and index in settings_process.HOST_PAGES:
+                from PySide6.QtCore import Qt
+                assert self.stack.currentWidget() is previous_content, 'Loading page flashed before ready'
+                assert self.stack.testAttribute(Qt.WA_TransparentForMouseEvents)
                 if self.host_container is not None:
-                    assert not self.host_container.isVisible(), 'Previous host page leaked before ready'
                     self.embed_host(int(self.foreign.winId()), index, self.host_request - 1)
-                    assert not self.host_container.isVisible(), 'Stale host reply exposed a previous page'
+                    assert self.stack.currentWidget() is previous_content
+                    assert self.stack.testAttribute(Qt.WA_TransparentForMouseEvents), 'Stale reply unlocked input'
             if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
                 control = self.general_page.interface.wheel_speed
                 control.setCurrentIndex(control.findData(3))
@@ -259,13 +282,18 @@ def child(action):
                 self.move(self.x() + 9, self.y() + 7)
                 self.resize(self.width() + 8, self.height() + 4)
             def observed():
+                from PySide6.QtCore import Qt
                 if (self.host_container is None or not self.host_surface_ready or
-                        (index in settings_process.HOST_PAGES and not self.host_container.isVisible())):
+                        (index in settings_process.HOST_PAGES and (not self.host_container.isVisible()
+                         or self.stack.testAttribute(Qt.WA_TransparentForMouseEvents)))):
                     QTimer.singleShot(25, self, observed)
                     return
                 assert int(self.winId()) == self.shell_hwnd and self.isVisible() and self.isEnabled()
+                assert not self.stack.testAttribute(Qt.WA_TransparentForMouseEvents)
                 assert self.nav.currentRow() == index
                 assert self.general_page.volume_slider.value() == 17
+                if action == 'embed-appearance' and index == PAGE_INDEX['general']:
+                    assert self.property('settings_panel_motion') is False
                 if action == 'embed-scroll' and index == PAGE_INDEX['shortcuts']:
                     assert self.property('settings_wheel_speed') == 3, 'Wheel speed did not reach the worker shell'
                 extra = {}
@@ -292,7 +320,7 @@ def child(action):
                     'glass': self._native_glass,
                     'embedded': self.host_container is not None,
                     'size': [self.width(), self.height()], **extra}), flush=True)
-                if not coordinates_check and action not in ('embed-scroll', 'embed-shutdown', 'embed-update-retry'):
+                if not coordinates_check and action not in ('embed-scroll', 'embed-shutdown', 'embed-update-retry', 'embed-appearance'):
                     QTimer.singleShot(50, self.step)
             QTimer.singleShot(200, self, observed)
 
@@ -401,6 +429,11 @@ def check_worker(app, action):
             process_pid = client.process.processId()
             assert pid != os.getpid()
             initial = dict(config.DEFAULT_SETTINGS, default_volume=42, seen_update_versions={'app': '0.5.1'})
+            if action == 'save':
+                prepared = client._snapshot(initial, {}, {'1001': 'Fixture', 'fixture:7': 'Other'})
+                client._send(dict(prepared, kind='prepare'))
+                wait(app, lambda: any(m['kind'] == 'built' for m in messages))
+                assert not grant.called and not client.visible and not saves
             context = {'panel': {'size': [800, 450], 'cards': [{'message': '', 'collapsed': False}]}}
             client.open(initial, {}, context, streamer_rooms={'1001': 'Fixture', 'fixture:7': 'Other'})
             client.open(initial, {})  # Pending/visible clicks must not recreate the window.
@@ -446,10 +479,17 @@ def check_worker(app, action):
                 assert maximum < 0.15, maximum
                 assert len(ticks) > 60, len(ticks)
                 print(f'Worker busy 600ms: host maximum heartbeat gap {maximum * 1000:.1f}ms')
+            if action == 'save':
+                assert [m['volume'] for m in messages if m['kind'] == 'built'] == [42]
             # Closing and reopening uses the same prewarmed process.
             messages.clear()
+            if action == 'save':
+                prepared['settings']['default_volume'] = 18
+                client._send(dict(prepared, kind='prepare'))
             client.open(initial, {}, context, streamer_rooms={'1001': 'Fixture', 'fixture:7': 'Other'})
             wait(app, lambda: any(m['kind'] == 'result' for m in messages))
+            if action == 'save':
+                assert [m['volume'] for m in messages if m['kind'] == 'built'] == [18, 42]
             assert client.process.processId() == process_pid
             assert next(m['pid'] for m in messages if m['kind'] == 'painted') == pid
         finally:
@@ -489,6 +529,18 @@ def check_theme_sync(app):
                 assert 'Segoe UI' in row['font'] and row['columns'] == 1, row
                 assert row['visible'] and row['hwnd'] == hwnd, row
                 messages.clear()
+            client._send({'kind': 'host-cancel'})
+            wait(app, lambda: not client.visible)
+            messages.clear()
+            client._send(dict(client._snapshot(config.DEFAULT_SETTINGS, {}, {}), kind='prepare'))
+            client.open(dict(config.DEFAULT_SETTINGS, appearance_mode='light', settings_card_layout='vertical',
+                             appearance_font_size=16, appearance_accent='#8866ee', app_icon_style='b',
+                             settings_glass_enabled=True, settings_glass_opacity=36), {})
+            wait(app, lambda: any(m['kind'] == 'theme-state' for m in messages))
+            assert sum(m['kind'] == 'built' for m in messages) == 1
+            row = next(m for m in messages if m['kind'] == 'theme-state')
+            assert row['font_size'] == 16 and row['accent'].lower() != '#007ba8', row
+            assert row['light'] and row['layout'] == 'vertical' and row['columns'] == 1 and row['glass'] == 36, row
             client._send({'kind': 'host-cancel'})
             wait(app, lambda: not client.visible)
         finally:
@@ -820,7 +872,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
         for name in ('start_all', 'refresh_account', 'refresh_status', 'refresh_stats', '_check_startup_update',
                      'load_cached_covers', 'load_cached_avatars', 'load_room_avatars'):
             stack.enter_context(patch.object(host.MainWindow, name))
-        with patch.object(host.QTimer, 'singleShot'):
+        with patch.object(host.QTimer, 'singleShot'), patch.dict(os.environ, DDM_SETTINGS_PROCESS='0'):
             window = host.MainWindow([], [], layout_id='1x1', state={
                 'plugins_enabled': [], 'settings': {'seen_update_versions': {'app': '0.5.1'},
                                                    'close_behavior': 'exit',
@@ -891,6 +943,21 @@ def check_host_application(app, action='save', *, installed_controls=False):
             window.show()
         client = window._get_settings_process()
         initial_volume = window.settings['default_volume']
+        if action == 'embed-appearance':
+            from ddm import motion
+            directions = []
+
+            def record_transition(message):
+                if message['kind'] == 'host-page' and directions:
+                    assert 'shortcuts' not in message and 'default_volume' not in message['settings']
+                    assert 'settings_card_layout' in message['settings']
+                if message['kind'] in ('host-page', 'host-attached'):
+                    effect = window._settings_host.stack._effect
+                    if effect is not None:
+                        assert effect.opacity() == .75
+                        directions.append(effect.direction)
+
+            client.hostRequest.connect(record_transition)
         if action == 'embed-storage':
             original_directory = str(Path(temporary) / 'existing-snapshots')
             new_directory = str(Path(temporary) / 'new-snapshots')
@@ -933,6 +1000,8 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 assert session.stack.width() > 400 and session.stack.height() > 300, (session.stack.width(), session.stack.height(), message)
                 assert message['embedded']
                 if action == 'embed-appearance':
+                    # A cold page can still be on its first motion frame when the shell reports ready.
+                    wait(app, lambda: session.stack._effect is None, timeout=3)
                     assert message['glass'], 'Worker must use live composition blur while host pages are embedded'
                     assert session.stack.property('settings_glass_enabled')
                     if message['index'] == PAGE_INDEX['appearance']:
@@ -941,6 +1010,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                             assert not page.windowed_auto_hide_controls.isEnabled()
                             page.windowed_transparent_controls.click()
                             page.windowed_auto_hide_controls.click()
+                        page.material_editor.controls['settings_panel_motion'].setChecked(False)
                 assert session.dialog.nav.currentRow() == (message['index'] if message['index'] in settings_process.HOST_PAGES else -1)
                 if action == 'embed-search':
                     page = session.dialog.appearance_page
@@ -1040,7 +1110,7 @@ def check_host_application(app, action='save', *, installed_controls=False):
                         page.action.click()
                 if action == 'embed-scroll' and message['index'] == PAGE_INDEX['shortcuts']:
                     wait(app, lambda: session.stack.property('settings_wheel_speed') == 3, timeout=3)
-                if coordinates_check or action == 'embed-scroll':
+                if coordinates_check or action in ('embed-scroll', 'embed-appearance'):
                     # Acknowledge this step only after both process endpoints pass.
                     user32.PostMessageW(ctypes.c_void_p(message['hwnd']), 0x8051, 0, 0)
                 if action == 'embed-update-retry':
@@ -1139,6 +1209,8 @@ def check_host_application(app, action='save', *, installed_controls=False):
                 if action == 'embed-appearance':
                     assert window.settings['windowed_transparent_controls']
                     assert window.settings['windowed_auto_hide_controls']
+                    assert not window.settings['settings_panel_motion']
+                    assert directions == ([1, 1, 1, -1] if motion.enabled() else []), directions
                 assert window.settings['skin_mask'] == 29 and window.shortcuts['fullscreen'] == 'Ctrl+F10'
                 if coordinates_check or action == 'embed-footer':
                     process_pid = client.process.processId()
@@ -1240,7 +1312,7 @@ def restart_host_fixture(action, path, archive=None):
         for name in ('start_all', 'refresh_account', 'refresh_status', 'refresh_stats',
                      'load_cached_covers', 'load_cached_avatars', 'load_room_avatars'):
             patches.enter_context(patch.object(host.MainWindow, name))
-        with patch.object(host.QTimer, 'singleShot'):
+        with patch.object(host.QTimer, 'singleShot'), patch.dict(os.environ, DDM_SETTINGS_PROCESS='0'):
             window = host.MainWindow([], [], state={'plugins_enabled': [],
                                                     'settings': {'close_behavior': 'exit'}})
         window.setAttribute(Qt.WA_ShowWithoutActivating)

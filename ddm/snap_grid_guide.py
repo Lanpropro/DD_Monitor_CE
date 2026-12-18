@@ -14,7 +14,7 @@ DROP_ICONS = {
     'swap': ('交换位置', PATHS['replace']),
     'move': ('移到这里', '<path d="M4 12h15m-5-5 5 5-5 5"/>'),
     'inside': ('内部交换', PATHS['replace']),
-    'outside': ('外部换位', '<path d="M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3"/>'),
+    'outside': ('外部换位', _REPLACE_ICON),
     'blocked': ('空间不足', '<circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/>'),
     'link': ('关联弹幕', '<path d="m9 15 6-6m-7 4-2 2a3.5 3.5 0 0 0 5 5l2-2m-2-12 2-2a3.5 3.5 0 0 1 5 5l-2 2"/>'),
 }

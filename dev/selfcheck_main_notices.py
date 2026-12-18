@@ -1777,6 +1777,42 @@ class MainNoticesTests(unittest.TestCase):
     def status(self, live, **values):
         return dict(live=live, viewers='', title='', uname='', face='', **values)
 
+    def test_unknown_bili_drop_reuses_poll_and_retries_missing_status(self):
+        from ddm.bili import StatusPoller
+        from ddm.room_configuration import build_rooms
+
+        rooms, _ = build_rooms({'rooms': ['1001', '1002']})
+        window = self.window(rooms, offscreen=True)
+        first, second = window.wall.tiles[:2]
+        for tile in (first, second):
+            window._clear_tile_room(tile)
+        window.refresh_status.side_effect = lambda **kw: window.room_status.refresh_status(StatusPoller, **kw)
+        with patch.object(StatusPoller, 'start') as start, patch.object(StatusPoller, 'isRunning', return_value=True):
+            window.room_placement.drop_room(first, '1001')
+            self.assertEqual(first.cover.text(), '正在查询开播状态')
+            window.room_placement.drop_room(second, '1002')
+            window.room_placement.drop_room(first, '1001')
+            start.assert_called_once()
+            self.assertFalse(window._refresh_queued)
+            window.start_tile.assert_not_called()
+            poller = window._poller
+            poller.updated.emit({'1002': self.status(False)})
+            poller.failed.emit('partial response')
+            poller.status_ready.emit()
+            self.assertIn('刷新重试', first.cover.text())
+            self.assertEqual(second._status_text, '未开播')
+            self.assertFalse(first.room['live_known'])
+            poller.finished.emit()
+            first.reload_button.click()
+            self.assertEqual(first.cover.text(), '正在查询开播状态')
+            self.assertEqual(start.call_count, 2)
+            retry = window._poller
+            retry.updated.emit({'1001': dict(self.status(True), uname='Fixture')})
+            retry.status_ready.emit()
+            retry.finished.emit()
+            self.assertEqual(first.room['uname'], 'Fixture')
+            window.start_tile.assert_called_once_with(first)
+
     def test_follow_hiding_is_temporary_but_restart_keeps_the_column_width(self):
         window = self.window([], offscreen=True)
         sidebar = window.sidebar

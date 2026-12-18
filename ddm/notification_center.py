@@ -502,6 +502,9 @@ class NotificationCenter(QFrame):
             entry.unread = False
             if entry not in self.rows:
                 self._add_row(entry)
+                # Rows added during showEvent otherwise miss the opening snapshot.
+                self.rows[entry].show()
+        self.list_layout.activate()
         QApplication.instance().installEventFilter(self)
         self._sync()
         super().showEvent(event)
@@ -599,7 +602,11 @@ class NotificationButton(QPushButton):
         self._sync()
 
     def _toggle(self):
-        self.center.setVisible(self.isChecked())
+        if self.isChecked():
+            from .panel_motion import show_panel
+            show_panel(self.center, self, 'notifications')
+        else:
+            self.center.hide()
 
     def _sync(self):
         unread = sum(entry.unread for entry in self.center.entries)

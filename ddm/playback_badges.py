@@ -49,7 +49,9 @@ class _TopBadge(BadgeSurface):
             return
         with QPainter(self) as painter:
             backing = self.backingStore()
-            if backing is None or painter.paintEngine().paintDevice() is not backing.paintDevice():
+            # Before the first expose Windows has no backing image for paintDevice().
+            if (backing is None or backing.size().isEmpty()
+                    or painter.paintEngine().paintDevice() is not backing.paintDevice()):
                 # Explicit widget snapshots still need the badge drawn into their own image.
                 self._render_badge(painter)
         # The window itself only gets the freshly cleared per-pixel alpha image.

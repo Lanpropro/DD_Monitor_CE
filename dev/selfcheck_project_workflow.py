@@ -16,6 +16,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ProjectWorkflowTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt', 'Windows batch exit codes')
+    def test_pip_check_propagates_native_crash_before_next_stage(self):
+        runner = (ROOT / 'run.cmd').read_text(encoding='utf-8')
+        block = runner.split('\n:pictureInPictureCheck\n', 1)[1].split('\n:', 1)[0]
+        commands = [line for line in block.splitlines() if line.startswith('"%CHECK_PY%"')]
+        self.assertEqual(len(commands), 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'check.cmd'
+            for stage in (0, 1):
+                stub = block
+                for index, command in enumerate(commands):
+                    code = -1073741819 if index == stage else 0
+                    stub = stub.replace(command, f'cmd.exe /d /c exit {code}')
+                script.write_text('@echo off\n' + stub, encoding='ascii')
+                result = subprocess.run(['cmd.exe', '/d', '/c', 'check.cmd'], cwd=tmp)
+                self.assertEqual(result.returncode, 0xC0000005, stage)
+
     def test_issue_forms_classify_feedback_without_claiming_a_fix(self):
         folder = ROOT / '.github/ISSUE_TEMPLATE'
         for filename, category in (('1-bug.yml', 'bug'), ('2-feature.yml', 'enhancement'), ('3-question.yml', 'question')):
@@ -42,6 +59,38 @@ class ProjectWorkflowTests(unittest.TestCase):
         self.assertIn('required: true', selection)
         self.assertEqual(re.findall(r'^        - (.+)$', selection, re.MULTILINE), ['稳定复现', '偶发', '尚不确定'])
         self.assertIn('blank_issues_enabled: true', (folder / 'config.yml').read_text(encoding='utf-8'))
+
+    def test_announcement_expiry_checks_id_and_blob_before_withdrawal(self):
+        import base64
+        source = (ROOT / '.github/workflows/announcement-expiry.yml').read_text(encoding='utf-8')
+        self.assertIn("cron: '17 * * * *'", source)
+        self.assertIn("github.ref == 'refs/heads/main'", source)
+        self.assertNotIn('checkout@', source)
+        code = compile(textwrap.dedent(source.split('        run: |\n', 1)[1]), 'announcement-expiry', 'exec')
+        endpoint = 'repos/Lanpropro/DD_Monitor_CE/contents/docs/releases/announcement.json'
+
+        def blob(item, sha='old'):
+            return json.dumps(dict(sha=sha, content=base64.b64encode(json.dumps(item).encode()).decode()))
+
+        expired = dict(id='demo', expires_at='2000-01-01T00:00:00Z')
+        for item in (None, dict(id='legacy'), dict(expired, expires_at='2999-01-01T00:00:00Z')):
+            with patch('subprocess.check_output', return_value=blob(item)) as api:
+                exec(code, {})
+                api.assert_called_once_with(['gh', 'api', endpoint + '?ref=main'])
+        with patch('subprocess.check_output', return_value=blob(dict(expired, expires_at='bad'))) as api:
+            with self.assertRaises(ValueError):
+                exec(code, {})
+            self.assertEqual(api.call_count, 1)
+        for replacement in (blob(None), blob(dict(expired, id='other')), blob(expired, 'edited')):
+            with patch('subprocess.check_output', side_effect=[blob(expired), replacement]) as api:
+                exec(code, {})
+                self.assertEqual(api.call_count, 2)
+        with patch('subprocess.check_output', side_effect=[blob(expired), blob(expired), b'{}']) as api:
+            exec(code, {})
+            self.assertEqual(api.call_args.args[0], ['gh', 'api', '--method', 'PUT', endpoint, '--input', '-'])
+            payload = json.loads(api.call_args.kwargs['input'])
+            self.assertEqual((payload['branch'], payload['sha']), ('main', 'old'))
+            self.assertEqual(base64.b64decode(payload['content']), b'null\n')
 
     def test_issue_reproducibility_sync_changes_only_the_selected_label(self):
         source = (ROOT / '.github/workflows/issue-reproducibility.yml').read_text(encoding='utf-8')

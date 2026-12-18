@@ -281,7 +281,8 @@ class DanmakuLifecycle:
         panel._danmaku_blocking = host.danmaku_blocking
         panel.apply_style(str(host.settings.get('danmaku_font') or ''),
                           int(host.settings.get('danmaku_font_size') or 13),
-                          emoticon_scales=config_module.danmaku_emoticon_scales(host.settings))
+                          emoticon_scales=config_module.danmaku_emoticon_scales(host.settings),
+                          show_guard_badges=host.settings.get('danmaku_show_guard_badges', True))
         panel.set_font_slider_visible(host.settings.get('danmaku_font_slider_visible') is True)
         panel.set_max_blocks(int(host.settings.get('danmaku_max_blocks') or 3000))
         panel.apply_super_chat_settings(host.settings)
@@ -315,7 +316,7 @@ class DanmakuLifecycle:
     def apply_pane_menu(self, bindings):
         host = self.host
         try:
-            host.configure_wall_panes(bindings)
+            self.configure_wall_panes(bindings, from_menu=True)
         except ValueError as error:
             host._show_notice(str(error), kind='warning')
 
@@ -325,12 +326,25 @@ class DanmakuLifecycle:
         if (session is not None and session.recording) or host._pending_capture.get(tile):
             raise ValueError('该格正在录制，请先结束录制后再改为弹幕栏。')
 
-    def configure_wall_panes(self, bindings):
+    def configure_wall_panes(self, bindings, *, from_menu=False):
         host = self.host
-        tiles = host.wall.pane_danmaku.cell_tiles()
-        for cell in bindings:
+        panes = host.wall.pane_danmaku
+        tiles = panes.cell_tiles()
+        # Only explicit type changes discard rooms, including hidden slots from older saves.
+        changed = set()
+        if from_menu and not host.wall.free_page:
+            previous = panes.bindings()
+            changed = bindings.keys() - previous.keys()
+            if not host.wall.snap_grid.size:
+                # Removing a docked custom-grid panel can reveal its own live source.
+                changed.update(previous.keys() - bindings.keys())
+        for cell in bindings.keys() | changed:
             self._check_pane_recording(tiles.get(cell))
-        host.wall.pane_danmaku.apply(bindings)
+        for cell in changed:
+            tile = tiles.get(cell)
+            if tile is not None and tile.room:
+                host._clear_tile_room(tile)
+        panes.apply(bindings)
         host._pane_configuration_changed()
 
     def pane_configuration_changed(self):
@@ -370,7 +384,8 @@ class DanmakuLifecycle:
             if picker := getattr(panel, 'source_picker', None):
                 picker.mix.apply_settings(host.settings)
             panel.apply_style(str(host.settings.get("danmaku_font") or ""),
-                              int(host.settings.get("danmaku_font_size") or 13), emoticon_scales=scales)
+                              int(host.settings.get("danmaku_font_size") or 13), emoticon_scales=scales,
+                              show_guard_badges=host.settings.get('danmaku_show_guard_badges', True))
             panel.set_font_slider_visible(show_font_slider)
             panel.set_max_blocks(int(host.settings.get("danmaku_max_blocks") or 3000))
             panel.apply_super_chat_settings(host.settings)

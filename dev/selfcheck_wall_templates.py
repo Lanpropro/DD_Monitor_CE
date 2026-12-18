@@ -103,7 +103,8 @@ class LiveTemplateTests(unittest.TestCase):
         original = editor.panes
         tile = host.wall.tiles[1]
         tools = editor.templates
-        self.assertEqual(tools.choices.findData('dm_pair'), -1)
+        for hidden in ('dm_pair', 'main_side', 'side_main2', 'portrait_bottom2'):
+            self.assertEqual(tools.choices.findData(hidden), -1)
         tools.choices.setCurrentIndex(tools.choices.findData('2x2'))
         editor.sync(0)
         tools.selection.click()

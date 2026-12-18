@@ -95,6 +95,7 @@
 - `.github/ISSUE_TEMPLATE/config.yml`
 - `.github/workflows/repository-checks.yml`
 - `.github/workflows/issue-reproducibility.yml`
+- `.github/workflows/announcement-expiry.yml`
 
 ### 专项检查脚本
 
@@ -532,6 +533,8 @@
 - `dev/match_quick_trial.py`
 - `dev/benchmark_match_sync_ocr.ps1`
 - `dev/build_release.ps1`
+- `dev/build_settings_genie.cmd`
+- `tools/settings_genie/genie.cpp`
 - `dev/build_windows_version.py`
 - `dev/fetch_mpv.py`
 - `dev/probe_danmaku_live.py`
@@ -568,6 +571,7 @@
 
 - `docs/releases/RELEASE-v1.1.2.md`
 - `docs/releases/RELEASE-v1.1.3.md`
+- `docs/releases/RELEASE-v1.1.4.md`
 - `docs/releases/RELEASE-v1.1.1.md`
 - `docs/releases/RELEASE-v1.0.1.md`
 - `docs/releases/RELEASE-v1.0.md`

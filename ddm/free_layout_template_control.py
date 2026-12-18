@@ -54,7 +54,7 @@ class LayoutTemplates:
         self.shapes = {}
         for key, spec in layouts.BY_ID.items():
             ratios = presets.overrides.get(key, {}).get('ratios', {})
-            if 'danmaku' in spec and not ratios:
+            if not ratios and any(spec in group for _, group in layouts.LEGACY_GROUPS):
                 continue
             if layouts.snap_grid_size(key):
                 ratios = self.editor.host.wall.layout_ratios().get(key, {})

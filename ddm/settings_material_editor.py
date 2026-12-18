@@ -27,6 +27,7 @@ class SettingsMaterialEditor(SettingsSurface):
         entries = (
             ('settings_glass_enabled', '毛玻璃效果', '设置窗口、公告详情和直播流信息使用系统模糊。'
              '通知菜单和播放弹窗跟随底色不透明度。'),
+            ('settings_panel_motion', '功能栏视觉效果', '控制设置窗口的神灯效果和功能栏面板的展开与收起动效。关闭系统动画后直接开关。'),
             ('settings_segment_motion', '滑动分段指示器', '点选或拖动时滑动切换。关闭系统动画后直接切换。'),
             ('settings_no_shadows', '禁用卡片与控件阴影', ''),
         )

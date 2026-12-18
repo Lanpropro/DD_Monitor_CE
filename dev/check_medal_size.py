@@ -56,6 +56,18 @@ def check_alignment(image, badge, dpr, label):
     assert max(map(abs, offsets)) <= dpr, (label, offsets, dpr)
 
 
+def check_level_alignment():
+    for dpr in (1, 1.25, 1.5, 1.75, 2):
+        for size in (13, 15, 17, 20, 21):
+            for level in ('1', '23', '18', '12', '36', '1000'):
+                # Isolate the digits so the medal name cannot hide a vertical offset.
+                image = _medal_chip('', level, '#105595', size, dpr=dpr).toImage()
+                rows = [y for y in range(image.height())
+                        if any(image.pixelColor(x, y).red() > 200 for x in range(image.width()))]
+                top, bottom = rows[0], image.height() - 1 - rows[-1]
+                assert abs(top - bottom) <= 1, (level, size, dpr, top, bottom)
+
+
 def check_yahei_alignment(app):
     if sys.platform != 'win32':
         return
@@ -171,10 +183,46 @@ def check_bilibili_palette(panel):
     handler._on_danmaku(client, DanmakuMessage.from_command(info))
     assert events[-1]['medal']['level'] == '1'
 
+    # The worn medal can come from a different room. Only info[7] describes
+    # the sender's fleet membership in the room delivering this message.
+    raw_medal.update(ruid=123, guard_level=1)
+    info[0][15]['user']['medal'] = raw_medal
+    client.room_owner_uid = 123
+    badges = []
+    for privilege in (0, 3, '2', 1):
+        info[7] = privilege
+        handler._on_danmaku(client, DanmakuMessage.from_command(info))
+        medal = events[-1]['medal']
+        assert medal.get('bili_guard_level', 0) == int(privilege)
+        previous = set(panel._images)
+        panel.add_event(events[-1])
+        if privilege:
+            key, = set(panel._images) - previous
+        else:
+            assert set(panel._images) == previous
+            key = neutral
+        badges.append(panel._images[key].toImage())
+    plain, captain, admiral, governor = badges
+    assert all(b.height() == plain.height() and b.width() > plain.width() for b in badges[1:])
+    assert captain != admiral and admiral != governor and captain != governor
+    client.room_owner_uid = 456
+    for privilege in (0, None, True, -1, 4, 'broken'):
+        info[7] = privilege
+        handler._on_danmaku(client, DanmakuMessage.from_command(info))
+        assert 'bili_guard_level' not in events[-1]['medal']
+        assert panel._medal_html(events[-1]['medal']) == panel._medal_html(dict(medal, bili_guard_level=0))
+    info[7] = 3
+    raw_medal['is_light'] = 0
+    handler._on_danmaku(client, DanmakuMessage.from_command(info))
+    assert events[-1]['medal'] == {}
+
     del info[0][15]['user']['medal']
     handler._on_danmaku(client, DanmakuMessage.from_command(info))
     assert events[-1]['medal'] == {}
     del info[0][15]['user']
+    handler._on_danmaku(client, DanmakuMessage.from_command(info))
+    assert events[-1]['medal']['bili_guard_level'] == 3
+    info[7] = 0
     handler._on_danmaku(client, DanmakuMessage.from_command(info))
     assert events[-1]['medal'] == {'name': '旧牌', 'level': '9', 'color': '#185f48'}
 
@@ -190,6 +238,7 @@ def main():
     if args.offscreen:
         assert app.platformName() == 'offscreen'
     theme.apply('dark')
+    check_level_alignment()
     panel = DanmakuPanel()
     panel.setAttribute(Qt.WA_ShowWithoutActivating)
     panel.setWindowFlag(Qt.WindowDoesNotAcceptFocus)

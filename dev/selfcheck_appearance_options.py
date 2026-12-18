@@ -728,6 +728,7 @@ class AppearanceOptionsTests(unittest.TestCase):
                                          gallery.verticalScrollBar().sizeHint().width() + columns)
                     self.assertEqual(gallery.horizontalScrollBar().maximum(), 0)
                 self.assertEqual(gallery.item(2).data(Qt.UserRole + 1), '视频')
+                gallery.item(2).setData(Qt.UserRole + 2, gallery.item(1).data(Qt.UserRole + 2))
                 self.assertEqual(gallery.visualItemRect(gallery.item(2)).size(), gallery.import_button.size())
                 for mode in ('dark', 'light'):
                     theme.apply(mode)
@@ -738,6 +739,15 @@ class AppearanceOptionsTests(unittest.TestCase):
                     dpr = rendered.devicePixelRatio()
                     for point in (rect.topLeft() + QPoint(12, 12), rect.bottomRight() - QPoint(12, 12)):
                         self.assertEqual(rendered.pixelColor(round(point.x() * dpr), round(point.y() * dpr)).name(), '#229944')
+                    video = gallery.visualItemRect(gallery.item(2))
+                    # Identical cover, with a dark label and white text only on the video.
+                    badge = [rendered.pixelColor(round((video.left() + x) * dpr),
+                                                 round((video.top() + y) * dpr))
+                             for x in range(12, 42) for y in range(12, 26)]
+                    self.assertTrue(any(c.green() < 100 for c in badge))
+                    self.assertTrue(any(c.red() > 180 for c in badge))
+                    play = video.bottomRight() - QPoint(19, 19)
+                    self.assertGreater(rendered.pixelColor(round(play.x() * dpr), round(play.y() * dpr)).red(), 200)
                     QTest.mouseClick(gallery.viewport(), Qt.LeftButton, pos=rect.center())
                     rendered = gallery.viewport().grab().toImage()
                     self.assertEqual(rendered.pixelColor(round((rect.left() + 4) * dpr),

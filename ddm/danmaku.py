@@ -317,6 +317,12 @@ class _Handler(_HandlerBase):
                         if isinstance(item, dict) and isinstance(item.get("url"), str)}
         user = mode_info.get('user') if isinstance(mode_info, dict) else None
         user = user if isinstance(user, dict) else {}
+        medal = _medal_info(message)
+        if medal:
+            # privilege_type belongs to this room. medal.guard_level may refer to another anchor.
+            guard = level_number(getattr(message, 'privilege_type', None))
+            if guard in (1, 2, 3):
+                medal['bili_guard_level'] = guard
         self._emit({
             "kind": "danmaku",
             "uid": str(getattr(message, 'uid', '') or ''),
@@ -326,7 +332,7 @@ class _Handler(_HandlerBase):
             "emoticon_unique": emoticon.get("emoticon_unique", "") if isinstance(emoticon, dict) else "",
             "self_sent": bool(getattr(client, "uid", 0)) and str(client.uid) == str(
                 getattr(message, "uid", "")),
-            "medal": _medal_info(message),
+            "medal": medal,
             "bili_room_id": identity(getattr(client, 'room_id', None)),
             "bili_anchor_uid": identity(getattr(client, 'room_owner_uid', None)),
             "bili_fan_medal": _filter_medal(message, user),

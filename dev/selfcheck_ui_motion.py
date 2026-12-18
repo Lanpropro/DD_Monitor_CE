@@ -96,22 +96,27 @@ def main():
         QTest.mouseClick(nav.viewport(), Qt.LeftButton, pos=nav.visualItemRect(nav.item(1)).center())
         assert settings.stack.currentIndex() == 1
         assert settings.stack._fade.state() == QAbstractAnimation.Running
-        assert settings.stack._effect.opacity() == 0.25 and settings.stack._fade.duration() == 200
+        assert settings.stack._effect.opacity() == .75 and settings.stack._fade.duration() == 150
         settings.stack._fade.setCurrentTime(80)
         opacity = settings.stack._effect.opacity()
-        assert 0.25 < opacity < 1
+        assert .75 < opacity < 1
         QTest.mouseClick(nav.viewport(), Qt.LeftButton, pos=nav.visualItemRect(nav.item(2)).center())
         assert settings.stack.currentIndex() == 2
         assert settings.stack._effect.opacity() >= opacity, "rapid switching must not flash from the initial opacity"
         QTest.qWait(350)
-        assert settings.stack.graphicsEffect() is None
+        assert settings.stack._effect is None
         assert settings.settings() == original
         # 程序跳转 / 键盘导航不播放动画。
         nav.setCurrentRow(3)
-        assert settings.stack.graphicsEffect() is None
+        assert settings.stack._effect is None
         with patch.object(motion, "enabled", return_value=False):
             QTest.mouseClick(nav.viewport(), Qt.LeftButton, pos=nav.visualItemRect(nav.item(0)).center())
-            assert settings.stack.graphicsEffect() is None
+            assert settings.stack._effect is None
+        from ddm.settings_navigation import HelpButton
+        settings.navigation.add_guide_entry(settings)
+        QTest.mouseClick(settings.navigation.findChild(HelpButton), Qt.LeftButton)
+        assert settings.stack.currentIndex() == settings.PAGE_INDEX['guide']
+        assert settings.stack._effect.direction == 1
         settings.reject()
 
         for side in ("left", "top"):
@@ -197,7 +202,7 @@ def main():
         notice.show_offer(offer)
         assert notice._motion.state() == QAbstractAnimation.Running and notice._progress == 0
         assert notice._motion.duration() == 240
-        assert notice.y() == parent.mapToGlobal(parent.rect().topLeft()).y() + 20 - 24
+        assert notice.pos() == parent.mapToGlobal(QPoint(16 - 24, 20))
         notice._motion.setCurrentTime(80)
         assert 0 < notice._progress < 1
         QTest.qWait(200)
@@ -206,7 +211,7 @@ def main():
         notice.timer.timeout.emit()
         assert not notice.timer.isActive() and notice._leaving
         notice._motion.setCurrentTime(70)
-        assert notice.y() < anchored.y()
+        assert notice.x() < anchored.x() and notice.y() == anchored.y()
         progress = notice._progress
         notice.show_offer(offer)
         assert not notice._leaving and notice._progress == progress

@@ -445,6 +445,31 @@ class WallSnapGrid:
         mime.setData(GRID_GRAB_MIME, bytes((index, dy, dx)))
         return True
 
+    def resize_drag(self, tile, mime, point, step):
+        index = self._room_cell(tile)
+        unit = self._unit_at(point, include_wall_margin=True)
+        if index is None or unit is None:
+            return False
+        cells = self.cells()
+        source = cells[index]
+        plan = self._placement(mime, point)
+        # Start from the visible preview, including a large video hovering over a single vacant unit.
+        if isinstance(plan, (_Placement, _BlockMove)):
+            current = plan.target
+        else:
+            height, width = source[2:]
+            current = min(unit[0], self.size - height), min(unit[1], self.size - width), height, width
+        occupied = self.occupied()
+        target = current
+        for candidate in snap_grid.resize_targets(self.size, current, step, anchor=unit):
+            if candidate == source or snap_grid.place(self.size, cells, index, candidate, occupied) != cells:
+                target = candidate
+                break
+        row, col, height, width = target
+        # This property lives only on the in-process drag. Never change the wall before drop.
+        mime.setProperty('gridResize', (unit[0] - row, unit[1] - col, height, width))
+        return True
+
     def show_wall_pane_drag(self, source, receiver, mime, position):
         wall = self.wall
         origin = QRect(source.mapTo(wall, QPoint()), source.size())
@@ -567,6 +592,18 @@ class WallSnapGrid:
             return self._new_room_placement(room_id, unit, cells, occupied)
         if cells[index] is None:
             return None
+        if dragging_tile and (preview := mime.property('gridResize')):
+            dy, dx, height, width = preview
+            if max(height, width) > self.size:
+                return None
+            row = max(0, min(row - dy, self.size - height))
+            column = max(0, min(column - dx, self.size - width))
+            target = row, column, height, width
+            # A wheel resize never swaps rooms, rebinds chat or displaces occupied neighbours.
+            result = snap_grid.place(self.size, cells, index, target, occupied)
+            if result[index] != target:
+                return _BlockMove(cells[index], target, None, 'blocked')
+            return _BlockMove(cells[index], target, result, 'move' if result != cells else '')
         if dragging_chat or dragging_tile or grab is not None:
             return self._block_placement(index, unit, point, cells, occupied, dy, dx, video)
         height, width = cells[index][2:]

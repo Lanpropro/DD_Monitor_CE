@@ -24,6 +24,499 @@ def settle():
         APP.processEvents()
 
 
+class SettingsGenieTests(unittest.TestCase):
+    def setUp(self):
+        from ddm import settings_genie_glass
+        self.create_layer = settings_genie_glass.create
+        self.layer = self.enterContext(patch('ddm.settings_genie_glass.create', return_value=None))
+        self.dialog = SettingsDialog(dict(config.DEFAULT_SETTINGS), {}, preview=True)
+        self.dialog.setStyleSheet(theme.qss())
+        self.dialog.set_host_layout(False)
+        self.origin = (self.dialog.screen().geometry().bottomLeft() + QPoint(26, -40)).toTuple()
+
+    def tearDown(self):
+        from ddm.settings_genie import _Sheet
+        if self.dialog is not None:
+            self.dialog.close()
+            self.dialog.deleteLater()
+        if _Sheet.active is not None:
+            _Sheet.active.finish()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        settle()
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_gear_animation_restores_input_and_outlives_close(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        self.assertEqual(sheet.mapToGlobal(sheet.origin).toTuple(), self.origin)
+        scale = self.dialog.devicePixelRatioF()
+        base = self.dialog.screen().geometry().topLeft()
+        self.assertEqual((sheet.target.topLeft() * scale).toPoint() + (sheet.pos() - base) * scale,
+                         (self.dialog.pos() - base) * scale)
+        self.assertEqual(sheet.target.size().toSize(), self.dialog.size())
+        self.assertFalse(self.dialog.updatesEnabled())
+        self.assertEqual(sheet.animation.duration(), 220)
+        self.assertEqual(sheet.animation.updateInterval(),
+                         max(6, round(1000 / max(60, self.dialog.screen().refreshRate()))))
+        sheet.animation.setCurrentTime(150)
+        self.assertFalse(sheet.grab().isNull())
+        self.assertEqual(self.dialog.windowOpacity(), 0)
+        # A late tick may go straight from a deformed frame to finished.
+        with patch.object(sheet, 'repaint', wraps=sheet.repaint) as repaint:
+            sheet.animation.setCurrentTime(220)
+            repaint.assert_called_once_with()
+        self.assertTrue(self.dialog.updatesEnabled())
+        self.assertIsNone(_Sheet.active)
+        self.assertEqual(self.dialog.windowOpacity(), 1)
+        self.dialog.nav.setCurrentRow(self.dialog.PAGE_INDEX['danmaku'])
+        with patch.object(self.dialog.auto_save, 'request_close', return_value=False):
+            self.dialog.window_header.close_button.click()
+        self.assertTrue(self.dialog.isVisible())
+        self.assertIsNone(_Sheet.active)
+        captures = []
+        grab = self.dialog.grab
+
+        def capture():
+            captures.append(self.dialog.isVisible())
+            return grab()
+
+        with patch.object(self.dialog, 'grab', capture):
+            self.dialog.window_header.close_button.click()
+        self.assertEqual(captures, [True])
+        self.assertFalse(self.dialog.isVisible())
+        self.assertEqual(_Sheet.active.animation.duration(), 208)
+        prepared = []
+        SettingsGenie.after_close(lambda: prepared.append(_Sheet.active))
+        self.assertEqual(prepared, [])
+        self.dialog.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        settle()
+        _Sheet.active.animation.setCurrentTime(208)
+        self.assertIsNone(_Sheet.active)
+        self.assertEqual(prepared, [None])
+        SettingsGenie.after_close(lambda: prepared.append(_Sheet.active))
+        self.assertEqual(prepared, [None, None])
+        self.dialog = None
+
+    @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    @patch('ddm.settings_genie.apply_blur', return_value=True)
+    def test_glass_tracks_window_in_both_directions_above_host(self, blur, _frame, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        host = QWidget()
+        self.addCleanup(host.close)
+        host.show()
+        self.dialog.winId()
+        self.dialog.windowHandle().setTransientParent(host.windowHandle())
+        self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 36})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        opening = _Sheet.active
+        self.assertIs(opening.windowHandle().transientParent(), host.windowHandle())
+        blur.assert_called_once_with(opening, True)
+        self.assertTrue(opening.windowHandle().mask().isEmpty())
+        opening.animation.setCurrentTime(110)
+        middle = opening.geometry()
+        self.assertLess(middle.width(), self.dialog.width())
+        self.assertLess(middle.height(), self.dialog.height())
+        self.assertEqual(self.dialog.windowOpacity(), 0.)
+        opening.animation.setCurrentTime(215)
+        self.assertEqual(opening.geometry(), self.dialog.geometry())
+        opening.animation.setCurrentTime(220)
+        self.assertIsNone(_Sheet.active)
+        self.assertEqual(self.dialog.windowOpacity(), 1.)
+        submitted = []
+        present = _Sheet._present_close_frame
+
+        def submit(sheet):
+            present(sheet)
+            submitted.append((self.dialog.isVisible(), sheet.isVisible(), sheet.progress))
+
+        with patch.object(_Sheet, '_present_close_frame', submit):
+            QTest.keyClick(self.dialog, Qt.Key_Escape)
+        self.assertEqual(submitted, [(True, False, 1.)] if APP.platformName() == 'windows' else [])
+        closing = _Sheet.active
+        self.assertIsNot(closing, opening)
+        self.assertFalse(opening.isVisible())
+        blur.assert_called_with(closing, True)
+        self.assertEqual(blur.call_count, 2)
+        self.assertEqual(closing.geometry(), self.dialog.geometry())
+        self.assertEqual(closing.windowOpacity(), 1.)
+        self.dialog.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        self.dialog = None
+        self.assertIs(closing.windowHandle().transientParent(), host.windowHandle())
+        self.assertTrue(closing.testAttribute(Qt.WA_ShowWithoutActivating))
+        self.assertTrue(closing.windowFlags() & Qt.WindowTransparentForInput)
+        self.assertFalse(closing.windowFlags() & Qt.WindowStaysOnTopHint)
+        settle()
+        closing.animation.setCurrentTime(104)
+        self.assertEqual(closing.progress, .5)
+        self.assertEqual(closing.geometry(), middle)
+        closing.animation.setCurrentTime(208)
+        self.assertIsNone(_Sheet.active)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_escape_reverses_and_reopen_clears_old_sheet(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        sheet.animation.setCurrentTime(55)
+        forward = sheet.grab().toImage()
+        sheet.animation.setCurrentTime(110)
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        self.assertFalse(self.dialog.isVisible())
+        self.assertTrue(self.dialog.updatesEnabled())
+        self.assertEqual(sheet.animation.duration(), 104)
+        prepared = []
+        SettingsGenie.after_close(lambda: prepared.append(True))
+        sheet.animation.setCurrentTime(52)
+        self.assertEqual(sheet.grab().toImage(), forward)
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        self.assertFalse(sheet.isVisible())
+        self.dialog.reject()
+        settle()
+        self.assertEqual(prepared, [])
+        self.assertIsNone(_Sheet.active)
+        self.assertEqual(self.dialog.windowOpacity(), 1)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_host_pulses_without_placeholder_and_escape_cancels(self, _enabled):
+        from types import SimpleNamespace
+        from PySide6.QtGui import QKeySequence, QShortcut
+        from ddm.settings_genie import _Sheet
+        from ddm.settings_process import SettingsProcess
+        host = QWidget()
+        host.sidebar = SimpleNamespace(settings_button=QPushButton(host))
+        shortcut = QShortcut(QKeySequence('Esc'), host)
+        triggered = []
+        shortcut.activated.connect(lambda: triggered.append(True))
+        host.show()
+        host.activateWindow()
+        settle()
+        client = SettingsProcess(host)
+        button = host.sidebar.settings_button
+        with patch.object(client, 'warm'), patch('ddm.dock_feedback.attach') as feedback:
+            client.open({'settings_panel_motion': False}, {})
+            feedback.assert_not_called()
+            self.assertNotIn('settings_origin', client.pending)
+            self.assertFalse(client._opening)
+            client.dismiss()
+            client.open({}, {})
+            self.assertTrue(client._opening)
+            self.assertIsNone(_Sheet.active)
+            self.assertEqual(button.mapToGlobal(button.rect().center()).toTuple(), client.pending['settings_origin'])
+            client.open({}, {})
+            feedback.assert_called_once_with(button)
+            feedback.return_value.pulse.assert_called_once_with()
+            QTest.keyClick(host, Qt.Key_Escape)
+            self.assertEqual(triggered, [])
+            self.assertIsNone(client.pending)
+            if host.isActiveWindow():
+                QTest.keyClick(host, Qt.Key_Escape)
+                self.assertEqual(triggered, [True])
+            self.assertFalse(client._opening)
+            client.open({}, {}, page='general')
+            self.assertNotIn('settings_origin', client.pending)
+            self.assertIsNone(_Sheet.active)
+            client.dismiss()
+            client.open({}, {})
+            client.stop()
+            self.assertFalse(client._opening)
+            self.assertIsNone(_Sheet.active)
+        host.close()
+
+    @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    @patch('ddm.settings_genie.apply_blur', return_value=True)
+    def test_both_directions_use_current_controls_and_glass_at_native_size(self, _sheet, _blur, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 36})
+        self.dialog.general_page.volume_slider.setValue(18)
+        SettingsGenie.attach(self.dialog, self.origin)
+        with patch.object(self.dialog, 'grab', wraps=self.dialog.grab) as grab:
+            self.dialog.show()
+            settle()
+            grab.assert_called_once_with()
+        sheet = _Sheet.active
+        self.assertEqual(sheet.picture.deviceIndependentSize().toSize(), self.dialog.size())
+        self.assertEqual(sheet.picture.devicePixelRatioF(), self.dialog.devicePixelRatioF())
+        self.assertAlmostEqual(sheet.picture.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
+        if not self.dialog._native_corners:
+            self.assertEqual(sheet.picture.toImage().pixelColor(0, 0).alpha(), 0)
+        sheet.animation.setCurrentTime(sheet.animation.duration() - 2)
+        # A later grab of the dialog may already include a new keyboard focus ring.
+        # Compare the actual aligned frame against the original controls instead.
+        from PySide6.QtCore import QRect
+        offset = (sheet.target.topLeft() * sheet.devicePixelRatioF()).toPoint()
+        frame = sheet.grab().toImage().copy(QRect(offset, sheet.picture.size()))
+        self.assertEqual(frame, sheet.picture.toImage())
+        self.assertEqual(sheet.windowOpacity(), 1)
+        self.assertEqual(self.dialog.windowOpacity(), 0)
+        sheet.animation.setCurrentTime(sheet.animation.duration())
+        self.assertEqual(self.dialog.general_page.volume_slider.value(), 18)
+        self.assertIsNone(_Sheet.active)
+        live = self.dialog.grab()
+        self.assertAlmostEqual(live.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
+        # The title and its transparency must survive the handoff unchanged.
+        title = self.dialog.window_header.breadcrumb
+        scale = sheet.picture.devicePixelRatioF()
+        area = QRect(title.mapTo(self.dialog, QPoint()) * scale, title.size() * scale)
+        self.assertEqual(sheet.picture.toImage().copy(area), live.toImage().copy(area))
+        self.dialog.reject()
+        self.assertEqual(_Sheet.active.picture.deviceIndependentSize().toSize(), self.dialog.size())
+        self.assertEqual(_Sheet.active.picture.devicePixelRatioF(), self.dialog.devicePixelRatioF())
+        self.assertAlmostEqual(_Sheet.active.picture.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    @patch('ddm.settings_genie.apply_blur', return_value=True)
+    def test_glass_escape_retraces_bounds_without_restarting_blur(self, blur, _frame, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 10})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        sheet.animation.setCurrentTime(55)
+        early = sheet.geometry()
+        sheet.animation.setCurrentTime(110)
+        middle = sheet.geometry()
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        self.assertEqual(sheet.geometry(), middle)
+        sheet.animation.setCurrentTime(52)
+        self.assertEqual(sheet.geometry(), early)
+        self.assertLess(early.width(), middle.width())
+        blur.assert_called_once_with(sheet, True)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    @patch('ddm.settings_genie.apply_blur', return_value=False)
+    def test_failed_animation_blur_keeps_live_glass(self, _sheet, _frame, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        self.dialog.set_material({'settings_glass_enabled': True})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        self.assertIsNone(_Sheet.active)
+        self.assertTrue(self.dialog._native_glass)
+        self.assertTrue(self.dialog.updatesEnabled())
+        self.assertEqual(self.dialog.windowOpacity(), 1.)
+        self.dialog.reject()
+        self.assertIsNone(_Sheet.active)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    @patch('ddm.settings_genie.apply_blur')
+    def test_composition_bends_glass_and_controls_and_never_shows_two_close_layers(self, blur, *_):
+        from unittest.mock import Mock
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        frames = []
+
+        def create(sheet, picture):
+            self.assertAlmostEqual(picture.toImage().pixelColor(25, 60).alpha(), 92, delta=1)
+            layer = Mock()
+            layer.draw.side_effect = lambda strips, alpha: frames.append(
+                (list(strips), alpha, self.dialog.isVisible(), sheet.isVisible()))
+            return layer
+
+        self.layer.side_effect = create
+        self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 36})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        sheet.animation.setCurrentTime(110)
+        middle = frames[-1][0]
+        self.assertGreater(len(middle), 100)
+        self.assertGreater(len({r[1] for r in middle}), 10)
+        self.assertTrue(all(a[2] == b[0] for a, b in zip(middle, middle[1:])))
+        sheet.animation.setCurrentTime(220)
+        aligned = frames[-1][0]
+        self.assertEqual(len(aligned), 1)
+        x, y = (sheet.target.topLeft() * sheet.devicePixelRatioF()).toPoint().toTuple()
+        w, h = sheet.picture.size().toTuple()
+        self.assertEqual(aligned[0], (x, y, x + w, y + h, 0, w))
+        sheet.layer.close.assert_called_once_with()
+        self.assertIsNone(_Sheet.active)
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        closing = _Sheet.active
+        self.assertFalse(self.dialog.isVisible())
+        self.assertTrue(closing.isVisible())
+        if APP.platformName() == 'windows':
+            self.assertEqual(frames[-1], (aligned, 1., True, False))
+        settle()
+        closing.animation.setCurrentTime(104)
+        self.assertEqual(frames[-1], (middle, 1., False, True))
+        closing.animation.setCurrentTime(208)
+        closing.layer.close.assert_called_once_with()
+        blur.assert_not_called()
+
+    @unittest.skipUnless(APP.platformName() == 'windows', 'requires Windows composition')
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_native_glass_precommits_at_the_final_physical_position(self, _enabled):
+        import ctypes
+        from ctypes import wintypes
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        from ddm.settings_genie_glass import _library
+        if _library() is None:
+            self.skipTest('requires DDMonitorGenie.dll on Windows 11')
+
+        def rect(widget):
+            bounds = wintypes.RECT()
+            self.assertTrue(ctypes.windll.user32.GetWindowRect(
+                wintypes.HWND(int(widget.winId())), ctypes.byref(bounds)))
+            return bounds.left, bounds.top, bounds.right, bounds.bottom
+
+        self.layer.side_effect = self.create_layer
+        self.dialog.set_material({'settings_glass_enabled': True, 'settings_glass_opacity': 36})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        opening = _Sheet.active
+        self.assertIsNotNone(opening.layer)
+        opening.animation.setCurrentTime(110)
+        opening.animation.setCurrentTime(220)
+        self.assertIsNone(_Sheet.active)
+        from PySide6.QtGui import QBackingStore
+        expected = rect(self.dialog)
+        submitted = []
+        flushed = []
+        present = _Sheet._present_close_frame
+        flush = QBackingStore.flush
+
+        def record_flush(store, region, window):
+            flush(store, region, window)
+            flushed.append((self.dialog.isVisible(), window.isVisible(), store.size(), region.boundingRect()))
+
+        def submit(sheet):
+            present(sheet)
+            left, top, right, bottom, _, _ = next(sheet._strips())
+            x, y, _, _ = rect(sheet)
+            submitted.append((sheet.isVisible(), (x + left, y + top, x + right, y + bottom)))
+
+        with patch.object(QBackingStore, 'flush', record_flush), patch.object(_Sheet, '_present_close_frame', submit):
+            self.dialog.reject()
+        self.assertEqual(submitted, [(False, expected)])
+        closing = _Sheet.active
+        self.assertEqual(flushed, [(True, False, closing.size(), closing.rect())])
+        self.assertIsNotNone(_Sheet.active.layer)
+        self.assertFalse(self.dialog.isVisible())
+        self.assertTrue(_Sheet.active.isVisible())
+
+    @patch('ddm.motion.enabled', return_value=True)
+    @patch('ddm.settings_window.apply_blur', return_value=True)
+    def test_glass_device_loss_restores_real_controls(self, *_):
+        from unittest.mock import Mock
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        self.layer.return_value = Mock()
+        self.dialog.set_material({'settings_glass_enabled': True})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        sheet.layer.draw.side_effect = OSError('device removed')
+        sheet.animation.setCurrentTime(100)
+        self.assertIsNone(_Sheet.active)
+        self.assertTrue(self.dialog.updatesEnabled())
+        self.assertEqual(self.dialog.windowOpacity(), 1.)
+        self.layer.return_value = None
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_slow_open_keeps_motion_and_escape_during_handoff_reverses(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        SettingsGenie.attach(self.dialog, self.origin, started=0.)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        self.assertEqual(sheet.animation.duration(), 148)
+        sheet.animation.setCurrentTime(144)
+        self.assertEqual(self.dialog.windowOpacity(), 0)
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        self.assertFalse(self.dialog.isVisible())
+        self.assertEqual(sheet.windowOpacity(), 1)
+        self.assertEqual(self.dialog.windowOpacity(), 1)
+        sheet.animation.setCurrentTime(sheet.animation.duration())
+        self.assertIsNone(_Sheet.active)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_escape_before_capture_leaves_no_sheet(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        QTest.keyClick(self.dialog, Qt.Key_Escape)
+        settle()
+        self.assertFalse(self.dialog.isVisible())
+        self.assertTrue(self.dialog.updatesEnabled())
+        self.assertEqual(self.dialog.windowOpacity(), 1)
+        self.assertIsNone(_Sheet.active)
+
+    def test_edge_starts_pinned_and_ends_at_actual_bounds(self):
+        from PySide6.QtCore import QRect
+        from ddm.settings_genie import _edge
+        target = QRect(-1650, 100, 1200, 800)
+        for origin in (QPoint(-1900, 970), QPoint(-180, 30), QPoint(-1050, 26)):
+            edges = [_edge(.26, i / 100, origin, target)[0] for i in range(101)]
+            self.assertEqual(edges, sorted(edges))
+            self.assertEqual(_edge(0, .5, origin, target), (origin.x(), origin.y() - 8, 16))
+            self.assertEqual(_edge(1, 0, origin, target), (-1650, 100, 800))
+            self.assertEqual(_edge(1, 1, origin, target), (-450, 100, 800))
+
+    def test_near_edge_lags_without_jumping_at_either_end(self):
+        from PySide6.QtCore import QRect
+        from ddm.settings_genie import _edge
+        origin = QPoint(0, 1100)
+        target = QRect(650, 0, 1200, 800)
+        for u in (0., .5, 1.):
+            xs = [_edge(i / 40, u, origin, target)[0] for i in range(41)]
+            self.assertEqual(xs, sorted(xs))
+            self.assertEqual(xs[-2], xs[-1])
+            self.assertLess(max(b - a for a, b in zip(xs, xs[1:])), .05 * (xs[-1] - xs[0]))
+        self.assertEqual(_edge(.18, 0, origin, target), _edge(0, 0, origin, target))
+        self.assertGreater(_edge(.18, 1, origin, target)[0], _edge(0, 1, origin, target)[0])
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_panel_preference_skips_genie_and_applies_before_close(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        self.dialog.set_material({'settings_panel_motion': False})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.assertIsNone(self.dialog.findChild(SettingsGenie))
+        self.dialog.set_material({'settings_panel_motion': True})
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        sheet = _Sheet.active
+        sheet.animation.setCurrentTime(sheet.animation.duration())
+        self.dialog.nav.setCurrentRow(1)
+        self.dialog.appearance_page.material_editor.controls['settings_panel_motion'].click()
+        self.assertFalse(self.dialog.property('settings_panel_motion'))
+        self.dialog.reject()
+        self.assertIsNone(_Sheet.active)
+
+    def test_hidden_gear_and_reduced_motion_skip_animation(self):
+        from ddm.settings_genie import SettingsGenie, _Sheet, button_center
+        button = QPushButton()
+        from types import SimpleNamespace
+        host = SimpleNamespace(sidebar=SimpleNamespace(settings_button=button))
+        self.assertIsNone(button_center(host))
+        button.show()
+        self.assertEqual(button_center(host), button.mapToGlobal(button.rect().center()).toTuple())
+        button.close()
+        with patch('ddm.motion.enabled', return_value=False):
+            SettingsGenie.attach(self.dialog, self.origin)
+            self.dialog.show()
+            settle()
+            self.assertIsNone(_Sheet.active)
+            self.assertEqual(self.dialog.windowOpacity(), 1)
+
+
 class SettingsLayoutTests(unittest.TestCase):
     def setUp(self):
         self.dialog = SettingsDialog(dict(config.DEFAULT_SETTINGS), {}, preview=True)
@@ -462,7 +955,11 @@ class SettingsLayoutTests(unittest.TestCase):
                                         settings_glass_opacity=-10, settings_no_shadows=None)),
                          {**DEFAULTS, 'settings_glass_blur': 40, 'settings_glass_opacity': 0})
         editor = self.page(1).material_editor
-        self.assertEqual(set(editor.controls), {'settings_no_shadows', 'settings_glass_enabled', 'settings_segment_motion'})
+        self.assertEqual(set(editor.controls), {'settings_no_shadows', 'settings_glass_enabled',
+                                                'settings_segment_motion', 'settings_panel_motion'})
+        self.assertTrue(normalize({'settings_panel_motion': 'false'})['settings_panel_motion'])
+        self.assertTrue(editor.controls['settings_panel_motion'].isChecked())
+        editor.controls['settings_panel_motion'].click()
         editor.controls['settings_no_shadows'].setChecked(True)
         self.assertTrue(self.dialog.property('settings_no_shadows'))
         self.assertFalse(self.dialog.property('settings_glass_enabled'))
@@ -747,11 +1244,11 @@ class SettingsLayoutTests(unittest.TestCase):
         labels = font_card.findChildren(QLabel, options=Qt.FindDirectChildrenOnly)
         self.assertEqual([label.text() for label in labels if label.isVisible()],
                          ['弹幕字体与记录', '弹幕字体', '弹幕格字号', '显示弹幕栏字号滑块',
-                          '最多保留', '表情大小', '联动调整'])
+                          '显示 B 站舰队标识', '最多保留', '表情大小', '联动调整'])
         for row, control, hint in (
             (0, page.font_box, '字体共用于弹幕格和画面弹幕。'),
             (1, page.size_spin, '仅控制弹幕栏字号。'),
-            (3, page.keep_spin, '超过保留上限后移除最早的内容。'),
+            (4, page.keep_spin, '超过保留上限后移除最早的内容。'),
         ):
             self.assertEqual(font_card.grid.itemAtPosition(row, 0).widget().toolTip(), hint)
             self.assertIn(hint, control.toolTip())
@@ -978,6 +1475,35 @@ class SettingsLayoutTests(unittest.TestCase):
         page.reset()
         self.assertEqual([page.values()[key] for key in keys], [False, False])
 
+    def test_bili_guard_badges_preview_autosave_reopen_and_reset(self):
+        from ddm.settings_search import CATALOG
+
+        key = 'danmaku_show_guard_badges'
+        self.assertIn('显示 B 站舰队标识', dict(CATALOG['danmaku'])['弹幕字体与记录'].split('|'))
+        page = self.page('danmaku')
+        self.assertTrue(page.show_guard_badges.isVisible())
+        self.assertLess(page.font_slider_visible.y(), page.show_guard_badges.y())
+        self.assertLess(page.show_guard_badges.y(), page.keep_stepper.y())
+        self.assertLess(page.emoticon_scales_linked.y(), page.emoticon_preview.y())
+        self.assertTrue(page.values()[key])
+        self.assertIn('guard:3', page.emoticon_preview.body.toHtml())
+        self.dialog.auto_save.start()
+        requested = []
+        self.dialog.auto_save.requested.connect(requested.append)
+        page.show_guard_badges.click()
+        self.dialog.auto_save.flush()
+        self.assertEqual(requested[-1]['settings'], {key: False})
+        self.dialog.auto_save.acknowledge()
+        self.assertNotIn('guard:', page.emoticon_preview.body.toHtml())
+        self.assertIn('medal:', page.emoticon_preview.body.toHtml())
+        reopened = type(page)(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertFalse(reopened.show_guard_badges.isChecked())
+        self.assertNotIn('guard:', reopened.emoticon_preview.body.toHtml())
+        reopened.reset()
+        self.assertTrue(reopened.values()[key])
+        self.assertIn('guard:3', reopened.emoticon_preview.body.toHtml())
+
     def test_danmaku_emoticon_sizes_preview_link_autosave_and_reset(self):
         from PySide6.QtGui import QTextFormat
 
@@ -1002,7 +1528,7 @@ class SettingsLayoutTests(unittest.TestCase):
             while block.isValid():
                 for fragment in block:
                     fmt = fragment.fragment().charFormat()
-                    if fmt.isImageFormat():
+                    if fmt.isImageFormat() and fmt.toImageFormat().name().startswith("preview:"):
                         image = fmt.toImageFormat()
                         pixmap = preview._images[image.name()]
                         sizes.append(round(image.width() * pixmap.height() / pixmap.width()))
@@ -1725,6 +2251,7 @@ class AppearanceEditorTests(unittest.TestCase):
         class Layer(QObject):
             frameReady = Signal()
             path, image, mask = 'fixture.mp4', None, 35
+            gpu_error = ''
 
         class Controller(QObject):
             changed = Signal()
@@ -1767,6 +2294,15 @@ class AppearanceEditorTests(unittest.TestCase):
                         page.resize(width, 850)
                         settle()
                         self.assertEqual(editor.sections.columns, columns)
+                        editor._select_part('background')
+                        for asset in ('still.png', 'clip.mp4', 'still.png', 'clip.mp4'):
+                            owner.set_skin(dict(background.values(), skin_background=asset))
+                            settle()
+                            self.assertGreaterEqual(background.height(), background.minimumSizeHint().height())
+                            self.assertGreaterEqual(background.mask_toggle.y() - background.gallery.geometry().bottom(), 10)
+                            self.assertEqual(background.video_mode_row.isVisible(), asset.endswith('.mp4'))
+                            self.assertTrue(editor.editor_card.rect().contains(
+                                background.mapTo(editor.editor_card, background.rect().bottomRight())))
                         self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
                         preview = editor.sections.section('preview')
                         controls = editor.sections.section('controls')
@@ -1795,11 +2331,20 @@ class AppearanceEditorTests(unittest.TestCase):
                                 self.assertLess(background.gallery.geometry().bottom(), background.mask_toggle.y())
                                 self.assertLess(background.mask_toggle.geometry().bottom(), background.mask_slider.y())
                                 self.assertTrue(background.rect().contains(background.video_row.geometry()))
+                                self.assertTrue(background.rect().contains(background.video_mode_row.geometry()))
+                                self.assertLess(background.video_row.geometry().bottom(), background.video_mode_row.y())
                         editor._select_part('buttons.settings')
                         self.assertEqual(editor.scenes.value(), 'main')
                 editor._select_part('background')
                 self.assertTrue(background.video_toggle.isVisible())
+                page.resize(360, 800)
+                background.video_mode_row.setStyleSheet('QLabel {font-size: 17px;}')
+                settle()
+                self.assertTrue(background.video_mode_row.rect().contains(background.video_mode.geometry()))
+                background.video_mode.buttons['smooth'].click()
+                self.assertEqual(owner.settings['skin_video_mode'], 'smooth')
                 background.video_toggle.click()
+                self.assertFalse(background.video_mode.isEnabled())
                 self.assertFalse(owner.settings['skin_video_enabled'])
                 background.mask_slider.setValue(47)
                 self.assertEqual(owner.settings['skin_mask'], 47)
@@ -1817,6 +2362,7 @@ class AppearanceEditorTests(unittest.TestCase):
                 owner.skin_controller.layer.path = 'fixture.png'
                 background.sync()
                 self.assertTrue(background.video_row.isHidden())
+                self.assertTrue(background.video_mode_row.isHidden())
                 self.assertTrue(background.video_toggle.isHidden())
             finally:
                 page.close()

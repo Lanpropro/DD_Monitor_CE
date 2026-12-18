@@ -1,6 +1,7 @@
 """Qt image workers; image API owns canonical cache paths, generation tokens and loaders."""
 from concurrent.futures import Future
 from functools import partial
+import sqlite3
 
 from PySide6.QtCore import QCoreApplication, QThread, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
@@ -142,11 +143,23 @@ class CachedAvatarLoader(QThread):
 
     def run(self) -> None:
         from . import images as api
+        pending = []
         for room_id in self.room_ids:
             pixmap = api.load_room_avatar(room_id)
-            if pixmap is not None:
-                prepared = api._compact_avatar(pixmap, api.room_avatar_path(room_id), self._stamp, room_id)
-                self.loaded.emit(room_id, prepared)
+            if pixmap is None:
+                continue
+            prepared, needs_write = api._prepare_cached_avatar(pixmap)
+            self.loaded.emit(room_id, prepared)
+            if needs_write:
+                pending.append((room_id, prepared))
+
+        # 旧图的重新编码和数据库写锁都不能挡住其他头像回填。沿用原请求时间戳。
+        for room_id, prepared in pending:
+            try:
+                api._store_image(prepared, api.room_avatar_path(room_id), 'avatars', self._stamp, room_id)
+            except (OSError, sqlite3.Error):
+                # 缓存不可写时停止本轮维护，避免对每张图重复等待锁。
+                break
 
 
 class AvatarLoader(QThread):

@@ -110,30 +110,37 @@ def main():
             patch.object(app_module.watchdog, "start"), \
             patch.object(app_module.watchdog, "stop"), \
             patch.object(app, "exec", return_value=0), \
-            patch.object(app_module.os, "_exit", side_effect=SystemExit(0)), \
-            patch("ddm.feature_mark_ui.install"), \
+            patch("ddm.restart_handoff.exit_after_cleanup", side_effect=SystemExit(0)), \
             patch.object(app_module, "MainWindow") as window, \
             patch.object(app_module.TilePlayer, "backend_version", return_value="test"):
         os.environ.pop("DDM_NO_SAVE", None)
-        window.return_value.show_initial_maximized.side_effect = start_cleanup.assert_not_called
-        window.return_value._update_plan = ""
-        window.return_value._restart_requested = False
-        try:
-            app_module.main([])
-        except SystemExit as result:
-            assert result.code == 0
-        else:
-            raise AssertionError("main must complete its normal event loop and shutdown")
+        with ExitStack() as startup:
+            startup.enter_context(patch("ddm.feature_mark_ui.install"))
+            startup.enter_context(patch("ddm.windows_exe_icons.launch_sync"))
+            startup.enter_context(patch("ddm.state_backup.restore_pending", side_effect=lambda path, state: state))
+            window.return_value.show_initial_maximized.side_effect = start_cleanup.assert_not_called
+            window.return_value._update_plan = ""
+            window.return_value._restart_requested = False
+            try:
+                app_module.main([])
+            except SystemExit as result:
+                assert result.code == 0
+            else:
+                raise AssertionError("main must complete its normal event loop and shutdown")
         window.assert_called_once()
         window.return_value.show_initial_maximized.assert_called_once()
         start_cleanup.assert_called_once_with(config.REPO)
-        calls = app_module.QTimer.singleShot.call_args_list
-        assert len(calls) == 2
-        assert calls[0].args == (0, window.return_value, window.return_value.open_guide)
-        assert calls[1].args[:2] == (0, window.return_value)
-        window.return_value.guide = None
-        calls[1].args[2]()
-        window.return_value.notice_control.check_official_announcement.assert_called_once()
+        welcome, announce = app_module.QTimer.singleShot.call_args_list
+        host = window.return_value
+        assert welcome.args == (0, host, host.open_guide)
+        assert announce.args[:2] == (0, host)
+        check = host.notice_control.check_official_announcement
+        announce.args[2]()
+        check.assert_not_called()
+        host.guide.destroyed.connect.assert_called_once_with(check)
+        host.guide = None
+        announce.args[2]()
+        check.assert_called_once_with()
         save.assert_called_once_with(unconfirmed, raise_errors=True)
         assert unconfirmed["user_notice_accepted"] is True
 
