@@ -141,7 +141,7 @@ class WallReplayTests(unittest.TestCase):
 
     def test_shared_memory_live_history_preview_and_save_one_connection(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-        from threading import Thread
+        from threading import Event, Thread
 
         executable = ffmpeg_path()
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -152,6 +152,7 @@ class WallReplayTests(unittest.TestCase):
                         '-b:v', '2M', '-minrate', '2M', '-maxrate', '2M', '-bufsize', '2M',
                         '-x264-params', 'nal-hrd=cbr', '-c:a', 'aac', str(media)], check=True, timeout=20)
         calls = []
+        stopped = Event()
 
         class Source(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -159,11 +160,13 @@ class WallReplayTests(unittest.TestCase):
                 self.send_response(200)
                 self.send_header('Content-Type', 'video/x-flv')
                 self.end_headers()
+                self.connection.settimeout(2)
                 with media.open('rb') as data:
                     try:
                         while block := data.read(16384):
                             self.wfile.write(block)
-                            time.sleep(.046)
+                            if stopped.wait(.046):
+                                break
                     except OSError:
                         pass
 
@@ -173,8 +176,11 @@ class WallReplayTests(unittest.TestCase):
             player._bound = True
 
         server = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), Source))
+        # server_close must join the handler before Windows can remove live.flv.
+        server.daemon_threads = False
         Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
+        self.addCleanup(stopped.set)
         if self.app.platformName() != 'windows':
             self.enterContext(patch.object(TilePlayer, 'bind', bind))
         window = self.window([dict(room_id='1', uname='回放', live=True)], offscreen=True, layout_id='1x1')
