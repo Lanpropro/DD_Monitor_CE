@@ -182,8 +182,10 @@ class Capture:
 
     def _start(self, launch):
         url = f'{self._base}/play/packets.ts'
+        # A live tap can start mid-GOP. Keep FFmpeg's MPEG-TS probe window
+        # so it can read the next keyframe's codec parameters before muxing.
         command = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-rw_timeout', '8000000',
-                   '-f', 'mpegts', '-fpsprobesize', '0', '-analyzeduration', '1500000']
+                   '-f', 'mpegts', '-fpsprobesize', '0']
         command += ['-i', url, '-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy',
                     '-f', 'segment', '-segment_format', 'mpegts', '-segment_time', '1',
                     '-segment_format_options', 'mpegts_flags=+resend_headers+initial_discontinuity',

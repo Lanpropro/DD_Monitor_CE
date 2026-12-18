@@ -35,6 +35,40 @@ class WallReplayTests(unittest.TestCase):
             QTest.qWait(25)
         self.assertTrue(predicate(), detail())
 
+    def test_memory_capture_starts_between_distant_keyframes(self):
+        import socket
+        from urllib.parse import urlsplit
+        from ddm.recording_memory import _launch
+        from ddm.recording_memory_capture import Capture
+
+        # At a constant 800 kbps, dropping the first 100 kB starts the tap
+        # about three seconds before the next keyframe and its SPS/PPS.
+        media = subprocess.run([
+            ffmpeg_path(), '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=25',
+            '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '24', '-c:v', 'libx264',
+            '-preset', 'ultrafast', '-threads', '1', '-g', '100', '-sc_threshold', '0',
+            '-b:v', '300k', '-maxrate', '300k', '-bufsize', '300k', '-c:a', 'aac',
+            '-muxrate', '800k', '-f', 'mpegts', 'pipe:1'],
+            check=True, stdout=subprocess.PIPE, timeout=20).stdout
+        capture = Capture(60, 8_000_000)
+        self.addCleanup(capture.close)
+        url = urlsplit(capture.start_from_player(_launch))
+        with socket.create_connection((url.hostname, url.port), timeout=5) as peer:
+            peer.sendall(media[532 * 188:])
+            # The tap and HTTP server run on Python threads, independent of Qt.
+            deadline = time.monotonic() + 8
+            while not capture.ended and len(capture.buffer.history()) < 2 and time.monotonic() < deadline:
+                time.sleep(.025)
+            self.assertGreaterEqual(len(capture.buffer.history()), 2)
+            self.assertFalse(capture.ended, 'segmenter exited before the first keyframe')
+            first = capture.buffer.history()[0][0]
+            with capture.buffer.read_part(first) as (_, chunks):
+                decoded = subprocess.run([
+                    ffmpeg_path(), '-v', 'error', '-xerror', '-f', 'mpegts', '-i', 'pipe:0',
+                    '-map', '0:v:0', '-frames:v', '1', '-f', 'framemd5', 'pipe:1'],
+                    input=b''.join(chunks), check=True, stdout=subprocess.PIPE, timeout=10)
+                self.assertTrue(any(line.startswith(b'0,') for line in decoded.stdout.splitlines()))
+
     def test_memory_budget_export_window_and_retained_read(self):
         from io import BytesIO
         from ddm.recording_memory_buffer import ReplayBuffer
