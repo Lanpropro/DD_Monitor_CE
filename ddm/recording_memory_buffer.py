@@ -1,5 +1,5 @@
 """Bounded MPEG-TS segment storage shared by live and replay readers."""
-# Adapted from Soraray, DD_Monitor_Plugins PR #172 (4779aea), LGPL-2.1.
+# Adapted from Soraray, DD_Monitor_Plugins PR #172 (4779aea and d16849d), LGPL-2.1.
 from collections import OrderedDict, deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -18,6 +18,7 @@ class ReplayReadBusy(Exception):
 
 @dataclass
 class Part:
+    source: int = 0
     chunks: list = field(default_factory=list)
     size: int = 0
     uploaded: bool = False
@@ -47,11 +48,19 @@ class ReplayBuffer:
         self._closed = False
         self._origin = time()
 
-    def open_part(self, number):
+    def begin_input(self):
+        # Media time excludes the outage. Wall-clock timestamps used for
+        # danmaku start afresh on each input.
+        with self._lock:
+            start = next((p.end for p in reversed(self._parts.values()) if p.uploaded and p.end), 0)
+            self._origin = time() - start
+            return start
+
+    def open_part(self, number, *, source=0):
         with self._lock:
             if self._closed or number in self._parts:
                 return False
-            self._parts[number] = Part()
+            self._parts[number] = Part(source=source)
             return True
 
     def append(self, number, chunk):
@@ -132,6 +141,27 @@ class ReplayBuffer:
         with self._lock:
             return tuple((number, part.start, part.end, part.captured_until)
                          for number, part in self._parts.items() if part.uploaded and part.end)
+
+    def discard_incomplete(self):
+        with self._lock:
+            for number, part in tuple(self._parts.items()):
+                if not (part.uploaded and part.end):
+                    del self._parts[number]
+                    self._size -= part.size
+
+    def discontinuities(self, numbers):
+        with self._lock:
+            result = set()
+            previous = None
+            for number in numbers:
+                part = self._parts.get(number)
+                if part is None and number in self._retired:
+                    _, part = self._retired[number]
+                if part is not None:
+                    if previous is not None and part.source != previous:
+                        result.add(number)
+                    previous = part.source
+            return result
 
     def begin_export(self, seconds):
         """Snapshot complete segments by reference and release each after it is written."""

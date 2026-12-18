@@ -85,6 +85,18 @@ class ReplayTimeline:
             entries.append(f'%{len(path.encode("utf-8"))}%{path},length={clip.duration:.6f}')
         return 'edl://' + ';'.join(entries)
 
+    def in_input_lead_in(self, target, position):
+        # An input may have audio before its first decodable video frame.
+        if self.capture is None or not self.start <= target < position < self.end:
+            return False
+        index = bisect_right(self.offsets, target) - 1
+        if position >= self.offsets[index] + self.clips[index].duration:
+            return False
+        if index == 0:
+            return True
+        numbers = (self.parts[index - 1][0], self.parts[index][0])
+        return numbers[1] in self.capture.buffer.discontinuities(numbers)
+
     def frame_source(self, position):
         if not self.clips:
             return None
