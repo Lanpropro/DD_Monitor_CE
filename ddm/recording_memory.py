@@ -27,6 +27,13 @@ class RoomCache:
     player: object
     session: str
     capture: Capture
+    retry_at: float = 0
+
+    def detach(self):
+        player, self.player = self.player, None
+        if player is not None and isValid(player) and player.play_session == self.session:
+            player.set_replay_capture('')
+        return self.capture.stop_input()
 
 
 class SharedReplay(QObject):
@@ -56,7 +63,7 @@ class SharedReplay(QObject):
             for room, tile in rooms.items():
                 if limit > 0 and len(wanted) >= limit:
                     break
-                if (tile.isVisible() and tile.room.get('live') and tile.stream_url
+                if (tile.isVisible() and tile.room.get('live') and (tile.stream_url or room in self.instant)
                         and tile not in host.recorder.sessions and tile not in host._pending_capture
                         and host._replay_suppressed.get(tile) != room):
                     wanted.add(room)
@@ -74,9 +81,7 @@ class SharedReplay(QObject):
     def _remove(self, room):
         self.wall._close_review(room)
         cache = self.caches.pop(room)
-        player = cache.player
-        if isValid(player) and player.play_session == cache.session:
-            player.set_replay_capture('')
+        cache.detach()
         cache.capture.close()
 
     def sync(self, rooms):
@@ -94,39 +99,54 @@ class SharedReplay(QObject):
             if room not in wanted:
                 self._remove(room)
                 continue
-            if tile.room.get('live') is False and room in self.wall.sources:
-                # Keep the last playable segments until the room is removed or reconnects.
+            if cache.player is None:
                 continue
             player = host.players.get(tile)
-            if player is not cache.player or player.play_session != cache.session or not player._media:
-                self._remove(room)
+            if (not tile.room.get('live') or player is not cache.player
+                    or player.play_session != cache.session or not player._media):
+                # The room owns published history. A playback session owns only its input.
+                cache.detach()
             elif cache.capture.ended:
-                self._remove(room)
-                self._fail(room, tile, player, '采集已停止')
+                if cache.detach():
+                    cache.retry_at = monotonic() + 2
+                else:
+                    # A producer that never indexed a segment must not spin indefinitely.
+                    self._fail(room, tile, player, '采集已停止')
+                    if not cache.capture.buffer.history():
+                        self._remove(room)
         limit = memory_budget_mb(host.settings) * 1_000_000 // max(1, len(wanted))
         for room, minutes in wanted.items():
             tile = rooms[room]
-            if room in self.caches:
-                self.caches[room].capture.buffer.configure(minutes * 60, limit)
-                continue
+            cache = self.caches.get(room)
+            if cache is not None:
+                cache.capture.buffer.configure(minutes * 60, limit)
+                if cache.player is not None:
+                    continue
             player = host.players.get(tile)
-            if not tile.room.get('live') or player is None or player.state != 'playing':
+            if not tile.room.get('live') or player is None or player.state != 'playing' or not tile.stream_url:
                 continue
             if self.failed.get(room) == player.play_session:
+                continue
+            if cache and cache.session == player.play_session and monotonic() < cache.retry_at:
                 continue
             if not player.can_capture_replay(tile.stream_url, tile.stream_codec):
                 self._fail(room, tile, player, '此直播源不支持内存缓存')
                 continue
-            capture = None
             try:
-                capture = Capture(minutes * 60, limit)
-                player.set_replay_capture(capture.start_from_player(_launch))
+                if cache is None:
+                    cache = RoomCache(None, '', Capture(minutes * 60, limit))
+                player.set_replay_capture(cache.capture.start_from_player(_launch))
             except (RuntimeError, OSError, ValueError) as error:
-                if capture is not None:
-                    capture.close()
+                if cache is not None:
+                    if room in self.caches:
+                        cache.capture.stop_input()
+                    else:
+                        cache.capture.close()
                 self._fail(room, tile, player, str(error))
                 continue
-            self.caches[room] = RoomCache(player, player.play_session, capture)
+            cache.player, cache.session, cache.retry_at = player, player.play_session, 0
+            self.caches[room] = cache
+            self.failed.pop(room, None)
         for room in before ^ instant.intersection(self.caches):
             if room in rooms:
                 host.capture_control.sync_tile_recording(rooms[room])
