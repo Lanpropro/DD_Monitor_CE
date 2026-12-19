@@ -288,9 +288,16 @@ class DataPathTests(unittest.TestCase):
         path = stage / 'update-plan.json'
         path.write_text(json.dumps(plan))
         (stage / 'new.exe').write_bytes(b'new')
-        with patch.object(update_install, 'wait_parent'), patch.object(update_install.subprocess, 'Popen') as launch:
-            with patch('ddm.windows_elevation.run_elevated', side_effect=OSError('UAC cancelled')):
+        from ddm import update_transition
+        with patch.object(update_install, 'wait_parent'), patch.object(update_install.subprocess, 'Popen') as launch, \
+                patch.object(update_transition, 'start_transition') as transition:
+            def cancel(*args):
+                self.assertEqual(transition.return_value.phase, update_transition.AUTHORIZING)
+                raise OSError('UAC cancelled')
+            with patch('ddm.windows_elevation.run_elevated', side_effect=cancel):
                 self.assertEqual(update_install.run_helper(path), 1)
+            self.assertEqual(transition.return_value.phase, update_transition.RECOVERING)
+            transition.return_value.close.assert_called_once()
             self.assertEqual(old.read_bytes(), b'old')
             launch.assert_called_once_with([str(old)], cwd=self.program)
         def elevated(exe, args, directory):

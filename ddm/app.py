@@ -933,6 +933,9 @@ class MainWindow(QMainWindow):
         self.dpi_control.cancel()
         if getattr(self, "_settings_process", None) is not None:
             self._settings_process.stop()
+        if self._update_plan:
+            from .update_transition import start_transition
+            self._update_transition = start_transition()
         self.hide()
         hide_ms = (time.perf_counter() - t0) * 1000
         self._tray.shutdown()
@@ -1744,6 +1747,9 @@ def _launch_update(plan_path, instance=None) -> bool:
         except OSError as error:
             # The helper is already waiting for this PID. Exit so it can proceed.
             print(f"[更新] 无法记录更新助手：{error}", file=sys.stderr, flush=True)
+    if started:
+        from .update_transition import wait_for_handoff
+        wait_for_handoff(pid)
     return started
 
 
@@ -1799,8 +1805,6 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         if instance is not None:
             instance.close()
         return 1
-    from .update_install import clean_previous
-    clean_previous(config_module.REPO, config_module.data_root())
     t_load = time.perf_counter()
     settings = dict(config_module.DEFAULT_SETTINGS)
     settings.update(state.get("settings") or {})
@@ -1844,6 +1848,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     ticker.timeout.connect(watchdog.tick)
     ticker.start()
     window.show_initial_maximized()
+    from .update_install import schedule_cleanup
+    schedule_cleanup(config_module.REPO, config_module.data_root())
     if show_welcome:
         QTimer.singleShot(0, window, window.open_guide)
     from .legacy_cleanup import start_legacy_cleanup
@@ -1885,6 +1891,8 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
             update_error = str(error)
             print(f"[更新] 启动助手失败：{error}", file=sys.stderr, flush=True)
         if not launched:
+            if progress := getattr(window, '_update_transition', None):
+                progress.close()
             QMessageBox.critical(None, "更新未执行", update_error)
     else:
         from .windows_exe_icons import launch_sync

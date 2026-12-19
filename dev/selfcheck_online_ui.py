@@ -835,8 +835,11 @@ def main():
                 patch.object(app_module, 'SettingsDialog', InstallDialog), patch.object(config, 'save') as save:
             window = app_module.MainWindow([], [], state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
             shutdown = window.recorder.shutdown
-            with patch.object(window.recorder, 'shutdown', wraps=shutdown) as finish:
+            with patch.object(window.recorder, 'shutdown', wraps=shutdown) as finish, \
+                    patch('ddm.update_transition.start_transition') as transition:
                 assert window.open_settings('updates')
+                transition.assert_called_once_with()
+                assert window._update_transition is transition.return_value
                 assert window._closing and window._update_plan == str(plan_path)
                 assert not window._restart_requested and save.called
                 finish.assert_called_once()
