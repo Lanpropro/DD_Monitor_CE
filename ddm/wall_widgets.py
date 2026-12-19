@@ -20,6 +20,7 @@ from .wall_layout import WallLayout
 from .window_dpi import display_change_pending
 from .wall_presentation import WallPresentation
 from .wall_snap_grid import WallSnapGrid
+from .wall_room_link import handle_room_link
 
 
 from .wall_geometry import (best_columns)
@@ -632,12 +633,11 @@ class WallGrid(QWidget):
             return handle_follow_drop(self, event)
         if self.snap_grid.can_drop(event.mimeData(), event.position().toPoint()):
             event.acceptProposedAction()
-        else:
+        elif not handle_room_link(self, event):
             event.ignore()
 
     def dragLeaveEvent(self, event):
-        if self.free_page:
-            self.snap_grid.hide_drag_guide()
+        self.snap_grid.hide_drag_guide()
         super().dragLeaveEvent(event)
 
     def dropEvent(self, event):
@@ -645,7 +645,7 @@ class WallGrid(QWidget):
             return handle_follow_drop(self, event, commit=True)
         if self.snap_grid.drop(event.mimeData(), event.position().toPoint()):
             event.acceptProposedAction()
-        else:
+        elif not handle_room_link(self, event, commit=True):
             event.ignore()
 
     def contextMenuEvent(self, event):

@@ -11,14 +11,27 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ['DDM_NO_SAVE'] = '1'
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QMimeData, QPoint, Qt, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+from ddm import config
 from ddm.app import MainWindow
 from ddm.player import TilePlayer
 from ddm.plugins import PluginManager
 from dev.checks.bootstrap import require_local_network
 from selfcheck_mpv import mta_lifetime, pump, ready
+
+
+def drop_link(app, tile, room_id):
+    mime = QMimeData()
+    mime.setUrls([QUrl(f'https://live.bilibili.com/{room_id}')])
+    point = tile.video.rect().center()
+    for event_type in (QDragEnterEvent, QDragMoveEvent, QDropEvent):
+        event = event_type(point, Qt.CopyAction | Qt.LinkAction, mime, Qt.LeftButton, Qt.NoModifier)
+        app.sendEvent(tile.video.windowHandle(), event)
+        assert event.isAccepted() and event.dropAction() == Qt.CopyAction
+    pump(app, .15)
 
 
 def main():
@@ -102,7 +115,29 @@ def main():
                 volume = first.volume
                 QTest.wheelEvent(first.video.windowHandle(), first.video.rect().center(), QPoint(0, 120))
                 assert first.volume == min(volume + 3, 100) and second.volume == audio[0][0]
+                # Native browser-style drops on a playing video use the same hot swap.
+                drop_link(app, second, '1001')
+                assert window.wall.tiles[2] is first and window.wall.tiles[0] is second
+                assert window.players == owners and [player.player for player in players] == cores
                 window.start_tile.assert_not_called()
+
+                from selfcheck_room_add_entry import Resolver
+                with patch('ddm.bili.InfoResolver', Resolver):
+                    drop_link(app, first, '8765')
+                    assert window.players[first] is players[0]
+                    Resolver.created[-1].complete()
+                    assert window._tile_of('8765') is first and window.wall.tiles[2] is first
+                    window.start_tile.assert_called_once_with(first)
+                    assert window.players[second] is players[1] and players[1].player is cores[1]
+                    assert '8765' not in window.current_state()['rooms']
+
+                # Restoring a wall-only platform room must not require a follow.
+                first.set_room(dict(room_id='fixture:42', platform='fixture', playback_mode='browser',
+                                    uname='测试', title='测试标题', live=False))
+                sidebar, wall = config.build_rooms(window.current_state())
+                assert all(room['room_id'] != 'fixture:42' for room in sidebar)
+                assert wall[2]['room_id'] == 'fixture:42' and wall[2]['playback_mode'] == 'browser'
+                assert wall[2]['uname'] == '测试'
                 assert not denied
             finally:
                 window.close()
