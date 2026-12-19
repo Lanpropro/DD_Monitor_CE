@@ -420,6 +420,7 @@ class SuperChatPurchasePage(QWidget):
         worker = Request(self._token, submit, cookies=latest.values,
                          account_generation=latest.generation, require_device=True)
         worker.deviceReady.connect(self.session.publish_device)
+        worker.local_activity = dict(room_id=room, kind='sc', text=message)
         self._send_worker = worker
         self.review_status.setText('正在提交醒目留言…')
         self.coordinator.submit(worker, self._token, debit=cost)

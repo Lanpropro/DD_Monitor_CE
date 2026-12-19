@@ -32,6 +32,16 @@
 
 所有插件搜索框遵守[搜索框统一约定](development/ui-components.md#搜索框统一约定)。此接口已在当前开发源码实现，版本号本身不证明旧安装包已包含；插件应在配套要求中写明所需本体能力，缺接口时不能静默降为普通子串匹配。
 
+## 本机互动记录（配套开发接口）
+
+`context.local_bili_avatars(generation)` 在界面线程返回当前账号头像和按 B 站房间号字符串索引的关注列表头像，类型为 `(QPixmap | None, dict[str, QPixmap])`。只复用已加载的图像。代次不符、账号未确认或插件停用时返回 `(None, {})`。不要把 Qt 对象传给工作进程。 在添加选项及首次打开菜单前对 `ddm.ui.SelectControl` 设置 `setProperty("showItemIcons", True)`，可在当前值与下拉列表展示选项的 QIcon。
+
+列表较长时可使用 `ddm.ui.SearchSelectControl(placeholder="搜索主播", empty_text="没有匹配的主播", show_icons=True)`。搜索匹配选项文字，回车确认，Esc 放弃搜索，重新打开时恢复完整列表。
+
+`context.local_bili_account()` 返回本体已确认的 uid、uname、generation，未登录、登录失效或换号待确认时返回 None。`context.local_bili_rooms()` 合并左侧关注与当前画面墙的 B 站房间，followed、wall、playing 分别表示已关注、位于画面墙、正在可见播放。均不发起请求。
+
+`context.register_local_interactions(callback)` 只订阅本机操作。插件可通过 `context.register_workspace_control` 单独注册功能栏入口，沿用用户的固定设置。仅订阅者在主线程收到本机已确认操作的字典副本，卸载时失效。字段为 uid、generation、room_id、ts（毫秒）和 kind。danmu 携带 text，like 携带 quantity，gift 携带 text（名称）、quantity 和 coins，sc 携带 text 和 coins。金额单位为金瓜子，背包为零。回调不得阻塞界面。插件需说明保存范围，不得从直播间公屏推测本机行为。
+
 ## 独立工作进程启动（配套开发接口）
 
 `ddm.plugins.worker_command(__file__, 'worker_module')`返回程序路径和参数列表，供插件自己的`QProcess`使用；源码与打包EXE共用`--plugin-worker`入口。模块必须是插件目录内的单个Python模块，提供无参数`run()`，返回退出码。入口只建立相对导入包，不执行`plugin.py/on_load`、发现其他插件或初始化主窗口/账号配置。插件自行管理进程、界面、数据协议与退出清理，不跨进程传递Qt对象。
@@ -586,7 +596,7 @@ B 站互动由本体提供，其他平台的互动能力通过插件扩展。
 
 使用稳定的插件内 ID，以 priority 升序排列。同一 owner/ID 重复注册会拒绝；停用后拒绝新注册。`unregister_workspace_control(control_id)` 在插件收尾时注销并延迟释放按钮，卸载或装载失败也会按插件归属兜底清理。
 
-插件可在已注册按钮上设置布尔属性 `workspaceRunning` 并调用 `update()`，表示功能实际运行中。宿主在侧栏图标统一着色及按压/悬停变换之后，在按钮右上角单独绘制 7px 绿色圆点；该状态独立于菜单展开、选中和焦点，停止时设置 False。插件仍持有实际业务状态，宿主只绘制指示，不触发后台任务。侧栏图标按按钮屏幕的设备像素比请求，避免高 DPI 下先生成小图再放大。
+插件可在已注册按钮上设置布尔属性 `workspaceRunning` 并调用 `update()`，表示功能实际运行中。功能栏和功能中心保留插件按钮或 QAction 提供的原始图标及颜色。宿主在按压/悬停变换之后，在按钮右上角单独绘制 7px 绿色圆点；该状态独立于菜单展开、选中和焦点，停止时设置 False。插件仍持有实际业务状态，宿主只绘制指示，不触发后台任务。侧栏图标按按钮屏幕的设备像素比请求，避免高 DPI 下先生成小图再放大。
 
 插件可在注册前将按钮的 `dockMotion` 设为 `slide-in-left`，鼠标移入时在图标背后绘制向右掠过的短线，图标保持原位。键盘操作和关闭系统动画时不播放线条动效。
 

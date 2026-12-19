@@ -142,7 +142,7 @@ class BiliIntimacyService:
         self._verification = False
         self.entries: dict[tuple[str, int], _Entry] = {}
         self._credentials = None
-        self._jobs: dict[int, tuple[str, tuple[str, int]]] = {}
+        self._jobs: dict[int, tuple[str, tuple[str, int]] | tuple[str, tuple[str, int], int | None]] = {}
         self._results = SimpleQueue()
         self._request_ids = count(1)
         self.timer = QTimer(host)
@@ -517,7 +517,9 @@ class BiliIntimacyService:
         entry.liking = True
         entry.action_error = ''
         request_id = next(self._request_ids)
-        self._jobs[request_id] = ('like', identity)
+        manager = getattr(self.host, 'plugins', None)
+        snapshot = manager.credentials('bilibili') if manager else None
+        self._jobs[request_id] = ('like', identity, snapshot.generation if snapshot else None)
         Thread(target=self._like_worker,
                args=(request_id, identity, cookies), daemon=True).start()
         self.tick()
@@ -635,4 +637,7 @@ class BiliIntimacyService:
                 if sent:
                     entry.sent_at = now
                     entry.sent_amount = sent
+                    if len(job) == 3 and job[2] is not None:
+                        from .local_interactions import confirmed
+                        confirmed(self.host.plugins, job[2], key[0], 'like', quantity=sent)
                     entry.action_refresh_at = now + ACTION_REFRESH_SECONDS

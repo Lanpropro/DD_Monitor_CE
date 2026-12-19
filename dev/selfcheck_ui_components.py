@@ -952,6 +952,31 @@ for before, component, after in (
             root.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_solid_settings_material_is_local_and_tracks_theme(self):
+        from ddm.settings_material import BASE_COLORS, base_color
+        from PySide6.QtGui import QPixmap
+        self.addCleanup(theme.apply, theme.mode())
+        root = QWidget()
+        self.addCleanup(root.deleteLater)
+        card = ui.SettingsSurface(root)
+        card.setProperty('settingsSolid', True)
+        card.resize(210, 130)
+        control = ui.SelectControl(card)
+        control.setProperty('settingsSolid', True)
+        control.hide()
+        for mode in ('dark', 'light'):
+            theme.apply(mode)
+            palette = BASE_COLORS[mode == 'light']
+            self.assertEqual(ui.settings_color('background'), palette['background'])
+            self.assertEqual(base_color(root, 'control', 'unchanged'), 'unchanged')
+            self.assertEqual(base_color(control, 'control', ''), palette['control'])
+            self.assertEqual(card.grab().toImage().pixelColor(100, 60).name(), palette['card'])
+        self.assertTrue(ui.frosted_pixmap(QPixmap()).isNull())
+        source = QPixmap(1500, 900)
+        source.fill(Qt.red)
+        self.assertEqual(ui.frosted_pixmap(source, 32).width(), 960)
+        self.assertEqual(source.width(), 1500)
+
     def test_curve_editor_has_distinct_panel_plot_grid_and_white_nodes(self):
         from ddm.settings_material import BASE_COLORS
         root = QWidget()
@@ -983,6 +1008,36 @@ for before, component, after in (
         finally:
             root.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_search_select_filters_items_and_preserves_selection_on_escape(self):
+        control = ui.SearchSelectControl(placeholder='搜索主播', empty_text='没有匹配的主播', show_icons=True)
+        control.addItem('山茶 123', 123)
+        control.addItem('山猫 456', 456)
+        control.show()
+        try:
+            self.assertTrue(control.view().itemDelegate().show_icons)
+            control.showPopup()
+            self.app.processEvents()
+            self.assertEqual(control.search.accessibleName(), '搜索主播')
+            control.search.setText('789')
+            self.assertTrue(control.empty.isVisible())
+            control.search.setText('猫')
+            self.assertTrue(control.view().isRowHidden(0))
+            self.assertFalse(control.view().isRowHidden(1))
+            QTest.keyClick(control.search, Qt.Key_Escape)
+            self.assertEqual(control.currentData(), 123)
+            control.showPopup()
+            self.app.processEvents()
+            view = control.view()
+            self.assertEqual(view.currentIndex().row(), 0)
+            self.assertFalse(view.isRowHidden(0))
+            self.assertGreaterEqual(view.viewport().height(), 2 * view.sizeHintForRow(0))
+            control.search.setText('456')
+            QTest.keyClick(control.search, Qt.Key_Return)
+            self.assertEqual(control.currentData(), 456)
+        finally:
+            control.close()
+            control.deleteLater()
 
     def test_font_selector_preserves_family_api_and_emits_edits(self):
         from PySide6.QtGui import QFont
@@ -1240,6 +1295,30 @@ for before, component, after in (
             control.hidePopup()
             parent.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_select_room_icons_opt_in_for_field_and_popup(self):
+        from PySide6.QtGui import QIcon, QPixmap
+        face = QPixmap(20, 20)
+        face.fill(Qt.magenta)
+        for enabled in (False, True):
+            control = ui.SelectControl()
+            control.setProperty('showItemIcons', enabled)
+            control.addItem(QIcon(face), 'Room', 12)
+            control.resize(180, control.height())
+            control.show()
+            try:
+                self.app.processEvents()
+                color = control.grab().toImage().pixelColor(18, control.height() // 2)
+                self.assertEqual(color.name() == '#ff00ff', enabled)
+                control.showPopup()
+                self.app.processEvents()
+                view = control.view()
+                rect = view.visualRect(control.model().index(0, 0))
+                pixel = view.viewport().grab().toImage().pixelColor(rect.left() + 18, rect.center().y())
+                self.assertEqual(pixel.name() == '#ff00ff', enabled)
+            finally:
+                control.hidePopup()
+                control.close()
 
     def test_select_popup_keeps_layout_and_native_keyboard_commit_cancel(self):
         parent = QWidget()

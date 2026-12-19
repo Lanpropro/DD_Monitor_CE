@@ -866,5 +866,72 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         self.assertTrue(callable(plugins.PluginContext.register_danmaku_sender))
 
 
+class LocalInteractionTests(unittest.TestCase):
+    def test_profile_delivery_and_account_change(self):
+        from types import SimpleNamespace
+        from ddm.app_accounts import AppAccounts
+        from ddm.local_interactions import confirmed
+        window = SimpleNamespace(_accounts={}, _render_account=lambda: None)
+        window.account_control = AppAccounts(window)
+        window.plugins = manager = plugins.PluginManager(window, enabled=[])
+        cookies = {'SESSDATA': 'fixture'}
+        manager.register_credentials('bilibili', cookies.copy, identity_keys=('SESSDATA',))
+        ctx = plugins.PluginContext(manager, 'fixture')
+        received = []
+        ctx.register_local_interactions(received.append)
+        self.assertIsNone(ctx.local_bili_account())
+        window.account_control.on_account_loaded(dict(uid=12, uname='Test', private='hidden'))
+        self.assertEqual(ctx.local_bili_account(), dict(uid=12, uname='Test', generation=1))
+        confirmed(manager, 1, '123', 'danmu', text='本机')
+        manager.emit('danmaku.message', uid=12, text='其他设备')
+        cookies['SESSDATA'] = 'another'
+        self.assertIsNone(ctx.local_bili_account())
+        window.account_control.on_account_loaded(dict(uid=44))
+        confirmed(manager, 1, '123', 'gift', coins=99000)
+        ctx._active = False
+        confirmed(manager, 2, '123', 'like', quantity=1)
+        self.assertEqual(len(received), 1)
+        self.assertEqual(set(received[0]), {'uid', 'generation', 'room_id', 'kind', 'ts', 'text'})
+
+    def test_local_avatars_are_cached_and_generation_bound(self):
+        from types import SimpleNamespace
+        face = QPixmap(16, 16)
+        face.fill(Qt.red)
+        account = Mock()
+        account.local_bili_account.return_value = dict(uid=12, generation=3)
+        account.bili_display_profile.return_value = ('Test', 'ignored', face)
+        def item(rid, kind, pixmap):
+            return SimpleNamespace(room=dict(room_id=rid, platform=kind),
+                                   thumb=SimpleNamespace(face_pixmap=lambda: pixmap))
+        sidebar = SimpleNamespace(items=lambda: [item('7', 'bilibili', face), item('8', 'bilibili', None),
+                                                 item('9', 'other', face)])
+        window = SimpleNamespace(account_control=account, sidebar=sidebar)
+        ctx = plugins.PluginContext(plugins.PluginManager(window, enabled=[]), 'fixture')
+        self.assertEqual(ctx.local_bili_avatars(2), (None, {}))
+        account.bili_display_profile.assert_not_called()
+        profile, rooms = ctx.local_bili_avatars(3)
+        self.assertEqual(set(rooms), {'7'})
+        self.assertEqual(profile.cacheKey(), face.cacheKey())
+        rooms['7'].fill(Qt.green)
+        self.assertEqual(face.toImage().pixelColor(0, 0), QColor(Qt.red))
+        ctx._active = False
+        self.assertEqual(ctx.local_bili_avatars(3), (None, {}))
+
+    def test_confirmed_payments_only(self):
+        from types import SimpleNamespace
+        from ddm.bili_interaction.gift_controller import GiftCoordinator
+        coordinator = GiftCoordinator()
+        received = []
+        coordinator.confirmed.connect(lambda gen, event: received.append((gen, event)))
+        for pending, error in [(True, None), (False, ValueError()), (False, None)]:
+            coordinator._worker = SimpleNamespace(local_activity=dict(kind='sc', room_id='12'))
+            coordinator._token = (1, 2, 3)
+            coordinator._debit = 30000
+            coordinator._result = SimpleNamespace(pending=pending)
+            coordinator._error = error
+            coordinator._finished()
+        self.assertEqual(received, [(3, dict(kind='sc', room_id='12', coins=30000))])
+
+
 if __name__ == '__main__':
     unittest.main()

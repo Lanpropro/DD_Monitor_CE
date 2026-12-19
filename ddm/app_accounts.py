@@ -210,6 +210,15 @@ class AppAccounts:
         host._accounts["bilibili"] = dict(account)
         host._render_account()
 
+    def local_bili_account(self):
+        snapshot = self.host.plugins.credentials('bilibili')
+        account = self.host._accounts.get('bilibili', {})
+        uid = str(account.get('uid') or '')
+        if (snapshot and snapshot.values.get('SESSDATA') and not account.get('_login_expired')
+                and snapshot.generation == self._bili_profile_generation and uid.isdecimal() and int(uid)):
+            return dict(uid=int(uid), uname=str(account.get('uname') or ''), generation=snapshot.generation)
+        return None
+
     def bili_display_profile(self, generation):
         if generation == self._bili_profile_generation:
             account = self.host._accounts.get('bilibili', {})

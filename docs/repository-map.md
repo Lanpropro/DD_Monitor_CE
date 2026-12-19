@@ -636,6 +636,7 @@
 - `docs/references/bililive-danmaku.md`
 - `docs/references/bililive-recorder.md`
 - `docs/references/biliup-recording.md`
+- `docs/references/pcl-living-fork.md`
 - `docs/references/ui-control-coverage.md`
 - `docs/references/ui-control-icon-data.js`
 - `docs/references/ui-control-icons.js`

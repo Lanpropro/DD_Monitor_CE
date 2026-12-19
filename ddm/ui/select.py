@@ -1,10 +1,17 @@
 """Shared compact selector using Qt's model, popup placement and input handling."""
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QLabel, QLineEdit, QListView, QSizePolicy, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget
 
 from .. import theme
 from ..search import matches_query
+
+
+def _paint_item_icon(painter, rect, icon):
+    if not isinstance(icon, QIcon) or icon.isNull():
+        return 0
+    icon.paint(painter, round(rect.left()) + 10, round(rect.center().y()) - 10, 20, 20)
+    return 26
 
 
 class _SelectDelegate(QStyledItemDelegate):
@@ -26,8 +33,9 @@ class _SelectDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(rect, theme.RADIUS_MD, theme.RADIUS_MD)
         painter.setPen(theme.qcolor(theme.ACCENT if selected else theme.TEXT1))
         painter.setFont(option.font)
-        painter.drawText(rect.adjusted(10, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft,
-                         option.fontMetrics.elidedText(str(index.data()), Qt.ElideRight, max(0, int(rect.width()) - 20)))
+        inset = _paint_item_icon(painter, rect, index.data(Qt.DecorationRole)) if self.show_icons else 0
+        painter.drawText(rect.adjusted(10 + inset, 0, -10, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                         option.fontMetrics.elidedText(str(index.data()), Qt.ElideRight, max(0, int(rect.width()) - 20 - inset)))
         painter.restore()
 
 
@@ -58,7 +66,9 @@ class SelectControl(QComboBox):
         view.setProperty('customItemSurface', True)
         view.setStyleSheet('QListView {background: transparent; border: none; padding: 4px;}')
         view.viewport().setAutoFillBackground(False)
-        view.setItemDelegate(_SelectDelegate(view))
+        delegate = _SelectDelegate(view)
+        delegate.show_icons = bool(self.property('showItemIcons'))
+        view.setItemDelegate(delegate)
         super().setView(view)
         popup = view.window()
         popup.setObjectName('SelectPopup')
@@ -98,7 +108,9 @@ class SelectControl(QComboBox):
                self.modelColumn(), self.rootModelIndex())
         if self._hint_width is None or self._hint_key != key:
             metrics = self.fontMetrics()
+            icons = self.property('showItemIcons')
             self._hint_width = max((metrics.horizontalAdvance(self.itemText(index))
+                                    + (26 if icons and not self.itemIcon(index).isNull() else 0)
                                     for index in range(self.count())), default=80) + 46
             self._hint_key = key
         return QSize(self._hint_width, theme.CONTROL_HEIGHT)
@@ -135,8 +147,10 @@ class SelectControl(QComboBox):
                                      base_color(self, 'control', theme.CONTENT)))
         painter.drawRoundedRect(rect, theme.RADIUS_MD, theme.RADIUS_MD)
         painter.setPen(theme.qcolor(theme.TEXT1))
-        painter.drawText(rect.adjusted(12, 0, -32, 0), Qt.AlignVCenter | Qt.AlignLeft,
-                         self.fontMetrics().elidedText(self.currentText(), Qt.ElideRight, max(0, self.width() - 46)))
+        inset = (_paint_item_icon(painter, rect, self.itemIcon(self.currentIndex()))
+                 if self.property('showItemIcons') else 0)
+        painter.drawText(rect.adjusted(12 + inset, 0, -32, 0), Qt.AlignVCenter | Qt.AlignLeft,
+                         self.fontMetrics().elidedText(self.currentText(), Qt.ElideRight, max(0, self.width() - 46 - inset)))
         center, middle = self.width() - 18, self.height() / 2
         direction = -1 if opened else 1
         arrow = QPainterPath()
@@ -149,37 +163,37 @@ class SelectControl(QComboBox):
         painter.drawPath(arrow)
 
 
-class FontSelectControl(SelectControl):
-    """Installed font families with the same compact surface and popup as settings."""
-    currentFontChanged = Signal(QFont)
+class SearchSelectControl(SelectControl):
+    """Filter the popup list without changing the committed selection."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, placeholder='搜索', empty_text='没有匹配的选项', show_icons=False):
         super().__init__(parent)
-        self.addItems(QFontDatabase.families())
-        self.currentTextChanged.connect(lambda family: self.currentFontChanged.emit(QFont(family)))
+        self.setProperty('showItemIcons', show_icons)
         popup = self.view().window()
         header = QWidget(popup)
         header.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         layout = QVBoxLayout(header)
         layout.setContentsMargins(8, 8, 8, 4)
         self.search = QLineEdit(header)
-        self.search.setPlaceholderText('搜索字体名称')
-        self.search.setAccessibleName('搜索字体名称')
+        self.search.setPlaceholderText(placeholder)
+        self.search.setAccessibleName(placeholder)
         self.search.setClearButtonEnabled(True)
         self.search.setFixedHeight(theme.CONTROL_HEIGHT)
         layout.addWidget(self.search)
-        self.empty = QLabel('没有匹配的字体', header)
+        self.empty = QLabel(empty_text, header)
         self.empty.setObjectName('SettingsHint')
         self.empty.hide()
         layout.addWidget(self.empty)
         popup.layout().insertWidget(0, header)
-        self.search.textChanged.connect(self._filter_fonts)
+        self.search.textChanged.connect(self._filter_items)
         self.search.installEventFilter(self)
         self.view().installEventFilter(self)
 
     def showPopup(self):
         self.search.clear()
         super().showPopup()
+        # Esc 可能留下未确认的搜索高亮，重新打开时以已提交值为准。
+        self.view().setCurrentIndex(self.model().index(self.currentIndex(), self.modelColumn()))
         self._resize_popup()
         self.search.setFocus(Qt.PopupFocusReason)
 
@@ -212,7 +226,7 @@ class FontSelectControl(SelectControl):
         popup.move(max(bounds.left(), min(popup.x(), bounds.right() - popup.width() + 1)),
                    max(bounds.top(), min(top, bounds.bottom() - popup.height() + 1)))
 
-    def _filter_fonts(self, text):
+    def _filter_items(self, text):
         view = self.view()
         visible = []
         for row in range(self.count()):
@@ -227,6 +241,9 @@ class FontSelectControl(SelectControl):
         self._resize_popup()
 
     def eventFilter(self, watched, event):
+        if watched is self.view() and event.type() == QEvent.Show:
+            # Windows 弹出动画可能在 showPopup 返回后才完成布局。
+            QTimer.singleShot(0, self, self._resize_popup)
         if watched in (self.search, self.view()) and event.type() == QEvent.KeyPress:
             if event.key() == Qt.Key_Escape:
                 self.hidePopup()
@@ -258,6 +275,16 @@ class FontSelectControl(SelectControl):
                 QApplication.sendEvent(self.search, event)
                 return True
         return super().eventFilter(watched, event)
+
+
+class FontSelectControl(SearchSelectControl):
+    """Installed font families with the same compact surface and popup as settings."""
+    currentFontChanged = Signal(QFont)
+
+    def __init__(self, parent=None):
+        super().__init__(parent, placeholder='搜索字体名称', empty_text='没有匹配的字体')
+        self.addItems(QFontDatabase.families())
+        self.currentTextChanged.connect(lambda family: self.currentFontChanged.emit(QFont(family)))
 
     def currentFont(self):
         return QFont(self.currentText())
