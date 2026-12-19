@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
     QLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 )
+from .plugin_action_ui import PluginActionButton
 from .plugin_card_layout import PluginCardLayout
 from . import theme
 from .motion import AnimatedDialog, SlidingTabs
@@ -102,7 +103,7 @@ class PluginSettingsPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
         layout.addLayout(_page_head("插件", ""))
-        self.install_button = ActionButton("装载插件…")
+        self.install_button = PluginActionButton("装载插件…")
         self.install_button.setToolTip('支持 ZIP 插件包及内含插件 ZIP 的 EXE，可拖入此页安装。')
         self.install_button.clicked.connect(self._install)
         actions = QHBoxLayout()
@@ -111,7 +112,6 @@ class PluginSettingsPage(QWidget):
         self.drop_feedback.setStyleSheet('color: palette(highlight); font-weight: 600;')
         self.drop_feedback.hide()
         actions.addWidget(self.drop_feedback)
-        actions.addStretch(1)
         self.plugin_preview = ToggleSwitch('接收插件 Preview 更新')
         self.plugin_preview.setChecked(include_preview)
         self.plugin_preview.setToolTip('开启后，插件商店和后台更新检查也会查找 Preview。')
@@ -119,7 +119,8 @@ class PluginSettingsPage(QWidget):
         preview_label.setBuddy(self.plugin_preview)
         preview_label.setToolTip(self.plugin_preview.toolTip())
         preview_label.setWordWrap(True)
-        actions.addWidget(preview_label)
+        preview_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        actions.addWidget(preview_label, 1)
         actions.addWidget(self.plugin_preview)
         layout.addLayout(actions)
 
@@ -373,12 +374,12 @@ class PluginSettingsPage(QWidget):
         enabled_label.setBuddy(check)
         heading.addWidget(enabled_label)
         heading.addWidget(check)
-        update = ActionButton("更新")
+        update = PluginActionButton("更新")
         update.setMinimumWidth(update.fontMetrics().horizontalAdvance('校验/解压中') + 28)
         update.hide()
         update.clicked.connect(lambda: self._update_plugin(entry["id"]))
         self.update_buttons[entry["id"]] = update
-        remove = ActionButton("删除")
+        remove = PluginActionButton("删除")
         remove.setEnabled(not entry.get('pending_removal'))
         remove.clicked.connect(lambda: self._remove(entry["id"], card))
         details = DisclosureButton(card)
@@ -418,10 +419,10 @@ class PluginSettingsPage(QWidget):
             for kind, owner in self.manager._platform_owner.items():
                 platform = context.platform(kind)
                 if owner == context.name and getattr(platform, 'playback_account', None) is not None:
-                    button = ActionButton((platform.label or kind) + '账号设置')
+                    button = PluginActionButton((platform.label or kind) + '账号设置')
                     button.clicked.connect(lambda checked=False, ctx=context, k=kind:
                                            self.accountSettingsRequested.emit(lambda: ctx.open_platform_account(k)))
-                    actions.addWidget(button)
+                    body.addWidget(button, 0, Qt.AlignRight)
         actions.addWidget(details)
         actions.addWidget(remove)
         body.addLayout(actions)

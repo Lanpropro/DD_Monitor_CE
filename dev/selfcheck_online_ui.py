@@ -181,6 +181,41 @@ def check_store_scroll(app, root):
             app.processEvents()
 
 
+def check_plugin_card_actions(app, root):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QPushButton
+    from ddm.plugin_store_ui import PluginStoreLogo
+
+    entry = dict(id='fixture', name='测试插件', description='', version='1.0', enabled=True,
+                 status='已加载', reason='')
+    context = SimpleNamespace(name='fixture', platform=lambda kind: SimpleNamespace(
+        label='播放测试', playback_account=True))
+    manager = SimpleNamespace(catalog=lambda: [entry], enabled=None, plugins_dir=str(root / 'actions'),
+                              plugins=[SimpleNamespace(context=context)], _platform_owner={'test': 'fixture'},
+                              window=SimpleNamespace(open_login=lambda: None), _removed=set())
+    with patch.object(PluginStorePage, 'open_catalog'):
+        page = PluginSettingsPage(manager)
+        store = page.store_page
+        store.offers = [dict(entry, version='2.0', available=True)]
+        store.show_offers(store.offers)
+        store.offersChanged.emit(store.offers)
+        page.resize(410, 560)
+        page.show()
+        app.processEvents()
+        card = page._installed_cards['fixture']
+        assert page.installed_scroll.horizontalScrollBar().maximum() == 0
+        buttons = {b.text(): b for b in card.findChildren(QPushButton)}
+        for label in ('更新', '播放测试账号设置', '删除'):
+            assert buttons[label].isVisible() and not buttons[label].icon().isNull()
+        generic = card.findChild(PluginStoreLogo).grab().toImage()
+        cut = PluginStoreLogo({'id': 'ddcut_replay'}, page).grab().toImage()
+        later = PluginStoreLogo({'name': 'B站稍后再看'}, page).grab().toImage()
+        assert cut != later and generic not in (cut, later)
+        store.stop()
+        page.close()
+        page.deleteLater()
+
+
 def check_store_browser(app, root):
     from types import SimpleNamespace
     from ddm.plugin_store_ui import PluginStoreLogo
@@ -210,6 +245,17 @@ def check_store_browser(app, root):
             generic = page._offer_cards['browser_001'].findChild(PluginStoreLogo, 'PluginStoreLogo')
             assert logo.pixmap.width() == 40 and logo.pixmap.height() == 20
             assert generic.pixmap.isNull() and logo.size() == generic.size()
+            update, installed, install = (page.buttons[f'browser_{i:03d}'] for i in (0, 1, 3))
+            assert not any(b.icon().isNull() for b in (page.refresh, page.open_release, update, installed, install))
+            assert not installed.isEnabled() and installed.text() == '已安装'
+            upgrade, done, original = (b.icon().pixmap(16, 16).toImage() for b in (update, installed, install))
+            assert upgrade != done and original not in (upgrade, done)
+            page.downloads.states['browser_003'] = {'phase': 'failed', 'error': 'offline'}
+            page._busy(False)
+            assert install.text() == '重试' and install.icon().pixmap(16, 16).toImage() != original
+            page.downloads.states.pop('browser_003')
+            page._busy(False)
+            assert install.text() == '安装' and install.icon().pixmap(16, 16).toImage() == original
             image = logo.grab().toImage()
             assert image.pixelColor(image.width() // 2, image.height() // 2).red() == 230
             assert page.scroll.horizontalScrollBar().maximum() == 0
@@ -350,6 +396,8 @@ def check_installed_browser(app, root):
             generic = page._installed_cards['installed_01'].findChild(PluginStoreLogo)
             assert (logo.pixmap.width(), logo.pixmap.height()) == (40, 20)
             assert generic.pixmap.isNull()
+            assert not page.install_button.icon().isNull()
+            assert not page.update_buttons['installed_00'].icon().isNull()
             image = logo.grab().toImage()
             assert image.pixelColor(image.width() // 2, image.height() // 2).red() == 230
             assert page.installed_scroll.horizontalScrollBar().maximum() == 0
@@ -610,6 +658,7 @@ def main():
             patch('ddm.plugins.DEFAULT_PLUGINS_DIR', str(Path(temporary) / 'host-plugins')):
         root = Path(temporary)
         check_catalog_rate_limit(app, root / 'rate-limit')
+        check_plugin_card_actions(app, root)
         check_store_browser(app, root)
         check_plugin_page_boundaries(app, root)
         check_installed_browser(app, root)

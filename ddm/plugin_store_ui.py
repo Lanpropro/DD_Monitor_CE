@@ -8,14 +8,14 @@ from .plugin_card_layout import PluginCardLayout
 from .plugin_catalog_api import plugin_catalog_path, plugin_catalog_retry_at
 from .plugin_icons import decode_catalog_icon
 from . import config, online, plugin_updates, theme, version
-from .ui import ActionButton, SelectControl, SettingsSurface, DisclosureButton, ElidedLabel
+from .ui import SelectControl, SettingsSurface, DisclosureButton, ElidedLabel
 from .update_notice import set_update_dot
 from .update_offers import available_plugin_updates
 from .update_version import plugin_version_key
 from .online_tasks import OnlinePage
 from .plugin_details_ui import PluginDetailsPanel
 from .search import matches_query
-from .settings_navigation import _icon
+from .plugin_action_ui import PluginActionButton, paint_placeholder
 
 # Compatibility export; details are now embedded widgets.
 PluginDetailsDialog = PluginDetailsPanel
@@ -26,6 +26,7 @@ class PluginStoreLogo(QWidget):
         super().__init__(parent)
         self.setObjectName('PluginStoreLogo')
         self.setFixedSize(36, 36)
+        self.offer = offer
         self.pixmap = QPixmap()
         data = decode_catalog_icon(offer.get('icon_png'))
         if data:
@@ -34,7 +35,7 @@ class PluginStoreLogo(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         if self.pixmap.isNull():
-            _icon(painter, 'plugins', QRectF(7, 7, 22, 22), theme.qcolor(theme.TEXT2))
+            paint_placeholder(painter, self.offer)
         else:
             size = self.pixmap.size().scaled(QSize(32, 32), Qt.KeepAspectRatio)
             rect = QRectF(0, 0, size.width(), size.height())
@@ -103,7 +104,7 @@ class PluginStorePage(OnlinePage):
         self._catalog_loaded = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 10, 4, 8)
-        self.refresh = ActionButton('刷新插件商店')
+        self.refresh = PluginActionButton('刷新插件商店')
         self.refresh.clicked.connect(lambda: self.refresh_catalog(force=True))
         self.browser = PluginBrowserToolbar(self, ('全部插件', '未安装', '已安装', '可更新'))
         self.search, self.filter, self.sort, self.count = (
@@ -111,7 +112,7 @@ class PluginStorePage(OnlinePage):
         self.browser.search_row.addWidget(self.refresh)
         layout.addWidget(self.browser)
         layout.addWidget(self.status)
-        self.open_release = ActionButton('打开发布页面')
+        self.open_release = PluginActionButton('打开发布页面')
         self.open_release.clicked.connect(lambda: QDesktopServices.openUrl(
             QUrl(f'https://github.com/{online.PLUGIN_REPOSITORY}/releases')))
         self.open_release.hide()
@@ -327,7 +328,7 @@ class PluginStorePage(OnlinePage):
             title.setTextFormat(Qt.PlainText)
             title.setToolTip(offer['name'])
             summary.addWidget(title)
-            button = ActionButton('安装')
+            button = PluginActionButton('安装')
             button.setMinimumWidth(button.fontMetrics().horizontalAdvance('校验/解压中') + 28)
             description = ElidedLabel(' '.join(str(offer.get('description') or '暂无说明').split()), card)
             description.setObjectName('SettingsHint')
