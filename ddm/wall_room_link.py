@@ -1,0 +1,110 @@
+"""Drop a single external room link into a vacant main-wall slot."""
+from urllib.parse import urlsplit
+
+from PySide6.QtCore import Qt, QTimer, QUrl
+
+from .room_input import bili_room_id, extract_room_input, is_bili_short_url
+
+
+def _room_link(mime, plugins):
+    try:
+        if mime.hasUrls():
+            urls = mime.urls()
+            if len(urls) != 1 or not urls[0].isValid():
+                return ''
+            text = urls[0].toString(QUrl.FullyEncoded)
+        else:
+            text = extract_room_input(mime.text())
+            if text.lower().startswith('live.bilibili.com/'):
+                text = 'https://' + text
+        parts = urlsplit(text)
+        if parts.scheme not in ('http', 'https') or not parts.hostname or parts.username is not None:
+            return ''
+        if bili_room_id(text) or is_bili_short_url(text) or plugins.platform_for(text) is not None:
+            return text
+    except ValueError:
+        pass  # Malformed URL or more than one link in the selection.
+    return ''
+
+
+class RoomLinkTarget:
+    """A deferred lookup must never fall back to another free slot."""
+
+    def __init__(self, wall, tile, unit):
+        self.layout = wall.layout_id
+        self.unit = unit
+        self.tile = tile
+        if tile is not None:
+            self.index = wall.tiles.index(tile)
+            self.original = tile.room
+
+    def resolve(self, host, link):
+        from .bili import InfoResolver
+        if host._closing:
+            return
+        try:
+            room_id = host._normalize_room_input(link)
+        except ValueError as error:
+            host._show_notice(str(error))
+            return
+        if not room_id or callable(getattr(host.plugins.platform_for(room_id), 'room_list', None)):
+            host._show_notice('请拖入单个直播间链接')
+            return
+
+        def complete(success, message):
+            if not success and not host._closing:
+                host._show_notice(message)
+
+        host.room_placement.catalog.add_room_id(room_id, target_tile=self, resolver_type=InfoResolver,
+                                                on_complete=complete)
+
+    def place(self, host, room):
+        wall = host.wall
+        rid = str(room['room_id'])
+        if host._tile_of(rid) is not None:
+            return '该直播间已在画面墙上'
+        unavailable = '原空格已不可用，请重新拖入'
+        if wall.layout_id != self.layout or not wall.isVisible() or wall.picture_in_picture_tiles is not None:
+            return unavailable
+        if self.unit is not None:
+            def assign(tile, room_id):
+                host.room_placement.drop_room(tile, room_id, room=room)
+            return '' if wall.snap_grid.place_room_in_unit(self.unit, rid, assign) else unavailable
+        if (self.tile not in wall.visible_tiles() or wall.tiles.index(self.tile) != self.index
+                or self.tile.room is not self.original or self.tile.room.get('room_id')):
+            return unavailable
+        host.room_placement.drop_room(self.tile, rid, room=room)
+        return ''
+
+
+def handle_room_link(wall, event, *, tile=None, commit=False):
+    if wall is None or not (event.mimeData().hasUrls() or event.mimeData().hasText()):
+        return False
+    host = wall.window()
+    if (getattr(host, 'wall', None) is not wall or not hasattr(host, 'room_placement')
+            or wall.picture_in_picture_tiles is not None or not event.possibleActions() & Qt.CopyAction):
+        return False
+    if tile is not None and (tile.room.get('room_id') or tile not in wall.tiles or tile.property('roomDropOnly')):
+        return False
+    link = _room_link(event.mimeData(), host.plugins)
+    if not link:
+        return False
+    unit = None
+    if tile is None:
+        grid = wall.snap_grid
+        unit = grid.vacant_unit_at(event.position().toPoint())
+        if commit or unit is None:
+            grid.hide_drag_guide()
+        if unit is None:
+            event.ignore()
+            return True
+        if not commit:
+            units = grid.drag_units()
+            grid.present_drag_guide(units, units[wall._cells().index(unit)], action='move')
+    event.setDropAction(Qt.CopyAction)
+    event.accept()
+    if commit:
+        target = RoomLinkTarget(wall, tile, unit)
+        # Return to the drag source before a platform can request verification.
+        QTimer.singleShot(0, host, lambda: target.resolve(host, link))
+    return True

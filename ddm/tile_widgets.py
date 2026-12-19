@@ -37,6 +37,7 @@ from .video_danmaku import VideoDanmaku
 from .video_caption import VideoCaption
 from .video_danmaku_settings import VideoDanmakuSettings
 from .video_surface import VideoCorner, VideoSurface
+from .wall_room_link import handle_room_link
 from .widget_support import (
     DANMAKU_CELL_MIME, DANMAKU_MIME, QUALITY_CHOICES, QUALITY_NAMES, TILE_BAR_HEIGHT, TILE_MIME, WATCHING_TEXT,
     _allow_shrink, _ignore_mouse, _repolish, rounded_pixmap
@@ -456,6 +457,8 @@ class Tile(QFrame):
                     and (session.wall_pane_drag or session.snap_grid.interactive())):
                 return  # The wall guide paints above the video without changing its geometry.
             self._set_drop_active(True)
+        elif handle_room_link(self.parentWidget(), event, tile=self):
+            self._set_drop_active(True)
 
     def dragLeaveEvent(self, event) -> None:
         self._set_drop_active(False)
@@ -482,6 +485,8 @@ class Tile(QFrame):
             source = bytes(event.mimeData().data(TILE_MIME)).decode("utf-8", "ignore")
             event.acceptProposedAction()
             self.tileDropped.emit(source)
+        else:
+            handle_room_link(self.parentWidget(), event, tile=self, commit=True)
 
     def mousePressEvent(self, event) -> None:
         self._press_pos = event.pos() if event.button() == Qt.LeftButton else None
