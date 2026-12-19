@@ -4,6 +4,8 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import Qt, QTimer, QUrl
 
 from .room_input import bili_room_id, extract_room_input, is_bili_short_url
+from .sidebar_drag import ROOM_MIME
+from .widget_support import DANMAKU_MIME, TILE_MIME
 
 
 def _room_link(mime, plugins):
@@ -78,7 +80,9 @@ class RoomLinkTarget:
 
 
 def handle_room_link(wall, event, *, tile=None, commit=False):
-    if wall is None or not (event.mimeData().hasUrls() or event.mimeData().hasText()):
+    mime = event.mimeData()
+    if (wall is None or any(mime.hasFormat(kind) for kind in (ROOM_MIME, TILE_MIME, DANMAKU_MIME))
+            or not (mime.hasUrls() or mime.hasText())):
         return False
     host = wall.window()
     if (getattr(host, 'wall', None) is not wall or not hasattr(host, 'room_placement')
@@ -86,7 +90,7 @@ def handle_room_link(wall, event, *, tile=None, commit=False):
         return False
     if tile is not None and (tile.room.get('room_id') or tile not in wall.tiles or tile.property('roomDropOnly')):
         return False
-    link = _room_link(event.mimeData(), host.plugins)
+    link = _room_link(mime, host.plugins)
     if not link:
         return False
     unit = None

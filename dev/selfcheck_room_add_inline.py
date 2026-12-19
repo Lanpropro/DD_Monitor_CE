@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QMimeData, QPoint, QRect, Qt, QTimer, QUrl
-from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent, QPixmap
+from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QPixmap
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QWidget
 from ddm import config, images, motion, theme
@@ -867,7 +867,7 @@ class InlineRoomAddTests(unittest.TestCase):
         self.host.add_to_wall = Mock(side_effect=AssertionError('Do not pick another slot'))
         return wall
 
-    def send_link(self, widget, data, *, point=None, accept=True, leave=False):
+    def send_link(self, widget, data, *, point=None, start=None, accept=True, leave=False):
         mime = QMimeData()
         if isinstance(data, list):
             mime.setUrls([QUrl(url) for url in data])
@@ -875,12 +875,16 @@ class InlineRoomAddTests(unittest.TestCase):
         else:
             mime.setText(data)
         args = (point or widget.rect().center(), Qt.CopyAction | Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
-        enter = QDragEnterEvent(*args)
+        enter = QDragEnterEvent(start or args[0], *args[1:])
         self.app.sendEvent(widget, enter)
         self.assertEqual(enter.isAccepted(), accept)
         if not accept:
             return
         self.assertEqual(enter.dropAction(), Qt.CopyAction)
+        move = QDragMoveEvent(*args)
+        self.app.sendEvent(widget, move)
+        self.assertTrue(move.isAccepted())
+        self.assertEqual(move.dropAction(), Qt.CopyAction)
         if leave:
             self.app.sendEvent(widget, QDragLeaveEvent())
             return
@@ -946,7 +950,8 @@ class InlineRoomAddTests(unittest.TestCase):
     def test_link_drop_platform_failure_and_layout_change(self):
         wall = self.link_wall()
         platform = SimpleNamespace(normalize=lambda url: 'fixture:42')
-        self.host.plugins.platform_for = lambda text: platform if text.startswith(('fixture:', 'https://example.test/')) else None
+        prefixes = ('fixture:', 'https://example.test/')
+        self.host.plugins.platform_for = lambda text: platform if text.startswith(prefixes) else None
         self.send_link(wall.tiles[1], 'https://example.test/42')
         self.assertEqual(Resolver.created[0].room_id, 'fixture:42')
         Resolver.created[0].complete(fail=True)
@@ -966,7 +971,7 @@ class InlineRoomAddTests(unittest.TestCase):
         point = wall.snap_grid.drag_units()[7].center()
         unit = wall.snap_grid.vacant_unit_at(point)
         self.assertIsNotNone(unit)
-        self.send_link(wall, 'https://live.bilibili.com/876', point=point)
+        self.send_link(wall, 'https://live.bilibili.com/876', start=wall.snap_grid.drag_units()[1].center(), point=point)
         Resolver.created[0].complete()
         tile = self.host._tile_of('876')
         self.assertEqual(wall.snap_grid.cells()[wall.tiles.index(tile)], unit)

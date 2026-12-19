@@ -458,12 +458,26 @@ class Tile(QFrame):
                 return  # The wall guide paints above the video without changing its geometry.
             self._set_drop_active(True)
         elif handle_room_link(self.parentWidget(), event, tile=self):
+            self._link_drag = True
             self._set_drop_active(True)
 
+    def dragMoveEvent(self, event) -> None:
+        if not getattr(self, '_link_drag', False):
+            return super().dragMoveEvent(event)
+        # Keep the copy action without querying browser MIME data on every mouse move.
+        if self.room.get('room_id'):
+            self._set_drop_active(False)
+            event.ignore()
+            return
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+
     def dragLeaveEvent(self, event) -> None:
+        self._link_drag = False
         self._set_drop_active(False)
 
     def dropEvent(self, event) -> None:
+        self._link_drag = False
         self._set_drop_active(False)
         if event.mimeData().hasFormat(ROOM_MIME):
             room_id = bytes(event.mimeData().data(ROOM_MIME)).decode("utf-8", "ignore")
