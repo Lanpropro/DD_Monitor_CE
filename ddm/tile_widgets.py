@@ -37,7 +37,7 @@ from .video_danmaku import VideoDanmaku
 from .video_caption import VideoCaption
 from .video_danmaku_settings import VideoDanmakuSettings
 from .video_surface import VideoCorner, VideoSurface
-from .wall_room_link import handle_room_link
+from .wall_room_link import handle_room_link, recording as link_target_recording
 from .widget_support import (
     DANMAKU_CELL_MIME, DANMAKU_MIME, QUALITY_CHOICES, QUALITY_NAMES, TILE_BAR_HEIGHT, TILE_MIME, WATCHING_TEXT,
     _allow_shrink, _ignore_mouse, _repolish, rounded_pixmap
@@ -465,7 +465,7 @@ class Tile(QFrame):
         if not getattr(self, '_link_drag', False):
             return super().dragMoveEvent(event)
         # Keep the copy action without querying browser MIME data on every mouse move.
-        if self.room.get('room_id'):
+        if link_target_recording(self.window(), self):
             self._set_drop_active(False)
             event.ignore()
             return

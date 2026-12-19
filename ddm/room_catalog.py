@@ -418,6 +418,9 @@ class RoomCatalog:
                 return '暂未获取到直播间，请开播后重试'
             if error := target_tile.place(host, room):
                 return error
+            if not host.settings.get('follow_dropped_room', False):
+                host._save_timer.start()
+                return
         elif not pending and (error := self.replacement_error(target_tile, str(room['room_id']))):
             return error
         if host.sidebar.add_room(room):

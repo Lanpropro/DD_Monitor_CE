@@ -1,4 +1,4 @@
-"""Drop a single external room link into a vacant main-wall slot."""
+"""Drop a single external room link onto the main wall without changing the drag source."""
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt, QTimer, QUrl
@@ -29,6 +29,11 @@ def _room_link(mime, plugins):
     return ''
 
 
+def recording(host, tile):
+    session = host.recorder.sessions.get(tile)
+    return bool(host._pending_capture.get(tile) or (session and session.recording))
+
+
 class RoomLinkTarget:
     """A deferred lookup must never fall back to another free slot."""
 
@@ -57,15 +62,24 @@ class RoomLinkTarget:
             if not success and not host._closing:
                 host._show_notice(message)
 
+        # A wall-only room has no sidebar entry. Reuse it for a direct swap.
+        existing = host._tile_of(room_id)
+        if existing is not None:
+            error = host._on_room_added(dict(existing.room), target_tile=self)
+            if error:
+                complete(False, error)
+            return
         host.room_placement.catalog.add_room_id(room_id, target_tile=self, resolver_type=InfoResolver,
                                                 on_complete=complete)
 
     def place(self, host, room):
         wall = host.wall
         rid = str(room['room_id'])
-        if host._tile_of(rid) is not None:
-            return '该直播间已在画面墙上'
-        unavailable = '原空格已不可用，请重新拖入'
+        source = host._tile_of(rid)
+        if ((source is not None and recording(host, source))
+                or (self.tile is not None and recording(host, self.tile))):
+            return '正在录制，未替换画面'
+        unavailable = '画面位置已变化，请重新拖入'
         if wall.layout_id != self.layout or not wall.isVisible() or wall.picture_in_picture_tiles is not None:
             return unavailable
         if self.unit is not None:
@@ -73,9 +87,10 @@ class RoomLinkTarget:
                 host.room_placement.drop_room(tile, room_id, room=room)
             return '' if wall.snap_grid.place_room_in_unit(self.unit, rid, assign) else unavailable
         if (self.tile not in wall.visible_tiles() or wall.tiles.index(self.tile) != self.index
-                or self.tile.room is not self.original or self.tile.room.get('room_id')):
+                or self.tile.room is not self.original):
             return unavailable
-        host.room_placement.drop_room(self.tile, rid, room=room)
+        if source is not self.tile:
+            host.room_placement.drop_room(self.tile, rid, room=room)
         return ''
 
 
@@ -88,7 +103,7 @@ def handle_room_link(wall, event, *, tile=None, commit=False):
     if (getattr(host, 'wall', None) is not wall or not hasattr(host, 'room_placement')
             or wall.picture_in_picture_tiles is not None or not event.possibleActions() & Qt.CopyAction):
         return False
-    if tile is not None and (tile.room.get('room_id') or tile not in wall.tiles or tile.property('roomDropOnly')):
+    if tile is not None and (tile not in wall.tiles or tile.property('roomDropOnly') or recording(host, tile)):
         return False
     link = _room_link(mime, host.plugins)
     if not link:
