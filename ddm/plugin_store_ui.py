@@ -106,6 +106,9 @@ class PluginStorePage(OnlinePage):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 10, 4, 8)
         self.refresh = PluginActionButton('刷新插件商店')
+        refresh_width = max(self.refresh.fontMetrics().horizontalAdvance(text)
+                            for text in ('刷新插件商店', '刷新中…')) + 54
+        self.refresh.setFixedWidth(refresh_width)
         self.refresh.clicked.connect(lambda: self.refresh_catalog(force=True, manual=True))
         self.browser = PluginBrowserToolbar(self, ('全部插件', '未安装', '已安装', '可更新'))
         self.search, self.filter, self.sort, self.count = (

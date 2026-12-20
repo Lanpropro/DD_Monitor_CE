@@ -1,7 +1,7 @@
 """Plugin action icons and fallback artwork for cards without a package logo."""
 from functools import lru_cache
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QTimer, QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
@@ -49,10 +49,28 @@ def _icon(key, color):
     return icon
 
 
+def _spinning_icon(key, color, angle):
+    image = QPixmap(32, 32)
+    image.setDevicePixelRatio(2)
+    image.fill(Qt.transparent)
+    with QPainter(image) as painter:
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.translate(8, 8)
+        painter.rotate(angle)
+        painter.translate(-8, -8)
+        _draw(painter, QRectF(0, 0, 16, 16), _ACTIONS[key], color)
+    return QIcon(image)
+
+
 class PluginActionButton(ActionButton):
     def __init__(self, text):
         super().__init__(text)
         self.setIconSize(QSize(16, 16))
+        self._spinning = False
+        self._spin_angle = 0
+        self._spin_timer = QTimer(self)
+        self._spin_timer.setInterval(50)
+        self._spin_timer.timeout.connect(self._advance_spin)
         self._sync_style()
         theme.signals().changed.connect(self._sync_style)
 
@@ -61,8 +79,23 @@ class PluginActionButton(ActionButton):
             super().setText(text)
             self._sync_style()
 
+    def _advance_spin(self):
+        if not self._spinning:
+            return
+        self._spin_angle = (self._spin_angle + 30) % 360
+        color = theme.qcolor(theme.ACCENT).name()
+        self.setIcon(_spinning_icon('刷新中…', color, self._spin_angle))
+
     def _sync_style(self):
         key = '账号设置' if self.text().endswith('账号设置') else self.text()
+        spinning = key == '刷新中…'
+        if spinning != self._spinning:
+            self._spinning = spinning
+            self._spin_angle = 0
+            if spinning:
+                self._spin_timer.start()
+            else:
+                self._spin_timer.stop()
         primary = key in ('装载插件…', '安装', '更新', '重试', '刷新插件商店', '刷新中…')
         color = theme.ACCENT if primary else theme.TEXT2
         if key == '已安装':
@@ -70,7 +103,9 @@ class PluginActionButton(ActionButton):
         elif key == '删除':
             color = theme.ERROR
         if key in _ACTIONS and not self.property('updateReady'):
-            self.setIcon(_icon(key, theme.qcolor(color).name()))
+            icon_color = theme.qcolor(color).name()
+            self.setIcon(_spinning_icon(key, icon_color, self._spin_angle)
+                         if self._spinning else _icon(key, icon_color))
         style = f'#IconButton {{border-radius: {theme.RADIUS_MD}px; padding: 0 9px;}}'
         if primary:
             style += (f'#IconButton:enabled {{background: {theme.ACCENT_SOFT}; color: {theme.TEXT1};}}'

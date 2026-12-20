@@ -208,6 +208,17 @@ def check_plugin_card_actions(app, root):
         page.resize(410, 560)
         page.show()
         app.processEvents()
+        refresh_width = store.refresh.width()
+        store._catalog_refreshing = True
+        store._busy(True)
+        assert store.refresh.text() == '刷新中…' and not store.refresh.isEnabled()
+        assert store.refresh.width() == refresh_width
+        icon_before = store.refresh.icon().pixmap(16, 16).toImage()
+        QTest.qWait(140)
+        icon_after = store.refresh.icon().pixmap(16, 16).toImage()
+        assert icon_before != icon_after
+        store._finish_catalog_refresh()
+        assert store.refresh.text() == '刷新插件商店' and store.refresh.width() == refresh_width
         card = page._installed_cards['fixture']
         assert page.installed_scroll.horizontalScrollBar().maximum() == 0
         buttons = {b.text(): b for b in card.findChildren(QPushButton)}
