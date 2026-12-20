@@ -16,7 +16,6 @@ _ACTIONS = {
     '装载插件…': '<path d="M3 17V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM9 13h6m-3-3v6"/>',
     '刷新插件商店': _REFRESH,
     '刷新中…': _REFRESH,
-    '刷新中…': _REFRESH,
     '打开发布页面': '<path d="M13 4h7v7M20 4l-10 10M9 5H4v15h15v-5"/>',
     '安装': ICONS['tray'],
     '更新': ICONS['updates'],
