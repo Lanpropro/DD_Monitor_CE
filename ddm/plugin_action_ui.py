@@ -15,6 +15,8 @@ _CLOCK = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'
 _ACTIONS = {
     '装载插件…': '<path d="M3 17V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM9 13h6m-3-3v6"/>',
     '刷新插件商店': _REFRESH,
+    '刷新中…': _REFRESH,
+    '刷新中…': _REFRESH,
     '打开发布页面': '<path d="M13 4h7v7M20 4l-10 10M9 5H4v15h15v-5"/>',
     '安装': ICONS['tray'],
     '更新': ICONS['updates'],
@@ -62,7 +64,7 @@ class PluginActionButton(ActionButton):
 
     def _sync_style(self):
         key = '账号设置' if self.text().endswith('账号设置') else self.text()
-        primary = key in ('装载插件…', '安装', '更新', '重试')
+        primary = key in ('装载插件…', '安装', '更新', '重试', '刷新插件商店', '刷新中…')
         color = theme.ACCENT if primary else theme.TEXT2
         if key == '已安装':
             color = theme.SUCCESS

@@ -96,7 +96,7 @@ def check_catalog_rate_limit(app, root):
             settle(app, store)
             assert len(client.calls) == 2
             assert store.refresh.isEnabled() and store.open_release.isHidden()
-            assert not store.status.text() and store.empty.isVisible()
+            assert store.status.text() == '插件商店已刷新' and store.empty.isVisible()
         finally:
             store.stop()
             store.close()
@@ -196,6 +196,12 @@ def check_plugin_card_actions(app, root):
     with patch.object(PluginStorePage, 'open_catalog'):
         page = PluginSettingsPage(manager)
         store = page.store_page
+        store.show_offers([dict(entry, version='2.0', available=True)])
+        store._catalog_refreshing = True
+        store._busy(True)
+        assert store.refresh.text() == '刷新中…' and not store.refresh.isEnabled()
+        store._finish_catalog_refresh()
+        assert store.refresh.text() == '刷新插件商店' and store.refresh.isEnabled()
         store.offers = [dict(entry, version='2.0', available=True)]
         store.show_offers(store.offers)
         store.offersChanged.emit(store.offers)

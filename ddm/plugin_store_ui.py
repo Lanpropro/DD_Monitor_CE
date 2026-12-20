@@ -102,10 +102,11 @@ class PluginStorePage(OnlinePage):
         self._checked_at = 0
         self._retry_at = 0
         self._catalog_loaded = False
+        self._catalog_refreshing = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 10, 4, 8)
         self.refresh = PluginActionButton('刷新插件商店')
-        self.refresh.clicked.connect(lambda: self.refresh_catalog(force=True))
+        self.refresh.clicked.connect(lambda: self.refresh_catalog(force=True, manual=True))
         self.browser = PluginBrowserToolbar(self, ('全部插件', '未安装', '已安装', '可更新'))
         self.search, self.filter, self.sort, self.count = (
             self.browser.search, self.browser.filter, self.browser.sort, self.browser.count)
@@ -145,7 +146,7 @@ class PluginStorePage(OnlinePage):
         self._retry_timer = QTimer(self)
         self._retry_timer.setSingleShot(True)
         self._retry_timer.setTimerType(Qt.PreciseTimer)
-        self._retry_timer.timeout.connect(lambda: self.refresh_catalog(force=True))
+        self._retry_timer.timeout.connect(lambda: self.refresh_catalog(force=True, manual=True))
         cached = online.load_plugin_cache(self.cache_path)
         if cached.get('checked_at'):
             self._checked_at = cached['checked_at']
@@ -191,6 +192,9 @@ class PluginStorePage(OnlinePage):
 
     def _busy(self, busy):
         self.refresh.setEnabled(not busy)
+        refresh_text = '刷新中…' if self._catalog_refreshing else '刷新插件商店'
+        if self.refresh.text() != refresh_text:
+            self.refresh.setText(refresh_text)
         self._schedule_catalog_retry()
         reading = any(task.key is None for task in self.jobs)
         running = {task.key: task for task in self.jobs}
@@ -248,11 +252,26 @@ class PluginStorePage(OnlinePage):
         self.status.setText(f'正在并行安装 {len(self.jobs)} 个插件…' if len(self.jobs) > 1
                             else '正在下载、校验和解压插件…')
 
-    def refresh_catalog(self, force=False):
+    def _finish_catalog_refresh(self):
+        was_refreshing = self._catalog_refreshing
+        self._catalog_refreshing = False
+        self._busy(bool(self.jobs))
+        return was_refreshing
+
+    def _show_refresh_success(self):
+        message = '插件商店已刷新'
+        self.status.setText(message)
+        QTimer.singleShot(2400, lambda: self.status.clear() if self.status.text() == message else None)
+
+    def refresh_catalog(self, force=False, *, manual=False):
         if self.jobs or self.stopping:
             return
         # The legacy REST deadline does not apply to either signed static endpoint.
         self._retry_at = 0
+        self._catalog_refreshing = bool(manual)
+        self._busy(True)
+        if manual:
+            self.status.setText('正在刷新插件商店…')
         if not self._catalog_loaded:
             self.status.setText('正在读取官方插件仓库…')
             self.open_release.hide()
@@ -263,6 +282,7 @@ class PluginStorePage(OnlinePage):
         self.start(read, self._catalog_ready)
 
     def _catalog_ready(self, offers):
+        manual_refresh = self._finish_catalog_refresh()
         if not self.include_preview:
             offers = [offer for offer in offers if not offer.get('prerelease')]
         if offers != self.offers or not self.buttons:
@@ -274,12 +294,17 @@ class PluginStorePage(OnlinePage):
         if retry_at > time.time():
             self._show_rate_limit(retry_at)
         else:
-            self.status.setText('暂时无法刷新，正在显示缓存目录。' if any(
-                offer.get('cached') for offer in offers) else '')
+            if any(offer.get('cached') for offer in offers):
+                self.status.setText('暂时无法刷新，正在显示缓存目录。')
+            elif manual_refresh:
+                self._show_refresh_success()
+            else:
+                self.status.clear()
             self.open_release.hide()
         self.offersChanged.emit(self.offers)
 
     def _failed(self, payload):
+        self._finish_catalog_refresh()
         if self.stopping:
             return
         retry_at = plugin_catalog_retry_at(self.cache_path, online.load_plugin_cache(self.cache_path))
