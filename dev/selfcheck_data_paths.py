@@ -19,7 +19,8 @@ class DataPathTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='ddm-data-paths-')
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        # Windows TEMP can use an 8.3 alias while migration and restart use resolved paths.
+        self.root = Path(self.temporary.name).resolve()
         self.program = self.root / 'program'
         self.program.mkdir()
         self.home = self.root / 'local-appdata'
