@@ -28,7 +28,7 @@ def package(path, plugin_id, prefix=b""):
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
         archive.writestr(f"{plugin_id}/plugin.json", json.dumps({
-            "id": plugin_id, "name": plugin_id, "description": "test", "version": "1"}))
+            "id": plugin_id, "name": plugin_id, "description": "test", "version": "1", "author": "Example"}))
         archive.writestr(f"{plugin_id}/plugin.py", "raise RuntimeError('must not execute at install')")
     with open(path, "wb") as handle:
         handle.write(prefix + data.getvalue())
@@ -88,6 +88,7 @@ def main():
         page = PluginSettingsPage(manager)
         page.show()
         app.processEvents()
+        assert '拖入' in page.install_button.text() and '点击' in page.install_button.text()
         first = os.path.join(root, "第一个插件.ZIP")
         second = os.path.join(root, "second.exe")
         package(first, "first")
@@ -104,10 +105,11 @@ def main():
         QApplication.sendEvent(search, drop)
         assert drop.isAccepted() and drop.dropAction() == Qt.CopyAction
         assert not search.text() and set(page.checks) == {"first"}
+        assert page._installed_authors['first'].label.text() == '@Example'
         assert os.path.isfile(first), "拖入安装必须保留源文件"
 
         mime.setUrls([QUrl.fromLocalFile(second)])
-        for index, targets in enumerate(((page.installed_scroll.viewport(), page),
+        for index, targets in enumerate(((page.installed_scroll.viewport(), page, page.install_button),
                                          (page.store_page.search, page.store_page.scroll.viewport()))):
             page.tabs.setCurrentIndex(index)
             app.processEvents()
@@ -115,14 +117,14 @@ def main():
                 enter = QDragEnterEvent(point, actions, mime, Qt.LeftButton, Qt.NoModifier)
                 QApplication.sendEvent(target, enter)
                 assert enter.isAccepted(), target
-                assert page.drop_feedback.isVisible()
+                assert '松开' in page.install_button.text()
                 QApplication.sendEvent(target, QDragLeaveEvent())
-                assert page.drop_feedback.isHidden()
+                assert '拖入' in page.install_button.text()
         viewport = page.store_page.scroll.viewport()
         QApplication.sendEvent(viewport, QDragEnterEvent(point, actions, mime, Qt.LeftButton, Qt.NoModifier))
         drop = QDropEvent(point, actions, mime, Qt.LeftButton, Qt.NoModifier)
         QApplication.sendEvent(viewport, drop)
-        assert drop.isAccepted() and page.drop_feedback.isHidden()
+        assert drop.isAccepted() and '拖入' in page.install_button.text()
         assert set(page.checks) == {"first", "second"}
         assert manager.plugins == [], "安装不能执行插件或 EXE"
         assert all(entry["status"] == "待重启" for entry in manager.catalog())

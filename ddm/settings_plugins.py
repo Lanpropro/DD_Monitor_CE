@@ -3,14 +3,14 @@ import zipfile
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
-    QLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+    QLayout, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget
 )
-from .plugin_action_ui import PluginActionButton
+from .plugin_action_ui import PluginActionButton, PluginDropButton
 from .plugin_card_layout import PluginCardLayout
 from . import theme
-from .motion import AnimatedDialog, SlidingTabs
+from .motion import AnimatedDialog
 from .settings_window import SettingsTitleBar
-from .ui import ActionButton, SettingsSurface, DisclosureButton, ElidedLabel, HintLabel, TitleLabel, ToggleSwitch, page_header as _page_head
+from .ui import ActionButton, SettingsSurface, DisclosureButton, ElidedLabel, HintLabel, SegmentedControl, TitleLabel, ToggleSwitch, page_header as _page_head
 from .search import matches_query
 
 
@@ -102,16 +102,8 @@ class PluginSettingsPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
-        layout.addLayout(_page_head("插件", ""))
-        self.install_button = PluginActionButton("装载插件…")
-        self.install_button.setToolTip('支持 ZIP 插件包及内含插件 ZIP 的 EXE，可拖入此页安装。')
-        self.install_button.clicked.connect(self._install)
         actions = QHBoxLayout()
-        actions.addWidget(self.install_button)
-        self.drop_feedback = HintLabel('松开鼠标安装插件包')
-        self.drop_feedback.setStyleSheet('color: palette(highlight); font-weight: 600;')
-        self.drop_feedback.hide()
-        actions.addWidget(self.drop_feedback)
+        actions.addLayout(_page_head("插件", ""))
         self.plugin_preview = ToggleSwitch('接收插件 Preview 更新')
         self.plugin_preview.setChecked(include_preview)
         self.plugin_preview.setToolTip('开启后，插件商店和后台更新检查也会查找 Preview。')
@@ -124,10 +116,16 @@ class PluginSettingsPage(QWidget):
         actions.addWidget(self.plugin_preview)
         layout.addLayout(actions)
 
+        self.install_button = PluginDropButton()
+        self.install_button.clicked.connect(self._install)
+        layout.addWidget(self.install_button)
+        self.segments = SegmentedControl((('installed', '已安装'), ('store', '插件商店')), item_padding=20)
+        layout.addWidget(self.segments, 0, Qt.AlignLeft)
+
         from .online_ui import PluginBrowserToolbar, PluginStorePage
         installed_page = QWidget()
         installed_page_layout = QVBoxLayout(installed_page)
-        installed_page_layout.setContentsMargins(0, 10, 4, 8)
+        installed_page_layout.setContentsMargins(0, 0, 4, 8)
         self.installed_browser = PluginBrowserToolbar(installed_page, ('全部插件', '已启用', '已禁用', '可更新'))
         installed_page_layout.addWidget(self.installed_browser)
         self.installed_browser.search.textChanged.connect(self._filter_installed)
@@ -161,18 +159,20 @@ class PluginSettingsPage(QWidget):
         scroll.setWidget(content)
         installed_page_layout.addWidget(scroll, 1)
         self.store_page = PluginStorePage(manager, include_preview=include_preview)
-        self.tabs = SlidingTabs()
+        # Keep the tab pages for Ctrl+Tab, settings search and external store navigation.
+        self.tabs = QTabWidget()
         self.tabs.setObjectName("PluginTabs")
-        self.tabs.tabBar().setCursor(Qt.PointingHandCursor)
+        self.tabs.tabBar().hide()
         self.tabs.addTab(installed_page, "已安装")
         self.tabs.addTab(self.store_page, "插件商店")
         self.tabs.currentChanged.connect(self._store_tab_changed)
+        self.segments.valueChanged.connect(lambda key: self.tabs.setCurrentIndex(1 if key == 'store' else 0))
         self.store_page.installed.connect(self._store_installed)
         self.store_page.offersChanged.connect(self._show_update_notes)
         self.store_page.controlsChanged.connect(self._sync_update_buttons)
         self._show_update_notes(self.store_page.offers)
         layout.addWidget(self.tabs, 1)
-        self._package_drop_targets = (self.installed_scroll.viewport(), self.store_page.scroll.viewport(),
+        self._package_drop_targets = (self.install_button, self.installed_scroll.viewport(), self.store_page.scroll.viewport(),
                                       self.installed_browser.search, self.store_page.search)
         for target in self._package_drop_targets:
             target.setAcceptDrops(True)
@@ -186,6 +186,7 @@ class PluginSettingsPage(QWidget):
         return {'plugin_preview_updates': self.plugin_preview.isChecked()}
 
     def _store_tab_changed(self, index):
+        self.segments.setValue('store' if index == 1 else 'installed')
         if index == 1:
             self.store_page.open_catalog()
 
@@ -223,10 +224,7 @@ class PluginSettingsPage(QWidget):
     def _show_update_notes(self, offers):
         metadata = {offer['id']: offer for offer in offers}
         for plugin_id in self.card_details:
-            author = str(metadata.get(plugin_id, {}).get('author') or '').strip().lstrip('@')
-            self._installed_authors[plugin_id].setText('@' + author if author else '')
-            self._installed_authors[plugin_id].setToolTip('@' + author if author else '')
-            self._installed_authors[plugin_id].setVisible(bool(author))
+            self._installed_authors[plugin_id].set_credit(self._installed_entries[plugin_id], metadata.get(plugin_id))
         self._sync_update_buttons(refilter=True)
 
     def _sync_update_buttons(self, *, refilter=False):
@@ -257,7 +255,7 @@ class PluginSettingsPage(QWidget):
         visible = []
         for plugin_id, entry in self._installed_entries.items():
             enabled = self.checks[plugin_id].isChecked()
-            text = ' '.join(str(entry.get(key) or '') for key in ('id', 'name', 'description'))
+            text = ' '.join(str(entry.get(key) or '') for key in ('id', 'name', 'description', 'author'))
             text += ' ' + str(metadata.get(plugin_id, {}).get('author') or '')
             matches = matches_query(text, query)
             matches = matches and (scope == 0 or (scope == 1 and enabled)
@@ -293,7 +291,7 @@ class PluginSettingsPage(QWidget):
             if event.size().width() != event.oldSize().width():
                 self._filter_installed(reset_scroll=False)
         elif watched in self._package_drop_targets:
-            if kind == QEvent.DragLeave and not self.drop_feedback.isHidden():
+            if kind == QEvent.DragLeave:
                 self.dragLeaveEvent(event)
                 return True
             if kind in (QEvent.DragEnter, QEvent.DragMove, QEvent.Drop) and event.mimeData().hasUrls():
@@ -346,23 +344,16 @@ class PluginSettingsPage(QWidget):
         body = QVBoxLayout(card)
         body.setSizeConstraint(QLayout.SetMinimumSize)
         body.setAlignment(Qt.AlignTop)
-        body.setContentsMargins(14, 10, 14, 10)
-        body.setSpacing(12)
+        body.setContentsMargins(14, 10, 14, 14)
+        body.setSpacing(8)
         summary = QVBoxLayout()
         summary.setSpacing(4)
-        from .plugin_store_ui import PluginStoreLogo
-        header = QHBoxLayout()
-        header.setSpacing(10)
-        header.addWidget(PluginStoreLogo(entry, card), 0, Qt.AlignTop)
-        header.addLayout(summary, 1)
-        body.addLayout(header)
-        title = ElidedLabel(entry["name"] + ("  v" + entry["version"] if entry["version"] else ""))
-        title.setObjectName("PluginName")
-        title.setTextFormat(Qt.PlainText)
-        title.setToolTip(entry['name'])
-        heading = QHBoxLayout()
-        heading.addWidget(title, 1)
-        summary.addLayout(heading)
+        from .plugin_store_ui import plugin_card_header
+        name = entry["name"] + ("  v" + entry["version"] if entry["version"] else "")
+        header, credit = plugin_card_header(card, entry, name)
+        self._installed_authors[entry['id']] = credit
+        summary.addLayout(header)
+        body.addLayout(summary)
         check = ToggleSwitch('启用 ' + entry['name'])
         check.setText('启用')
         check.setAccessibleDescription('启用或停用更改在重启后生效')
@@ -372,8 +363,8 @@ class PluginSettingsPage(QWidget):
         check.toggled.connect(self._installed_selection_changed)
         enabled_label = QLabel('启用')
         enabled_label.setBuddy(check)
-        heading.addWidget(enabled_label)
-        heading.addWidget(check)
+        header.addWidget(enabled_label)
+        header.addWidget(check)
         update = PluginActionButton("更新")
         update.setMinimumWidth(update.fontMetrics().horizontalAdvance('校验/解压中') + 28)
         update.hide()
@@ -396,15 +387,7 @@ class PluginSettingsPage(QWidget):
         status = ElidedLabel(entry['status'])
         status.setObjectName("SettingsHint")
         status.setTextFormat(Qt.PlainText)
-        footer = QHBoxLayout()
-        footer.addWidget(status, 1)
-        author = ElidedLabel(parent=card)
-        author.setObjectName('PluginAuthor')
-        author.setTextFormat(Qt.PlainText)
-        author.setStyleSheet(f'color: {theme.TEXT3}; font-size: {theme.FONT_CAPTION}px;')
-        self._installed_authors[entry['id']] = author
-        footer.addWidget(author)
-        summary.addLayout(footer)
+        summary.addWidget(status)
         from .update_progress_ui import UpdateProgress
         progress = UpdateProgress(card, button=update)
         self._installed_progress[entry['id']] = progress
@@ -476,12 +459,12 @@ class PluginSettingsPage(QWidget):
 
     def dragEnterEvent(self, event):
         accepted = bool(self._package_paths(event))
-        self.drop_feedback.setVisible(accepted)
+        self.install_button.set_dragging(accepted)
         self._accept_package_drop(event, accepted)
 
     def dropEvent(self, event):
         paths = self._package_paths(event)
-        self.drop_feedback.hide()
+        self.install_button.set_dragging(False)
         self._accept_package_drop(event, bool(paths))
         for path in paths:
             self._install_archive(path)
@@ -498,7 +481,7 @@ class PluginSettingsPage(QWidget):
         self.dragEnterEvent(event)
 
     def dragLeaveEvent(self, event):
-        self.drop_feedback.hide()
+        self.install_button.set_dragging(False)
         event.accept()
 
     def _install(self):
