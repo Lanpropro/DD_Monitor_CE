@@ -123,8 +123,11 @@ def main():
 
                 from selfcheck_room_add_entry import Resolver
                 with patch('ddm.bili.InfoResolver', Resolver):
+                    drop_link(app, first, '4321')
                     drop_link(app, first, '8765')
+                    Resolver.created[-2].complete()
                     assert window.players[first] is players[0]
+                    window.start_tile.assert_not_called()
                     Resolver.created[-1].complete()
                     assert window._tile_of('8765') is first and window.wall.tiles[2] is first
                     window.start_tile.assert_called_once_with(first)

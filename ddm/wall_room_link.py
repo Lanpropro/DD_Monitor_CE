@@ -44,22 +44,33 @@ class RoomLinkTarget:
         if tile is not None:
             self.index = wall.tiles.index(tile)
             self.original = tile.room
+        # Only the latest drop at this position may act on a deferred result.
+        # Keep tokens, not tiles or resolver callbacks, on the wall.
+        self.slot = self.index if tile is not None else unit
+        self.token = object()
+        wall.link_requests[self.slot] = self.token
+
+    def current(self, host):
+        return host.wall.link_requests.get(self.slot) is self.token
 
     def resolve(self, host, link):
         from .bili import InfoResolver
-        if host._closing:
+        if host._closing or not self.current(host):
             return
         try:
             room_id = host._normalize_room_input(link)
         except ValueError as error:
-            host._show_notice(str(error))
+            if self.current(host):
+                host._show_notice(str(error))
+            return
+        if not self.current(host):
             return
         if not room_id or callable(getattr(host.plugins.platform_for(room_id), 'room_list', None)):
             host._show_notice('请拖入单个直播间链接')
             return
 
         def complete(success, message):
-            if not success and not host._closing:
+            if not success and not host._closing and self.current(host):
                 host._show_notice(message)
 
         # A wall-only room has no sidebar entry. Reuse it for a direct swap.

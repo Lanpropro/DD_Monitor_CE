@@ -1021,6 +1021,51 @@ class InlineRoomAddTests(unittest.TestCase):
         self.assertEqual(len(self.host.sidebar.rooms()), 1)
         self.host.start_tile.assert_not_called()
 
+    def test_link_drop_latest_request_wins_per_slot(self):
+        wall = self.link_wall()
+        target, other = wall.tiles[1:3]
+        target.set_room(dict(room_id='old', uname='原主播', live=True))
+        self.host.settings['follow_dropped_room'] = True
+        self.send_link(target, 'https://live.bilibili.com/111')
+        self.send_link(other, 'https://live.bilibili.com/222')
+        self.send_link(target, 'https://live.bilibili.com/333')
+        Resolver.created[0].complete()
+        self.assertEqual(target.room['room_id'], 'old')
+        Resolver.created[1].complete()
+        Resolver.created[2].complete()
+        self.assertIs(self.host._tile_of('333'), target)
+        self.assertIs(self.host._tile_of('222'), other)
+        self.assertCountEqual([r['room_id'] for r in self.host.sidebar.rooms()], ['old', '222', '333'])
+        self.host._show_notice.assert_not_called()
+
+    def test_link_drop_grid_ignores_late_result_after_newer_failure(self):
+        wall = self.link_wall()
+        wall.set_layout('custom_grid9')
+        self.pump()
+        point = wall.snap_grid.drag_units()[7].center()
+        self.send_link(wall, 'https://live.bilibili.com/111', point=point)
+        self.send_link(wall, 'https://live.bilibili.com/222', point=point)
+        Resolver.created[1].complete(fail=True)
+        Resolver.created[0].complete()
+        self.host.start_tile.assert_not_called()
+        self.assertIsNone(self.host._tile_of('111'))
+        self.host._show_notice.assert_called_once_with('网络请求超时')
+
+    def test_link_drop_superseded_verification_does_not_open_dialog(self):
+        tile = self.link_wall().tiles[1]
+        platform = SimpleNamespace(normalize=lambda url: 'fixture:42', kind='douyin',
+                                   room_browser_init_script='fixture')
+        self.host.plugins.platform_for = lambda text: platform if text.startswith(('fixture:', 'https://example.test/')) else None
+        self.send_link(tile, 'https://example.test/42')
+        self.send_link(tile, 'https://live.bilibili.com/222')
+        Resolver.created[1].complete()
+        Resolver.created[0].browser_verification = True
+        with patch('ddm.profile_room.ProfileRoomDialog') as dialog:
+            Resolver.created[0].complete(fail=True)
+            dialog.assert_not_called()
+        self.host._show_notice.assert_not_called()
+        self.assertIs(self.host._tile_of('222'), tile)
+
     def test_link_drop_custom_grid_uses_vacant_unit(self):
         wall = self.link_wall()
         wall.set_layout('custom_grid9')

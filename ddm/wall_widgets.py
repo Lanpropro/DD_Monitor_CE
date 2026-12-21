@@ -53,6 +53,7 @@ class WallGrid(QWidget):
         self.presentation_control = WallPresentation(self)
         self.layout_control = WallLayout(self)
         self.snap_grid = WallSnapGrid(self, snap_grid_auto_portraits)
+        self.link_requests = {}
         self.control_bar_occlusion = (ChildPanelOcclusion(self)
                                       if sys.platform == 'win32' and QApplication.platformName() == 'windows' else None)
         self._prepare_room = prepare_room
@@ -200,6 +201,7 @@ class WallGrid(QWidget):
         if layout_id == self.layout_id and self.free_page is page:
             return
         self._free_wheel_steps.clear()
+        self.link_requests.clear()
         self.snap_grid.cancel_pending_drops()
         self.snap_grid.hide_drag_guide()
         self.pane_danmaku.return_all_floating()

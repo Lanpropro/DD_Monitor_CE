@@ -367,6 +367,9 @@ class RoomCatalog:
         host = self.host
         if host._closing or (attempt is not None and not attempt.active):
             return
+        from .wall_room_link import RoomLinkTarget
+        if isinstance(target_tile, RoomLinkTarget) and not target_tile.current(host):
+            return
         if (getattr(resolver, "browser_verification", False) is True
                 and platform.kind == "douyin" and getattr(platform, "room_browser_init_script", "")):
             from .profile_room import ProfileRoomDialog
@@ -414,6 +417,10 @@ class RoomCatalog:
         pending = room.get("follow_account_ref") and not room.get("resolved_room_id")
         dropped = isinstance(target_tile, RoomLinkTarget)
         if dropped:
+            if not target_tile.current(host):
+                if target_tile.layout != host.wall.layout_id:
+                    host._show_notice('画面位置已变化，请重新拖入')
+                return
             if pending:
                 return '暂未获取到直播间，请开播后重试'
             if error := target_tile.place(host, room):
