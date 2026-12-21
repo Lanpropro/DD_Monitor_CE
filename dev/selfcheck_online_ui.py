@@ -25,7 +25,7 @@ from ddm.settings_plugins import PluginSettingsPage
 
 
 def check_plugin_segments(app):
-    from ddm.ui import SegmentedControl
+    from ddm.plugin_action_ui import PluginNavigation
     from ddm.settings_search import reveal_setting
     with patch.object(PluginStorePage, 'open_catalog'):
         page = PluginSettingsPage()
@@ -35,7 +35,7 @@ def check_plugin_segments(app):
         page.move(-10000, -10000)
         page.show()
         try:
-            assert isinstance(page.segments, SegmentedControl)
+            assert isinstance(page.segments, PluginNavigation)
             for mode in ('dark', 'light'):
                 theme.apply(mode)
                 app.setStyleSheet(theme.qss())
@@ -43,16 +43,26 @@ def check_plugin_segments(app):
                 app.processEvents()
                 left, right = page.segments.buttons.values()
                 assert left.isChecked() and not right.isChecked()
+                assert page.install_button.y() <= left.geometry().center().y() <= page.install_button.geometry().bottom()
+                assert right.geometry().right() < page.segments.hint.x() < page.install_button.x()
+                assert left.geometry().contains(round(page.segments.indicator().center().x()), left.geometry().center().y())
+                assert page.segments.indicator().bottom() == page.segments.height()
+                page.setProperty('settings_segment_motion', mode == 'dark')
                 QTest.mouseClick(right, Qt.LeftButton)
+                if page.segments.motion.enabled():
+                    assert page.segments.motion._timer.isActive()
                 assert page.tabs.currentWidget() is page.store_page
                 QTest.keyClick(right, Qt.Key_Left)
                 assert page.tabs.currentIndex() == 0
                 reveal_setting(page, '插件商店', '刷新插件商店')
                 assert right.isChecked() and page.store_page.isVisible()
+                assert right.geometry().contains(round(page.segments.indicator().center().x()), right.geometry().center().y())
                 page.resize(410, 480)
                 QTest.qWait(50)
                 browser = page.store_page.browser
                 assert page.width() == 410 and browser.filter.y() > browser.search.y()
+                assert page.segments.rect().contains(page.install_button.geometry())
+                assert page.segments.hint.width() >= page.segments.hint.sizeHint().width()
                 assert browser.sort.geometry().right() < browser.width()
                 page.resize(860, 480)
                 QTest.qWait(50)

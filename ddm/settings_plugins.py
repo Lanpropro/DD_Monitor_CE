@@ -5,12 +5,12 @@ from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
     QLayout, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget
 )
-from .plugin_action_ui import PluginActionButton, PluginDropButton
+from .plugin_action_ui import PluginActionButton, PluginDropOverlay, PluginNavigation
 from .plugin_card_layout import PluginCardLayout
 from . import theme
 from .motion import AnimatedDialog
 from .settings_window import SettingsTitleBar
-from .ui import ActionButton, SettingsSurface, DisclosureButton, ElidedLabel, HintLabel, SegmentedControl, TitleLabel, ToggleSwitch, page_header as _page_head
+from .ui import ActionButton, SettingsSurface, DisclosureButton, ElidedLabel, HintLabel, TitleLabel, ToggleSwitch, page_header as _page_head
 from .search import matches_query
 
 
@@ -116,11 +116,12 @@ class PluginSettingsPage(QWidget):
         actions.addWidget(self.plugin_preview)
         layout.addLayout(actions)
 
-        self.install_button = PluginDropButton()
+        self.install_button = PluginActionButton('装载插件')
+        self.install_button.setToolTip('支持 ZIP 插件包及内含插件 ZIP 的 EXE，可拖入此页安装。')
         self.install_button.clicked.connect(self._install)
-        layout.addWidget(self.install_button)
-        self.segments = SegmentedControl((('installed', '已安装'), ('store', '插件商店')), item_padding=20)
-        layout.addWidget(self.segments, 0, Qt.AlignLeft)
+        self.segments = PluginNavigation(self.install_button)
+        layout.addWidget(self.segments)
+        self.drop_overlay = PluginDropOverlay(self)
 
         from .online_ui import PluginBrowserToolbar, PluginStorePage
         installed_page = QWidget()
@@ -457,14 +458,26 @@ class PluginSettingsPage(QWidget):
         paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
         return [path for path in paths if path.lower().endswith(('.zip', '.exe'))]
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not self.drop_overlay.isHidden():
+            self.drop_overlay.setGeometry(self.rect())
+
+    def hideEvent(self, event):
+        self.drop_overlay.hide()
+        super().hideEvent(event)
+
     def dragEnterEvent(self, event):
         accepted = bool(self._package_paths(event))
-        self.install_button.set_dragging(accepted)
+        if accepted:
+            self.drop_overlay.show_drag()
+        else:
+            self.drop_overlay.hide()
         self._accept_package_drop(event, accepted)
 
     def dropEvent(self, event):
         paths = self._package_paths(event)
-        self.install_button.set_dragging(False)
+        self.drop_overlay.hide()
         self._accept_package_drop(event, bool(paths))
         for path in paths:
             self._install_archive(path)
@@ -481,7 +494,7 @@ class PluginSettingsPage(QWidget):
         self.dragEnterEvent(event)
 
     def dragLeaveEvent(self, event):
-        self.install_button.set_dragging(False)
+        self.drop_overlay.hide()
         event.accept()
 
     def _install(self):
