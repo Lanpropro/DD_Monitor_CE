@@ -62,6 +62,75 @@ def check_plugin_tab_hover(app):
             app.setStyleSheet(theme.qss())
 
 
+def check_refresh_feedback(app, root):
+    release = threading.Event()
+
+    def catalog(*args, **kwargs):
+        assert release.wait(5)
+        return []
+
+    with patch.object(config, 'data_root', return_value=str(root)),             patch.object(online, 'session', return_value=nullcontext(None)),             patch.object(online, 'cached_plugin_catalog', side_effect=catalog) as fetch:
+        store = PluginStorePage(None)
+        button = store.refresh
+        store.setAttribute(Qt.WA_ShowWithoutActivating)
+        store.move(-10000, -10000)
+        store.resize(720, 460)
+        original_size = theme.FONT_CONTROL
+        store.show()
+        try:
+            app.processEvents()
+            normal = store.search.geometry(), button.geometry()
+            QTest.mouseClick(button, Qt.LeftButton)
+            QTest.mouseClick(button, Qt.LeftButton)
+            assert button.text() == '刷新中…' and not button.isEnabled()
+            before = button.grab().toImage()
+            QTest.qWait(140)
+            assert before != button.grab().toImage()
+            assert (store.search.geometry(), button.geometry()) == normal
+            release.set()
+            settle(app, store)
+            assert fetch.call_count == 1
+            assert button.text() == '刷新插件商店' and button.isEnabled()
+            assert (store.search.geometry(), button.geometry()) == normal
+            assert store.status.text() == '插件商店已刷新'
+            assert not button.is_refreshing()
+
+            theme.configure_appearance({'appearance_font_size': 18})
+            app.setStyleSheet(theme.qss())
+            app.processEvents()
+            assert button.width() >= button.sizeHint().width()
+            wide = store.search.geometry(), button.geometry()
+            assert wide[1].width() > normal[1].width()
+
+            # The first deadline must not clear the second confirmation.
+            QTest.qWait(1500)
+            QTest.mouseClick(button, Qt.LeftButton)
+            settle(app, store)
+            QTest.qWait(1200)
+            assert store.status.text() == '插件商店已刷新'
+            QTest.qWait(1500)
+            assert not store.status.text()
+
+            fetch.side_effect = ValueError('offline')
+            QTest.mouseClick(button, Qt.LeftButton)
+            settle(app, store)
+            assert button.isEnabled() and '加载失败' in store.status.text()
+            assert not button.is_refreshing() and not store._success_timer.isActive()
+            assert (store.search.geometry(), button.geometry()) == wide
+            fetch.side_effect = catalog
+            QTest.mouseClick(button, Qt.LeftButton)
+            settle(app, store)
+            assert store._success_timer.isActive()
+        finally:
+            release.set()
+            store.stop()
+            store.close()
+            assert not store._success_timer.isActive()
+            store.deleteLater()
+            theme.configure_appearance({'appearance_font_size': original_size})
+            app.setStyleSheet(theme.qss())
+
+
 def check_catalog_rate_limit(app, root):
     from selfcheck_plugin_cache import Client, Response, published
 
@@ -196,29 +265,12 @@ def check_plugin_card_actions(app, root):
     with patch.object(PluginStorePage, 'open_catalog'):
         page = PluginSettingsPage(manager)
         store = page.store_page
-        store.show_offers([dict(entry, version='2.0', available=True)])
-        store._catalog_refreshing = True
-        store._busy(True)
-        assert store.refresh.text() == '刷新中…' and not store.refresh.isEnabled()
-        store._finish_catalog_refresh()
-        assert store.refresh.text() == '刷新插件商店' and store.refresh.isEnabled()
         store.offers = [dict(entry, version='2.0', available=True)]
         store.show_offers(store.offers)
         store.offersChanged.emit(store.offers)
         page.resize(410, 560)
         page.show()
         app.processEvents()
-        refresh_width = store.refresh.width()
-        store._catalog_refreshing = True
-        store._busy(True)
-        assert store.refresh.text() == '刷新中…' and not store.refresh.isEnabled()
-        assert store.refresh.width() == refresh_width
-        icon_before = store.refresh.icon().pixmap(16, 16).toImage()
-        QTest.qWait(140)
-        icon_after = store.refresh.icon().pixmap(16, 16).toImage()
-        assert icon_before != icon_after
-        store._finish_catalog_refresh()
-        assert store.refresh.text() == '刷新插件商店' and store.refresh.width() == refresh_width
         card = page._installed_cards['fixture']
         assert page.installed_scroll.horizontalScrollBar().maximum() == 0
         buttons = {b.text(): b for b in card.findChildren(QPushButton)}
@@ -674,6 +726,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ddm-online-ui-') as temporary, patch.object(config, 'REPO', temporary), \
             patch('ddm.plugins.DEFAULT_PLUGINS_DIR', str(Path(temporary) / 'host-plugins')):
         root = Path(temporary)
+        check_refresh_feedback(app, root / 'refresh')
         check_catalog_rate_limit(app, root / 'rate-limit')
         check_plugin_card_actions(app, root)
         check_store_browser(app, root)
