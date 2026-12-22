@@ -75,6 +75,38 @@ class StartupWindowsTests(unittest.TestCase):
         self.app.installEventFilter(self.shows)
         self.addCleanup(self.app.removeEventFilter, self.shows)
 
+    def test_sidebar_live_filter_survives_close_and_restart(self):
+        state = {'rooms': ['1001', '1002'], 'plugins_enabled': [],
+                 'settings': {'auto_update': False, 'close_behavior': 'exit'},
+                 'ui': {'room_add_followed_live_only': True}}
+        for expected in (False, True, False):
+            rooms, _ = config.build_rooms(state)
+            window = MainWindow(rooms, [], layout_id='1x1', state=state)
+            try:
+                sidebar = window.sidebar
+                nav = sidebar.navigation
+                self.assertEqual(sidebar.live_only, expected)
+                self.assertEqual(nav.live_button.isChecked(), expected)
+                self.assertEqual(nav.all_button.isChecked(), not expected)
+                self.assertTrue(window.room_placement.catalog.followed_live_only)
+                window._on_status_updated({'1001': {'live': True, 'title': 'Live'},
+                                           '1002': {'live': False, 'title': ''}})
+                self.assertEqual({item.room['room_id'] for item in sidebar.visible_items()},
+                                 {'1001'} if expected else {'1001', '1002'})
+                window._save_timer.stop()
+                (nav.all_button if expected else nav.live_button).click()
+                self.assertTrue(window._save_timer.isActive())
+                self.assertEqual(sidebar.live_only, not expected)
+                with patch.dict(os.environ, {'DDM_NO_SAVE': ''}):
+                    window.close()
+                state = config.load()
+                self.assertIs(state['ui']['sidebar_live_only'], not expected)
+                self.assertTrue(state['ui']['room_add_followed_live_only'])
+            finally:
+                window.close()
+                window.deleteLater()
+                self.app.processEvents()
+
     def test_sidebar_construction_never_shows_detached_header_or_account_windows(self):
         sidebar = Sidebar([])
         try:
@@ -86,6 +118,33 @@ class StartupWindowsTests(unittest.TestCase):
             sidebar.close()
             sidebar.deleteLater()
             self.app.processEvents()
+
+    def test_settings_preparation_never_shows_detached_viewing_options(self):
+        from ddm.dialogs import SettingsDialog
+
+        for scope in ('main', 'all'):
+            with self.subTest(scope=scope):
+                settings = dict(config.DEFAULT_SETTINGS, bili_viewing_report=True,
+                                bili_viewing_scope=scope, bili_viewing_order='remaining',
+                                bili_viewing_priority=['1001'])
+                self.shows.widgets.clear()
+                dialog = SettingsDialog(settings, {}, preview=True, streamer_rooms={'1001': 'Fixture'})
+                try:
+                    dialog.ensurePolished()
+                    dialog.layout().activate()
+                    self.app.processEvents()
+                    # A detached panel can already have been hidden by reparenting.
+                    self.assertEqual(self.shows.widgets, [])
+                    page = dialog.general_page
+                    options = page.viewing_options
+                    self.assertTrue(page.sections.section('viewing').isAncestorOf(options))
+                    self.assertEqual(options.isHidden(), scope != 'all')
+                    self.assertEqual(options.order.currentData(), 'remaining')
+                    self.assertEqual(options.priority, ['1001'])
+                finally:
+                    dialog.close()
+                    dialog.deleteLater()
+                    self.app.processEvents()
 
     def test_startup_builds_follow_rows_under_their_final_parents(self):
         rooms = [{'room_id': str(index), 'uname': 'Test'} for index in range(101, 121)]
@@ -167,6 +226,13 @@ class StartupWindowsTests(unittest.TestCase):
             restored.show_initial_maximized()
             self.app.processEvents()
             self.assertFalse(restored.isMaximized(), 'Saved normal state must survive startup')
+            self.assertFalse(restored.windowFlags() & Qt.FramelessWindowHint)
+            self.assertFalse(restored.property('appWindowChrome'))
+            if self.app.platformName() == 'windows':
+                import ctypes
+                from ctypes import wintypes
+                style = ctypes.windll.user32.GetWindowLongW(wintypes.HWND(int(restored.winId())), -16)
+                self.assertEqual(style & 0x00c00000, 0x00c00000, 'Main window needs the native WS_CAPTION')
             self.assertLessEqual(abs(restored.width() - expected.width()), 1)
             self.assertLessEqual(abs(restored.height() - expected.height()), 1)
             self.assertLessEqual(abs(restored.x() - expected_pos.x()), 2)

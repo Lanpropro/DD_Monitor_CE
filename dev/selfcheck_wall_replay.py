@@ -586,6 +586,52 @@ class WallReplayTests(unittest.TestCase):
             player.stream_info.assert_called_once()
             dialog.reject()
 
+    def test_picker_paints_before_sampling_player_estimates(self):
+        from ddm.wall_replay import _ReplaySource
+
+        window = self.window_with_live_rooms()
+        tile = window.wall.tiles[0]
+        replay = window.wall_replay
+        replay.sources['1'] = _ReplaySource(dict(tile.room), 3)
+        from ddm.wall_replay_dialog import ReplaySelection
+        order = []
+        player = Mock()
+        player.stream_info.side_effect = lambda: order.append('read') or {}
+        paint = ReplaySelection.paintEvent
+
+        def record(dialog, event):
+            paint(dialog, event)
+            order.append('paint')
+
+        with patch.dict(window.players, {tile: player}), patch.object(ReplaySelection, 'paintEvent', record):
+            window.sidebar.replay_button.click()
+            dialog = replay.dialog
+            self.assertIsNotNone(dialog)
+            self.wait_for(lambda: 'read' in order, timeout=1)
+            self.assertEqual(order[0], 'paint')
+            player.stream_info.assert_called_once()
+            dialog.reject()
+
+    def test_replay_animation_cannot_leave_picker_transparent(self):
+        from ddm.panel_motion import _Surface
+        window = self.window_with_live_rooms()
+        window.settings['settings_panel_motion'] = True
+        button = window.sidebar.replay_button
+        self.assertTrue(button.property('dockRail'))
+        with patch('ddm.motion.enabled', return_value=True):
+            button.click()
+            dialog = window.wall_replay.dialog
+            self.assertEqual(dialog.total_estimate.text(), '缓存存满预计占用 0 MB')
+            surface = _Surface.active
+            self.assertIsNotNone(surface)
+            self.assertIs(surface.controller.parent(), dialog)
+            surface.animation.pause()
+            self.wait_for(lambda: _Surface.active is None, timeout=1)
+            self.assertEqual(dialog.windowOpacity(), 1.)
+            self.assertTrue(dialog.isVisible())
+            QTest.mouseClick(dialog.checks['1'], Qt.LeftButton)
+            self.assertTrue(dialog.checks['1'].isChecked())
+
     def test_shared_duration_preserves_individual_values_and_preview_geometry(self):
         window = self.window_with_live_rooms()
         replay = window.wall_replay

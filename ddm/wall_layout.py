@@ -359,7 +359,8 @@ class WallLayout:
         zoom = host._border_interaction.zoom
         page = zoom.project(page, crossing=moving_cell is not None)
         rects = page.geometry(area, layouts.is_portrait_layout(host.layout_id))
-        widgets = host._preset_widgets()
+        widgets = {i: widget for i, widget in host._preset_widgets().items()
+                   if i in rects and widget is not None}
         if moving_cell is not None and (moving := widgets.get(moving_cell)) is not None:
             # Rounding both edges separately would resize the native video on alternate frames.
             rect = rects[moving_cell]
@@ -376,8 +377,6 @@ class WallLayout:
         drawing = host._border_interaction.drawing
         damage = QRegion()
         for i, widget in widgets.items():
-            if i not in rects or widget is None:
-                continue
             if apply_visibility:
                 widget.setMinimumSize(0, 0)
                 if page.panes[i].overlay:
@@ -386,11 +385,6 @@ class WallLayout:
                 if not apply_visibility:
                     damage |= QRegion(widget.geometry()).subtracted(rects[i])
                 widget.setGeometry(rects[i])
-            if apply_visibility:
-                if isinstance(widget, Tile) and host._defer_show and widget is not host._stagger_first:
-                    host._pending_reveal.append(widget)
-                else:
-                    widget.show()
             border = host._pane_borders.get(widget)
             if border is None:
                 from .wall_border import WallPaneBorder
@@ -404,6 +398,11 @@ class WallLayout:
             for widget in panes.wall_widgets():
                 if widget not in widgets.values():
                     widget.hide()
+            for widget in widgets.values():
+                if isinstance(widget, Tile) and host._defer_show and widget is not host._stagger_first:
+                    host._pending_reveal.append(widget)
+                else:
+                    widget.show()
             for i in page.sources:
                 if page.panes[i].overlay and i in widgets:
                     widgets[i].raise_()

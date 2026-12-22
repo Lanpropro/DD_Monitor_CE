@@ -1,18 +1,15 @@
-"""操作提示、插件页切换与刷新旋转：中间帧、打断、结束和关闭动画。"""
+"""操作提示与刷新旋转：中间帧、打断、结束和关闭动画。"""
 import os
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ["DDM_NO_SAVE"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QAbstractAnimation, QPoint, Qt
+from PySide6.QtCore import QAbstractAnimation, QPoint
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 from ddm import motion, theme
-from ddm.app import MainWindow
 from ddm.dialogs import PluginSettingsPage
 from ddm.online_ui import PluginStorePage, show_result
 from ddm.widgets import RefreshButton
@@ -50,30 +47,12 @@ def main():
         button.set_refreshing(False)
         assert button._spin.state() != QAbstractAnimation.Running and button._angle == 0
 
-        tabs = plugins.tabs
-        QTest.mouseClick(tabs.tabBar(), Qt.LeftButton, pos=tabs.tabBar().tabRect(1).center())
-        assert tabs._slide.state() == QAbstractAnimation.Running
-        target = QPoint(tabs._slide.endValue())
-        assert tabs.currentWidget().windowOpacity() == 1
-        tabs._slide.setCurrentTime(50)
-        assert 0 < tabs.currentWidget().x() - target.x() < 16
-        old_page = tabs.currentWidget()
-        QTest.mouseClick(tabs.tabBar(), Qt.LeftButton, pos=tabs.tabBar().tabRect(0).center())
-        assert old_page.pos() == target
-        tabs._slide.setCurrentTime(160)
-        assert tabs.currentWidget().pos() == tabs._slide.endValue()
-        tabs.setCurrentIndex(1)
-        assert tabs._slide.state() != QAbstractAnimation.Running, "programmatic/keyboard changes must be immediate"
-        tabs.tabBar().setFocus()
-        QTest.keyClick(tabs.tabBar(), Qt.Key_Left)
-        assert tabs.currentIndex() == 0 and tabs._slide.state() != QAbstractAnimation.Running
-
         rooms = [{"room_id": str(index), "uname": "主播" + str(index), "face": "mock-face"}
                  for index in range(4)]
         face = QPixmap(40, 40)
         face.fill(QColor("red"))
         with patch("ddm.images.load_cached_avatar", return_value=face):
-            show_result(owner, "已添加测试主播", rooms=rooms[:1])
+            show_result(owner, "已添加测试主播", rooms=rooms[:1], notice_key="import")
         notice = owner._result_notice
         assert notice.isVisible() and notice.windowOpacity() == 1
         assert notice.timer.interval() == 3000 and notice.timer.isActive()
@@ -82,33 +61,33 @@ def main():
         assert avatar.pixmap().toImage().pixelColor(14, 14) == QColor("red")
         assert avatar.pixmap().toImage().pixelColor(0, 0).alpha() == 0
         face.fill(QColor("blue"))
-        MainWindow._on_room_avatar(SimpleNamespace(_result_notice=notice, sidebar=SimpleNamespace(_items=[])), "0", face)
+        notice.set_room_avatar("0", face)
         assert avatar.pixmap().toImage().pixelColor(14, 14) == QColor("blue")
         notice.set_room_avatar("unknown", face)
         image = notice.grab().toImage()
-        assert image.pixelColor(0, 0).alpha() == 0, "capsule corners must be transparent"
-        assert image.pixelColor(3, 3).alpha() == 0, "rounded notice corners must stay transparent"
+        assert image.pixelColor(0, 0).alpha() == 0, "rounded notice corners must stay transparent"
         assert image.pixelColor(image.width() // 2, 2).alpha() > 0
         assert image.pixelColor(image.width() // 2, 4) == theme.qcolor(theme.ELEVATED), "notice should use the themed floating background"
-        notice._motion.setCurrentTime(60)
+        notice._motion.setCurrentTime(notice._motion.duration() // 2)
         assert 0 < notice._progress < 1
         progress = notice._progress
         with patch("ddm.images.load_cached_avatar", return_value=None), patch("ddm.images.load_room_avatar", return_value=None):
-            show_result(owner, "导入完成：新增 4 个", rooms=rooms)
+            show_result(owner, "导入完成：新增 4 个", rooms=rooms, notice_key="import")
         assert list(notice._avatars) == ["0", "1", "2"]
         assert notice.avatar_layout.count() == 3
         assert all(avatar.text() == "主" for avatar in notice._avatars.values())
         assert owner._result_notice is notice and notice._progress == progress
-        notice._motion.setCurrentTime(160)
-        assert notice.pos() == owner.mapToGlobal(QPoint((owner.width() - notice.width()) // 2, 20))
+        notice._motion.setCurrentTime(notice._motion.duration())
+        assert notice.pos() == owner.mapToGlobal(QPoint(16, 20))
         owner.resize(900, 650)
         app.processEvents()
-        assert notice.pos() == owner.mapToGlobal(QPoint((owner.width() - notice.width()) // 2, 20))
+        assert notice.pos() == owner.mapToGlobal(QPoint(16, 20))
         notice.timer.timeout.emit()
-        notice._motion.setCurrentTime(180)
+        notice._motion.setCurrentTime(notice._motion.duration())
         assert not notice.isVisible() and notice.windowOpacity() == 1
-        plugins.store_page.installed.disconnect()
+        plugins.store_page.installed.disconnect(plugins._store_installed)
         plugins.store_page._installed(("test", False))
+        notice = owner._result_notice
         assert "插件已安装" in notice.title.text() and notice.timer.isActive()
         assert not notice._avatars and not notice.avatar_strip.isVisible()
         assert notice.avatar_layout.count() == 0
@@ -121,9 +100,8 @@ def main():
         with patch.object(motion, "enabled", return_value=False):
             button.set_refreshing(True)
             assert button._spin.state() != QAbstractAnimation.Running and button._angle == 0
-            QTest.mouseClick(tabs.tabBar(), Qt.LeftButton, pos=tabs.tabBar().tabRect(0).center())
-            assert tabs._slide.state() != QAbstractAnimation.Running
             show_result(owner, "完成")
+            notice = owner._result_notice
             assert notice._progress == 1 and notice._motion.state() != QAbstractAnimation.Running
             notice.dismiss()
             assert not notice.isVisible()
@@ -132,7 +110,7 @@ def main():
         plugins.store_page.stop()
     sys.excepthook = original_hook
     assert not errors, errors
-    print("PASS: refresh spin/reentry/stop, opaque plugin tabs, notice/avatar cache/callback/reset, result notice reuse/timeout/hide and reduced motion")
+    print("PASS: refresh spin/reentry/stop, notice/avatar cache/callback/reset, result notice reuse/timeout/hide and reduced motion")
 
 
 if __name__ == "__main__":

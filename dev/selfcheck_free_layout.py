@@ -1072,6 +1072,42 @@ class PlaybackWallTests(unittest.TestCase):
         key = 'free:' + editor.path.stem + ':'
         return key + 'landscape', key + 'portrait', editor.path
 
+    def test_free_layout_reveals_after_final_geometry(self):
+        w = self.host(2, '2x2')
+        panes = [Pane('画面', 1, (0, 0, 500, 1000)),
+                 Pane('画面', 2, (500, 0, 1000, 1000))]
+        land, _, _ = self.save_design(w, panes)
+        self.assertTrue(w.layout_presets.apply(land))
+        APP.processEvents()
+        wall = w.wall
+        wall.hide()
+        for tile in wall.tiles:
+            tile.hide()
+            tile.setGeometry(1, 1, 7, 7)
+        shown = []
+        originals = []
+        for tile in wall.tiles:
+            original = tile.show
+            originals.append((tile, original))
+            def record(original=original, tile=tile):
+                shown.append([item.geometry() for item in wall.tiles[:2]])
+                return original()
+            tile.show = record
+        try:
+            wall.layout_control.relayout_free(apply_visibility=True)
+            APP.processEvents()
+            self.assertEqual(len(shown), 2)
+            self.assertEqual(shown[0], [item.geometry() for item in wall.tiles[:2]])
+            widgets = wall._preset_widgets()
+            extra = QWidget(wall)
+            extra.hide()
+            with patch.object(wall, '_preset_widgets', return_value={**widgets, 99: extra, 100: None}):
+                wall.layout_control.relayout_free(apply_visibility=True)
+            self.assertTrue(extra.isHidden())
+        finally:
+            for tile, original in originals:
+                tile.show = original
+
     def start_drawing(self, w):
         w.sidebar.open_layout_picker()
         picker = w.sidebar._picker

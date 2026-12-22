@@ -1,0 +1,24 @@
+{
+  "release_tag": "v1.1.4",
+  "status": "pending_upload",
+  "manifest": "https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.4/app-update.json",
+  "base": "https://ddmonitor.top/dl/",
+  "assets": [
+    "DDMonitorCE-v1.1.4-exe.zip",
+    "DDMonitorCE-v1.1.3-r0-to-v1.1.4-r0-delta.zip"
+  ],
+  "files": {
+    "DDMonitorCE-v1.1.4-exe.zip": {
+      "name": "DDMonitorCE-v1.1.4-exe.zip",
+      "size": 505781506,
+      "sha256": "5266517090c2aff0f14398e253a9a101ee730f2e465b26d107d29d95c758aed5",
+      "fallback": "https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.4/DDMonitorCE-v1.1.4-exe.zip"
+    },
+    "DDMonitorCE-v1.1.3-r0-to-v1.1.4-r0-delta.zip": {
+      "name": "DDMonitorCE-v1.1.3-r0-to-v1.1.4-r0-delta.zip",
+      "size": 55533780,
+      "sha256": "b6e8726400e562ed2f9e5afae074c504db9947c2c5570947d749939b1ee6d69d",
+      "fallback": "https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.4/DDMonitorCE-v1.1.3-r0-to-v1.1.4-r0-delta.zip"
+    }
+  }
+}

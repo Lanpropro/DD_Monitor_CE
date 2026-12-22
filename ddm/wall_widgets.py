@@ -711,7 +711,14 @@ class WallGrid(QWidget):
         return self.layout_control.finish_resize()
 
     def _flush_resize(self) -> None:
-        return self.layout_control.flush_resize()
+        trace = getattr(getattr(self.window(), 'dpi_control', None), 'move_trace', None)
+        if trace is None or not self._resize_pending:
+            return self.layout_control.flush_resize()
+        trace.mark('layout-begin')
+        try:
+            return self.layout_control.flush_resize()
+        finally:
+            trace.mark('layout-end')
 
     def hideEvent(self, event) -> None:
         if self.control_bar_occlusion is not None:
@@ -756,7 +763,14 @@ class WallGrid(QWidget):
         if (self._interactive_resize and self.fullscreen_tile is None
                 and (self.free_page or self.layout_id == "corner" or self.layout_id in self._partitions)):
             self._resize_pending = True
-            if not self._resize_timer.isActive() and not display_change_pending(self):
+            dpi = getattr(self.window(), 'dpi_control', None)
+            if dpi is not None and dpi.moving_across_screens:
+                self._resize_timer.stop()
+                # Windows still adjusts the caption and borders by a few pixels.
+                # Keep the native videos in place until DPI is committed on release.
+                if not dpi.dpi_held:
+                    self._flush_resize()
+            elif not self._resize_timer.isActive() and not display_change_pending(self):
                 self._resize_timer.start()
             return
         if self.fullscreen_tile is None and self.free_page:

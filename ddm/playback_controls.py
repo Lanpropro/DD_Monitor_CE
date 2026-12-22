@@ -7,7 +7,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QPushButton, QStyle, QStyleOption, QStyleOptionButton
 
 from .corner_geometry import continuous_path
-from . import motion, theme
+from . import motion_profile, motion, theme
 from .config import DEFAULT_VOLUME
 from .dock_feedback import icon_color as navigation_icon_color
 from .shortcut_actions import volume_wheel_delta
@@ -26,7 +26,7 @@ class TileButton(QPushButton):
 
     def _press_feedback(self):
         if self.property('tileButton') and self._pointer_press:
-            self._animate_press(.97)
+            self._animate_press(motion_profile.value('press', 'scale') / 100)
 
     def _release_feedback(self):
         if self._press_animation is not None:
@@ -42,8 +42,8 @@ class TileButton(QPushButton):
             return
         if self._press_animation is None:
             self._press_animation = QVariantAnimation(self)
-            self._press_animation.setDuration(120)
-            self._press_animation.setEasingCurve(motion.THEME_WAVE_EASING)
+            self._press_animation.setDuration(motion_profile.value('press'))
+            self._press_animation.setEasingCurve(motion_profile.curve('press', motion.THEME_WAVE_EASING))
             self._press_animation.valueChanged.connect(self._set_press_scale)
         animation = self._press_animation
         animation.setStartValue(self._press_scale)
@@ -536,7 +536,7 @@ class RefreshButton(TileButton):
         self._spin = QVariantAnimation(self)
         self._spin.setStartValue(0.0)
         self._spin.setEndValue(360.0)
-        self._spin.setDuration(1000)
+        self._spin.setDuration(motion_profile.value('reload'))
         self._spin.setLoopCount(-1)
         self._spin.setEasingCurve(QEasingCurve.Linear)
         self._spin.valueChanged.connect(self._spin_frame)

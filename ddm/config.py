@@ -92,6 +92,7 @@ DEFAULT_SETTINGS = {
     "bili_codec": "avc",
     "bili_viewing_report": False,
     "bili_viewing_scope": "main",
+    "bili_viewing_stop_at_limit": True,
     "bili_viewing_order": "wall",
     "bili_viewing_strategy": "single",
     "bili_viewing_priority": [],

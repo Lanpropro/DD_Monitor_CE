@@ -1051,7 +1051,11 @@ def check_transparent_gaps(pip, native):
             assert not mask.contains(QPoint(x, size.height() * 3 // 4)), 'Empty lower corners must pass through'
 
     check_mask(floating.mask(), floating.size())
-    assert floating.property('presentationMask') == floating.mask()
+    assert not floating.property('presentationMask').contains(QPoint(0, 0))
+    if floating._native_rounding:
+        assert floating.mask().contains(QPoint(0, 0)), 'DWM owns the visible outer curve'
+    else:
+        assert floating.property('presentationMask') == floating.mask()
     assert all(floating.mask().contains(tile.geometry().center()) for tile in panes)
     lower = panes[-1].geometry()
     assert floating._resize_edges(lower.bottomLeft() + QPoint(3, -3)) == Qt.LeftEdge | Qt.BottomEdge

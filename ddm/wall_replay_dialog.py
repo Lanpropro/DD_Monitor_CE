@@ -2,7 +2,7 @@
 
 import math
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, QTimer, Qt
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
@@ -151,6 +151,7 @@ class ReplaySelection(QDialog):
         self._rates = {}
         self.estimates = {}
         self.total_estimate = QLabel(self, wordWrap=True, objectName='SettingsHint')
+        self.total_estimate.setText('正在估算缓存占用…')
         options = QHBoxLayout()
         options.addWidget(QLabel('缓存时长（分钟）', body, objectName='SectionLabel'), 1)
         individual_label = QLabel('逐路设置', body)
@@ -228,9 +229,12 @@ class ReplaySelection(QDialog):
         controls.addWidget(cancel)
         controls.addWidget(self.confirm)
         outer.addLayout(controls)
-        self._update_estimates()
+        self._estimate_after_paint = bool(self.selected_rooms())
+        if not self._estimate_after_paint:
+            self._update_estimates()
 
     def _update_estimates(self):
+        self._estimate_after_paint = False
         selected = self.selected_durations()
         total = 0
         fallback_count = 0
@@ -279,6 +283,13 @@ class ReplaySelection(QDialog):
         painter.fillPath(path, theme.qcolor(theme.BG))
         painter.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
         painter.drawPath(path)
+        if self._estimate_after_paint:
+            self._estimate_after_paint = False
+            QTimer.singleShot(0, self, self._estimate_if_visible)
+
+    def _estimate_if_visible(self):
+        if self.isVisible():
+            self._update_estimates()
 
     def selected_rooms(self):
         return tuple(room_id for room_id, check in self.checks.items() if check.isChecked())

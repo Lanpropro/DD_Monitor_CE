@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QConicalGradient, QLinearGradient, QPainter, Q
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
-from .. import motion, theme
+from .. import motion_profile, motion, theme
 from ..motion import AnimatedDialog
 from .basics import ActionButton, page_header
 from .slider import SettingsSlider
@@ -100,8 +100,8 @@ class ColorPalette(QWidget):
             row.addWidget(button)
         self.ring = _ColorRing(self)
         self.current = None
-        self._slide = QVariantAnimation(self, duration=150)
-        self._slide.setEasingCurve(motion.THEME_WAVE_EASING)
+        self._slide = QVariantAnimation(self, duration=motion_profile.value('palette'))
+        self._slide.setEasingCurve(motion_profile.curve('palette', motion.THEME_WAVE_EASING))
         self._slide.valueChanged.connect(self._move_ring)
         theme.signals().changed.connect(self._refresh)
 

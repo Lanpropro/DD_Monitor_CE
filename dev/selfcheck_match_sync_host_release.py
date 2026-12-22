@@ -79,6 +79,7 @@ assert host.start_tile.call_count == 2
 # Its new player must be muted before play(), not on a later suppression tick.
 host._closing = False
 host.settings = {}
+host._audio_devices = Mock()
 host.media_options = lambda tile=None: ()
 host.plugins = SimpleNamespace(platform_for=lambda room_id: None)
 host._is_bili_tile = lambda tile: MainWindow._is_bili_tile(host, tile)

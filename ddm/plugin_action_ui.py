@@ -6,7 +6,7 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QWidget
 
-from . import theme
+from . import motion_profile, theme
 from .settings_navigation import ICONS
 from .ui import ActionButton, ElidedLabel
 from .ui.selection import SegmentMotion
@@ -248,7 +248,7 @@ class PluginRefreshButton(PluginActionButton):
     def __init__(self):
         super().__init__('刷新插件商店')
         self._spin_timer = QTimer(self)
-        self._spin_timer.setInterval(50)
+        self._spin_timer.setInterval(motion_profile.value('refresh', 'interval'))
         self._spin_timer.timeout.connect(self._advance_spin)
         self._reserve_width()
 

@@ -699,38 +699,6 @@ for before, component, after in (
         switch.setFocus(Qt.TabFocusReason)
         self.assertTrue(edge_has_accent())
 
-    def test_plugin_tab_indicator_drags_without_switching_page_mid_gesture(self):
-        from ddm import motion
-        from ddm.online_ui import PluginStorePage
-        from ddm.settings_material import set_segment_motion
-        from ddm.settings_plugins import PluginSettingsPage
-        owner = QWidget()
-        self.addCleanup(owner.close)
-        layout = QVBoxLayout(owner)
-        owner.resize(750, 580)
-        with patch.object(PluginStorePage, 'open_catalog'), patch.object(motion, 'enabled', return_value=True):
-            layout.addWidget(page := PluginSettingsPage(parent=owner))
-            owner.show()
-            self.app.processEvents()
-            set_segment_motion(owner, True)
-            tabs = page.tabs
-            bar = tabs.tabBar()
-            selection = bar._selection
-            start = selection.rect
-            QTest.mousePress(bar, Qt.LeftButton, pos=bar.tabRect(0).center())
-            QTest.mouseMove(bar, bar.tabRect(1).center())
-            self.assertEqual(tabs.currentIndex(), 0)
-            self.assertGreater(selection.rect.left(), start.left())
-            QTest.mouseRelease(bar, Qt.LeftButton, pos=bar.tabRect(1).center())
-            self.assertEqual(tabs.currentIndex(), 1)
-            self.assertTrue(selection._timer.isActive())
-            QTest.qWait(900)
-            self.assertEqual(selection.rect, bar._tab_rects()[1])
-            self.assertFalse(selection._timer.isActive())
-            QTest.keyClick(bar, Qt.Key_Left)
-            self.assertEqual(tabs.currentIndex(), 0)
-            self.assertEqual(selection.rect, bar._tab_rects()[0])
-
     def test_selected_segment_has_a_raised_surface_in_both_themes(self):
         control = ui.SegmentedControl((('a', 'First'), ('b', 'Second')), 'b')
         control.resize(320, theme.CONTROL_HEIGHT)

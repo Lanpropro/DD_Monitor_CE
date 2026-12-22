@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 import math
 from PySide6.QtCore import QObject, QTimer, QVariantAnimation, Signal
-from . import motion
+from . import motion_profile, motion
 from .super_chat_model import DEFAULT_COLLAPSE_DELAY, _number
 
 
@@ -27,8 +27,8 @@ class SuperChatPresentation(QObject):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._expire)
         self.entrance = QVariantAnimation(self)
-        self.entrance.setDuration(180)
-        self.entrance.setEasingCurve(motion.THEME_WAVE_EASING)
+        self.entrance.setDuration(motion_profile.value('sc'))
+        self.entrance.setEasingCurve(motion_profile.curve('sc', motion.THEME_WAVE_EASING))
         self.entrance.setStartValue(0.0)
         self.entrance.setEndValue(1.0)
         self.entrance.valueChanged.connect(self._reveal)

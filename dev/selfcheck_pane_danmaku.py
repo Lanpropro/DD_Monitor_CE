@@ -1243,6 +1243,25 @@ class PaneDanmakuTests(unittest.TestCase):
         self.assertFalse(floating._native_corners)
         self.assertEqual(floating.grab().toImage().pixelColor(0, 0).alpha(), 0)
 
+    def test_unpainted_float_grip_still_resizes(self):
+        host = self.wall_window()
+        panes = host.wall.pane_danmaku
+        with patch.object(DanmakuFloatWindow, 'show', show_float_offscreen):
+            panes.open_for_tile(host.wall.tiles[0])
+        floating, = panes.floating_windows()
+        floating.resize(360, 480)
+        self.app.processEvents()
+        grip = floating.grip
+        start = grip.mapToGlobal(grip.rect().center())
+        for kind, button, buttons, delta in (
+                (QEvent.MouseButtonPress, Qt.LeftButton, Qt.LeftButton, QPoint()),
+                (QEvent.MouseMove, Qt.NoButton, Qt.LeftButton, QPoint(32, 24)),
+                (QEvent.MouseButtonRelease, Qt.LeftButton, Qt.NoButton, QPoint(32, 24))):
+            point = start + delta
+            self.app.sendEvent(grip, QMouseEvent(kind, QPointF(grip.mapFromGlobal(point)),
+                                                 QPointF(point), button, buttons, Qt.NoModifier))
+        self.assertEqual(floating.size(), QSize(392, 504))
+
     def test_reuse_float_cell_only_reclaims_an_empty_video_slot(self):
         window = self.wall_window()
         window.settings['danmaku_float_reuse_cell'] = True
@@ -2065,7 +2084,13 @@ class PaneDanmakuTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '录制'):
             window.configure_wall_panes({panes.cell_for_tile(second): None})
 
-    def test_grid_chat_stays_at_vacated_position_unless_following_room(self):
+    def drag_grid_video(self, grid, tile, destination):
+        mime = QMimeData()
+        mime.setData(TILE_MIME, tile.room['room_id'].encode())
+        self.assertTrue(grid.mark_drag(mime, tile, tile.rect().center()))
+        self.assertTrue(grid.drop(mime, grid.geometry([destination])[0].center()))
+
+    def test_grid_chat_keeps_messages_across_vacant_moves(self):
         for layout, follow, overlay in (('custom_grid16', False, True), ('custom_grid16', False, False),
                                         ('custom_grid16', True, False), ('custom_grid9', False, False),
                                         ('custom_grid16_169', False, True)):
@@ -2075,21 +2100,73 @@ class PaneDanmakuTests(unittest.TestCase):
                 window.settings.update(pane_danmaku_follows_room=follow, danmaku_follows_room=overlay)
                 wall = window.wall
                 panes, grid = wall.pane_danmaku, wall.snap_grid
-                first, vacant = wall.tiles[0], wall.tiles[5]
+                first = wall.tiles[0]
                 window.configure_wall_panes({8: first})
                 panel = panes.panels[8]
                 panes.settings['2x2'] = {3: first}
                 original = grid.cells()[0]
-                for destination, expected in ((grid.cells()[5], first if follow else vacant), (original, first)):
-                    mime = QMimeData()
-                    mime.setData(TILE_MIME, b'1001')
-                    self.assertTrue(grid.mark_drag(mime, first, first.rect().center()))
-                    self.assertTrue(grid.drop(mime, grid.geometry([destination])[0].center()))
+                client = window._danmaku_clients['1001']
+                client.message.emit(dict(kind='danmaku', text='history'))
+                for destination in (grid.cells()[5], original):
+                    self.drag_grid_video(grid, first, destination)
                     self.assertEqual(grid.cells()[0], destination)
-                    self.assertIs(panes.bindings()[8], expected)
+                    self.assertIs(panes.bindings()[8], first)
                     self.assertIs(panes.settings['2x2'][3], first)
-                    self.assertEqual(panel._linked_room_id, '1001' if expected is first else '')
-                    self.assertIs(panes.target(panel), first if expected is first else None)
+                    self.assertEqual(panel._linked_room_id, '1001')
+                    self.assertIs(panes.target(panel), first)
+                    self.assertIs(window._danmaku_clients['1001'], client)
+                    self.assertIn('history', [block.get('text') for block in panel._blocks])
+
+    def test_grid_chat_switches_only_when_original_position_is_refilled(self):
+        from ddm.sidebar_drag import ROOM_MIME
+
+        for follow in (False, True):
+            for sidebar in (False, True):
+                with self.subTest(follow=follow, sidebar=sidebar):
+                    window = self.wall_window()
+                    window._on_layout_changed('custom_grid16')
+                    window.settings.update(pane_danmaku_follows_room=follow, danmaku_follows_room=True)
+                    wall = window.wall
+                    panes, grid = wall.pane_danmaku, wall.snap_grid
+                    first, second = wall.tiles[:2]
+                    window.configure_wall_panes({8: first})
+                    panel = panes.panels[8]
+                    original = grid.cells()[0]
+                    client = window._danmaku_clients['1001']
+                    client.message.emit(dict(kind='danmaku', text='history'))
+                    self.drag_grid_video(grid, first, grid.cells()[5])
+                    grid.resize_tile(first, 1)
+                    self.assertEqual(grid.cells()[0][2:], (2, 2))
+                    client.message.emit(dict(kind='danmaku', text='enlarged'))
+                    grid.resize_tile(first, -1)
+                    self.drag_grid_video(grid, first, grid.cells()[10])
+                    self.assertEqual([b['text'] for b in panel._blocks[-2:]], ['history', 'enlarged'])
+                    if sidebar:
+                        mime = QMimeData()
+                        mime.setData(ROOM_MIME, b'7001')
+                        room = dict(room_id='7001', uname='新直播', live=True)
+                        with patch.object(window, '_room_dict', return_value=room), patch.object(window, 'start_tile'):
+                            self.assertTrue(grid.drop(mime, grid.geometry([original])[0].center()))
+                        replacement = '7001'
+                    else:
+                        self.drag_grid_video(grid, second, original)
+                        replacement = '1002'
+                    self.assertEqual(panel._linked_room_id, '1001' if follow else replacement)
+                    self.assertEqual(any(b.get('text') == 'history' for b in panel._blocks), follow)
+
+    def test_grid_chat_manual_source_overrides_vacated_position(self):
+        window = self.wall_window()
+        window._on_layout_changed('custom_grid16')
+        window.settings['pane_danmaku_follows_room'] = False
+        panes, grid = window.wall.pane_danmaku, window.wall.snap_grid
+        first, second, third = window.wall.tiles[:3]
+        window.configure_wall_panes({8: first, 11: first})
+        original = grid.cells()[0]
+        self.drag_grid_video(grid, first, grid.cells()[5])
+        panes.choose_source(panes.panels[8], third)
+        self.drag_grid_video(grid, second, original)
+        self.assertIs(panes.target(panes.panels[8]), third)
+        self.assertIs(panes.target(panes.panels[11]), second)
 
     def test_custom_grid16_video_swap_keeps_danmaku_panes_bound_to_rooms(self):
         for hot_swap in (True, False):
@@ -3156,10 +3233,12 @@ class PaneDanmakuTests(unittest.TestCase):
         other.move(floating.pos() + QPoint(40, 18))
         other.raise_()
         tile.set_controls_visible(False)
-        self.assertTrue(bar.isHidden())
+        self.assertTrue(bar.isHidden() or bar.windowOpacity() == 0,
+                        'An unfocused composited bar may stay mapped and transparent')
         tile.set_controls_visible(True)
         self.app.processEvents()
         self.assertTrue(bar.isVisible())
+        self.assertEqual(bar.windowOpacity(), 1)
         assert_bar_behind_float(floating)
         assert_bar_behind_float(other)
         self.assertTrue(bar.mask().contains(QPoint(bar.width() - 18, bar.height() // 2)))

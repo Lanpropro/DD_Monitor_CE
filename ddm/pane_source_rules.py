@@ -10,6 +10,7 @@ class PaneSourceRules:
         self.wall = panes.wall
         self.main_by_layout = {}
         self._last_rooms = {}
+        self._vacated = {}
         self._last_layout = None
 
     @property
@@ -29,6 +30,9 @@ class PaneSourceRules:
             self.main_by_layout.pop(identifier, None)
 
     def mark_main(self, cells, enabled):
+        # Explicit source selection supersedes any temporary grid association.
+        for cell in cells:
+            self._vacated.pop(cell, None)
         main = self.main_cells()
         changed = set(cells) - main if enabled else set(cells) & main
         if changed:
@@ -44,16 +48,26 @@ class PaneSourceRules:
         wall = self.wall
         wall.free_page = wall.free_layouts.applied[wall.layout_id] = page
 
+    def remember_vacancy(self, source, position):
+        if self.follows_room:
+            return
+        # A later sidebar drop may reuse a different empty Tile at this position.
+        main = self.main_cells()
+        for cell, tile in self.panes.bindings().items():
+            if tile is source and cell not in main:
+                self._vacated.setdefault(cell, (source, position))
+
     def exchange_vacant(self, source, vacant):
         # Only this grid exchanged rectangles. Other layouts still use the same tiles.
         if self.follows_room:
             return False
         bindings = self.panes.bindings()
         main = self.main_cells()
-        changed = False
+        # Even an unchanged binding needs a refresh when a video moves into the old slot.
+        changed = bool(self._vacated)
         for cell, tile in bindings.items():
-            if cell not in main and (tile is source or tile is vacant):
-                bindings[cell] = vacant if tile is source else source
+            if cell not in main and tile is vacant:
+                bindings[cell] = source
                 changed = True
         return changed
 
@@ -104,12 +118,14 @@ class PaneSourceRules:
         wall = self.wall
         bindings = self.panes.bindings()
         if not bindings or not self.panes.custom:
+            self._vacated.clear()
             self._last_rooms.clear()
             self._last_layout = None
             return False
         previous = self._last_rooms
         current = {tile: str(tile.room.get('room_id') or '') for tile in wall.tiles}
         if self._last_layout != wall.layout_id or getattr(wall.window(), '_applying_room_preset', False):
+            self._vacated.clear()
             previous = {}
         self._last_layout, self._last_rooms = wall.layout_id, current
         main = self.main_cells()
@@ -117,6 +133,21 @@ class PaneSourceRules:
         departed = set(previous.values()) - set(current.values()) - {''}
         follows_room = self.follows_room
         changed = False
+        if follows_room:
+            self._vacated.clear()
+        if self._vacated:
+            cells = wall.snap_grid.cells()
+            videos = {cells[i][:2]: tile for i, tile in self.panes.cell_tiles().items()
+                      if i not in bindings and current[tile] and cells[i]}
+            for cell, (source, position) in list(self._vacated.items()):
+                if (cell in main or bindings.get(cell) is not source or not current.get(source)
+                        or current[source] != previous.get(source)):
+                    del self._vacated[cell]
+                elif position in videos:
+                    del self._vacated[cell]
+                    if source is not videos[position]:
+                        bindings[cell] = videos[position]
+                        changed = True
         for cell, source in bindings.items():
             if cell in main and primary is not None:
                 if source is not primary:

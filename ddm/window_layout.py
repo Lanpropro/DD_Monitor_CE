@@ -389,7 +389,10 @@ class WindowLayout:
         if not hasattr(host, "wall") or host._settling_resize:
             return
         host._resize_idle_timer.stop()
+        moving = host._interactive_resize
         host._interactive_resize = False
+        if moving and not host._closing and host.wall._quick_danmaku_layer is not None:
+            host.wall._quick_danmaku_layer._screen_changed()
         if host._closing or host._fullscreen_tile is not None or not host._resize_dirty:
             return
         host._settling_resize = True

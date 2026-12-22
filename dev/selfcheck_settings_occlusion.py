@@ -114,7 +114,10 @@ def main():
             assert actual == expected, (actual, expected, x, y, scale)
         finally:
             gdi32.DeleteObject(region)
+    # With DDM_SETTINGS_PROCESS=1 the host prewarms the worker in MainWindow.__init__.
+    command = (sys.executable, [str(Path(__file__).resolve()), '--worker'])
     with tempfile.TemporaryDirectory() as temporary, \
+            patch.object(settings_process, 'worker_command', return_value=command), \
             patch.object(config, 'REPO', temporary), \
             patch.object(config, 'CONFIG_PATH', str(Path(temporary) / 'config.json')), \
             patch.object(plugins, 'DEFAULT_PLUGINS_DIR', str(Path(temporary) / 'plugins')), \
@@ -141,10 +144,8 @@ def main():
         awaiting_window = []
         client.occlusionChanged.connect(lambda: awaiting_window.append(not layer.window.isVisible())
             if client.visible and not client.closing and not getattr(client, 'window_hwnd', 0) else None)
-        command = (sys.executable, [str(Path(__file__).resolve()), '--worker'])
         try:
-            with patch.object(settings_process, 'worker_command', return_value=command), \
-                    patch.object(settings_process, '_allow_foreground'):
+            with patch.object(settings_process, '_allow_foreground'):
                 # Exiting an unused prewarmed process must not touch a layer
                 # whose QWidget parent may already be undergoing destruction.
                 warm_client = settings_process.SettingsProcess()
@@ -162,6 +163,7 @@ def main():
                     awaiting_window.clear()
                     client.open(config.DEFAULT_SETTINGS, {})
                     wait(app, lambda: client.visible)
+                    assert client.process.arguments() == command[1], 'Expected the occlusion fixture worker'
                     assert awaiting_window and all(awaiting_window), 'Pending HWND must suppress Quick synchronously'
                     if not getattr(client, 'window_hwnd', 0):
                         assert not layer.window.isVisible(), 'Wait for the settings HWND before showing/raising Quick'

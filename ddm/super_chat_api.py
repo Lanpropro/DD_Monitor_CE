@@ -2,7 +2,7 @@
 from __future__ import annotations
 import requests
 from PySide6.QtCore import QThread, Signal
-from . import bili
+from . import bili, qt_lifecycle
 from .bili_request_policy import policy, request_json
 from .super_chat_model import _text, normalize
 from .super_chat_model import _text, normalize
@@ -43,10 +43,12 @@ class SuperChatSnapshot(QThread):
 
     loaded = Signal(str, list)
 
+    @qt_lifecycle.construction
     def __init__(self, room_id: str, parent=None):
         super().__init__(parent)
         self.room_id = _text(room_id)
 
+    @qt_lifecycle.running
     def run(self) -> None:
         try:
             from . import super_chat as api

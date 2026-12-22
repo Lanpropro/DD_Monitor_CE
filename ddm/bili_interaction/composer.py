@@ -1,6 +1,7 @@
 """Per-tile drafts and send2 composer, backed by captured credentials."""
+from functools import partial
 import requests
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QApplication, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QProxyStyle, QPushButton,
@@ -16,7 +17,13 @@ from .gift_popup import GiftButton, GiftPopup
 from .gift_controller import GiftController, GiftCoordinator
 from .catalog_cache import CatalogCache, preview_packages
 from .notifications import needs_login
-from .workers import Request, start_worker, request_message, _active_requests, wait_for_requests
+from .workers import ComposerTask, composer_pool, request_message, _active_requests, wait_for_requests
+
+def _cancel_pending(tasks):
+    for task in tuple(tasks):
+        task.cancel()
+    tasks.clear()
+
 
 class _DanmakuEditStyle(QProxyStyle):
     def pixelMetric(self, metric, option=None, widget=None):
@@ -111,7 +118,9 @@ class DanmakuComposer(QWidget):
         self.session = session
         self.recent = recent if recent is not None else RecentEmoticons()
         self.catalog_cache = catalog_cache if catalog_cache is not None else CatalogCache()
+        self._request_pool = composer_pool()
         self._requests = set()
+        self.destroyed.connect(partial(_cancel_pending, self._requests))
         self.session.changed.connect(self._session_changed)
         self.setObjectName("DanmakuComposer")
         self.setCursor(Qt.ArrowCursor)
@@ -296,14 +305,14 @@ class DanmakuComposer(QWidget):
         self._feedback("正在检测表情权限…" if check_emoticon else "正在发送…")
         self._update_buttons()
         room_id = self._room_id
-        def send(local):
+        def send(local, still_current):
             if check_emoticon:
                 try:
                     packages = bili.get_emoticons(
                         room_id, cookies=local, include_charge=message.startswith(bili.CHARGE_EMOTICON_PREFIX))
                 except (ValueError, requests.RequestException) as error:
                     raise ValueError("无法检测表情权限，未发送：" + request_message(error)) from error
-                if not worker.still_current():
+                if not still_current():
                     return
                 # 用当前账号和房间的新目录确认复读或充电表情的权限。
                 emote = next((emote for package in packages
@@ -314,12 +323,8 @@ class DanmakuComposer(QWidget):
                 if emote.get("perm") != 1:
                     raise ValueError("当前账号未解锁该表情，未发送")
             return bili.send_danmaku(room_id, message, dm_type=dm_type, cookies=local,
-                                     still_current=worker.still_current)
-        worker = Request(context, send,
-                         cookies=cookies, account_generation=self._account_generation(), require_device=True)
-        worker.completed.connect(self._sent)
-        worker.failed.connect(self._send_failed)
-        self._start_request(worker)
+                                     still_current=still_current)
+        self._start_request(ComposerTask(self, context, send, cookies))
 
     def _feedback(self, text, *, error=None, login_required=None, send_result=False):
         fullscreen_send = send_result and self.property('fullscreen')
@@ -435,11 +440,9 @@ class DanmakuComposer(QWidget):
         self.popup.set_loading()
         self._catalog_pending = context
         room_id = self._room_id
-        worker = Request(context, lambda local: bili.get_emoticons(room_id, cookies=local),
-                         cookies=cookies, account_generation=self._account_generation(), require_device=True)
-        worker.completed.connect(self._emoticons_loaded)
-        worker.failed.connect(self._emoticons_failed)
-        self._start_request(worker)
+        def load(local, _still_current):
+            return bili.get_emoticons(room_id, cookies=local)
+        self._start_request(ComposerTask(self, context, load, cookies, catalog=True))
 
     def _choose_cached_emoticon(self, kind, emote):
         # 菜单打开后可能退出/切换账号，旧的权限结果不能沿用。
@@ -483,14 +486,19 @@ class DanmakuComposer(QWidget):
             self.sync_credentials()
 
     def _cancel_requests(self):
-        for worker in tuple(self._requests):
-            worker.cancel()
+        _cancel_pending(self._requests)
 
-    def _start_request(self, worker):
-        self._requests.add(worker)
-        worker.deviceReady.connect(self.session.publish_device)
-        worker.finished.connect(lambda: self._requests.discard(worker))
-        start_worker(worker)
+    def _start_request(self, task):
+        self._requests.add(task)
+        task.start()
+
+    def _request_done(self, task):
+        if task.error is not None:
+            failed = self._emoticons_failed if task.catalog else self._send_failed
+            failed(task.context, task.error)
+        else:
+            completed = self._emoticons_loaded if task.catalog else self._sent
+            completed(task.context, task.result)
 
     def interaction_active(self):
         return (self.edit.hasFocus() or self.edit._composing or

@@ -67,15 +67,16 @@ def main():
                             player.player = None
                         if mode == 'refresh':
                             position = player._prop('time-pos', 0)
-                            player.refresh_audio_device()
+                            reload_done = player.refresh_audio_device()
                             current = apartment()
                             assert current == baseline, f'{mode} cycle {cycle}: COM changed {baseline} -> {current}'
                             deadline = time.monotonic() + 10
-                            while (player._prop('time-pos', 0) or 0) < position + .1:
+                            while not reload_done.done() or (player._prop('time-pos', 0) or 0) < position + .1:
                                 if time.monotonic() > deadline:
                                     raise AssertionError('Playback did not resume after audio device refresh')
                                 app.processEvents()
                                 time.sleep(.01)
+                            reload_done.result(timeout=0)
                             assert player._prop('current-ao') == 'wasapi', 'Refresh lost WASAPI output'
                         player.release()
                         current = apartment()

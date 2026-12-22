@@ -157,7 +157,7 @@ def main():
     fixture.setUpClass()
     fixture.setUp()
     try:
-        window = fixture.window([{'room_id': '101', 'live': False}], offscreen=True)
+        window = fixture.window([{'room_id': str(i), 'live': False} for i in (101, 102)], offscreen=True)
         with tempfile.TemporaryDirectory() as directory:
             endpoint = DiagnosticEndpoint(window, directory, directory)
             try:
@@ -206,6 +206,34 @@ def main():
                 assert response(capture('notices', True))['reason'] == 'invalid-request'
                 assert not any(Path(directory).iterdir())
 
+                assert response(capture('main-window-drag', 1))['reason'] == 'invalid-request'
+                assert response(capture('main-window-drag', 24))['reason'] == 'invalid-request'
+                for seconds in (1, 24, True):
+                    assert response(capture('main-window-drag-maximized', seconds))['reason'] == 'invalid-request'
+                assert response(capture('main-window-drag-maximized', 4))['reason'] == 'maximized-idle-window-required'
+                original = window.geometry()
+                socket = capture('main-window-observe')
+                assert response(socket)['status'] == 'armed'
+                assert response(capture('main-window-drag', 4))['reason'] == 'capture-busy'
+                result = response(socket)
+                summary = next(row for row in result['records'] if row['stage'] == 'main-window-summary')
+                assert not summary['driven'] and summary['heartbeat_count'] > 0
+                assert summary['geometry'][0]['client_dip'] == [window.width(), window.height()]
+                assert summary['geometry'][-1]['phase'] == 'end'
+                assert summary['resize_count'] == 0 and not summary['geometry_truncated']
+                assert window.geometry() == original and endpoint.active is None
+                if fixture.app.platformName() == 'offscreen':
+                    assert response(capture('main-window-drag', 4))['reason'] == 'normal-idle-window-required'
+                    assert endpoint.active is None
+                with patch('ddm.main_window_diagnostics.NativeRoute') as route:
+                    socket = capture('main-window-drag', 4)
+                    assert response(socket)['status'] == 'armed'
+                    socket.abort()
+                    deadline = time.monotonic() + 2
+                    while endpoint.active is not None and time.monotonic() < deadline:
+                        fixture.app.processEvents()
+                    assert endpoint.active is None
+                    route.return_value.restore.assert_called_once_with()
                 check_danmaku_floats(window, call)
                 check_wall_chat(window, call)
 
@@ -316,6 +344,11 @@ def main():
                 assert call('set_layout', layout='INVALID')['status'] == 'error'
                 assert call('remove', slot=0)['reason'] == 'invalid-slot'
                 assert call('remove', slot=True)['reason'] == 'invalid-slot'
+                assert call('remove_slots', slots=[1, 1])['reason'] == 'invalid-slot'
+                assert call('undo_remove')['reason'] == 'undo-unavailable'
+                assert response(open_request(dict(protocol=1, mode='playback', first_slot=True)))['reason'] == 'invalid-request'
+                socket = open_request(dict(protocol=1, mode='playback', first_slot=2, seconds=1))
+                assert response(socket)['status'] == 'armed' and response(socket)['status'] == 'complete'
                 assert call('remove', slot=1, extra=2)['reason'] == 'invalid-request'
                 assert call('open_pip', slots=[1, 1])['reason'] == 'invalid-pip-slots'
                 window.sidebar.layoutChosen.emit('1x2')
@@ -338,6 +371,11 @@ def main():
                     assert call('remove', slot=1)['reason'] == 'slot-recording'
                 finally:
                     del window._pending_capture[tile]
+                before = [slot.room.get('room_id') for slot in window.wall.tiles]
+                assert call('remove_slots', slots=[1, 2])['status'] == 'complete'
+                assert not any(slot.room.get('room_id') for slot in window.wall.tiles[:2])
+                assert call('undo_remove')['status'] == 'complete'
+                assert [slot.room.get('room_id') for slot in window.wall.tiles] == before
                 assert not call('remove', slot=1)['result']['state']['slots'][0]['occupied']
                 assert window.wall_removal.can_undo() and window.wall_removal.undo()
                 if python := os.environ.get('DDM_MCP_PYTHON'):

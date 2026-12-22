@@ -128,9 +128,12 @@ def main(source=None):
                 tile.reloadRequested.connect(reloads.append)
                 tile.closeRequested.connect(closes.append)
 
+                # The menu uses compact resolution labels, not the API description.
+                target_label = next(label for label, qn in tile._quality_choices() if qn == 80)
+
                 class TestMenu(QMenu):
                     def exec(self, _pos):
-                        next(a for a in self.actions() if a.text() == "流畅").trigger()
+                        next(a for a in self.actions() if a.text() == target_label).trigger()
 
                 with patch("ddm.tile_widgets.QMenu", TestMenu):
                     for button in (tile.quality_button, tile.reload_button, tile.close_button):

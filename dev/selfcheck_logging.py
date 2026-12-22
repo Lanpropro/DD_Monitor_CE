@@ -22,6 +22,19 @@ class LoggingTests(unittest.TestCase):
         self.directory = Path(self.temp.name)
         self.addCleanup(diagnostics.close)
 
+    def test_fatal_trace_keeps_faulting_thread_when_watchdog_takes_over(self):
+        from ddm import watchdog
+        with patch("faulthandler.enable") as enable:
+            session = diagnostics.start(self.directory)
+            guard = watchdog.UiWatchdog(session.crash_path)
+            try:
+                guard.start()
+                self.assertEqual(len(enable.call_args_list), 2)
+                for call in enable.call_args_list:
+                    self.assertIs(call.kwargs["all_threads"], False)
+            finally:
+                guard.stop()
+
     def test_streams_logging_tracebacks_and_disk_redaction(self):
         console = io.StringIO()
         with patch.object(sys, "stdout", console), patch.object(sys, "stderr", None):

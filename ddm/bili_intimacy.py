@@ -81,6 +81,7 @@ class IntimacyProgress:
     like: IntimacyLikeTask | None = None
     watch: IntimacyWatchTask | None = None
     danmaku: IntimacyDanmakuTask | None = None
+    reach_free_intimacy_limit: bool = False
 
 
 def _flag(value) -> bool:
@@ -167,7 +168,8 @@ def parse_medal_info(data: dict) -> IntimacyProgress:
         elif kind == 'sendDanmu' and danmaku is None:
             danmaku = _parse_danmaku(item, lighted)
     return IntimacyProgress(is_lighted=lighted, like=like, watch=watch,
-                            danmaku=danmaku)
+                            danmaku=danmaku,
+                            reach_free_intimacy_limit=data.get('reach_free_intimacy_limit') is True)
 
 
 def _checked_data(payload, action: str) -> dict:

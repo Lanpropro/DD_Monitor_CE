@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DD 监控室 · 控件库设计稿</title>
 <link rel="stylesheet" href="ui-control-playground.css">
+<link rel="stylesheet" href="ui-control-motion-lab.css">
 <style>
 :root{font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:#18263b;background:#eef2f8;line-height:1.5}
 *{box-sizing:border-box}body{margin:0}button,input,select{font:inherit}a{color:inherit}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid #3778f5;outline-offset:3px}
@@ -78,6 +79,7 @@ main{padding-bottom:48px}.section-head{display:flex;align-items:center;justify-c
 <div class="intro"><div><h1>控件图鉴</h1><p>直接试用来自设置页和播放格的控件，打开详情调参数。</p></div>
 <div class="top-nav" role="tablist" aria-label="设计稿视图">
 <button role="tab" id="tab-overview" aria-controls="overview" aria-selected="true">控件总览</button><button role="tab" id="tab-library" aria-controls="library" aria-selected="false" tabindex="-1">候选试样</button><button role="tab" id="tab-pages" aria-controls="pages" aria-selected="false" tabindex="-1">页面对照</button><button role="tab" id="tab-states" aria-controls="states" aria-selected="false" tabindex="-1">按钮状态</button>
+<button role="tab" id="tab-motion" aria-controls="motion-lab" aria-selected="false" tabindex="-1">动效实验室</button>
 </div></div>
 <section id="overview" role="tabpanel" aria-labelledby="tab-overview" data-theme-mode="dark">
 <div class="qt-toolbar">
@@ -114,6 +116,52 @@ main{padding-bottom:48px}.section-head{display:flex;align-items:center;justify-c
 <div class="section-head"><h2>按钮状态设计稿</h2><p>固定样张可直接比较，也可用 Tab 检查焦点样式</p></div>
 <div id="matrices"></div>
 </section>
+<section id="motion-lab" role="tabpanel" aria-labelledby="tab-motion" hidden>
+  <aside class="ml-index">
+    <header><h2>动效目录</h2><span id="ml-count"></span></header>
+    <nav aria-label="选择动效"></nav>
+  </aside>
+  <div class="ml-work">
+    <header><h2 id="ml-title"></h2>
+      <div class="ml-pair"><button id="ml-dark" aria-pressed="true">深色</button><button id="ml-light" aria-pressed="false">浅色</button></div>
+    </header>
+    <div class="ml-stage" data-theme="dark">
+      <canvas width="1280" height="820" aria-label="动效预览，单击播放或暂停"></canvas>
+      <span id="ml-status"></span>
+    </div>
+    <div class="ml-transport">
+      <input type="range" aria-label="预览时间轴" id="ml-time" min="0" max="1000">
+      <div>
+        <button id="ml-start" title="回到起点" aria-label="回到起点">|◀</button>
+        <button id="ml-play"></button>
+        <button id="ml-back" aria-pressed="false">反向</button>
+        <button id="ml-loop" aria-pressed="false">循环</button>
+        <select id="ml-speed" aria-label="播放速度">
+          <option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option><option value="2">2×</option>
+        </select>
+        <output id="ml-clock"></output>
+      </div>
+    </div>
+    <footer><p id="ml-note"></p><span id="ml-source"></span></footer>
+  </div>
+  <aside class="ml-inspector">
+    <header><h2>参数</h2><button id="ml-reset">恢复默认</button></header>
+    <div id="ml-params"></div>
+    <div class="ml-curve">
+      <label>运动曲线<select id="ml-ease">
+        <option value="native">原始曲线</option><option value="cubic">减速</option>
+        <option value="smooth">缓入缓出</option><option value="linear">线性</option>
+        <option value="spring">弹簧</option>
+      </select></label>
+      <canvas width="480" height="184" aria-label="横轴为时间，纵轴为动效进度"></canvas>
+      <small id="ml-formula"></small>
+    </div>
+    <button id="ml-copy">复制动效参数</button>
+    <textarea aria-label="选中后复制动效参数" readonly hidden></textarea>
+  </aside>
+  <p class="ml-foot">网页按 Qt 源码模拟，参数只影响本页。原生毛玻璃、窗口焦点和播放性能请在日常版验收。</p>
+</section>
 </main>
 <script src="ui-control-motion.js"></script>
 <script src="ui-control-library.js"></script>
@@ -124,5 +172,7 @@ main{padding-bottom:48px}.section-head{display:flex;align-items:center;justify-c
 <script src="ui-control-icons.js"></script>
 <script src="ui-control-match.js"></script>
 <script src="ui-control-playground.js"></script>
+<script src="ui-control-motion-scenes.js"></script>
+<script src="ui-control-motion-lab.js"></script>
 </body>
 </html>

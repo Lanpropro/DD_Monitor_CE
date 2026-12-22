@@ -441,6 +441,102 @@ class BlockingTests(unittest.TestCase):
         self.assertEqual(self.window.settings['danmaku_block_words'][-1], '两行 弹幕')
         self.assertTrue(event_blocked({'text': '两行\r\n弹幕'}, 'youtube:test', self.window.settings))
 
+    def test_float_block_at_tail_keeps_last_line_visible_during_filter_and_undo(self):
+        panel = self.window.wall.danmaku
+        panel._linked_room_id = '1001'
+        panel.float_button.click()
+        try:
+            self.check_float_block(panel)
+        finally:
+            self.window.wall.pane_danmaku.return_floating(panel)
+            APP.processEvents()
+
+    def check_float_block(self, panel):
+        floating = panel.window()
+        self.assertIsNot(floating, self.window)
+        floating.resize(360, 480)
+        panel.font_slider.setValue(18)
+        QTest.qWait(120)
+        panel.add_events(dict(room_id='1001', uid=str(42 if i % 9 == 0 else i + 1000),
+                              uname=f'观众{i}', text='弹幕正常的' + '再长一点内容' * (i % 3),
+                              medal=dict(name='牌牌', level=22, color='#308ad2'))
+                         for i in range(1099))
+        QTest.qWait(200)
+        body = panel.body
+        bar = body.verticalScrollBar()
+        doc = body.document()
+        panel.jump_to_bottom()
+
+        def check_tail():
+            self.assertEqual(doc.blockCount(), len(panel._blocks))
+            bottom = doc.documentLayout().blockBoundingRect(doc.lastBlock()).bottom()
+            self.assertLessEqual(abs(bottom - bar.value() - body.viewport().height()), 40)
+            self.assertTrue(panel._follow_tail)
+            self.assertEqual(bar.value(), bar.maximum())
+            self.assertTrue(panel.bottom_button.isHidden())
+
+        check_tail()
+        panel._message_clicked(1098, QPoint(80, 80))
+        popup = APP.activePopupWidget()
+        panel.add_message('新观众', '菜单打开期间到达')
+        popup.block_user_button.click()
+        self.assertFalse(any(e['uid'] == '42' for e in panel._blocks))
+        check_tail()
+        panel.add_message('新观众', '屏蔽后到达')
+        APP.processEvents()
+        check_tail()
+        notice = next(n for n in floating.findChildren(danmaku_actions.CommentUndoNotice) if n.isVisible())
+        notice.undo.click()
+        check_tail()
+        self.assertTrue(doc.toPlainText().endswith('屏蔽后到达'))
+
+    def test_block_last_message_and_receive_again(self):
+        panel = self.window.wall.danmaku
+        self.route('1001', {'uid': '42', 'text': '唯一弹幕'})
+        panel._message_clicked(0, QPoint(80, 80))
+        APP.activePopupWidget().block_button.click()
+        self.assertEqual(panel._blocks, [])
+        self.assertTrue(panel.body.document().isEmpty())
+        self.assertTrue(panel._follow_tail)
+        panel.add_message('新观众', '继续接收')
+        self.assertEqual(panel.body.document().blockCount(), 1)
+        self.assertTrue(panel.body.toPlainText().endswith('继续接收'))
+        self.assertTrue(panel.bottom_button.isHidden())
+
+    def test_scrolling_while_menu_open_overrides_original_follow(self):
+        panel = self.window.wall.danmaku
+        panel.add_events(dict(room_id='1001', uid=str(i + 1), text=f'消息{i}') for i in range(100))
+        panel.jump_to_bottom()
+        panel._message_clicked(99, QPoint(80, 80))
+        bar = panel.body.verticalScrollBar()
+        bar.setValue(100)
+        panel._on_user_scroll()
+        APP.activePopupWidget().block_user_button.click()
+        self.assertEqual(len(panel._blocks), 99)
+        self.assertFalse(panel._follow_tail)
+        self.assertEqual(bar.value(), 100)
+
+    def test_block_while_reading_keeps_surviving_message_and_pixel_offset(self):
+        panel = self.window.wall.danmaku
+        panel.add_events(dict(room_id='1001', uid=str(i % 5 + 1), uname=f'观众{i}',
+                              text='消息' * (i % 4 + 1)) for i in range(150))
+        APP.processEvents()
+        body = panel.body
+        bar = body.verticalScrollBar()
+        block = body.document().findBlockByNumber(82)
+        layout = body.document().documentLayout()
+        bar.setValue(round(layout.blockBoundingRect(block).top()) + 3)
+        panel._on_user_scroll()
+        anchor = body.cursorForPosition(QPoint(10, 7))
+        original = anchor.block().text(), body.cursorRect(anchor).y()
+        panel._message_clicked(85, QPoint(80, 80))
+        APP.activePopupWidget().block_user_button.click()
+        APP.processEvents()
+        current = body.cursorForPosition(QPoint(10, 7))
+        self.assertEqual(current.block().text(), original[0])
+        self.assertLessEqual(abs(body.cursorRect(current).y() - original[1]), 1)
+        self.assertFalse(panel._follow_tail)
+
     def test_both_menu_blocks_offer_undo_and_restore_the_clicked_comment(self):
         panel = self.window.wall.danmaku
         text = '需要撤回的弹幕'

@@ -261,6 +261,12 @@ def check_quick_occlusion(app):
             point = wall.mapFromGlobal(widget.mapToGlobal(widget.rect().center()))
             assert not region.contains(point), 'Danmaku must not cover dialogs or notices'
             assert region.contains(QPoint(650, 550)), 'Uncovered video must retain danmaku'
+            layer._wall_scale = .75
+            assert QuickDanmakuLayer._update_occlusion(layer)
+            scaled = layer.window.setMask.call_args.args[0]
+            assert not scaled.contains(point * .75)
+            assert scaled.contains(QPoint(487, 412)) and not scaled.contains(QPoint(650, 550))
+            layer._wall_scale = 1.0
             QuickDanmakuLayer.eventFilter(layer, widget, QEvent(QEvent.Move))
             layer._occlusion_timer.start.assert_called_with(0)
         dialog.hide()
@@ -295,9 +301,24 @@ def check_quick_surface_recovery(app):
                             _set_layered=Mock(), items={1: {"group": 1}}, groups={1: Mock()})
     layer.window.isVisible.return_value = False
     layer._surface_reset.setSingleShot(True)
-    for name in ('reset_surface', 'resize', 'show', '_restore_surface'):
+    for name in ('_screen_changed', 'reset_surface', 'resize', 'show', '_restore_surface'):
         setattr(layer, name, MethodType(getattr(QuickDanmakuLayer, name), layer))
     layer._surface_reset.timeout.connect(layer._restore_surface)
+    layer._surface_scale = 2.0
+    parent.window.return_value.devicePixelRatioF.return_value = 2.0
+    assert not QuickDanmakuLayer.eventFilter(layer, parent, QEvent(QEvent.ScreenChangeInternal))
+    assert not layer._surface_dirty and not layer._surface_reset.isActive()
+    layer.window.hide.assert_not_called()
+    layer._screen_changed(Mock())
+    layer.window.destroy.assert_not_called()
+    layer.window.hide.assert_not_called()
+    parent.window.return_value.devicePixelRatioF.return_value = 1.5
+    parent.window.return_value._interactive_resize = True
+    for kind in (QEvent.ScreenChangeInternal, QEvent.DevicePixelRatioChange):
+        QuickDanmakuLayer.eventFilter(layer, parent, QEvent(kind))
+    layer.window.hide.assert_not_called()
+    assert not layer._surface_reset.isActive()
+    parent.window.return_value._interactive_resize = False
     for kind in (QEvent.ScreenChangeInternal, QEvent.DevicePixelRatioChange):
         layer.window.reset_mock()
         layer._set_layered.reset_mock()
@@ -964,7 +985,8 @@ def check_routing(app):
             patch.object(MainWindow, "start_tile"), \
             patch.object(MainWindow, "refresh_status"), patch.object(MainWindow, "refresh_stats"):
         window = MainWindow(rooms, [dict(room) for room in rooms], layout_id="2x2",
-                            state={"plugins_enabled": [], "room_danmaku_switches": {"1003": False}})
+                            state={"plugins_enabled": [], "room_danmaku_switches": {"1003": False},
+                                   "settings": {"close_behavior": "exit", "auto_update": False}})
         window.resize(1200, 760)
         window.show()
         app.processEvents()
@@ -1117,7 +1139,8 @@ def check_cancel(app):
             patch("aiohttp.ClientSession.ws_connect") as connect, \
             patch("ddm.app.SuperChatSnapshot", Snapshot), \
             patch.object(MainWindow, "refresh_status"), patch.object(MainWindow, "refresh_stats"):
-        window = MainWindow([], [], layout_id="1x1", state={"plugins_enabled": []})
+        window = MainWindow([], [], layout_id="1x1", state={"plugins_enabled": [],
+                            "settings": {"close_behavior": "exit", "auto_update": False}})
         try:
             client = window._ensure_danmaku_client("123")
             assert started.wait(1)
@@ -1265,9 +1288,11 @@ def main():
         check_quick_pacing_close(app)
         return
     if main_window_only:
-        check_routing(app)
-        check_settings(app)
-        check_cancel(app)
+        # The plugin catalog timer is independent of the app update setting.
+        with patch.object(MainWindow, "_check_startup_plugins"):
+            check_routing(app)
+            check_settings(app)
+            check_cancel(app)
         print('PASS: isolated main-window routing, settings and connection cancellation')
         return
     check_quick_surface_recovery(app)

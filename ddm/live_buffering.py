@@ -32,6 +32,22 @@ class RefillWatch:
         self.end = None
         self.idle_ticks = self.IDLE_TICKS
 
+    BILI_IDLE_TICKS = 4
+
+    def bili_wait_limit(self, default, end):
+        """During a cache pause, distinguish a growing buffer from a stale snapshot."""
+        if not isinstance(end, (int, float)) or not math.isfinite(end):
+            self.reset()
+            return default
+        if self.end is None:
+            self.idle_ticks = 1
+        elif end > self.end:
+            self.idle_ticks = 0
+        else:
+            self.idle_ticks += 1
+        self.end = end
+        return self.BILI_IDLE_TICKS if self.idle_ticks >= self.BILI_IDLE_TICKS else self.MAX_REFILL_TICKS
+
     def wait_limit(self, default, end):
         if not isinstance(end, (int, float)) or not math.isfinite(end):
             self.reset()

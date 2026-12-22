@@ -6,6 +6,7 @@ import tempfile
 from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ddm import online
+from ddm.download_progress import DownloadSample, progress_text
 
 
 class Response:
@@ -81,7 +82,113 @@ def real_redirect_retry():
         worker.join(timeout=5)
 
 
+def app_mirror_checks():
+    payload = b'1234567890'
+    name = 'DDMonitorCE-v1.1.4-exe.zip'
+    github = f'https://github.com/{online.APP_REPOSITORY}/releases/download/v1.1.4/'
+    gateway = 'https://ddmonitor.top/dl/'
+    cdn = 'https://edge.ctcontents.com/file?temporary=not-for-logs'
+    offer = dict(url=github + name, name=name, size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+
+    def redirect(url=cdn):
+        response = Response([])
+        response.status_code = 307
+        response.headers = {'Location': url}
+        return response
+
+    def mirror(data, start=0):
+        response = Response([data])
+        response.status_code = 206 if start else 200
+        response.headers = {'Content-Length': str(len(data))}
+        if start:
+            response.headers['Content-Range'] = f'bytes {start}-9/10'
+        return response
+
+    with tempfile.TemporaryDirectory() as directory, patch.object(online.time, 'sleep'):
+        target = Path(directory) / 'app.zip'
+        client = Mock()
+
+        def fetch(responses, asset=offer, **options):
+            client.reset_mock()
+            client.get.side_effect = responses
+            online.download(asset, target, client, **options)
+            assert target.read_bytes() == payload
+            assert not target.with_suffix('.zip.part').exists()
+            return [c.args[0] for c in client.get.call_args_list]
+
+        assert fetch([Response([payload])]) == [offer['url']]
+        for filename in (name, 'DDMonitorCE-v1.1.3-r0-to-v1.1.4-r0-delta.zip'):
+            asset = dict(offer, url=github + filename, name=filename)
+            for error in (online.requests.ConnectTimeout(), online.requests.HTTPError()):
+                assert fetch([error, redirect(), mirror(payload)], asset) == [
+                    asset['url'], gateway + filename, cdn]
+        assert fetch([Response([b'bad']), redirect(), mirror(payload)])[-1] == cdn
+        interrupted = Response([payload[:4]], failure=online.requests.ConnectionError())
+        assert fetch([interrupted, redirect(), mirror(payload[4:], 4)])[-1] == cdn
+        assert client.get.call_args.kwargs['headers']['Range'] == 'bytes=4-'
+
+        clock = [0.]
+
+        def slow():
+            yield payload[:2]
+            clock[0] += 10
+            yield payload[2:4]
+            yield payload[4:]
+
+        with patch('ddm.verified_download.time.monotonic', side_effect=lambda: clock[0]):
+            primary, other = Response(slow()), mirror(payload[4:], 4)
+            states = []
+            sample = DownloadSample(lambda: clock[0], report=states.append)
+            assert fetch([primary, redirect(), other], progress=sample) == [offer['url'], gateway + name, cdn]
+            assert states[0]['source'] == 'GitHub'
+            switched = next(state for state in states if state['source'] == '城通')
+            assert switched['received'] == 4 and switched['speed'] == 0 and '城通' in progress_text(switched)
+            assert client.get.call_args.kwargs['headers']['Range'] == 'bytes=4-'
+            assert primary.closed and other.closed
+            missing_mapping = Response([])
+            missing_mapping.status_code = 404
+            for missing in (missing_mapping, online.requests.HTTPError(), redirect(offer['url']),
+                            redirect('https://edge.ctfile.com.invalid/file'), redirect('http://edge.ctfile.com/file')):
+                assert fetch([Response(slow()), missing]) == [offer['url'], gateway + name]
+            html = mirror(b'not a zip!')
+            html.headers['Content-Type'] = 'text/html'
+            for invalid in (html, mirror(b'wrong', 5), mirror(b'short')):
+                assert fetch([Response(slow()), redirect(), invalid])[-1] == cdn
+                assert invalid.closed
+            assert fetch([Response(slow()), redirect(), mirror(payload)])[-1] == cdn
+            assert fetch([Response(slow()), redirect(), mirror(b'x'*6, 4), Response([payload])])[-1] == offer['url']
+            plugin = offer['url'].replace(online.APP_REPOSITORY, online.PLUGIN_REPOSITORY)
+            assert fetch([Response(slow())], dict(offer, url=plugin)) == [plugin]
+
+            def fast():
+                clock[0] += 10
+                yield b'a' * (512 * 1024 * 10)
+                yield b'!'
+            data = b'a' * (512 * 1024 * 10) + b'!'
+            client.reset_mock()
+            client.get.side_effect = [Response(fast())]
+            online.download(dict(offer, size=len(data), sha256=hashlib.sha256(data).hexdigest()), target, client)
+            assert target.read_bytes() == data and client.get.call_count == 1
+            target.write_bytes(payload)
+            deadline = clock[0] + 10
+            expect_error(InterruptedError, lambda: fetch([Response(slow())], cancelled=lambda: clock[0] >= deadline))
+            assert client.get.call_count == 1
+
+        def gateway_cancel():
+            return client.get.call_count == 2
+
+        expect_error(InterruptedError, lambda: fetch([online.requests.Timeout(), redirect()], cancelled=gateway_cancel))
+        assert client.get.call_count == 2
+        expect_error(ValueError, lambda: fetch([Response([b'bad']), redirect(), mirror(b'x'*10), Response([b'bad'])]))
+        assert not target.with_suffix('.zip.part').exists() and target.read_bytes() == payload
+        failed = online.requests.ConnectionError()
+        expect_error(online.requests.ConnectionError, lambda: fetch([failed, failed, failed, failed]))
+        assert client.get.call_count == 4
+        assert target.read_bytes() == payload and not target.with_suffix('.zip.part').exists()
+
+
 def main():
+    app_mirror_checks()
     payload = b'verified release bytes'
     with tempfile.TemporaryDirectory(prefix='ddm-download-retry-') as directory, \
             patch.object(online.time, 'sleep', return_value=None):
@@ -133,6 +240,7 @@ def main():
             expect_error(InterruptedError, lambda: online.download(offer, target, client, cancelled=lambda: True))
             client.get.assert_not_called()
     real_redirect_retry()
+    print('PASS: app ZIP mirror failover, slow recovery, range validation, cancellation and source progress')
     print('PASS: app/plugin SSL and timeout retry, fresh redirect, interrupted stream restart, bounded failure, integrity and cancellable delay')
 
 

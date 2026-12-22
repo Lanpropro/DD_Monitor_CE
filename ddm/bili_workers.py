@@ -25,6 +25,7 @@ class StreamResolver(QThread):
         self.room_id = str(room_id)
         self.quality = quality
         self.source_offset = source_offset
+        self.avoid_host = ""
         self.platform = platform
         self.preview = preview
         self.playback_session = None
@@ -154,7 +155,7 @@ class StreamResolver(QThread):
             elif self.room_id.isdigit():
                 url, current, profile, headers = api.play_url(
                     self.room_id, self.quality, cancelled=self.is_cancelled,
-                    source_offset=self.source_offset, codec=self.codec,
+                    source_offset=self.source_offset, codec=self.codec, avoid_host=self.avoid_host,
                     allow_codec_fallback=not self.strict_codec)
             else:
                 raise ValueError("请启用对应的平台插件并重启")
@@ -184,7 +185,7 @@ class StreamResolver(QThread):
                     return
                 url, current, profile, headers = api.play_url(
                     self.room_id, self.quality, cancelled=self.is_cancelled,
-                    source_offset=self.source_offset, codec="avc")
+                    source_offset=self.source_offset, codec="avc", avoid_host=self.avoid_host)
                 if self._cancelled:
                     return
                 try:

@@ -18,7 +18,8 @@ from PySide6.QtWidgets import QApplication
 
 from .live_diagnostics import LiveDiagnostics, SPECIALTIES
 
-TIMED_MODES = ('playback', 'sidebar-performance', 'danmaku-float', *SPECIALTIES)
+WINDOW_DRAG_MODES = ('main-window-drag', 'main-window-drag-maximized')
+TIMED_MODES = ('playback', 'sidebar-performance', 'danmaku-float', 'main-window-observe', *WINDOW_DRAG_MODES, *SPECIALTIES)
 
 
 def folder_snapshot(sidebar):
@@ -214,12 +215,19 @@ class DiagnosticEndpoint(QObject):
                 return
             keys = {'protocol', 'mode'}
             seconds = 60
+            first_slot = None
+            if isinstance(request, dict) and request.get('mode') == 'playback' and 'first_slot' in request:
+                keys.add('first_slot')
+                first_slot = request['first_slot']
+                if type(first_slot) is not int or not 1 <= first_slot <= len(self.window.wall.tiles):
+                    raise ValueError('invalid-request')
             if isinstance(request, dict) and request.get('mode') in TIMED_MODES and 'seconds' in request:
                 keys.add('seconds')
                 seconds = request['seconds']
             if (not isinstance(request, dict) or type(request.get('protocol')) is not int or request['protocol'] != 1
                     or request.get('mode') not in ('folders', 'drag', 'dock-hover', *TIMED_MODES)
-                    or set(request) != keys or type(seconds) is not int or not 1 <= seconds <= 60):
+                    or set(request) != keys or type(seconds) is not int or not 1 <= seconds <= 60
+                    or request.get('mode') in WINDOW_DRAG_MODES and seconds not in (4, 8, 12, 16, 20)):
                 raise ValueError('invalid-request')
         except (ValueError, TypeError):
             self.send(socket, dict(status='error', reason='invalid-request'))
@@ -248,7 +256,7 @@ class DiagnosticEndpoint(QObject):
                 records.append(record)
             logger.warning(json.dumps(record, ensure_ascii=False))
         def done(reason):
-            if self.active is None:
+            if self.active is None or self.active['identity'] != identity:
                 return
             emit('capture-ended', reason=reason)
             self.release()
@@ -264,13 +272,18 @@ class DiagnosticEndpoint(QObject):
             else:
                 if request['mode'] == 'playback':
                     from .playback_capture import PlaybackCapture
-                    observer = PlaybackCapture(self.window, emit, done, seconds=seconds)
+                    observer = PlaybackCapture(self.window, emit, done, seconds=seconds, first_slot=first_slot)
                 elif request['mode'] == 'danmaku-float':
                     from .danmaku_float_diagnostics import DanmakuFloatTrace
                     observer = DanmakuFloatTrace(self.window, emit, done, seconds)
                 elif request['mode'] == 'dock-hover':
                     from .dock_hover_diagnostics import DockHoverTrace
                     observer = DockHoverTrace(self.window, emit, done)
+                elif request['mode'] in ('main-window-observe', *WINDOW_DRAG_MODES):
+                    from .main_window_diagnostics import MainWindowTrace
+                    observer = MainWindowTrace(self.window, emit, done, seconds,
+                                               drive=request['mode'] in WINDOW_DRAG_MODES,
+                                               from_maximized=request['mode'] == 'main-window-drag-maximized')
                 elif request['mode'] == 'sidebar-performance':
                     from .sidebar_performance import SidebarPerformance
                     observer = SidebarPerformance(self.window, emit, done, seconds)
@@ -284,7 +297,11 @@ class DiagnosticEndpoint(QObject):
                                       root=self.root, timeout_seconds=seconds))
         except Exception as error:
             emit('capture-error', error_type=type(error).__name__)
-            done('capture-error')
+            if request['mode'] in WINDOW_DRAG_MODES and str(error) in (
+                    'normal-idle-window-required', 'maximized-idle-window-required', 'two-screens-required'):
+                done(str(error))
+            else:
+                done('capture-error')
 
     def read_host_request(self, socket, request):
         from .host_mcp import dispatch

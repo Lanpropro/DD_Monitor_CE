@@ -718,7 +718,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         catalogs = {'101': [charge], '102': []}
         with patch.object(bili_api, 'get_emoticons', side_effect=lambda room, **kw: catalogs[room]) as get, \
                 patch.object(bili_api, 'send_danmaku') as send, \
-                patch.object(composer, '_start_request', side_effect=lambda worker: worker.run()):
+                patch.object(composer._request_pool, 'start', side_effect=lambda run: run()):
             self.window.resize(1020, 700)
             self.window.show()
             APP.processEvents()
@@ -860,7 +860,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
             response.json.return_value = payload
             with patch.object(bili_api, '_sending_room_id', return_value='101'), \
                     patch.object(bili_api.requests, 'post', return_value=response) as post, \
-                    patch.object(composer, '_start_request', side_effect=lambda worker: worker.run()):
+                    patch.object(composer._request_pool, 'start', side_effect=lambda run: run()):
                 composer.send_text()
                 APP.processEvents()
                 post.assert_called_once()

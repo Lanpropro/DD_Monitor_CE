@@ -3,7 +3,7 @@ from PySide6.QtCore import QElapsedTimer, QEvent, QObject, QPointF, QRectF, QSiz
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QCheckBox, QHBoxLayout, QSizePolicy, QWidget
 
-from .. import motion, theme
+from .. import motion_profile, motion, theme
 
 
 class ToggleSwitch(QCheckBox):
@@ -20,7 +20,7 @@ class ToggleSwitch(QCheckBox):
         self._pointer_focus = False
         self._transition = QVariantAnimation(self)
         self._transition.setDuration(motion.SWITCH_TRANSITION_MS)
-        self._transition.setEasingCurve(motion.SWITCH_TRANSITION_EASING)
+        self._transition.setEasingCurve(motion_profile.curve('switch', motion.SWITCH_TRANSITION_EASING))
         self._transition.valueChanged.connect(self._set_position)
         self.toggled.connect(self._retarget)
         theme.signals().changed.connect(self.update)
@@ -120,6 +120,7 @@ class SegmentMotion(QObject):
     def __init__(self, surface, items, selected, choose):
         super().__init__(surface)
         self.surface = surface
+        self._spring = motion_profile.spring('segment')
         self.items = items
         self.selected = selected
         self.choose = choose
@@ -186,8 +187,8 @@ class SegmentMotion(QObject):
             self.finish()
             return
         elapsed = self._frame_clock.restart() / 1000
-        x, vx = motion.spring_step(self.rect.x(), self._velocity[0], self._target.x(), elapsed)
-        width, vw = motion.spring_step(self.rect.width(), self._velocity[1], self._target.width(), elapsed)
+        x, vx = motion.spring_step(self.rect.x(), self._velocity[0], self._target.x(), elapsed, **self._spring)
+        width, vw = motion.spring_step(self.rect.width(), self._velocity[1], self._target.width(), elapsed, **self._spring)
         if (abs(x - self._target.x()) + abs(width - self._target.width()) < .08
                 and abs(vx) + abs(vw) < .8):
             self.finish()
