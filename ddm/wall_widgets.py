@@ -20,6 +20,7 @@ from .wall_layout import WallLayout
 from .window_dpi import display_change_pending
 from .wall_presentation import WallPresentation
 from .wall_snap_grid import WallSnapGrid
+from .wall_room_link import handle_room_link
 
 
 from .wall_geometry import (best_columns)
@@ -52,6 +53,7 @@ class WallGrid(QWidget):
         self.presentation_control = WallPresentation(self)
         self.layout_control = WallLayout(self)
         self.snap_grid = WallSnapGrid(self, snap_grid_auto_portraits)
+        self.link_requests = {}
         self.control_bar_occlusion = (ChildPanelOcclusion(self)
                                       if sys.platform == 'win32' and QApplication.platformName() == 'windows' else None)
         self._prepare_room = prepare_room
@@ -199,6 +201,7 @@ class WallGrid(QWidget):
         if layout_id == self.layout_id and self.free_page is page:
             return
         self._free_wheel_steps.clear()
+        self.link_requests.clear()
         self.snap_grid.cancel_pending_drops()
         self.snap_grid.hide_drag_guide()
         self.pane_danmaku.return_all_floating()
@@ -632,12 +635,11 @@ class WallGrid(QWidget):
             return handle_follow_drop(self, event)
         if self.snap_grid.can_drop(event.mimeData(), event.position().toPoint()):
             event.acceptProposedAction()
-        else:
+        elif not handle_room_link(self, event):
             event.ignore()
 
     def dragLeaveEvent(self, event):
-        if self.free_page:
-            self.snap_grid.hide_drag_guide()
+        self.snap_grid.hide_drag_guide()
         super().dragLeaveEvent(event)
 
     def dropEvent(self, event):
@@ -645,7 +647,7 @@ class WallGrid(QWidget):
             return handle_follow_drop(self, event, commit=True)
         if self.snap_grid.drop(event.mimeData(), event.position().toPoint()):
             event.acceptProposedAction()
-        else:
+        elif not handle_room_link(self, event, commit=True):
             event.ignore()
 
     def contextMenuEvent(self, event):

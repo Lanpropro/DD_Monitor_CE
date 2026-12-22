@@ -843,7 +843,8 @@ class MainWindow(QMainWindow):
                                         (("display_room_id",) if room.get("display_room_id") else ()) +
                                         (("anchor_uid", "sec_uid", "follow_account_ref", "resolved_room_id", "face")
                                          if room.get("platform") == "douyin" else ()))}
-                for room in self.sidebar.rooms() if ":" in str(room.get("room_id") or "")
+                for room in [tile.room for tile in self.wall.tiles if not tile.property('pictureInPictureTemporary')]
+                + self.sidebar.rooms() if ":" in str(room.get("room_id") or "")
             },
             # 空格子也要存，下次打开还是原来的布局
             "wall": [
