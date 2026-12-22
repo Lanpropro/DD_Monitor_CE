@@ -278,14 +278,14 @@ class MainWindow(QMainWindow):
         # 侧栏和画面墙总共只有一份，方向切换时**重新摆放**它们。
         # 注意：不要「构建期就造好两套排布」——Qt 里 addWidget 会把控件从旧布局
         # 里移走，两套都挂同一个控件的结果是它只留在最后那一套里。
-        root = QWidget()
+        root = QWidget(self)
         root.setObjectName("Root")
         self._root_layout = QHBoxLayout(root)
         self._root_layout.setContentsMargins(0, 0, 0, 0)
         self._root_layout.setSpacing(0)
 
         self.sidebar = Sidebar(
-            rooms,
+            rooms, parent=root,
             card_mode=bool(self.settings.get("sidebar_card_mode", True)),
             auto_compact=bool(self.settings.get("sidebar_auto_compact", True)),
             compact_threshold=int(self.settings.get("sidebar_compact_threshold", 18)),
@@ -295,7 +295,8 @@ class MainWindow(QMainWindow):
         self.sidebar.navigation.monitor_menu.read_rows = self.capture_control.monitor_rows
         self.sidebar.navigation.monitor_menu.settingsRequested.connect(lambda: self.open_settings('streamer_defaults'))
 
-        self.empty_hint = QLabel(EMPTY_HINT)
+        self._content = QWidget(root)
+        self.empty_hint = QLabel(EMPTY_HINT, self._content)
         self.empty_hint.setObjectName("EmptyHint")
         self.empty_hint.setAlignment(Qt.AlignCenter)
         # 没有显式墙面房间时，墙面应从空位开始；关注列表不等于已上墙房间。
@@ -305,7 +306,7 @@ class MainWindow(QMainWindow):
         self.wall = WallGrid(
             [self.room_placement.prepare_wall_entry(room) for room in (wall_rooms or ())],
             layout_id if layout_id and layout_id != "auto"
-            else self._saved_layout("landscape"), prepare_room=self._prepare_room,
+            else self._saved_layout("landscape"), parent=self._content, prepare_room=self._prepare_room,
             room_danmaku_switches=config_module.room_danmaku_switches(self.state),
             free_layouts=self.layout_presets.free,
             corner_ratios=ui.get("corner_ratios"),
@@ -316,7 +317,6 @@ class MainWindow(QMainWindow):
         self._wall_control_hover = WallControlHover(self.wall)
 
         #: 画面墙那一块（画面墙 + 空态提示），横竖两套排布共用它
-        self._content = QWidget()
         content_layout = QVBoxLayout(self._content)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(0)
@@ -1848,6 +1848,10 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         QTimer.singleShot(0, window, window.open_guide)
     from .legacy_cleanup import start_legacy_cleanup
     start_legacy_cleanup(config_module.REPO)
+    # 首窗显示后在后台准备拼音词典，避免第一次输入拼音时同步加载。
+    from importlib import import_module
+    from threading import Thread
+    Thread(target=import_module, args=('pypinyin',), name='pinyin-warmup').start()
     if not guide_accept and not os.environ.get("DDM_NO_SAVE"):
         def announce():
             if window.guide is not None:

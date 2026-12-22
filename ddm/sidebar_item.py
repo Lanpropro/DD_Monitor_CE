@@ -78,19 +78,18 @@ class NavItem(QFrame):
         self._layout.setContentsMargins(8, 6, 10, 6)
         self._layout.setSpacing(10)
 
-        self.check = NavSelectionCheck(self)
+        self.thumb = NavThumb(self)
+        self.check = NavSelectionCheck(self.thumb)
         self.check.setObjectName("NavCheck")
         self.check.setFixedSize(28, 28)
         self.check.setAccessibleName("选择直播间")
         self.check.setVisible(False)
         self.check.clicked.connect(lambda: self.checkedChanged.emit())
 
-        self.thumb = NavThumb(self)
         from .images import load_room_banner
         from .room_artwork import supports_banner
         if supports_banner(room):
             self.thumb.set_banner(load_room_banner(str(room.get('room_id', ''))))
-        self.check.setParent(self.thumb)
         self._layout.addWidget(self.thumb, 1)
 
         # 收起关注栏时不再有文字徽标，用头像右下角的小圆点提示正在直播。
@@ -104,17 +103,17 @@ class NavItem(QFrame):
         self.live_dot.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.live_dot.setVisible(False)
 
-        self.name_label = ElidedLabel(room.get("uname") or room.get("room_id", ""))
+        self.name_label = ElidedLabel(room.get("uname") or room.get("room_id", ""), self.thumb)
         self.name_label.setObjectName("NavName")
         self.name_label.setProperty("cardMode", True)
-        self.sub = ElidedLabel(self._subtitle())
+        self.sub = ElidedLabel(self._subtitle(), self.thumb)
         self.sub.setObjectName("NavSub")
         self.sub.setProperty("cardMode", True)
         _ignore_mouse(self.name_label)
         _allow_shrink(self.name_label)
         _ignore_mouse(self.sub)
         _allow_shrink(self.sub)
-        self.badge = QLabel(self._live_text())
+        self.badge = QLabel(self._live_text(), self.thumb)
         if (not self._awaiting_room() and room.get("platform") in ("huya", "douyu", "douyin", "twitch", "youtube")
                 and not room.get("live_known", True)):
             self.badge.setText("待刷新")
@@ -123,7 +122,7 @@ class NavItem(QFrame):
         platform = room_platform(room)
         labels = {"huya": "虎牙", "douyu": "斗鱼", "douyin": "抖音", "twitch": "Twitch", "youtube": "YouTube", "chzzk": "CHZZK"}
         label = "B站" if str(room.get("room_id", "")).isdigit() else labels.get(platform, platform)
-        self.platform_badge = QLabel()
+        self.platform_badge = QLabel(self)
         self.platform_badge.icon = platform_icon(platform)
         self._branded_avatar = None
         self._badge_from_avatar = False

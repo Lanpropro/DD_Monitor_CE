@@ -31,8 +31,12 @@ class TopLevelShows(QObject):
         self.widgets = []
         self.frames = []
         self.native_sizes = []
+        self.reparented = []
 
     def eventFilter(self, watched, event):
+        if (event.type() == QEvent.ParentChange and isinstance(watched, QWidget)
+                and watched.objectName() in ('Root', 'NavName', 'NavPlatformBadge', 'NavCheck')):
+            self.reparented.append(watched.objectName())
         if isinstance(watched, QWidget) and event.type() == QEvent.Show and watched.isWindow():
             self.widgets.append((type(watched).__name__, watched.objectName()))
         if isinstance(watched, MainWindow) and event.type() == QEvent.Paint:
@@ -82,6 +86,23 @@ class StartupWindowsTests(unittest.TestCase):
             sidebar.close()
             sidebar.deleteLater()
             self.app.processEvents()
+
+    def test_startup_builds_follow_rows_under_their_final_parents(self):
+        rooms = [{'room_id': str(index), 'uname': 'Test'} for index in range(101, 121)]
+        window = MainWindow(rooms, rooms[:4], layout_id='2x2', state={
+            'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
+        self.addCleanup(window.close)
+        self.assertEqual(self.shows.reparented, [])
+        sidebar = window.sidebar
+        self.assertIs(sidebar.parentWidget(), window.centralWidget())
+        self.assertIs(sidebar.list_box.parentWidget(), sidebar.scroll.viewport())
+        self.assertEqual(len(sidebar._items), len(rooms))
+        for item in sidebar._items:
+            self.assertIs(item.check.parentWidget(), item.thumb)
+            self.assertIs(item.platform_badge.parentWidget(), item)
+            for label in (item.name_label, item.sub, item.badge):
+                self.assertIs(label.parentWidget(), item.thumb)
+        self.assertFalse(sidebar.card_mode)
 
     def test_settings_warmup_starts_before_first_paint_without_showing_a_window(self):
         with patch.dict(os.environ, DDM_SETTINGS_PROCESS='1'), patch('ddm.settings_process.SettingsProcess.warm') as warm:

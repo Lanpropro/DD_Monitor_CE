@@ -20,6 +20,9 @@ from ddm.search import _pinyin_keys, matches_query, matches_text
 
 
 def check_shared_queries():
+    assert 'pypinyin' not in sys.modules, 'Opening the app should not load pinyin dictionaries'
+    assert matches_text('主播', '播') and not matches_text('ABC', 'xyz')
+    assert 'pypinyin' not in sys.modules
     text = '字幕工具 42 Example 小明'
     for query in ('', '   ', '字幕', 'zimu', 'ZM', 'xiaoming', 'XM', '42', 'EXAMPLE',
                   'zm 42 example xm', 'xiao ming'):
