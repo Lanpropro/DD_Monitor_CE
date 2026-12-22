@@ -103,6 +103,27 @@ class SidebarPresentationTests(unittest.TestCase):
         navigation.restore_order(['pip', 'clear', 'layout'])
         self.assertEqual(retained, [navigation.bottom.itemAt(index) for index in range(navigation.bottom.count())])
 
+    def test_collapsed_avatar_rebuilds_from_source_at_display_scale(self):
+        room, = self.sidebar._items
+        room.set_compact(True)
+        avatar = room.thumb.face
+        source = QPixmap(128, 128)
+        source.fill(Qt.red)
+        room.thumb.set_face(source)
+        # QLabel.pixmap() resamples for the actual screen even when the widget DPR is mocked.
+        with patch.object(avatar, 'devicePixelRatioF') as scale, patch.object(module.QLabel, 'setPixmap') as draw:
+            for ratio in (1.5, 2.0, 1.0):
+                scale.return_value = ratio
+                draw.reset_mock()
+                self.app.sendEvent(avatar, QEvent(QEvent.DevicePixelRatioChange))
+                draw.assert_called_once()
+                pixmap, = draw.call_args.args
+                self.assertEqual(avatar.size(), QSize(32, 32))
+                self.assertEqual(pixmap.width(), round(32 * ratio))
+                self.assertEqual(pixmap.devicePixelRatio(), ratio)
+                self.assertEqual(pixmap.toImage().pixelColor(0, 0).alpha(), 0)
+                self.assertEqual(room.thumb.face_pixmap().cacheKey(), source.cacheKey())
+
     def test_follow_avatar_ring_tracks_recording_off_wall_in_cards_and_strip(self):
         sidebar = self.sidebar
         room, = sidebar._items
