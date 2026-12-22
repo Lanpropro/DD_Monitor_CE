@@ -56,6 +56,11 @@ def brightest_text(image, tile):
                for x in range(left, min(image.width(), left + width)))
 
 
+def foreground_handle():
+    # A non-input desktop can have no foreground window. Still compare before/after.
+    return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+
+
 def check_screen_surfaces(app, window, layer, players):
     target = window.wall.tiles[0]
     handles = {tile: int(tile.video.winId()) for tile in window.wall.tiles}
@@ -111,7 +116,7 @@ def check_screen_surfaces(app, window, layer, players):
             assert not image.isNull(), "Restored Quick surface must render"
             pixel = image.pixelColor(image.width() * 3 // 4, image.height() * 3 // 4)
             assert pixel.alpha() == 0, "Empty Quick surface must remain transparent"
-            if int(ctypes.windll.user32.GetForegroundWindow()) == main_handle:
+            if foreground_handle() == main_handle:
                 desktop = capture(target)
                 pixel = desktop.pixelColor(desktop.width() * 3 // 4, desktop.height() // 2)
                 assert pixel.blue() > 180 and pixel.red() < 50, \
@@ -127,7 +132,7 @@ def check_screen_surfaces(app, window, layer, players):
 
 
 def check_native_occlusion(app, owner, layer):
-    foreground = int(ctypes.windll.user32.GetForegroundWindow())
+    foreground = foreground_handle()
     origin = layer.parent.mapToGlobal(QPoint())
     dialog = QDialog(owner)
     notice = QWidget(owner, Qt.Tool | Qt.WindowDoesNotAcceptFocus)
@@ -149,7 +154,7 @@ def check_native_occlusion(app, owner, layer):
             widget.hide()
             settle(app)
             assert layer.window.mask().contains(moved), 'Closing UI must restore danmaku'
-        assert int(ctypes.windll.user32.GetForegroundWindow()) == foreground, 'Background check stole focus'
+        assert foreground_handle() == foreground, 'Background check stole focus'
     finally:
         dialog.close()
         notice.close()
@@ -530,13 +535,13 @@ def main():
             for tile in window.wall.tiles:
                 tile.video_danmaku.set_paused(True)
             settle(app, 0.2)
-            is_foreground = int(user32.GetForegroundWindow()) == int(window.winId())
+            is_foreground = foreground_handle() == int(window.winId())
             print("exposed=", layer.window.isExposed(),
                   "api=", layer.window.rendererInterface().graphicsApi().name,
                   "alpha_buffer=", layer.window.format().alphaBufferSize(),
                   "clear_color=", layer.window.color().getRgb(),
                   "provider_keys=", list(layer.images.images),
-                  "foreground=", hex(int(user32.GetForegroundWindow())),
+                  "foreground=", hex(foreground_handle()),
                   "main_hwnd=", hex(int(window.winId())),
                   "items=", len(layer.items), "groups=", len(layer.groups))
             for record in layer.items.values():

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget, QWidgetAction
 )
 
-from . import layouts, motion, theme
+from . import motion_profile, layouts, motion, theme
 from .auto_quality import AUTO_QUALITY, OVERSEAS_PLATFORMS
 from .bili_intimacy_bar import IntimacyBar
 from .config import (
@@ -170,8 +170,8 @@ class Tile(QFrame):
         self._bar_progress = 0.0
         self._bar_target = 0.0
         self._bar_animation = QVariantAnimation(self)
-        self._bar_animation.setDuration(180)
-        self._bar_animation.setEasingCurve(QEasingCurve.OutCubic)
+        self._bar_animation.setDuration(motion_profile.value('bar'))
+        self._bar_animation.setEasingCurve(motion_profile.curve('bar', QEasingCurve.OutCubic))
         self._bar_animation.valueChanged.connect(self._slide_fullscreen_bar)
         self._bar_clock = QTimer(self)
         self._bar_clock.setTimerType(Qt.PreciseTimer)
@@ -887,6 +887,10 @@ class Tile(QFrame):
                        self.time_badge, self.controls,
                        self.intimacy_bar,
                        self.spinner, self.pause_overlay):
+            # These overlays acquire their own HWND on first show, above native video.
+            if widget.isHidden() and widget in (self.title_badge, self.time_badge,
+                                                self.spinner, self.pause_overlay):
+                continue
             if not widget.testAttribute(Qt.WA_NativeWindow):
                 widget.setAttribute(Qt.WA_NativeWindow, True)
             elif restoring_peer and widget.isHidden() and widget.internalWinId():

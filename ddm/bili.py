@@ -576,7 +576,8 @@ def guard_viewing_message(room_id: str, *, cancelled=None) -> str:
 
 def play_url(room_id: str, quality: int = 250,
              cancelled=None, source_offset: int = 0,
-             codec: str = "avc", allow_codec_fallback: bool = True) -> tuple[str, int, str, dict]:
+             codec: str = "avc", allow_codec_fallback: bool = True,
+             avoid_host: str = "") -> tuple[str, int, str, dict]:
     """取可播放的 http 流地址，附带接口实际给到的画质。
 
     优先用尊重画质的 app-room 接口（App UA、不带 Referer 拉流）。
@@ -598,6 +599,23 @@ def play_url(room_id: str, quality: int = 250,
     def _cancelled() -> bool:
         return bool(cancelled is not None and cancelled())
 
+    def candidates(groups):
+        # Keep normal requests lazy. On reconnect, rank only this response's fresh
+        # URLs, keeping the requested quality ahead of a change of CDN.
+        pending = []
+        quality_order = {quality: 0}
+        for urls, current, profile in groups:
+            # Preserve the API's fallback tiers if the requested one isn't available.
+            quality_order.setdefault(current, len(quality_order))
+            offset = source_offset % len(urls) if urls else 0
+            for url in urls[offset:] + urls[:offset]:
+                if not avoid_host:
+                    yield url, current, profile
+                else:
+                    pending.append((url, current, profile))
+        yield from sorted(pending, key=lambda item: (
+            quality_order[item[1]], urllib.parse.urlsplit(item[0]).hostname == avoid_host))
+
     sources = [(_app_play_urls, STREAM_APP)]
     if codec not in HLS_ONLY_CODECS:
         sources.append((_web_play_urls, STREAM_WEB))
@@ -609,21 +627,19 @@ def play_url(room_id: str, quality: int = 250,
             raise Cancelled()
         policy.check("live-cdn")
         try:
-            for urls, current, profile in source(room_id, quality, codec):
-                offset = source_offset % len(urls) if urls else 0
-                for url in urls[offset:] + urls[:offset]:
+            for url, current, profile in candidates(source(room_id, quality, codec)):
+                if _cancelled():
+                    raise Cancelled()
+                available = _fetchable(url, headers)
+                probed = True
+                if available is not None:
+                    all_gone = False
+                if available:
                     if _cancelled():
                         raise Cancelled()
-                    available = _fetchable(url, headers)
-                    probed = True
-                    if available is not None:
-                        all_gone = False
-                    if available:
-                        if _cancelled():
-                            raise Cancelled()
-                        print(f"[取流] {room_id} 通道={profile} 请求画质={quality} 实际给到={current}",
-                              file=sys.stderr, flush=True)
-                        return url, current, profile, dict(headers)
+                    print(f"[取流] {room_id} 通道={profile} 请求画质={quality} 实际给到={current}",
+                          file=sys.stderr, flush=True)
+                    return url, current, profile, dict(headers)
         except (Cancelled, RequestPaused):
             raise
         except CodecUnavailable:
@@ -634,7 +650,7 @@ def play_url(room_id: str, quality: int = 250,
             print(f"[取流] {room_id} 未提供 {codec.upper()}，改用 H.264",
                   file=sys.stderr, flush=True)
             return play_url(room_id, quality, cancelled=cancelled,
-                            source_offset=source_offset, codec="avc")
+                            source_offset=source_offset, codec="avc", avoid_host=avoid_host)
         except Exception as error:  # noqa: BLE001
             all_gone = False
             errors.append(f"{source.__name__}: {error}")

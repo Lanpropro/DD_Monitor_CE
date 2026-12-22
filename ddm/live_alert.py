@@ -2,7 +2,7 @@
 from PySide6.QtCore import QPointF, QRectF, QTimer, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
-from . import theme
+from . import motion_profile, theme
 from .corner_geometry import continuous_path
 from .widget_support import NAV_ITEM_HEIGHT
 
@@ -15,10 +15,10 @@ class LiveAlert(QWidget):
     整块透明、不参与鼠标事件。
     """
 
-    DROP_MS = 460             # 水滴下落
-    POP_MS = 340              # 砸中：涟漪扩散 + 气泡弹出来
-    HOLD_MS = 2000            # 气泡停留
-    FADE_MS = 320             # 气泡淡出
+    DROP_MS = motion_profile.value('alert', 'drop')             # 水滴下落
+    POP_MS = motion_profile.value('alert', 'pop')              # 砸中：涟漪扩散 + 气泡弹出来
+    HOLD_MS = motion_profile.value('alert', 'hold')            # 气泡停留
+    FADE_MS = motion_profile.value('alert', 'fade')             # 气泡淡出
     TOTAL_MS = DROP_MS + POP_MS + HOLD_MS + FADE_MS
     DROP_RADIUS = 4.8         # 水滴圆底的半径（整颗水滴落下时约 20px 高）
     FALL_FROM = 42            # 水滴从徽标上方多高处开始落

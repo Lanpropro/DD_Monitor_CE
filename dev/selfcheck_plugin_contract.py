@@ -34,6 +34,23 @@ plugin = Demo()
 
 
 class PluginContractTests(unittest.TestCase):
+    def test_caption_editor_receives_only_current_interpreter_model_paths(self):
+        settings = dict(setup_directory="D:/models", api_key_dpapi="private",
+                        options=dict(model_dir="D:/asr", python="D:/runtime", local_model="D:/mt.gguf",
+                                     local_server="D:/llama-server.exe", endpoint="private", model="api"))
+        manager = SimpleNamespace(plugin_settings={"live_translate": settings}, _unloaded=False, _contexts=set())
+        editor = api.PluginContext(manager, "ddcut_replay")
+        self.assertEqual(api.PluginContext(manager, "demo").live_translation_model_paths(), {})
+        paths = editor.live_translation_model_paths()
+        self.assertEqual(paths, dict(setup_directory="D:/models", model_dir="D:/asr", python="D:/runtime",
+                                     local_model="D:/mt.gguf", local_server="D:/llama-server.exe"))
+        paths["python"] = "other"
+        self.assertEqual(settings["options"]["python"], "D:/runtime")
+        settings["options"] = {"model_dir": " D:/new ", "python": [], "local_server": "bad\x00path"}
+        self.assertEqual(editor.live_translation_model_paths(), dict(setup_directory="D:/models", model_dir="D:/new"))
+        editor._active = False
+        self.assertEqual(editor.live_translation_model_paths(), {})
+
     def test_settings_presentation_is_a_normalized_snapshot_of_display_preferences(self):
         settings = dict(settings_glass_enabled=True, settings_glass_opacity=40,
                         settings_no_shadows=True, settings_wheel_speed=4,

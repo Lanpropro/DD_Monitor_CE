@@ -1,25 +1,19 @@
 """Short, reversible transitions for the sidebar's floating panels."""
 from ctypes import wintypes
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QAbstractNativeEventFilter, QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QWidget
 from shiboken6 import isValid
 
-from . import motion
+from . import motion_profile, motion
 
 
 # Opening ms, closing ms, initial width and height relative to the panel.
 _PROFILES = {
-    'layout': (200, 160, .48, .34),
-    'functions': (160, 120, 1., 1.),
-    'notifications': (180, 140, .88, .88),
-    'monitor': (180, 140, .88, .88),
-    'add': (160, 120, .96, .96),
-    'remove': (160, 120, .89, .89),
-    'replace': (140, 100, 1., 1.),
-    'pip': (180, 140, .78, .78),
-    'replay': (180, 140, .78, .78),
+    kind: (motion_profile.value(kind), motion_profile.value(kind, 'close'),
+           motion_profile.value(kind, 'width') / 100, motion_profile.value(kind, 'height') / 100)
+    for kind in motion_profile.PANELS
 }
 
 
@@ -160,6 +154,10 @@ class _Surface(QWidget):
         self.animation = QVariantAnimation(self)
         self.animation.valueChanged.connect(self._step)
         self.animation.finished.connect(self.finish)
+        # A stalled animation clock must not leave the real panel transparent.
+        self.deadline = QTimer(self)
+        self.deadline.setSingleShot(True)
+        self.deadline.timeout.connect(self.finish)
 
     def play(self, opening, progress):
         self.animation.stop()
@@ -178,6 +176,7 @@ class _Surface(QWidget):
                 motion.prime_window(self, self.picture)
             self.show()
             QApplication.instance().installEventFilter(self)
+        self.deadline.start(self.animation.duration() + 100)
         self.animation.start()
 
     def _step(self, progress):
@@ -189,6 +188,7 @@ class _Surface(QWidget):
             return
         _Surface.active = None
         QApplication.instance().removeEventFilter(self)
+        self.deadline.stop()
         self.animation.stop()
         if self.opening and isValid(self.controller):
             self.controller.restore()
@@ -212,17 +212,20 @@ class _Surface(QWidget):
         return False
 
     def paintEvent(self, event):
-        remaining = (1. - self.progress) ** 3
         _, _, sx, sy = _PROFILES[self.kind]
-        bounds = QRectF(self.rect())
-        size = bounds.size()
-        size.setWidth(size.width() * (1 - (1 - sx) * remaining))
-        size.setHeight(size.height() * (1 - (1 - sy) * remaining))
-        direction = self.pivot - bounds.center()
-        origin = QPointF(self.pivot.x() * (1 - sx), self.pivot.y() * (1 - sy))
-        if self.kind in ('functions', 'add'):
-            origin += direction * (8 / max(1, abs(direction.x()), abs(direction.y())))
         with QPainter(self) as painter:
-            painter.setRenderHint(QPainter.SmoothPixmapTransform)
-            painter.setOpacity(1. - remaining)
-            painter.drawPixmap(QRectF(origin * remaining, size), self.picture, QRectF(self.picture.rect()))
+            paint_panel(painter, self.picture, self.kind, self.progress, self.pivot, QRectF(self.rect()), sx, sy)
+
+
+def paint_panel(painter, picture, kind, progress, pivot, bounds, sx, sy):
+    remaining = (1. - progress) ** 3
+    size = bounds.size()
+    size.setWidth(size.width() * (1 - (1 - sx) * remaining))
+    size.setHeight(size.height() * (1 - (1 - sy) * remaining))
+    direction = pivot - bounds.center()
+    origin = QPointF(pivot.x() * (1 - sx), pivot.y() * (1 - sy))
+    if kind in ('functions', 'add'):
+        origin += direction * (8 / max(1, abs(direction.x()), abs(direction.y())))
+    painter.setRenderHint(QPainter.SmoothPixmapTransform)
+    painter.setOpacity(1. - remaining)
+    painter.drawPixmap(QRectF(origin * remaining, size), picture, QRectF(picture.rect()))

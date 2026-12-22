@@ -15,7 +15,6 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import (QByteArray, QEvent, QLoggingCategory, QProcess,
                            QPoint, Qt, QtMsgType, QTimer, qInstallMessageHandler)
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut
-from PySide6.QtMultimedia import QMediaDevices
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QDialog, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPlainTextEdit, QStackedWidget, QTextEdit,
@@ -48,6 +47,7 @@ from .images import (AvatarLoader, CachedAvatarLoader, CachedCoverLoader,
                      load_cached_avatar)
 from .player import TilePlayer
 from .playback_recovery import PlaybackRecovery
+from .audio_output import AudioDeviceReload
 from .stream_playback import StreamPlayback
 from .codec_control import CodecControl
 from .preview import HoverPreview
@@ -152,6 +152,7 @@ class MainWindow(QMainWindow):
         self.settings_control = SettingsControl(self)
         self.window_layout = WindowLayout(self)
         self.dpi_control = DpiEventBatch(self)
+        self._audio_reload = AudioDeviceReload()
         self.stream_playback = StreamPlayback(self)
         self.codec_control = CodecControl(self)
         self.room_status = RoomStatus(self)
@@ -393,6 +394,7 @@ class MainWindow(QMainWindow):
         layout_picker.sizeChanged.connect(self._save_timer.start)
         self.sidebar.workspace_controls.pinsChanged.connect(self._save_timer.start)
         self.sidebar.navigation.orderChanged.connect(self._save_timer.start)
+        self.sidebar.navigation.liveFilterChanged.connect(self._save_timer.start)
         self.wall.cornerRatiosChanged.connect(self._save_timer.start)
         self.wall.layoutRatiosChanged.connect(self._save_timer.start)
         # 音频巡检：`audio_set_mute` / `audio_set_volume` 是在 aout 上生效的，而 aout
@@ -404,13 +406,10 @@ class MainWindow(QMainWindow):
         self._audio_audit_timer.setInterval(AUDIO_AUDIT_MS)
         self._audio_audit_timer.timeout.connect(self._audit_audio)
         self._audio_audit_timer.start()
-        self._audio_devices = QMediaDevices(self)
-        self._default_audio_output_id = bytes(self._audio_devices.defaultAudioOutput().id())
-        self._audio_devices.audioOutputsChanged.connect(self._check_audio_output_device)
+        self._audio_devices = None
         self._audio_device_timer = QTimer(self)
         self._audio_device_timer.setInterval(AUDIO_AUDIT_MS)
         self._audio_device_timer.timeout.connect(self._check_audio_output_device)
-        self._audio_device_timer.start()
         #: 各格开始录制的时刻（monotonic），用来刷「● REC 旁边的录制时长」
         self._recording_since: dict = {}
         self._record_clock = QTimer(self)
@@ -589,14 +588,15 @@ class MainWindow(QMainWindow):
                     QByteArray.fromBase64(geometry.encode("ascii")))
             except Exception:  # noqa: BLE001
                 pass
-        if (self.state.get("ui") or {}).get("sidebar_collapsed"):
+        ui = self.state.get("ui") or {}
+        self.sidebar.live_only = ui.get("sidebar_live_only") is True
+        if ui.get("sidebar_collapsed"):
             self.sidebar.set_collapsed(True, animate=False)
         self.sidebar.set_import_order(self.state.get("import_order") or [])
         self.sidebar.set_custom_order(self.state.get("custom_order") or [])
         self.sidebar.set_sort_mode(str(self.state.get("sort") or "custom"), notify=False)
         self.sidebar.apply_pins(self.state.get("pinned") or [])
         self.sidebar.set_folders(self.state.get("follow_folders") or [])
-        ui = self.state.get("ui") or {}
         self.shortcuts = configured_shortcuts(ui.get("shortcuts") or {},
                                               migrate_screenshot=not ui.get("screenshot_shortcut_default_q"))
         # 旧版画面弹幕的默认键为 D，随本次默认键调整到 B；其他自定义键保留。
@@ -663,16 +663,34 @@ class MainWindow(QMainWindow):
             from ctypes import wintypes
 
             msg = wintypes.MSG.from_address(int(message))
+            trace = getattr(getattr(self, 'dpi_control', None), 'move_trace', None)
+            if trace is not None:
+                trace.native(msg)
             # Keep caption dragging on the real HWND. Replacing it with a
             # preview at the drag threshold causes a visible window handoff.
             if msg.message == 0x0231:  # WM_ENTERSIZEMOVE
+                self.dpi_control.reset_move()
                 self._begin_interactive_resize()
+            elif msg.message == 0x0216:  # WM_MOVING
+                self.dpi_control.moving()
+            elif msg.message == 0x0214:  # WM_SIZING
+                self.dpi_control.reset_move(sizing=True)
+            elif msg.message == 0x02e4:  # WM_GETDPISCALEDSIZE
+                if self.dpi_control.negotiate_move(msg):
+                    return True, 1
+            elif msg.message == 0x02e0 and self.dpi_control.hold_dpi(msg):
+                return True, 0
             elif msg.message == 0x0232:  # WM_EXITSIZEMOVE
+                self.dpi_control.finish_move()
                 self._finish_interactive_resize()
-            elif (msg.message == 0x0218 and msg.wParam == 0x0012
-                  and hasattr(self, '_plugin_update_timer')):  # WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC
-                QTimer.singleShot(0, self, self._check_startup_update)
+                if trace is not None:
+                    trace.mark('settled')
+            elif msg.message == 0x0218:  # WM_POWERBROADCAST
+                watchdog.WATCHDOG.power_event(msg.wParam)
+                if msg.wParam == 0x0012 and hasattr(self, '_plugin_update_timer'):
+                    QTimer.singleShot(0, self, self._check_startup_update)
             elif msg.message in (0x007e, 0x02e0):  # WM_DISPLAYCHANGE / WM_DPICHANGED
+                watchdog.WATCHDOG.note("display" if msg.message == 0x007e else "dpi")
                 if not self._interactive_resize:
                     self.dpi_control.display_changed(mode_change=msg.message == 0x007e)
                 elif (msg.message == 0x02e0 and hasattr(self, "wall") and not self._closing
@@ -682,9 +700,13 @@ class MainWindow(QMainWindow):
                     self.wall.set_interactive_resize(True)
                     self._resize_dirty = True
                     self.dpi_control.begin()
+                    if trace is not None:
+                        trace.mark('dpi-armed')
             elif msg.message == 0x0005:  # WM_SIZE: maximize/restore may cross orientation
                 previous = self._native_size_state
                 self._native_size_state = int(msg.wParam)
+                if previous == 1 and msg.wParam in (0, 2):
+                    watchdog.WATCHDOG.note("unminimize")
                 # Qt can resize child layouts before MainWindow.resizeEvent.
                 # Arm the coalesced wall path before returning this native size.
                 if (msg.wParam in (0, 2) and self._interactive_resize
@@ -724,6 +746,7 @@ class MainWindow(QMainWindow):
         super().hideEvent(event)
 
     def showEvent(self, event) -> None:
+        watchdog.WATCHDOG.note("show")
         super().showEvent(event)
         self.refresh_theme()
         if self._startup_layout_pending:
@@ -738,6 +761,7 @@ class MainWindow(QMainWindow):
         # later user resizes retain the existing coalesced path.
         self._startup_layout_pending = False
         super().paintEvent(event)
+        watchdog.WATCHDOG.note("paint", once=True)
 
     def show_initial_maximized(self) -> None:
         # Compatibility entry: saved normal/maximized state now takes priority.
@@ -748,6 +772,7 @@ class MainWindow(QMainWindow):
 
     def _cancel_interactive_resize(self) -> None:
         self.dpi_control.end_display_change()
+        self.dpi_control.reset_move()
         return self.window_layout.cancel_interactive_resize()
 
     # ---- 设置 ----
@@ -875,6 +900,7 @@ class MainWindow(QMainWindow):
                 "tray_hint_shown": self._tray_hint_shown,
                 "room_preset_id": self._active_room_preset_id,
                 "sidebar_collapsed": self.sidebar.collapsed,
+                "sidebar_live_only": self.sidebar.live_only,
                 "workspace_pins": self.sidebar.workspace_controls.pin_state(),
                 "sidebar_tool_order": self.sidebar.navigation.order_state(),
                 "layout_landscape": self._saved_layout("landscape"),
@@ -965,6 +991,7 @@ class MainWindow(QMainWindow):
         self.recorder.shutdown()
         self._audio_audit_timer.stop()      # 收尾期间别再去碰正在释放的播放器
         self._audio_device_timer.stop()
+        self._audio_reload = None
         self._record_clock.stop()
         self._super_chat_timer.stop()
         watchdog.stop()
@@ -1825,7 +1852,7 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
           + ("" if state else "（全新配置）"))
     decode_mode = settings.get("decode_mode") or (
         "auto" if settings.get("hw_decode", True) else "none")
-    print(f"[播放器] libmpv {TilePlayer.backend_version()} 解码方式={decode_mode}",
+    print(f"[播放器] 解码方式={decode_mode}",
           file=sys.stderr, flush=True)
 
     window = MainWindow(sidebar, wall,
@@ -1884,7 +1911,7 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     settings_stopped = settings_process is None or settings_process.finish()
     watchdog.stop()
     if session is not None:
-        faulthandler.enable(file=session.crash_handle, all_threads=True)
+        diagnostics.enable_fatal_trace(session.crash_handle)
     if window._update_plan:
         update_error = '无法启动更新助手，原程序已保留，请稍后重新下载更新。'
         try:

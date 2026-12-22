@@ -51,9 +51,24 @@ def check_plugin_segments(app):
                 QTest.mouseClick(right, Qt.LeftButton)
                 if page.segments.motion.enabled():
                     assert page.segments.motion._timer.isActive()
+                else:
+                    assert not page.segments.motion._timer.isActive()
+                    assert right.geometry().contains(round(page.segments.indicator().center().x()), right.geometry().center().y())
                 assert page.tabs.currentWidget() is page.store_page
                 QTest.keyClick(right, Qt.Key_Left)
                 assert page.tabs.currentIndex() == 0
+                if mode == 'dark':
+                    with patch('ddm.motion.enabled', return_value=True):
+                        start = page.segments.indicator().left()
+                        target = left.mapFromGlobal(right.mapToGlobal(right.rect().center()))
+                        QTest.mousePress(left, Qt.LeftButton)
+                        QTest.mouseMove(left, target)
+                        assert page.segments.indicator().left() > start
+                        assert page.tabs.currentIndex() == 0
+                        QTest.mouseRelease(left, Qt.LeftButton, pos=target)
+                        assert page.tabs.currentWidget() is page.store_page
+                        assert page.segments.motion._timer.isActive()
+                        page.tabs.setCurrentIndex(0)
                 reveal_setting(page, '插件商店', '刷新插件商店')
                 assert right.isChecked() and page.store_page.isVisible()
                 assert right.geometry().contains(round(page.segments.indicator().center().x()), right.geometry().center().y())

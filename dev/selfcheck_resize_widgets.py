@@ -181,7 +181,11 @@ def check_interactive_decorations(app, wall):
     app.processEvents()
     # Preserve the final native-text and stacking repairs while coalescing
     # intermediate size changes. Geometry and Quick masks remain immediate.
+    # Normal labels share the bar HWND. Explicitly exercise the separate
+    # native text path used when a tool window promotes child controls.
     native_text = tile.volume_label
+    native_text.setAttribute(Qt.WA_NativeWindow, True)
+    app.processEvents()
     assert native_text.testAttribute(Qt.WA_NativeWindow) and native_text.isVisible()
     with patch.object(tile, 'raise_overlays', wraps=tile.raise_overlays) as raises, \
             patch.object(tile, '_update_quick_danmaku_mask', wraps=tile._update_quick_danmaku_mask) as mask, \
@@ -207,6 +211,13 @@ def check_interactive_decorations(app, wall):
         tile._refresh_moved_overlays()
         assert repaint.call_count == before + 1
     wall._relayout_corner()
+
+    for active in (True, False):
+        tile._normal_cursor = tile.video.cursor()
+        tile._normal_cursor_hidden = True
+        tile.video.setCursor(Qt.BlankCursor)
+        tile.set_interactive_resize(active)
+        assert not tile._normal_cursor_hidden and tile.video.cursor().shape() != Qt.BlankCursor
 
     overlays = (tile.controls, tile.stream_badge, tile.title_badge, tile.time_badge,
                 tile.spinner, tile.pause_overlay, tile.bottom)

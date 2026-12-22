@@ -68,6 +68,7 @@ def check_bilibili_logo():
 def check_bili_viewing_report(app):
     key = 'bili_viewing_report'
     scope_key = 'bili_viewing_scope'
+    limit_key = 'bili_viewing_stop_at_limit'
     dialog = SettingsDialog({}, {}, preview=True)
     try:
         page = dialog.general_page
@@ -77,15 +78,19 @@ def check_bili_viewing_report(app):
         assert section.grid.getItemPosition(section.grid.indexOf(toggle))[0] == 0
         assert section.grid.getItemPosition(section.grid.indexOf(page.bili_viewing_scope))[0] == 1
         assert toggle.accessibleName() == 'B站亲密度任务'
+        limit = page.bili_viewing_stop_at_limit
+        assert section.isAncestorOf(limit) and limit.isChecked() and not limit.isHidden()
+        assert limit.accessibleName() == '自动停止上报'
         assert page.values()[key] is False
         assert page.values()[scope_key] == 'main'
         requests = []
         dialog.auto_save.requested.connect(requests.append)
         dialog.auto_save.start()
+        limit.click()
         page.bili_viewing_scope.buttons['all'].click()
         toggle.click()
         dialog.auto_save.flush()
-        assert requests[-1]['settings'] == {key: True, scope_key: 'all'}
+        assert requests[-1]['settings'] == {key: True, scope_key: 'all', limit_key: False}
         dialog.auto_save.acknowledge()
         options = page.viewing_options
         assert not options.isHidden()
@@ -164,6 +169,7 @@ def check_bili_viewing_report(app):
                                              'bili_viewing_priority': ['101']}
         page.reset()
         assert options.isHidden() and not options.priority
+        assert limit.isChecked() and page.values()[limit_key] is True
         assert options.order.currentData() == 'wall' and options.strategy.value() == 'single'
         assert page.values()[key] is False
         assert page.values()[scope_key] == 'main'
@@ -183,6 +189,10 @@ def check_bili_viewing_report(app):
         try:
             assert window.bili_viewing.timer.isActive()
             assert window.bili_viewing.scope == 'all'
+            assert window.settings[limit_key] is True
+            window._remote_settings_saved({'settings': {limit_key: False}})
+            assert window.bili_viewing.timer.isActive()
+            assert config.load()['settings'][limit_key] is False
             assert window.bili_intimacy.timer.isActive()
             window._remote_settings_saved({'settings': {key: False, scope_key: 'main'}})
             assert not window.bili_viewing.timer.isActive()

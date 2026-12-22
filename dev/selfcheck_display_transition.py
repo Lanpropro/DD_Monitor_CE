@@ -22,6 +22,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 from ddm import theme
 from ddm.app import MainWindow
+from ddm.window_dpi import DpiEventBatch
 from ddm.player import TilePlayer
 from ddm.plugins import PluginManager
 from dev.selfcheck_mpv import ready
@@ -91,6 +92,33 @@ def assert_native_geometry(window):
         assert user32.GetClientRect(int(widget.winId()), ctypes.byref(bounds))
         assert abs(bounds.right-round(widget.width()*scale)) <= 1, widget.metaObject().className()
         assert abs(bounds.bottom-round(widget.height()*scale)) <= 1, widget.metaObject().className()
+
+
+def check_same_dpi_crossing_batch():
+    window = QWidget()
+    window.setAttribute(Qt.WA_DontShowOnScreen)
+    batch = DpiEventBatch(window)
+    window._interactive_resize = True
+    event = QEvent(QEvent.Type.ScreenChangeInternal)
+    assert batch.eventFilter(window, event) is False
+    assert not batch._widgets and not batch._events
+    # A real monitor change still fans out to native children at equal Qt scale.
+    batch._screen = None
+    assert batch.eventFilter(window, event) is True
+    assert batch._screen is window.screen() and (window, event.type()) in batch._events
+    batch.cancel()
+    # A redundant notification on the same monitor needs no batch.
+    batch.begin()
+    assert batch.eventFilter(window, event) is False
+    assert not batch._widgets and not batch._events
+    batch.begin()
+    ratio = QEvent(QEvent.Type.DevicePixelRatioChange)
+    assert batch.eventFilter(window, ratio) is True
+    assert batch.eventFilter(window, event) is True
+    assert batch._events[window, event.type()] is None
+    batch.cancel()
+    window.deleteLater()
+    QApplication.processEvents()
 
 
 def check_lifecycle():
@@ -246,6 +274,15 @@ def check_screens(app, player_count, source):
                         assert window.wall.layout_id == normal_layout
                     assert window.screen() is target
                     assert window.devicePixelRatioF() == target.devicePixelRatio()
+                    capacity = window.wall._capacity()
+                    if maximize and 0 < capacity < len(identities):
+                        # A smaller portrait preset retires overflow slots only.
+                        survivors = list(identities)[:capacity]
+                        assert window.wall.tiles == survivors
+                        assert len(window.players) == len(cores)
+                        assert set(window.players) <= set(survivors)
+                        identities = {tile: identities[tile] for tile in survivors}
+                    assert identities.keys() <= set(window.wall.tiles)
                     assert all(int(tile.video.winId()) == hwnd for tile, hwnd in identities.items())
                     if maximize:
                         # Qt processes geometry normally; one old layout may precede the final orientation.
@@ -287,6 +324,7 @@ def main():
                 '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '30',
                 '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', str(source)],
                 check=True, timeout=30)
+        check_same_dpi_crossing_batch()
         check_lifecycle()
         report = {'passed': True, 'players': args.players,
                   'scope': 'Qt layout work and native identity; not DWM or decoder FPS',

@@ -3,12 +3,23 @@ import time
 
 
 class DownloadSample:
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, report=None):
+        self.report = report
+        self.source = ""
         self.clock = clock
         self.sampled = clock()
         self.previous = self.received = 0
         self.speed = 0.0
         self.attempt = 0
+
+    def set_source(self, source, offset):
+        self.source = source
+        self.sampled, self.previous, self.speed = self.clock(), offset, 0.0
+
+    def __call__(self, received, total):
+        state = self.update(received, total)
+        if self.report is not None:
+            self.report(state)
 
     def update(self, received, total):
         now = self.clock()
@@ -22,7 +33,7 @@ class DownloadSample:
             self.speed = max(0, received - self.previous) / elapsed
             self.previous, self.sampled = received, now
         self.received = received
-        return dict(received=received, total=total, speed=self.speed,
+        return dict(received=received, total=total, speed=self.speed, source=self.source,
                     attempt=self.attempt,
                     percent=int(received * 100 / max(total, 1)),
                     phase='verifying' if received >= total and total > 0 else 'downloading')
@@ -44,5 +55,7 @@ def progress_text(state):
         return size + ' · 已就绪，重启后应用'
     if phase == 'verifying':
         return size + ' · 校验／准备中'
+    if state.get('source'):
+        return state['source'] + ' · ' + size + ' · ' + byte_text(state.get('speed', 0)) + '/s'
     retry = f" · 重试 {state['attempt'] - 1}/2" if state.get('attempt', 0) > 1 else ''
     return size + ' · ' + byte_text(state.get('speed', 0)) + '/s' + retry

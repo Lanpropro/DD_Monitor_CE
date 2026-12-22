@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ['DDM_NO_SAVE'] = '1'
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
 from ddm.app import MainWindow
@@ -30,6 +30,67 @@ class DpiProbe(QWidget):
                 (QEvent.ScreenChangeInternal, QEvent.DevicePixelRatioChange, QEvent.User)):
             self.events.append((event.type(), self.size()))
         return super().event(event)
+
+
+class DragSummaryTests(unittest.TestCase):
+    def test_waits_only_for_pending_surface_and_reports_timeout(self):
+        from unittest.mock import Mock
+        from ddm import main_window_diagnostics as diagnostics
+
+        for dirty_at_end in (True, False):
+            trace = Mock(started=0, route=True)
+            layer = trace.window.wall._quick_danmaku_layer
+            layer._surface_dirty = True
+            times = [8, 8, 8.25, 9] if dirty_at_end else [8, 8, 8.25]
+            with patch.object(diagnostics, 'perf_counter', side_effect=times), \
+                    patch.object(diagnostics, 'QTimer') as timer:
+                diagnostics.MainWindowTrace.finish(trace, 'complete')
+                timer.singleShot.call_args.args[2]()
+                trace._report.assert_not_called()
+                layer._surface_dirty = dirty_at_end
+                timer.singleShot.call_args.args[2]()
+                trace._report.assert_called_once_with('complete', 8)
+
+
+class DpiBatchTests(unittest.TestCase):
+    def test_changed_scale_drag_yields_and_coalesces_pending_notifications(self):
+        from ddm.window_dpi import DpiEventBatch
+        app = QApplication.instance() or QApplication([])
+        owner = QWidget()
+        owner._interactive_resize = True
+        batch = DpiEventBatch(owner)
+        probes = [DpiProbe(owner) for _ in range(6)]
+        try:
+            batch._screen_dpr += 1
+            for _ in range(2):
+                QApplication.sendEvent(owner, QEvent(QEvent.ScreenChangeInternal))
+                for probe in probes:
+                    QApplication.sendEvent(probe, QEvent(QEvent.ScreenChangeInternal))
+            assert all(not probe.events for probe in probes)
+            batch.SLICE_SECONDS = 0
+            batch.flush()
+            assert any(not probe.events for probe in probes)
+            # Re-cross before delivery finishes. Deleted controls must never be called.
+            seen = probes[-1].events
+            probes[-1].deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            batch.begin()
+            for probe in probes[1:-1]:
+                QApplication.sendEvent(probe, QEvent(QEvent.ScreenChangeInternal))
+                QApplication.sendEvent(probe, QEvent(QEvent.DevicePixelRatioChange))
+            batch.SLICE_SECONDS = 1
+            batch.flush()
+            self.assertFalse(seen)
+            for probe in probes[1:-1]:
+                self.assertEqual([event for event, _ in probe.events],
+                                 [QEvent.ScreenChangeInternal, QEvent.DevicePixelRatioChange])
+            batch.begin()
+            QApplication.sendEvent(probes[0], QEvent(QEvent.DevicePixelRatioChange))
+            batch.cancel()
+            app.processEvents()
+            self.assertFalse(any(kind == QEvent.DevicePixelRatioChange for kind, _ in probes[0].events))
+        finally:
+            owner.deleteLater()
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows native window state')
@@ -80,6 +141,47 @@ class MoveRestoreTests(unittest.TestCase):
             native.assert_called_once()
             capture.assert_not_called()
             self.assertEqual(set(QApplication.topLevelWidgets()), windows)
+
+    def test_unused_tiles_wait_for_first_show_before_creating_native_surfaces(self):
+        from PySide6.QtCore import Qt
+        from ddm.tile_widgets import Tile
+
+        parent = QWidget()
+        parent.resize(500, 300)
+        parent.setWindowOpacity(0)
+        self.addCleanup(parent.deleteLater)
+        tile = Tile({}, parent)
+        tile.hide()
+        parent.show()
+        tile.resize(420, 250)
+        surfaces = (tile, tile.bottom, *tile.video_corners)
+        self.app.processEvents()
+        self.assertFalse(any(w.testAttribute(Qt.WA_NativeWindow) for w in surfaces))
+        self.assertFalse(any(w.internalWinId() for w in surfaces))
+        tile.show()
+        self.app.processEvents()
+        handles = [int(w.internalWinId()) for w in surfaces]
+        self.assertTrue(all(handles))
+        tile.hide()
+        tile.show()
+        self.app.processEvents()
+        self.assertEqual([int(w.internalWinId()) for w in surfaces], handles)
+        self.assertFalse(tile.volume_slider.internalWinId())
+
+    def test_hidden_indicators_create_native_windows_only_on_demand(self):
+        tile = self.window.wall.tiles[0]
+        video = int(tile.video.winId())
+        for widget in (tile.spinner, tile.pause_overlay, tile.time_badge):
+            self.assertTrue(widget.isHidden())
+            self.assertFalse(widget.internalWinId(), type(widget).__name__)
+            widget.show()
+            handle = widget.internalWinId()
+            self.assertTrue(handle)
+            widget.hide()
+            widget.show()
+            self.assertEqual(widget.internalWinId(), handle)
+            widget.hide()
+        self.assertEqual(int(tile.video.winId()), video)
 
     def test_native_video_and_bar_keep_handles_without_promoting_bar_children(self):
         window = self.window
@@ -153,6 +255,202 @@ class MoveRestoreTests(unittest.TestCase):
         self.assertFalse(window.dpi_control.display_pending)
         self.assertFalse(window._resize_idle_timer.isActive())
         self.assertFalse(window.wall._interactive_resize)
+
+    def test_manual_drag_records_native_phases_and_releases_observer(self):
+        from ddm.main_window_diagnostics import MainWindowTrace
+        window = self.window
+        reports = []
+        trace = MainWindowTrace(window, lambda _, **row: reports.append(row),
+                                lambda _: None, 10, drive=False)
+        trace.start()
+        self.addCleanup(trace.stop)
+        self.send(0x0231)
+        rect = wintypes.RECT()
+        hwnd = int(window.winId())
+        self.assertTrue(self.user32.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect)))
+        rect.left += 75
+        self.user32.SendMessageW(hwnd, 0x0216, 0, ctypes.addressof(rect))
+        wall = window.wall
+        wall.set_interactive_resize(True)
+        wall._resize_pending = True
+        wall._flush_resize()
+        self.send(0x0232)
+        trace.finish('complete')
+        self.assertIsNone(window.dpi_control.move_trace)
+        rows = reports[0]['phases']
+        names = [row['phase'] for row in rows]
+        self.assertLess(names.index('enter'), names.index('moving'))
+        self.assertLess(names.index('layout-begin'), names.index('layout-end'))
+        self.assertLess(names.index('exit'), names.index('settled'))
+        self.assertTrue(any(row.get('step_px') == 75 for row in rows))
+        self.assertFalse(any(set(row) & {'x', 'y', 'hwnd'} for row in rows))
+        for _ in range(200):
+            trace.mark('resize')
+        self.assertLessEqual(len(trace.phases), 160)
+        self.assertTrue(trace.phases_truncated)
+
+    def test_move_after_sizing_holds_dpi_until_cancel_or_release(self):
+        window = self.window
+        batch = window.dpi_control
+        message = wintypes.MSG()
+        size = wintypes.SIZE()
+        message.hWnd = int(window.winId())
+        message.lParam = ctypes.addressof(size)
+        for finish in (window._cancel_interactive_resize, lambda: self.send(0x0232)):
+            self.send(0x0231)
+            batch.reset_move(sizing=True)
+            self.assertFalse(batch.negotiate_move(message))
+            self.assertFalse(batch.hold_dpi(message))
+            self.send(0x0216)
+            self.assertTrue(batch.negotiate_move(message))
+            self.assertTrue(batch.hold_dpi(message))
+            self.app.processEvents()
+            self.assertFalse(batch._unhook.isActive())
+            self.assertTrue(batch.dpi_held)
+            self.assertFalse(window.layout().isEnabled())
+            self.assertTrue(window.testAttribute(Qt.WA_StaticContents))
+            self.assertTrue(batch.hold_dpi(message))
+            finish()
+            self.assertTrue(window.layout().isEnabled())
+            self.assertFalse(window.testAttribute(Qt.WA_StaticContents))
+            self.assertFalse(batch._unhook.isActive() or batch.dpi_held)
+            self.assertFalse(batch.hold_dpi(message))
+            assert_settled(window)
+
+    def test_dpi_hold_preserves_existing_layout_and_backing_store_flags(self):
+        window = self.window
+        batch = window.dpi_control
+        size = wintypes.SIZE()
+        message = wintypes.MSG()
+        message.hWnd, message.lParam = int(window.winId()), ctypes.addressof(size)
+        self.send(0x0231)
+        window.layout().setEnabled(False)
+        window.setAttribute(Qt.WA_StaticContents)
+        try:
+            self.assertTrue(batch.negotiate_move(message))
+            self.assertTrue(batch.hold_dpi(message))
+            batch.reset_move(sizing=True)
+            self.assertFalse(window.layout().isEnabled())
+            self.assertTrue(window.testAttribute(Qt.WA_StaticContents))
+        finally:
+            window.setAttribute(Qt.WA_StaticContents, False)
+            window.layout().setEnabled(True)
+            self.send(0x0232)
+
+    def test_negotiated_drag_replays_dpi_once_after_release(self):
+        window = self.window
+        self.app.processEvents()
+        probe = DpiProbe(window)
+        size = wintypes.SIZE()
+        message = wintypes.MSG()
+        message.hWnd, message.message = int(window.winId()), 0x02e4
+        message.wParam, message.lParam = 192, ctypes.addressof(size)
+        self.send(0x0231)
+        batch = window.dpi_control
+        for _ in range(2):
+            self.assertTrue(batch.negotiate_move(message))
+            batch.begin()
+            QApplication.sendEvent(probe, QEvent(QEvent.DevicePixelRatioChange))
+            batch.flush()
+            self.assertFalse(batch._widgets)
+            self.assertFalse(probe.events)
+        QApplication.sendEvent(probe, QEvent(QEvent.User))
+        self.assertEqual([e for e, _ in probe.events], [QEvent.User])
+        self.send(0x0232)
+        QTest.qWait(80)
+        self.assertEqual([e for e, _ in probe.events], [QEvent.User, QEvent.DevicePixelRatioChange])
+        self.assertFalse(batch._events)
+
+    def test_crossing_lays_out_wall_before_next_move_but_sizing_stays_throttled(self):
+        window = self.window
+        wall = window.wall
+        self.app.processEvents()
+        self.send(0x0231)
+        size = wintypes.SIZE()
+        message = wintypes.MSG()
+        message.hWnd, message.message = int(window.winId()), 0x02e4
+        message.wParam, message.lParam = 192, ctypes.addressof(size)
+        self.assertTrue(window.dpi_control.negotiate_move(message))
+        wall.set_interactive_resize(True)
+        with patch.object(wall, '_relayout_corner', wraps=wall._relayout_corner) as layout:
+            window.resize(window.width() + 50, window.height() + 30)
+            self.assertTrue(layout.called)
+            self.assertFalse(wall._resize_pending or wall._resize_timer.isActive())
+            layout.reset_mock()
+            window.dpi_control.reset_move(sizing=True)
+            window.resize(window.width() + 20, window.height() + 20)
+            layout.assert_not_called()
+            self.assertTrue(wall._resize_pending and wall._resize_timer.isActive())
+            self.send(0x0232)
+            layout.assert_called_once()
+        assert_settled(window)
+
+    def test_drag_keeps_frame_and_settles_client_once_without_overriding_resize(self):
+        window = self.window
+        self.app.processEvents()
+        original = window.size()
+        frame = wintypes.RECT()
+        self.assertTrue(self.user32.GetWindowRect(wintypes.HWND(int(window.winId())), ctypes.byref(frame)))
+        size = wintypes.SIZE()
+        message = wintypes.MSG()
+        message.hWnd, message.message = int(window.winId()), 0x02e4
+        message.wParam, message.lParam = 192, ctypes.addressof(size)
+
+        def negotiate():
+            with patch.object(QMainWindow, 'nativeEvent', return_value=(False, 0)):
+                return window.nativeEvent(b'windows_generic_MSG', ctypes.addressof(message))
+
+        self.assertEqual(negotiate(), (False, 0))
+        self.send(0x0231)
+        self.assertEqual(negotiate(), (True, 1))
+        self.assertEqual((size.cx, size.cy), (frame.right - frame.left, frame.bottom - frame.top))
+        window.resize(original.width() + 60, original.height() + 45)
+        self.assertEqual(negotiate(), (True, 1))
+        self.assertEqual(size.cx, frame.right - frame.left)
+        self.send(0x0232)
+        self.assertEqual(window.size(), original)
+        self.send(0x0231)
+        self.assertEqual(negotiate(), (True, 1))
+        message.message = 0x0214  # WM_SIZING
+        negotiate()
+        message.message = 0x02e4
+        self.assertEqual(negotiate(), (False, 0))
+        window.resize(original.width() + 45, original.height())
+        self.send(0x0232)
+        self.assertEqual(window.width(), original.width() + 45)
+        assert_settled(window)
+
+    def test_only_merge_child_scale_after_root_and_child_are_queued(self):
+        window = self.window
+        batch = window.dpi_control
+        probe = DpiProbe(window)
+        foreign = DpiProbe()
+        try:
+            probe.winId()
+            foreign.winId()
+            child = probe.windowHandle()
+            other = foreign.windowHandle()
+            scale = QEvent(QEvent.DevicePixelRatioChange)
+            batch.begin()
+            batch._landing_windows[child] = probe
+            self.assertFalse(batch.eventFilter(child, scale))
+            self.assertTrue(batch.eventFilter(window, scale))
+            self.assertFalse(batch.eventFilter(child, scale))
+            self.assertTrue(batch.eventFilter(probe, scale))
+            self.assertFalse(batch.eventFilter(other, scale))
+            self.assertFalse(batch.eventFilter(window.windowHandle(), scale))
+            self.assertFalse(batch.eventFilter(child, QEvent(QEvent.ScreenChangeInternal)))
+            with patch.object(window, 'devicePixelRatioF', return_value=child.devicePixelRatio() + 1):
+                self.assertFalse(batch.eventFilter(child, scale))
+            self.assertTrue(batch.eventFilter(child, scale))
+            self.assertFalse(batch.eventFilter(child, scale))
+            probe.events.clear()
+            batch.flush()
+            self.assertEqual([kind for kind, _ in probe.events], [QEvent.DevicePixelRatioChange])
+        finally:
+            batch._landing_windows.clear()
+            probe.deleteLater()
+            foreign.deleteLater()
 
     def test_dpi_notifications_wait_for_geometry_and_merge(self):
         probe, foreign = DpiProbe(self.window), DpiProbe()

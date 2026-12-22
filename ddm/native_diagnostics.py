@@ -68,6 +68,6 @@ def start_worker(directory):
         install(directory)
         qt_lifecycle.start(directory)
         _worker_crash = open(Path(directory) / f'settings-crash-{os.getpid()}.log', 'a', encoding='utf-8')
-        faulthandler.enable(file=_worker_crash, all_threads=True)
+        faulthandler.enable(file=_worker_crash, all_threads=False)
     except OSError:
         logging.getLogger(__name__).exception('[设置原生诊断] unavailable')

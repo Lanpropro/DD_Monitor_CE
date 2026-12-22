@@ -37,6 +37,12 @@ def _top_badge_color(badge, dark, light):
 class _TopBadge(BadgeSurface):
     transparent_backing = theme.VIDEO_CONTROL_BACKING
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self.isWindow() and not self.testAttribute(Qt.WA_NativeWindow):
+            self.setAttribute(Qt.WA_NativeWindow, True)
+            self.update()
+
     def _backing_color(self):
         if self.property('transparentPlaybackBadge'):
             return QColor(*self.transparent_backing)

@@ -7,7 +7,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListWidget,
                               QListWidgetItem, QPushButton, QStyle, QStyleOptionViewItem, QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from . import app_icon, motion, theme
+from . import motion_profile, app_icon, motion, theme
 from .corner_geometry import continuous_path
 from .settings_pages import PAGE_INDEX, SETTINGS_PAGES
 from .settings_search import SettingsSearch
@@ -242,8 +242,8 @@ class SettingsNavigation(QWidget):
         brand.addStretch()
         box.addWidget(self.footer)
         self.animation = QVariantAnimation(self)
-        self.animation.setDuration(200)
-        self.animation.setEasingCurve(motion.THEME_WAVE_EASING)
+        self.animation.setDuration(motion_profile.value('rail'))
+        self.animation.setEasingCurve(motion_profile.curve('rail', motion.THEME_WAVE_EASING))
         self.animation.valueChanged.connect(self._set_width)
 
     def set_footer_icon(self, style):

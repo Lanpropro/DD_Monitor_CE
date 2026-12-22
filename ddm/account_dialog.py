@@ -13,6 +13,7 @@ from .legacy_follow_preview import LegacyFollowPreview
 from .room_configuration import read_legacy_follows
 from .room_dialogs import FollowImportDialog
 from .account_widgets import AccountRow
+from .settings_backdrop import apply_frame
 from .corner_geometry import continuous_path
 from .ui.basics import ActionButton
 
@@ -30,6 +31,7 @@ class AccountPlatformDialog(QDialog):
         self.owner = owner
         self.providers = {p.kind: p for p in providers.values()}
         self.import_follows = import_follows
+        self._native_corners = False
         # A transparent Windows dialog can pass clicks through WebEngine to the window behind it.
         self._opaque_login = sys.platform == "win32"
         self.setWindowFlag(Qt.FramelessWindowHint, True)
@@ -192,16 +194,20 @@ class AccountPlatformDialog(QDialog):
         super().mousePressEvent(event)
 
     def paintEvent(self, event):
-        paint_import_surface(self)
+        paint_import_surface(self, native_corners=self._native_corners)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self._opaque_login:
+        if self._opaque_login and not self._native_corners:
             outline = continuous_path(QRectF(self.rect()), 22)
             self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
 
     def showEvent(self, event):
         super().showEvent(event)
+        if self._opaque_login:
+            self._native_corners = apply_frame(self, theme.is_light())
+            if self._native_corners and not self.mask().isEmpty():
+                self.clearMask()
         self._center_on_owner()
 
     def _select_platform_control(self, kind):

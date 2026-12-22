@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QTextOption
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                                QStyledItemDelegate, QTextBrowser, QVBoxLayout, QWidget)
 from .corner_geometry import continuous_path
-from . import app_icon, motion, theme
+from . import motion_profile, app_icon, motion, theme
 from .update_notice_details import notice_details_html
 from .update_version import release_label
 from .widget_support import _repolish
@@ -53,7 +53,7 @@ class UpdateNotice(QFrame):
     activated = Signal()
     dismissed = Signal(object)
     updateRequested = Signal(str)
-    _slide_distance = 24
+    _slide_distance = motion_profile.value('notice', 'distance')
 
     def __init__(self, parent):
         super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
@@ -139,7 +139,7 @@ class UpdateNotice(QFrame):
         self._stack_timer.setTimerType(Qt.PreciseTimer)
         self._stack_timer.timeout.connect(self._advance_stack)
         self._motion = QVariantAnimation(self)
-        self._motion.setEasingCurve(QEasingCurve.OutCubic)
+        self._motion.setEasingCurve(motion_profile.curve('notice', QEasingCurve.OutCubic))
         self._motion.valueChanged.connect(self._motion_frame)
         self._motion.finished.connect(self._motion_finished)
         # Closing must complete even if Qt's shared animation clock stops advancing.
@@ -175,7 +175,7 @@ class UpdateNotice(QFrame):
         else:
             self._resume_details_timer = not persistent
         if self._progress < 1.0:
-            self._animate_to(1.0, 240)
+            self._animate_to(1.0, motion_profile.value('notice'))
 
     def _animate_to(self, target, duration):
         start = self._progress
@@ -403,9 +403,9 @@ class UpdateNotice(QFrame):
         if (animate and self.isVisible() and self.parentWidget().isVisible()
                 and not getattr(self.parentWidget(), '_closing', False) and motion.enabled()):
             self._leaving = True
-            self._animate_to(0.0, 180)
+            self._animate_to(0.0, motion_profile.value('notice', 'close'))
             if not self._close_timer.isActive():
-                self._close_timer.start(280)  # Allow the normal exit its final frame.
+                self._close_timer.start(self._motion.duration() + 100)  # Allow the normal exit its final frame.
         else:
             self._motion.stop()
             self.hide()

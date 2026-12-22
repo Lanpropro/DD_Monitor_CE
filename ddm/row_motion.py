@@ -4,6 +4,8 @@ import time
 from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation
 from shiboken6 import isValid
 
+from . import motion_profile
+
 
 def glide_to(self, item, x: int, y: int, animate: bool, duration=150) -> None:
     target = QPoint(x, y)
@@ -22,10 +24,10 @@ def glide_to(self, item, x: int, y: int, animate: bool, duration=150) -> None:
         item.move(target)
         return
     animation = QPropertyAnimation(item, b"pos", item)
-    animation.setDuration(duration)
+    animation.setDuration(motion_profile.value('rows') if duration == 150 else duration)
     animation.setStartValue(item.pos())
     animation.setEndValue(target)
-    animation.setEasingCurve(QEasingCurve.OutCubic)
+    animation.setEasingCurve(motion_profile.curve('rows', QEasingCurve.OutCubic))
     self._animations[item] = animation
     animation.start()
     # The shared Qt/Quick animation clock stopped at time zero in captured

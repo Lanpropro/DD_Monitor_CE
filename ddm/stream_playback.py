@@ -1,10 +1,11 @@
 """Stream requests and playback coordination; state and Qt children belong to the window."""
 import sys
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from PySide6.QtCore import Qt, QTimer
 
-from . import bili
+from . import bili, watchdog
 from . import plugins as plugin_api
 from .auto_quality import AUTO_QUALITY, OVERSEAS_PLATFORMS
 from .free_layout_zoom import is_wall_covered
@@ -172,6 +173,10 @@ class StreamPlayback:
                                   host, source_offset=source_offset,
                                   platform=platform,
                                   codec=codec, strict_codec=strict_codec)
+        if (platform is None and room_id.isdigit() and stream_quality is None
+                and player is not None and getattr(player, "state", "") in ("error", "frozen")
+                and player.diagnostic_room == room_id and not strict_codec):
+            resolver.avoid_host = urlsplit(player.stream_url).hostname or ""
         session = getattr(tile, '_platform_playback_session', None)
         if session is not None and (session[0] is not platform or session[1] != room_id):
             self._release_platform_session(tile)
@@ -383,6 +388,12 @@ class StreamPlayback:
                     and any(int(option["qn"]) == requested_quality for option in options or [])):
                 tile.quality_button.setToolTip(
                     f"请求 {tile._quality_name(requested_quality)}，平台实际返回 {tile._quality_name(quality)}")
+        if host._audio_devices is None:
+            from PySide6.QtMultimedia import QMediaDevices
+            host._audio_devices = QMediaDevices(host)
+            host._default_audio_output_id = bytes(host._audio_devices.defaultAudioOutput().id())
+            host._audio_devices.audioOutputsChanged.connect(self.check_audio_output_device)
+            host._audio_device_timer.start()
         player = host.players.get(tile)
         if player is None:
             player = TilePlayer(tile.video, host)
@@ -548,18 +559,12 @@ class StreamPlayback:
 
     def check_audio_output_device(self) -> None:
         host = self.host
-        if host._closing:
+        if host._closing or host._audio_devices is None:
             return
+        watchdog.WATCHDOG.note("audio-query", once=True)
         device_id = bytes(host._audio_devices.defaultAudioOutput().id())
-        if device_id == host._default_audio_output_id:
-            return
-        try:
-            for player in host.players.values():
-                player.refresh_audio_device()
-        except Exception as exc:  # noqa: BLE001 - device notifications must not stop Qt
-            print(f"[音频输出] 刷新设备失败：{exc}", file=sys.stderr, flush=True)
-            return
-        host._default_audio_output_id = device_id
+        watchdog.WATCHDOG.note("audio-ready", once=True)
+        host._audio_reload.check(host, device_id)
 
     def on_player_state(self, tile, state: str) -> None:
         host = self.host
@@ -874,5 +879,8 @@ class StreamPlayback:
         player = host.players.get(tile)
         if player is not None:
             player.set_paused(paused)
+            if (not paused and str(tile.room["room_id"]).isdigit() and player.state == "playing"
+                    and tile in host.playback_recovery.retry_count):
+                host.playback_recovery.reset_retry_after_playing(tile)
         print(f"[暂停] {tile.room.get('uname')} -> {'暂停' if paused else '继续'}",
               file=sys.stderr, flush=True)

@@ -70,7 +70,7 @@
 
 ## 下载
 
-当前已发布版本 **1.1.4**，支持 **Windows 10 / 11 64 位**。
+本地候选版本 **1.1.5**，尚未发布。以下下载链接指向当前已发布版本 **1.1.4**，支持 **Windows 10 / 11 64 位**。
 
 - **首次安装**　[下载安装版](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.4/DDMonitorSetup.exe) 并运行安装程序。
 - **免安装使用**　[下载便携版 ZIP](https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v1.1.4/DDMonitorCE-v1.1.4-exe.zip)，完整解压后运行 `DD监控室CE.exe`。

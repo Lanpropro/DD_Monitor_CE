@@ -40,7 +40,7 @@ class PlaybackRecovery(QObject):
 
     def feedback_detail(self, tile):
         detail, explicit = self.failure_details.get(tile, ('', False))
-        if explicit or self.retry_count.get(tile, 0) >= 2 or tile in self.freeze_refreshed:
+        if explicit or (detail and self.retry_count.get(tile, 0) >= 2) or tile in self.freeze_refreshed:
             return detail or failure_detail()
         return ''
 
@@ -56,7 +56,10 @@ class PlaybackRecovery(QObject):
     def reset_retry_after_playing(self, tile):
         self.missing_sources.pop(tile, None)
         self.failure_details.pop(tile, None)
-        if str(tile.room.get("room_id", "")).startswith(("huya:", "douyu:")):
+        room_id = str(tile.room.get("room_id", ""))
+        if room_id.isdigit() or room_id.startswith(("huya:", "douyu:")):
+            if tile not in self.retry_count:
+                return
             player = self.host.players.get(tile)
             if player is not None:
                 generation = player.state_generation

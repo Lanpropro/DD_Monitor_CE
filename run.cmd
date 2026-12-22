@@ -17,6 +17,9 @@ set "PY=%PROJ%.venv\Scripts\pythonw.exe"
 if not exist "%PY%" set "PY=F:\CodexAppManager\Code\DD_Monitor-venv\Scripts\pythonw.exe"
 if not exist "%PY%" goto nopy
 
+if /i "%~1"=="--motion-lab" goto motionLab
+if /i "%~1"=="--control-library" goto motionLab
+if /i "%~1"=="--check-motion-lab" goto motionLabCheck
 if /i "%~1"=="--check-guide" goto guideCheck
 if /i "%~1"=="--check-host-mcp" goto hostMcpCheck
 if /i "%~1"=="--check-media-sources" goto mediaSourcesCheck
@@ -100,8 +103,27 @@ if /i "%LAUNCH_ARG:~0,11%"=="--diagnose-" goto migratedDiagnostic
 rem Keep inherited Python test hooks out of the normal launch.
 set "PYTHONPATH="
 if exist "%PROJ%work\deps\PySide6\QtCore.pyd" set "PYTHONPATH=%PROJ%work\deps"
+set "DDM_DEV_MOTION=1"
 start "" "%PY%" "%PROJ%main.py"
 exit /b 0
+
+:motionLab
+cd /d "%PROJ%"
+set "DDM_NO_SAVE=1"
+if /i "%~1"=="--control-library" (
+    start "" "%PY%" -m dev.motion_lab --controls
+) else (
+    start "" "%PY%" -m dev.motion_lab
+)
+exit /b 0
+
+:motionLabCheck
+cd /d "%PROJ%"
+set "CHECK_PY=%PY:pythonw.exe=python.exe%"
+"%CHECK_PY%" -m dev.selfcheck_motion_lab
+if errorlevel 1 exit /b 1
+"%CHECK_PY%" -m dev.selfcheck_control_library
+exit /b %errorlevel%
 
 :guideCheck
 cd /d "%PROJ%"
@@ -699,7 +721,7 @@ exit /b %errorlevel%
 :trayMenuCheck
 set "CHECK_PY=%PY:pythonw.exe=python.exe%"
 set "TRAY_CHECK_FAILED="
-for %%T in (SystemTrayTests.test_window_icon_changes_update_the_tray SystemTrayTests.test_tray_preview_retains_pre_minimize_layout_and_restores_window SystemTrayTests.test_preview_audio_selects_an_exact_pane_even_for_duplicate_rooms SystemTrayTests.test_layout_pip_action_keeps_wall_geometry_and_skips_empty_panes SystemTrayTests.test_tray_settings_save_cancel_and_reset SystemTrayTests.test_tray_picture_in_picture_resumes_only_selected_and_reholds_on_close TrayLayoutPreviewTests TrayMenuChoicesTests SystemTrayTests.test_default_hide_releases_watching_and_restore_reconnects SystemTrayTests.test_disabled_and_minimized_keep_playback SystemTrayTests.test_manual_pause_and_changed_room_are_not_resumed SystemTrayTests.test_recording_and_pending_capture_are_preserved) do (
+for %%T in (SystemTrayTests.test_close_question_is_the_window_heading SystemTrayTests.test_window_icon_changes_update_the_tray SystemTrayTests.test_tray_preview_retains_pre_minimize_layout_and_restores_window SystemTrayTests.test_preview_audio_selects_an_exact_pane_even_for_duplicate_rooms SystemTrayTests.test_layout_pip_action_keeps_wall_geometry_and_skips_empty_panes SystemTrayTests.test_tray_settings_save_cancel_and_reset SystemTrayTests.test_tray_picture_in_picture_resumes_only_selected_and_reholds_on_close TrayLayoutPreviewTests TrayMenuChoicesTests SystemTrayTests.test_default_hide_releases_watching_and_restore_reconnects SystemTrayTests.test_disabled_and_minimized_keep_playback SystemTrayTests.test_manual_pause_and_changed_room_are_not_resumed SystemTrayTests.test_recording_and_pending_capture_are_preserved) do (
     "%CHECK_PY%" "%PROJ%dev\run_checks.py" --script selfcheck_system_tray -- %%T
     if errorlevel 1 set "TRAY_CHECK_FAILED=1"
 )

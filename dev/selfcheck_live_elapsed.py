@@ -118,6 +118,18 @@ class LiveElapsedTests(unittest.TestCase):
         self.assertTrue(tile.time_badge.isHidden())
         self.assertTrue(tile._elapsed_timer.isActive())
 
+    def test_elapsed_badge_follows_hover_without_stopping_the_clock(self):
+        window, tile = self.live_window()
+        tile.set_controls_visible(False)
+        self.status(window, start=int(time.time()) - 600)
+        self.assertTrue(tile.time_badge.text)
+        self.assertTrue(tile.time_badge.isHidden())
+        tile.set_controls_visible(True)
+        self.assert_time_beside_title(tile)
+        tile.set_controls_visible(False)
+        self.assertTrue(tile.time_badge.isHidden())
+        self.assertTrue(tile._elapsed_timer.isActive())
+
     def test_valid_start_time_does_not_wait_for_the_first_playing_callback(self):
         window, tile = self.live_window()
         self.assertFalse(tile._player_active)

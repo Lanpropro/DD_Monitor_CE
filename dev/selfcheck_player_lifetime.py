@@ -174,17 +174,15 @@ class PlayerLifetimeTests(unittest.TestCase):
         core.command_async.assert_called_once_with('stop')
         core.terminate.assert_called_once_with()
 
-    def test_audio_refresh_uses_core_thread_and_waits_for_completion(self):
+    def test_audio_refresh_returns_core_future_without_waiting(self):
         player = TilePlayer(Mock())
         core = player.player = Mock()
         try:
-            player.refresh_audio_device()
+            future = player.refresh_audio_device()
             core.command.assert_not_called()
             core.command_async.assert_called_once_with('ao-reload')
-            core.command_async.return_value.result.assert_called_once_with()
-            core.command_async.return_value.result.side_effect = RuntimeError('reload failed')
-            with self.assertRaisesRegex(RuntimeError, 'reload failed'):
-                player.refresh_audio_device()
+            self.assertIs(future, core.command_async.return_value)
+            future.result.assert_not_called()
         finally:
             player.release()
 
@@ -546,8 +544,53 @@ class LiveBufferingTests(unittest.TestCase):
         self.assertEqual(player.state, 'error')
         self.assertEqual(player.source_failure, 'LIVE_EOF')
 
-    def test_bili_and_preview_stall_limits_are_unchanged(self):
-        for profile, silent in (('app', False), ('app-hls-avc', False), ('douyu', True), ('douyin', True)):
+    def test_bili_refill_recovery_and_second_stall_with_stale_speed(self):
+        for profile in ('app', 'web', 'app-hls-avc', 'app-hls-hevc', 'web-hls-av1'):
+            with self.subTest(profile=profile):
+                player = self.player(profile)
+                # Dec 18 wall capture, slot 4: first sample per stall tick, rounded to ms.
+                player._last_time = 0.714
+                props = {'time-pos': player._last_time, 'vo-configured': True, 'paused-for-cache': True}
+                for duration in (0.533, 0.618, 0.682, 0.789, 0.832, 0.938):
+                    props['demuxer-cache-duration'] = duration
+                    self.check(player, props)
+                    self.assertNotEqual(player.state, 'error')
+                self.assertEqual(player.state, 'buffering')
+                # Resume, then replay slot 5's stopped clock with a stale speed.
+                props.update({'time-pos': 23.466, 'paused-for-cache': False})
+                self.check(player, props)
+                self.assertEqual(player.state, 'playing')
+                props.update({'paused-for-cache': True, 'demuxer-cache-duration': 0.,
+                              'cache-speed': 707330})
+                for _ in range(3):
+                    self.check(player, props)
+                self.assertEqual(player.state, 'buffering')
+                self.check(player, props)
+                self.assertEqual(player.state, 'error')
+                self.check(player, props)
+                self.assertEqual(player.state, 'error')
+                props.update({'time-pos': 24., 'paused-for-cache': False})
+                self.check(player, props)
+                self.assertEqual(player.state, 'playing')
+
+    def test_bili_cache_progress_is_bounded_and_requires_new_data(self):
+        for case, ticks in (('static', 4), ('stops', 7), ('slow', 20), ('startup', 6),
+                            ('unknown', 6), ('failed', 6), ('eof', 3), ('unpaused', 6)):
+            with self.subTest(case=case):
+                player = self.player('app')
+                player._startup_buffering = case == 'startup'
+                player.source_failure = 'HTTP_403' if case == 'failed' else ''
+                props = {'time-pos': 39.316, 'paused-for-cache': case != 'unpaused',
+                         'eof-reached': case == 'eof'}
+                for i in range(ticks):
+                    end = 40 if case in ('static', 'startup') else 40 + (min(2, i) if case == 'stops' else i)
+                    if case != 'unknown':
+                        props['demuxer-cache-state'] = {'cache-end': end, 'fw-bytes': i * 100}
+                    self.check(player, props)
+                    self.assertEqual(player.state == 'error', i == ticks - 1)
+
+    def test_preview_stall_limits_are_unchanged(self):
+        for profile, silent in (('app', True), ('app-hls-avc', True), ('douyu', True), ('douyin', True)):
             with self.subTest(profile=profile, silent=silent):
                 player = self.player(profile, silent=silent)
                 props = {'time-pos': 39.316, 'paused-for-cache': True}

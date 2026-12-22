@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QStyle, QVBoxLayout, QWidget,
 )
 
-from . import motion, theme
+from . import motion_profile, motion, theme
 from .super_chat_avatar import SuperChatAvatar
 from .super_chat_layout import paint_sc_background, readable_text_color
 from .super_chat_model import (
@@ -281,7 +281,8 @@ class SuperChatDrawer(QFrame):
             button.dragged.connect(self._drag)
             button.dragFinished.connect(self._finish_drag)
 
-        self._snap = QVariantAnimation(self, duration=200, easingCurve=QEasingCurve.OutCubic)
+        self._snap = QVariantAnimation(self, duration=motion_profile.value('drawer'),
+                                        easingCurve=motion_profile.curve('drawer', QEasingCurve.OutCubic))
         self._snap.setEndValue(0)
         self._snap.valueChanged.connect(self._set_height)
         self._snap.finished.connect(lambda: self._set_height(0))

@@ -554,6 +554,21 @@ class PluginContext:
     def manager(self) -> "PluginManager":
         return self._manager
 
+    def live_translation_model_paths(self) -> dict[str, str]:
+        """Return a fresh snapshot of local interpreter paths to the caption editor."""
+        if not self._active or self.name != "ddcut_replay":
+            return {}
+        saved = self._manager.plugin_settings.get("live_translate")
+        if not isinstance(saved, dict):
+            return {}
+        options = saved.get("options")
+        paths = {"setup_directory": saved.get("setup_directory")}
+        if isinstance(options, dict):
+            for key in ("model_dir", "python", "local_model", "local_server"):
+                paths[key] = options.get(key)
+        return {key: value.strip() for key, value in paths.items()
+                if isinstance(value, str) and value.strip() and "\x00" not in value}
+
     def setting(self, key: str, default=None):
         """读插件自己的配置项（存在 ``utils/config.json`` 的 ``plugins`` 段）。"""
         return ((self._manager.plugin_settings.get(self.name) or {})

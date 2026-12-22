@@ -62,6 +62,55 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
         await client._on_before_ws_connect(0)
         return client
 
+    def test_host_connections_share_gui_bridge_and_retire_by_identity(self):
+        import threading
+        from PySide6.QtCore import QCoreApplication, QObject
+        from ddm.danmaku_lifecycle import DanmakuLifecycle
+
+        app = QCoreApplication.instance() or QCoreApplication([])
+        gui = threading.get_ident()
+        delivered = []
+
+        class Host(QObject):
+            def _on_danmaku_status(self, source, text):
+                if self._danmaku_clients.get(source.room_id) is source:
+                    delivered.append((text, threading.get_ident()))
+
+            def _on_danmaku_message(self, source, event):
+                self._on_danmaku_status(source, event["text"])
+
+            def _on_danmaku_finished(self, room, source):
+                self.lifecycle._on_danmaku_finished(room, source)
+
+            def _load_super_chat_snapshot(self, *args):
+                pass
+
+            def _publish_super_chats(self, room):
+                pass
+
+        host = Host()
+        host._danmaku_clients, host._danmaku_retired = {}, []
+        host._danmaku_status, host._super_chats, host._super_chat_snapshots = {}, {}, {}
+        host._danmaku = None
+        lifecycle = host.lifecycle = DanmakuLifecycle(host)
+        async def receive(client, _room):
+            client._emit_status("ready")
+            client._emit_message({"text": "test"})
+
+        with patch.object(DanmakuClient, "_main", receive):
+            for _ in range(12):
+                client = lifecycle._ensure_danmaku_client("123", DanmakuClient)
+                self.assertTrue(client.wait(1000))
+                self.assertNotIsInstance(client, QObject)
+                lifecycle._stop_danmaku_client("123")
+            last = lifecycle._ensure_danmaku_client("123", DanmakuClient)
+            self.assertTrue(last.wait(1000))
+            self.assertEqual(delivered, [])
+            app.processEvents()
+        self.assertEqual(delivered, [("ready", gui), ("test", gui)])
+        self.assertEqual(host._danmaku_clients, {})
+        self.assertEqual(host._danmaku_retired, [])
+
     async def test_signed_token_and_auth_share_browser_identity(self):
         with patch.object(bili.requests, "get", self.config_get), \
                 patch.object(bili, "_wbi_key", return_value="fixture-wbi-key"):

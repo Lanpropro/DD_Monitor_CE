@@ -16,6 +16,19 @@ import sys
 import threading
 import time
 
+if sys.platform == "win32":
+    import ctypes
+
+    def _awake_time() -> float:
+        # Unlike monotonic on Windows, this excludes sleep and hibernation.
+        ticks = ctypes.c_ulonglong()
+        if not ctypes.windll.kernel32.QueryUnbiasedInterruptTime(ctypes.byref(ticks)):
+            raise ctypes.WinError()
+        return ticks.value / 10_000_000
+else:
+    _awake_time = time.monotonic
+
+
 DEFAULT_TIMEOUT = 4.0            # 主线程多久没报平安算卡死
 #: 4 秒而不是 8 秒：用户实测卡死 6 秒左右就把程序关了，8 秒的阈值还没到就
 #: 没留下任何线索。界面上 4 秒不动已经绝对是异常了。
@@ -31,7 +44,9 @@ class UiWatchdog:
     def __init__(self, log_path: str = "", timeout: float = DEFAULT_TIMEOUT):
         self.log_path = log_path or ""
         self.timeout = float(timeout)
-        self._last_tick = time.monotonic()
+        self._last_tick = _awake_time()
+        self._resume = None
+        self._seen = set()
         self._reported = False
         self._running = False
         self._thread: threading.Thread | None = None
@@ -43,7 +58,8 @@ class UiWatchdog:
     def start(self) -> bool:
         if self._running:
             return True
-        self._last_tick = time.monotonic()
+        self._last_tick = _awake_time()
+        self._resume = None
         self._reported = False
         self._running = True
         self._enable_faulthandler()
@@ -64,7 +80,8 @@ class UiWatchdog:
         try:
             handle.write(f"{CRASH_MARK} 崩溃转储已开启（faulthandler）\n")
             handle.flush()
-            faulthandler.enable(file=handle, all_threads=True)
+            from .diagnostics import enable_fatal_trace
+            enable_fatal_trace(handle)
         except Exception as error:  # noqa: BLE001
             print(f"{CRASH_MARK} 开启崩溃转储失败: {error}", file=sys.stderr, flush=True)
 
@@ -86,9 +103,46 @@ class UiWatchdog:
     def running(self) -> bool:
         return self._running
 
+    def power_event(self, code: int) -> None:
+        stage = {4: "suspend", 18: "resume-auto", 7: "resume-user"}.get(code)
+        if stage is None:
+            return
+        if code in (4, 18) or self._resume is None:
+            self._seen.clear()
+        if code == 4 or self._resume is None:
+            self._resume = (_awake_time(), ((0, stage),))
+        elif code == 18:
+            # A paint or timer between suspend and resume isn't a recovery.
+            previous = self._resume[1]
+            suspended = previous[0][1] == "suspend" and not any(
+                name.startswith("resume-") for _, name in previous)
+            events = ((0, "suspend"), (0, stage)) if suspended else ((0, stage),)
+            self._resume = (_awake_time(), events)
+        else:
+            self.note(stage)
+
+    def note(self, stage: str, *, once: bool = False) -> None:
+        """GUI writer publishes a bounded immutable snapshot for the dump thread."""
+        if self._resume is None:
+            return
+        if once:
+            if stage in self._seen:
+                return
+            self._seen.add(stage)
+        elif stage in ("show", "unminimize"):
+            # A minimized window may paint before Windows restores it.
+            self._seen.discard("paint")
+        start, events = self._resume
+        elapsed = round((_awake_time() - start) * 1000)
+        # Preserve the initial power events and the most recent transitions.
+        if len(events) >= 24:
+            events = events[:4] + events[5:]
+        self._resume = (start, (*events, (elapsed, stage)))
+
     # ---- 主线程报平安 ----
     def tick(self) -> None:
-        self._last_tick = time.monotonic()
+        self._last_tick = _awake_time()
+        self.note("heartbeat", once=True)
         if self._reported:
             self._reported = False           # 缓过来了，下一次卡死可以再报
 
@@ -98,7 +152,7 @@ class UiWatchdog:
             time.sleep(CHECK_INTERVAL)
             if not self._running:
                 return
-            stalled = time.monotonic() - self._last_tick
+            stalled = _awake_time() - self._last_tick
             if stalled < self.timeout or self._reported:
                 continue
             self._reported = True
@@ -113,6 +167,13 @@ class UiWatchdog:
                          f"下面是所有线程此刻的调用栈"
                          f"（{time.strftime('%Y-%m-%d %H:%M:%S')}）：\n")
             handle.flush()
+            resume = self._resume
+            if resume is not None:
+                start, events = resume
+                elapsed = round((_awake_time() - start) * 1000)
+                stages = " ".join(f"+{ms}ms {name}" for ms, name in events)
+                handle.write(f"[唤醒] 清醒计时 {elapsed}ms | {stages}\n")
+                handle.flush()
             faulthandler.dump_traceback(file=handle, all_threads=True)
             handle.write(f"{MARK} 调用栈结束\n")
             handle.flush()

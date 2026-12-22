@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLayou
                                QScrollArea, QSizePolicy, QTextEdit, QVBoxLayout, QWidget)
 
 from .corner_geometry import continuous_path
-from . import motion, theme
+from . import motion_profile, motion, theme
 from .dock_feedback import icon_color
 from .settings_material import normalize as normalize_material
 from .settings_material_paint import glass_tint, paint_glass_border, window_background_tint
@@ -121,7 +121,7 @@ class NoticeMessage(QTextEdit):
 
 class NoticeRow(QFrame):
     removed = Signal(object)
-    DISMISS_MS = 180
+    DISMISS_MS = motion_profile.value('dismiss')
     TYPES = {'live': ('开播提醒', '●'), 'warning': ('需要留意', '!'),
              'error': ('操作失败', '!'), 'update': ('版本更新', '↑'),
              'announcement': ('官方公告', 'i')}
@@ -232,7 +232,7 @@ class NoticeRow(QFrame):
         self._collapse_height = 0
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(self.DISMISS_MS)
-        self.animation.setEasingCurve(motion.THEME_WAVE_EASING)
+        self.animation.setEasingCurve(motion_profile.curve('dismiss', motion.THEME_WAVE_EASING))
         self.animation.setStartValue(0.0)
         self.animation.setEndValue(1.0)
         self.animation.valueChanged.connect(self._frame)
@@ -572,7 +572,7 @@ class NotificationCenter(QFrame):
             painter.setRenderHint(QPainter.Antialiasing)
             path = continuous_path(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), self.RADIUS)
             if self.property('settings_glass_enabled'):
-                # The native blur can extend beyond this popup's rounded mask.
+                # The native blur can extend beyond this popup's painted contour.
                 painter.fillPath(path, glass_tint(self, window_background_tint(self)))
                 painter.fillPath(path, glass_tint(self, card=True))
                 paint_glass_border(painter, path)
@@ -580,13 +580,6 @@ class NotificationCenter(QFrame):
                 painter.setBrush(theme.qcolor(theme.BG))
                 painter.setPen(QPen(theme.qcolor(theme.BORDER), 1))
                 painter.drawPath(path)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        path = QPainterPath()
-        path.addPath(continuous_path(QRectF(self.rect()), self.RADIUS))
-        from PySide6.QtGui import QRegion
-        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:

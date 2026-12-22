@@ -112,6 +112,33 @@ def check_app_urls() -> None:
             raise AssertionError("没有 HEVC 通道时必须报错")
 
 
+def check_reconnect_cdn() -> None:
+    old = "https://old.test/live.flv?new=1"
+    backup = "https://backup.test/live.flv"
+    hls = "https://other.test/live.m3u8"
+    # A new response can put the failed host at the rotated offset.
+    for groups, outcomes, expected, actual in (
+        ([([backup, old], 10000, "app")], [True], [backup], 10000),
+        ([([backup, old], 10000, "app")], [False, True], [backup, old], 10000),
+        ([([old], 10000, "app"), ([hls], 10000, "app-hls-avc")], [True], [hls], 10000),
+        ([([old], 10000, "app"), ([hls], 400, "app-hls-avc")], [True], [old], 10000),
+        ([([backup], 400, "app"), ([hls], 10000, "app-hls-avc")], [True], [hls], 10000),
+        ([([old], 400, "app"), ([hls], 250, "app-hls-avc")], [True], [old], 400),
+    ):
+        resolver = bili.StreamResolver("1001", 10000, source_offset=1)
+        resolver.avoid_host = "old.test"
+        results = []
+        resolver.resolved.connect(lambda *values: results.append(values))
+        with patch.object(bili, "_app_play_urls", return_value=groups) as app, \
+                patch.object(bili, "_fetchable", side_effect=outcomes) as fetch, \
+                patch.object(bili, "room_quality_options", return_value=[]):
+            resolver.run()
+        app.assert_called_once_with("1001", 10000, "avc")
+        assert [c.args[0] for c in fetch.call_args_list] == expected
+        assert results[0][1:3] == (expected[-1], actual)
+        assert resolver.quality == 10000
+
+
 def check_play_url() -> None:
     """支持所选编码时保留原通道和请求头。"""
     payload = response(app_payload())
@@ -1126,6 +1153,7 @@ def main() -> None:
                         ("通道名 -> 编码", check_codec_from_profile),
                         ("app-room 地址", check_app_urls),
                         ("play_url", check_play_url),
+                        ("B站同画质备用CDN", check_reconnect_cdn),
                         ("H.264仅HLS房间与FLV优先", check_avc_hls_only_room),
                         ("H.264 FLV失败后的App HLS与Web回退", check_avc_hls_fallback),
                         ("缺失编码回退及房间隔离", check_codec_fallback),

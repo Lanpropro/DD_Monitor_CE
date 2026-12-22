@@ -4,7 +4,7 @@ from PySide6.QtGui import QBrush, QColor, QEnterEvent, QIcon, QInputDevice, QLin
 from PySide6.QtWidgets import QStyle, QStyleOptionToolButton, QToolButton
 from shiboken6 import isValid
 
-from . import motion, theme
+from . import motion_profile, motion, theme
 
 
 # One-shot icon poses adapted from BewlyCat's favorites, home and edit motion.
@@ -112,7 +112,8 @@ class DockFeedback(QObject):
         self._poses = [(0, self.pose), *frames[1:]]
         if self.pose == REST and not entering:
             return
-        self.hover_animation.setDuration(280 if entering else motion.CONTROL_FEEDBACK_MS)
+        duration = motion_profile.value('follow') if kind == 'follow' else 280
+        self.hover_animation.setDuration(duration if entering else motion.CONTROL_FEEDBACK_MS)
         self.hover_animation.start()
 
     def _one_shot_frame(self, value):
