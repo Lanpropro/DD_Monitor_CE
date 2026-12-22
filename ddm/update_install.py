@@ -9,9 +9,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 
+from . import update_transition
 from .data_paths import INSTALL_MARKER
 from .update_version import installed_revision, revision, update_key
 
@@ -263,6 +265,15 @@ def apply_plan(plan_path):
 
 
 def run_helper(plan_path):
+    progress = update_transition.start_transition()
+    try:
+        return _run_helper(plan_path, progress)
+    finally:
+        if progress:
+            progress.close()
+
+
+def _run_helper(plan_path, progress):
     plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
     root = Path(plan['root']).resolve()
     entry = str(destination(root, plan['old_exe']))
@@ -271,6 +282,8 @@ def run_helper(plan_path):
     try:
         wait_parent(int(plan['parent_pid']))
         phase = 'replace-program-files'
+        if progress:
+            progress.phase = update_transition.AUTHORIZING if plan.get('elevate') else update_transition.INSTALLING
         if plan.get('elevate'):
             from .windows_elevation import run_elevated
             run_elevated(sys.executable, ['--apply-update-elevated', str(plan_path)], plan['stage'])
@@ -299,7 +312,11 @@ def run_helper(plan_path):
         pass
     (Path(plan.get('result_root', root)) / RESULT).write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
     if Path(entry).is_file():
-        subprocess.Popen([entry], cwd=root)
+        if progress:
+            progress.phase = update_transition.STARTING if result['ok'] else update_transition.RECOVERING
+        process = subprocess.Popen([entry], cwd=root)
+        if progress:
+            progress.wait_for_window(process)
     return 0 if result['ok'] else 1
 
 
@@ -332,6 +349,15 @@ def run_elevated_helper(plan_path):
         result = {'ok': False, 'message': str(error), 'winerror': getattr(error, 'winerror', None)}
     (stage / 'elevated-result.json').write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
     return 0 if result['ok'] else 1
+
+
+def schedule_cleanup(install_root, result_root):
+    # The staged helper keeps its own files open until the main window appears.
+    # Keep removal of a large staging directory out of the first paint.
+    if (Path(result_root) / RESULT).is_file():
+        worker = threading.Timer(1.5, clean_previous, (install_root, result_root))
+        worker.daemon = True
+        worker.start()
 
 
 def clean_previous(install_root, result_root=None):
