@@ -314,10 +314,8 @@ class SettingsDialog(SettingsWindow):
                 page.materialChanged.connect(self._preview_material)
             elif index == PAGE_INDEX['plugins'] and not self._preview_only:
                 from .online_ui import UpdateDot
-                from PySide6.QtWidgets import QTabBar
                 page.store_page.seen_versions = self.seen_versions
-                self._plugin_update_dot = UpdateDot()
-                page.tabs.tabBar().setTabButton(1, QTabBar.RightSide, self._plugin_update_dot)
+                self._plugin_update_dot = UpdateDot(page.segments.buttons['store'])
                 page.changed.connect(self._update_save_button)
                 page.accountSettingsRequested.connect(self.externalSettingsOpenRequested)
                 page.store_page.busyChanged.connect(self._update_save_button)

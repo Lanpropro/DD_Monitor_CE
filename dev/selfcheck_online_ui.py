@@ -14,8 +14,7 @@ import zipfile
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtTest import QTest
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QTimer, Qt
-from PySide6.QtGui import QHoverEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QTimer, Qt
 from PySide6.QtWidgets import QApplication, QFrame, QLabel
 from ddm import app as app_module, config, online, theme, update_install
 from ddm.dialogs import PluginRemovePrompt, SettingsDialog
@@ -25,7 +24,9 @@ from ddm.plugins import PluginManager, read_manifest
 from ddm.settings_plugins import PluginSettingsPage
 
 
-def check_plugin_tab_hover(app):
+def check_plugin_segments(app):
+    from ddm.plugin_action_ui import PluginNavigation
+    from ddm.settings_search import reveal_setting
     with patch.object(PluginStorePage, 'open_catalog'):
         page = PluginSettingsPage()
         assert page.empty.text() == '暂无已安装插件。'
@@ -33,32 +34,112 @@ def check_plugin_tab_hover(app):
         page.setAttribute(Qt.WA_ShowWithoutActivating)
         page.move(-10000, -10000)
         page.show()
-        bar = page.tabs.tabBar()
-        outside = QPointF(-1, -1)
         try:
+            assert isinstance(page.segments, PluginNavigation)
             for mode in ('dark', 'light'):
                 theme.apply(mode)
                 app.setStyleSheet(theme.qss())
-                for index in (0, 1):
-                    page.tabs.setCurrentIndex(1 - index)
-                    app.processEvents()
-                    tab = bar.tabRect(index)
-                    center = QPointF(tab.center())
-                    before = bar.grab().toImage()
-                    app.sendEvent(bar, QHoverEvent(QEvent.HoverMove, center, center, outside))
-                    hovered = bar.grab().toImage()
-                    scale = hovered.devicePixelRatio()
-                    edge_x = tab.left() + 4 if index == 0 else tab.right() - 4
-                    corner = QPoint(round(edge_x * scale), round((tab.top() + 4) * scale))
-                    middle = QPoint(round(edge_x * scale), round(tab.center().y() * scale))
-                    assert hovered.pixelColor(corner) == before.pixelColor(corner), (mode, index)
-                    assert hovered.pixelColor(middle) != before.pixelColor(middle), (mode, index)
-                    assert bar.currentIndex() == 1 - index
-                    app.sendEvent(bar, QHoverEvent(QEvent.HoverLeave, outside, outside, center))
-                    assert bar.grab().toImage() == before, (mode, index)
+                page.tabs.setCurrentIndex(0)
+                app.processEvents()
+                left, right = page.segments.buttons.values()
+                assert left.isChecked() and not right.isChecked()
+                assert page.install_button.y() <= left.geometry().center().y() <= page.install_button.geometry().bottom()
+                assert right.geometry().right() < page.segments.hint.x() < page.install_button.x()
+                assert left.geometry().contains(round(page.segments.indicator().center().x()), left.geometry().center().y())
+                assert page.segments.indicator().bottom() == page.segments.height()
+                page.setProperty('settings_segment_motion', mode == 'dark')
+                QTest.mouseClick(right, Qt.LeftButton)
+                if page.segments.motion.enabled():
+                    assert page.segments.motion._timer.isActive()
+                assert page.tabs.currentWidget() is page.store_page
+                QTest.keyClick(right, Qt.Key_Left)
+                assert page.tabs.currentIndex() == 0
+                reveal_setting(page, '插件商店', '刷新插件商店')
+                assert right.isChecked() and page.store_page.isVisible()
+                assert right.geometry().contains(round(page.segments.indicator().center().x()), right.geometry().center().y())
+                page.resize(410, 480)
+                QTest.qWait(50)
+                browser = page.store_page.browser
+                assert page.width() == 410 and browser.filter.y() > browser.search.y()
+                assert page.segments.rect().contains(page.install_button.geometry())
+                assert page.segments.hint.width() >= page.segments.hint.sizeHint().width()
+                assert browser.sort.geometry().right() < browser.width()
+                page.resize(860, 480)
+                QTest.qWait(50)
+                assert browser.filter.x() > browser.search.geometry().right()
         finally:
+            page.store_page.stop()
             page.close()
             theme.apply('dark')
+            app.setStyleSheet(theme.qss())
+
+
+def check_refresh_feedback(app, root):
+    release = threading.Event()
+
+    def catalog(*args, **kwargs):
+        assert release.wait(5)
+        return []
+
+    with patch.object(config, 'data_root', return_value=str(root)),             patch.object(online, 'session', return_value=nullcontext(None)),             patch.object(online, 'cached_plugin_catalog', side_effect=catalog) as fetch:
+        store = PluginStorePage(None)
+        button = store.refresh
+        store.setAttribute(Qt.WA_ShowWithoutActivating)
+        store.move(-10000, -10000)
+        store.resize(720, 460)
+        original_size = theme.FONT_CONTROL
+        store.show()
+        try:
+            app.processEvents()
+            normal = store.search.geometry(), button.geometry()
+            QTest.mouseClick(button, Qt.LeftButton)
+            QTest.mouseClick(button, Qt.LeftButton)
+            assert button.text() == '刷新中…' and not button.isEnabled()
+            before = button.grab().toImage()
+            QTest.qWait(140)
+            assert before != button.grab().toImage()
+            assert (store.search.geometry(), button.geometry()) == normal
+            release.set()
+            settle(app, store)
+            assert fetch.call_count == 1
+            assert button.text() == '刷新插件商店' and button.isEnabled()
+            assert (store.search.geometry(), button.geometry()) == normal
+            assert store.status.text() == '插件商店已刷新'
+            assert not button.is_refreshing()
+
+            theme.configure_appearance({'appearance_font_size': 18})
+            app.setStyleSheet(theme.qss())
+            app.processEvents()
+            assert button.width() >= button.sizeHint().width()
+            wide = store.search.geometry(), button.geometry()
+            assert wide[1].width() > normal[1].width()
+
+            # The first deadline must not clear the second confirmation.
+            QTest.qWait(1500)
+            QTest.mouseClick(button, Qt.LeftButton)
+            settle(app, store)
+            QTest.qWait(1200)
+            assert store.status.text() == '插件商店已刷新'
+            QTest.qWait(1500)
+            assert not store.status.text()
+
+            fetch.side_effect = ValueError('offline')
+            QTest.mouseClick(button, Qt.LeftButton)
+            settle(app, store)
+            assert button.isEnabled() and '加载失败' in store.status.text()
+            assert not button.is_refreshing() and not store._success_timer.isActive()
+            assert (store.search.geometry(), button.geometry()) == wide
+            fetch.side_effect = catalog
+            QTest.mouseClick(button, Qt.LeftButton)
+            settle(app, store)
+            assert store._success_timer.isActive()
+        finally:
+            release.set()
+            store.stop()
+            store.close()
+            assert not store._success_timer.isActive()
+            store.deleteLater()
+            theme.configure_appearance({'appearance_font_size': original_size})
             app.setStyleSheet(theme.qss())
 
 
@@ -96,7 +177,7 @@ def check_catalog_rate_limit(app, root):
             settle(app, store)
             assert len(client.calls) == 2
             assert store.refresh.isEnabled() and store.open_release.isHidden()
-            assert not store.status.text() and store.empty.isVisible()
+            assert store.status.text() == '插件商店已刷新' and store.empty.isVisible()
         finally:
             store.stop()
             store.close()
@@ -181,6 +262,41 @@ def check_store_scroll(app, root):
             app.processEvents()
 
 
+def check_plugin_card_actions(app, root):
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QPushButton
+    from ddm.plugin_store_ui import PluginStoreLogo
+
+    entry = dict(id='fixture', name='测试插件', description='', version='1.0', enabled=True,
+                 status='已加载', reason='')
+    context = SimpleNamespace(name='fixture', platform=lambda kind: SimpleNamespace(
+        label='播放测试', playback_account=True))
+    manager = SimpleNamespace(catalog=lambda: [entry], enabled=None, plugins_dir=str(root / 'actions'),
+                              plugins=[SimpleNamespace(context=context)], _platform_owner={'test': 'fixture'},
+                              window=SimpleNamespace(open_login=lambda: None), _removed=set())
+    with patch.object(PluginStorePage, 'open_catalog'):
+        page = PluginSettingsPage(manager)
+        store = page.store_page
+        store.offers = [dict(entry, version='2.0', available=True)]
+        store.show_offers(store.offers)
+        store.offersChanged.emit(store.offers)
+        page.resize(410, 560)
+        page.show()
+        app.processEvents()
+        card = page._installed_cards['fixture']
+        assert page.installed_scroll.horizontalScrollBar().maximum() == 0
+        buttons = {b.text(): b for b in card.findChildren(QPushButton)}
+        for label in ('更新', '播放测试账号设置', '删除'):
+            assert buttons[label].isVisible() and not buttons[label].icon().isNull()
+        generic = card.findChild(PluginStoreLogo).grab().toImage()
+        cut = PluginStoreLogo({'id': 'ddcut_replay'}, page).grab().toImage()
+        later = PluginStoreLogo({'name': 'B站稍后再看'}, page).grab().toImage()
+        assert cut != later and generic not in (cut, later)
+        store.stop()
+        page.close()
+        page.deleteLater()
+
+
 def check_store_browser(app, root):
     from types import SimpleNamespace
     from ddm.plugin_store_ui import PluginStoreLogo
@@ -210,6 +326,17 @@ def check_store_browser(app, root):
             generic = page._offer_cards['browser_001'].findChild(PluginStoreLogo, 'PluginStoreLogo')
             assert logo.pixmap.width() == 40 and logo.pixmap.height() == 20
             assert generic.pixmap.isNull() and logo.size() == generic.size()
+            update, installed, install = (page.buttons[f'browser_{i:03d}'] for i in (0, 1, 3))
+            assert not any(b.icon().isNull() for b in (page.refresh, page.open_release, update, installed, install))
+            assert not installed.isEnabled() and installed.text() == '已安装'
+            upgrade, done, original = (b.icon().pixmap(16, 16).toImage() for b in (update, installed, install))
+            assert upgrade != done and original not in (upgrade, done)
+            page.downloads.states['browser_003'] = {'phase': 'failed', 'error': 'offline'}
+            page._busy(False)
+            assert install.text() == '重试' and install.icon().pixmap(16, 16).toImage() != original
+            page.downloads.states.pop('browser_003')
+            page._busy(False)
+            assert install.text() == '安装' and install.icon().pixmap(16, 16).toImage() == original
             image = logo.grab().toImage()
             assert image.pixelColor(image.width() // 2, image.height() // 2).red() == 230
             assert page.scroll.horizontalScrollBar().maximum() == 0
@@ -285,20 +412,37 @@ def check_plugin_page_boundaries(app, root):
         dialog = SettingsDialog({}, {}, plugin_manager=manager)
         dialog.nav.setCurrentRow(SettingsDialog.PAGE_INDEX['plugins'])
         plugins = dialog.plugin_page
-        header = plugins.layout().itemAt(0).layout()
+        header = plugins.layout().itemAt(0).layout().itemAt(0).layout()
         assert header.count() == 1 and header.itemAt(0).widget().text() == '插件'
         assert plugins.install_button.toolTip() == '支持 ZIP 插件包及内含插件 ZIP 的 EXE，可拖入此页安装。'
         page = plugins.store_page
         page.offers = [dict(entry, available=True) for entry in entries]
+        page.offers[1]['author'] = 'Example'
         page.show_offers(page.offers)
+        page.offersChanged.emit(page.offers)
+        dialog.resize(1200, 800)
         dialog.plugin_page.tabs.setCurrentIndex(1)
         dialog.show()
         QTest.qWait(180)
         def bounds(widget):
             return widget.rect().translated(dialog.mapFromGlobal(widget.mapToGlobal(QPoint())))
+        rows = []
+        for index, browser, cards in ((0, plugins.installed_browser, plugins._installed_cards),
+                                      (1, page.browser, page._offer_cards)):
+            plugins.tabs.setCurrentIndex(index)
+            QTest.qWait(80)
+            assert abs(bounds(browser.search).center().y() - bounds(browser.filter).center().y()) <= 1
+            assert bounds(browser.search).right() < bounds(browser.filter).left()
+            assert bounds(browser.filter).right() < bounds(browser.sort).left()
+            first, second = cards['boundary_0'], cards['boundary_1']
+            assert first.findChild(QLabel, 'PluginAuthor').text() == 'DD 监控室 CE 官方'
+            assert second.findChild(QLabel, 'PluginAuthor').text() == '@Example'
+            assert first.height() == second.height() and first.y() == second.y()
+            rows.append((bounds(first).top(), first.height()))
+        assert rows[0] == rows[1], rows
         assert bounds(page).contains(bounds(page.refresh)), 'Refresh must stay inside the store toolbar, clear of the tab edge'
         assert not bounds(page.search).intersects(bounds(page.refresh)), 'Search and refresh must not overlap'
-        assert bounds(page.search).top() > bounds(dialog.plugin_page.tabs.tabBar()).bottom()
+        assert bounds(page.search).top() > bounds(plugins.segments).bottom()
         assert bounds(page.scroll).bottom() <= dialog.height() - 8, 'List must remain inside the settings shell'
         assert dialog.height() - bounds(page.scroll).bottom() < 45, 'List should use the removed footer space'
         page.scroll.verticalScrollBar().setValue(page.scroll.verticalScrollBar().maximum())
@@ -350,6 +494,8 @@ def check_installed_browser(app, root):
             generic = page._installed_cards['installed_01'].findChild(PluginStoreLogo)
             assert (logo.pixmap.width(), logo.pixmap.height()) == (40, 20)
             assert generic.pixmap.isNull()
+            assert not page.install_button.icon().isNull()
+            assert not page.update_buttons['installed_00'].icon().isNull()
             image = logo.grab().toImage()
             assert image.pixelColor(image.width() // 2, image.height() // 2).red() == 230
             assert page.installed_scroll.horizontalScrollBar().maximum() == 0
@@ -603,13 +749,15 @@ def check_download_reopen(app, root):
 def main():
     app = QApplication([])
     app.setStyleSheet(theme.qss())
-    check_plugin_tab_hover(app)
+    check_plugin_segments(app)
     check_remove_prompt(app)
     ui_thread = threading.get_ident()
     with tempfile.TemporaryDirectory(prefix='ddm-online-ui-') as temporary, patch.object(config, 'REPO', temporary), \
             patch('ddm.plugins.DEFAULT_PLUGINS_DIR', str(Path(temporary) / 'host-plugins')):
         root = Path(temporary)
+        check_refresh_feedback(app, root / 'refresh')
         check_catalog_rate_limit(app, root / 'rate-limit')
+        check_plugin_card_actions(app, root)
         check_store_browser(app, root)
         check_plugin_page_boundaries(app, root)
         check_installed_browser(app, root)
@@ -649,12 +797,7 @@ def main():
             assert not page.status.text()
             assert page.browser.isAncestorOf(page.refresh)
             assert not page.search.geometry().intersects(page.refresh.geometry())
-            bar = dialog.plugin_page.tabs.tabBar()
-            assert bar.cursor().shape() == Qt.PointingHandCursor
-            tab_rect = bar.tabRect(1)
-            tab_image = bar.grab().toImage()
-            assert tab_image.pixelColor(tab_rect.topLeft()) != tab_image.pixelColor(
-                tab_rect.topLeft() + QPoint(5, tab_rect.height() // 2)), 'selected tab corners must actually be rounded'
+            assert dialog.plugin_page.segments.buttons['store'].isChecked()
             original_button = page.buttons['global_live']
             dialog.plugin_page.tabs.setCurrentIndex(0)
             assert not page.refresh.isVisible()
@@ -870,7 +1013,7 @@ def main():
         where = credit.mapTo(card, QPoint(0, 0))
         assert card.rect().contains(credit.mapTo(card, credit.rect().bottomRight()))
         store.show_offers([{k: v for k, v in credit_offer.items() if k != 'author'}])
-        assert store.cards.itemAt(0).widget().findChild(QLabel, 'PluginAuthor') is None
+        assert store.cards.itemAt(0).widget().findChild(QLabel, 'PluginAuthor').text() == 'DD 监控室 CE 官方'
         store.close()
     print('PASS: store install/update, UI-thread saves, independent software update, cancel, restart and recording shutdown')
 

@@ -811,7 +811,7 @@ class UpdateDownloadTests(unittest.TestCase):
                 choose.assert_called_once()
             with patch.object(store, 'refresh_catalog') as refresh:
                 store.refresh.click()
-                refresh.assert_called_once_with(force=True)
+                refresh.assert_called_once_with(force=True, manual=True)
             with patch.object(store, 'install_offer') as install:
                 page.update_buttons[key].click()
                 store.buttons['new_plugin'].click()

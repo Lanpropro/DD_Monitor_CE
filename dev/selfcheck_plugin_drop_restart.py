@@ -28,7 +28,7 @@ def package(path, plugin_id, prefix=b""):
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
         archive.writestr(f"{plugin_id}/plugin.json", json.dumps({
-            "id": plugin_id, "name": plugin_id, "description": "test", "version": "1"}))
+            "id": plugin_id, "name": plugin_id, "description": "test", "version": "1", "author": "Example"}))
         archive.writestr(f"{plugin_id}/plugin.py", "raise RuntimeError('must not execute at install')")
     with open(path, "wb") as handle:
         handle.write(prefix + data.getvalue())
@@ -86,8 +86,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ddm_plugin_drop_") as root, patch.object(PluginStorePage, 'open_catalog'):
         manager = PluginManager(plugins_dir=os.path.join(root, "plugins"))
         page = PluginSettingsPage(manager)
+        page.resize(620, 480)
         page.show()
         app.processEvents()
+        assert page.install_button.text() == '装载插件' and '拖入' in page.segments.hint.text()
+        assert page.drop_overlay.isHidden()
         first = os.path.join(root, "第一个插件.ZIP")
         second = os.path.join(root, "second.exe")
         package(first, "first")
@@ -104,10 +107,12 @@ def main():
         QApplication.sendEvent(search, drop)
         assert drop.isAccepted() and drop.dropAction() == Qt.CopyAction
         assert not search.text() and set(page.checks) == {"first"}
+        app.processEvents()
+        assert page._installed_authors['first'].label.text() == '@Example'
         assert os.path.isfile(first), "拖入安装必须保留源文件"
 
         mime.setUrls([QUrl.fromLocalFile(second)])
-        for index, targets in enumerate(((page.installed_scroll.viewport(), page),
+        for index, targets in enumerate(((page.installed_scroll.viewport(), page, page.install_button),
                                          (page.store_page.search, page.store_page.scroll.viewport()))):
             page.tabs.setCurrentIndex(index)
             app.processEvents()
@@ -115,14 +120,17 @@ def main():
                 enter = QDragEnterEvent(point, actions, mime, Qt.LeftButton, Qt.NoModifier)
                 QApplication.sendEvent(target, enter)
                 assert enter.isAccepted(), target
-                assert page.drop_feedback.isVisible()
+                assert page.drop_overlay.isVisible() and '松开' in page.drop_overlay.text()
+                assert page.drop_overlay.geometry() == page.rect()
+                assert page.drop_overlay.testAttribute(Qt.WA_TransparentForMouseEvents)
+                assert page.install_button.text() == '装载插件'
                 QApplication.sendEvent(target, QDragLeaveEvent())
-                assert page.drop_feedback.isHidden()
+                assert page.drop_overlay.isHidden()
         viewport = page.store_page.scroll.viewport()
         QApplication.sendEvent(viewport, QDragEnterEvent(point, actions, mime, Qt.LeftButton, Qt.NoModifier))
         drop = QDropEvent(point, actions, mime, Qt.LeftButton, Qt.NoModifier)
         QApplication.sendEvent(viewport, drop)
-        assert drop.isAccepted() and page.drop_feedback.isHidden()
+        assert drop.isAccepted() and page.drop_overlay.isHidden()
         assert set(page.checks) == {"first", "second"}
         assert manager.plugins == [], "安装不能执行插件或 EXE"
         assert all(entry["status"] == "待重启" for entry in manager.catalog())
@@ -138,7 +146,7 @@ def main():
         mime.setUrls([QUrl("https://example.com/plugin.zip")])
         enter = QDragEnterEvent(QPoint(5, 5), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
         page.dragEnterEvent(enter)
-        assert not enter.isAccepted()
+        assert not enter.isAccepted() and page.drop_overlay.isHidden()
         page.close()
 
     class RestartDialog(SettingsDialog):
