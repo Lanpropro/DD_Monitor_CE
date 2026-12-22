@@ -839,6 +839,77 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         self.assertLess(panel.body.viewport().width(), 172)
         self.assertEqual(panel.body.horizontalScrollBar().maximum(), 0)
 
+    def test_fullscreen_send_distinguishes_rejection_and_local_filter(self):
+        window = self.window
+        window.settings.update(close_behavior='exit', notifications_enabled=True, notice_hide_fullscreen=False,
+                               danmaku_block_words=['fixture'])
+        window.resize(1020, 700)
+        window.show()
+        tile = window.wall.tiles[0]
+        composer, = tile.bottom.findChildren(DanmakuComposer)
+        window._on_fullscreen(tile)
+        self.addCleanup(window._exit_fullscreen)
+        APP.processEvents()
+        self.assertTrue(composer.isVisible())
+        center = window.sidebar.notification_button.center
+        sent = Mock()
+        composer.danmakuSent.connect(sent)
+
+        def submit(payload):
+            response = Mock(status_code=200)
+            response.json.return_value = payload
+            with patch.object(bili_api, '_sending_room_id', return_value='101'), \
+                    patch.object(bili_api.requests, 'post', return_value=response) as post, \
+                    patch.object(composer, '_start_request', side_effect=lambda worker: worker.run()):
+                composer.send_text()
+                APP.processEvents()
+                post.assert_called_once()
+
+        composer.edit.setText('Fixture text')
+        submit({'code': 0, 'data': {'msg': '含有屏蔽词'}})
+        self.assertEqual(composer.edit.text(), 'Fixture text')
+        sent.assert_not_called()
+        self.assertIn('含有屏蔽词', window._result_notice.title.text())
+        self.assertFalse(composer.feedback.isVisible())
+        window._result_notice.dismiss(animate=False)
+
+        window.settings['notice_hide_fullscreen'] = True
+        submit({'code': 0, 'message': 'f'})
+        self.assertEqual(composer.edit.text(), 'Fixture text')
+        sent.assert_not_called()
+        self.assertFalse(window._notices)
+        self.assertTrue(composer.feedback.isVisible())
+        self.assertIn('发送未成功', composer.feedback.text())
+        self.assertIn(composer.feedback.text(), center.entries[-1].message)
+        self.assertTrue(composer._feedback_timer.isActive())
+        composer._feedback_timer.timeout.emit()
+        self.assertFalse(composer.feedback.isVisible())
+
+        submit({'code': 0, 'message': ''})
+        sent.assert_called_once_with('101')
+        self.assertEqual(composer.edit.text(), '')
+        self.assertTrue(composer.feedback.isVisible())
+        self.assertIn('已发送', composer.feedback.text())
+        self.assertIn('本地屏蔽词', composer.feedback.text())
+        self.assertNotIn('Fixture text', center.entries[-1].message)
+        count = len(center.entries)
+        composer.edit.setText('ordinary')
+        self.assertFalse(composer.feedback.isVisible())
+        submit({'code': 0})
+        self.assertFalse(composer.feedback.isVisible())
+        self.assertEqual(len(center.entries), count)
+
+        window.settings['notice_hide_fullscreen'] = False
+        composer.edit.setText('Fixture')
+        submit({'code': 0})
+        self.assertIn('本地屏蔽词', window._result_notice.title.text())
+        self.assertFalse(composer.feedback.isVisible())
+        window._result_notice.dismiss(animate=False)
+        window._exit_fullscreen()
+        composer.edit.setText('Fixture')
+        submit({'code': 0})
+        self.assertFalse(window._notices)
+
     def test_cookie_restoration_room_and_fullscreen_without_plugin(self):
         self.assertEqual(bili._cookies(), {'SESSDATA': 'fake-session',
             'bili_jct': 'fake-csrf', 'buvid3': 'fake-device'})

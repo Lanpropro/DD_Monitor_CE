@@ -169,6 +169,9 @@ class DanmakuComposer(QWidget):
         self.feedback.setMaximumWidth(380)
         self.feedback.setAccessibleName("弹幕发送状态")
         self.feedback.hide()
+        self._feedback_timer = QTimer(self.feedback)
+        self._feedback_timer.setSingleShot(True)
+        self._feedback_timer.timeout.connect(self.feedback.hide)
         self._update_buttons()
 
     def resizeEvent(self, event):
@@ -259,6 +262,7 @@ class DanmakuComposer(QWidget):
 
     def _text_changed(self):
         self._revision += 1
+        self._feedback_timer.stop()
         self.feedback.hide()
         self._update_buttons()
 
@@ -317,15 +321,20 @@ class DanmakuComposer(QWidget):
         worker.failed.connect(self._send_failed)
         self._start_request(worker)
 
-    def _feedback(self, text, *, error=None, login_required=None):
+    def _feedback(self, text, *, error=None, login_required=None, send_result=False):
+        fullscreen_send = send_result and self.property('fullscreen')
+        self._feedback_timer.stop()
         self.feedback.setText(text)
         self.feedback.setToolTip(text)
         self.feedback.setAccessibleDescription(text)
         self.edit.setToolTip(text)
         self.feedback.hide()
-        if error is not None and self.notifier:
+        if (error is not None or send_result) and self.notifier:
             login = needs_login(error) if login_required is None else login_required
-            if self.notifier.error(text,room=self._room_info,login_required=login):return
+            queued = self.notifier.error(text, room=self._room_info, login_required=login)
+            # Hidden popups still reach notification history. Keep feedback near the editor.
+            if queued and not (fullscreen_send and self.notifier.popups_hidden()):
+                return
         if text and not self.busy and self.isVisible():
             self.feedback.adjustSize()
             anchor = self.edit.mapToGlobal(QPoint(0, 0))
@@ -336,6 +345,8 @@ class DanmakuComposer(QWidget):
                 y = anchor.y() + self.edit.height() + 4
             self.feedback.move(x, min(y, screen.bottom() - self.feedback.height() + 1))
             self.feedback.show()
+            if fullscreen_send:
+                self._feedback_timer.start(6000)
 
     def _finish_send(self, context):
         if context != self._pending:
@@ -354,14 +365,18 @@ class DanmakuComposer(QWidget):
             self.recent.record(sent_emotes)
             if dm_type == 0 and revision == self._revision:
                 self.edit.clear()
-            self._feedback("")
+            if (dm_type == 0 and self.property('fullscreen') and self.notifier
+                    and self.notifier.locally_blocked(message)):
+                self._feedback("弹幕已发送，命中本地屏蔽词，仅在本机隐藏", send_result=True)
+            else:
+                self._feedback("")
             self.localSent.emit(generation, self._room_id, message)
             self.danmakuSent.emit(self._room_id)
 
     def _send_failed(self, context, error):
         self.deviceCookieReady.emit()
         if self._finish_send(context):
-            self._feedback(request_message(error, sending=True),error=error)
+            self._feedback(request_message(error, sending=True), error=error, send_result=True)
 
     def repeat_message(self, event):
         identifier = event.get("emoticon_unique")
@@ -479,6 +494,7 @@ class DanmakuComposer(QWidget):
 
     def interaction_active(self):
         return (self.edit.hasFocus() or self.edit._composing or
+                (self.property('fullscreen') and (self.busy or self._feedback_timer.isActive())) or
                 bool(self.popup and self.popup.isVisible()) or
                 bool(self.gift_popup and self.gift_popup.interaction_active()))
 
