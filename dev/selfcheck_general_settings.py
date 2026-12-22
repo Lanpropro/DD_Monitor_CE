@@ -268,7 +268,7 @@ def check_folder_collapse_mode(app):
     print('PASS: folder collapse choice, following section, reset, autosave delta, temporary persistence, startup and remote apply')
 
 
-def check_wall_toggle(key, section_key):
+def check_wall_toggle(key, section_key, *, default=True):
     dialog = SettingsDialog({}, {}, preview=True)
     try:
         requests = []
@@ -276,7 +276,7 @@ def check_wall_toggle(key, section_key):
         dialog.auto_save.start()
         page = dialog.general_page
         toggle = page._checks[key]
-        assert toggle.isChecked()
+        assert toggle.isChecked() is default
         dialog.nav.setCurrentRow(dialog.PAGE_INDEX['wall'])
         section = page.wall.sections.section(section_key)
         assert section.isAncestorOf(toggle)
@@ -289,11 +289,11 @@ def check_wall_toggle(key, section_key):
             assert label.geometry().right() < toggle.geometry().left()
         toggle.click()
         dialog.auto_save.flush()
-        assert requests[-1]['settings'] == {key: False}
+        assert requests[-1]['settings'] == {key: not default}
         reopened = GeneralSettingsPage(dialog.settings())
-        assert not reopened._checks[key].isChecked()
+        assert reopened._checks[key].isChecked() is not default
         reopened.reset()
-        assert reopened.values()[key] is True
+        assert reopened.values()[key] is default
         reopened.deleteLater()
     finally:
         dialog.auto_save.stop()
@@ -687,6 +687,7 @@ def main():
     check_entry_quality(app)
     check_wall_toggle('show_custom_grid_drag_dashes', 'custom')
     check_wall_toggle('in_tile_replacement', 'exchange')
+    check_wall_toggle('follow_dropped_room', 'exchange', default=False)
     check_bili_viewing_report(app)
     assert config.DEFAULT_SETTINGS['video_fit'] is False
     fit_page = GeneralSettingsPage({})

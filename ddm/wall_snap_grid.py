@@ -767,7 +767,8 @@ class WallSnapGrid:
             self.set_cells(plan.cells)
         tile = wall.tiles[plan.index]
         assign(tile, plan.new_room)
-        if str(tile.room.get('room_id') or '') != plan.new_room:
+        # A hot swap moves the widgets themselves. Verify the destination slot.
+        if str(wall.tiles[plan.index].room.get('room_id') or '') != plan.new_room:
             wall._layout_ratios[base] = previous
             self._auto_portraits[base] = previous_owners
             return False
