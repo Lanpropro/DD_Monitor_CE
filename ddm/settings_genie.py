@@ -5,11 +5,11 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, 
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-from . import motion, settings_genie_glass
+from . import motion_profile, motion, settings_genie_glass
 from .settings_backdrop import apply_blur, set_window_corners
 
 _ALIGNED = .96
-_CLOSE_MS = 208
+_CLOSE_MS = motion_profile.value('genie', 'close')
 
 
 def button_center(host):
@@ -18,20 +18,21 @@ def button_center(host):
         return button.mapToGlobal(button.rect().center()).toTuple()
 
 
-def _edge(t, u, origin, target, *, lag=True):
+def _edge(t, u, origin, target, *, lag=True, delay_ratio=motion_profile.value('genie', 'lag') / 100,
+          bend_ratio=motion_profile.value('genie', 'bend') / 100):
     # 远端先展开，靠近按钮的一端稍后离开。收起时沿原曲线返回。
     delay = 0.
     if lag:
         pin = min(1., max(0., (origin.x() - target.x()) / target.width()))
-        delay = .20 * (1 - abs(u - pin) / max(pin, 1 - pin)) ** 2
+        delay = delay_ratio * (1 - abs(u - pin) / max(pin, 1 - pin)) ** 2
     phase = max(0., min(1., (t - delay) / (_ALIGNED - delay)))
     q = phase * phase * (3 - 2 * phase)
     start = origin.x() + (u - .5) * 24
     x = start + (target.x() + target.width() * u - start) * q
     h = target.height()
-    height = 16 * (1 - q) + h * q * (1 - .32 * .8 * (1 - q))
+    height = 16 * (1 - q) + h * q * (1 - bend_ratio * .8 * (1 - q))
     dy = target.y() + h / 2 - origin.y()
-    bend = .32 * .52 * h * (1 if dy > 0 else -1)
+    bend = bend_ratio * .52 * h * (1 if dy > 0 else -1)
     center = origin.y() + dy * q + bend * q * (1 - q)
     return x, center - height / 2, height
 
@@ -179,25 +180,27 @@ class _Sheet(QWidget):
         painter.end()
 
     def _strips(self):
-        # One set of physical pixel bounds for the controls and live backdrop.
-        t = self.progress
-        scale = self.devicePixelRatioF()
-        if t >= _ALIGNED:
-            left, top = (self.target.topLeft() * scale).toPoint().toTuple()
-            yield left, top, left + self.picture.width(), top + self.picture.height(), 0, self.picture.width()
-            return
-        count = min(settings_genie_glass.MAX_STRIPS, self.picture.width())
-        step = self.picture.width() / count
-        x, y, h = _edge(t, 0, self.origin, self.target)
-        left = round(x * scale)
-        for i in range(1, count + 1):
-            x, top, height = _edge(t, i / count, self.origin, self.target)
-            right = round(x * scale)
-            if right > left:
-                upper = round((y + top) * scale / 2)
-                lower = round((y + top + h + height) * scale / 2)
-                yield left, upper, right, lower, round((i - 1) * step), round(i * step)
-            left, y, h = right, top, height
+        return sheet_strips(self.progress, self.origin, self.target, self.picture, self.devicePixelRatioF())
+
+
+def sheet_strips(t, origin, target, picture, scale, **shape):
+    """Physical pixel boundaries shared by the native sheet and the motion lab."""
+    if t >= _ALIGNED:
+        left, top = (target.topLeft() * scale).toPoint().toTuple()
+        yield left, top, left + picture.width(), top + picture.height(), 0, picture.width()
+        return
+    count = min(settings_genie_glass.MAX_STRIPS, picture.width())
+    step = picture.width() / count
+    x, y, h = _edge(t, 0, origin, target, **shape)
+    left = round(x * scale)
+    for i in range(1, count + 1):
+        x, top, height = _edge(t, i / count, origin, target, **shape)
+        right = round(x * scale)
+        if right > left:
+            upper = round((y + top) * scale / 2)
+            lower = round((y + top + h + height) * scale / 2)
+            yield left, upper, right, lower, round((i - 1) * step), round(i * step)
+        left, y, h = right, top, height
 
 
 class SettingsGenie(QObject):
@@ -224,6 +227,21 @@ class SettingsGenie(QObject):
         dialog.aboutToFinish.connect(self._close)
         self.opening = None
         self.closing = None
+        self._input_filter_installed = False
+
+    def _watch_opening_input(self):
+        if not self._input_filter_installed:
+            app = QApplication.instance()
+            if app is not None:
+                app.installEventFilter(self)
+                self._input_filter_installed = True
+
+    def _unwatch_opening_input(self):
+        if self._input_filter_installed:
+            app = QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self)
+            self._input_filter_installed = False
 
     def _capture(self):
         dialog = self.parent()
@@ -242,7 +260,7 @@ class SettingsGenie(QObject):
         return sheet
 
     def _open(self):
-        if not self.parent().isVisible():
+        if not self._input_filter_installed or not self.parent().isVisible():
             return
         try:
             # A disabled widget's grab omits its children.
@@ -254,6 +272,7 @@ class SettingsGenie(QObject):
                 # Reserve the final native paint while the aligned sheet stays visible.
                 elapsed = 0 if self.started is None else round((time.perf_counter() - self.started) * 1000)
                 duration = max(148, min(220, 332 - elapsed))
+                duration = max(1, round(duration * motion_profile.value('genie') / 220))
                 self.opening.play(0., 1., duration=duration)
         finally:
             if self.opening is None:
@@ -261,6 +280,7 @@ class SettingsGenie(QObject):
 
     def _restore(self):
         dialog = self.parent()
+        self._unwatch_opening_input()
         dialog.setUpdatesEnabled(True)
         if dialog.isVisible():
             dialog.repaint()
@@ -282,6 +302,14 @@ class SettingsGenie(QObject):
                     self.closing = None
 
     def eventFilter(self, dialog, event):
+        if (self._input_filter_installed
+                and isinstance(dialog, QWidget)
+                and (dialog is self.parent() or self.parent().isAncestorOf(dialog))
+                and event.type() in (QEvent.Wheel, QEvent.MouseButtonPress,
+                                     QEvent.MouseButtonDblClick)):
+            self._restore()
+        if dialog is not self.parent():
+            return False
         if event.type() == QEvent.Show and not event.spontaneous():
             if _Sheet.active is not None:
                 _Sheet.active.finish()
@@ -289,8 +317,11 @@ class SettingsGenie(QObject):
             # in front of the first motion frame while the dialog is invisible.
             dialog.setUpdatesEnabled(False)
             dialog.setWindowOpacity(0.)
+            # A first click can arrive before the queued snapshot is captured.
+            self._watch_opening_input()
             QTimer.singleShot(0, self, self._open)
         elif event.type() == QEvent.Hide and not event.spontaneous():
+            self._unwatch_opening_input()
             dialog.aboutToFinish.disconnect(self._close)
             dialog.removeEventFilter(self)
             self.deleteLater()

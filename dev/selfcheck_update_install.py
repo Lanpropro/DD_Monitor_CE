@@ -109,6 +109,32 @@ def check_delta():
         user_data = install / 'plugins_user' / 'personal.txt'
         user_data.parent.mkdir()
         user_data.write_bytes(b'user data')
+        # Exercise the actual downloader and staging with both mirrored ZIPs.
+        from selfcheck_download_retry import Response
+        for use_delta in (True, False):
+            redirect = Response([])
+            redirect.status_code = 307
+            redirect.headers = {'Location': 'https://fixture.ctcontents.com/package'}
+            archive = delta if use_delta else current
+            content = Response([archive.read_bytes()])
+            content.status_code, content.headers = 200, {}
+            client = Mock()
+            client.get.side_effect = [online.requests.HTTPError(), redirect, content]
+            selected = dict(offer)
+            if not use_delta:
+                selected.pop('delta')
+            plan = update_delta.download_and_prepare(
+                selected, root / 'from-mirror.zip', client, lambda: False, lambda *_: None,
+                root=install, executable=exe, data_root=root / 'profile')
+            try:
+                calls = client.get.call_args_list
+                assert calls[0].args[0] == (offer['delta'] if use_delta else offer)['url']
+                assert calls[1].args[0] == 'https://ddmonitor.top/dl/' + (delta.name if use_delta else full_name)
+                stage = Path(json.loads(Path(plan).read_text(encoding='utf-8'))['stage'])
+                assert all((stage / name).read_bytes() == data for name, data in after.items())
+                assert user_data.read_bytes() == b'user data'
+            finally:
+                updater.discard_plan(plan, install)
         downloads, progress_states = [], []
 
         def download(asset, _target, _client, cancelled, progress):
@@ -288,6 +314,71 @@ def check_result_identity():
         assert updater.result_message(root, root, '0.7.2') == 'updated'
 
 
+def check_transition(plan_path, install, entry):
+    from ddm import update_transition as transition
+
+    plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+    plan['old_exe'] = plan['new_exe']  # Fixed-name executable remains available after rollback.
+    plan_path = install / 'transition-test.json'
+    plan_path.write_text(json.dumps(plan), encoding='utf-8')
+    # Observe the stage at each actual boundary, not just the final caption.
+    progress = Mock(phase=transition.CLOSING)
+    phases = []
+    def observe(*_args, **_kwargs):
+        phases.append(progress.phase)
+    process = Mock()
+    progress.wait_for_window.side_effect = observe
+    with patch.object(transition, 'start_transition', return_value=progress), \
+            patch.object(updater, 'wait_parent', side_effect=observe), \
+            patch.object(updater, 'apply_plan', side_effect=lambda _: observe() or entry), \
+            patch('ddm.windows_shortcut_icons.refresh_shortcut_icons'), \
+            patch.object(updater.subprocess, 'Popen', return_value=process):
+        assert updater.run_helper(plan_path) == 0
+        assert phases == [transition.CLOSING, transition.INSTALLING, transition.STARTING]
+        progress.wait_for_window.assert_called_once_with(process)
+        progress.close.assert_called_once()
+        progress.reset_mock()
+        with patch.object(updater, 'apply_plan', side_effect=OSError('locked')):
+            assert updater.run_helper(plan_path) == 1
+        assert phases[-1] == transition.RECOVERING
+        progress.close.assert_called_once()
+        progress.reset_mock()
+        with patch.object(updater.subprocess, 'Popen', side_effect=OSError('cannot start')):
+            try:
+                updater.run_helper(plan_path)
+            except OSError:
+                pass
+            else:
+                raise AssertionError('restart failure must not be swallowed')
+        progress.close.assert_called_once()
+        progress.wait_for_window.assert_not_called()
+
+    with patch.object(updater.threading, 'Timer') as timer:
+        updater.schedule_cleanup(install, install)
+        timer.return_value.start.assert_called_once()
+        assert timer.call_args.args[1] is updater.clean_previous
+    with patch.object(transition, 'window_visible', side_effect=[False, True]) as visible:
+        progress.thread.is_alive.return_value = True
+        process.poll.return_value = None
+        transition.UpdateWindow.wait_for_window(progress, process)
+        assert visible.call_count == 2
+        visible.assert_called_with(process.pid, transition.DISPLAY_NAME)
+        process.poll.return_value = 1
+        transition.UpdateWindow.wait_for_window(progress, process)
+        transition.UpdateWindow.wait_for_window(progress, process, timeout=0)
+        assert visible.call_count == 2
+    if os.name == 'nt':
+        with patch.object(sys, 'frozen', True, create=True), patch.object(transition, 'window_visible',
+                side_effect=[False, True]) as visible, patch.object(transition.time, 'sleep') as pause:
+            transition.wait_for_handoff(123)
+            visible.assert_called_with(123)
+            pause.assert_called_once()
+        with patch.object(sys, 'frozen', True, create=True), patch.object(transition.time, 'monotonic',
+                side_effect=[0, 2]), patch.object(transition, 'window_visible') as visible:
+            transition.wait_for_handoff(123)
+            visible.assert_not_called()
+
+
 def main():
     check_replacement_failures()
     check_exe_icon_variants()
@@ -390,6 +481,7 @@ def main():
         plan = json.loads(Path(next_plan).read_text(encoding='utf-8'))
         plan['parent_pid'] = child.pid
         Path(next_plan).write_text(json.dumps(plan), encoding='utf-8')
+        check_transition(next_plan, install, next_entry)
         with patch.object(updater.subprocess, 'Popen') as launch, \
                 patch('ddm.windows_shortcut_icons.refresh_shortcut_icons') as icons:
             assert updater.run_helper(next_plan) == 0

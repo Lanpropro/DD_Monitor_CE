@@ -1,12 +1,14 @@
 # 参考项目与学习记录
 
-> 类型：索引 ｜ 状态：维护中 ｜ 适用版本：全部版本 ｜ 更新：2026-11-30 ｜ 读者：维护者、贡献者
+> 类型：索引 ｜ 状态：维护中 ｜ 适用版本：全部版本 ｜ 更新：2026-12-22 ｜ 读者：维护者、贡献者
 
 本页汇总维护者要求学习或参考的项目，记录研究程度、可借鉴的内容和本项目中的去向。详细研究仍放在对应专题文档；列入本页只表示曾被提出或研究，不表示功能已实现，也不表示复用对方代码。
 
 | 项目 | 来源与学习范围 | 记录状态 | 本项目中的去向 |
 | --- | --- | --- | --- |
-| [BewlyCat](https://github.com/keleus/BewlyCat) | 主题色、设置卡片与控件层次、Dock 和开关动效等界面参考 | 已对照具体界面及部分公开组件；记录散见[界面组件](../development/ui-components.md)、[皮肤文档](../features/skins.md) | 已用于部分界面设计；具体已发布范围以版本说明和源码为准 |
+| [帧驭 MotionHarness](https://motionharness.top/home/) | [官方仓库](https://github.com/MotionHarness/motionharness) 中的可编辑动画工程、参数面板、关键帧与缓动预览 | 2026-12-22 查阅公开资料，未安装 CLI | [动效实验室](ui-control-library.html#motion-lab) 参考参数与预览联动的做法。后续制作宣传动画可评估 .vmg 工程和视频导出。软件交互动效仍由 Qt 实现。 |
+| [PCL Living Fork](https://github.com/DDZmumo/PCL-Living-Fork) | 2026-12-19 指定。深浅主题、分栏布局、磨砂背景和弹出面板 | 核对官方预览及 `main` 提交 `dfb67258`，见[界面与毛玻璃研究](pcl-living-fork.md) | 供设置页和功能中心设计参考。DD轨迹浮动面板使用不透明主题底，整页保留壁纸 |
+| [BewlyCat](https://github.com/keleus/BewlyCat) | 主题色、设置卡片与控件层次、Dock 和开关动效等界面参考 | 2026-12-19 核对[视频筛选](https://github.com/keleus/BewlyCat/blob/b2da32ce7cc690b9774f001d697ffbbbdae4498a/src/contentScripts/views/SearchResults/components/SearchVideoFilters.vue#L122-L148)和[日历](https://github.com/keleus/BewlyCat/blob/b2da32ce7cc690b9774f001d697ffbbbdae4498a/src/contentScripts/views/SearchResults/components/DatePicker.vue#L302-L393)，起止日期各用一个日历，选齐后筛选。DD轨迹 1.0.1.11 预览采用单入口区间日历，未移植对方代码。已对照具体界面及部分公开组件；记录散见[界面组件](../development/ui-components.md)、[皮肤文档](../features/skins.md) | 已用于部分界面设计；具体已发布范围以版本说明和源码为准 |
 | [dsh-wallpaper-engine](https://github.com/elysia395/dsh-wallpaper-engine) | 背景媒体、主题遮罩、半透明面板的分层思路 | 设计参考，见[皮肤文档](../features/skins.md)与[早期外观计划](../archive/customization-plan-202610.md) | 本体使用自身的 Qt 绘制路径，不接入该项目 |
 | [BiliBili ShadowReplay](https://github.com/Xinrea/bili-shadowreplay) | 录播档案、增长中的回看时间轴、切片选区、素材和任务状态 | 2026-11-04 完成首轮源码研究；详见[研究记录](../archive/bili-shadowreplay-learning.md) | 已决定沿用本地 HLS 归档思路；后续功能以实际提交和验收记录为准 |
 | [biliup](https://github.com/biliup/biliup) | B 站 HLS、断流收尾、录像文件保留、场次与关键帧索引 | 2026-11-22 对照官方文档、发布记录与公开修复；详见[录制与切片参考](biliup-recording.md) | 本体 H.264 HLS 回退见 `f85ae797`；其余内容保留为本体与 DDCut 的设计和测试参考 |
@@ -35,7 +37,7 @@
 
 [控件图鉴与评审记录](ui-control-library-draft.md)涵盖本体控件、通用图标按钮和比赛二路的 Windows Qt 实拍。实装入口、试用操作与对照边界见[逐项核对清单](ui-control-coverage.md)。
 
-在 Windows 上可通过仓库根目录的图鉴启动脚本打开，也可以用浏览器直接打开 [控件图鉴](ui-control-library.html)。
+在 Windows 上运行根目录 `run.cmd --control-library` 打开原生控件库，在同一窗口进入动效实验室。浏览器可直接打开离线版[控件图鉴](ui-control-library.html)。
 
 2026-11-19 操作 EasyUI 的组件预览后，将多项总览、独立试用详情和参数说明用于图鉴。 [设计评审记录](ui-control-library-draft.md#easyui-展示参考) · [EasyUI](https://easyui.site/)
 

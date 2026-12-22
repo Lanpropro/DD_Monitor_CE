@@ -214,6 +214,8 @@ class PluginPackages:
                     "加载失败" if reason else "待重启"),
                 "reason": "" if plugin else reason,
             })
+            if manifest and isinstance(manifest.get('author'), str) and manifest['author'].strip():
+                entries[-1]['author'] = manifest['author'].strip()
             if removing:
                 entries[-1].update(enabled=False, pending_removal=True, status='待重启卸载',
                                    reason=skipped.get(folder, '将在下次启动时继续卸载'))

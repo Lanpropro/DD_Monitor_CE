@@ -4,7 +4,6 @@ from pathlib import Path
 import time
 from PySide6.QtCore import QEvent, QPoint, QRunnable, QRectF, Qt, QThreadPool, QTimer, QUrl, SIGNAL, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QImage, QPainter, QRegion
-from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
 from PySide6.QtWidgets import QWidget
 from . import theme
 from .skin_video_load import WallpaperLoad
@@ -145,6 +144,7 @@ class BackgroundLayer(QWidget):
                     self.image = (prepared[1] if prepared is not None and prepared[0] == asset.resolve()
                                   else read_image(asset))
                 else:
+                    from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
                     if self.player is None:
                         self.player = QMediaPlayer(self)
                         self.player.setAudioOutput(None)

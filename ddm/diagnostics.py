@@ -24,6 +24,12 @@ _SECRET = re.compile(
 _URL_QUERY = re.compile(r"((?:https?|wss?|rtmps?)://[^\s?\"'<>]+)\?[^\s\"'<>]+")
 
 
+def enable_fatal_trace(handle):
+    # An all-thread dump can truncate before reaching the crashing thread.
+    # The watchdog still captures all threads for a live, unresponsive GUI.
+    faulthandler.enable(file=handle, all_threads=False)
+
+
 def sanitize(text):
     text = _SECRET.sub(lambda match: match[1] + "[REDACTED]", str(text))
     text = _URL_QUERY.sub(r"\1?[REDACTED]", text)
@@ -159,7 +165,7 @@ class LogSession:
         sys.stdout = _StreamMirror(sys.stdout, self.logger, "stdout")
         sys.stderr = _StreamMirror(sys.stderr, self.logger, "stderr")
         self.stdout, self.stderr = sys.stdout, sys.stderr
-        faulthandler.enable(file=self.crash_handle, all_threads=True)
+        enable_fatal_trace(self.crash_handle)
         self.logger.info("[启动] 日志已开启")
         self.closed = False
         from . import native_diagnostics, qt_lifecycle

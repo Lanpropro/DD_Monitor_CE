@@ -172,17 +172,18 @@ class NotificationTests(unittest.TestCase):
         for card in (notice, row):
             self.assertTrue(card.property('roomBackdrop'))
         paint_background = room_artwork.paint_room_background
-        paint_count = 0
+        painted = []
 
-        def count_paints(*args, **kwargs):
-            nonlocal paint_count
-            paint_count += 1
-            return paint_background(*args, **kwargs)
+        def record_paint(painter, *args, **kwargs):
+            # Retaining a paint-event QPainter in mock.call_args outlives its paint device.
+            painted.append(painter.device())
+            return paint_background(painter, *args, **kwargs)
 
-        with patch.object(room_artwork, 'paint_room_background', count_paints):
+        with patch.object(room_artwork, 'paint_room_background', record_paint):
             notice.grab()
             row.grab()
-        self.assertGreaterEqual(paint_count, 2)
+        self.assertIn(notice, painted)
+        self.assertIn(row, painted)
 
     def test_banner_blur_settings_roundtrip_and_reset(self):
         dialog = SettingsDialog({'notice_banner_blur': 30}, {}, preview=True)
@@ -894,9 +895,11 @@ class NotificationTests(unittest.TestCase):
                 for first, second in zip(rows, rows[1:]):
                     self.assertLess(first.geometry().bottom(), second.y())
                 panel = self.center.grab().toImage()
+                self.assertTrue(self.center.mask().isEmpty(), 'Preserve partial alpha on the painted curve')
+                self.assertTrue(any(0 < panel.pixelColor(x, y).alpha() < 255
+                                    for x in range(1, 16) for y in range(1, 16)))
                 for point in (QPoint(0, 0), QPoint(self.center.width() - 1, 0),
                               QPoint(0, self.center.height() - 1), self.center.rect().bottomRight()):
-                    self.assertFalse(self.center.mask().contains(point))
                     scale = panel.devicePixelRatio()
                     self.assertEqual(panel.pixelColor(round(point.x() * scale),
                                                        round(point.y() * scale)).alpha(), 0)

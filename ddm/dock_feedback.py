@@ -4,7 +4,7 @@ from PySide6.QtGui import QBrush, QColor, QEnterEvent, QIcon, QInputDevice, QLin
 from PySide6.QtWidgets import QStyle, QStyleOptionToolButton, QToolButton
 from shiboken6 import isValid
 
-from . import motion, theme
+from . import motion_profile, motion, theme
 
 
 # One-shot icon poses adapted from BewlyCat's favorites, home and edit motion.
@@ -52,6 +52,7 @@ class DockFeedback(QObject):
     def __init__(self, button):
         super().__init__(button)
         self.button = button
+        self.preserve_icon = False
         self.scale = 1.0
         self.keyboard = False
         self.animation = QVariantAnimation(self)
@@ -111,7 +112,8 @@ class DockFeedback(QObject):
         self._poses = [(0, self.pose), *frames[1:]]
         if self.pose == REST and not entering:
             return
-        self.hover_animation.setDuration(280 if entering else motion.CONTROL_FEEDBACK_MS)
+        duration = motion_profile.value('follow') if kind == 'follow' else 280
+        self.hover_animation.setDuration(duration if entering else motion.CONTROL_FEEDBACK_MS)
         self.hover_animation.start()
 
     def _one_shot_frame(self, value):
@@ -231,23 +233,25 @@ class DockFeedback(QObject):
             pixmap = watched.icon().pixmap(size, watched.devicePixelRatioF(),
                                           QIcon.Normal if watched.isEnabled() else QIcon.Disabled,
                                           QIcon.On if watched.isChecked() else QIcon.Off)
-            tinted = QPixmap(pixmap.size())
-            tinted.setDevicePixelRatio(pixmap.devicePixelRatioF())
-            tinted.fill(Qt.transparent)
-            tint = QPainter(tinted)
-            tint.drawPixmap(0, 0, pixmap)
-            tint.setCompositionMode(QPainter.CompositionMode_SourceIn)
-            color = (theme.qcolor(theme.TEXT2) if self.has_speed_lines and watched.isEnabled()
-                     and not active(watched) else icon_color(watched))
-            tint.fillRect(tinted.rect(), color)
-            tint.end()
+            if not self.preserve_icon:
+                tinted = QPixmap(pixmap.size())
+                tinted.setDevicePixelRatio(pixmap.devicePixelRatioF())
+                tinted.fill(Qt.transparent)
+                tint = QPainter(tinted)
+                tint.drawPixmap(0, 0, pixmap)
+                tint.setCompositionMode(QPainter.CompositionMode_SourceIn)
+                color = (theme.qcolor(theme.TEXT2) if self.has_speed_lines and watched.isEnabled()
+                         and not active(watched) else icon_color(watched))
+                tint.fillRect(tinted.rect(), color)
+                tint.end()
+                pixmap = tinted
             width, height = size.width(), size.height()
             painter.save()
             painter.translate(watched.width()/2, watched.height()/2)
             self.transform(painter)
             painter.setRenderHint(QPainter.SmoothPixmapTransform)
             painter.drawPixmap(QRectF(-width/2, -height/2, width, height),
-                               tinted, QRectF(tinted.rect()))
+                               pixmap, QRectF(pixmap.rect()))
             painter.restore()
             if watched.property('workspaceRunning'):
                 painter.setRenderHint(QPainter.Antialiasing)

@@ -72,6 +72,87 @@ class RecentTests(unittest.TestCase):
         self.assertEqual(widget.popup.tabs.currentIndex(), 0)
         return widget.popup
 
+    def test_destroyed_composer_cancels_before_send_and_ignores_completion(self):
+        widget = self.composer("101")
+        widget.edit.setText("never send")
+        entered, release = threading.Event(), threading.Event()
+
+        def prepare(cookies):
+            entered.set()
+            release.wait(3)
+            return cookies
+
+        with patch.object(bili, "prepare_cookies", side_effect=prepare), \
+                patch.object(bili, "send_danmaku") as send:
+            widget.send_text()
+            try:
+                settle(entered.is_set)
+                self.widgets.remove(widget)
+                widget.deleteLater()
+                APP.sendPostedEvents(None, QEvent.DeferredDelete)
+            finally:
+                release.set()
+            settle(lambda: not _active_requests)
+            send.assert_not_called()
+
+    def test_shutdown_drains_pool_without_applying_queued_result(self):
+        from ddm.bili_interaction.workers import wait_for_requests
+        widget = self.composer("101")
+        sent = []
+        widget.danmakuSent.connect(sent.append)
+        widget.edit.setText("test")
+        with patch.object(bili, "send_danmaku", return_value={}):
+            widget.send_text()
+            self.assertTrue(widget._request_pool.waitForDone(3000))
+            widget.shutdown()
+            wait_for_requests()
+            APP.processEvents()
+        self.assertFalse(sent)
+        self.assertFalse(widget._requests)
+        self.assertFalse(_active_requests)
+
+    def test_lifecycle_contains_only_fixed_labels_and_task_identity(self):
+        import json
+        from ddm import qt_lifecycle
+        widget = self.composer("101")
+        with tempfile.TemporaryDirectory() as tmp:
+            qt_lifecycle.start(tmp)
+            try:
+                widget.edit.setText("sensitive-text")
+                with patch.object(bili, "send_danmaku", return_value={}):
+                    widget.send_text()
+                    settle(lambda: not widget.busy)
+                    self.assertTrue(widget._request_pool.waitForDone(3000))
+            finally:
+                qt_lifecycle.close()
+            raw = next(Path(tmp).glob('qt-lifecycle-*.jsonl')).read_text()
+        for marker in ("sensitive-text", "offline-session", "offline-csrf", "offline-device"):
+            self.assertNotIn(marker, raw)
+        rows = [json.loads(line) for line in raw.splitlines()]
+        tasks = [r for r in rows if r["kind"] == "ComposerTask"]
+        self.assertEqual([r["stage"] for r in tasks], ["task.created", "run.begin", "run.end"])
+        self.assertEqual(len({r["object"] for r in tasks}), 1)
+        self.assertTrue(all(r["source"] == "send" for r in tasks))
+
+    def test_return_reuses_workers_and_delivers_once_on_gui_thread(self):
+        widget = self.composer("101")
+        worker_threads, callbacks = set(), []
+        widget.danmakuSent.connect(lambda room: callbacks.append((room, threading.get_ident())))
+
+        def send(*args, **kwargs):
+            worker_threads.add(threading.current_thread())
+            return {}
+
+        with patch.object(bili, "send_danmaku", side_effect=send) as sent:
+            for index in range(12):
+                widget.edit.setText(str(index))
+                QTest.keyClick(widget.edit, Qt.Key_Return)
+                settle(lambda: not widget.busy)
+        self.assertEqual(sent.call_count, 12)
+        self.assertEqual(callbacks, [("101", threading.get_ident())] * 12)
+        self.assertNotIn(threading.current_thread(), worker_threads)
+        self.assertLessEqual(len(worker_threads), 4)
+
     def test_selection_send_and_outside_click(self):
         widget = self.composer("101")
         popup = self.open(widget, [SMALL, LARGE])

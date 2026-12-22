@@ -367,6 +367,9 @@ class RoomCatalog:
         host = self.host
         if host._closing or (attempt is not None and not attempt.active):
             return
+        from .wall_room_link import RoomLinkTarget
+        if isinstance(target_tile, RoomLinkTarget) and not target_tile.current(host):
+            return
         if (getattr(resolver, "browser_verification", False) is True
                 and platform.kind == "douyin" and getattr(platform, "room_browser_init_script", "")):
             from .profile_room import ProfileRoomDialog
@@ -410,8 +413,22 @@ class RoomCatalog:
         host = self.host
         if host._closing:
             return
+        from .wall_room_link import RoomLinkTarget
         pending = room.get("follow_account_ref") and not room.get("resolved_room_id")
-        if not pending and (error := self.replacement_error(target_tile, str(room['room_id']))):
+        dropped = isinstance(target_tile, RoomLinkTarget)
+        if dropped:
+            if not target_tile.current(host):
+                if target_tile.layout != host.wall.layout_id:
+                    host._show_notice('画面位置已变化，请重新拖入')
+                return
+            if pending:
+                return '暂未获取到直播间，请开播后重试'
+            if error := target_tile.place(host, room):
+                return error
+            if not host.settings.get('follow_dropped_room', False):
+                host._save_timer.start()
+                return
+        elif not pending and (error := self.replacement_error(target_tile, str(room['room_id']))):
             return error
         if host.sidebar.add_room(room):
             if folder_id:
@@ -422,7 +439,7 @@ class RoomCatalog:
                 show_result(host, "已添加 " + str(room.get("uname") or room.get("room_id")), rooms=[room])
         status = "等待开播确认房间" if pending else ("直播中" if room.get("live") else "未开播")
         print(f"已添加 {room.get('uname')}（{status}）")
-        if not pending and not self.place_in_target(target_tile, room):
+        if not dropped and not pending and not self.place_in_target(target_tile, room):
             host.add_to_wall(room)
         host._refresh_meta()
         host._save_timer.start()

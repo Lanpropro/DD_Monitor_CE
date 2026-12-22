@@ -3,7 +3,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QWidget
 
-from . import motion, theme
+from . import motion_profile, motion, theme
 from .avatar_widgets import Avatar
 from .corner_geometry import continuous_path
 from .danmaku_sources import is_live_danmaku_source
@@ -205,7 +205,7 @@ class SourcePicker(QWidget):
         self.expanded = False
         self.progress = 0.0
         self.animation = QVariantAnimation(self)
-        self.animation.setEasingCurve(motion.THEME_WAVE_EASING)
+        self.animation.setEasingCurve(motion_profile.curve('picker', motion.THEME_WAVE_EASING))
         self.animation.valueChanged.connect(self._frame)
         self.animation.finished.connect(self._settled)
         panel.header.installEventFilter(self)
@@ -431,7 +431,7 @@ class SourcePicker(QWidget):
         target = 1.0 if expanded else 0.0
         if animate and motion.enabled() and self.isVisible() and abs(target - progress) > .001:
             self.animation.blockSignals(True)
-            self.animation.setDuration(max(1, round(180 * abs(target - progress))))
+            self.animation.setDuration(max(1, round(motion_profile.value('picker') * abs(target - progress))))
             self.animation.setStartValue(progress)
             self.animation.setEndValue(target)
             self.animation.setCurrentTime(0)

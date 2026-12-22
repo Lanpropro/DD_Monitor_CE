@@ -1084,23 +1084,15 @@ QPushButton#CalendarImageRemove:hover, QPushButton#CalendarImageRemove:focus {{
     border: none;
     background: transparent;
 }}
-#PluginTabs QTabBar, #LoginPlatformSegments {{
+#LoginPlatformSegments {{
     background: {CONTENT};
     border-radius: 17px;
 }}
-#PluginTabs QTabBar::tab {{
-    background: transparent;
-    color: {TEXT2};
-    padding: 6px 18px;
-    margin: 2px;
-    border-radius: 16px;
-    border: 1px solid transparent;
-}}
-#PluginTabs QTabBar::tab:!selected:hover, #LoginPlatformSegment:!checked:!disabled:hover {{
+#LoginPlatformSegment:!checked:!disabled:hover {{
     background: {CONTENT_HOVER};
     color: {TEXT1};
 }}
-#PluginTabs QTabBar::tab:selected, #LoginPlatformSegment:checked {{
+#LoginPlatformSegment:checked {{
     background: transparent;
     color: {ACCENT};
 }}

@@ -105,6 +105,7 @@ class TileReplayView(QObject):
         self._lease = None
         self._pending_seek = None
         self._seek_started = False
+        self._seek_landing = None
         self._resume_after_seek = False
         self._room_id = tile.room.get('room_id')
         self.surface = VideoSurface(tile)
@@ -238,12 +239,14 @@ class TileReplayView(QObject):
             self._cursor = bisect_left(self._comment_times, position)
         self._pending_seek = position
         self._seek_started = False
+        self._seek_landing = None
         if media is not None and media.start <= position <= media.end - .15:
             self.player.set_paused(True)
             return
         self._media = self.snapshot
         old_lease = self._lease
-        self._lease = self._recorder.pin_parts([clip.path for clip in self._media.clips])
+        if self._recorder is not None:
+            self._lease = self._recorder.pin_parts([clip.path for clip in self._media.clips])
         try:
             options = (f'start={position - self._media.start:.6f}',) if continuous else ()
             self.player.play(self._media.media_url(), options=options)
@@ -298,6 +301,11 @@ class TileReplayView(QObject):
         if not self.in_history:
             self._sync_slider(None)
             return
+        capture = self._media.capture
+        if capture is not None and capture.history_missed(self.player.url) and self.snapshot.clips:
+            self._media = None
+            self._seek(self.snapshot.start)
+            return
         local, duration = self.player.playback_timing()
         if local is None or not duration:
             self._sync_slider(self._pending_seek)
@@ -308,8 +316,17 @@ class TileReplayView(QObject):
             if not self._seek_started:
                 self._seek_started = self.player.seek_to(target)
                 return
-            if self.player._prop('seeking', False) or abs(local - target) > .35:
+            if self.player._prop('seeking', False):
+                self._seek_landing = None
                 return
+            if abs(local - target) > .35:
+                # mpv can settle beyond an audio-only lead-in. Require a stable
+                # paused frame in that same input's first segment.
+                if self._seek_landing != local:
+                    self._seek_landing = local
+                    return
+                if not self._media.in_input_lead_in(self._media.start + target, position):
+                    return
             self._pending_seek = None
             if self._resume_after_seek:
                 self._resume_after_seek = False
@@ -339,6 +356,8 @@ class TileReplayView(QObject):
             self._comment_through = max(self._comment_through, position)
 
     def _release_lease(self):
+        if self.snapshot.capture is not None:
+            self.snapshot.capture.clear_history()
         if self._lease is not None:
             self._recorder.release_parts(self._lease)
             self._lease = None

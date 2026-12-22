@@ -25,7 +25,14 @@ if sys.platform == "win32" and (_runtime / "libmpv-2.dll").is_file():
     os.environ["PATH"] = str(_runtime) + os.pathsep + os.environ.get("PATH", "")
     _dll_directory = os.add_dll_directory(str(_runtime))
 
-import mpv
+
+def __getattr__(name):
+    # Existing diagnostic clients explicitly import the backend from this module.
+    if name == 'mpv':
+        import mpv
+        return mpv
+    raise AttributeError(name)
+
 
 HW_DECODE_OFF_OPTION = "hwdec=no"
 EMBEDDED_OPTIONS = {"config": False, "load_scripts": False, "osc": False, "ytdl": False,
@@ -61,6 +68,7 @@ class TilePlayer(QObject):
     @classmethod
     def backend_version(cls) -> str:
         if cls._version == "?":
+            import mpv
             core = mpv.MPV(vo="null", ao="null", **EMBEDDED_OPTIONS)
             try:
                 cls._version = str(core.mpv_version)
@@ -75,6 +83,7 @@ class TilePlayer(QObject):
         self._live_rewind = bool(live_rewind) and not self.silent
         self.muted = self.silent
         self._replay_muted = False
+        self._replay_capture = False
         self.volume = 0 if self.silent else DEFAULT_VOLUME
         self.audio_channel = 0
         self.volume_normalization = False
@@ -207,6 +216,7 @@ class TilePlayer(QObject):
         if self.player is not None and hwnd != self._bound_hwnd:
             self._destroy_core()
         if self.player is None:
+            import mpv
             self.player = mpv.MPV(
                 wid=str(hwnd), vo="gpu", gpu_api="d3d11", gpu_context="d3d11",
                 # Open GPU output on mpv's playback thread once media is ready.
@@ -225,6 +235,11 @@ class TilePlayer(QObject):
                 **({"force_seekable": True, "demuxer_seekable_cache": True} if self._live_rewind else {}),
                 network_timeout=8, log_handler=self._log, loglevel="error",
             )
+            if TilePlayer._version == "?":
+                version = self._prop("mpv-version")
+                if isinstance(version, str):
+                    TilePlayer._version = version
+                    print(f"[播放器] libmpv {version}", file=sys.stderr, flush=True)
         self._bound_hwnd = hwnd
         self._bound = True
 
@@ -337,7 +352,19 @@ class TilePlayer(QObject):
             self.player.command("loadfile", self._media, "replace", *file_options)
             self._set("pause", self.paused)
 
+    def can_capture_replay(self, url, codec):
+        return (not self._released and self.player is not None and self._play_request is not None
+                and self._play_request[0] == url and self.caption_playback is None
+                and codec in ('', 'avc', 'hevc', 'h264', 'h265')
+                and urlsplit(url).scheme in ('http', 'https'))
+
+    def set_replay_capture(self, destination):
+        if self.player is not None and not self._released and (destination or self._replay_capture):
+            self.player.command_async('set', 'stream-record', destination)
+            self._replay_capture = bool(destination)
+
     def _stop_media(self, next_url=None):
+        self.set_replay_capture('')
         lease, self.caption_playback = self.caption_playback, None
         if lease is not None:
             lease.detach(next_url)
@@ -439,13 +466,15 @@ class TilePlayer(QObject):
         if self.audio_channel != channel:
             self.set_audio_channel(channel)
 
-    def refresh_audio_device(self) -> None:
+    def refresh_audio_device(self):
         if self.player is not None and not self.silent and not self._released:
             # The synchronous API runs WASAPI uninit on its caller and can tear
-            # down Qt's COM STA. Dispatch to mpv's core, then wait for the result.
-            self.player.command_async("ao-reload").result()
+            # down Qt's COM STA. Never wait on the GUI thread for a driver.
+            return self.player.command_async("ao-reload")
 
     def set_paused(self, paused: bool) -> None:
+        if paused and not self.paused and self.stream_profile in BILI_PROFILES:
+            self.state_generation += 1  # Invalidate the pending stable-playback callback.
         self.paused = bool(paused)
         self._set("pause", self.paused)
         if self.auto_quality is not None:
@@ -742,15 +771,26 @@ class TilePlayer(QObject):
         if self._hls_proxy is not None and self._hls_proxy.live_ended.is_set():
             self._set_state("error")
             return
+        if self.stream_profile in BILI_PROFILES and self.state == "error":
+            return  # The retry owns this stall until playback actually advances.
         self._stall_ticks += 2 if ended else 1
         limit = self._buffer_limit
         if self.stream_profile == "douyin" and self._startup_buffering:
             limit = self.DOUYIN_STARTUP_BUFFER_TICKS
         clear_refill = self.stream_profile == "m3u_cctv_clear" and not self._startup_buffering
-        if ((clear_refill or self.stream_profile in BUFFERED_PROFILES) and not ended
+        bili_refill = self.stream_profile in BILI_PROFILES and not self._startup_buffering
+        if bili_refill and self._stall_ticks == 1:
+            self._refill_watch.reset()
+        if ((bili_refill or clear_refill or self.stream_profile in BUFFERED_PROFILES) and not ended
                 and self._prop("paused-for-cache", False) and not self.silent
                 and not self._source_read_error and not self.source_failure):
-            if clear_refill:
+            if bili_refill:
+                # A stale cache-speed can outlive the last packet. Only count playable time.
+                end = self._prop("demuxer-cache-duration")
+                if end is None:
+                    end = (self._prop("demuxer-cache-state", {}) or {}).get("cache-end")
+                limit = self._refill_watch.bili_wait_limit(limit, end)
+            elif clear_refill:
                 # A single slow HLS segment can leave cache-end stationary until it arrives.
                 limit = RefillWatch.MAX_REFILL_TICKS
             else:

@@ -13,7 +13,7 @@ def format_time(seconds):
 
 @dataclass(frozen=True)
 class ReplayClip:
-    path: Path
+    path: Path | str
     duration: float
     captured_until: float
 
@@ -46,6 +46,7 @@ def completed_clips(parts):
 class ReplayTimeline:
     def __init__(self, clips, previous=None):
         self.clips = clips
+        self.capture = None
         self.offsets = []
         self.start = 0.0
         if previous and previous.clips and clips:
@@ -61,12 +62,40 @@ class ReplayTimeline:
             self.offsets.append(self.end)
             self.end += clip.duration
 
+    @classmethod
+    def from_memory(cls, capture, previous, seconds):
+        parts = capture.buffer.history()
+        if parts:
+            cutoff = parts[-1][2] - seconds
+            parts = tuple(part for part in parts if part[2] > cutoff)
+        if previous and previous.capture is capture and previous.parts == parts:
+            return previous
+        clips = tuple(ReplayClip(capture.part_url(number), end - start, stamp)
+                      for number, start, end, stamp in parts)
+        timeline = cls(clips, previous)
+        timeline.capture, timeline.parts = capture, parts
+        return timeline
+
     def media_url(self):
+        if self.capture is not None:
+            return self.capture.snapshot(self.parts)
         entries = []
         for clip in self.clips:
             path = clip.path.as_posix()
             entries.append(f'%{len(path.encode("utf-8"))}%{path},length={clip.duration:.6f}')
         return 'edl://' + ';'.join(entries)
+
+    def in_input_lead_in(self, target, position):
+        # An input may have audio before its first decodable video frame.
+        if self.capture is None or not self.start <= target < position < self.end:
+            return False
+        index = bisect_right(self.offsets, target) - 1
+        if position >= self.offsets[index] + self.clips[index].duration:
+            return False
+        if index == 0:
+            return True
+        numbers = (self.parts[index - 1][0], self.parts[index][0])
+        return numbers[1] in self.capture.buffer.discontinuities(numbers)
 
     def frame_source(self, position):
         if not self.clips:

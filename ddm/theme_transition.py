@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QVariantAnimation
 from PySide6.QtGui import QPainter, QPainterPath, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
-from . import motion, theme, window_fullscreen
+from . import motion_profile, motion, theme, window_fullscreen
 from .video_surface import VideoSurface
 
 
@@ -155,7 +155,7 @@ class ThemeTransition(QObject):
         self._keyboard = False
         self.progress = float(theme.is_light())
         self.animation = QVariantAnimation(self)
-        self.animation.setEasingCurve(motion.THEME_WAVE_EASING)
+        self.animation.setEasingCurve(motion_profile.curve('theme', motion.THEME_WAVE_EASING))
         self.animation.valueChanged.connect(self._frame)
         self.animation.finished.connect(self.finish)
         QApplication.instance().installEventFilter(self)

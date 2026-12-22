@@ -3,19 +3,19 @@ import time
 import math
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPainter, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 from .plugin_card_layout import PluginCardLayout
 from .plugin_catalog_api import plugin_catalog_path, plugin_catalog_retry_at
 from .plugin_icons import decode_catalog_icon
 from . import config, online, plugin_updates, theme, version
-from .ui import ActionButton, SelectControl, SettingsSurface, DisclosureButton, ElidedLabel
+from .ui import SelectControl, SettingsSurface, DisclosureButton, ElidedLabel
 from .update_notice import set_update_dot
 from .update_offers import available_plugin_updates
 from .update_version import plugin_version_key
 from .online_tasks import OnlinePage
 from .plugin_details_ui import PluginDetailsPanel
 from .search import matches_query
-from .settings_navigation import _icon
+from .plugin_action_ui import PluginActionButton, PluginByline, PluginRefreshButton, paint_placeholder
 
 # Compatibility export; details are now embedded widgets.
 PluginDetailsDialog = PluginDetailsPanel
@@ -26,6 +26,7 @@ class PluginStoreLogo(QWidget):
         super().__init__(parent)
         self.setObjectName('PluginStoreLogo')
         self.setFixedSize(36, 36)
+        self.offer = offer
         self.pixmap = QPixmap()
         data = decode_catalog_icon(offer.get('icon_png'))
         if data:
@@ -34,7 +35,7 @@ class PluginStoreLogo(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         if self.pixmap.isNull():
-            _icon(painter, 'plugins', QRectF(7, 7, 22, 22), theme.qcolor(theme.TEXT2))
+            paint_placeholder(painter, self.offer)
         else:
             size = self.pixmap.size().scaled(QSize(32, 32), Qt.KeepAspectRatio)
             rect = QRectF(0, 0, size.width(), size.height())
@@ -43,10 +44,30 @@ class PluginStoreLogo(QWidget):
             painter.drawPixmap(rect, self.pixmap, QRectF(self.pixmap.rect()))
 
 
+def plugin_card_header(card, entry, name):
+    header = QHBoxLayout()
+    header.setSpacing(10)
+    header.addWidget(PluginStoreLogo(entry, card))
+    identity = QVBoxLayout()
+    identity.setSpacing(2)
+    title = ElidedLabel(name, card)
+    title.setObjectName('PluginName')
+    title.setTextFormat(Qt.PlainText)
+    title.setToolTip(name)
+    identity.addWidget(title)
+    credit = PluginByline(card)
+    identity.addWidget(credit)
+    header.addLayout(identity, 1)
+    return header, credit
+
+
 class PluginBrowserToolbar(QWidget):
-    def __init__(self, parent, states):
+    def __init__(self, parent, states, refresh=None):
         super().__init__(parent)
-        layout = QVBoxLayout(self)
+        self.refresh = refresh
+        # A single-line minimum would prevent the parent from shrinking to the wrapped layout.
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        layout = QBoxLayout(QBoxLayout.LeftToRight, self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         self.search_row = QHBoxLayout()
@@ -56,21 +77,50 @@ class PluginBrowserToolbar(QWidget):
         self.search.setAccessibleName('搜索插件')
         self.search.setClearButtonEnabled(True)
         self.search_row.addWidget(self.search, 1)
-        layout.addLayout(self.search_row)
-        filters = QHBoxLayout()
+        layout.addLayout(self.search_row, 1)
+        self.filters = QHBoxLayout()
         self.filter = SelectControl(self)
         self.filter.addItems(states)
         self.filter.setAccessibleName('按状态筛选插件')
-        filters.addWidget(self.filter)
+        self.filters.addWidget(self.filter)
         self.sort = SelectControl(self)
         self.sort.addItems(('默认排序', '名称排序', '更新优先'))
         self.sort.setAccessibleName('插件排序')
-        filters.addWidget(self.sort)
-        filters.addStretch()
-        self.count = QLabel(self)
+        self.filters.addWidget(self.sort)
+        self.count = ElidedLabel(parent=self)
         self.count.setObjectName('SettingsHint')
-        filters.addWidget(self.count)
-        layout.addLayout(filters)
+        self.count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        policy = QSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        policy.setRetainSizeWhenHidden(True)
+        self.count.setSizePolicy(policy)
+        self.filters.addWidget(self.count, 1)
+        layout.addLayout(self.filters)
+        if refresh is not None:
+            self.filters.addWidget(refresh)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._arrange()
+
+    def _arrange(self):
+        self.search.setFixedHeight(max(theme.CONTROL_HEIGHT + 2, self.search.sizeHint().height()))
+        count_width = self.count.fontMetrics().horizontalAdvance('99 / 99 个插件') + 2
+        # Reserve room for the store action on either page, including its icon and padding.
+        needed = (self.filter.sizeHint().width() + self.sort.sizeHint().width()
+                  + self.fontMetrics().horizontalAdvance('刷新插件商店') + 54
+                  + count_width + 4 * self.layout().spacing() + 140)
+        narrow = self.width() < needed
+        self.count.setMinimumWidth(0 if narrow else count_width)
+        layout = self.layout()
+        if narrow == (layout.direction() == QBoxLayout.TopToBottom):
+            return
+        layout.setDirection(QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight)
+        if self.refresh is not None:
+            (self.search_row if narrow else self.filters).addWidget(self.refresh)
 
 
 class PluginStorePage(OnlinePage):
@@ -102,16 +152,19 @@ class PluginStorePage(OnlinePage):
         self._retry_at = 0
         self._catalog_loaded = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 10, 4, 8)
-        self.refresh = ActionButton('刷新插件商店')
-        self.refresh.clicked.connect(lambda: self.refresh_catalog(force=True))
-        self.browser = PluginBrowserToolbar(self, ('全部插件', '未安装', '已安装', '可更新'))
+        layout.setContentsMargins(0, 0, 4, 8)
+        self.refresh = PluginRefreshButton()
+        self._success_timer = QTimer(self)
+        self._success_timer.setSingleShot(True)
+        self._success_timer.timeout.connect(self._clear_refresh_success)
+        self.refresh.clicked.connect(lambda: self.refresh_catalog(force=True, manual=True))
+        self.browser = PluginBrowserToolbar(self, ('全部插件', '未安装', '已安装', '可更新'), self.refresh)
         self.search, self.filter, self.sort, self.count = (
             self.browser.search, self.browser.filter, self.browser.sort, self.browser.count)
-        self.browser.search_row.addWidget(self.refresh)
         layout.addWidget(self.browser)
         layout.addWidget(self.status)
-        self.open_release = ActionButton('打开发布页面')
+        self.status.hide()
+        self.open_release = PluginActionButton('打开发布页面')
         self.open_release.clicked.connect(lambda: QDesktopServices.openUrl(
             QUrl(f'https://github.com/{online.PLUGIN_REPOSITORY}/releases')))
         self.open_release.hide()
@@ -144,7 +197,7 @@ class PluginStorePage(OnlinePage):
         self._retry_timer = QTimer(self)
         self._retry_timer.setSingleShot(True)
         self._retry_timer.setTimerType(Qt.PreciseTimer)
-        self._retry_timer.timeout.connect(lambda: self.refresh_catalog(force=True))
+        self._retry_timer.timeout.connect(lambda: self.refresh_catalog(force=True, manual=True))
         cached = online.load_plugin_cache(self.cache_path)
         if cached.get('checked_at'):
             self._checked_at = cached['checked_at']
@@ -176,6 +229,10 @@ class PluginStorePage(OnlinePage):
         else:
             self._retry_timer.stop()
 
+    def _set_status(self, text=''):
+        self.status.setText(text)
+        self.status.setVisible(bool(text))
+
     def _show_rate_limit(self, retry_at):
         self._retry_at = retry_at
         if not self.offers:
@@ -184,7 +241,7 @@ class PluginStorePage(OnlinePage):
             self.count.hide()
         retry_time = time.strftime('%H:%M:%S', time.localtime(retry_at))
         prefix = '正在显示缓存目录。' if self.offers else '插件目录加载失败。'
-        self.status.setText(f'{prefix} GitHub 接口额度用尽，{retry_time} 后重试。仍可刷新静态目录。')
+        self._set_status(f'{prefix} GitHub 接口额度用尽，{retry_time} 后重试。仍可刷新静态目录。')
         self.open_release.setVisible(not self.offers)
         self._schedule_catalog_retry()
 
@@ -226,7 +283,7 @@ class PluginStorePage(OnlinePage):
         self.busyChanged.emit(bool(self.jobs))
         state = self.downloads.states[plugin_id]
         if state['phase'] == 'failed':
-            self.status.setText('下载失败：' + state['error'])
+            self._set_status('下载失败：' + state['error'])
 
     def stop(self):
         if self.stopping:
@@ -236,6 +293,9 @@ class PluginStorePage(OnlinePage):
         if self._owns_downloads:
             self.downloads.stop()
         self._retry_timer.stop()
+        self._refresh_timer.stop()
+        self._success_timer.stop()
+        self.refresh.set_refreshing(False)
         super().stop()
 
     def _progress(self, percent):
@@ -244,16 +304,24 @@ class PluginStorePage(OnlinePage):
         task = self.sender()
         task.percent = percent
         self._busy(bool(self.jobs))
-        self.status.setText(f'正在并行安装 {len(self.jobs)} 个插件…' if len(self.jobs) > 1
+        self._set_status(f'正在并行安装 {len(self.jobs)} 个插件…' if len(self.jobs) > 1
                             else '正在下载、校验和解压插件…')
 
-    def refresh_catalog(self, force=False):
+    def _clear_refresh_success(self):
+        if self.status.text() == '插件商店已刷新':
+            self._set_status()
+
+    def refresh_catalog(self, force=False, *, manual=False):
         if self.jobs or self.stopping:
             return
         # The legacy REST deadline does not apply to either signed static endpoint.
         self._retry_at = 0
+        self._success_timer.stop()
+        self.refresh.set_refreshing(manual)
+        if manual:
+            self._set_status('正在刷新插件商店…')
         if not self._catalog_loaded:
-            self.status.setText('正在读取官方插件仓库…')
+            self._set_status('正在读取官方插件仓库…')
             self.open_release.hide()
         def read(cancelled, progress):
             with online.session() as client:
@@ -262,6 +330,8 @@ class PluginStorePage(OnlinePage):
         self.start(read, self._catalog_ready)
 
     def _catalog_ready(self, offers):
+        manual_refresh = self.refresh.is_refreshing()
+        self.refresh.set_refreshing(False)
         if not self.include_preview:
             offers = [offer for offer in offers if not offer.get('prerelease')]
         if offers != self.offers or not self.buttons:
@@ -273,19 +343,25 @@ class PluginStorePage(OnlinePage):
         if retry_at > time.time():
             self._show_rate_limit(retry_at)
         else:
-            self.status.setText('暂时无法刷新，正在显示缓存目录。' if any(
-                offer.get('cached') for offer in offers) else '')
+            if any(offer.get('cached') for offer in offers):
+                self._set_status('暂时无法刷新，正在显示缓存目录。')
+            elif manual_refresh:
+                self._set_status('插件商店已刷新')
+                self._success_timer.start(2400)
+            else:
+                self._set_status()
             self.open_release.hide()
         self.offersChanged.emit(self.offers)
 
     def _failed(self, payload):
         if self.stopping:
             return
+        self.refresh.set_refreshing(False)
         retry_at = plugin_catalog_retry_at(self.cache_path, online.load_plugin_cache(self.cache_path))
         if retry_at > time.time():
             self._show_rate_limit(retry_at)
         else:
-            self.status.setText('插件目录加载失败：' + payload[1] + '。')
+            self._set_status('插件目录加载失败：' + payload[1] + '。')
             self.open_release.setVisible(not self._catalog_loaded)
 
     def show_offers(self, offers):
@@ -312,22 +388,17 @@ class PluginStorePage(OnlinePage):
             body = QVBoxLayout(card)
             body.setSizeConstraint(QLayout.SetMinimumSize)
             body.setAlignment(Qt.AlignTop)
-            body.setContentsMargins(14, 10, 14, 10)
-            body.setSpacing(12)
+            body.setContentsMargins(14, 10, 14, 14)
+            body.setSpacing(8)
+            name = (offer['name'] + ('  v' + offer['version'] if offer['version'] else '')
+                    + (' · Preview' if offer.get('prerelease') else ''))
+            header, credit = plugin_card_header(card, offer, name)
+            credit.set_credit(offer, offer)
             summary = QVBoxLayout()
             summary.setSpacing(4)
-            header = QHBoxLayout()
-            header.setSpacing(10)
-            header.addWidget(PluginStoreLogo(offer, card), 0, Qt.AlignTop)
-            header.addLayout(summary, 1)
-            body.addLayout(header)
-            title = ElidedLabel(offer['name'] + ('  v' + offer['version'] if offer['version'] else '')
-                                + (' · Preview' if offer.get('prerelease') else ''))
-            title.setObjectName('PluginName')
-            title.setTextFormat(Qt.PlainText)
-            title.setToolTip(offer['name'])
-            summary.addWidget(title)
-            button = ActionButton('安装')
+            summary.addLayout(header)
+            body.addLayout(summary)
+            button = PluginActionButton('安装')
             button.setMinimumWidth(button.fontMetrics().horizontalAdvance('校验/解压中') + 28)
             description = ElidedLabel(' '.join(str(offer.get('description') or '暂无说明').split()), card)
             description.setObjectName('SettingsHint')
@@ -364,24 +435,13 @@ class PluginStorePage(OnlinePage):
             hint.setObjectName('SettingsHint')
             hint.setTextFormat(Qt.PlainText)
             hint.setToolTip(note)
-            footer = QHBoxLayout()
             details = DisclosureButton(card)
             details.setText('详情')
             details.setObjectName('PluginDetailsButton')
             details.setAccessibleName('查看 ' + offer['name'] + ' 的详情')
             details.toggled.connect(lambda checked, entry=offer: self._toggle_details(entry, checked))
             self._detail_buttons[offer['id']] = details
-            footer.addWidget(hint, 1)
-            author = str(offer.get('author') or '').strip().lstrip('@')
-            if author:
-                credit = ElidedLabel('@' + author, card)
-                credit.setObjectName('PluginAuthor')
-                credit.setTextFormat(Qt.PlainText)
-                credit.setToolTip('@' + author)
-                credit.setAccessibleName('GitHub 作者：' + author)
-                credit.setStyleSheet(f'color: {theme.TEXT3}; font-size: {theme.FONT_CAPTION}px;')
-                footer.addWidget(credit, 0, Qt.AlignRight | Qt.AlignBottom)
-            summary.addLayout(footer)
+            summary.addWidget(hint)
             from .update_progress_ui import UpdateProgress
             progress = UpdateProgress(card, button=button)
             self._progress_widgets[offer['id']] = progress
@@ -470,7 +530,7 @@ class PluginStorePage(OnlinePage):
         button = self.buttons.get(offer['id'])
         if button is not None and button.hasFocus():
             button.clearFocus()  # Disabling a focused button otherwise scrolls to the next card.
-        self.status.setText('正在下载安装包…')
+        self._set_status('正在下载安装包…')
         self.downloads.start(offer)
 
     def _installed(self, result):
@@ -486,5 +546,5 @@ class PluginStorePage(OnlinePage):
         self.update_dots()  # Keep the cards and their scroll position while changing the completed action.
         self._filter_offers(reset_scroll=False)
         self.offersChanged.emit(self.offers)
-        self.status.clear()
+        self._set_status()
         show_result(self.window(), '插件已安装')

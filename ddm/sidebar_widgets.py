@@ -284,7 +284,8 @@ class Sidebar(QFrame):
         # 固定预留滚动条宽度，展开文件夹跨过滚动阈值时卡片不缩放。
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         self.scroll = scroll
-        holder = RoomListBox(self)
+        layout.addWidget(scroll, 1)
+        holder = RoomListBox(self, scroll.viewport())
         self.list_box = holder
         self._pointer_hover_item = None
         self._hover_sync_timer = QTimer(self)
@@ -297,7 +298,6 @@ class Sidebar(QFrame):
         for bar in (scroll.verticalScrollBar(), scroll.horizontalScrollBar()):
             bar.valueChanged.connect(lambda _value: QTimer.singleShot(0, self._refresh_visible_covers))
             bar.valueChanged.connect(self._sync_pointer_hover)
-        layout.addWidget(scroll, 1)
 
         # 底部：批量操作条 / 正常操作
         self.batch_bar = QWidget()

@@ -14,7 +14,6 @@ from .motion import AnimatedDialog
 from .follow_import_ui import FollowImportDelegate, FollowImportFolderButton, FollowImportItem, FollowImportList
 from .ui.basics import ActionButton
 from .ui.select import SelectControl
-from pypinyin import lazy_pinyin
 
 
 from .room_folder_controls import (_add_folder_option, _create_folder_for_dialog)
@@ -293,6 +292,8 @@ class FollowImportDialog(QDialog):
 
     def _sort_rooms(self):
         mode = self.sort_control.currentData()
+        if mode == 'name':
+            from pypinyin import lazy_pinyin
         for index in range(self.list.count()):
             item = self.list.item(index)
             room = item.data(Qt.UserRole)

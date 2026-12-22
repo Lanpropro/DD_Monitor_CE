@@ -752,9 +752,12 @@ class WallSnapGrid:
         if plan.changed:
             if plan.action == 'inside':
                 self.wall.pane_danmaku.cell_tiles()[plan.index].state_control.pending_grid_aspect = None
+            if plan.vacant_exchange is not None:
+                panes = self.wall.pane_danmaku
+                tiles = panes.cell_tiles()
+                panes.sources.remember_vacancy(tiles[plan.index], self.cells()[plan.index][:2])
             self._commit(plan.cells)
             if plan.vacant_exchange is not None:
-                tiles = self.wall.pane_danmaku.cell_tiles()
                 self.wall.vacantTileExchanged.emit(tiles[plan.index], tiles[plan.vacant_exchange])
         return True
 
@@ -767,7 +770,8 @@ class WallSnapGrid:
             self.set_cells(plan.cells)
         tile = wall.tiles[plan.index]
         assign(tile, plan.new_room)
-        if str(tile.room.get('room_id') or '') != plan.new_room:
+        # A hot swap moves the widgets themselves. Verify the destination slot.
+        if str(wall.tiles[plan.index].room.get('room_id') or '') != plan.new_room:
             wall._layout_ratios[base] = previous
             self._auto_portraits[base] = previous_owners
             return False

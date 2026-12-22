@@ -99,6 +99,7 @@ class _RenderFence(QRunnable):
 _STAGE_QML = b'''import QtQuick
 Item {
     id: stage
+    transformOrigin: Item.TopLeft
     property bool active: false
     Item {
         width: 1
@@ -216,6 +217,7 @@ class _MovingDanmakuWindow(QQuickWindow):
     def __init__(self):
         super().__init__()
         self._base_mask = QRegion()
+        self._move_pixels = None
         self._move_regions = {}
         self._move_frames = {}
         self._move_connection = None
@@ -247,6 +249,40 @@ class _MovingDanmakuWindow(QQuickWindow):
         finally:
             if paced:
                 self._connect_render_pacing()
+
+    def follow_wall(self, wall, *, keep_size):
+        # The wall and its transparent top-level may be on different monitors.
+        # Use the wall HWND's physical bounds, never a position converted twice by Qt.
+        import ctypes
+        from ctypes import wintypes
+
+        api = ctypes.windll.user32
+        target, frame = wintypes.RECT(), wintypes.RECT()
+        hwnd = wintypes.HWND(int(self.winId()))
+        if not (api.GetWindowRect(wintypes.HWND(int(wall.internalWinId())), ctypes.byref(target))
+                and api.GetWindowRect(hwnd, ctypes.byref(frame))):
+            return False
+        if keep_size:
+            target.right = target.left + frame.right - frame.left
+            target.bottom = target.top + frame.bottom - frame.top
+        if bytes(frame) == bytes(target):
+            return True
+        self._move_pixels = target.right - target.left, target.bottom - target.top
+        try:
+            # SWP_NOZORDER | SWP_NOACTIVATE. Keep the renderer and input focus intact.
+            return bool(api.SetWindowPos(hwnd, None, target.left, target.top, *self._move_pixels, 0x14))
+        finally:
+            self._move_pixels = None
+
+    def nativeEvent(self, event_type, message):
+        if self._move_pixels is not None:
+            from ctypes import wintypes
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == 0x02e4 and msg.lParam:  # WM_GETDPISCALEDSIZE
+                size = wintypes.SIZE.from_address(msg.lParam)
+                size.cx, size.cy = self._move_pixels
+                return True, 1
+        return super().nativeEvent(event_type, message)
 
     def _connect_render_pacing(self):
         self._last_frame_release = 0.0
@@ -429,7 +465,8 @@ class QuickDanmakuLayer(QObject):
         self._floating_stacked = False
         self._child_occlusion = QRegion()
         QApplication.instance().installEventFilter(self)
-        parent.window().windowHandle().screenChanged.connect(self.reset_surface)
+        self._surface_scale = parent.window().devicePixelRatioF()
+        parent.window().windowHandle().screenChanged.connect(self._screen_changed)
 
     def _component(self, source, name):
         component = QQmlComponent(self.engine)
@@ -471,8 +508,11 @@ class QuickDanmakuLayer(QObject):
                         and _native_occluder(self, watched)):
                     self._occlusion_timer.start(0)
                 return False
-        if kind in (QEvent.ScreenChangeInternal, QEvent.DevicePixelRatioChange):
-            self.reset_surface()
+        if kind == QEvent.ScreenChangeInternal:
+            self._screen_changed()
+        elif kind == QEvent.DevicePixelRatioChange:
+            if not getattr(self.parent.window(), '_interactive_resize', False):
+                self.reset_surface()
         elif kind == QEvent.WindowStateChange:
             changed = event.oldState() ^ watched.windowState()
             if changed & (Qt.WindowMaximized | Qt.WindowFullScreen | Qt.WindowMinimized):
@@ -485,6 +525,12 @@ class QuickDanmakuLayer(QObject):
         elif kind == QEvent.Show:
             self.show()
         return False
+
+    def _screen_changed(self, _screen=None):
+        # Keep the current surface while moving. Check the final scale on release.
+        owner = self.parent.window()
+        if not getattr(owner, '_interactive_resize', False) and owner.devicePixelRatioF() != self._surface_scale:
+            self.reset_surface()
 
     def reset_surface(self, _screen=None):
         # Hide the old swap chain until screen/DPI/fullscreen changes settle.
@@ -500,6 +546,7 @@ class QuickDanmakuLayer(QObject):
         self.window.destroy()
         self.resize()
         self._set_layered()
+        self._surface_scale = self.parent.window().devicePixelRatioF()
         self._surface_dirty = False
         self.show()
 
@@ -515,7 +562,8 @@ class QuickDanmakuLayer(QObject):
             self.window.hide()
             return
         if self._surface_dirty:
-            self._surface_reset.start(100)
+            if not self._surface_reset.isActive():
+                self._surface_reset.start(100)
             return
         settings = getattr(self.parent.window(), '_settings_process', None)
         if (settings is not None and settings.visible and not settings.closing
@@ -562,6 +610,10 @@ class QuickDanmakuLayer(QObject):
         if (not self._floating_stacked and settings is not None and not settings.occlusion.isEmpty()
                 and not settings.stack_overlay_below(self.window)):
             region -= QRegion(settings.occlusion.translated(-origin))
+        scale = getattr(self, '_wall_scale', 1.0)
+        if scale != 1.0:
+            from PySide6.QtGui import QTransform
+            region = QTransform.fromScale(scale, scale).map(region)
         if region != self.window.mask():
             self.window.setMask(region)
         return not region.isEmpty()
@@ -571,7 +623,9 @@ class QuickDanmakuLayer(QObject):
         return [widget for widget in QApplication.topLevelWidgets()
                 if widget is not owner and widget is not self._presentation_window
                 and not widget.property('behindFullscreen')
-                and widget.isVisible() and not widget.isMinimized() and _owned_by(widget, owner)]
+                and widget.isVisible() and not widget.isMinimized()
+                and not widget.testAttribute(Qt.WA_DontShowOnScreen)
+                and _owned_by(widget, owner)]
 
     def _stack_below_floats(self, widgets, settings):
         if QApplication.platformName() != 'windows':
@@ -602,13 +656,25 @@ class QuickDanmakuLayer(QObject):
     def resize(self):
         owner = self._presentation_window or self.parent
         point = owner.mapToGlobal(QPoint())
-        self.window.setGeometry(point.x(), point.y(), owner.width(), owner.height())
+        scale = 1.0
+        if (self._presentation_window is None and getattr(owner.window(), '_interactive_resize', False)
+                and QApplication.platformName() == 'windows' and self.window.isVisible()
+                and owner.internalWinId() and self.window.follow_wall(
+                    owner, keep_size=owner.size() == self.stage.size().toSize())):
+            # During the short interval between the two screen changes, keep
+            # the text and the occlusion mask in the same wall coordinates.
+            scale = owner.devicePixelRatioF() / self.window.devicePixelRatio()
+        else:
+            self.window.setGeometry(point.x(), point.y(), owner.width(), owner.height())
+        self._wall_scale = scale
+        self.stage.setScale(scale)
         offset = self.parent.mapToGlobal(QPoint()) - point
         self.stage.setX(offset.x())
         self.stage.setY(offset.y())
         self.stage.setWidth(self.parent.width())
         self.stage.setHeight(self.parent.height())
-        if self._surface_reset.isActive():
+        # Continuous position changes must not postpone the screen reset indefinitely.
+        if self._surface_reset.isActive() and not getattr(owner.window(), "_interactive_resize", False):
             self._surface_reset.start(100)
 
     def raise_(self):

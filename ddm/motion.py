@@ -6,13 +6,14 @@ import sys
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QPoint, QPointF, QRectF, QPropertyAnimation, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QPainterPath, QPixmap, QPolygonF, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QGraphicsOpacityEffect, QMenu, QStackedWidget, QTabBar, QTabWidget
+from . import motion_profile
 from .corner_geometry import continuous_path
 
-THEME_WAVE_MS = 360
+THEME_WAVE_MS = motion_profile.value('theme')
 THEME_WAVE_EASING = QEasingCurve(QEasingCurve.BezierSpline)
 THEME_WAVE_EASING.addCubicBezierSegment(QPointF(.23, 1), QPointF(.32, 1), QPointF(1, 1))
 CONTROL_FEEDBACK_MS = 160
-SWITCH_TRANSITION_MS = 250
+SWITCH_TRANSITION_MS = motion_profile.value('switch')
 # BewlyCat Radio.vue: thumb transform uses the emphasized easing token.
 SWITCH_TRANSITION_EASING = QEasingCurve(QEasingCurve.BezierSpline)
 SWITCH_TRANSITION_EASING.addCubicBezierSegment(QPointF(.34, 1.3), QPointF(.64, 1), QPointF(1, 1))
@@ -61,8 +62,8 @@ class AnimatedDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._entrance = QVariantAnimation(self)
-        self._entrance.setDuration(160)
-        self._entrance.setEasingCurve(QEasingCurve.OutCubic)
+        self._entrance.setDuration(motion_profile.value('dialog'))
+        self._entrance.setEasingCurve(motion_profile.curve('dialog', QEasingCurve.OutCubic))
         self._entrance.setStartValue(0.0)
         self._entrance.setEndValue(1.0)
         self._entrance.valueChanged.connect(self._reveal)
@@ -70,7 +71,7 @@ class AnimatedDialog(QDialog):
 
     def _reveal(self, progress):
         self._moving = True
-        self.move(self._entrance_target + QPoint(0, round(20 * (1 - progress))))
+        self.move(self._entrance_target + QPoint(0, round(motion_profile.value('dialog', 'distance') * (1 - progress))))
         self._moving = False
 
     def showEvent(self, event):
@@ -100,8 +101,8 @@ class AnimatedMenu(QMenu):
         super().__init__(parent)
         self._animate_entry = False
         self._entrance = QVariantAnimation(self)
-        self._entrance.setDuration(160)
-        self._entrance.setEasingCurve(QEasingCurve.OutCubic)
+        self._entrance.setDuration(motion_profile.value('menu'))
+        self._entrance.setEasingCurve(motion_profile.curve('menu', QEasingCurve.OutCubic))
         self._entrance.setStartValue(0.0)
         self._entrance.setEndValue(1.0)
         self._entrance.valueChanged.connect(self._reveal)
@@ -128,9 +129,9 @@ class AnimatedMenu(QMenu):
             return
         self._target = self.pos()
         bounds = self.screen().availableGeometry()
-        self._offset = min(8, max(0, bounds.bottom() - self.geometry().bottom()))
+        self._offset = min(motion_profile.value('menu', 'distance'), max(0, bounds.bottom() - self.geometry().bottom()))
         if not self._offset:
-            self._offset = -min(8, max(0, self.y() - bounds.top()))
+            self._offset = -min(motion_profile.value('menu', 'distance'), max(0, self.y() - bounds.top()))
         self._entrance.setCurrentTime(0)
         self._reveal(0.0)
         self._entrance.start()
@@ -238,8 +239,8 @@ class SlidingTabs(QTabWidget):
         self.setTabBar(_SegmentTabBar(self))
         self._slide = QPropertyAnimation(self)
         self._slide.setPropertyName(b"pos")
-        self._slide.setDuration(160)
-        self._slide.setEasingCurve(QEasingCurve.OutCubic)
+        self._slide.setDuration(motion_profile.value('tabs'))
+        self._slide.setEasingCurve(motion_profile.curve('tabs', QEasingCurve.OutCubic))
         self.currentChanged.connect(self._reveal_page)
 
     def finish_transition(self):
@@ -256,7 +257,7 @@ class SlidingTabs(QTabWidget):
         page = self.widget(index)
         target = page.pos()
         self._slide.setTargetObject(page)
-        self._slide.setStartValue(target + QPoint(16, 0))
+        self._slide.setStartValue(target + QPoint(motion_profile.value('tabs', 'distance'), 0))
         self._slide.setEndValue(target)
         self._slide.start()
 
@@ -270,6 +271,7 @@ class PageRevealEffect(QGraphicsOpacityEffect):
     def __init__(self, page, direction):
         super().__init__(page)
         self.direction = direction
+        self.distance = motion_profile.value('page', 'distance')
         self._snapshot = None
         self._offset = QPoint()
 
@@ -297,15 +299,20 @@ class PageRevealEffect(QGraphicsOpacityEffect):
         painter.setClipRegion(self._fixed, Qt.IntersectClip)
         painter.drawPixmap(self._offset, self._snapshot)
         painter.restore()
-        painter.save()
-        painter.setOpacity(self.opacity())
-        shift = self.direction * 8 * (1 - self.opacity()) / .25
-        scale = self._snapshot.devicePixelRatio()
-        painter.setClipRect(self._body, Qt.IntersectClip)
-        painter.translate(0, round(shift * scale) / scale)
-        painter.setClipRect(self._body, Qt.IntersectClip)
-        painter.drawPixmap(self._offset, self._snapshot)
-        painter.restore()
+        paint_page_body(painter, self._snapshot, self._body, self._offset, self.opacity(),
+                        self.direction * self.distance)
+
+
+def paint_page_body(painter, snapshot, body, offset, opacity, distance):
+    painter.save()
+    painter.setOpacity(opacity)
+    shift = distance * (1 - opacity) / .25
+    scale = snapshot.devicePixelRatio()
+    painter.setClipRect(body, Qt.IntersectClip)
+    painter.translate(0, round(shift * scale) / scale)
+    painter.setClipRect(body, Qt.IntersectClip)
+    painter.drawPixmap(offset, snapshot)
+    painter.restore()
 
 
 class SettingsStack(QStackedWidget):
@@ -313,9 +320,9 @@ class SettingsStack(QStackedWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._fade = QVariantAnimation(self)
-        self._fade.setDuration(150)
+        self._fade.setDuration(motion_profile.value('page'))
         self._page_index = 0
-        self._fade.setEasingCurve(QEasingCurve.OutCubic)
+        self._fade.setEasingCurve(motion_profile.curve('page', QEasingCurve.OutCubic))
         self._fade.valueChanged.connect(self._set_opacity)
         self._fade.finished.connect(self.finish_transition)
         self._effect = None
@@ -378,13 +385,13 @@ class SettingsStack(QStackedWidget):
         super().resizeEvent(event)
 
 
-PAPER_DISMISS_MS = 240
+PAPER_DISMISS_MS = motion_profile.value('paper')
 
 
 def paper_animation(owner, frame, finished):
     animation = QVariantAnimation(owner)
     animation.setDuration(PAPER_DISMISS_MS)
-    animation.setEasingCurve(THEME_WAVE_EASING)
+    animation.setEasingCurve(motion_profile.curve('paper', THEME_WAVE_EASING))
     animation.setStartValue(0.0)
     animation.setEndValue(1.0)
     animation.valueChanged.connect(frame)

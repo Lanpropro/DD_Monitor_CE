@@ -176,6 +176,7 @@ class GeneralSettingsPage(QWidget):
         ("wall_seamless", "内部无边界"),
         ("wall_outer_seamless", "外部无边界"),
         ("in_tile_replacement", "画面内替换面板"),
+        ("follow_dropped_room", "拖入链接时加入关注栏"),
         ("inherit_custom_grid_layout", "切入自定义网格时沿用原布局"),
         ("bili_live_catchup", "B 站直播默认开启自动追帧"),
         ("show_custom_grid_drag_dashes", "显示自定义网格拖动虚线"),
@@ -240,7 +241,7 @@ class GeneralSettingsPage(QWidget):
             if key == "danmaku_follows_room":
                 box.setToolTip("交换画面时，弹幕开关和独立样式随主播移动。关闭时，设置留在原格位。")
             if key == "pane_danmaku_follows_room":
-                box.setToolTip("关闭后跟随格子。单独选择「跟随主画面」的弹幕栏不受影响。")
+                box.setToolTip("关闭后跟随格子。拖到空格时保留原主播和历史弹幕，原位置放入其他主播后再切换。单独选择「跟随主画面」的弹幕栏不受影响。")
             if key == "volume_normalization":
                 box.setToolTip("自动调整偏轻或偏响的声音；保存后应用于所有播放格子，仍可独立调节音量。")
             if key == "bili_live_catchup":
@@ -258,6 +259,10 @@ class GeneralSettingsPage(QWidget):
                 box.setToolTip("移除画面墙四周的留白，让画面贴近窗口和侧栏")
             if key == "in_tile_replacement":
                 tip = "替换未开播或已下播的主播时，在画面附近直接选择关注主播。关闭后从侧栏打开添加面板。"
+                box.setToolTip(tip)
+                title.setToolTip(tip)
+            if key == "follow_dropped_room":
+                tip = "拖入直播间链接时，直接替换松手位置的画面。开启后同时加入本机关注栏，不影响平台关注。"
                 box.setToolTip(tip)
                 title.setToolTip(tip)
             if key == "inherit_custom_grid_layout":
@@ -360,14 +365,15 @@ class GeneralSettingsPage(QWidget):
         self.interface = InterfacePreferences(settings)
         self.wheel = VolumeWheelSettings(settings)
         self.sections = section_grid(grid, (
-            ('viewing', 'B 站直播', range(viewing_row, viewing_row + 4), False),
+            ('viewing', 'B 站直播', range(viewing_row, viewing_row + 5), False),
             ('entry_quality', '直播起播画质', quality_rows, False),
             ('playback', '默认声音', (rows['default_muted'], volume_row, rows['fullscreen_solo_audio']), False),
             ('codecs', '播放与解码', (volume_row + 1, rows['bili_live_catchup']), False),
             ('normalization', '音量均衡', (rows['volume_normalization'], row), True),
             ('display', '画面显示', (rows['wall_seamless'], rows['wall_outer_seamless'], rows['video_fit']), False),
             ('exchange', '格子交换', (rows['audio_follows_room'], rows['danmaku_follows_room'],
-                                     rows['pane_danmaku_follows_room'], rows['in_tile_replacement']), False),
+                                     rows['pane_danmaku_follows_room'], rows['in_tile_replacement'],
+                                     rows['follow_dropped_room']), False),
             ('custom', '自定义布局', (rows['inherit_custom_grid_layout'], rows['show_custom_grid_drag_dashes']), False),
             ('fullscreen', '全屏行为', (), False),
             ('following', '关注列表', (0, rows['sidebar_auto_compact'], rows['sidebar_auto_compact'] + 1), False),
@@ -379,6 +385,8 @@ class GeneralSettingsPage(QWidget):
             'exchange': self.wall.sections, 'custom': self.wall.sections, 'fullscreen': self.wall.sections,
             'following': self.following, 'preview': self.following,
         })
+        # The staging grid has no parent. Showing the options there creates a top-level window.
+        self.viewing_options.setVisible(self.bili_viewing_scope.value() == 'all')
         self.viewing_options.layoutChanged.connect(self._refresh_viewing_section, Qt.QueuedConnection)
         self.sections.entries[:0] = [('close', self.window_options, False), ('interface', self.interface, False)]
         self.playback.sections.entries.insert(3, ('wheel', self.wheel, False))
@@ -451,16 +459,26 @@ class GeneralSettingsPage(QWidget):
         grid.addWidget(scope_label, row + 1, 0)
         grid.addWidget(self.bili_viewing_scope, row + 1, 1, Qt.AlignRight)
 
+        limit_label = QLabel('自动停止上报')
+        limit_label.setWordWrap(True)
+        self.bili_viewing_stop_at_limit = ToggleSwitch(limit_label.text())
+        self.bili_viewing_stop_at_limit.setChecked(settings.get('bili_viewing_stop_at_limit', True) is True)
+        limit_label.setBuddy(self.bili_viewing_stop_at_limit)
+        tip = 'B 站确认该主播免费亲密度已达上限时，停止上报观看时长。「全部」模式会跳到下一位，播放不受影响。'
+        limit_label.setToolTip(tip)
+        self.bili_viewing_stop_at_limit.setToolTip(tip)
+        grid.addWidget(limit_label, row + 2, 0)
+        grid.addWidget(self.bili_viewing_stop_at_limit, row + 2, 1, Qt.AlignRight)
+
         self.viewing_options = ViewingOptions(settings, streamer_rooms or {})
-        grid.addWidget(self.viewing_options, row + 2, 0, 1, 2)
-        self.viewing_options.setVisible(scope == 'all')
+        grid.addWidget(self.viewing_options, row + 3, 0, 1, 2)
         self.bili_viewing_scope.valueChanged.connect(self.viewing_options.set_scope)
 
         hint = QLabel('登录后按实际播放时长上报。悬停画面查看进度和成功上报次数。'
                       '进度由 B 站结算，点赞需手动点击。')
         hint.setObjectName('SettingsHint')
         hint.setWordWrap(True)
-        grid.addWidget(hint, row + 3, 0, 1, 2)
+        grid.addWidget(hint, row + 4, 0, 1, 2)
 
     def _refresh_viewing_section(self):
         # The wrapped hint and its enclosing card cache heights independently.
@@ -486,6 +504,7 @@ class GeneralSettingsPage(QWidget):
             reset_checks('keep_screen_awake')
             self.bili_viewing_report.setChecked(defaults['bili_viewing_report'])
             self.bili_viewing_scope.setValue(defaults['bili_viewing_scope'])
+            self.bili_viewing_stop_at_limit.setChecked(defaults['bili_viewing_stop_at_limit'])
             self.viewing_options.restore(defaults)
         if category in (None, 'playback'):
             from .audio_normalization import normalize_curve
@@ -500,7 +519,7 @@ class GeneralSettingsPage(QWidget):
         if category in (None, 'wall'):
             reset_checks('wall_seamless', 'wall_outer_seamless', 'video_fit', 'audio_follows_room', 'danmaku_follows_room',
                          'inherit_custom_grid_layout', 'show_custom_grid_drag_dashes', 'in_tile_replacement',
-                         'pane_danmaku_follows_room')
+                         'pane_danmaku_follows_room', 'follow_dropped_room')
             self.fullscreen_close_action.setValue(defaults["fullscreen_close_action"])
         if category in (None, 'streamer_defaults'):
             reset_checks('sidebar_auto_compact', 'sidebar_compact_background', 'preview_on_hover',
@@ -523,6 +542,7 @@ class GeneralSettingsPage(QWidget):
             "fullscreen_close_action": self.fullscreen_close_action.value(),
             "bili_viewing_report": self.bili_viewing_report.isChecked(),
             "bili_viewing_scope": self.bili_viewing_scope.value(),
+            "bili_viewing_stop_at_limit": self.bili_viewing_stop_at_limit.isChecked(),
             **self.viewing_options.values(),
             "volume_normalization_curve": self.normalization_editor.values(),
             "sidebar_compact_threshold": int(self.compact_threshold_spin.value()),

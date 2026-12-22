@@ -3,7 +3,7 @@ from PySide6.QtCore import QElapsedTimer, QEvent, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QAbstractSpinBox, QHBoxLayout, QSizePolicy, QToolButton, QWidget
 
-from .. import motion, theme
+from .. import motion_profile, motion, theme
 from ..settings_material import base_color, shadows_enabled
 
 
@@ -17,8 +17,8 @@ class StepperControl(QWidget):
         self.setFixedWidth(theme.SETTINGS_STEPPER_WIDTH)
         self._hover = 0.
         self._hover_animation = QVariantAnimation(self)
-        self._hover_animation.setDuration(motion.CONTROL_FEEDBACK_MS)
-        self._hover_animation.setEasingCurve(motion.THEME_WAVE_EASING)
+        self._hover_animation.setDuration(motion_profile.value('stepper'))
+        self._hover_animation.setEasingCurve(motion_profile.curve('stepper', motion.THEME_WAVE_EASING))
         self._hover_animation.valueChanged.connect(self._set_hover)
         self._hold = QElapsedTimer()
         self.spin = spin

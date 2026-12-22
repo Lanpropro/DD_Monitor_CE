@@ -19,6 +19,7 @@ from .wall_layout import WallLayout
 from .window_dpi import display_change_pending
 from .wall_presentation import WallPresentation
 from .wall_snap_grid import WallSnapGrid
+from .wall_room_link import handle_room_link
 
 
 from .wall_geometry import (best_columns)
@@ -51,6 +52,7 @@ class WallGrid(QWidget):
         self.presentation_control = WallPresentation(self)
         self.layout_control = WallLayout(self)
         self.snap_grid = WallSnapGrid(self, snap_grid_auto_portraits)
+        self.link_requests = {}
         self.control_bar_occlusion = (ChildPanelOcclusion(self)
                                       if sys.platform == 'win32' and QApplication.platformName() == 'windows' else None)
         self._prepare_room = prepare_room
@@ -196,6 +198,7 @@ class WallGrid(QWidget):
         page = self.free_layouts.applied.get(layout_id)
         if layout_id == self.layout_id and self.free_page is page:
             return
+        self.link_requests.clear()
         self.snap_grid.cancel_pending_drops()
         self.pane_danmaku.return_all_floating()
         self.set_interactive_resize(False)
@@ -626,13 +629,17 @@ class WallGrid(QWidget):
     def dragMoveEvent(self, event):
         if self.snap_grid.can_drop(event.mimeData(), event.position().toPoint()):
             event.acceptProposedAction()
-        else:
+        elif not handle_room_link(self, event):
             event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self.snap_grid.hide_drag_guide()
+        super().dragLeaveEvent(event)
 
     def dropEvent(self, event):
         if self.snap_grid.drop(event.mimeData(), event.position().toPoint()):
             event.acceptProposedAction()
-        else:
+        elif not handle_room_link(self, event, commit=True):
             event.ignore()
 
     def contextMenuEvent(self, event):
@@ -696,7 +703,14 @@ class WallGrid(QWidget):
         return self.layout_control.finish_resize()
 
     def _flush_resize(self) -> None:
-        return self.layout_control.flush_resize()
+        trace = getattr(getattr(self.window(), 'dpi_control', None), 'move_trace', None)
+        if trace is None or not self._resize_pending:
+            return self.layout_control.flush_resize()
+        trace.mark('layout-begin')
+        try:
+            return self.layout_control.flush_resize()
+        finally:
+            trace.mark('layout-end')
 
     def hideEvent(self, event) -> None:
         if self.control_bar_occlusion is not None:
@@ -741,7 +755,14 @@ class WallGrid(QWidget):
         if (self._interactive_resize and self.fullscreen_tile is None
                 and (self.free_page or self.layout_id == "corner" or self.layout_id in self._partitions)):
             self._resize_pending = True
-            if not self._resize_timer.isActive() and not display_change_pending(self):
+            dpi = getattr(self.window(), 'dpi_control', None)
+            if dpi is not None and dpi.moving_across_screens:
+                self._resize_timer.stop()
+                # Windows still adjusts the caption and borders by a few pixels.
+                # Keep the native videos in place until DPI is committed on release.
+                if not dpi.dpi_held:
+                    self._flush_resize()
+            elif not self._resize_timer.isActive() and not display_change_pending(self):
                 self._resize_timer.start()
             return
         if self.fullscreen_tile is None and self.free_page:

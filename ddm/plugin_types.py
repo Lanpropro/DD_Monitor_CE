@@ -193,6 +193,7 @@ class PluginContext:
         self._manager = manager
         self.name = name
         self._active = not manager._unloaded
+        self._local_activity = None
         self._recording = None
         self._caption_playbacks = set()
         self._caption_edits = weakref.WeakKeyDictionary()
@@ -471,6 +472,39 @@ class PluginContext:
                 return plugin.create_embedded_widget(capability, parent, self, **options)
         return None
 
+    def local_bili_account(self):
+        """Return the verified profile and generation without login credentials."""
+        if self._active and self.window is not None:
+            return self.window.account_control.local_bili_account()
+        return None
+
+    def local_bili_avatars(self, generation):
+        """GUI thread only. Return shared, copy-on-write snapshots without network or disk I/O."""
+        from PySide6.QtGui import QPixmap
+        account = self.local_bili_account()
+        if not account or account['generation'] != generation:
+            return None, {}
+        _, _, profile = self.window.account_control.bili_display_profile(generation)
+        rooms = {}
+        for item in self.window.sidebar.items():
+            room_id = str(item.room.get('room_id') or '')
+            if item.room.get('platform', 'bilibili') != 'bilibili' or not room_id.isdecimal():
+                continue
+            face = item.thumb.face_pixmap()
+            if face is not None and not face.isNull():
+                rooms[room_id] = QPixmap(face)
+        return QPixmap(profile) if profile is not None and not profile.isNull() else None, rooms
+
+    def local_bili_rooms(self):
+        """Snapshot of the local follow list and wall, without a network request."""
+        from .local_interactions import room_snapshot
+        return room_snapshot(self.window) if self._active and self.window is not None else []
+
+    def register_local_interactions(self, callback):
+        """Receive confirmed local actions on the GUI thread."""
+        if self._active:
+            self._local_activity = callback
+
     def credentials(self, platform) -> CredentialSnapshot | None:
         return self._manager.credentials(platform)
 
@@ -519,6 +553,21 @@ class PluginContext:
     @property
     def manager(self) -> "PluginManager":
         return self._manager
+
+    def live_translation_model_paths(self) -> dict[str, str]:
+        """Return a fresh snapshot of local interpreter paths to the caption editor."""
+        if not self._active or self.name != "ddcut_replay":
+            return {}
+        saved = self._manager.plugin_settings.get("live_translate")
+        if not isinstance(saved, dict):
+            return {}
+        options = saved.get("options")
+        paths = {"setup_directory": saved.get("setup_directory")}
+        if isinstance(options, dict):
+            for key in ("model_dir", "python", "local_model", "local_server"):
+                paths[key] = options.get(key)
+        return {key: value.strip() for key, value in paths.items()
+                if isinstance(value, str) and value.strip() and "\x00" not in value}
 
     def setting(self, key: str, default=None):
         """读插件自己的配置项（存在 ``utils/config.json`` 的 ``plugins`` 段）。"""

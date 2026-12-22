@@ -1,5 +1,5 @@
 """头像绘制与关注头像条；不依赖主窗口、播放器或聚合 widgets 模块。"""
-from PySide6.QtCore import QElapsedTimer, QMimeData, QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QMimeData, QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QWidget
 
@@ -74,26 +74,35 @@ class Avatar(QLabel):
             self.setFixedSize(size, size)
         self._source = pixmap
         self._ring = ring
-        scaled = pixmap.scaled(self._size, self._size, Qt.KeepAspectRatioByExpanding,
+        ratio = self.devicePixelRatioF()
+        edge = round(self._size * ratio)
+        scaled = pixmap.scaled(edge, edge, Qt.KeepAspectRatioByExpanding,
                                Qt.SmoothTransformation)
-        rounded = QPixmap(self._size, self._size)
+        rounded = QPixmap(edge, edge)
         rounded.fill(Qt.transparent)
         painter = QPainter(rounded)
         painter.setRenderHint(QPainter.Antialiasing, True)
         path = QPainterPath()
-        path.addEllipse(0, 0, self._size, self._size)
+        path.addEllipse(0, 0, edge, edge)
         painter.setClipPath(path)
-        painter.drawPixmap((self._size - scaled.width()) // 2,
-                           (self._size - scaled.height()) // 2, scaled)
+        scaled.setDevicePixelRatio(1.0)
+        painter.drawPixmap((edge - scaled.width()) // 2, (edge - scaled.height()) // 2, scaled)
         if ring:
             painter.setClipping(False)
+            painter.scale(ratio, ratio)
             painter.setBrush(Qt.NoBrush)
             painter.setPen(QPen(QColor(255, 255, 255, 70), 1.4))
             painter.drawEllipse(QRectF(1, 1, self._size - 2, self._size - 2))
         painter.end()
+        rounded.setDevicePixelRatio(ratio)
         if self.styleSheet() != "background: transparent;":
             self.setStyleSheet("background: transparent;")
         super().setPixmap(rounded)
+
+    def event(self, event):
+        if event.type() == QEvent.DevicePixelRatioChange and self._source is not None:
+            self.set_pixmap_image(self._source, ring=self._ring)
+        return super().event(event)
 
 
 class FollowAvatar(Avatar):

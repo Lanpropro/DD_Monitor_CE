@@ -346,7 +346,63 @@ class ViewingPlaybackTests(unittest.TestCase):
         self.viewing.tick()
         self.assertIn('103', self.viewing.sessions)
 
+    def test_main_checks_free_limit_before_entry_and_stops_after_refresh(self):
+        tile, _ = self.tile()
+        self.tile('102')
+        capped = IntimacyProgress(True, reach_free_intimacy_limit=True)
+        self.viewing.configure(True, 'main')
+        self.tasks.clear()
+        self.viewing.tick()
+        self.tasks['101'] = capped
+        self.viewing.tick()
+        self.thread.assert_not_called()
+        self.tasks['101'] = None  # No medal data must not disable ordinary viewing.
+        self.viewing.tick()
+        clock = self.viewing.sessions['101'].clock
+        clock.reports = 2
+        self.tasks['101'] = capped
+        self.viewing.tick()
+        self.assertTrue(clock.stopped.is_set())
+        self.assertFalse(self.viewing.sessions)
+        self.assertFalse(tile.paused)
+        self.host.settings['bili_viewing_stop_at_limit'] = False
+        self.viewing.tick()
+        self.assertIn('101', self.viewing.sessions)
+        self.host.settings['bili_viewing_stop_at_limit'] = True
+        self.viewing.tick()
+        self.assertFalse(self.viewing.sessions)
+        self.tasks['101'] = self.watch(0)
+        self.viewing.tick()
+        self.assertIn('101', self.viewing.sessions)
+
+    def test_limit_removes_active_and_waiting_rooms_in_both_strategies(self):
+        for rid in ('101', '102', '103'):
+            self.tile(rid)
+        self.host.settings['bili_viewing_priority'] = ['101', '102']
+        capped = IntimacyProgress(True, watch=self.watch(1).watch, reach_free_intimacy_limit=True)
+        for strategy in ('single', 'round'):
+            with self.subTest(strategy=strategy):
+                self.viewing.configure(False)
+                self.host.settings.update(bili_viewing_strategy=strategy, bili_viewing_stop_at_limit=True)
+                self.tasks.update({'101': self.watch(0), '102': capped, '103': self.watch(0)})
+                self.viewing.configure(True, 'all')
+                self.viewing.tick()
+                clock = self.viewing.sessions['101'].clock
+                self.assertEqual(self.viewing.queue.waiting, ['103'])
+                self.tasks['101'] = capped
+                self.viewing.tick()
+                self.assertTrue(clock.stopped.is_set())
+                self.assertEqual(list(self.viewing.sessions), ['103'])
+                self.tasks['103'] = capped
+                self.viewing.tick()
+                self.assertFalse(self.viewing.sessions)
+                self.assertFalse(self.viewing.queue.waiting)
+                self.host.settings['bili_viewing_stop_at_limit'] = False
+                self.viewing.tick()
+                self.assertIn('101', self.viewing.sessions)
+
     def test_main_skips_queue_but_refreshes_on_heartbeat(self):
+        self.host.settings['bili_viewing_stop_at_limit'] = False
         self.tile()
         self.host.bili_intimacy.watch_tasks = Mock()
         self.viewing.configure(True, 'main')

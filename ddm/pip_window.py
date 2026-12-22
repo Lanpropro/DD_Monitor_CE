@@ -357,11 +357,11 @@ class PictureInPictureWindow(QWidget):
                 self._rounding_hwnd = hwnd
                 self._native_rounding = _dwm_set(hwnd, 33, 2) == 0
                 _dwm_set(hwnd, 34, 0xFFFFFFFE)
-        # A filled rectangular layout can use DWM's antialiased corners.
-        if self._native_rounding and not self._has_pane_gaps:
-            if not self.mask().isEmpty():
-                self.clearMask()
-        elif self.mask() != region:
+        # DWM smooths the outer corners even with rectangular holes. Including a
+        # polygonal corner in the window region cuts its antialiased pixels off.
+        if self._native_rounding:
+            region = self._pane_region if self._has_pane_gaps else QRegion()
+        if self.mask() != region:
             self.setMask(region)
 
     def showEvent(self, event):

@@ -1,4 +1,6 @@
 """Online operation workers and settings-page retirement lifecycle."""
+import time
+
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from .download_progress import DownloadSample
@@ -38,20 +40,22 @@ class OnlineTask(QThread):
         self.result_cleanup = None
         self.download_state = {}
 
-    def _report_progress(self, received, total):
-        state = self._sample.update(received, total)
-        now = self._sample.clock()
+    def _report_progress(self, state):
+        received, total = state['received'], state['total']
+        now = time.monotonic()
         # Avoid flooding the GUI event queue for every network chunk.
-        if received == 0 or received >= total or now - self._reported >= .1:
+        if received == 0 or received >= total or state['source'] != self._source or now - self._reported >= .1:
+            self._source = state['source']
             self._reported = now
             self.transferProgress.emit(state)
             self.progress.emit(state['percent'])
 
     def run(self):
         try:
-            self._sample = DownloadSample()
+            self._source = ""
+            sample = DownloadSample(report=self._report_progress)
             self._reported = -1
-            result = self.operation(self.isInterruptionRequested, self._report_progress)
+            result = self.operation(self.isInterruptionRequested, sample)
             self.result = result
             if not self.isInterruptionRequested():
                 self.succeeded.emit((self, result))

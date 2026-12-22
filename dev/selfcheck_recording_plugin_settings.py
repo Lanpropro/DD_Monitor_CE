@@ -15,6 +15,7 @@ from ddm.dialogs import SettingsDialog
 from ddm.plugin_types import Plugin
 from ddm.plugins import PluginContext, PluginManager
 from ddm.settings_process import HOST_PAGES
+from ddm.settings_pages import PAGE_INDEX
 from ddm.settings_host import SettingsHost
 
 APP = QApplication.instance() or QApplication([])
@@ -134,6 +135,7 @@ class RecordingPluginSettingsTests(unittest.TestCase):
             page.directory.setText('replacement-output')
             page.bitrate.setValue(7300)
             self.assertEqual(dialog.settings()['recording_dir'], 'replacement-output')
+            self.assertEqual(page.values()['recording_replay_storage'], 'ram')
             self.assertEqual(dialog.settings()['recording_bitrate'], 7300)
             self.assertEqual(page.codec.currentData(), 'h264')
             page.reset()
@@ -166,14 +168,15 @@ class RecordingPluginSettingsTests(unittest.TestCase):
             page.directory.setText('offline-recording-target')
             values = SettingsHost.values(SimpleNamespace(dialog=dialog))
             self.assertEqual(values['recording_dir'], 'offline-recording-target')
-            self.assertEqual(HOST_PAGES[3], 'recording')
+            self.assertEqual(HOST_PAGES[PAGE_INDEX['recording']], 'recording')
         finally:
             dialog.deleteLater()
 
     def test_without_plugins_has_only_host_sections(self):
         dialog = SettingsDialog(dict(DEFAULT_SETTINGS), {}, preview=True)
         try:
-            self.assertEqual(len(dialog.recording_page.sections.entries), 3)
+            self.assertEqual([entry[0] for entry in dialog.recording_page.sections.entries],
+                             ['behavior', 'storage', 'recording', 'replay'])
         finally:
             dialog.deleteLater()
 

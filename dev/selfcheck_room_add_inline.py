@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QMimeData, QPoint, QRect, Qt, QTimer, QUrl
+from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QPixmap
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QWidget
 from ddm import config, images, motion, theme
@@ -855,6 +855,229 @@ class InlineRoomAddTests(unittest.TestCase):
         result.assert_called_once_with(1, 0, '')
         self.assertEqual(target.room['room_id'], 'fixture:channel')
         self.assertIn('old', {room['room_id'] for room in host.sidebar.rooms()})
+
+    def link_wall(self):
+        wall = self.install_wall()
+        self.stack.enter_context(patch('ddm.bili.InfoResolver', Resolver))
+        self.host._normalize_room_input = self.host.room_placement.normalize_room_input
+        self.host._show_notice = Mock()
+        self.host.recorder.sessions = {}
+        self.host._pending_capture = {}
+        self.host._hot_swap = Mock(return_value=False)
+        self.host.add_to_wall = Mock(side_effect=AssertionError('Do not pick another slot'))
+        return wall
+
+    def send_link(self, widget, data, *, point=None, start=None, accept=True, leave=False):
+        mime = QMimeData()
+        if isinstance(data, list):
+            mime.setUrls([QUrl(url) for url in data])
+            mime.setText('浏览器标签标题')
+        else:
+            mime.setText(data)
+        args = (point or widget.rect().center(), Qt.CopyAction | Qt.MoveAction, mime, Qt.LeftButton, Qt.NoModifier)
+        enter = QDragEnterEvent(start or args[0], *args[1:])
+        self.app.sendEvent(widget, enter)
+        self.assertEqual(enter.isAccepted(), accept)
+        if not accept:
+            return
+        self.assertEqual(enter.dropAction(), Qt.CopyAction)
+        move = QDragMoveEvent(*args)
+        self.app.sendEvent(widget, move)
+        self.assertTrue(move.isAccepted())
+        self.assertEqual(move.dropAction(), Qt.CopyAction)
+        if leave:
+            self.app.sendEvent(widget, QDragLeaveEvent())
+            return
+        drop = QDropEvent(*args)
+        self.app.sendEvent(widget, drop)
+        self.assertTrue(drop.isAccepted())
+        self.assertEqual(drop.dropAction(), Qt.CopyAction)
+        self.pump()
+
+    def test_link_drop_uses_browser_url_and_exact_slot(self):
+        wall = self.link_wall()
+        tile = wall.tiles[3]
+        self.send_link(tile, ['https://live.bilibili.com/blanc/123?from=web'], leave=True)
+        self.assertFalse(tile.property('dropActive'))
+        self.assertFalse(Resolver.created)
+        self.send_link(tile, ['https://live.bilibili.com/blanc/123?from=web'])
+        self.assertFalse(tile.property('dropActive'))
+        self.assertEqual(Resolver.created[0].room_id, '123')
+        Resolver.created[0].complete('456')
+        self.assertIs(self.host._tile_of('456'), tile)
+        self.host.start_tile.assert_called_once_with(tile)
+        self.assertEqual([r['room_id'] for r in self.host.sidebar.rooms()], ['old'])
+        self.host._save_timer.start.assert_called()
+        self.assertIsNone(self.catalog._add_panel)
+
+    def test_link_drop_rejects_files_multiple_links_and_unrelated_text(self):
+        tile = self.link_wall().tiles[1]
+        url = 'https://live.bilibili.com/123'
+        for data in (['file:///C:/123'], [url, url], '123', '直播间 123', url + ' ' + url,
+                     'https://example.org/123', 'https://live.bilibili.com.evil.test/123', 'https://[bad'):
+            with self.subTest(data=data):
+                self.send_link(tile, data, accept=False)
+        self.assertFalse(Resolver.created)
+        self.host.start_tile.assert_not_called()
+
+    def test_link_drop_does_not_overwrite_changed_slot_or_redirect_to_first_empty(self):
+        tile = self.link_wall().tiles[2]
+        self.send_link(tile, '分享 https://b23.tv/abc123。')
+        self.assertEqual(Resolver.created[0].room_id, 'https://b23.tv/abc123')
+        tile.set_room(dict(room_id='999', uname='后来放入', live=False))
+        Resolver.created[0].complete('123')
+        self.assertEqual(tile.room['room_id'], '999')
+        self.host.start_tile.assert_not_called()
+        self.host._show_notice.assert_called_once()
+        self.assertEqual(len(self.host.sidebar.rooms()), 1)
+
+    def test_link_drop_replaces_only_the_released_tile_and_optionally_follows(self):
+        wall = self.link_wall()
+        target = wall.tiles[2]
+        target.set_room(dict(room_id='old', uname='原主播', live=True))
+        url = 'https://live.bilibili.com/234'
+        self.send_link(target, url)
+        self.host._stop_tile.assert_not_called()
+        Resolver.created[0].complete(fail=True)
+        self.assertEqual(target.room['room_id'], 'old')
+        self.send_link(target, url)
+        Resolver.created[1].complete()
+        self.assertIs(self.host._tile_of('234'), target)
+        self.host.start_tile.assert_called_once_with(target)
+        self.assertEqual([r['room_id'] for r in self.host.sidebar.rooms()], ['old'])
+        self.host.settings['follow_dropped_room'] = True
+        self.send_link(target, 'https://live.bilibili.com/345')
+        Resolver.created[2].complete()
+        self.assertIs(self.host._tile_of('345'), target)
+        self.assertCountEqual([r['room_id'] for r in self.host.sidebar.rooms()], ['old', '345'])
+        self.send_link(target, 'https://live.bilibili.com/345')
+        self.assertEqual(len(self.host.sidebar.rooms()), 2)
+        self.assertEqual(self.host.start_tile.call_count, 2)
+
+    def test_link_drop_swaps_wall_only_rooms_without_lookup(self):
+        wall = self.link_wall()
+        source, target = wall.tiles[1:3]
+        source.set_room(dict(room_id='234', uname='甲', live=True))
+        target.set_room(dict(room_id='567', uname='乙', live=True))
+        self.send_link(target, 'https://live.bilibili.com/234')
+        self.assertFalse(Resolver.created)
+        self.host._hot_swap.assert_called_once_with(source, target)
+        self.assertIs(self.host._tile_of('234'), target)
+        self.assertIs(self.host._tile_of('567'), source)
+        self.assertEqual([r['room_id'] for r in self.host.sidebar.rooms()], ['old'])
+
+    def test_link_drop_protects_both_recordings_and_pending_capture(self):
+        wall = self.link_wall()
+        source, target = wall.tiles[1:3]
+        source.set_room(dict(room_id='234', uname='甲', live=True))
+        target.set_room(dict(room_id='567', uname='乙', live=True))
+        self.host.settings['follow_dropped_room'] = True
+        self.host.recorder.sessions[source] = SimpleNamespace(recording=True)
+        self.send_link(target, 'https://live.bilibili.com/234')
+        self.host._hot_swap.assert_not_called()
+        self.host._pending_capture[target] = True
+        self.send_link(target, 'https://live.bilibili.com/678', accept=False)
+        self.host._pending_capture.clear()
+        self.send_link(target, 'https://live.bilibili.com/678')
+        self.host.recorder.sessions[target] = SimpleNamespace(recording=True)
+        Resolver.created[0].complete()
+        self.assertIs(self.host._tile_of('567'), target)
+        self.host.recorder.stop.assert_not_called()
+        self.host._stop_tile.assert_not_called()
+        self.assertEqual(len(self.host.sidebar.rooms()), 1)
+
+    def test_link_drop_hot_swap_into_custom_grid_vacancy_keeps_destination(self):
+        wall = self.link_wall()
+        wall.set_layout('custom_grid9')
+        self.pump()
+        self.send_link(wall, 'https://live.bilibili.com/234', point=wall.snap_grid.drag_units()[1].center())
+        Resolver.created[0].complete()
+        self.pump()
+        source = self.host._tile_of('234')
+        source.room['live'] = True
+        self.host.players = {source: Mock()}
+        self.host._hot_swap = self.host.room_placement.hot_swap
+        point = wall.snap_grid.drag_units()[7].center()
+        unit = wall.snap_grid.vacant_unit_at(point)
+        self.send_link(wall, 'https://live.bilibili.com/234', point=point)
+        self.assertEqual(wall.snap_grid.cells()[wall.tiles.index(source)], unit)
+        self.assertTrue(source.isVisible())
+        self.host._show_notice.assert_not_called()
+
+    def test_link_drop_platform_failure_and_layout_change(self):
+        wall = self.link_wall()
+        platform = SimpleNamespace(normalize=lambda url: 'fixture:42')
+        prefixes = ('fixture:', 'https://example.test/')
+        self.host.plugins.platform_for = lambda text: platform if text.startswith(prefixes) else None
+        self.send_link(wall.tiles[1], 'https://example.test/42')
+        self.assertEqual(Resolver.created[0].room_id, 'fixture:42')
+        Resolver.created[0].complete(fail=True)
+        self.host._show_notice.assert_called_once_with('网络请求超时')
+        self.send_link(wall.tiles[1], 'live.bilibili.com/234')
+        wall.set_layout('custom_grid9')
+        self.pump()
+        Resolver.created[1].complete()
+        self.assertEqual(self.host._show_notice.call_count, 2)
+        self.assertEqual(len(self.host.sidebar.rooms()), 1)
+        self.host.start_tile.assert_not_called()
+
+    def test_link_drop_latest_request_wins_per_slot(self):
+        wall = self.link_wall()
+        target, other = wall.tiles[1:3]
+        target.set_room(dict(room_id='old', uname='原主播', live=True))
+        self.host.settings['follow_dropped_room'] = True
+        self.send_link(target, 'https://live.bilibili.com/111')
+        self.send_link(other, 'https://live.bilibili.com/222')
+        self.send_link(target, 'https://live.bilibili.com/333')
+        Resolver.created[0].complete()
+        self.assertEqual(target.room['room_id'], 'old')
+        Resolver.created[1].complete()
+        Resolver.created[2].complete()
+        self.assertIs(self.host._tile_of('333'), target)
+        self.assertIs(self.host._tile_of('222'), other)
+        self.assertCountEqual([r['room_id'] for r in self.host.sidebar.rooms()], ['old', '222', '333'])
+        self.host._show_notice.assert_not_called()
+
+    def test_link_drop_grid_ignores_late_result_after_newer_failure(self):
+        wall = self.link_wall()
+        wall.set_layout('custom_grid9')
+        self.pump()
+        point = wall.snap_grid.drag_units()[7].center()
+        self.send_link(wall, 'https://live.bilibili.com/111', point=point)
+        self.send_link(wall, 'https://live.bilibili.com/222', point=point)
+        Resolver.created[1].complete(fail=True)
+        Resolver.created[0].complete()
+        self.host.start_tile.assert_not_called()
+        self.assertIsNone(self.host._tile_of('111'))
+        self.host._show_notice.assert_called_once_with('网络请求超时')
+
+    def test_link_drop_superseded_verification_does_not_open_dialog(self):
+        tile = self.link_wall().tiles[1]
+        platform = SimpleNamespace(normalize=lambda url: 'fixture:42', kind='douyin',
+                                   room_browser_init_script='fixture')
+        self.host.plugins.platform_for = lambda text: platform if text.startswith(('fixture:', 'https://example.test/')) else None
+        self.send_link(tile, 'https://example.test/42')
+        self.send_link(tile, 'https://live.bilibili.com/222')
+        Resolver.created[1].complete()
+        Resolver.created[0].browser_verification = True
+        with patch('ddm.profile_room.ProfileRoomDialog') as dialog:
+            Resolver.created[0].complete(fail=True)
+            dialog.assert_not_called()
+        self.host._show_notice.assert_not_called()
+        self.assertIs(self.host._tile_of('222'), tile)
+
+    def test_link_drop_custom_grid_uses_vacant_unit(self):
+        wall = self.link_wall()
+        wall.set_layout('custom_grid9')
+        self.pump()
+        point = wall.snap_grid.drag_units()[7].center()
+        unit = wall.snap_grid.vacant_unit_at(point)
+        self.assertIsNotNone(unit)
+        self.send_link(wall, 'https://live.bilibili.com/876', start=wall.snap_grid.drag_units()[1].center(), point=point)
+        Resolver.created[0].complete()
+        tile = self.host._tile_of('876')
+        self.assertEqual(wall.snap_grid.cells()[wall.tiles.index(tile)], unit)
+        self.assertFalse(wall.snap_grid.guide.isVisible())
 
     def test_one_input_uses_existing_resolver_target_and_closes_on_success(self):
         target = self.install_wall().tiles[0]

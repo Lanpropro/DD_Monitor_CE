@@ -2,7 +2,7 @@
 
 import math
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, QTimer, Qt
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
@@ -13,7 +13,7 @@ from .pip_placement import fit_placement
 from .room_choice import PreviewAvatar
 from .settings_window import SettingsTitleBar
 from .ui import ActionButton, ElidedLabel, StepperControl, ToggleSwitch, page_header
-from .wall_replay_settings import DEFAULT_MINUTES, MAX_MINUTES
+from .wall_replay_settings import DEFAULT_MINUTES, MAX_MINUTES, memory_budget_mb, use_memory
 
 
 FALLBACK_MBPS = 6
@@ -151,6 +151,7 @@ class ReplaySelection(QDialog):
         self._rates = {}
         self.estimates = {}
         self.total_estimate = QLabel(self, wordWrap=True, objectName='SettingsHint')
+        self.total_estimate.setText('正在估算缓存占用…')
         options = QHBoxLayout()
         options.addWidget(QLabel('缓存时长（分钟）', body, objectName='SectionLabel'), 1)
         individual_label = QLabel('逐路设置', body)
@@ -206,9 +207,13 @@ class ReplaySelection(QDialog):
             spin.valueChanged.connect(self._update_estimates)
         self.shared_minutes.valueChanged.connect(self._update_estimates)
         self.individual.toggled.connect(self._update_estimates)
-        hint = QLabel('确认后每路会额外拉取一个直播流用于缓存。点击直播格控制栏的回放图标打开时间轴，'
-                      '取消勾选或下墙会清理缓存。',
-                      wordWrap=True, objectName='SettingsHint')
+        if use_memory(parent.settings):
+            budget = memory_budget_mb(parent.settings)
+            message = (f'内存模式与即时回放共用播放器数据，各路共享 {budget} MB 媒体缓存。'
+                       '空间不足时实际可回看时长会缩短。')
+        else:
+            message = '磁盘缓存会为每路额外拉取一个直播流。'
+        hint = QLabel(message + '点击格内回放图标打开时间轴。', wordWrap=True, objectName='SettingsHint')
         layout.addWidget(hint)
 
         outer.addWidget(self.total_estimate)
@@ -224,9 +229,12 @@ class ReplaySelection(QDialog):
         controls.addWidget(cancel)
         controls.addWidget(self.confirm)
         outer.addLayout(controls)
-        self._update_estimates()
+        self._estimate_after_paint = bool(self.selected_rooms())
+        if not self._estimate_after_paint:
+            self._update_estimates()
 
     def _update_estimates(self):
+        self._estimate_after_paint = False
         selected = self.selected_durations()
         total = 0
         fallback_count = 0
@@ -275,6 +283,13 @@ class ReplaySelection(QDialog):
         painter.fillPath(path, theme.qcolor(theme.BG))
         painter.setPen(QPen(theme.qcolor(theme.BORDER_STRONG), 1))
         painter.drawPath(path)
+        if self._estimate_after_paint:
+            self._estimate_after_paint = False
+            QTimer.singleShot(0, self, self._estimate_if_visible)
+
+    def _estimate_if_visible(self):
+        if self.isVisible():
+            self._update_estimates()
 
     def selected_rooms(self):
         return tuple(room_id for room_id, check in self.checks.items() if check.isChecked())
