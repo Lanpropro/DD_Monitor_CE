@@ -70,6 +70,12 @@ UNLIT_PROGRESS = IntimacyProgress(
 
 
 class IntimacyParsingTests(unittest.TestCase):
+    def test_free_limit_requires_explicit_boolean(self):
+        for flag in (True, False, None, 1, 'false', 'true'):
+            info = parse_medal_info({'is_lighted': True, 'reach_free_intimacy_limit': flag})
+            self.assertIs(info.reach_free_intimacy_limit, flag is True)
+        self.assertFalse(parse_medal_info({'is_lighted': True}).reach_free_intimacy_limit)
+
     def test_my_medals_reads_pages_and_preserves_unlit_members(self):
         def page(number, items):
             return dict(code=0, data=dict(items=items, page_info=dict(cur_page=number, total_page=2)))
@@ -558,6 +564,31 @@ class IntimacyServiceTests(unittest.TestCase):
     def finish(self, index=-1):
         thread = self.threads[index]
         thread.target(*thread.args)
+
+    def test_limit_keeps_manual_actions_and_survives_failed_refresh_until_day_changes(self):
+        tile = self.add_tile()
+        self.host.settings = {}
+        progress = lit_progress()
+        capped = IntimacyProgress(True, progress.like, progress.watch, progress.danmaku,
+                                  reach_free_intimacy_limit=True)
+        with patch.object(self.service, 'day', return_value=1) as day:
+            self.service.configure(True)
+            with patch.object(service_module, 'fetch_progress', return_value=capped):
+                self.finish()
+            self.service.tick()
+            view = tile.intimacy_bar.view
+            self.assertIn('免费亲密度已达上限', view.text)
+            self.assertIn('弹幕', view.text)
+            self.assertTrue(view.action_enabled)
+            self.now += 31
+            self.assertEqual(self.service.watch_tasks(['101'], None, self.cookies)['101'], capped)
+            self.assertEqual(len(self.threads), 1)
+            self.service.watch_tasks(['101'], '101', self.cookies, {'101'})
+            with patch.object(service_module, 'fetch_progress', side_effect=ValueError('offline')):
+                self.finish()
+            self.assertTrue(self.service.watch_tasks(['101'], '101', self.cookies)['101'].reach_free_intimacy_limit)
+            day.return_value = 2
+            self.assertEqual(self.service.watch_tasks(['101'], '101', self.cookies), {})
 
     def test_queue_reuses_hidden_progress_and_invalidates_old_account_and_day(self):
         tile = self.add_tile(overlay=False)
@@ -1438,6 +1469,7 @@ class IntimacyUiTests(unittest.TestCase):
         class FakeComposer:
             def __init__(self, session, parent_widget, **kwargs):
                 self.danmakuSent = FakeSignal()
+                self.localSent = FakeSignal()
                 created.append(self)
 
         interaction = BiliInteraction.__new__(BiliInteraction)
@@ -1452,6 +1484,7 @@ class IntimacyUiTests(unittest.TestCase):
             interaction._make_control(SimpleNamespace(
                 parent=parent, invalidate_layout=lambda: None))
         self.assertEqual(len(created), 1)
+        self.assertEqual(len(created[0].localSent.callbacks), 1)
         created[0].danmakuSent.emit('101')
         service.note_danmaku_sent.assert_called_once_with('101')
 

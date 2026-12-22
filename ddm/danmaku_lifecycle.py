@@ -2,11 +2,11 @@
 import sys
 from html import escape
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QObject, QTimer
 
 from .danmaku_filter import event_blocked, platform_name, text_blocked
-from PySide6.QtCore import QTimer
 from . import bili
+from .danmaku import DanmakuClient, DanmakuEvents
 from . import config as config_module
 from . import plugins as plugin_api
 from .danmaku_sources import is_live_danmaku_source
@@ -16,6 +16,7 @@ from .super_chat_model import SuperChatStore, sc_duration_overrides
 class DanmakuLifecycle:
     def __init__(self, host):
         self.host = host
+        self._bili_events = DanmakuEvents(host) if isinstance(host, QObject) else None
         self.recording_rooms = set()
         self._shown_own_ids = {}
 
@@ -167,7 +168,10 @@ class DanmakuLifecycle:
         client = host._danmaku_clients.get(room_id)
         new = client is None
         if new:
-            if room_id.isdigit():
+            builtin = room_id.isdigit() and client_type is DanmakuClient and self._bili_events is not None
+            if builtin:
+                client = client_type(room_id, host, events=self._bili_events)
+            elif room_id.isdigit():
                 client = client_type(room_id, host)
             else:
                 platform = host.plugins.platform_for(room_id)
@@ -181,17 +185,18 @@ class DanmakuLifecycle:
             if room_id.isdigit():
                 QTimer.singleShot(0, lambda rid=room_id, source=client:
                                   host._load_super_chat_snapshot(rid, source))
-            client.message.connect(
-                lambda event, source=client: host._on_danmaku_message(source, event))
-            echo = getattr(client, "local_echo", None)
-            if echo is not None:
-                self._shown_own_ids[room_id] = {}
-                echo.connect(lambda event, source=client: self.on_danmaku_message(source, event, local_echo=True))
-            client.status.connect(
-                lambda text, source=client: host._on_danmaku_status(source, text))
-            client.finished.connect(
-                lambda rid=room_id, source=client: host._on_danmaku_finished(rid, source))
-            client.finished.connect(client.deleteLater)
+            if not builtin:
+                client.message.connect(
+                    lambda event, source=client: host._on_danmaku_message(source, event))
+                echo = getattr(client, "local_echo", None)
+                if echo is not None:
+                    self._shown_own_ids[room_id] = {}
+                    echo.connect(lambda event, source=client: self.on_danmaku_message(source, event, local_echo=True))
+                client.status.connect(
+                    lambda text, source=client: host._on_danmaku_status(source, text))
+                client.finished.connect(
+                    lambda rid=room_id, source=client: host._on_danmaku_finished(rid, source))
+                client.finished.connect(client.deleteLater)
         if for_panel:
             host._danmaku, host._danmaku_room = client, room_id
         if new:

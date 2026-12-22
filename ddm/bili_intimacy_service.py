@@ -142,7 +142,7 @@ class BiliIntimacyService:
         self._verification = False
         self.entries: dict[tuple[str, int], _Entry] = {}
         self._credentials = None
-        self._jobs: dict[int, tuple[str, tuple[str, int]]] = {}
+        self._jobs: dict[int, tuple[str, tuple[str, int]] | tuple[str, tuple[str, int], int | None]] = {}
         self._results = SimpleQueue()
         self._request_ids = count(1)
         self.timer = QTimer(host)
@@ -294,7 +294,9 @@ class BiliIntimacyService:
             unfinished = (progress and progress.is_lighted and progress.watch
                           and not progress.watch.complete and progress.watch.current is not None
                           and progress.watch.limit is not None)
-            stale = active is None and unfinished and age >= 30
+            capped = (progress and progress.reach_free_intimacy_limit
+                      and self.host.settings.get('bili_viewing_stop_at_limit', True))
+            stale = active is None and unfinished and not capped and age >= 30
             if rollover or rid in refresh or (stale and not entry.loading):
                 entry.refresh_pending = True
             if (progress and not entry.loading and not progress.is_lighted and entry.unlit_checks < 2
@@ -310,7 +312,7 @@ class BiliIntimacyService:
                 self._start_load(key, entry, cookies)
                 slots -= 1
             if entry.retry_at is not None:
-                tasks[rid] = None
+                tasks[rid] = progress if capped else None
             elif rid != active and (entry.loading or entry.refresh_pending):
                 # A queued read can still be waiting for one of the two load slots.
                 continue
@@ -422,6 +424,8 @@ class BiliIntimacyService:
         rid = str(tile.room.get('room_id') or '')
         status_for = getattr(viewing, 'queue_status', None)
         status = status_for(rid) if callable(status_for) else ''
+        if progress.reach_free_intimacy_limit and self.host.settings.get('bili_viewing_stop_at_limit', True):
+            status = '免费亲密度已达上限，停止上报'
         if (entry.sent_at is not None
                 and now - entry.sent_at < ACTION_REFRESH_SECONDS
                 and not (progress.like is not None and progress.like.complete)):
@@ -517,7 +521,9 @@ class BiliIntimacyService:
         entry.liking = True
         entry.action_error = ''
         request_id = next(self._request_ids)
-        self._jobs[request_id] = ('like', identity)
+        manager = getattr(self.host, 'plugins', None)
+        snapshot = manager.credentials('bilibili') if manager else None
+        self._jobs[request_id] = ('like', identity, snapshot.generation if snapshot else None)
         Thread(target=self._like_worker,
                args=(request_id, identity, cookies), daemon=True).start()
         self.tick()
@@ -603,7 +609,11 @@ class BiliIntimacyService:
                 if error:
                     entry.error = _error_text(error)
                     entry.failures += 1
-                    entry.progress = None
+                    # A failed refresh cannot lift a confirmed cap or authorize stale actions.
+                    if entry.progress and entry.progress.reach_free_intimacy_limit:
+                        entry.progress = IntimacyProgress(entry.progress.is_lighted, reach_free_intimacy_limit=True)
+                    else:
+                        entry.progress = None
                     entry.loaded_at = None
                     entry.retry_at = now + max(RETRY_SECONDS, getattr(error, 'remaining', 0))
                 else:
@@ -635,4 +645,7 @@ class BiliIntimacyService:
                 if sent:
                     entry.sent_at = now
                     entry.sent_amount = sent
+                    if len(job) == 3 and job[2] is not None:
+                        from .local_interactions import confirmed
+                        confirmed(self.host.plugins, job[2], key[0], 'like', quantity=sent)
                     entry.action_refresh_at = now + ACTION_REFRESH_SECONDS

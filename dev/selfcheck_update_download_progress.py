@@ -679,6 +679,32 @@ class UpdateDownloadTests(unittest.TestCase):
         theme.configure_appearance({'appearance_font': theme.danmaku_font_family(), 'appearance_font_size': 13})
         theme.apply('dark')
 
+    def test_preview_update_highlight_tracks_version_and_read_state(self):
+        from ddm.settings_plugins import PluginSettingsPage
+        self.stack.enter_context(patch.object(PluginStorePage, 'open_catalog'))
+        key = 'preview_example'
+        self.manager.install_zip(str(self.package(key, '0.1-preview.3')))
+        page = PluginSettingsPage(self.manager, include_preview=True)
+        try:
+            store = page.store_page
+            for version, newer in (('0.1-preview.3', False), ('0.1-preview.10', True)):
+                store.offers = [dict(id=key, name=key, description='Test', author='Fixture',
+                                     version=version, available=True, prerelease=True)]
+                store.show_offers(store.offers)
+                page._show_update_notes(store.offers)
+                button = store.buttons[key]
+                self.assertEqual(button.text(), '更新' if newer else '已安装')
+                self.assertEqual(not button._update_dot.isHidden(), newer)
+                self.assertEqual(not page.update_buttons[key].isHidden(), newer)
+            store.seen_versions[key] = version
+            store.update_dots()
+            self.assertTrue(button._update_dot.isHidden())
+            self.assertEqual(button.text(), '更新')
+        finally:
+            page.store_page.stop()
+            page.close()
+            page.deleteLater()
+
     def test_plugin_columns_resize_filter_sort_and_keep_download_controls(self):
         from ddm.settings_plugins import PluginSettingsPage
         self.stack.enter_context(patch.object(PluginStorePage, 'open_catalog'))
@@ -811,7 +837,7 @@ class UpdateDownloadTests(unittest.TestCase):
                 choose.assert_called_once()
             with patch.object(store, 'refresh_catalog') as refresh:
                 store.refresh.click()
-                refresh.assert_called_once_with(force=True)
+                refresh.assert_called_once_with(force=True, manual=True)
             with patch.object(store, 'install_offer') as install:
                 page.update_buttons[key].click()
                 store.buttons['new_plugin'].click()
@@ -905,6 +931,9 @@ class UpdateDownloadTests(unittest.TestCase):
         plan.write_text('{}', encoding='utf-8')
 
         def download(_offer, destination, client, cancelled, progress):
+            progress.set_source('GitHub', 0)
+            progress(0, 100)
+            progress.set_source('城通', 25)
             progress(25, 100)
             while not gate.wait(.005):
                 if cancelled():
@@ -924,6 +953,8 @@ class UpdateDownloadTests(unittest.TestCase):
                 page.download_update()
                 self.assertEqual(len(page.jobs), 1)
                 self.assertEqual(notice._update_rows['app'][1].bar.value(), 25)
+                self.assertIn('城通', page.download_progress.details.toolTip())
+                self.assertIn('城通', notice._update_rows['app'][1].details.toolTip())
                 notice.settings_action.click()
                 self.host.open_settings.assert_called_with('updates')
                 gate.set()

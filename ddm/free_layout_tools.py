@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QButto
                                QHBoxLayout, QLabel, QLayout, QLineEdit, QScrollArea, QSizePolicy, QSpinBox, QToolButton,
                                QVBoxLayout, QWidget)
 
-from . import motion, theme
+from . import motion_profile, motion, theme
 from .free_layout import GRID_PRESETS, MAX_GRID_DIVISIONS, SIZE
 from .ui import SelectControl
 
@@ -368,8 +368,8 @@ class DrawingDrawer(QFrame):
         self.toggle.clicked.connect(self.toggle_tools)
         box.insertWidget(0, self.toggle)
         self.slide = QVariantAnimation(self)
-        self.slide.setDuration(motion.SWITCH_TRANSITION_MS)
-        self.slide.setEasingCurve(motion.THEME_WAVE_EASING)
+        self.slide.setDuration(motion_profile.value('tools'))
+        self.slide.setEasingCurve(motion_profile.curve('tools', motion.THEME_WAVE_EASING))
         self.slide.valueChanged.connect(self.set_extent)
         self.slide.finished.connect(lambda: self.body.setVisible(self.target_extent > 0))
         self.target_extent = -1

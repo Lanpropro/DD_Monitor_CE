@@ -1,6 +1,9 @@
 """Report captured-room failures through the host's public notification/login APIs."""
 from collections.abc import Mapping
 
+from ..danmaku_filter import text_blocked
+from ..update_notice import _notifications_hidden
+
 
 def needs_login(error):
     """Explicit authentication failures and established host credential messages."""
@@ -23,6 +26,12 @@ class NotificationReporter:
 
     def close(self):
         self._closed = True
+
+    def popups_hidden(self):
+        return _notifications_hidden(self._context.window)
+
+    def locally_blocked(self, message):
+        return text_blocked(message, self._context.window.settings.get('danmaku_block_words'))
 
     def error(self, message, *, room=None, login_required=None):
         if not self._available() or not str(message).strip():

@@ -5,7 +5,7 @@ from PySide6.QtCore import QElapsedTimer, QObject, QPointF, QRectF, QRunnable, Q
 from PySide6.QtGui import QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QBoxLayout, QCheckBox, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
-from . import config, image_cache, motion, theme
+from . import motion_profile, config, image_cache, motion, theme
 from .settings_layout import SettingsSection
 from .ui import ActionButton, HintLabel
 
@@ -137,7 +137,9 @@ class CacheRefreshButton(ActionButton):
     def __init__(self):
         super().__init__('刷新统计')
         self._refreshing = False
-        self._spin = QVariantAnimation(self, startValue=0., endValue=360., duration=850, loopCount=-1)
+        self.arc = motion_profile.value('cache', 'arc')
+        self._spin = QVariantAnimation(self, startValue=0., endValue=360.,
+                                       duration=motion_profile.value('cache'), loopCount=-1)
         self._spin.valueChanged.connect(lambda _angle: self.update())
 
     def sizeHint(self):
@@ -163,7 +165,7 @@ class CacheRefreshButton(ActionButton):
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(QPen(theme.qcolor(theme.TEXT2), 1.5, Qt.SolidLine, Qt.RoundCap))
             rect = QRectF(self.width() - 23, (self.height() - 12) / 2, 12, 12)
-            painter.drawArc(rect, round(-16 * self._spin.currentValue()), 260 * 16)
+            painter.drawArc(rect, round(-16 * self._spin.currentValue()), self.arc * 16)
 
     def hideEvent(self, event):
         self._spin.stop()

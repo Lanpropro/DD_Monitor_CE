@@ -718,7 +718,7 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         catalogs = {'101': [charge], '102': []}
         with patch.object(bili_api, 'get_emoticons', side_effect=lambda room, **kw: catalogs[room]) as get, \
                 patch.object(bili_api, 'send_danmaku') as send, \
-                patch.object(composer, '_start_request', side_effect=lambda worker: worker.run()):
+                patch.object(composer._request_pool, 'start', side_effect=lambda run: run()):
             self.window.resize(1020, 700)
             self.window.show()
             APP.processEvents()
@@ -839,6 +839,77 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         self.assertLess(panel.body.viewport().width(), 172)
         self.assertEqual(panel.body.horizontalScrollBar().maximum(), 0)
 
+    def test_fullscreen_send_distinguishes_rejection_and_local_filter(self):
+        window = self.window
+        window.settings.update(close_behavior='exit', notifications_enabled=True, notice_hide_fullscreen=False,
+                               danmaku_block_words=['fixture'])
+        window.resize(1020, 700)
+        window.show()
+        tile = window.wall.tiles[0]
+        composer, = tile.bottom.findChildren(DanmakuComposer)
+        window._on_fullscreen(tile)
+        self.addCleanup(window._exit_fullscreen)
+        APP.processEvents()
+        self.assertTrue(composer.isVisible())
+        center = window.sidebar.notification_button.center
+        sent = Mock()
+        composer.danmakuSent.connect(sent)
+
+        def submit(payload):
+            response = Mock(status_code=200)
+            response.json.return_value = payload
+            with patch.object(bili_api, '_sending_room_id', return_value='101'), \
+                    patch.object(bili_api.requests, 'post', return_value=response) as post, \
+                    patch.object(composer._request_pool, 'start', side_effect=lambda run: run()):
+                composer.send_text()
+                APP.processEvents()
+                post.assert_called_once()
+
+        composer.edit.setText('Fixture text')
+        submit({'code': 0, 'data': {'msg': '含有屏蔽词'}})
+        self.assertEqual(composer.edit.text(), 'Fixture text')
+        sent.assert_not_called()
+        self.assertIn('含有屏蔽词', window._result_notice.title.text())
+        self.assertFalse(composer.feedback.isVisible())
+        window._result_notice.dismiss(animate=False)
+
+        window.settings['notice_hide_fullscreen'] = True
+        submit({'code': 0, 'message': 'f'})
+        self.assertEqual(composer.edit.text(), 'Fixture text')
+        sent.assert_not_called()
+        self.assertFalse(window._notices)
+        self.assertTrue(composer.feedback.isVisible())
+        self.assertIn('发送未成功', composer.feedback.text())
+        self.assertIn(composer.feedback.text(), center.entries[-1].message)
+        self.assertTrue(composer._feedback_timer.isActive())
+        composer._feedback_timer.timeout.emit()
+        self.assertFalse(composer.feedback.isVisible())
+
+        submit({'code': 0, 'message': ''})
+        sent.assert_called_once_with('101')
+        self.assertEqual(composer.edit.text(), '')
+        self.assertTrue(composer.feedback.isVisible())
+        self.assertIn('已发送', composer.feedback.text())
+        self.assertIn('本地屏蔽词', composer.feedback.text())
+        self.assertNotIn('Fixture text', center.entries[-1].message)
+        count = len(center.entries)
+        composer.edit.setText('ordinary')
+        self.assertFalse(composer.feedback.isVisible())
+        submit({'code': 0})
+        self.assertFalse(composer.feedback.isVisible())
+        self.assertEqual(len(center.entries), count)
+
+        window.settings['notice_hide_fullscreen'] = False
+        composer.edit.setText('Fixture')
+        submit({'code': 0})
+        self.assertIn('本地屏蔽词', window._result_notice.title.text())
+        self.assertFalse(composer.feedback.isVisible())
+        window._result_notice.dismiss(animate=False)
+        window._exit_fullscreen()
+        composer.edit.setText('Fixture')
+        submit({'code': 0})
+        self.assertFalse(window._notices)
+
     def test_cookie_restoration_room_and_fullscreen_without_plugin(self):
         self.assertEqual(bili._cookies(), {'SESSDATA': 'fake-session',
             'bili_jct': 'fake-csrf', 'buvid3': 'fake-device'})
@@ -864,6 +935,73 @@ class BiliPluginBoundaryTests(unittest.TestCase):
         with self.assertRaises(plugins.StreamCodecUnavailable):
             platform.play_url_for_codec('1', codec='hevc')
         self.assertTrue(callable(plugins.PluginContext.register_danmaku_sender))
+
+
+class LocalInteractionTests(unittest.TestCase):
+    def test_profile_delivery_and_account_change(self):
+        from types import SimpleNamespace
+        from ddm.app_accounts import AppAccounts
+        from ddm.local_interactions import confirmed
+        window = SimpleNamespace(_accounts={}, _render_account=lambda: None)
+        window.account_control = AppAccounts(window)
+        window.plugins = manager = plugins.PluginManager(window, enabled=[])
+        cookies = {'SESSDATA': 'fixture'}
+        manager.register_credentials('bilibili', cookies.copy, identity_keys=('SESSDATA',))
+        ctx = plugins.PluginContext(manager, 'fixture')
+        received = []
+        ctx.register_local_interactions(received.append)
+        self.assertIsNone(ctx.local_bili_account())
+        window.account_control.on_account_loaded(dict(uid=12, uname='Test', private='hidden'))
+        self.assertEqual(ctx.local_bili_account(), dict(uid=12, uname='Test', generation=1))
+        confirmed(manager, 1, '123', 'danmu', text='本机')
+        manager.emit('danmaku.message', uid=12, text='其他设备')
+        cookies['SESSDATA'] = 'another'
+        self.assertIsNone(ctx.local_bili_account())
+        window.account_control.on_account_loaded(dict(uid=44))
+        confirmed(manager, 1, '123', 'gift', coins=99000)
+        ctx._active = False
+        confirmed(manager, 2, '123', 'like', quantity=1)
+        self.assertEqual(len(received), 1)
+        self.assertEqual(set(received[0]), {'uid', 'generation', 'room_id', 'kind', 'ts', 'text'})
+
+    def test_local_avatars_are_cached_and_generation_bound(self):
+        from types import SimpleNamespace
+        face = QPixmap(16, 16)
+        face.fill(Qt.red)
+        account = Mock()
+        account.local_bili_account.return_value = dict(uid=12, generation=3)
+        account.bili_display_profile.return_value = ('Test', 'ignored', face)
+        def item(rid, kind, pixmap):
+            return SimpleNamespace(room=dict(room_id=rid, platform=kind),
+                                   thumb=SimpleNamespace(face_pixmap=lambda: pixmap))
+        sidebar = SimpleNamespace(items=lambda: [item('7', 'bilibili', face), item('8', 'bilibili', None),
+                                                 item('9', 'other', face)])
+        window = SimpleNamespace(account_control=account, sidebar=sidebar)
+        ctx = plugins.PluginContext(plugins.PluginManager(window, enabled=[]), 'fixture')
+        self.assertEqual(ctx.local_bili_avatars(2), (None, {}))
+        account.bili_display_profile.assert_not_called()
+        profile, rooms = ctx.local_bili_avatars(3)
+        self.assertEqual(set(rooms), {'7'})
+        self.assertEqual(profile.cacheKey(), face.cacheKey())
+        rooms['7'].fill(Qt.green)
+        self.assertEqual(face.toImage().pixelColor(0, 0), QColor(Qt.red))
+        ctx._active = False
+        self.assertEqual(ctx.local_bili_avatars(3), (None, {}))
+
+    def test_confirmed_payments_only(self):
+        from types import SimpleNamespace
+        from ddm.bili_interaction.gift_controller import GiftCoordinator
+        coordinator = GiftCoordinator()
+        received = []
+        coordinator.confirmed.connect(lambda gen, event: received.append((gen, event)))
+        for pending, error in [(True, None), (False, ValueError()), (False, None)]:
+            coordinator._worker = SimpleNamespace(local_activity=dict(kind='sc', room_id='12'))
+            coordinator._token = (1, 2, 3)
+            coordinator._debit = 30000
+            coordinator._result = SimpleNamespace(pending=pending)
+            coordinator._error = error
+            coordinator._finished()
+        self.assertEqual(received, [(3, dict(kind='sc', room_id='12', coins=30000))])
 
 
 if __name__ == '__main__':

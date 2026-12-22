@@ -318,18 +318,44 @@ class DanmakuDocument:
             self._inline_images.register_image(key, image)
         document.addResource(QTextDocument.ImageResource, QUrl(key), image)
 
-    def render_all(self) -> None:
-        """主题、字体或全局样式变化时整体重排。"""
+    def render_all(self, *, history=None) -> None:
+        """重排当前消息。屏蔽或撤回时按消息定位，避免套用旧文档的滚动距离。"""
         host = self.host
         self.clear_emoticon_updates()
         scroll_state = host._scroll_state()
+        document = host.body.document()
+        anchor = None
+        if history is not None:
+            if history and not scroll_state[0]:
+                first = host.body.cursorForPosition(QPoint()).block()
+                indices = {id(entry): i for i, entry in enumerate(history)}
+                # 顶部消息也被屏蔽时，让下一条保留的消息补位。
+                anchor = next((indices[id(entry)] for entry in host._blocks[first.blockNumber():]
+                               if id(entry) in indices), len(history) - 1)
+                old_top = document.documentLayout().blockBoundingRect(first).top()
+            host._blocks = history
         html = "".join(host._block_html(entry) for entry in host._blocks)
-        host.body.setHtml(html or "")
+        if history is None:
+            host.body.setHtml(html or "")
+        else:
+            # setHtml 会先暴露长文档的预估高度，首帧可能滚到最后一行以下。
+            cursor = QTextCursor(document)
+            cursor.beginEditBlock()
+            cursor.select(QTextCursor.Document)
+            if html:
+                cursor.insertHtml(html)
+            else:
+                cursor.removeSelectedText()
+            cursor.endEditBlock()
         for url, image in host._images.items():       # 图片按 url 注册成文档资源
             host._register_image(url, image)
         if EMOJI_FONT in html:
             self._align_unicode_emoji(0)
         host._has_content = bool(host._blocks)
+        if anchor is not None:
+            block = document.findBlockByNumber(anchor)
+            delta = document.documentLayout().blockBoundingRect(block).top() - old_top
+            scroll_state = (False, max(0, scroll_state[1] + round(delta)), scroll_state[2])
         host._restore_scroll_state(scroll_state)
 
     def ensure_emoticon(self, url: str) -> None:

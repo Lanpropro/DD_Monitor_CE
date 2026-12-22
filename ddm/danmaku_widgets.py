@@ -449,38 +449,46 @@ class DanmakuPanel(QFrame):
     def filter_events(self, allowed):
         kept = [event for event in self._blocks if allowed(event)]
         if len(kept) != len(self._blocks):
-            self._blocks = kept
-            self._render_all()
+            self.document_control.render_all(history=kept)
 
     def _message_clicked(self, index, position):
         if not 0 <= index < len(self._blocks):
             return
         self._scroll_revision += 1
         self._scroll_trim_remainder = 0.0
+        was_following = self._follow_tail
+        revision = self._scroll_revision
         self._follow_tail = False
         self._update_bottom_button()
         from .danmaku_actions import show_comment_menu
         self.body._action_block = self.body.document().findBlockByNumber(index)
         self.body.viewport().update()
         message = self._blocks[index]
-        following = self._blocks[index + 1:index + 2]
+        preceding = self._blocks[:index]
         epoch = self._message_epoch
 
         def finished():
             self.body._action_block = None
             self.body._hover_at(QPointF(self.body.viewport().mapFromGlobal(QCursor.pos())))
 
+        def blocked():
+            if was_following and self._message_epoch == epoch and self._scroll_revision == revision:
+                self.jump_to_bottom()
+
         def restore():
             if self._message_epoch != epoch or any(entry is message for entry in self._blocks):
                 return
-            before = next((i for i, entry in enumerate(self._blocks) if following and entry is following[0]),
-                          min(index, len(self._blocks)))
-            self._blocks.insert(before, message)
-            self._blocks = self._blocks[-self.max_blocks:]
-            self._render_all()
+            # 同一用户的多条消息可能一起消失，撤回时不能插到新到的弹幕后面。
+            positions = {id(entry): i for i, entry in enumerate(self._blocks)}
+            before = next((positions[id(entry)] + 1 for entry in reversed(preceding)
+                           if id(entry) in positions), 0)
+            history = self._blocks.copy()
+            history.insert(before, message)
+            self.document_control.render_all(history=history[-self.max_blocks:])
 
         show_comment_menu(self, message,
-                          getattr(self, "_linked_controls", None) or self._tile_controls, position, finished, restore)
+                          getattr(self, "_linked_controls", None) or self._tile_controls, position, finished, restore,
+                          blocked=blocked)
 
     def set_placeholder(self, text: str) -> None:
         self.set_super_chats([])

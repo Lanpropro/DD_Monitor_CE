@@ -88,6 +88,7 @@ class FullscreenControl:
         finished = time.perf_counter()
         host._fullscreen_cursor.start()
         host._upgrade_fullscreen_quality(tile)
+        QTimer.singleShot(0, host, host.wall_replay.sync)
         print(f"[全屏音频] 展开后音量={tile.volume} 声道={tile.audio_channel} "
               f"静音={tile.muted}", file=sys.stderr, flush=True)
         host._report_fullscreen_cost("进入全屏", started, covered, finished, finished)
@@ -103,6 +104,7 @@ class FullscreenControl:
         host._fullscreen_presentation.leave()
         switched = time.perf_counter()
         host._fullscreen_tile = None
+        host.wall_replay.sync()
         host.wall.pane_danmaku.finish_pending_returns()
         host.refresh_theme()
         host._refresh_shortcuts()

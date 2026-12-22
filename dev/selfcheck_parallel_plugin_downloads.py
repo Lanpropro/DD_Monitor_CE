@@ -33,7 +33,7 @@ def wait(app, predicate):
 
 def main():
     app = QApplication([])
-    ids = ("domestic_live", "global_live")
+    ids = ("download_a", "download_b")
     packages = {}
     for plugin_id in ids:
         data = io.BytesIO()
@@ -102,9 +102,13 @@ def main():
                 wait(app, lambda: all(event.is_set() for event in downloading.values()) and len(ticks) >= 5)
                 assert not dialog.confirm_button.isEnabled()
                 # 一个插件失败，不阻止其余插件继续下载，并恢复该插件重试按钮。
-                page.buttons["match_sync"].click()
-                wait(app, lambda: page.buttons["match_sync"].isEnabled())
-                assert len(page.jobs) == 2 and "操作失败" in page.status.text()
+                retry = page.buttons["match_sync"]
+                install_icon = retry.icon().pixmap(16, 16).toImage()
+                retry.click()
+                wait(app, retry.isEnabled)
+                assert len(page.jobs) == 2 and page.status.text().startswith("下载失败：")
+                assert retry.text() == "重试" and not retry.icon().isNull()
+                assert retry.icon().pixmap(16, 16).toImage() != install_icon
                 download_gate.set()
                 wait(app, lambda: all(event.is_set() for event in extracting.values())
                      and all(page.buttons[key].text() == "校验/解压中" for key in ids))

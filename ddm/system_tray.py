@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QStyle, QSystemTrayIcon, QVBoxLayout, QWidgetAction,
 )
 
-from . import config, theme, version
+from . import config, theme, version, watchdog
 from .window_chrome import install_window_chrome
 
 
@@ -342,6 +342,7 @@ class SystemTray(QObject):
     def restore(self):
         if self.window._closing:
             return
+        watchdog.WATCHDOG.note("tray-begin")
         if self.window.isMinimized():
             self.window.setWindowState(self.window.windowState() & ~Qt.WindowState.WindowMinimized)
         self.window.show()
@@ -364,6 +365,7 @@ class SystemTray(QObject):
             owner.raise_()
             owner.activateWindow()
             self.window._fullscreen_cursor.start()
+        watchdog.WATCHDOG.note("tray-end")
 
     def request_exit(self):
         self.exit_requested = True

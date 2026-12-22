@@ -18,11 +18,17 @@ BASE_COLORS = {
 }
 
 
-def base_color(widget, role, fallback):
+def settings_color(role):
+    """Opaque settings palette for surfaces outside the settings window."""
     from . import theme
+    return BASE_COLORS[theme.is_light()][role]
+
+
+def base_color(widget, role, fallback):
     window = widget.window()
-    if window.property('settingsGlassWindow') or window.property('settingsGlassContent'):
-        return BASE_COLORS[theme.is_light()][role]
+    if (window.property('settingsGlassWindow') or window.property('settingsGlassContent')
+            or widget.property('settingsSolid')):
+        return settings_color(role)
     return fallback
 
 

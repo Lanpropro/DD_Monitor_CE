@@ -34,9 +34,419 @@ class WallReplayTests(unittest.TestCase):
             QTest.qWait(25)
         self.assertTrue(predicate(), detail())
 
+    def test_memory_capture_starts_between_distant_keyframes(self):
+        import socket
+        from urllib.parse import urlsplit
+        from ddm.recording_memory import _launch
+        from ddm.recording_memory_capture import Capture
+
+        # At a constant 800 kbps, dropping the first 100 kB starts the tap
+        # about three seconds before the next keyframe and its SPS/PPS.
+        media = subprocess.run([
+            ffmpeg_path(), '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=25',
+            '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '24', '-c:v', 'libx264',
+            '-preset', 'ultrafast', '-threads', '1', '-g', '100', '-sc_threshold', '0',
+            '-b:v', '300k', '-maxrate', '300k', '-bufsize', '300k', '-c:a', 'aac',
+            '-muxrate', '800k', '-f', 'mpegts', 'pipe:1'],
+            check=True, stdout=subprocess.PIPE, timeout=20).stdout
+        capture = Capture(60, 8_000_000)
+        self.addCleanup(capture.close)
+        url = urlsplit(capture.start_from_player(_launch))
+        with socket.create_connection((url.hostname, url.port), timeout=5) as peer:
+            peer.sendall(media[532 * 188:])
+            # The tap and HTTP server run on Python threads, independent of Qt.
+            deadline = time.monotonic() + 8
+            while not capture.ended and len(capture.buffer.history()) < 2 and time.monotonic() < deadline:
+                time.sleep(.025)
+            self.assertGreaterEqual(len(capture.buffer.history()), 2)
+            self.assertFalse(capture.ended, 'segmenter exited before the first keyframe')
+            first = capture.buffer.history()[0][0]
+            with capture.buffer.read_part(first) as (_, chunks):
+                decoded = subprocess.run([
+                    ffmpeg_path(), '-v', 'error', '-xerror', '-f', 'mpegts', '-i', 'pipe:0',
+                    '-map', '0:v:0', '-frames:v', '1', '-f', 'framemd5', 'pipe:1'],
+                    input=b''.join(chunks), check=True, stdout=subprocess.PIPE, timeout=10)
+                self.assertTrue(any(line.startswith(b'0,') for line in decoded.stdout.splitlines()))
+
+    def test_reconnected_segments_play_and_export_across_gap(self):
+        import socket
+        from urllib.parse import urlsplit
+        from urllib.request import urlopen
+        from ddm.recording_memory import _launch
+        from ddm.recording_memory_capture import Capture
+        from ddm.recording_memory_export import export_snapshot
+
+        def feed(color):
+            data = subprocess.run([
+                ffmpeg_path(), '-v', 'error', '-f', 'lavfi', '-i', f'color={color}:s=160x90:r=25',
+                '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '15', '-c:v', 'libx264',
+                '-preset', 'ultrafast', '-threads', '1', '-g', '25', '-c:a', 'aac',
+                '-f', 'mpegts', 'pipe:1'], stdout=subprocess.PIPE, check=True, timeout=20).stdout
+            start = len(capture.buffer.history())
+            url = urlsplit(capture.start_from_player(_launch))
+            peer = self.enterContext(socket.create_connection((url.hostname, url.port), timeout=5))
+            peer.sendall(data)
+            deadline = time.monotonic() + 8
+            while len(capture.buffer.history()) < start + 3 and time.monotonic() < deadline:
+                time.sleep(.025)
+            self.assertGreaterEqual(len(capture.buffer.history()), start + 3)
+            self.assertTrue(capture.stop_input())
+
+        capture = Capture(60, 8_000_000)
+        self.addCleanup(capture.close)
+        with patch('ddm.recording_memory_buffer.time', return_value=1000):
+            feed('red')
+        old = capture.buffer.history()
+        self.assertEqual(len(old), len(capture.buffer._parts))
+        before = capture.snapshot(old)
+        with patch('ddm.recording_memory_buffer.time', return_value=1030):
+            feed('blue')
+        self.assertIsNone(capture._open_part('1', capture._next_number, None))
+        parts = capture.buffer.history()
+        self.assertEqual(parts[:len(old)], old)
+        new = parts[len(old)]
+        self.assertGreater(new[0], old[-1][0])
+        self.assertAlmostEqual(new[1], old[-1][2])
+        self.assertAlmostEqual(new[3] - (new[2] - new[1]), 1030)
+        timeline = ReplayTimeline.from_memory(capture, None, 60)
+        self.assertEqual([value for _, value in timeline.comments([
+            (1001, 'before'), (1020, 'gap'), (1031, 'after')])], ['before', 'after'])
+        with urlopen(before, timeout=3) as response:
+            self.assertNotIn(b'#EXT-X-DISCONTINUITY', response.read())
+        playlist = timeline.media_url()
+        with urlopen(playlist, timeout=3) as response:
+            self.assertEqual(response.read().count(b'#EXT-X-DISCONTINUITY'), 1)
+
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        saved = export_snapshot(capture.buffer.begin_export(60), _launch, folder, '跨连接', 'mp4', 0)
+        for source in (playlist, str(saved)):
+            with self.subTest(source=source):
+                pixels = subprocess.run([
+                    ffmpeg_path(), '-v', 'error', '-xerror', '-i', source, '-vf', 'scale=1:1,fps=1',
+                    '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'],
+                    stdout=subprocess.PIPE, check=True, timeout=15).stdout
+                self.assertAlmostEqual(len(pixels) / 3, timeline.end, delta=1)
+                self.assertGreater(pixels[0], 200)
+                self.assertGreater(pixels[-1], 200)
+
+    def test_memory_seek_accepts_stable_first_frame_after_input_gap(self):
+        from ddm.wall_replay_view import TileReplayView
+
+        capture = Mock()
+        capture.history_missed.return_value = False
+        capture.buffer.history.return_value = ((1, 0, 5.888, 1006), (2, 5.888, 9, 1009),
+                                               (3, 9, 14, 1025))
+        capture.buffer.discontinuities.return_value = {3}
+        media = ReplayTimeline.from_memory(capture, None, 60)
+        for target, actual, resume, accepted in (
+                (2, 2.888, True, True), (10, 11.2, True, True), (10, 11.2, False, True),
+                (6, 7, True, False), (2, 6, True, False), (10, 9.2, True, False)):
+            with self.subTest(target=target, actual=actual, resume=resume):
+                view = Mock(_media=media, snapshot=media, _pending_seek=target, _seek_started=True,
+                            _resume_after_seek=resume, _limit=60, _cursor=0, comments=[])
+                view.player.playback_timing.return_value = actual, 14
+                view.player.paused = True
+                view.player._prop.return_value = True
+                TileReplayView.update_position(view)
+                view.player._prop.return_value = False
+                TileReplayView.update_position(view)
+                self.assertEqual(view._pending_seek, target)
+                TileReplayView.update_position(view)
+                self.assertEqual(view._pending_seek, None if accepted else target)
+                if accepted and resume:
+                    view.player.set_paused.assert_called_once_with(False)
+                else:
+                    view.player.set_paused.assert_not_called()
+
+    def test_memory_budget_export_window_and_retained_read(self):
+        from io import BytesIO
+        from ddm.recording_memory_buffer import ReplayBuffer
+
+        ring = ReplayBuffer(180, 12)
+        for number in range(3):
+            self.assertTrue(ring.open_part(number))
+            self.assertTrue(ring.append(number, bytes([number]) * 4))
+            ring.finish_part(number)
+            ring.describe(number, number * 40, (number + 1) * 40)
+        snapshot = ring.begin_export(60)
+        with ring.read_part(0) as (size, chunks):
+            ring.configure(60, 8)
+            self.assertEqual([part[0] for part in ring.history()], [1, 2])
+            self.assertEqual((size, b''.join(chunks)), (4, bytes(4)))
+        ring.close()
+        data = BytesIO()
+        snapshot.write_to(data)
+        snapshot.close()
+        self.assertEqual(data.getvalue(), bytes([1]) * 4 + bytes([2]) * 4)
+
+    def test_reconnect_keeps_history_until_last_consumer_leaves(self):
+        from ddm.recording_memory_capture import Capture
+
+        window = self.window([dict(room_id='1', uname='一', live=True)], offscreen=True)
+        wall, tile = window.wall_replay, window.wall.tiles[0]
+        window.settings.update(recording_replay_scope='all')
+        tile.stream_url = 'http://127.0.0.1/live.flv'
+        first = window.players[tile] = Mock(state='playing', play_session='first')
+        self.addCleanup(window.players.clear)
+        with patch.object(Capture, 'start_from_player', return_value='tcp://127.0.0.1:9') as start:
+            wall.configure({'1': 3})
+            cache = wall.memory.caches['1']
+            ring = cache.capture.buffer
+            ring.open_part(0)
+            ring.append(0, b'old')
+            ring.finish_part(0)
+            ring.describe(0, 0, 1)
+            window.players.pop(tile)
+            tile.stream_url = ''
+            wall.sync()
+            first.set_replay_capture.assert_called_with('')
+            self.assertIs(wall.memory.caches['1'], cache)
+            self.assertTrue(wall.memory.has_instant(tile))
+            wall.configure({})
+            self.assertIs(wall.memory.caches['1'], cache)
+            tile.stream_url = 'http://127.0.0.1/new.flv'
+            player = window.players[tile] = Mock(state='playing', play_session='second')
+            wall.sync()
+            wall.sync()
+            self.assertEqual(start.call_count, 2)
+            self.assertIs(cache.player, player)
+            self.assertEqual(len(ring.history()), 1)
+            player.play_session = 'third'
+            wall.sync()
+            self.assertEqual(start.call_count, 3)
+            self.assertIs(wall.memory.caches['1'].capture.buffer, ring)
+            tile.set_room(dict(room_id='2', uname='二', live=True))
+            wall.sync()
+            self.assertNotIn('1', wall.memory.caches)
+            self.assertFalse(ring.history())
+
+    def test_segmenter_retries_without_replacing_history_or_spinning(self):
+        from ddm.recording_memory_capture import Capture
+
+        window = self.window([dict(room_id='1', uname='一', live=True)], offscreen=True)
+        wall, tile = window.wall_replay, window.wall.tiles[0]
+        tile.stream_url = 'http://127.0.0.1/live.flv'
+        player = window.players[tile] = Mock(state='playing', play_session='one')
+        self.addCleanup(window.players.clear)
+
+        def connect(capture, launch):
+            capture._new_input(Mock())
+            return 'tcp://127.0.0.1:9'
+
+        with (patch.object(Capture, 'start_from_player', connect),
+              patch('ddm.recording_memory.monotonic', return_value=1) as now):
+            wall.configure({'1': 3})
+            capture = wall.memory.caches['1'].capture
+            source = capture._input
+            capture.buffer.open_part(0, source=source.generation)
+            capture.buffer.append(0, b'complete')
+            capture.buffer.finish_part(0)
+            capture.buffer.describe(0, 0, 2)
+            capture.buffer.open_part(1, source=source.generation)
+            capture.buffer.append(1, b'partial')
+            source.offset, source.finished = 0, True
+            wall.sync()
+            self.assertIsNone(capture._input)
+            self.assertEqual(capture.buffer._size, len(b'complete'))
+            now.return_value = 4
+            wall.sync()
+            self.assertEqual(capture._input.generation, 2)
+            capture._input.finished = True
+            wall.sync()
+            now.return_value = 10
+            wall.sync()
+            self.assertIsNone(capture._input)
+            self.assertEqual(len(capture.buffer.history()), 1)
+            player.play_session = 'next'
+            wall.sync()
+            self.assertEqual(capture._input.generation, 3)
+            self.assertFalse(wall.memory.failed)
+            wall.configure({})
+
+    def test_memory_preferences_and_shared_lifetime(self):
+        from ddm.settings_recording import RecordingSettingsPage
+        from ddm.recording_memory_capture import Capture
+
+        window = self.window([dict(room_id=str(i), uname=str(i), live=True) for i in (1, 2)], offscreen=True)
+        page = RecordingSettingsPage(window.settings)
+        self.addCleanup(page.deleteLater)
+        self.assertEqual(page.values()['recording_replay_storage'], 'ram')
+        self.assertTrue(page.replay_fullscreen.isChecked())
+        page.replay_storage.setCurrentIndex(page.replay_storage.findData('disk'))
+        self.assertFalse(page.replay_budget_stepper.isEnabled())
+        self.assertFalse(page.replay_fullscreen.isEnabled())
+        page.replay_storage.setCurrentIndex(page.replay_storage.findData('ram'))
+        page.replay_budget.setValue(500)
+        window.settings.update(page.values())
+        wall = window.wall_replay
+        memory = wall.memory
+        first, second = window.wall.tiles[:2]
+        for tile in (first, second):
+            tile.stream_url = 'http://127.0.0.1/live.flv'
+            window.players[tile] = Mock(state='playing', play_session='one')
+        self.addCleanup(window.players.clear)
+        with patch.object(Capture, 'start_from_player', return_value='tcp://127.0.0.1:9') as start:
+            wall.configure({'1': 5})
+            original = memory.caches['1']
+            with patch.object(window, 'open_settings', return_value=False) as settings:
+                window._start_replay(first)
+                settings.assert_called_once_with('recording')
+                self.assertFalse(memory.manual)
+            window.settings['recording_dir'] = self.enterContext(tempfile.TemporaryDirectory())
+            window._start_replay(first)
+            self.assertIs(memory.caches['1'], original)
+            self.assertEqual(original.capture.buffer._duration, 300)
+            start.assert_called_once()
+            window._fullscreen_tile = second
+            wall.sync()
+            self.assertEqual(set(memory.caches), {'1', '2'})
+            self.assertEqual(original.capture.buffer._limit, 250_000_000)
+            window._fullscreen_tile = None
+            wall.sync()
+            self.assertEqual(set(memory.caches), {'1'})
+            self.assertEqual(original.capture.buffer._limit, 500_000_000)
+            wall.configure({})
+            self.assertIs(memory.caches['1'], original)
+            self.assertEqual(original.capture.buffer._duration, 180)
+            wall.configure({'1': 5})
+            window.settings['recording_replay_enabled'] = False
+            window._sync_replay_scope()
+            self.assertIs(memory.caches['1'], original)
+            self.assertFalse(memory.instant)
+            wall.configure({})
+            self.assertFalse(memory.caches)
+            window.players[first].set_replay_capture.assert_called_with('')
+            window.settings.update(recording_replay_enabled=True, recording_replay_fullscreen=False,
+                                   recording_replay_scope='all', recording_replay_max_tiles=1)
+            window._sync_replay_scope()
+            self.assertEqual(set(memory.caches), {'1'})
+            window._stop_replay(first)
+            self.assertEqual(set(memory.caches), {'2'})  # The next tile takes the vacant slot.
+            window.settings['recording_replay_scope'] = 'recorded'
+            window._start_replay(first)
+            self.assertIn('1', memory.manual)
+            first.room['live'] = False
+            wall.sync()
+            self.assertFalse(memory.manual)
+            self.assertFalse(memory.caches)
+            first.room['live'] = True
+            window._fullscreen_tile = second
+            wall.sync()
+            self.assertFalse(memory.caches)
+            window._fullscreen_tile = None
+            wall.configure({'1': 3})
+            window.settings['recording_replay_storage'] = 'disk'
+            with patch.object(_ReplayRecorder, '_launch', autospec=True):
+                wall.sync()
+                self.assertFalse(memory.caches)
+                self.assertIn(wall.sources['1'], wall.recorder.sessions)
+                window.settings['recording_replay_storage'] = 'ram'
+                wall.sync()
+                self.assertIsNone(wall.recorder)
+                self.assertIn('1', memory.caches)
+            wall.configure({})
+
+    def test_shared_memory_live_history_preview_and_save_one_connection(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Event, Thread
+
+        executable = ffmpeg_path()
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        media = folder / 'live.flv'
+        subprocess.run([executable, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25',
+                        '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '35', '-c:v', 'libx264',
+                        '-preset', 'ultrafast', '-threads', '1', '-g', '25', '-sc_threshold', '0',
+                        '-b:v', '2M', '-minrate', '2M', '-maxrate', '2M', '-bufsize', '2M',
+                        '-x264-params', 'nal-hrd=cbr', '-c:a', 'aac', str(media)], check=True, timeout=20)
+        calls = []
+        stopped = Event()
+
+        class Source(BaseHTTPRequestHandler):
+            def do_GET(self):
+                calls.append(self.path)
+                self.send_response(200)
+                self.send_header('Content-Type', 'video/x-flv')
+                self.end_headers()
+                self.connection.settimeout(2)
+                with media.open('rb') as data:
+                    try:
+                        while block := data.read(16384):
+                            self.wfile.write(block)
+                            if stopped.wait(.046):
+                                break
+                    except OSError:
+                        pass
+
+        def bind(player):
+            if player.player is None:
+                player.player = mpv.MPV(vo='null', ao='null', idle=True, keep_open=True, **EMBEDDED_OPTIONS)
+            player._bound = True
+
+        server = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), Source))
+        # server_close must join the handler before Windows can remove live.flv.
+        server.daemon_threads = False
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(stopped.set)
+        if self.app.platformName() != 'windows':
+            self.enterContext(patch.object(TilePlayer, 'bind', bind))
+        window = self.window([dict(room_id='1', uname='回放', live=True)], offscreen=True, layout_id='1x1')
+        window.settings.update(recording_dir=str(folder), recording_replay_minutes=1)
+        tile = window.wall.tiles[0]
+        wall = window.wall_replay
+        url = f'http://127.0.0.1:{server.server_port}/live.flv'
+        window._play_on(tile, url, profile='app', source_codec='avc')
+        live = window.players[tile]
+        session = live.play_session
+        window._start_replay(tile)
+        self.wait_for(lambda: '1' in wall.memory.caches, detail=lambda: (live.state, wall.memory.failed))
+        capture = wall.memory.caches['1'].capture
+        wall.configure({'1': 4})
+        self.assertIs(wall.memory.caches['1'].capture, capture)
+        self.assertIsNone(wall.recorder)
+        self.assertNotIn(tile, window.recorder.sessions)
+        self.wait_for(lambda: len(capture.buffer.history()) >= 4, timeout=15,
+                      detail=lambda: (live.state, capture.ended, capture.buffer.history(), wall.memory.failed))
+        stamp = capture.buffer.history()[1][3] - .25
+        wall.sources['1'].comments.append((stamp, {'kind': 'danmaku', 'text': '缓存弹幕'}))
+        tile.replay_button.click()
+        view = wall._reviews['1']
+        self.assertTrue(view.comments)
+        self.wait_for(view.slider.isEnabled)
+        QTest.qWait(200)
+        view.slider.setSliderDown(True)
+        view.slider.setSliderPosition(1)
+        self.wait_for(lambda: view.preview._displayed is not None, detail=lambda: (
+            view.preview._request, view.preview._running, view.preview.caption.text(),
+            view.preview.process.exitCode(), view.snapshot.frame_source(1)))
+        with patch.object(tile.video_danmaku, 'add_event', return_value=True) as emit:
+            view.slider.setSliderDown(False)
+            self.wait_for(lambda: emit.called, detail=lambda: (
+                view.player.state, view.player.playback_timing(), view._pending_seek, view.comments))
+            self.assertEqual(emit.call_args.args[0]['text'], '缓存弹幕')
+        view.latest.click()
+        self.assertFalse(view.in_history)
+        self.assertFalse(live._replay_muted)
+        window._fill_plugin_menu(tile)
+        actions = dict(tile.plugin_actions)
+        self.assertIn('保存最近约 1 分钟', actions)
+        actions['停止即时回放缓存']()
+        self.assertFalse(wall.memory.has_instant(tile))
+        self.assertIs(wall.memory.caches['1'].capture, capture)
+        wall.configure({})
+        self.assertFalse(wall.memory.caches)
+        self.wait_for(lambda: list((folder / 'replays').glob('*.mp4')))
+        saved, = (folder / 'replays').glob('*.mp4')
+        subprocess.run([executable, '-v', 'error', '-xerror', '-i', str(saved), '-f', 'null', '-'],
+                       check=True, timeout=10)
+        self.wait_for(lambda: capture.ended)
+        self.assertEqual(live.play_session, session)
+        self.assertEqual(calls, ['/live.flv'])
+
     def window_with_live_rooms(self):
         window = self.window([dict(room_id='1', uname='测试主播一', live=True),
                               dict(room_id='2', uname='测试主播二', live=True)], offscreen=True)
+        window.settings['recording_replay_storage'] = 'disk'
         window._record_notice = Mock()
         self.assertFalse(window.settings.get('recording_dir'))
         return window
@@ -174,6 +584,52 @@ class WallReplayTests(unittest.TestCase):
             self.assertEqual(dialog.total_estimate.text(), '缓存存满预计占用 900 MB · 每路按 6 Mbps 估算')
             player.stream_info.assert_called_once()
             dialog.reject()
+
+    def test_picker_paints_before_sampling_player_estimates(self):
+        from ddm.wall_replay import _ReplaySource
+
+        window = self.window_with_live_rooms()
+        tile = window.wall.tiles[0]
+        replay = window.wall_replay
+        replay.sources['1'] = _ReplaySource(dict(tile.room), 3)
+        from ddm.wall_replay_dialog import ReplaySelection
+        order = []
+        player = Mock()
+        player.stream_info.side_effect = lambda: order.append('read') or {}
+        paint = ReplaySelection.paintEvent
+
+        def record(dialog, event):
+            paint(dialog, event)
+            order.append('paint')
+
+        with patch.dict(window.players, {tile: player}), patch.object(ReplaySelection, 'paintEvent', record):
+            window.sidebar.replay_button.click()
+            dialog = replay.dialog
+            self.assertIsNotNone(dialog)
+            self.wait_for(lambda: 'read' in order, timeout=1)
+            self.assertEqual(order[0], 'paint')
+            player.stream_info.assert_called_once()
+            dialog.reject()
+
+    def test_replay_animation_cannot_leave_picker_transparent(self):
+        from ddm.panel_motion import _Surface
+        window = self.window_with_live_rooms()
+        window.settings['settings_panel_motion'] = True
+        button = window.sidebar.replay_button
+        self.assertTrue(button.property('dockRail'))
+        with patch('ddm.motion.enabled', return_value=True):
+            button.click()
+            dialog = window.wall_replay.dialog
+            self.assertEqual(dialog.total_estimate.text(), '缓存存满预计占用 0 MB')
+            surface = _Surface.active
+            self.assertIsNotNone(surface)
+            self.assertIs(surface.controller.parent(), dialog)
+            surface.animation.pause()
+            self.wait_for(lambda: _Surface.active is None, timeout=1)
+            self.assertEqual(dialog.windowOpacity(), 1.)
+            self.assertTrue(dialog.isVisible())
+            QTest.mouseClick(dialog.checks['1'], Qt.LeftButton)
+            self.assertTrue(dialog.checks['1'].isChecked())
 
     def test_shared_duration_preserves_individual_values_and_preview_geometry(self):
         window = self.window_with_live_rooms()

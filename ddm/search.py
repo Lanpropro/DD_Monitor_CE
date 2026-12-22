@@ -2,13 +2,12 @@
 from functools import lru_cache
 from itertools import groupby
 
-from pypinyin import Style, lazy_pinyin
-
 
 @lru_cache(maxsize=8192)
 def _pinyin_keys(text: str) -> tuple[str, ...]:
     if not any('\u3400' <= char <= '\u9fff' for char in text):
         return '', ''
+    from pypinyin import Style, lazy_pinyin
     full, initials = (''.join(''.join(lazy_pinyin(text, style=style)).split())
                       for style in (Style.NORMAL, Style.FIRST_LETTER))
     abbreviated = ''.join(char if char.isalpha() else ''.join(run)

@@ -54,7 +54,8 @@ async def check_tools(pid, root):
         await session.initialize()
         tools = await session.list_tools()
         assert {'list_settings_pages', 'get_settings_state', 'open_settings_page', 'close_settings',
-                'measure_sidebar_interactions', 'capture_diagnostics',
+                'measure_sidebar_interactions', 'capture_diagnostics', 'capture_wall_buffers',
+                'remove_wall_slots', 'undo_wall_removal',
                 'list_startup_diagnostics', 'prepare_startup_diagnostics', 'measure_release_startup'} <= {
             tool.name for tool in tools.tools}
 
@@ -84,6 +85,14 @@ async def check_tools(pid, root):
             if mode == 'overlay-motion':
                 summary = next(row for row in capture['records'] if row['stage'] == mode)
                 assert summary['timings_ms']['heartbeat']['calls'] > 0
+        drag = await call('measure_main_window_drag', pid=pid, seconds=1)
+        assert not drag['driven'] and drag['heartbeat_count'] > 0 and drag['restored'] is None
+        assert drag['geometry'][0]['phase'] == 'start' and drag['geometry'][-1]['phase'] == 'end'
+        denied = await session.call_tool('drag_main_window', {'pid': pid, 'from_maximized': True})
+        assert denied.isError and 'maximized-idle-window-required' in denied.content[0].text
+        assert (await session.call_tool('drag_main_window', {'pid': pid, 'from_maximized': 1})).isError
+        for trips in (0, 6, True):
+            assert (await session.call_tool('drag_main_window', {'pid': pid, 'round_trips': trips})).isError
         sidebar = await call('measure_sidebar_interactions', pid=pid, seconds=1)
         assert sidebar['pid'] == pid and sidebar['heartbeat']['idle']['intervals'] > 0
         assert sidebar['background_start'] == sidebar['background_end'] == (await call('get_state', pid=pid))['background']

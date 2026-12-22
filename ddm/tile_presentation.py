@@ -215,6 +215,10 @@ class TilePresentation:
         if active == host._interactive_resize:
             return
         host._interactive_resize = active
+        # A native video child can keep the blank cursor after its tile moved
+        # under it. Restore it at both ends of a resize, then let the normal
+        # idle-hover timer hide it again when the pointer really stays still.
+        host._restore_normal_cursor()
         if not active:
             if host.isVisible():
                 host._layout_cover()

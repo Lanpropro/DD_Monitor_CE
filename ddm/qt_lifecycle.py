@@ -67,6 +67,15 @@ def construction(function=None, *, sources=()):
     return wrapped
 
 
+def task_created(task, source):
+    """Plain Python tasks have no QObject destroyed signal or Qt parent."""
+    if _logger is None:
+        return
+    task._diagnostic_identity = f'{os.getpid()}:{next(_ids)}'
+    task._diagnostic_source = source
+    event('task.created', task._diagnostic_identity, type(task).__name__, source=source)
+
+
 def running(function):
     @wraps(function)
     def wrapped(self, *args, **kwargs):

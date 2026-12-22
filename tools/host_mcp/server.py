@@ -116,6 +116,25 @@ async def measure_interactions(pid, seconds, mode, stage):
 
 
 @server.tool()
+async def measure_main_window_drag(pid: StrictInt, seconds: StrictInt = 15) -> dict:
+    """Observe manual main-window dragging for 1–60 seconds. Does not move windows or read chat text."""
+    return await measure_interactions(pid, seconds, 'main-window-observe', 'main-window-summary')
+
+
+@server.tool()
+async def drag_main_window(pid: StrictInt, round_trips: StrictInt = 2, from_maximized: StrictBool = False) -> dict:
+    """Move an idle visible host to another screen and back 1–5 times (4 s each), without mouse input.
+    Default requires a normal window. With from_maximized=True, require a maximized host, temporarily
+    restore it and maximize again after the route. This does not emulate a physical title-bar gesture.
+    Reports size changes, crossing delays, heartbeat, playback continuity and visible overlay samples.
+    """
+    if not 1 <= round_trips <= 5:
+        raise ValueError('round_trips must be 1–5')
+    mode = 'main-window-drag-maximized' if from_maximized else 'main-window-drag'
+    return await measure_interactions(pid, round_trips * 4, mode, 'main-window-summary')
+
+
+@server.tool()
 async def measure_sidebar_interactions(pid: int, seconds: int = 30) -> dict:
     """Measure UI heartbeats, background painting, window updates and sidebar gestures for 1–60 seconds."""
     return await measure_interactions(pid, seconds, 'sidebar-performance', 'sidebar-performance')
@@ -240,6 +259,26 @@ async def open_picture_in_picture(pid: int, slots: list[int]) -> dict:
 async def close_picture_in_picture(pid: int) -> dict:
     """Close the floating PiP and restore the wall."""
     return await request(pid, 'close_pip')
+
+
+@server.tool()
+async def capture_wall_buffers(pid: int, first_slot: int, seconds: int = 10) -> dict:
+    """Measure up to four consecutive wall slots, starting at a one-based slot. Player records use zero-based slots."""
+    if first_slot < 1 or not 1 <= seconds <= 60:
+        raise ValueError('Invalid slot or duration')
+    return await pipe_request(pid, dict(protocol=1, mode='playback', first_slot=first_slot, seconds=seconds), seconds + 15)
+
+
+@server.tool()
+async def remove_wall_slots(pid: int, slots: list[int]) -> dict:
+    """Remove the selected one-based slots as one undoable wall operation."""
+    return await request(pid, 'remove_slots', slots=slots)
+
+
+@server.tool()
+async def undo_wall_removal(pid: int) -> dict:
+    """Restore the most recent removal if the wall still matches its post-removal state."""
+    return await request(pid, 'undo_remove')
 
 
 @server.tool()

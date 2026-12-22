@@ -137,7 +137,7 @@ class CommentUndoNotice(QFrame):
         self.timer.start(2500)
 
 
-def show_comment_menu(parent, message, controls, position, finished=None, restore=None):
+def show_comment_menu(parent, message, controls, position, finished=None, restore=None, *, blocked=None):
     event = dict(message) if isinstance(message, dict) else {'text': str(message)}
     text = str(event.get('text') or '')
     room_id = str(event.get('room_id') or (controls.room_id() if controls is not None else
@@ -166,6 +166,8 @@ def show_comment_menu(parent, message, controls, position, finished=None, restor
                 reverse = blocker.block(event, room_id, user=menu.chosen is block_user)
                 if reverse:
                     hidden = event_blocked(event, room_id, blocker.host.settings)
+                    if hidden and blocked is not None:
+                        blocked()
                     def undo():
                         removed = reverse()
                         if (removed and hidden and restore is not None

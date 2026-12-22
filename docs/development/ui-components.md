@@ -1,10 +1,24 @@
 # 共用界面组件
 
-> 类型：指南 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-11-15 ｜ 读者：贡献者
+> 类型：指南 ｜ 状态：维护中 ｜ 适用版本：1.1.x ｜ 更新：2026-12-19 ｜ 读者：贡献者
 
 ## 本页导航
 
 软件界面需要控件时，先从 `ddm.ui` 的[组件目录](#组件目录)选用，再考虑 Qt 原生控件或补充缺项；图标与动效先看[现有复用入口](#图标与动效复用入口)。接入方式见[调用示例](#调用示例)，业务组件的状态归属见[界面组件与宿主边界](../architecture/ui-boundaries.md)。颜色、字号、圆角和间距由 `ddm.theme` 管理，不在页面里另建样式常量。
+
+## 纯色界面优先使用设置页风格
+
+以下接口在日常开发版提供。本体和独立插件新增纯色页面、分组卡片或浮动工具面板时，优先沿用设置页的柔和纯色。使用 `ddm.ui.settings_color(role)` 取当前主题颜色，主题切换后重新取色。颜色由 `ddm/settings_material.py` 的 `BASE_COLORS` 统一维护，避免在业务代码复制色值。
+
+| 角色 | 深色 | 浅色 | 用途 |
+| --- | --- | --- | --- |
+| `background` | `#33373b` | `#eeedf4` | 不透明页面或面板底色 |
+| `card` | `#3c4044` | `#ffffff` | 卡片与列表分组 |
+| `control` | `#43444b` | `#edecef` | 输入框、分段和下拉框底色 |
+
+在工作区内，对需要纯色的 `SettingsSurface`、`SelectControl` 和 `SegmentedControl` 分别调用 `setProperty("settingsSolid", True)`。属性只影响该控件。保留卡片圆角和轻阴影，通过间距区分分组。输入框使用 `settings_color("control")`，文字、强调色和禁用态仍跟随主题。不要为单个功能修改主窗口的设置窗口标记。
+
+DD轨迹的浮动面板始终使用纯色。其整页允许使用[静态壁纸磨砂](../references/pcl-living-fork.md)，开关关闭、没有静态壁纸或不透明度为 100% 时回到纯色。使用 `ddm.ui.frosted_pixmap(QPixmap, blur=24)` 时在界面线程、绘制回调之外处理一份静态图，各区域共享结果。不要抓取直播画面、桌面或在每次重绘时重新模糊。
 
 ## 搜索框统一约定
 
@@ -35,7 +49,7 @@
 | `ToggleSwitch` | 设置行右侧的开关，保留 Qt 点击、空格键、焦点及禁用语义 | `ddm/ui/selection.py`；`NotificationSwitch` 保留兼容子类 |
 | `SegmentedControl` | 单选分段组，共用底板与选中块，支持方向键切换及禁用项 | `ddm/ui/selection.py`；`value()` / `setValue()` / `valueChanged` |
 | `DisclosureButton` | 页内展开条，统一焦点、按下、圆角与箭头绘制 | `ddm/ui/disclosure.py`；Qt 持有勾选值，固定控件高度 |
-| `SettingsSurface` | 设置卡片的半透明渐变、高光和静态背景模糊缓存 | `ddm/ui/settings_surface.py`；供分组、通知及插件卡片复用 |
+| `SettingsSurface`、`settings_color`、`frosted_pixmap` | [设置纯色风格](#纯色界面优先使用设置页风格)、卡片渐变和静态背景模糊 | `ddm/ui/settings_surface.py`；供分组、通知及插件卡片复用 |
 | `SelectControl` | 选项较多时使用的紧凑下拉，Qt 负责选择模型、弹层定位和键盘操作 | `ddm/ui/select.py`；沿用 `QComboBox` 的数据与信号接口 |
 | `FontSelectControl` | 共用下拉外观的字体选择 | `ddm/ui/select.py` |
 | `StepperControl` | 将现有 Qt 数值编辑器与加减按钮组合成紧凑控件 | `ddm/ui/stepper.py` |

@@ -49,6 +49,18 @@ def main() -> None:
     print(f"  日志文件里目前 {len(text)} 字（只该有「崩溃转储已开启」那一行）")
     assert watchdog.MARK not in text, "没卡死就不该写卡死调用栈"
 
+    guard.power_event(4)
+    guard.note("before-wake")
+    guard.tick()
+    guard.power_event(18)
+    guard.note("paint", once=True)
+    guard.note("unminimize")
+    guard.note("tray-begin")
+    guard.power_event(7)
+    guard.tick()
+    guard.note("paint", once=True)
+    guard.note("paint", once=True)
+    guard.note("audio-query")
     print("\n=== 2. 主线程停住：阈值之后写出所有线程的调用栈 ===")
     stopped_at = time.time()
     assert wait_for(lambda: guard.dumps == 1), "超过了阈值应该写出调用栈"
@@ -57,6 +69,10 @@ def main() -> None:
     print("  日志开头：" + text.strip().splitlines()[0][:60])
     assert watchdog.MARK in text, "调用栈要带醒目的标记，方便在日志里搜"
     assert "selfcheck_watchdog" in text, "写出来的应该是当前线程的调用栈（含本文件）"
+    assert "before-wake" not in text and "suspend" in text
+    assert "resume-auto" in text and "resume-user" in text and "tray-begin" in text
+    assert text.count("paint") == 2 and text.index("paint") < text.index("unminimize") < text.rindex("paint")
+    assert "heartbeat" in text and "audio-query" in text
     assert "Thread" in text, "要看得到线程名 / 线程号"
 
     print("\n=== 3. 同一次卡死只写一次（不刷屏） ===")
@@ -65,10 +81,19 @@ def main() -> None:
     assert guard.dumps == 1, "同一次卡死只该写一次"
 
     print("\n=== 4. 缓过来之后再卡一次：会再写一次 ===")
+    guard.power_event(4)
+    guard.power_event(18)
+    for i in range(60):
+        guard.note(f"display-{i}")
     guard.tick()
     time.sleep(0.4)
     print(f"  报过一次平安：写了 {guard.dumps} 次")
     assert wait_for(lambda: guard.dumps == 2), "缓过来之后再卡死要能再写一次"
+    with open(LOG, encoding="utf-8") as log:
+        traces = [line for line in log if line.startswith("[唤醒]")]
+    assert len(traces) == 2 and "tray-begin" not in traces[1]
+    assert "resume-auto" in traces[1] and "display-59" in traces[1]
+    assert traces[1].count("display-") <= 24
     print(f"  第二次卡死：写了 {guard.dumps} 次")
 
     print("\n=== 5. stop 之后线程收工、不再写 ===")

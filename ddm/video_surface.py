@@ -25,7 +25,13 @@ class VideoCorner(BadgeSurface):
         self.setFixedSize(12, 12)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_NoSystemBackground)
-        self.setAttribute(Qt.WA_NativeWindow)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Unused wall slots must not add native children to every DPI transition.
+        if not self.testAttribute(Qt.WA_NativeWindow):
+            self.setAttribute(Qt.WA_NativeWindow)
+            self.update()
 
     def refresh_theme(self):
         super().refresh_theme()
@@ -192,8 +198,20 @@ class VideoSurface(QFrame):
         if not self._clip_timer.isActive():
             self._clip_timer.start()
 
+    def _interactive_resize_active(self) -> bool:
+        """Avoid rebuilding native regions for every frame of a window drag."""
+        window = self.window()
+        if window is None:
+            return False
+        if getattr(window, '_interactive_resize', False):
+            return True
+        wall = getattr(window, 'wall', None)
+        return bool(getattr(wall, '_interactive_resize', False))
+
     def _retry_clip(self):
         if display_change_pending(self):
+            return
+        if self._interactive_resize_active():
             return
         self._clip_attempts += 1
         if (not self.isVisible() or sys.platform != "win32"
@@ -230,6 +248,9 @@ class VideoSurface(QFrame):
     def _clip_native_video(self, *, apply_root=True):
         # Keep Qt's mask current. The existing retry timer clips mpv after the mode switch.
         if display_change_pending(self):
+            return False
+        if self._interactive_resize_active():
+            self.refresh_clip()
             return False
         if (sys.platform != "win32" or QApplication.platformName() != "windows"
                 or not self.testAttribute(Qt.WidgetAttribute.WA_NativeWindow) or self.mask().isEmpty()):

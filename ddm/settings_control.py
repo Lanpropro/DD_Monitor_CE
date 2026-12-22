@@ -330,8 +330,9 @@ class SettingsControl:
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
                                        'pane_danmaku_follows_room',
                                        'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit',
-                                       'in_tile_replacement',
-                                       'bili_viewing_priority', 'bili_viewing_order', 'bili_viewing_strategy'})
+                                       'in_tile_replacement', 'follow_dropped_room',
+                                       'bili_viewing_stop_at_limit', 'bili_viewing_priority',
+                                       'bili_viewing_order', 'bili_viewing_strategy'})
         host.settings.update(updated_settings)
         if 'feature_marks' in changed_keys and hasattr(host, 'feature_marks'):
             host.feature_marks.load(updated_settings['feature_marks'])

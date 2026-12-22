@@ -70,7 +70,6 @@
 - `tools/diagnostics/Program.cs`
 - `tools/diagnostics/README.md`
 - `tools/diagnostics/DDMonitorCE-check.cmd`
-- `dev/selfcheck_playback_install_report.py`
 - `tools/host_mcp/README.md`
 - `tools/host_mcp/server.py`
 - `tools/host_mcp/release_startup.py`
@@ -83,6 +82,7 @@
 - `dev/selfcheck_sidebar_diagnostics.py`
 - `dev/selfcheck_on_demand_diagnostics.py`
 - `dev/selfcheck_host_mcp.py`
+- `dev/selfcheck_main_window_drag.py`
 - `dev/selfcheck_responsiveness.py`
 - `dev/selfcheck_fullscreen_capture.py`
 
@@ -99,10 +99,7 @@
 
 ### 专项检查脚本
 
-- `dev/selfcheck_pending_room_follow.py`
-- `dev/selfcheck_playback_account_ui.py`
 - `dev/selfcheck_bili_builtin_recent.py`
-- `dev/selfcheck_bili_request_policy.py`
 - `dev/selfcheck_match_dev_launch.py`
 - `dev/selfcheck_quick_child_occlusion.py`
 - `dev/selfcheck_tile_screenshot.py`
@@ -157,6 +154,7 @@
 - `dev/selfcheck_auto_quality_switch_live.py`
 - `dev/selfcheck_bili_2k_live.py`
 - `dev/selfcheck_bili_codec.py`
+- `dev/selfcheck_bili_request_policy.py`
 - `dev/selfcheck_bili_catchup.py`
 - `dev/selfcheck_bili_cookies.py`
 - `dev/selfcheck_bili_plugin_boundary.py`
@@ -225,6 +223,7 @@
 - `dev/diagnose_wall_replacement.py`
 - `dev/diagnose_window_resize.py`
 - `dev/selfcheck_room_placement.py`
+- `dev/selfcheck_pending_room_follow.py`
 - `dev/selfcheck_room_placement_native.py`
 - `dev/selfcheck_drag_wheel.py`
 - `dev/selfcheck_duplicate_tile_controls.py`
@@ -254,6 +253,7 @@
 - `dev/selfcheck_fullscreen_audio.py`
 - `dev/selfcheck_fullscreen_volume.py`
 - `dev/selfcheck_fullscreen_border.py`
+- `dev/selfcheck_playback_account_ui.py`
 - `dev/selfcheck_playback_badges.py`
 - `dev/selfcheck_playback_feedback.py`
 - `dev/selfcheck_playback_controls.py`
@@ -314,6 +314,7 @@
 - `dev/selfcheck_nav_layout.py`
 - `dev/selfcheck_oauth.py`
 - `dev/selfcheck_playback_capture.py`
+- `dev/selfcheck_playback_install_report.py`
 - `dev/selfcheck_browser_accounts.py`
 - `dev/selfcheck_oauth_accounts.py`
 - `dev/selfcheck_oauth_guide.py`
@@ -424,8 +425,21 @@
 - `dev/selfcheck_tile_fullscreen.py`
 - `dev/selfcheck_tile_overlay.py`
 - `dev/selfcheck_tile_ui.py`
-- `dev/selfcheck_ui3.py`
+- `dev/check_motion_lab.cjs`
 - `dev/selfcheck_ui_motion.py`
+- `dev/control_library/__init__.py`
+- `dev/control_library/controls.py`
+- `dev/control_library/gallery.py`
+- `dev/control_library/index.py`
+- `dev/control_library/surfaces.py`
+- `dev/selfcheck_control_library.py`
+- `dev/selfcheck_motion_lab.py`
+- `dev/motion_lab/__init__.py`
+- `dev/motion_lab/__main__.py`
+- `dev/motion_lab/catalog.py`
+- `dev/motion_lab/samples.py`
+- `dev/motion_lab/view.py`
+- `dev/motion_lab/window.py`
 - `dev/selfcheck_settings_transition.py`
 - `dev/selfcheck_update_install.py`
 - `dev/selfcheck_update_notifications.py`
@@ -549,7 +563,8 @@
 - `CONTRIBUTING.md`
 - `LICENSE`
 - `README.md`
-- `open-control-library.cmd`
+- `控件库.cmd`
+- `动效实验室.cmd`
 
 ### 检查入口与分类
 
@@ -567,15 +582,8 @@
 
 ### 版本说明
 
-- `docs/releases/RELEASE-v1.1.2.md`
-- `docs/releases/RELEASE-v1.1.3.md`
-- `docs/releases/RELEASE-v1.1.4.md`
-- `docs/releases/RELEASE-v1.1.1.md`
-- `docs/releases/RELEASE-v1.0.1.md`
-- `docs/releases/RELEASE-v1.0.md`
-- `docs/releases/RELEASE-v0.9.1.md`
-- `docs/releases/RELEASE-v0.9.md`
 - `docs/releases/RELEASE-v1.1.md`
+- `docs/releases/CTFILE-v1.1.4.json`
 - `docs/releases/README.md`
 - `docs/releases/RELEASE-v0.1.md`
 - `docs/releases/RELEASE-v0.2.md`
@@ -596,6 +604,15 @@
 - `docs/releases/RELEASE-v0.8-hotfix.1.md`
 - `docs/releases/announcement.json`
 - `docs/releases/UNRELEASED.md`
+- `docs/releases/RELEASE-v0.9.md`
+- `docs/releases/RELEASE-v0.9.1.md`
+- `docs/releases/RELEASE-v1.0.md`
+- `docs/releases/RELEASE-v1.0.1.md`
+- `docs/releases/RELEASE-v1.1.1.md`
+- `docs/releases/RELEASE-v1.1.2.md`
+- `docs/releases/RELEASE-v1.1.3.md`
+- `docs/releases/RELEASE-v1.1.4.md`
+- `docs/releases/RELEASE-v1.1.5.md`
 - `docs/releases/next-notes.md`
 
 ### 资源与发布辅助工具
@@ -634,6 +651,7 @@
 - `docs/references/bililive-danmaku.md`
 - `docs/references/bililive-recorder.md`
 - `docs/references/biliup-recording.md`
+- `docs/references/pcl-living-fork.md`
 - `docs/references/ui-control-coverage.md`
 - `docs/references/ui-control-icon-data.js`
 - `docs/references/ui-control-icons.js`
@@ -668,6 +686,9 @@
 - `docs/references/ui-control-match-qt/match-send-light.png`
 - `docs/references/ui-control-match-qt/match-settings-dark.png`
 - `docs/references/ui-control-match-qt/match-settings-light.png`
+- `docs/references/ui-control-motion-lab.css`
+- `docs/references/ui-control-motion-lab.js`
+- `docs/references/ui-control-motion-scenes.js`
 - `docs/references/ui-control-motion.js`
 - `docs/references/ui-control-examples.js`
 - `docs/references/ui-control-app-examples.js`

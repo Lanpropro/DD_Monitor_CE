@@ -74,10 +74,6 @@ class FullscreenBar(QWidget):
         if top:
             self.setProperty('topPlaybackControls', True)
         self._button_region = QRegion()
-        if not top and sys.platform == 'win32' and QApplication.platformName() == 'windows':
-            # The bar overlaps native video in fullscreen; its Qt children
-            # share this window instead of each requiring a separate HWND.
-            self.setAttribute(Qt.WA_NativeWindow, True)
         self.setProperty('fullscreen', False)
         self.setProperty('overVideo', False)
         self.contrast_groups = ()
@@ -90,6 +86,13 @@ class FullscreenBar(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self._input_trace_until = 0.0
         self._input_trace_count = 0
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Create one shared child HWND only when this bar first overlaps the video.
+        if (not self._top and sys.platform == 'win32' and QApplication.platformName() == 'windows'
+                and not self.testAttribute(Qt.WA_NativeWindow)):
+            self.setAttribute(Qt.WA_NativeWindow, True)
 
     def _trace_input(self, stage, watched=None, event=None):
         if os.environ.get('DDM_FULLSCREEN_INPUT_CAPTURE') != '1' or not self.property('fullscreen'):

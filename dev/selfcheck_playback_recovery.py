@@ -131,9 +131,43 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(timer.interval(), delay)
             timer.timeout.emit()
         self.assertEqual(self.host.start_tile.call_count, len(delays))
-        self.recovery.reset_retry_after_playing(self.tile)
+        player = SimpleNamespace(state='playing', state_generation=1, paused=False)
+        self.host.players[self.tile] = player
+        with patch('ddm.playback_recovery.QTimer.singleShot') as schedule:
+            self.recovery.reset_retry_after_playing(self.tile)
+            delay, context, stale = schedule.call_args.args
+            self.assertEqual(delay, 15000)
+            self.assertIs(context, self.recovery)
+            player.state_generation += 2  # buffering, playing
+            stale()
+            self.assertEqual(self.recovery.retry_count[self.tile], len(delays))
+            self.recovery.reset_retry_after_playing(self.tile)
+            schedule.call_args.args[-1]()
         self.recovery.schedule_retry(self.tile)
         self.assertEqual(self.recovery.retry_timers[self.tile].interval(), 1000)
+
+    def test_bili_pause_excludes_paused_time_from_stable_playback(self):
+        from ddm.player import TilePlayer
+        from ddm.stream_playback import StreamPlayback
+        player = self.host.players[self.tile] = TilePlayer(Mock())
+        self.addCleanup(player.release)
+        player.state, player.stream_profile = 'playing', 'app'
+        self.host._sender_tile = lambda: self.tile
+        self.host.playback_recovery = self.recovery
+        self.tile._replay_view = None
+        self.tile.codec_reconnect_pending = False
+        self.tile.set_paused.side_effect = lambda value: setattr(self.tile, 'paused', value)
+        self.recovery.retry_count[self.tile] = 2
+        playback = StreamPlayback(self.host)
+        with patch('ddm.playback_recovery.QTimer.singleShot') as schedule:
+            self.recovery.reset_retry_after_playing(self.tile)
+            stale = schedule.call_args.args[-1]
+            playback.on_pause_toggled(self.tile.room)
+            playback.on_pause_toggled(self.tile.room)
+            stale()
+            self.assertEqual(self.recovery.retry_count[self.tile], 2)
+            schedule.call_args.args[-1]()
+            self.assertNotIn(self.tile, self.recovery.retry_count)
 
     def test_other_platforms_keep_existing_backoff(self):
         self.tile.room['room_id'] = 'youtube:fixture'
@@ -296,7 +330,7 @@ class RecoveryTests(unittest.TestCase):
             with patch.object(window.plugins, 'emit') as emit:
                 window._on_player_state(tile, 'playing')
             self.assertFalse(window._retry_timers)
-            self.assertFalse(window._retry_count)
+            self.assertEqual(window._retry_count[tile], 1)
             self.assertFalse(timer.isActive())
             player.reapply_audio_channel.assert_called_once()
             emit.assert_called_once_with(EVENT_TILE_PLAYING, tile=tile, room=dict(tile.room))

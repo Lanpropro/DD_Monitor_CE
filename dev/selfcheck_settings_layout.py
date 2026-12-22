@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ['DDM_NO_SAVE'] = '1'
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication, QBoxLayout, QCheckBox, QDialog, QLabel, QLineEdit, QPushButton, QScrollArea, QWidget
 from PySide6.QtTest import QTest
 from ddm import config, theme
@@ -186,6 +187,45 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertEqual(prepared, [])
         self.assertIsNone(_Sheet.active)
         self.assertEqual(self.dialog.windowOpacity(), 1)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_input_finishes_opening_before_wheel_reaches_frozen_page(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        settle()
+        self.assertIsNotNone(_Sheet.active)
+        self.assertFalse(self.dialog.updatesEnabled())
+        event = QWheelEvent(QPointF(40, 40), QPointF(40, 40), QPoint(0, 0), QPoint(0, 120),
+                            Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False)
+        from PySide6.QtWidgets import QScrollBar
+        bar = QScrollBar(Qt.Vertical, self.dialog)
+        bar.setRange(0, 100)
+        bar.setValue(50)
+        bar.show()
+        delivered = []
+        bar.valueChanged.connect(lambda _: delivered.append(self.dialog.updatesEnabled()))
+        QApplication.sendEvent(bar, event)
+        self.assertEqual(delivered, [True])
+        self.assertTrue(self.dialog.updatesEnabled())
+        self.assertEqual(self.dialog.windowOpacity(), 1.)
+        self.assertIsNone(_Sheet.active)
+
+    @patch('ddm.motion.enabled', return_value=True)
+    def test_first_child_click_before_capture_cancels_opening(self, _enabled):
+        from ddm.settings_genie import SettingsGenie, _Sheet
+        from PySide6.QtWidgets import QPushButton
+        from PySide6.QtTest import QTest
+        button = QPushButton(self.dialog)
+        clicks = []
+        button.clicked.connect(lambda: clicks.append(self.dialog.updatesEnabled()))
+        SettingsGenie.attach(self.dialog, self.origin)
+        self.dialog.show()
+        QTest.mouseClick(button, Qt.LeftButton)
+        settle()
+        self.assertEqual(clicks, [True])
+        self.assertIsNone(_Sheet.active)
+        self.assertEqual(self.dialog.windowOpacity(), 1.)
 
     @patch('ddm.motion.enabled', return_value=True)
     def test_host_pulses_without_placeholder_and_escape_cancels(self, _enabled):
@@ -562,13 +602,16 @@ class SettingsLayoutTests(unittest.TestCase):
         scope = page.bili_viewing_scope
         options = page.viewing_options
         card = page.sections.section('viewing')
-        footer = card.grid.itemAtPosition(3, 0).widget()
+        limit = page.bili_viewing_stop_at_limit
+        footer = card.grid.itemAtPosition(4, 0).widget()
         scroll = self.dialog.general_scroll
 
         def check_expanded():
             settle()
             self.assertTrue(options.isVisible())
-            self.assertLess(scope.geometry().bottom(), options.y())
+            self.assertTrue(limit.isVisible())
+            self.assertLess(scope.geometry().bottom(), limit.y())
+            self.assertLess(limit.geometry().bottom(), options.y())
             rows = (options.order, options.strategy, options.edit, options.hint)
             for upper, lower in zip(rows, rows[1:]):
                 self.assertLess(upper.geometry().bottom(), lower.y())

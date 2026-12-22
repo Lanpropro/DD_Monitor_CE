@@ -5,6 +5,7 @@ import sys
 import time
 from ctypes import wintypes
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -115,6 +116,19 @@ def main():
                     assert region_width(child) == width * 2
                 surface.setMask(mask)
                 assert region_width(child) == width
+
+                # Native clipping is deferred while the wall is resizing. Qt's
+                # mask still updates immediately, and the retry timer repairs
+                # the native child after the gesture ends.
+                resize_host = SimpleNamespace(_interactive_resize=True, wall=None)
+                with patch.object(surface, "window", return_value=resize_host):
+                    before_drag = enum.call_count
+                    surface.setMask(smaller)
+                    assert enum.call_count == before_drag
+                    surface._retry_clip()
+                    assert enum.call_count == before_drag
+                surface._retry_clip()
+                assert enum.call_count == before_drag + 1
 
                 surface.clearMask()
                 count = enum.call_count

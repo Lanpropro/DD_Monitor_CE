@@ -1,6 +1,6 @@
 # 插件接口
 
-> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：1.1.x ｜ 更新：2026-12-11 ｜ 读者：插件开发者
+> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：1.1.x ｜ 更新：2026-12-13 ｜ 读者：插件作者
 
 `context.retain_media_source(factory, prepared)` 将插件已准备的二进制媒体读取器交给播放器，返回随机路径的本机回环 HTTP 地址。读取器实现 `read(size)`、幂等 `close()`，可选 `network_speed()`；`factory(cancelled)` 为录制等额外消费者创建独立读取器，不共享消费位置。插件负责协议、分片和复用，宿主负责 HTTP 交付及停止生命周期。播放器切档、停止或插件卸载时关闭读取器；取消后未使用的地址也会清理。该接口不读取账号配置。
 
@@ -18,8 +18,6 @@
 
 平台声明 `quality_options_are_exact = True` 时，取流失败后的画质菜单仍以 `room_quality_options` 返回的档位为准。返回空列表会清除旧菜单。旧配置中保存的「自动」在成功取流后显示为平台返回的实际档位，除非平台本身提供自动档。
 
-> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：0.7.x ｜ 更新：2026-11-16 ｜ 读者：插件作者
-
 ## 本页导航
 
 面向插件作者。建议先读[目录约定](#目录约定)和[最小插件](#最小插件)，再按需要查看事件、平台、发送、
@@ -31,6 +29,16 @@
 `from ddm.search import matches_query` 提供与本体共用的纯文本匹配：`matches_query(text, query)`支持中文、英文、数字、拼音全拼与首字母；空白分隔多个词按AND匹配，空查询返回真。底层 `matches_text(text, term)` 保留既有单项匹配语义。两者不修改数据、不查询账号资料、不访问网络；插件保留自己的检索字段、筛选与排序。
 
 所有插件搜索框遵守[搜索框统一约定](development/ui-components.md#搜索框统一约定)。此接口已在当前开发源码实现，版本号本身不证明旧安装包已包含；插件应在配套要求中写明所需本体能力，缺接口时不能静默降为普通子串匹配。
+
+## 本机互动记录（配套开发接口）
+
+`context.local_bili_avatars(generation)` 在界面线程返回当前账号头像和按 B 站房间号字符串索引的关注列表头像，类型为 `(QPixmap | None, dict[str, QPixmap])`。只复用已加载的图像。代次不符、账号未确认或插件停用时返回 `(None, {})`。不要把 Qt 对象传给工作进程。 在添加选项及首次打开菜单前对 `ddm.ui.SelectControl` 设置 `setProperty("showItemIcons", True)`，可在当前值与下拉列表展示选项的 QIcon。
+
+列表较长时可使用 `ddm.ui.SearchSelectControl(placeholder="搜索主播", empty_text="没有匹配的主播", show_icons=True)`。搜索匹配选项文字，回车确认，Esc 放弃搜索，重新打开时恢复完整列表。
+
+`context.local_bili_account()` 返回本体已确认的 uid、uname、generation，未登录、登录失效或换号待确认时返回 None。`context.local_bili_rooms()` 合并左侧关注与当前画面墙的 B 站房间，followed、wall、playing 分别表示已关注、位于画面墙、正在可见播放。均不发起请求。
+
+`context.register_local_interactions(callback)` 只订阅本机操作。插件可通过 `context.register_workspace_control` 单独注册功能栏入口，沿用用户的固定设置。仅订阅者在主线程收到本机已确认操作的字典副本，卸载时失效。字段为 uid、generation、room_id、ts（毫秒）和 kind。danmu 携带 text，like 携带 quantity，gift 携带 text（名称）、quantity 和 coins，sc 携带 text 和 coins。金额单位为金瓜子，背包为零。回调不得阻塞界面。插件需说明保存范围，不得从直播间公屏推测本机行为。
 
 ## 独立工作进程启动（配套开发接口）
 
@@ -414,6 +422,10 @@ context.set_setting("show_badge", False)     # 写，并通知本体落盘
 
 存在当前数据目录 `utils/config.json` 的 `plugins.<目录名>` 段下，由本体的保存回调落盘。源码版或便携版默认在程序旁，安装版及迁移后的目录见前面的目录约定。
 
+### 剪辑字幕复用同传模型
+
+活动的 `ddcut_replay` 插件可在界面线程调用 `context.live_translation_model_paths()` 获取同传已保存的本地路径快照。可能包含 `setup_directory`、`model_dir`、`python`、`local_model` 和 `local_server`。不提供密钥、服务地址或其他配置。调用方须检查文件是否可用。其他插件或已停用的上下文获得空字典，旧宿主可用 `getattr` 判断接口是否存在。
+
 ## 边界与保证
 
 - **回调与线程**：生命周期、界面注册、配置读写、凭据和录制桥接在 GUI 线程使用；事件在派发线程同步执行，管理器不自动创建后台线程。平台的 `room_info`、`rooms_status`、取流及关注读取由宿主工作线程调用，`matches`、`normalize` 等同步查询应快速返回。耗时任务由插件自行管理；`notify`、`request_login` 是下文明确允许工作线程调用的接口。
@@ -586,7 +598,7 @@ B 站互动由本体提供，其他平台的互动能力通过插件扩展。
 
 使用稳定的插件内 ID，以 priority 升序排列。同一 owner/ID 重复注册会拒绝；停用后拒绝新注册。`unregister_workspace_control(control_id)` 在插件收尾时注销并延迟释放按钮，卸载或装载失败也会按插件归属兜底清理。
 
-插件可在已注册按钮上设置布尔属性 `workspaceRunning` 并调用 `update()`，表示功能实际运行中。宿主在侧栏图标统一着色及按压/悬停变换之后，在按钮右上角单独绘制 7px 绿色圆点；该状态独立于菜单展开、选中和焦点，停止时设置 False。插件仍持有实际业务状态，宿主只绘制指示，不触发后台任务。侧栏图标按按钮屏幕的设备像素比请求，避免高 DPI 下先生成小图再放大。
+插件可在已注册按钮上设置布尔属性 `workspaceRunning` 并调用 `update()`，表示功能实际运行中。功能栏和功能中心保留插件按钮或 QAction 提供的原始图标及颜色。宿主在按压/悬停变换之后，在按钮右上角单独绘制 7px 绿色圆点；该状态独立于菜单展开、选中和焦点，停止时设置 False。插件仍持有实际业务状态，宿主只绘制指示，不触发后台任务。侧栏图标按按钮屏幕的设备像素比请求，避免高 DPI 下先生成小图再放大。
 
 插件可在注册前将按钮的 `dockMotion` 设为 `slide-in-left`，鼠标移入时在图标背后绘制向右掠过的短线，图标保持原位。键盘操作和关闭系统动画时不播放线条动效。
 

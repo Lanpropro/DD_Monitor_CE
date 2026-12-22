@@ -262,7 +262,7 @@ class MainNoticesTests(unittest.TestCase):
             self.assertEqual(geometry.call_count, 20)
         self.assertEqual(revealed, [True, False] * 10)
         width = sidebar.width()
-        QTest.qWait(300)
+        self.wait_for_events(300)
         self.assertEqual(sidebar.width(), width)
         self.assertFalse(sidebar._collapse_animating)
 
@@ -1732,7 +1732,6 @@ class MainNoticesTests(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        self.addCleanup(theme.signals().changed.disconnect)
         self.fixture_plugins = self.stack.enter_context(
             tempfile.TemporaryDirectory(prefix='ddm-window-plugins-'))
         self.stack.enter_context(patch('ddm.plugins.DEFAULT_PLUGINS_DIR', self.fixture_plugins))
@@ -1768,6 +1767,40 @@ class MainNoticesTests(unittest.TestCase):
             window.close()
         prompt.assert_not_called()
         self.assertTrue(window._closing)
+
+    def wait_for_events(self, milliseconds):
+        # Qt Quick render callbacks need the GIL while the GUI waits.
+        from dev.selfcheck_mpv import pump
+        pump(self.app, milliseconds / 1000)
+
+    def test_fixture_wait_delivers_worker_callback_before_return(self):
+        import threading
+        from PySide6.QtCore import QTimer
+
+        delivered = []
+
+        def post():
+            QTimer.singleShot(0, self.app, lambda: delivered.append(threading.get_ident()))
+
+        worker = threading.Timer(0.04, post)
+        worker.start()
+        try:
+            self.wait_for_events(300)
+            self.assertEqual(delivered, [threading.get_ident()])
+        finally:
+            worker.join(timeout=1)
+
+    def test_fixture_cleanup_keeps_other_theme_listeners(self):
+        listener = Mock()
+        connection = theme.signals().changed.connect(listener)
+        try:
+            self.window([])
+            self.assertTrue(self.doCleanups())
+            listener.reset_mock()
+            theme.signals().changed.emit('dark')
+            listener.assert_called_once_with('dark')
+        finally:
+            QObject.disconnect(connection)
 
     def test_fixture_uses_empty_plugins_directory(self):
         window = self.window([])

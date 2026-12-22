@@ -36,8 +36,16 @@ ROOMS = [{"room_id": f"96{index:02d}", "uname": f"主播{index}", "title": "t",
 
 
 class FakeSession:
+    save_cache_on_stop = False
+    supports_replay = True
+    segment_seconds = 10
+    started_at = 0
+    room_id = ""
+    manual_replay = False
+
     def __init__(self, recording: bool):
         self.recording = recording
+        self.replay_parts = []
         self.stopping = False
         self.settings = {"recording_replay_minutes": 3}
         self.tile = object()          # _finalize 要拿它去 pop / emit
@@ -50,6 +58,8 @@ class FakeRecorder:
     """只记调用，不起真的 FFmpeg。"""
 
     def __init__(self):
+        self.supports_replay = True
+        self.directory_setting = "fixture"
         self.sessions: dict = {}
         self.started: list = []
         self.stopped: list = []
@@ -59,7 +69,7 @@ class FakeRecorder:
         self.sessions[tile] = FakeSession(recording)
         return True
 
-    def stop(self, tile):
+    def stop(self, tile, *, save_cache=False):
         self.stopped.append(str(tile.room.get("room_id")))
         self.sessions.pop(tile, None)
 
@@ -92,14 +102,21 @@ def main() -> None:
         pass
     app = QApplication(sys.argv)
     app.setStyleSheet(theme.qss())
-    settings = dict(config_module.DEFAULT_SETTINGS)
+    settings = dict(config_module.DEFAULT_SETTINGS, recording_replay_storage="disk")
     settings["recording_dir"] = os.environ.get("TEMP") or REPO
-    window = MainWindow([dict(room) for room in ROOMS],
-                        [dict(room) for room in ROOMS],
-                        layout_id="2x2", state={"settings": dict(settings)})
-    window.setGeometry(-9000, -9000, 1200, 700)
-    window.show()
-    settle(app, 0.5)
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        for method in ('_start_startup_tiles', 'start_tile', 'refresh_status', 'refresh_stats',
+                       'refresh_account', 'sync_danmaku', 'load_avatars_for', 'load_room_avatars',
+                       'load_cached_covers', 'load_cached_avatars', '_start_avatar_loader',
+                       '_check_startup_update'):
+            stack.enter_context(patch.object(MainWindow, method))
+        window = MainWindow([dict(room) for room in ROOMS],
+                            [dict(room) for room in ROOMS],
+                            layout_id="2x2", state={"plugins_enabled": [], "settings": dict(settings)})
+        window.setGeometry(-9000, -9000, 1200, 700)
+        window.show()
+        settle(app, 0.5)
     recorder = FakeRecorder()
     window.recorder = recorder
     try:
@@ -306,8 +323,8 @@ def main() -> None:
         manager2.timer.stop()
 
         print("\n=== 7. 录制时长 / ffmpeg 优先级 / 孤儿兜底 / 蓝框重设 ===")
-        from ddm import recording as recording_module
-        from ddm.recording import _FFMPEG_FLAGS
+        from ddm import recording_process as recording_module
+        from ddm.recording import _FFMPEG_FLAGS, input_args
         if os.name == "nt":
             print(f"  ffmpeg 创建标志=0x{_FFMPEG_FLAGS:08X}"
                   f"（CREATE_NO_WINDOW + BELOW_NORMAL_PRIORITY_CLASS）")
@@ -343,9 +360,9 @@ def main() -> None:
                 probe.kill()
                 probe.wait(timeout=5)
             # http 流带内建重连（少一次整段重启就少一个分段接缝）；非 http 不能带
-            http_args = recording_module.input_args(       # noqa: SLF001
+            http_args = input_args(       # noqa: SLF001
                 "https://example.invalid/live.flv", {})
-            rtmp_args = recording_module.input_args(       # noqa: SLF001
+            rtmp_args = input_args(       # noqa: SLF001
                 "rtmp://example.invalid/live", {})
             print(f"  http 输入参数={http_args}")
             assert "-reconnect" in http_args, "http 流该带内建重连"

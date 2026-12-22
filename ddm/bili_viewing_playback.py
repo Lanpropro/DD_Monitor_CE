@@ -210,6 +210,8 @@ class BiliViewingPlayback:
         refresh.update(rid for rid, until in self.queue.retry_after.items() if now >= until)
         tasks = service.watch_tasks(list(rooms), previous, cookies, refresh)
         order = self.queue.ordered(self.host, rooms, tasks)
+        if self.host.settings.get('bili_viewing_stop_at_limit', True):
+            order = [rid for rid in order if not (tasks.get(rid) and tasks[rid].reach_free_intimacy_limit)]
         strategy = self.host.settings.get('bili_viewing_strategy')
         selected = self.queue.select(order, rooms, tasks, strategy, now)
         if selected and selected == previous:
@@ -293,7 +295,15 @@ class BiliViewingPlayback:
             selected = self._select_room(rooms, service, cookies, now, refresh)
         else:
             selected = next(iter(rooms), None)
-            if selected in refresh:
+            stop_at_limit = self.host.settings.get('bili_viewing_stop_at_limit', True)
+            if selected and stop_at_limit:
+                tasks = service.watch_tasks([selected], selected, cookies, refresh)
+                progress = tasks.get(selected)
+                # Wait only for the first read. Missing medal data does not disable ordinary viewing.
+                if ((selected not in tasks and selected not in self.sessions)
+                        or (progress and progress.reach_free_intimacy_limit)):
+                    selected = None
+            elif selected in refresh:
                 service.watch_tasks([selected], selected, cookies, refresh)
         if service.login_required or bili_request_policy.policy.verification_required():
             self.stop_sessions()

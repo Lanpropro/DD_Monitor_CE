@@ -1,6 +1,6 @@
 """弹幕接入：一路一个后台线程，用 blivedm 连 B 站的弹幕服务器。
 
-blivedm 是异步库，这里把它放进 QThread 里跑一个独立的事件循环；
+blivedm 是异步库，这里为每个房间在 Python 线程里跑一个独立的事件循环；
 收到的消息通过 Qt 信号回到界面线程（跨线程发信号本身是安全的）。
 """
 import asyncio
@@ -13,7 +13,9 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QObject, Qt, Signal
+
+from . import qt_lifecycle
 
 from . import bili
 from . import config as config_module
@@ -43,18 +45,61 @@ except Exception as error:              # noqa: BLE001
     IMPORT_ERROR = f"{type(error).__name__}: {error}"
 
 
-class DanmakuClient(QThread):
-    """某个直播间的弹幕连接。"""
+class DanmakuEvents(QObject):
+    """One GUI relay per main window. Queued events keep the exact source."""
+    message = Signal(object, dict)
+    status = Signal(object, str)
+    finished = Signal(str, object)
 
-    message = Signal(dict)              # {kind, uname, text, super_chat…}
-    status = Signal(str)                # 给界面显示的状态文字
-
-    def __init__(self, room_id: str, parent=None):
+    @qt_lifecycle.construction
+    def __init__(self, parent):
         super().__init__(parent)
+        self.message.connect(parent._on_danmaku_message, Qt.QueuedConnection)
+        self.status.connect(parent._on_danmaku_status, Qt.QueuedConnection)
+        self.finished.connect(parent._on_danmaku_finished, Qt.QueuedConnection)
+
+
+class _StandaloneSignals(QObject):
+    """Keep the direct client interface for standalone connection probes."""
+    message = Signal(dict)
+    status = Signal(str)
+    finished = Signal()
+
+
+class DanmakuClient(threading.Thread):
+    """每条订阅有独立的停止标记和 asyncio 循环，切房不复用旧连接。"""
+
+    def __init__(self, room_id: str, parent=None, *, events=None):
+        super().__init__(name="bili-danmaku")
         self.room_id = str(room_id)
+        self._events = events
+        if events is None:
+            self._signals = _StandaloneSignals(parent)
+            self.message, self.status = self._signals.message, self._signals.status
+            self.finished = self._signals.finished
         self._loop = None
         self._client = None
         self._stopped = threading.Event()
+        qt_lifecycle.task_created(self, 'receive')
+
+    def _emit_message(self, event):
+        if self._events is None:
+            self.message.emit(event)
+        else:
+            self._events.message.emit(self, event)
+
+    def _emit_status(self, text):
+        if self._events is None:
+            self.status.emit(text)
+        else:
+            self._events.status.emit(self, text)
+
+    def isRunning(self):
+        return self.is_alive()
+
+    def wait(self, msecs=None):
+        self.join(None if msecs is None else msecs / 1000)
+        return not self.is_alive()
 
     # ---- 线程外控制 ----
     def stop(self) -> None:
@@ -70,20 +115,30 @@ class DanmakuClient(QThread):
 
     # ---- 线程里跑 ----
     def run(self) -> None:
+        try:
+            self._receive()
+        finally:
+            if self._events is None:
+                self.finished.emit()
+            else:
+                self._events.finished.emit(self.room_id, self)
+
+    @qt_lifecycle.running
+    def _receive(self) -> None:
         if self._stopped.is_set():
             return
         if blivedm is None:
-            self.status.emit(f"弹幕组件不可用（{IMPORT_ERROR}）")
+            self._emit_status(f"弹幕组件不可用（{IMPORT_ERROR}）")
             return
         try:
             room_id = int(self.room_id)
         except ValueError:
-            self.status.emit("这个直播间没有弹幕（房间号不是数字）")
+            self._emit_status("这个直播间没有弹幕（房间号不是数字）")
             return
         try:
             asyncio.run(self._main(room_id))
         except Exception as error:      # noqa: BLE001
-            self.status.emit(f"弹幕连接出错：{error}")
+            self._emit_status(f"弹幕连接出错：{error}")
 
     async def _main(self, room_id: int) -> None:
         self._loop = asyncio.get_running_loop()
@@ -99,9 +154,9 @@ class DanmakuClient(QThread):
                 try:
                     if self._stopped.is_set():
                         return
-                    self.status.emit("连接中…")
-                    client = _Client(room_id, session=session, on_status=self.status.emit)
-                    client.set_handler(_Handler(self.message.emit))
+                    self._emit_status("连接中…")
+                    client = _Client(room_id, session=session, on_status=self._emit_status)
+                    client.set_handler(_Handler(self._emit_message))
                     self._client = client
                     client.start()
                     if self._stopped.is_set():

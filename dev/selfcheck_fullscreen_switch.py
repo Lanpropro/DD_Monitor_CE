@@ -503,6 +503,9 @@ def main():
             before_windows = set(QApplication.topLevelWidgets())
             players = {tile: Mock() for tile in tiles}
             window.players = dict(players)
+            # Exercise the restore path with an already-created, now hidden native indicator.
+            tiles[3].pause_overlay.start()
+            tiles[3].pause_overlay.stop()
             for target in (tiles[4], tiles[0], tiles[1], tiles[8]):
                 handoff = HandoffEvents(target, [tile for tile in tiles if tile is not target], layer)
                 bar = target.bottom

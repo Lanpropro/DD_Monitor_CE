@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QFrame, QHBoxLayou
                               QSizePolicy, QVBoxLayout, QWidget)
 from shiboken6 import isValid
 
-from . import motion, theme
+from . import motion_profile, motion, theme
 from .dock_feedback import active, attach, icon_color
 from .widget_support import REPLAY_ARROW_PATH, REPLAY_PLAY_PATH
 
@@ -265,8 +265,8 @@ class AddRoomButton(NavigationButton):
         self.panel_open = False
         self._angle = 0.0
         self._turn = QVariantAnimation(self)
-        self._turn.setDuration(motion.CONTROL_FEEDBACK_MS)
-        self._turn.setEasingCurve(motion.THEME_WAVE_EASING)
+        self._turn.setDuration(motion_profile.value('plus'))
+        self._turn.setEasingCurve(motion_profile.curve('plus', motion.THEME_WAVE_EASING))
         self._turn.valueChanged.connect(self._set_angle)
         self._turn.finished.connect(self.cancel_open)
         self.clicked.connect(self._toggle_panel)
@@ -329,6 +329,7 @@ class AddRoomButton(NavigationButton):
 
 class SidebarNavigation(QObject):
     orderChanged = Signal()
+    liveFilterChanged = Signal()
 
     def __init__(self, sidebar, root_box):
         super().__init__(sidebar)
@@ -597,8 +598,11 @@ class SidebarNavigation(QObject):
             sidebar.plugin_pages.sync()
 
     def set_live_only(self, live_only):
+        changed = self.sidebar.live_only != live_only
         self.sidebar.live_only = live_only
         self.sidebar.refresh_filter()
+        if changed:
+            self.liveFilterChanged.emit()
 
     def toggle_density(self):
         sidebar = self.sidebar

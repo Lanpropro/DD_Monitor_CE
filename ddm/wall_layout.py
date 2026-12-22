@@ -254,21 +254,15 @@ class WallLayout:
         panes.dividers = []
         host._divider_rects = page.borders(rects)
         host._resize_on_show = False
-        widgets = host._preset_widgets()
+        widgets = {i: widget for i, widget in host._preset_widgets().items()
+                   if i in rects and widget is not None}
         for i, widget in widgets.items():
-            if i not in rects or widget is None:
-                continue
             if apply_visibility:
                 widget.setMinimumSize(0, 0)
                 if page.panes[i].overlay:
                     widget.setAttribute(Qt.WA_NativeWindow)
             if widget.geometry() != rects[i]:
                 widget.setGeometry(rects[i])
-            if apply_visibility:
-                if isinstance(widget, Tile) and host._defer_show and widget is not host._stagger_first:
-                    host._pending_reveal.append(widget)
-                else:
-                    widget.show()
             border = host._pane_borders.get(widget)
             if border is None:
                 from .wall_border import WallPaneBorder
@@ -282,6 +276,11 @@ class WallLayout:
             for widget in panes.wall_widgets():
                 if widget not in widgets.values():
                     widget.hide()
+            for widget in widgets.values():
+                if isinstance(widget, Tile) and host._defer_show and widget is not host._stagger_first:
+                    host._pending_reveal.append(widget)
+                else:
+                    widget.show()
             for i in page.sources:
                 if page.panes[i].overlay and i in widgets:
                     widgets[i].raise_()

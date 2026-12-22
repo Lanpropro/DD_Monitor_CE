@@ -24,6 +24,8 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `close_settings` | 通过设置窗口原有的关闭流程收起窗口。 |
 | `get_state` | 读取背景档位、实际渲染方式、播放及回退状态，以及布局、横竖屏、画中画和从 1 开始的墙内格位。playing 统计墙内播放器状态为 playing 且未暂停的路数。 |
 | `capture_diagnostics` | 在指定 PID 的运行中本体采集斗鱼取流、全屏、通知关闭、SC 拖动与开播提醒动效、播放、文件夹、拖放或功能栏高亮。 |
+| `capture_wall_buffers` | 从指定格号（1 起算）起，异步观察最多 4 格。播放样本的 slot 为 0 起算，properties 中的 cache-forward-bytes、cache-total-bytes 分别为 libmpv 的前向及总封包缓存字节数。属性缺失表示未取得数据。 |
+| `remove_wall_slots`、`undo_wall_removal` | 将所选格位作为一次操作移除，画面墙仍匹配时可撤回至原位。目标中包含录制格或空格时整批拒绝。 |
 | `list_startup_diagnostics` | 列出当前源码目录可用的启动专项。 |
 | `prepare_startup_diagnostics` | 为当前源码目录登记一次启动采集。 |
 | `measure_release_startup` | 按 `build` 选择主工作区 `work/release-builds/<build>/DD监控室CE` 下的 Windows 发布版，启动一次并关闭本次实例。 |
@@ -34,6 +36,8 @@ codex mcp add dd-monitor-host -- $python (Resolve-Path tools/host_mcp/server.py)
 | `resize_danmaku_float` | 按 `slot` 调整所在浮窗的 `width, height`，遵守窗口最小尺寸和屏幕可用大小。 |
 | `return_danmaku_float` | 只收回 `slot` 对应的标签，保留同窗其他标签。 |
 | `measure_danmaku_float_interactions` | 在 1–60 秒内观察弹幕浮窗移动、缩放和绘制，默认 30 秒。 |
+| `measure_main_window_drag` | 只观察主窗口手动拖动，`seconds` 为 1–60 秒，默认 15 秒。手动停顿也计入移动间隔。`move_gap_ms` 是 Qt 移动事件间隔，`heartbeat_ms` 是 16 毫秒定时器实际间隔，两者均非桌面呈现帧率。`visible_comment_samples` 只统计有内容且可见的 Quick 弹幕层采样。`surface_reset_samples` 统计有内容但不可见且等待重建的采样。`geometry` 最多记录 64 次尺寸状态，含客户区逻辑尺寸、Windows 外框像素尺寸、缩放和弹幕可见性，不含屏幕坐标。Windows 按窗口所在物理显示器统计过界，`native_dpi` 是系统 DPI，`scale` 是 Qt 渲染比例。`dpi-held` 表示暂缓缩放，`dpi-release` 表示结束暂缓，回到原屏时可跳过缩放。`dpi-children` 记录本次暂缓的子窗口数量 `windows` 及省去的重复缩放通知次数 `merged`。`crossing_heartbeat_ms` 汇总检测到换屏时的心跳间隔。`phases` 最多 160 条，按 `at_ms` 和主线程累计 `cpu_ms` 对照移动、DPI 协商、原生位置与尺寸、Qt 排版、松手和延迟心跳。仅真实 WM_MOVING 提供 `step_px`，表示系统建议位置与现有外框的最大轴向距离，不是鼠标轨迹。相邻时间差含系统调度，不表示单个函数耗时。 |
+| `drag_main_window` | 显式移动指定 PID 的普通主窗口，往返最近的另一块屏幕。每趟往返 4 秒，`round_trips` 为 1–5，默认 2。默认要求普通窗口。指定 `from_maximized=true` 要求最大化窗口，先还原后移动。仅在允许移动窗口时使用。不会操作鼠标或模拟标题栏手势。完成或断开时尝试恢复原位置、尺寸和最大化状态，请检查 `restored` 与 `crossings`。`prepare_ms` 和 `restore_ms` 为同步调用耗时。 |
 | `set_pip_picker_visible` | 通过侧栏按钮打开组合画中画面板，或收起面板。返回实际可见状态和同步处理耗时。 |
 | `list_layouts` | 列出内置和已保存的布局 ID。 |
 | `set_layout` | 使用布局菜单的处理函数应用指定 ID。选择另一方向的布局会切换横竖屏。 |

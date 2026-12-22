@@ -76,7 +76,6 @@ class NavThumb(QFrame):
                             platform: QWidget) -> None:
         self._overlay_widgets = (name, title, badge, platform)
         for widget in self._overlay_widgets:
-            widget.setParent(self.face.parentWidget() if widget is platform else self)
             widget.raise_()
         self.face.raise_()
         platform.raise_()
