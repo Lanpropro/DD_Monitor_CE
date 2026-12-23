@@ -159,6 +159,12 @@ def app_mirror_checks():
             assert fetch([Response(slow()), redirect(), mirror(b'x'*6, 4), Response([payload])])[-1] == offer['url']
             plugin = offer['url'].replace(online.APP_REPOSITORY, online.PLUGIN_REPOSITORY)
             assert fetch([Response(slow())], dict(offer, url=plugin)) == [plugin]
+            for plugin_name in ('bili_watchlater-1.5.1.zip', 'bili_watchlater-1.5.1.meta.json'):
+                plugin_url = (f'https://github.com/{online.PLUGIN_REPOSITORY}/releases/download/'
+                              f'bili-watchlater-v1.5.1/{plugin_name}')
+                plugin_offer = dict(offer, url=plugin_url, name=plugin_name)
+                assert fetch([online.requests.ConnectTimeout(), redirect(), mirror(payload)], plugin_offer) == [
+                    plugin_url, gateway + plugin_name, cdn]
 
             def fast():
                 clock[0] += 10
