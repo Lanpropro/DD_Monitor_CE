@@ -2,6 +2,11 @@
 
 > 类型：记录 ｜ 状态：维护中 ｜ 适用版本：日常开发版 ｜ 更新：2026-12-23 ｜ 读者：维护者
 
+## 插件与增量包城通回退（待集成）
+
+- 客户端更新和插件下载继续优先 GitHub；GitHub 下载失败或过慢时，本体的 EXE/增量 ZIP、插件 ZIP/增量包/元数据可通过官网 `/dl/` 回退到城通。下载仍按大小和 SHA-256 校验，镜像失败时回到原 GitHub 流程。
+- 已补 `dev/selfcheck_download_retry.py` 的插件 ZIP/元数据回退用例；相关 `selfcheck_app_updates`、`selfcheck_hotfix_updates`、`selfcheck_functional_modules`、`selfcheck_signed_plugin_catalog` 通过。功能分支 `function/ctfile-plugin-fallback`，待 PR 合入日常版。
+
 ## 插件整仓安装检查（已在日常版验证，待集成）
 
 - 插件仓 `function/check-retired-packages` 提交 `541b68a`，基于 develop `59746ed`。日常插件 `function/ddcut-replay` 回移提交 `4ac0c86`。本次只修正测试，尚无远端 PR 或合入提交。

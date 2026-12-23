@@ -1,23 +1,32 @@
-"""Resolve the website's public 307 for official application ZIPs only."""
+"""Resolve the website's public 307 for official app and plugin download files."""
 import logging
 import re
 from urllib.parse import urlsplit
 
 import requests
 
-from .release_repository import APP_REPOSITORY
+from .release_repository import APP_REPOSITORY, PLUGIN_REPOSITORY
 
 
 _HOSTS = ('.ctcontents.com', '.ctfile.com', '.ctfile.net', '.ctfile.cn')
+_APP_ASSET = re.compile(r'DDMonitorCE-[0-9A-Za-z.-]+-(?:exe|delta)\.zip')
+_PLUGIN_ASSET = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.+-]*(?:\.zip|\.meta\.json)')
 
 
 def gateway_url(offer):
     name = offer.get('name')
-    if not isinstance(name, str) or not re.fullmatch(r'DDMonitorCE-[0-9A-Za-z.-]+-(?:exe|delta)\.zip', name):
+    if not isinstance(name, str):
         return None
-    prefix = f'https://github.com/{APP_REPOSITORY}/releases/download/'
-    if not offer['url'].startswith(prefix) or not re.fullmatch(
-            r'[0-9A-Za-z.-]+/' + re.escape(name), offer['url'][len(prefix):]):
+    if _APP_ASSET.fullmatch(name):
+        repository = APP_REPOSITORY
+    elif _PLUGIN_ASSET.fullmatch(name):
+        repository = PLUGIN_REPOSITORY
+    else:
+        return None
+    prefix = f'https://github.com/{repository}/releases/download/'
+    url = offer.get('url')
+    if not isinstance(url, str) or not url.startswith(prefix) or not re.fullmatch(
+            r'[0-9A-Za-z.-]+/' + re.escape(name), url[len(prefix):]):
         return None
     return 'https://ddmonitor.top/dl/' + name
 
