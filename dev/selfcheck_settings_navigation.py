@@ -361,7 +361,7 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertTrue(self.navigation.collapsed)
 
     def test_category_links_search_and_audio_edits(self):
-        from ddm.settings_navigation import LINKS
+        from ddm.settings_navigation import LINKS, SettingsLinkButton
         from ddm.ui import ActionButton
         dialog = self.dialog
         dialog.auto_save.start()
@@ -373,6 +373,7 @@ class SettingsNavigationTests(unittest.TestCase):
                 page = dialog.general_page if source == 'general' else dialog.stack.currentWidget()
                 section = page.sections.section(card)
                 button = section.findChild(ActionButton, 'SettingsRelatedAction')
+                self.assertIsInstance(button, SettingsLinkButton)
                 title = next(item for item in section.findChildren(QLabel) if item.buddy() is button)
                 action = '管理菜单' if destination == 'tray' else '前往' + dialog.PAGES[PAGE_INDEX[destination]][1]
                 self.assertEqual(title.text(), caption)
@@ -390,6 +391,7 @@ class SettingsNavigationTests(unittest.TestCase):
                     self.assertEqual(button.geometry().right(), divider.geometry().right())
                     self.assertTrue(section.rect().contains(button.geometry()))
                     self.assertGreaterEqual(button.width(), button.sizeHint().width())
+                    self.assertGreaterEqual(button.width() - button.fontMetrics().horizontalAdvance(action), 56)
                 button.click()
                 APP.processEvents()
                 self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX[destination])
