@@ -427,6 +427,8 @@ class SettingsNavigationTests(unittest.TestCase):
             self.assertEqual(search.results.rowCount(), 1)
             self.assertIn('数据与存储 › 设置与关注备份', search.results.item(0).text())
         self.assertFalse(self.dialog._loaded_pages)
+        search.setText('剪贴板')
+        self.assertIn('常规 › 直播快照', search.results.item(0).text())
         search.setText('截图保存目录')
         self.assertEqual(search.results.rowCount(), 1)
         self.assertIn('数据与存储 › 直播快照', search.results.item(0).text())

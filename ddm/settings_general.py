@@ -170,6 +170,8 @@ class GeneralSettingsPage(QWidget):
         ("fullscreen_solo_audio", "全屏时独享声音"),
         ("volume_normalization", "音量均衡（减小直播间音量差异）"),
         ("keep_screen_awake", "防熄屏"),
+        ("screenshot_clipboard", "自动复制到剪贴板"),
+        ("screenshot_save_file", "同时保存到文件"),
         ("sidebar_auto_compact", "自动切换紧凑列表"),
         ("sidebar_compact_background", "紧凑关注卡片显示背景图（Banner／封面）"),
         ("preview_on_hover", "关注栏直播预览"),
@@ -279,6 +281,11 @@ class GeneralSettingsPage(QWidget):
                 box.setToolTip(tip)
                 title.setToolTip(tip)
             self._checks[key] = box
+            if key == 'screenshot_save_file':
+                self._snapshot_file_label = title
+                copying = self._checks['screenshot_clipboard']
+                copying.toggled.connect(self._sync_snapshot_file)
+                self._sync_snapshot_file(copying.isChecked())
             if key == "sidebar_platform_logos":
                 # Retain the saved master value and insertion anchor for plugin controls.
                 box.hide()
@@ -369,6 +376,7 @@ class GeneralSettingsPage(QWidget):
         self.wheel = VolumeWheelSettings(settings)
         self.sections = section_grid(grid, (
             ('viewing', 'B 站直播', range(viewing_row, viewing_row + 5), False),
+            ('snapshot', '直播快照', (rows['screenshot_clipboard'], rows['screenshot_save_file']), False),
             ('entry_quality', '直播起播画质', quality_rows, False),
             ('playback', '默认声音', (rows['default_muted'], volume_row, rows['fullscreen_solo_audio']), False),
             ('codecs', '播放与解码', (volume_row + 1, rows['bili_live_catchup']), False),
@@ -444,6 +452,13 @@ class GeneralSettingsPage(QWidget):
         self.following.section('preview').grid.addWidget(self.bilibili_logo, 2, 0, 1, 2)
         self.contributions.collect()
 
+    def _sync_snapshot_file(self, copying):
+        save = self._checks['screenshot_save_file']
+        if not copying:
+            save.setChecked(True)
+        self._snapshot_file_label.setEnabled(copying)
+        save.setEnabled(copying)
+
     def _add_bili_viewing_controls(self, grid, row, settings, streamer_rooms):
         from .settings_viewing import ViewingOptions
         viewing_label = QLabel('B站亲密度任务')
@@ -505,7 +520,7 @@ class GeneralSettingsPage(QWidget):
         if category in (None, 'general'):
             self.interface.reset()
             self.window_options.reset()
-            reset_checks('keep_screen_awake')
+            reset_checks('keep_screen_awake', 'screenshot_clipboard', 'screenshot_save_file')
             self.bili_viewing_report.setChecked(defaults['bili_viewing_report'])
             self.bili_viewing_scope.setValue(defaults['bili_viewing_scope'])
             self.bili_viewing_stop_at_limit.setChecked(defaults['bili_viewing_stop_at_limit'])

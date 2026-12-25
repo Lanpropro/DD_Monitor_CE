@@ -39,7 +39,8 @@ ICONS = {
 
 # Targets use the same page, section and accessible label as settings search.
 LINKS = {
-    'general': [('close', '托盘菜单', 'tray', '托盘菜单', '布局示意')],
+    'general': [('close', '托盘菜单', 'tray', '托盘菜单', '布局示意'),
+                ('snapshot', '截图保存目录', 'storage', '直播快照', '截图保存目录')],
     'playback': [
         ('entry_quality', '单个主播起播画质', 'streamer_defaults', '已配置的主播', '默认播放画质'),
         ('playback', '交换时声音跟随', 'wall', '格子交换', '交换时声音跟随主播'),
