@@ -790,6 +790,7 @@ class BlockingTests(unittest.TestCase):
             page = dialog.danmaku_page
             editor = page.bili_levels
             blocking = page.sections.section('blocking')
+            focus = page.sections.section('focus')
             following = page.sections.section('sc_placement')
 
             def check_height():
@@ -797,8 +798,9 @@ class BlockingTests(unittest.TestCase):
                 editor_bottom = editor.mapTo(blocking, QPoint(0, editor.height())).y()
                 self.assertEqual(blocking.height() - editor_bottom,
                                  blocking.layout().contentsMargins().bottom())
-                self.assertEqual(following.y() - blocking.geometry().bottom() - 1,
-                                 page.sections.grid.verticalSpacing())
+                for upper, lower in ((blocking, focus), (focus, following)):
+                    self.assertEqual(lower.y() - upper.geometry().bottom() - 1,
+                                     page.sections.grid.verticalSpacing())
                 return blocking.height(), page.scroll.verticalScrollBar().maximum()
 
             for width, height in ((1240, 805), (760, 890)):
