@@ -184,12 +184,16 @@ class PluginPackages:
         for folder in sorted(set(os.listdir(root)) | pending):
             removing = folder in pending
             location = root / folder
-            if removing and not location.is_dir():
-                location = root / '.uninstall' / folder / 'package'
-            if not removing and folder in getattr(host, '_replaced_plugins', ()):
-                continue
             if not removing and (folder.startswith((".", "_")) or folder in RETIRED_BUNDLED_PLUGINS
-                                 or not (location / 'plugin.py').is_file()):
+                                 or folder in getattr(host, '_replaced_plugins', ())):
+                continue
+            try:
+                if removing and not location.is_dir():
+                    location = root / '.uninstall' / folder / 'package'
+                if not removing and not (location / 'plugin.py').is_file():
+                    continue
+            except OSError:
+                # Match the loader's per-plugin isolation when refreshing the catalog.
                 continue
             if not removing and folder in RENAMED_PLUGINS and os.path.isfile(os.path.join(
                     host.plugins_dir, RENAMED_PLUGINS[folder], "plugin.py")):
