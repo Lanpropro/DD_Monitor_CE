@@ -3,39 +3,45 @@ import re
 
 from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QSpinBox, QVBoxLayout, QWidget)
 
 from .danmaku_focus import ROLES, active_rule, normalize, normalize_settings
 from .image_workers import ChatImageRequests
 from .super_chat_avatar import paint_sc_avatar
 from .danmaku_level_filter import MAX_LEVEL, identity
 from .settings_layout import SettingsColumns, SettingsSection
-from .ui import ActionButton, SelectControl, StepperControl
+from .settings_streamer_picker import StreamerPicker
+from .ui import ActionButton, ElidedLabel, SegmentedControl, StepperControl, ToggleSwitch
 
 
 class FocusSettings(SettingsSection):
     changed = Signal()
+    layoutChanged = Signal()
 
     def __init__(self, value, rooms):
-        super().__init__('特看筛选')
-        self._rooms = {str(k): v.get('name') or str(k) for k, v in (rooms or {}).items() if identity(k)}
-        self.scope = SelectControl()
+        switch = ToggleSwitch('启用特看')
+        super().__init__('特看筛选', heading_action=switch)
+        self.enabled_switch = switch
+        self._loading = False
+        self._rooms = {rid: {**room, 'name': room.get('name') or rid, 'platform': 'B 站', 'followed': True}
+                       for key, room in (rooms or {}).items()
+                       if (rid := identity(key)) and room.get('followed', True)}
+        self.scope = SegmentedControl((('global', '共用规则'), ('room', '按主播设置')), 'global')
         self.scope.setAccessibleName('特看规则范围')
-        self.scope.setMinimumWidth(130)
-        self.scope.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.grid.addWidget(self.scope, 0, 0, 1, 2, Qt.AlignLeft)
+        self.picker = None
+        self.room_id = ''
+        self.room_name = ElidedLabel()
         self.independent = QCheckBox('启用独立规则')
-        choose = ActionButton('指定房间')
-        choose.setAutoDefault(False)
-        choose.clicked.connect(self._choose_room)
-        header = QHBoxLayout()
-        header.addWidget(self.scope, 1)
-        header.addWidget(choose)
-        header.addWidget(self.independent)
-        self.grid.addLayout(header, 0, 0, 1, 2)
+        row = QHBoxLayout()
+        row.addWidget(self.room_name, 1)
+        row.addWidget(self.independent)
+        self.grid.addLayout(row, 2, 0, 1, 2)
 
-        columns = SettingsColumns(respect_preference=False)
-        self.grid.addWidget(columns, 1, 0, 1, 2)
+        columns = self.columns = SettingsColumns(respect_preference=False)
+        self.grid.addWidget(columns, 3, 0, 1, 2)
+        columns.columnCountChanged.connect(self.layoutChanged)
         self.conditions = QWidget()
         left = QGridLayout(self.conditions)
         left.setContentsMargins(0, 0, 0, 0)
@@ -99,8 +105,9 @@ class FocusSettings(SettingsSection):
         right.addLayout(manual)
         columns.add_section('users', self.people)
         self.hint = QLabel(objectName='SettingsHint', wordWrap=True)
-        self.grid.addWidget(self.hint, 2, 0, 1, 2)
-        self.scope.currentIndexChanged.connect(self._load)
+        self.grid.addWidget(self.hint, 4, 0, 1, 2)
+        self.enabled_switch.toggled.connect(self._toggle_enabled)
+        self.scope.valueChanged.connect(self._load)
         self.independent.toggled.connect(self._toggle_independent)
         self.set_rules(value)
 
@@ -109,40 +116,58 @@ class FocusSettings(SettingsSection):
 
     def set_rules(self, value):
         self.rules = normalize_settings(value)
-        current = self.scope.currentData()
-        with QSignalBlocker(self.scope):
-            self.scope.clear()
-            self.scope.addItem('共用规则', '')
-            for rid in dict.fromkeys([*self.rules['rooms'], *self._rooms]):
-                self._append_room(rid)
-            self.scope.setCurrentIndex(max(0, self.scope.findData(current)))
+        with QSignalBlocker(self.enabled_switch):
+            self.enabled_switch.setChecked(self.rules['enabled'])
         self._load()
 
-    def _append_room(self, rid):
-        name = self._rooms.get(rid)
-        self.scope.addItem(f'{name} · {rid}' if name and name != rid else f'房间 {rid}', rid)
+    def _toggle_enabled(self, enabled):
+        self.rules['enabled'] = enabled
+        self._load()
+        self.changed.emit()
 
-    def _choose_room(self):
-        text, ok = QInputDialog.getText(self, '指定房间', 'B 站直播间号')
-        if not ok:
-            return
-        rid = identity(text.strip())
-        if not rid:
-            self.hint.setText('请输入有效的数字房间号。')
-            return
-        if self.scope.findData(rid) < 0:
-            self._append_room(rid)
-        self.scope.setCurrentIndex(self.scope.findData(rid))
+    def _select_room(self, rid):
+        self.room_id = rid
+        self._load()
+
+    def _selected_room(self):
+        return self.room_id if self.scope.value() == 'room' else ''
 
     def _load(self):
-        rid = self.scope.currentData()
+        enabled = self.rules['enabled']
+        picking = enabled and self.scope.value() == 'room'
+        self.scope.setVisible(enabled)
+        if picking and self.picker is None:
+            self.picker = StreamerPicker(self._rooms)
+            self.picker.selected.connect(self._select_room)
+            self.picker.search.returnPressed.connect(self.picker.select_first)
+            self.picker.search.textChanged.connect(self._clear_room)
+            self.picker.live_only.toggled.connect(self._clear_room)
+            self.grid.addWidget(self.picker, 1, 0, 1, 2)
+        if self.picker is not None:
+            self.picker.setVisible(picking)
+        rid = self._selected_room()
         row = active_rule(self.rules, rid)
         inherited = bool(rid) and row is self.rules['global']
+        self.room_name.setVisible(picking and bool(rid))
+        if rid:
+            self.room_name.setText(f"{self._rooms[rid]['name']} · {rid}")
         with QSignalBlocker(self.independent):
-            self.independent.setVisible(bool(rid))
+            self.independent.setVisible(picking and bool(rid))
             self.independent.setChecked(bool(rid) and not inherited)
-        self.conditions.setEnabled(not inherited)
-        self.people.setEnabled(not inherited)
+        editing = enabled and (not picking or (bool(rid) and not inherited))
+        self.columns.setVisible(editing)
+        self.columns.setEnabled(editing)
+        self.avatars.cancel()
+        self.layoutChanged.emit()
+        if not enabled:
+            self.hint.setText('开启后，点击弹幕栏 SC 旁的图标查看特看弹幕。关闭时保留规则和名单。')
+            return
+        if picking and not rid:
+            self.hint.setText('从左侧关注栏的 B 站主播中选择一位，查看或调整其独立规则。')
+            return
+        if inherited:
+            self.hint.setText('这位主播目前使用共用规则。启用独立规则后，只按下方条件筛选。')
+            return
         for key, check in self.roles.items():
             with QSignalBlocker(check):
                 check.setChecked(key in row['roles'])
@@ -151,7 +176,6 @@ class FocusSettings(SettingsSection):
             spin.setValue(row[key])
         self._loading = False
         self.uid.clear()
-        self.avatars.cancel()
         with QSignalBlocker(self.users):
             self.users.clear()
             for uid, user in row['users'].items():
@@ -164,12 +188,13 @@ class FocusSettings(SettingsSection):
                     self.avatars.request(user['face'])
                 item.setCheckState(Qt.Checked if user['enabled'] else Qt.Unchecked)
         self._selection_changed()
-        if inherited:
-            self.hint.setText('当前使用共用规则。勾选「启用独立规则」后，此房间只按自己的条件筛选。')
-        elif rid:
+        if rid:
             self.hint.setText('此房间只使用独立规则，不叠加共用条件。切回共用后会保留此处的设置。')
         else:
             self.hint.setText('未启用独立规则的房间使用这套条件，满足任一项即可显示。点击弹幕可直接加入特看。')
+
+    def _clear_room(self):
+        self._select_room('')
 
     def _set_avatar(self, item, name, pixmap):
         ratio = self.devicePixelRatioF()
@@ -192,7 +217,7 @@ class FocusSettings(SettingsSection):
                     self._set_avatar(item, user['name'], QPixmap.fromImage(image))
 
     def _toggle_independent(self, enabled):
-        rid = self.scope.currentData()
+        rid = self._selected_room()
         if not enabled:
             self.rules['rooms'][rid]['enabled'] = False
         else:
@@ -202,7 +227,7 @@ class FocusSettings(SettingsSection):
         self.changed.emit()
 
     def _row(self):
-        return active_rule(self.rules, self.scope.currentData())
+        return active_rule(self.rules, self._selected_room())
 
     def _edit(self):
         if self._loading:

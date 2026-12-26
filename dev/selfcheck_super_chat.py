@@ -184,6 +184,9 @@ def check_focus_drawer(app):
     panel.show()
     try:
         app.processEvents()
+        assert drawer.trigger.isHidden() and not drawer.trigger.isEnabled()
+        drawer.configure({'enabled': True})
+        app.processEvents()
         assert sc.trigger.geometry().right() < drawer.trigger.x() and not drawer.trigger.icon().isNull()
         with patch.object(drawer, '_refresh_surface') as focus_style, patch.object(sc, '_refresh_surface') as sc_style:
             with patch.object(panel, '_closing', True, create=True):
@@ -201,8 +204,16 @@ def check_focus_drawer(app):
         assert drawer.opened and not sc.opened and len(drawer.entries) == 1
         assert panel.body.toPlainText() == original and '普通' not in drawer.feed.toPlainText()
         assert drawer.feed.toPlainText() == '主播甲：开播'
-        editor = FocusSettings({}, {'123': {}, '456': {}})
-        editor.scope.setCurrentIndex(2)
+        editor = FocusSettings({}, {'123': {'name': '甲'}, '456': {'name': '乙', 'live': True},
+                                    '789': {'name': '未关注', 'followed': False}, 'other:1': {'name': '其他平台'}})
+        assert not editor.enabled_switch.isChecked() and editor.scope.isHidden()
+        editor.enabled_switch.click()
+        editor.scope.setValue('room')
+        assert {card.room_id for _, cards in editor.picker.groups for card in cards} == {'123', '456'}
+        editor.picker.live_only.click()
+        editor.picker.search.setText('乙')
+        editor.picker.select_first()
+        assert editor.room_id == '456' and editor.columns.isHidden()
         assert not editor.independent.isChecked() and not editor.uid.isEnabled()
         editor.independent.setChecked(True)
         assert not any(check.isChecked() for check in editor.roles.values())
@@ -231,7 +242,14 @@ def check_focus_drawer(app):
         assert editor.levels['glory'].value() == 30
         drawer.configure(editor.values())
         assert '客房主播' not in drawer.feed.toPlainText() and '指定' in drawer.feed.toPlainText()
+        editor.enabled_switch.click()
+        drawer.configure(editor.values())
+        assert not drawer.opened and drawer.trigger.isHidden() and not drawer.entries
+        assert not drawer.feed.toPlainText() and '指定' in panel.body.toPlainText()
+        editor.enabled_switch.click()
+        assert editor.values()['rooms']['456']['users']['8']['enabled']
         drawer.configure(restored)
+        drawer.trigger.click()
         editor.deleteLater()
         panel.filter_events(lambda e: e['room_id'] != '456')
         assert drawer.feed.toPlainText().endswith('开播')

@@ -87,6 +87,8 @@ class FocusDrawer(PanelDrawer):
         rules = normalize_settings(value)
         if self.rules != rules:
             self.rules = rules
+            self._sync_trigger()
+            self.panel._layout_header()
             if self.opened:
                 self._render()
 
@@ -99,10 +101,11 @@ class FocusDrawer(PanelDrawer):
                 self._render()
 
     def _sync_trigger(self):
-        if self.opened and not self.sources:
+        available = self.rules['enabled'] and bool(self.sources)
+        if self.opened and not available:
             self.toggle()
-        self.trigger.setVisible(bool(self.sources))
-        self.trigger.setEnabled(self._max_height() >= 76 or self.opened)
+        self.trigger.setVisible(available)
+        self.trigger.setEnabled(available and (self._max_height() >= 76 or self.opened))
         action = '收起' if self.opened else '展开'
         self.trigger.setAccessibleName(action + '特看弹幕抽屉')
         self.trigger.setToolTip(action + '特看弹幕，按身份、UID 或等级筛选。点击或向下拖动。')

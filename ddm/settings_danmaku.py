@@ -465,11 +465,15 @@ class DanmakuSettingsPage(QWidget):
             lambda card: QTimer.singleShot(0, card, lambda: self.scroll.ensureWidgetVisible(card, 0, 12)))
         self.focus_rules = FocusSettings(settings.get(FOCUS_SETTING), streamer_rooms)
         self.sections.add_section('focus', self.focus_rules, wide=True)
+        self.focus_rules.layoutChanged.connect(self._refresh_focus_layout, Qt.QueuedConnection)
         self.sections.add_section('sc_placement', placement, wide=True)
         self.sections.add_section('sc_drawer', self._create_sc_drawer_section(settings))
         self.sections.add_section('sc_duration', self._create_sc_duration_section(settings))
         self.sections._arrange()
         layout.addStretch(1)
+
+    def _refresh_focus_layout(self):
+        self.sections.refresh_section('focus')
 
     def _refresh_video_curve_layout(self):
         # The outer grid can retain the card height from before its contents reflowed.

@@ -152,6 +152,8 @@ def _prepare_focus(menu, blocker, event, room_id):
         return
     uid = identity(event.get('uid'))
     rules = normalize_settings(blocker.host.settings.get(SETTING))
+    if not rules['enabled']:
+        return
     row = active_rule(rules, rid)
     added = row['users'].get(uid, {}).get('enabled')
     menu.command_actions.append(menu.focus_action)
@@ -174,6 +176,8 @@ def _add_focus(host, event, room_id, parent, position):
     if host._closing or not uid:
         return
     current = normalize_settings(host.settings.get(SETTING))
+    if not current['enabled']:
+        return
     users = active_rule(current, identity(room_id))['users']
     user = users.setdefault(uid, {'name': ''})
     user.update(name=str(event.get('uname') or user['name']), enabled=True)

@@ -58,7 +58,8 @@ def normalize_settings(value):
             saved[rid] = normalize(row)
             if row.get('enabled') is False:
                 saved[rid]['enabled'] = False
-    return {'global': normalize(value.get('global')), 'rooms': saved}
+    return {'enabled': value.get('enabled') is True,
+            'global': normalize(value.get('global')), 'rooms': saved}
 
 
 def matches(event, rules):
