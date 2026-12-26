@@ -2,7 +2,7 @@
 import weakref
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QVariantAnimation
-from PySide6.QtGui import QFont, QPainter, QPen
+from PySide6.QtGui import QFont, QPainter, QPainterPath, QPen
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListWidget,
                               QListWidgetItem, QPushButton, QStyle, QStyleOptionViewItem, QStyledItemDelegate, QVBoxLayout, QWidget)
@@ -12,6 +12,7 @@ from .corner_geometry import continuous_path
 from .settings_pages import PAGE_INDEX, SETTINGS_PAGES
 from .settings_search import SettingsSearch
 from .sidebar_navigation import NavigationButton, PATHS
+from .ui import ActionButton
 
 
 GROUPS = ((0, PAGE_INDEX['playback'], '基础偏好'),
@@ -39,7 +40,8 @@ ICONS = {
 
 # Targets use the same page, section and accessible label as settings search.
 LINKS = {
-    'general': [('close', '托盘菜单', 'tray', '托盘菜单', '布局示意')],
+    'general': [('close', '托盘菜单', 'tray', '托盘菜单', '布局示意'),
+                ('snapshot', '截图保存目录', 'storage', '直播快照', '截图保存目录')],
     'playback': [
         ('entry_quality', '单个主播起播画质', 'streamer_defaults', '已配置的主播', '默认播放画质'),
         ('playback', '交换时声音跟随', 'wall', '格子交换', '交换时声音跟随主播'),
@@ -52,8 +54,28 @@ LINKS = {
 }
 
 
+class SettingsLinkButton(ActionButton):
+    """Keep the navigation mark separate from the searchable button text."""
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        hint.setWidth(max(hint.width(), self.fontMetrics().horizontalAdvance(self.text()) + 56))
+        return hint
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(self.palette().buttonText().color(), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        x, y = self.width() - 16, self.height() / 2
+        arrow = QPainterPath()
+        arrow.moveTo(x - 2, y - 4)
+        arrow.lineTo(x + 2, y)
+        arrow.lineTo(x - 2, y + 4)
+        painter.drawPath(arrow)
+
+
 def add_setting_links(key, page, requested):
-    from .ui import ActionButton
     for source, text, target, section, label in LINKS.get(key, ()):
         card = page.sections.section(source)
         divider = QFrame(card)
@@ -64,7 +86,7 @@ def add_setting_links(key, page, requested):
         caption = QLabel(text, card)
         caption.setWordWrap(True)
         action = '管理菜单' if target == 'tray' else '前往' + SETTINGS_PAGES[PAGE_INDEX[target]][1]
-        button = ActionButton(action, card)
+        button = SettingsLinkButton(action, card)
         button.setObjectName('SettingsRelatedAction')
         button.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         button.setAccessibleName(f'{text}，{action}')
