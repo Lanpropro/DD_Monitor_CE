@@ -946,7 +946,6 @@ class PaneDanmaku:
         if panel in self.floating:
             menu = QMenu(panel)
             menu.addAction('关闭弹幕浮窗', lambda: self.return_floating(panel))
-            panel.add_focus_at(menu, point)
             menu.exec(point)
             menu.deleteLater()
         elif (cell := self.cell_at(panel, point)) is not None:
@@ -1010,10 +1009,6 @@ class PaneDanmaku:
 
     def open_menu(self, cell, point):
         menu = self.create_menu(cell)
-        # Merged panes share the leader's document, but layout actions target the clicked cell.
-        leader = next((key for key, cells in self.groups.items() if cell in cells), cell)
-        if leader in self.panels:
-            self.panels[leader].add_focus_at(menu, point)
         if not menu.isEmpty():
             menu.exec(point)
         menu.deleteLater()

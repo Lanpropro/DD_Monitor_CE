@@ -6,11 +6,12 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QTextDocument
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QFrame, QSizePolicy, QTextBrowser
+from PySide6.QtWidgets import QFrame, QSizePolicy
 
 from . import theme
 from .danmaku_drawer import PanelDrawer
-from .danmaku_focus import matches, normalize_settings
+from .danmaku_focus import active_rule, matches, normalize_settings
+from .danmaku_widgets import DanmakuTextBrowser
 from .super_chat_layout import readable_text_color
 from .ui.labels import ElidedLabel
 
@@ -26,20 +27,7 @@ def _focus_icon(color):
     return QIcon(pixmap)
 
 
-class _Feed(QTextBrowser):
-    def contextMenuEvent(self, event):
-        from .danmaku_actions import add_focus_action
-        from .danmaku_widgets import chat_text_menu
-        menu = chat_text_menu(self, event.pos())
-        drawer = self.parentWidget()
-        block = self.cursorForPosition(event.pos()).block()
-        rect = self.document().documentLayout().blockBoundingRect(block)
-        if (0 <= block.blockNumber() < len(drawer.entries)
-                and rect.contains(event.pos().x(), event.pos().y() + self.verticalScrollBar().value())):
-            add_focus_action(menu, drawer.panel, drawer.entries[block.blockNumber()])
-        menu.exec(event.globalPos())
-        menu.deleteLater()
-
+class _Feed(DanmakuTextBrowser):
     def loadResource(self, kind, url):
         if kind == QTextDocument.ImageResource:
             return self.parentWidget().panel.body.document().resource(kind, url)
@@ -62,6 +50,7 @@ class FocusDrawer(PanelDrawer):
         self.summary.setContentsMargins(10, 6, 8, 0)
         self.layout().insertWidget(0, self.summary)
         self.feed = _Feed(self)
+        self.feed.messageClicked.connect(self._message_clicked)
         self.feed.setFrameShape(QFrame.NoFrame)
         self.feed.setOpenLinks(False)
         self.feed.setAccessibleName('特看弹幕，最新消息在底部')
@@ -71,6 +60,14 @@ class FocusDrawer(PanelDrawer):
         self.layout().insertWidget(1, self.feed, 1)
         self.modeChanged.connect(self._mode_changed)
         self._refresh_style()
+
+    def _message_clicked(self, index, position):
+        if 0 <= index < len(self.entries):
+            entry = self.entries[index]
+            for offset, item in enumerate(self.panel._blocks):
+                if item is entry:
+                    self.panel._message_clicked(offset, position)
+                    break
 
     def _refresh_style(self):
         super()._refresh_style()
@@ -123,7 +120,7 @@ class FocusDrawer(PanelDrawer):
     def _match(self, entry):
         rid = str(entry['room_id'])
         if rid in self.sources:
-            return matches(entry, self.rules['rooms'].get(rid, self.rules['global']))
+            return matches(entry, active_rule(self.rules, rid))
         return False
 
     def refresh(self):

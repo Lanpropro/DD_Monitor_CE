@@ -1,9 +1,29 @@
 """Local Bilibili focus rules, evaluated only on visible, unblocked chat history."""
+from urllib.parse import urlsplit
+
 from .danmaku_level_filter import MAX_LEVEL, identity, level_number, medal_belongs_here
 
 SETTING = 'bili_danmaku_focus'
 ROLES = {'anchor': '主播', 'admin': '房管', 'captain': '舰长', 'admiral': '提督', 'governor': '总督'}
 GUARDS = {1: 'governor', 2: 'admiral', 3: 'captain'}
+
+
+def avatar_url(value):
+    if not isinstance(value, str):
+        return ''
+    url = 'https:' + value if value.startswith('//') else value
+    if url.startswith('http://'):
+        url = 'https://' + url[7:]
+    try:
+        host = urlsplit(url).hostname or ''
+    except ValueError:
+        return ''
+    return url if url.startswith('https://') and (host == 'hdslb.com' or host.endswith('.hdslb.com')) else ''
+
+
+def active_rule(settings, rid):
+    room = settings['rooms'].get(rid)
+    return room if room and room.get('enabled', True) else settings['global']
 
 
 def normalize(value):
@@ -19,6 +39,8 @@ def normalize(value):
         for key, item in saved.items():
             if (uid := identity(key)) and isinstance(item, dict):
                 users[uid] = {'name': str(item.get('name') or ''), 'enabled': item.get('enabled') is not False}
+                if face := avatar_url(item.get('face')):
+                    users[uid]['face'] = face
     rules = {'roles': [key for key in ROLES if not isinstance(roles, list) or key in roles], 'users': users}
     for key in ('medal', 'glory'):
         level = level_number(value.get(key))
@@ -30,9 +52,13 @@ def normalize_settings(value):
     value = value if isinstance(value, dict) else {}
     rooms = value.get('rooms')
     rooms = rooms if isinstance(rooms, dict) else {}
-    return {'global': normalize(value.get('global')),
-            'rooms': {rid: normalize(row) for rid, row in rooms.items()
-                      if identity(rid) == rid and rid and isinstance(row, dict)}}
+    saved = {}
+    for rid, row in rooms.items():
+        if rid and identity(rid) == rid and isinstance(row, dict):
+            saved[rid] = normalize(row)
+            if row.get('enabled') is False:
+                saved[rid]['enabled'] = False
+    return {'global': normalize(value.get('global')), 'rooms': saved}
 
 
 def matches(event, rules):

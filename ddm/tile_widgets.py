@@ -947,11 +947,6 @@ class Tile(QFrame):
         float_position = position if self.property('fullscreen') and event.reason() == QContextMenuEvent.Mouse else None
         menu = self.build_menu(float_position=float_position)
         try:
-            if event.reason() == QContextMenuEvent.Mouse and self.video_danmaku.isVisible():
-                comment = self.video_danmaku.comment_at(self.video_danmaku.mapFromGlobal(position))
-                if comment is not None:
-                    from .danmaku_actions import add_focus_action
-                    add_focus_action(menu, self, comment.event)
             menu.exec(position)
         finally:
             menu.deleteLater()

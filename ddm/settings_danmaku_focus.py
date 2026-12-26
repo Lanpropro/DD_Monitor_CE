@@ -1,11 +1,14 @@
 """Bilibili focus drawer rules edited inside the danmaku settings page."""
 import re
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
-from .danmaku_focus import ROLES, normalize, normalize_settings
+from .danmaku_focus import ROLES, active_rule, normalize, normalize_settings
+from .image_workers import ChatImageRequests
+from .super_chat_avatar import paint_sc_avatar
 from .danmaku_level_filter import MAX_LEVEL, identity
 from .settings_layout import SettingsColumns, SettingsSection
 from .ui import ActionButton, SelectControl, StepperControl
@@ -21,14 +24,14 @@ class FocusSettings(SettingsSection):
         self.scope.setAccessibleName('特看规则范围')
         self.scope.setMinimumWidth(130)
         self.scope.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.inherit = QCheckBox('沿用共用规则')
+        self.independent = QCheckBox('启用独立规则')
         choose = ActionButton('指定房间')
         choose.setAutoDefault(False)
         choose.clicked.connect(self._choose_room)
         header = QHBoxLayout()
         header.addWidget(self.scope, 1)
         header.addWidget(choose)
-        header.addWidget(self.inherit)
+        header.addWidget(self.independent)
         self.grid.addLayout(header, 0, 0, 1, 2)
 
         columns = SettingsColumns(respect_preference=False)
@@ -72,6 +75,8 @@ class FocusSettings(SettingsSection):
         title.addWidget(self.remove)
         right.addLayout(title)
         self.users = QListWidget(objectName='BlockedUsersList')
+        self.avatars = ChatImageRequests(self, 'sc-avatars', self._avatar_loaded)
+        self.users.setIconSize(QSize(24, 24))
         self.users.setAccessibleName('特定用户')
         self.users.setProperty('settingsWheelLocal', True)
         self.users.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -96,7 +101,7 @@ class FocusSettings(SettingsSection):
         self.hint = QLabel(objectName='SettingsHint', wordWrap=True)
         self.grid.addWidget(self.hint, 2, 0, 1, 2)
         self.scope.currentIndexChanged.connect(self._load)
-        self.inherit.toggled.connect(self._toggle_inherit)
+        self.independent.toggled.connect(self._toggle_independent)
         self.set_rules(value)
 
     def values(self):
@@ -131,11 +136,11 @@ class FocusSettings(SettingsSection):
 
     def _load(self):
         rid = self.scope.currentData()
-        row = self.rules['rooms'].get(rid, self.rules['global'])
-        inherited = bool(rid) and rid not in self.rules['rooms']
-        with QSignalBlocker(self.inherit):
-            self.inherit.setEnabled(bool(rid))
-            self.inherit.setChecked(inherited)
+        row = active_rule(self.rules, rid)
+        inherited = bool(rid) and row is self.rules['global']
+        with QSignalBlocker(self.independent):
+            self.independent.setVisible(bool(rid))
+            self.independent.setChecked(bool(rid) and not inherited)
         self.conditions.setEnabled(not inherited)
         self.people.setEnabled(not inherited)
         for key, check in self.roles.items():
@@ -146,6 +151,7 @@ class FocusSettings(SettingsSection):
             spin.setValue(row[key])
         self._loading = False
         self.uid.clear()
+        self.avatars.cancel()
         with QSignalBlocker(self.users):
             self.users.clear()
             for uid, user in row['users'].items():
@@ -153,22 +159,50 @@ class FocusSettings(SettingsSection):
                 item = QListWidgetItem((name + '  ·  ' if name else '') + 'UID ' + uid, self.users)
                 item.setData(Qt.UserRole, uid)
                 item.setToolTip(item.text())
+                self._set_avatar(item, name, None)
+                if user.get('face'):
+                    self.avatars.request(user['face'])
                 item.setCheckState(Qt.Checked if user['enabled'] else Qt.Unchecked)
         self._selection_changed()
-        self.hint.setText('取消「沿用共用规则」即可单独设置此房间。' if inherited else
-                          '符合任一条件的弹幕会出现在特看抽屉。右键弹幕可加入特定用户，取消勾选可暂停按 UID 匹配。')
-
-    def _toggle_inherit(self, inherited):
-        rid = self.scope.currentData()
         if inherited:
-            self.rules['rooms'].pop(rid, None)
+            self.hint.setText('当前使用共用规则。勾选「启用独立规则」后，此房间只按自己的条件筛选。')
+        elif rid:
+            self.hint.setText('此房间只使用独立规则，不叠加共用条件。切回共用后会保留此处的设置。')
         else:
-            self.rules['rooms'][rid] = normalize(self.rules['global'])
+            self.hint.setText('未启用独立规则的房间使用这套条件，满足任一项即可显示。点击弹幕可直接加入特看。')
+
+    def _set_avatar(self, item, name, pixmap):
+        ratio = self.devicePixelRatioF()
+        size = round(24 * ratio)
+        icon = QPixmap(size, size)
+        icon.setDevicePixelRatio(ratio)
+        icon.fill(Qt.transparent)
+        painter = QPainter(icon)
+        paint_sc_avatar(painter, QRectF(0, 0, 24, 24), pixmap, name)
+        painter.end()
+        item.setIcon(QIcon(icon))
+
+    def _avatar_loaded(self, url, image):
+        users = self._row()['users']
+        with QSignalBlocker(self.users):
+            for index in range(self.users.count()):
+                item = self.users.item(index)
+                user = users[item.data(Qt.UserRole)]
+                if user.get('face') == url:
+                    self._set_avatar(item, user['name'], QPixmap.fromImage(image))
+
+    def _toggle_independent(self, enabled):
+        rid = self.scope.currentData()
+        if not enabled:
+            self.rules['rooms'][rid]['enabled'] = False
+        else:
+            row = self.rules['rooms'].setdefault(rid, normalize({'roles': []}))
+            row.pop('enabled', None)
         self._load()
         self.changed.emit()
 
     def _row(self):
-        return self.rules['rooms'].get(self.scope.currentData(), self.rules['global'])
+        return active_rule(self.rules, self.scope.currentData())
 
     def _edit(self):
         if self._loading:

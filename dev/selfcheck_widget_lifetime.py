@@ -3,6 +3,7 @@ import gc
 import os
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import weakref
@@ -12,7 +13,6 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QTimer
-from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtWidgets import QApplication, QMenu, QSlider, QWidget
 from ddm import theme
 from ddm.skins import BackgroundLayer
@@ -42,7 +42,7 @@ class WidgetLifetimeTests(unittest.TestCase):
 
     def test_repeated_context_and_quality_menus_release_children(self):
         tile = Tile(dict(room_id='1', uname='Menu fixture', live=False))
-        event = QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint(-10000, -10000))
+        event = SimpleNamespace(globalPos=lambda: QPoint(-10000, -10000))
         before = (len(tile.findChildren(QMenu)), len(tile.findChildren(QSlider)))
         qualities, volumes, callbacks = [], [], []
         tile.qualityChanged.connect(lambda room, quality: qualities.append(quality))
@@ -93,7 +93,7 @@ class WidgetLifetimeTests(unittest.TestCase):
                 raise RuntimeError('Fixture menu failure')
 
         tile = Tile(dict(room_id='1', uname='Menu fixture', live=False))
-        event = QContextMenuEvent(QContextMenuEvent.Mouse, QPoint(), QPoint())
+        event = SimpleNamespace(globalPos=lambda: QPoint())
         before = (len(tile.findChildren(QMenu)), len(tile.findChildren(QSlider)))
         try:
             with patch('ddm.tile_widgets.QMenu', FailedMenu):

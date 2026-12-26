@@ -34,21 +34,6 @@ def _is_running(thread) -> bool:
         return False
 
 
-def chat_text_menu(view, position):
-    menu = QMenu(view)
-    copy_action = menu.addAction("复制", view.copy)
-    copy_action.setShortcut(QKeySequence.Copy)
-    copy_action.setEnabled(view.textCursor().hasSelection())
-    link = view.anchorAt(position)
-    if link:
-        menu.addAction("复制链接地址", lambda: QApplication.clipboard().setText(link))
-    menu.addSeparator()
-    select_action = menu.addAction("全选", view.selectAll)
-    select_action.setShortcut(QKeySequence.SelectAll)
-    select_action.setEnabled(not view.document().isEmpty())
-    return menu
-
-
 class DanmakuTextBrowser(QTextBrowser):
     """能告诉面板“用户正在查看旧弹幕”的文本区。"""
 
@@ -136,9 +121,17 @@ class DanmakuTextBrowser(QTextBrowser):
             self.messageClicked.emit(block.blockNumber(), event.globalPosition().toPoint())
 
     def contextMenuEvent(self, event) -> None:
-        menu = chat_text_menu(self, event.pos())
-        if isinstance(self.parentWidget(), DanmakuPanel):
-            self.parentWidget().add_focus_at(menu, event.globalPos())
+        menu = QMenu(self)
+        copy_action = menu.addAction("复制", self.copy)
+        copy_action.setShortcut(QKeySequence.Copy)
+        copy_action.setEnabled(self.textCursor().hasSelection())
+        link = self.anchorAt(event.pos())
+        if link:
+            menu.addAction("复制链接地址", lambda: QApplication.clipboard().setText(link))
+        menu.addSeparator()
+        select_action = menu.addAction("全选", self.selectAll)
+        select_action.setShortcut(QKeySequence.SelectAll)
+        select_action.setEnabled(not self.document().isEmpty())
         try:
             menu.exec(event.globalPos())
         finally:
@@ -461,14 +454,6 @@ class DanmakuPanel(QFrame):
         kept = [event for event in self._blocks if allowed(event)]
         if len(kept) != len(self._blocks):
             self.document_control.render_all(history=kept)
-
-    def add_focus_at(self, menu, point):
-        from .danmaku_actions import add_focus_action
-        pos = self.body.viewport().mapFromGlobal(point)
-        if self.body.viewport().rect().contains(pos):
-            block = self.body._block_at(QPointF(pos))
-            if block is not None and 0 <= block.blockNumber() < len(self._blocks):
-                add_focus_action(menu, self, self._blocks[block.blockNumber()])
 
     def _message_clicked(self, index, position):
         if not 0 <= index < len(self._blocks):

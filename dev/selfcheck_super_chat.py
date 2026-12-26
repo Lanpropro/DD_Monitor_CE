@@ -152,7 +152,7 @@ def check_drawer_store():
 
 def check_focus_drawer(app):
     from ddm.danmaku import _Handler
-    from ddm.danmaku_focus import matches, normalize
+    from ddm.danmaku_focus import active_rule, avatar_url, matches, normalize
     from ddm.settings_danmaku_focus import FocusSettings
 
     messages = []
@@ -161,6 +161,10 @@ def check_focus_drawer(app):
         handler._on_danmaku(SimpleNamespace(room_id=123, room_owner_uid=42), SimpleNamespace(
             uid=9, uname='用户', msg='无牌', dm_type=0, privilege_type=guard, admin=int(not guard)))
         assert not messages[-1]['medal'] and matches(messages[-1], normalize({'roles': [expected]}))
+    handler._on_danmaku(SimpleNamespace(room_id=123), SimpleNamespace(
+        uid=9, uname='用户', msg='头像', dm_type=0, mode_info={'user': {'base': {'face': '//i0.hdslb.com/face.jpg'}}}))
+    assert avatar_url(messages[-1]['face']) == 'https://i0.hdslb.com/face.jpg'
+    assert not avatar_url('https://hdslb.com.invalid/face.jpg')
     event = dict(kind='danmaku', room_id='123', uid='42', uname='主播甲', text='开播', bili_anchor_uid=42)
     levels = normalize({'roles': [], 'medal': 20, 'glory': 30})
     for owner, level, match in ((42, 20, True), (42, 19, False), (43, 30, False)):
@@ -191,10 +195,10 @@ def check_focus_drawer(app):
         assert drawer.feed.toPlainText() == '主播甲：开播'
         editor = FocusSettings({}, {'123': {}, '456': {}})
         editor.scope.setCurrentIndex(2)
-        assert editor.inherit.isChecked() and not editor.uid.isEnabled()
-        editor.inherit.setChecked(False)
-        for check in editor.roles.values():
-            check.setChecked(False)
+        assert not editor.independent.isChecked() and not editor.uid.isEnabled()
+        editor.independent.setChecked(True)
+        assert not any(check.isChecked() for check in editor.roles.values())
+        assert not editor.users.count()
         editor.uid.setText('not-a-uid')
         editor._add()
         assert not editor.users.count()
@@ -208,10 +212,19 @@ def check_focus_drawer(app):
                           dict(event, uid=8, text='同人别房')])
         assert len(drawer.entries) == 2 and drawer.feed.toPlainText().count('指定') == 1
         assert '客房主播' not in drawer.feed.toPlainText() and '同人别房' not in drawer.feed.toPlainText()
-        editor.inherit.setChecked(True)
+        editor.independent.setChecked(False)
         drawer.configure(editor.values())
-        editor.deleteLater()
         assert '客房主播' in drawer.feed.toPlainText() and '指定' not in drawer.feed.toPlainText()
+        restored = editor.values()
+        assert active_rule(restored, '456') is restored['global']
+        editor.set_rules(restored)
+        editor.independent.setChecked(True)
+        assert list(editor.values()['rooms']['456']['users']) == ['8', '9']
+        assert editor.levels['glory'].value() == 30
+        drawer.configure(editor.values())
+        assert '客房主播' not in drawer.feed.toPlainText() and '指定' in drawer.feed.toPlainText()
+        drawer.configure(restored)
+        editor.deleteLater()
         panel.filter_events(lambda e: e['room_id'] != '456')
         assert drawer.feed.toPlainText().endswith('开播')
         panel.set_max_blocks(20)

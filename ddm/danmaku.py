@@ -370,6 +370,8 @@ class _Handler(_HandlerBase):
                         if isinstance(item, dict) and isinstance(item.get("url"), str)}
         user = mode_info.get('user') if isinstance(mode_info, dict) else None
         user = user if isinstance(user, dict) else {}
+        base = user.get("base")
+        face = base.get("face") if isinstance(base, dict) else None
         medal = _medal_info(message)
         # privilege_type belongs to this room even without a displayed medal.
         guard = level_number(getattr(message, 'privilege_type', None))
@@ -379,6 +381,7 @@ class _Handler(_HandlerBase):
             "kind": "danmaku",
             "uid": str(getattr(message, 'uid', '') or ''),
             "uname": message.uname,
+            "face": face or user.get("face") or "",
             "text": message.msg,
             "dm_type": message.dm_type,
             "emoticon_unique": emoticon.get("emoticon_unique", "") if isinstance(emoticon, dict) else "",

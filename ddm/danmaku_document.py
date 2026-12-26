@@ -104,6 +104,7 @@ class DanmakuDocument:
             "platform": event.get('platform') or '',
             "room_id": event.get('room_id') or '',
             "uname": event.get("uname") or "",
+            "face": event.get("face") or "",
             "text": event.get("text") or "",
             "color": event.get("color") or host.KIND_COLORS.get(
                 event.get("kind") or "danmaku", theme.ACCENT),
