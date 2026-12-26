@@ -185,6 +185,14 @@ def check_focus_drawer(app):
     try:
         app.processEvents()
         assert sc.trigger.geometry().right() < drawer.trigger.x() and not drawer.trigger.icon().isNull()
+        with patch.object(drawer, '_refresh_surface') as focus_style, patch.object(sc, '_refresh_surface') as sc_style:
+            with patch.object(panel, '_closing', True, create=True):
+                theme.signals().changed.emit(theme.mode())
+                focus_style.assert_not_called()
+                sc_style.assert_not_called()
+            theme.signals().changed.emit(theme.mode())
+            focus_style.assert_called_once()
+            sc_style.assert_called_once()
         panel.add_events([event, dict(event, kind='gift'), dict(event, uid=8, text='普通')])
         assert not drawer.entries
         original = panel.body.toPlainText()

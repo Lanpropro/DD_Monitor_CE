@@ -125,7 +125,7 @@ class PanelDrawer(QFrame):
         self._snap.setEndValue(0)
         self._snap.valueChanged.connect(self._set_height)
         self._snap.finished.connect(lambda: self._set_height(0))
-        theme.signals().changed.connect(self._refresh_style)
+        theme.signals().changed.connect(self._theme_changed)
         self.trigger.hide()
         self.hide()
 
@@ -213,6 +213,11 @@ class PanelDrawer(QFrame):
             return
         self._floating_glass = enabled
         self._refresh_surface()
+
+    def _theme_changed(self):
+        # A new window applies its theme before the old one's deferred deletion.
+        if not getattr(self.window(), '_closing', False):
+            self._refresh_style()
 
     def _refresh_style(self):
         selector = self.trigger.objectName()
