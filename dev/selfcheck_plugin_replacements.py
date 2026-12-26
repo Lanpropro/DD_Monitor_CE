@@ -41,6 +41,7 @@ class ReplacementTests(unittest.TestCase):
 
     def test_unreadable_plugin_entry_does_not_abort_loading_other_plugins(self):
         from unittest.mock import patch
+        from ddm.update_offers import plugin_update_offers
         self.make('unreadable', 'raise AssertionError("must not execute")')
         original = Path.is_file
         blocked = self.root / 'unreadable' / 'plugin.py'
@@ -52,6 +53,10 @@ class ReplacementTests(unittest.TestCase):
 
         with patch.object(Path, 'is_file', is_file):
             manager = self.manager(['bundle', 'unreadable'], {'unreadable': {'keep': True}})
+            self.assertEqual([entry['id'] for entry in manager.catalog()], ['bundle'])
+            offer = dict(id='unreadable', version='2.0', available=True)
+            self.assertEqual(plugin_update_offers(manager, [offer]), [])
+        self.assertIn('unreadable', {entry['id'] for entry in manager.catalog()})
         self.assertEqual(set(manager.platforms), {'alpha', 'beta'})
         self.assertIn('Access is denied', dict(manager.skipped)['unreadable'])
         self.assertIn('unreadable', manager.enabled)
