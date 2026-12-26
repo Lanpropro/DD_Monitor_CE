@@ -965,6 +965,28 @@ class BlockingTests(unittest.TestCase):
             page.close()
             page.deleteLater()
 
+    def test_focus_merged_menu_uses_visible_document_but_clicked_layout_cell(self):
+        from PySide6.QtWidgets import QMenu
+
+        panel = self.window.wall.danmaku
+        panel.add_event(dict(kind='danmaku', room_id='233', uid='42', text='合并栏'))
+        APP.processEvents()
+        point = panel.body.viewport().mapToGlobal(panel.body.cursorRect().center())
+        panes = self.window.wall.pane_danmaku
+        commands = []
+
+        class Menu(QMenu):
+            def exec(menu, pos):
+                commands.extend(a.text() for a in menu.actions())
+
+        menu = Menu(panel)
+        menu.addAction('切换为画面')
+        with patch.object(panes, 'groups', {2: (2, 3)}), patch.object(panes, 'panels', {2: panel}), \
+                patch.object(panes, 'create_menu', return_value=menu) as create:
+            panes.open_menu(3, point)
+        create.assert_called_once_with(3)
+        self.assertEqual(commands, ['加入特看', '', '切换为画面'])
+
     def test_focus_rolling_context_only_over_message_and_reactivates_user(self):
         from PySide6.QtGui import QContextMenuEvent
         from PySide6.QtWidgets import QMenu
