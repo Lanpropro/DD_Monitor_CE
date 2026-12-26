@@ -1,7 +1,7 @@
 """画面格右下角的弹幕观看设置，拖动时实时生效。"""
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QElapsedTimer, QEvent, QPoint, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
-from PySide6.QtWidgets import QCheckBox, QFrame, QGridLayout, QLabel, QMenu, QScrollArea, QWidget, QWidgetAction
+from PySide6.QtWidgets import QApplication, QCheckBox, QFrame, QGridLayout, QLabel, QMenu, QScrollArea, QWidget, QWidgetAction
 
 from . import theme
 from .config import DEFAULT_SETTINGS
@@ -10,6 +10,8 @@ from .ui import SettingsSlider, SettingsValueLabel, ActionButton, ColorDialog
 
 
 class VideoDanmakuSettings(QMenu):
+    STYLE_DELAY_MS = 48
+    STYLE_KEYS = ('video_danmaku_size', 'video_danmaku_outline_width')
     settingsChanged = Signal(dict)
     independentChanged = Signal(bool)
     advancedRequested = Signal()
@@ -26,6 +28,7 @@ class VideoDanmakuSettings(QMenu):
         grid.setContentsMargins(14, 12, 14, 12)
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(14)
+        self._last_drag_move = QElapsedTimer()
         self.controls = {}
         self.labels = {}
         self.independent = QCheckBox('独立调整此格弹幕', holder)
@@ -41,6 +44,8 @@ class VideoDanmakuSettings(QMenu):
             slider = SettingsSlider(holder)
             slider.setRange(low, high)
             self.controls[key] = slider
+            if key in self.STYLE_KEYS:
+                slider.installEventFilter(self)
             value_label = SettingsValueLabel()
             self.labels[key] = value_label
             slider.valueChanged.connect(
@@ -77,6 +82,27 @@ class VideoDanmakuSettings(QMenu):
         self.addSeparator()
         self.addAction("更多弹幕设置", self.advancedRequested.emit)
 
+    def eventFilter(self, watched, event):
+        # Outline has just seven stops. The handle can move for many frames
+        # between two valueChanged signals.
+        if event.type() == QEvent.MouseMove and isinstance(watched, SettingsSlider) and watched.isSliderDown():
+            self._last_drag_move.start()
+        return super().eventFilter(watched, event)
+
+    @classmethod
+    def remaining_drag_delay(cls):
+        popup = QApplication.activePopupWidget()
+        if cls.dragging_text_style() and popup._last_drag_move.isValid():
+            return max(0, cls.STYLE_DELAY_MS - popup._last_drag_move.elapsed())
+        return 0
+
+    @classmethod
+    def dragging_text_style(cls):
+        # A global drag also updates overlays whose own menu is closed.
+        popup = QApplication.activePopupWidget()
+        return isinstance(popup, cls) and any(popup.controls[key].isSliderDown()
+                                              for key in cls.STYLE_KEYS)
+
     def _change_value(self, key: str, value: int, suffix: str) -> None:
         self.labels[key].setText(f"{value}{suffix}")
         self.settingsChanged.emit({key: value})
@@ -98,15 +124,19 @@ class VideoDanmakuSettings(QMenu):
             self.independent.blockSignals(True)
             self.independent.setChecked(independent)
             self.independent.blockSignals(False)
-        self._color = QColor(str(settings.get('video_danmaku_color') or '#ffffff'))
-        if not self._color.isValid():
-            self._color = QColor('#ffffff')
-        swatch = QPixmap(16, 16)
-        swatch.fill(self._color)
-        self.color_button.setIcon(QIcon(swatch))
-        self.color_button.setText(self._color.name().upper())
+        color = QColor(str(settings.get('video_danmaku_color') or '#ffffff'))
+        if not color.isValid():
+            color = QColor('#ffffff')
+        if color != self._color or self.color_button.icon().isNull():
+            self._color = color
+            swatch = QPixmap(16, 16)
+            swatch.fill(color)
+            self.color_button.setIcon(QIcon(swatch))
+            self.color_button.setText(color.name().upper())
         for key, slider in self.controls.items():
             value = int(settings.get(key) or DEFAULT_SETTINGS[key])
+            if slider.value() == value and self.labels[key].text():
+                continue
             slider.blockSignals(True)
             slider.setValue(value)
             slider.blockSignals(False)

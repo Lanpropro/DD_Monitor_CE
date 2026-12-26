@@ -45,7 +45,7 @@ def _remux(snapshot, launch, result, suffix):
                 child.wait()
 
 
-def export_snapshot(snapshot, launch, directory, name, format, min_free_bytes):
+def export_snapshot(snapshot, launch, directory, name, format, min_free_bytes, *, task=None):
     folder = Path(directory).expanduser()
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -55,6 +55,8 @@ def export_snapshot(snapshot, launch, directory, name, format, min_free_bytes):
         destination = output_path(folder, f'{name} 即时回放', suffix)
         with TemporaryDirectory(dir=folder, prefix='.ddm-replay-export-') as temporary:
             result = Path(temporary) / f'output.{suffix}'
+            if task is not None:
+                task.start(result, snapshot.size)
             if suffix == 'ts':
                 with result.open('wb') as stream:
                     snapshot.write_to(stream)

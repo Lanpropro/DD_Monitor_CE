@@ -81,6 +81,42 @@ class PartPreparationTests(unittest.TestCase):
 
 
 class HostedGeneralTests(unittest.TestCase):
+    def test_first_paint_prepares_hidden_surface_and_reuses_appearance_without_visiting(self):
+        from types import SimpleNamespace
+        from ddm.settings_host import SettingsHost
+        owner = QWidget()
+        owner.plugins = SimpleNamespace(enabled=None, _platform_owner={}, _removed=set())
+        owner.settings = dict(config.DEFAULT_SETTINGS)
+        owner._create_settings_dialog = lambda *args, **kw: SettingsDialog(*args, preview=True, **kw)
+        client = SimpleNamespace(_send=lambda message: None)
+        request = dict(kind='host-general', settings={}, shortcuts={})
+        host = SettingsHost(owner, client, request)
+        index = PAGE_INDEX['appearance']
+        factory = host.dialog._page_factories[index]
+        created = []
+
+        def create():
+            created.append(factory())
+            return created[-1]
+
+        try:
+            host.dialog._page_factories[index] = create
+            before = host.values()
+            host.handle(request)
+            QTest.qWait(300)
+            self.assertIsNotNone(host.stack.windowHandle())
+            self.assertFalse(host.stack.isVisible())
+            self.assertFalse(host.embedded)
+            self.assertEqual(host.values(), before)
+            self.assertNotIn(index, host.dialog._loaded_pages)
+            self.assertEqual(len(created), 1)
+            self.assertIs(host.dialog.appearance_page, created[0])
+            self.assertEqual(len(created), 1)
+        finally:
+            host.close()
+            owner.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
     def test_host_keeps_general_snapshot_without_constructing_duplicate_editors(self):
         settings = {**config.DEFAULT_SETTINGS, 'default_volume': 17, 'poll_minutes': 23,
                     'decode_mode': 'software', 'sidebar_platform_logos': False}

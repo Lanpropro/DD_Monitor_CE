@@ -1217,7 +1217,10 @@ class PlaybackWallTests(unittest.TestCase):
     def test_portrait_single_pane_preview_matches_first_sidebar_collapse(self):
         w = self.host(1, '2x2')
         w.resize(910, 1455)
-        w._build_arrangement('portrait')
+        # Finish the resize before editing. Rearranging the widgets alone
+        # leaves the old orientation until the resize timer fires.
+        w._finish_interactive_resize()
+        self.assertEqual(w.orientation, 'portrait')
         e = self.start_drawing(w)
         pane = Pane('画面', 1, (0, 0, 350, 220))
         e.commit_edit([pane], 0)
@@ -1489,6 +1492,16 @@ class PlaybackWallTests(unittest.TestCase):
         self.assertLess(sb.scroll.geometry().right(), drawer.geometry().left())
         self.assertEqual(sb.scroll.height(), drawer.height())
         self.assertEqual(drawer.scroll.verticalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
+        with patch('ddm.motion.enabled', return_value=False):
+            sb.set_select_mode(True)
+            sb.range_button.click()
+            APP.processEvents()
+            self.assertTrue(drawer.isHidden())
+            self.assertEqual(sb._portrait_follow_row.indexOf(sb.range_drawer), 1)
+            sb.cancel_button.click()
+            APP.processEvents()
+            self.assertTrue(drawer.isVisible())
+            self.assertEqual(sb._portrait_follow_row.indexOf(drawer), 1)
         self.assertEqual(drawer.scroll.horizontalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
         self.assertEqual(ratios.getItemPosition(3)[:2], (0, 3))
         self.assertLess(ratio_card.iconSize().width(), landscape_icon.width())

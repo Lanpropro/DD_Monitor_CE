@@ -910,6 +910,26 @@ class InlineRoomAddTests(unittest.TestCase):
         self.host._save_timer.start.assert_called()
         self.assertIsNone(self.catalog._add_panel)
 
+    def test_occupied_tile_reads_external_link_only_on_enter(self):
+        tile = self.link_wall().tiles[1]
+        tile.set_room(dict(room_id='old', uname='原主播', live=True))
+        from ddm import wall_room_link
+        with patch.object(wall_room_link, '_room_link', wraps=wall_room_link._room_link) as read:
+            self.send_link(tile, ['https://live.bilibili.com/123'])
+            self.assertEqual(read.call_count, 1)
+        self.assertEqual(Resolver.created[0].room_id, '123')
+        mime = QMimeData()
+        mime.setText('https://live.bilibili.com/234')
+        args = tile.rect().center(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier
+        tile.dragEnterEvent(QDragEnterEvent(*args))
+        self.host._pending_capture[tile] = True
+        drop = QDropEvent(*args)
+        tile.dropEvent(drop)
+        self.assertFalse(drop.isAccepted())
+        self.pump()
+        self.assertEqual(len(Resolver.created), 1)
+        self.assertFalse(tile.property('dropActive'))
+
     def test_link_drop_rejects_files_multiple_links_and_unrelated_text(self):
         tile = self.link_wall().tiles[1]
         url = 'https://live.bilibili.com/123'
@@ -1065,6 +1085,32 @@ class InlineRoomAddTests(unittest.TestCase):
             dialog.assert_not_called()
         self.host._show_notice.assert_not_called()
         self.assertIs(self.host._tile_of('222'), tile)
+
+    def test_link_drop_tracks_from_grid_margin_but_never_places_there(self):
+        wall = self.link_wall()
+        wall.set_layout('custom_grid16_169')
+        self.pump()
+        grid = wall.snap_grid
+        point = grid.drag_units()[5].center()
+        margin = QPoint(1, point.y())
+        self.assertIsNone(grid.vacant_unit_at(margin))
+        unit = grid.vacant_unit_at(point)
+        self.assertIsNotNone(unit)
+        link = 'https://live.bilibili.com/876'
+        mime = QMimeData()
+        mime.setUrls([QUrl(link)])
+        args = (Qt.CopyAction | Qt.LinkAction, mime, Qt.LeftButton, Qt.NoModifier)
+        for cls, pos, accepted in ((QDragEnterEvent, margin, True), (QDragMoveEvent, point, True),
+                                   (QDragMoveEvent, margin, False), (QDropEvent, margin, False)):
+            event = cls(pos, *args)
+            self.app.sendEvent(wall, event)
+            self.assertEqual(event.isAccepted(), accepted, cls.__name__)
+            self.assertEqual(bool(grid.guide and grid.guide.isVisible()), pos == point)
+        self.pump()
+        self.assertFalse(Resolver.created)
+        self.send_link(wall, [link], start=margin, point=point)
+        Resolver.created[0].complete()
+        self.assertEqual(grid.cells()[wall.tiles.index(self.host._tile_of('876'))], unit)
 
     def test_link_drop_custom_grid_uses_vacant_unit(self):
         wall = self.link_wall()

@@ -3,7 +3,7 @@ import ctypes
 import math
 import sys
 
-from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QPoint, QPointF, QRectF, QPropertyAnimation, Qt, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QPoint, QPointF, QRectF, QPropertyAnimation, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QPainterPath, QPixmap, QPolygonF, QRegion, QTransform
 from PySide6.QtWidgets import QApplication, QDialog, QGraphicsOpacityEffect, QMenu, QStackedWidget, QTabBar, QTabWidget
 from . import motion_profile
@@ -325,6 +325,10 @@ class SettingsStack(QStackedWidget):
         self._fade.setEasingCurve(motion_profile.curve('page', QEasingCurve.OutCubic))
         self._fade.valueChanged.connect(self._set_opacity)
         self._fade.finished.connect(self.finish_transition)
+        # Release the snapshot even if the animation clock stops advancing.
+        self._reveal_deadline = QTimer(self)
+        self._reveal_deadline.setSingleShot(True)
+        self._reveal_deadline.timeout.connect(self.finish_transition)
         self._effect = None
         self.currentChanged.connect(self.finish_transition)
 
@@ -339,6 +343,7 @@ class SettingsStack(QStackedWidget):
             self._effect.setOpacity(value)
 
     def finish_transition(self):
+        self._reveal_deadline.stop()
         self._fade.stop()
         if self._effect is not None:
             page = self._effect.parent()
@@ -374,6 +379,7 @@ class SettingsStack(QStackedWidget):
         page.setGraphicsEffect(self._effect)
         self._fade.setStartValue(start)
         self._fade.setEndValue(1.0)
+        self._reveal_deadline.start(self._fade.duration() + 100)
         self._fade.start()
 
     def hideEvent(self, event):

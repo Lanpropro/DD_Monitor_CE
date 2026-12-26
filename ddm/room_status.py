@@ -1,5 +1,6 @@
 """Status requests and updates; the host owns Qt thread and UI lifetimes."""
 import sys
+from datetime import date
 
 from PySide6.QtWidgets import QMessageBox
 
@@ -7,6 +8,12 @@ from . import plugins as plugin_api
 from .bili_request_policy import policy
 from .qt_lifecycle import delete_requested
 from .streamer_defaults import monitored_streamers
+
+
+def _apply_live_metadata(room, info):
+    room["live_known"] = info.get("live_known", True)
+    if str(room.get("room_id", "")).startswith("youtube:"):
+        room["is_premiere"] = bool(room["live_known"] and info["live"] and info.get("is_premiere"))
 
 
 def _unknown_bili(room):
@@ -34,6 +41,10 @@ class RoomStatus:
     def __init__(self, host):
         self.host = host
         self.last_poll = None
+        # Keep one window-owned QObject per kind. Active references on the host
+        # stay set until the GUI has consumed all results and the finished signal.
+        self._status_worker = None
+        self._stats_worker = None
 
     def refresh_stats(self, poller_type) -> None:
         """取画面墙上各房间的"看过"人数（wbi 签名接口，和网页显示一致）。"""
@@ -41,7 +52,8 @@ class RoomStatus:
         if host._closing:
             return
         try:
-            if host._stats_poller is not None and host._stats_poller.isRunning():
+            if host._stats_poller is not None and (
+                    host._stats_poller is self._stats_worker or host._stats_poller.isRunning()):
                 return
         except RuntimeError:
             host._stats_poller = None
@@ -49,9 +61,15 @@ class RoomStatus:
                     if str(tile.room.get("room_id") or "").isdigit() and tile.room.get("live")]
         if not room_ids:
             return
-        poller = poller_type(room_ids, host)
-        poller.updated.connect(host._on_stats_updated)
-        poller.finished.connect(lambda p=poller: host._on_stats_finished(p))
+        poller = self._stats_worker
+        if poller is None:
+            poller = poller_type(room_ids, host)
+            poller.updated.connect(host._on_stats_updated)
+            poller.finished.connect(lambda: host._on_stats_finished(poller))
+            if hasattr(poller, 'prepare_poll'):
+                self._stats_worker = poller
+        else:
+            poller.prepare_poll(room_ids)
         host._stats_poller = poller
         poller.start()
 
@@ -60,11 +78,16 @@ class RoomStatus:
         # finished 可能在下一轮启动后才送达，只清理发出信号的线程。
         if host._stats_poller is poller:
             host._stats_poller = None
-        delete_requested(poller)
-        poller.deleteLater()
+        if poller is self._stats_worker:
+            poller.wait()
+        else:
+            delete_requested(poller)
+            poller.deleteLater()
 
     def apply_stats(self, stats: dict) -> None:
         host = self.host
+        if getattr(host, '_closing', False):
+            return
         for tile in host.wall.tiles:
             info = stats.get(str(tile.room.get("room_id") or ""))
             if info and info.get("online_text"):
@@ -75,7 +98,8 @@ class RoomStatus:
         if host._closing:
             return
         try:
-            if host._poller is not None and host._poller.isRunning():
+            if host._poller is not None and (
+                    host._poller is self._status_worker or host._poller.isRunning()):
                 if force:
                     host._refresh_queued = True
                 return
@@ -90,17 +114,20 @@ class RoomStatus:
         room_ids = list(dict.fromkeys((*room_ids, *watched)))
         if not room_ids:
             return
-        platform_ids = [rid for rid in room_ids if ":" in rid]
-        if platform_ids:
-            poller = poller_type(room_ids, host, platforms=dict(host.plugins.platforms))
+        options = {'platforms': dict(host.plugins.platforms)} if any(':' in rid for rid in room_ids) else {}
+        poller = self._status_worker
+        if poller is None:
+            poller = poller_type(room_ids, host, **options)
+            poller.updated.connect(host._on_status_updated)
+            if hasattr(poller, "failed"):
+                poller.failed.connect(host._on_status_failed)
+            if hasattr(poller, "status_ready"):
+                poller.status_ready.connect(lambda: self.status_ready(poller))
+            poller.finished.connect(lambda: host._on_poller_finished(poller))
+            if hasattr(poller, 'prepare_poll'):
+                self._status_worker = poller
         else:
-            poller = poller_type(room_ids, host)
-        poller.updated.connect(host._on_status_updated)
-        if hasattr(poller, "failed"):
-            poller.failed.connect(host._on_status_failed)
-        if hasattr(poller, "status_ready"):
-            poller.status_ready.connect(lambda p=poller: self.status_ready(p))
-        poller.finished.connect(lambda p=poller: host._on_poller_finished(p))
+            poller.prepare_poll(room_ids, **options)
         host._poller = poller
         poller.start()
 
@@ -109,6 +136,11 @@ class RoomStatus:
         if host._poller is not poller or host._closing:
             return
         host.sidebar.set_refreshing(False)
+        missing = getattr(poller, 'missing_room_ids', None)
+        if missing is not None:
+            host.sidebar.follow_activity.missing = set(missing)
+            if missing and host.sidebar.range_drawer is not None:
+                host.sidebar.range_drawer.refresh()
         if host._refresh_queued:
             return
         for tile in host.wall.tiles:
@@ -117,8 +149,13 @@ class RoomStatus:
 
     def status_finished(self, poller) -> None:
         host = self.host
-        delete_requested(poller)
-        poller.deleteLater()
+        if poller is self._status_worker:
+            # finished precedes native thread teardown. Join before a queued restart.
+            poller.wait()
+            poller.platforms = {}
+        else:
+            delete_requested(poller)
+            poller.deleteLater()
         if host._poller is not poller:
             return
         self.last_poll = getattr(poller, 'status_summary', None)
@@ -136,6 +173,8 @@ class RoomStatus:
 
     def status_failed(self, reason: str) -> None:
         host = self.host
+        if getattr(host, '_closing', False):
+            return
         print(f"[状态刷新失败] {reason}", file=sys.stderr, flush=True)
         if policy.verification_required():
             label = "B 站需要网页验证 · 点击刷新确认"
@@ -174,6 +213,8 @@ class RoomStatus:
             if item.room["room_id"] == room_id and not (item.room.get("live") and item.room.get("live_known")):
                 item.room["live_known"] = True
                 item.set_live(True)
+                if sidebar.follow_activity.observe(str(room_id), item.room, date.today().toordinal()):
+                    self.host._save_timer.start()
                 sidebar._folder_pending.discard(room_id)
                 sidebar.resort()
                 break
@@ -182,6 +223,8 @@ class RoomStatus:
 
     def apply_status(self, status: dict) -> None:
         host = self.host
+        if getattr(host, '_closing', False):
+            return
         preview_status = status.get(host.hover_preview._room_id())
         if preview_status and not preview_status.get("live") and preview_status.get("live_known", True):
             host.hover_preview.cancel()
@@ -212,7 +255,7 @@ class RoomStatus:
             if not info or (tile.room.get("live_from_playback") and not info.get("live_known", True)):
                 continue
             was_live = tile_was_live[tile]
-            tile.room["live_known"] = info.get("live_known", True)
+            _apply_live_metadata(tile.room, info)
             if info.get("uid"):
                 tile.room["uid"] = info["uid"]
             tile.set_live(info["live"], info["viewers"])
@@ -243,18 +286,24 @@ class RoomStatus:
         just_went_live: list = []
         filter_changed = False
         association_changed = False
+        activity = getattr(host.sidebar, 'follow_activity', None)
+        activity_changed = False
+        today = date.today().toordinal()
         for item in host.sidebar._items:            # noqa: SLF001
             room_id = str(item.room.get("room_id"))
             info = status.get(room_id)
             if not info or (room_id in playing_channels and not info.get("live_known", True)):
                 continue
+            if activity is not None:
+                activity_changed |= activity.observe(room_id, info, today)
             was_live = item_was_live[item]
-            item.room["live_known"] = info.get("live_known", True)
+            _apply_live_metadata(item.room, info)
             resolved = info.get("resolved_room_id")
             if item.room.get("follow_account_ref") and resolved and resolved != item.room.get("resolved_room_id"):
                 item.room["resolved_room_id"] = resolved
                 association_changed = True
-            if info["title"]:
+            if info["title"] or (room_id.startswith("youtube:") and item.room["live_known"]
+                                 and item.room.get("title")):
                 if info["title"] != item.room.get("title") and host.sidebar.filter_text:
                     filter_changed = True
                 item.set_title(info["title"])
@@ -312,8 +361,10 @@ class RoomStatus:
             host.sync_danmaku()
         if filter_changed:
             host.sidebar.refresh_filter()
-        if association_changed:
+        if association_changed or activity_changed:
             host._save_timer.start()
+        if activity_changed and host.sidebar.range_drawer is not None:
+            host.sidebar.range_drawer.refresh()
         if just_went_live:                  # 排完再播动效：水滴落在卡片的新位置上
             host.sidebar.play_live_alerts(just_went_live)
             rooms = [dict(item.room) for item in just_went_live]

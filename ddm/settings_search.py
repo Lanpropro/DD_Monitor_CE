@@ -1,6 +1,6 @@
 """Search built-in settings without creating pages or starting their workers."""
 from PySide6.QtCore import QModelIndex, Qt, QTimer, Signal
-from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtGui import QPainter, QPen, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (QAbstractButton, QCompleter, QLabel, QLineEdit,
                                QScrollArea, QTabWidget, QWidget)
 
@@ -8,6 +8,7 @@ from .search import matches_query, matches_text
 from .settings_pages import SETTINGS_PAGES
 from .tile_menu import MENU_ITEMS
 from .tray_menu import TRAY_MENU_ITEMS
+from .input_menu import INPUT_ITEMS
 
 
 # Use the displayed label as the anchor. A section gives results context and
@@ -55,7 +56,7 @@ CATALOG = {
         ('录制行为', '格子录制按钮|录制时锁定可用最高分辨率|自动分段'),
         ('保存与空间', '保存目录|磁盘空间警戒线'),
         ('本体录制与编码', '输出格式|编码方式|编码器|视频码率|帧率'),
-        ('本体即时回放缓存', '回放缓存方式|内存 RAM|共享媒体缓存|全屏临时缓存|启用即时回放|缓存范围|缓存格子上限|保留最近'),
+        ('本体即时回放缓存', '回放缓存方式|内存 RAM|共享媒体缓存|全屏临时缓存|启用即时回放|关闭即时回放时自动保存|缓存范围|缓存格子上限|保留最近'),
     ),
     'notifications': (
         ('接收通知', '显示应用内通知|接收开播提醒|全屏时隐藏弹窗|使用 Windows 通知'),
@@ -76,11 +77,12 @@ CATALOG = {
         ('关注卡片与预览', '关注栏直播预览|紧凑关注卡片显示背景图（Banner／封面）|显示 B 站 Logo'),
         ('添加主播', '添加主播'),
         ('已配置的主播', '合并相同配置|监控开播状态|开播时发送 Windows 通知|默认播放画质|默认音量|'
-                       '自动录制策略|编辑计划|录制时发送 Windows 通知|录制画质|自动录制方式'),
+                       '自动录制策略|编辑计划|录制时发送 Windows 通知|录制画质|自动录制方式|开播自动缓存|直播回看|回放并回看'),
     ),
     'tray': (
         ('画面右键菜单', '|'.join(label for _key, label in MENU_ITEMS)),
         ('托盘菜单', '|'.join([*(label for _key, label in TRAY_MENU_ITEMS), '分路音量'])),
+        ('输入框右键菜单', '|'.join(['输入框右键菜单', *(label for _, label in INPUT_ITEMS)])),
     ),
     'plugins': (
         ('已安装', '装载插件…'),
@@ -113,6 +115,7 @@ CATALOG = {
 
 
 ALIASES = {
+    '输入框右键菜单': '输入菜单 编辑菜单 置顶 图钉 排序 隐藏',
     '功能栏视觉效果': '神灯 侧栏动画 面板动效 设置窗口动画 展开 收起',
     '全屏时独享声音': '全屏独享 全屏静音',
     '视频适应': '黑边 填充',
@@ -204,8 +207,27 @@ class SettingsSearch(QLineEdit):
         self.resultChosen.emit(*target)
 
 
+class _SettingHighlight(QWidget):
+    def __init__(self, target):
+        super().__init__(target.parentWidget())
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(target.geometry().adjusted(-4, -2, 4, 2))
+        self.show()
+        QTimer.singleShot(2400, self, self.deleteLater)
+
+    def paintEvent(self, event):
+        from . import theme
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(theme.qcolor(theme.ACCENT), 1.5))
+            painter.setBrush(theme.qcolor(theme.ACCENT_SOFT))
+            painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 6, 6)
+
+
 def reveal_setting(page, section, label):
     """Locate the live control after its page has been laid out."""
+    if hasattr(page, 'reveal_guide_section'):
+        page.reveal_guide_section(section)
     tabs = page.findChildren(QTabWidget)
     for tab in tabs:
         for index in range(tab.count()):
@@ -222,6 +244,7 @@ def reveal_setting(page, section, label):
                        if widget.accessibleName() == label and widget.isVisible()), heading)
     if target is None:
         return
+    _SettingHighlight(target)
     ancestor = target.parentWidget()
     while ancestor is not None:
         if isinstance(ancestor, QScrollArea):

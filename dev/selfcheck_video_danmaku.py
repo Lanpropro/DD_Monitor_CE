@@ -431,8 +431,20 @@ def check_quick_pacing_close(app):
     if app.platformName() != 'windows':
         return
 
-    from shiboken6 import isValid
-    from ddm.video_danmaku_quick import _MovingDanmakuWindow, _RenderFence
+    from PySide6.QtCore import SIGNAL
+    from ddm.video_danmaku_quick import _MovingDanmakuWindow
+
+    with patch('ddm.video_danmaku_composition._pacing_library', return_value=None):
+        fallback = _MovingDanmakuWindow()
+        try:
+            # Qt itself may already have listeners before the first show.
+            baseline = fallback.receivers(SIGNAL('frameSwapped()'))
+            fallback.show()
+            assert fallback.receivers(SIGNAL('frameSwapped()')) == baseline
+        finally:
+            fallback.close()
+            fallback.deleteLater()
+            app.sendPostedEvents(None, QEvent.DeferredDelete)
 
     window = _MovingDanmakuWindow()
     window.setFlags(Qt.Tool | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint)
@@ -446,44 +458,22 @@ def check_quick_pacing_close(app):
             assert time.perf_counter() < deadline, 'Qt Quick window did not start rendering'
             app.processEvents()
             time.sleep(.005)
-        assert window._pace_connection is not None
-
-        original_run = _RenderFence.run
-        schedule = window.scheduleRenderJob
-        jobs = []
-
-        def delay_return(job):
-            original_run(job)
-            time.sleep(.08)
-
-        def remember(job, stage):
-            jobs.append(job)
-            schedule(job, stage)
-
-        with patch.object(_RenderFence, 'run', delay_return), \
-                patch.object(window, 'scheduleRenderJob', side_effect=remember):
-            window._disconnect_render_pacing()
-            assert len(jobs) == 1
-            try:
-                assert not isValid(jobs[0]), 'The render job must be destroyed before a synchronous Quick operation'
-            finally:
-                # On failure let the original job finish before closing the fixture.
-                cleanup_until = time.perf_counter() + 2
-                while isValid(jobs[0]) and time.perf_counter() < cleanup_until:
-                    time.sleep(.005)
-
-        window.show()
-        window.hide()
-        assert not window.isVisible()
-        window.show()
-        assert window.isVisible() and window._pace_connection is not None
-        assert not window.grabWindow().isNull()
-        assert window._pace_connection is not None
+        expected = baseline + int(window._set_period is not None)
+        with patch.object(window, 'scheduleRenderJob', wraps=window.scheduleRenderJob) as schedule:
+            for _ in range(5):
+                window.hide()
+                assert not window.isVisible()
+                window.show()
+                app.processEvents()
+                assert window.isVisible()
+                assert not window.grabWindow().isNull()
+                assert window.receivers(SIGNAL('frameSwapped()')) == expected
+            schedule.assert_not_called()
     finally:
         window.close()
         window.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
-    print('PASS: Qt Quick drains render job destruction before hide and grab, then shows again')
+    print('PASS: Qt Quick hides, restores and grabs without waiting on Python render jobs')
 
 
 def wait_comment_raster(app, overlay):

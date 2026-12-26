@@ -3,6 +3,18 @@ from functools import lru_cache
 from itertools import groupby
 
 
+@lru_cache(maxsize=1)
+def warm_pinyin() -> None:
+    # Called on the GUI thread on search intent. An immediate query still
+    # uses the normal import and waits for the same dictionary if necessary.
+    from importlib import import_module
+    import sys
+    from threading import Thread
+
+    if 'pypinyin' not in sys.modules:
+        Thread(target=import_module, args=('pypinyin',), name='pinyin-warmup').start()
+
+
 @lru_cache(maxsize=8192)
 def _pinyin_keys(text: str) -> tuple[str, ...]:
     if not any('\u3400' <= char <= '\u9fff' for char in text):

@@ -108,8 +108,7 @@ class _Sheet(QWidget):
             self.animation.start()
 
     def _present_close_frame(self):
-        # Commit while hidden. Showing the sheet over the live dialog would
-        # briefly apply two translucent backgrounds to the same pixels.
+        # Prime the backing store before showing the snapshot.
         self.progress = 1.
         if self.layer is not None:
             self._draw_glass()
@@ -290,13 +289,18 @@ class SettingsGenie(QObject):
             self.opening = None
 
     def _close(self):
-        # Capture while the controls are available. Wait for Hide to show it.
+        # Capture while the controls are available. Start motion only on Hide.
         dialog = self.parent()
         if dialog.isVisible() and dialog.windowOpacity() and dialog.property('settings_panel_motion') and motion.enabled():
             self.closing = self._capture()
             if self.closing is not None and QApplication.platformName() == 'windows':
                 try:
                     self.closing._present_close_frame()
+                    if not self.closing.glass:
+                        # Cover the native hide before Windows exposes the wall.
+                        # Glass must not composite two translucent backgrounds.
+                        self.closing.show()
+                        self.closing.repaint()
                 except OSError:
                     self.closing.finish()
                     self.closing = None

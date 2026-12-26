@@ -40,10 +40,13 @@ def cookie_records(cookies):
 
 
 class BrowserAccountLoader(QThread):
+    trace = None
+    trace_factory = None  # Enabled only for an explicitly armed source startup.
     identity = Signal(dict, list)
     loaded = Signal(list)
     failed = Signal(str)
     status = Signal(str)
+    stage = Signal(str)
 
     def __init__(self, platform, saved, parent=None, *, login_only=False):
         super().__init__(parent)
@@ -54,36 +57,59 @@ class BrowserAccountLoader(QThread):
         self.cancelled.set()
 
     def run(self):
+        trace = None
         try:
             platform = self.platform
             with requests.Session() as session:
+                if self.trace_factory:
+                    self.trace = trace = self.trace_factory(session)
                 records = self.saved
                 session.cookies = cookie_jar(records, platform.browser_cookie_domains)
                 session.ddm_follow_progress = lambda count: self.status.emit(f'已读取 {count} 个关注频道…')
                 account = None
                 if records and not self.cancelled.is_set():
-                    self.status.emit('正在确认保存的登录状态…')
+                    if trace:
+                        trace.validation(session.cookies)
+                    if platform.kind != 'youtube':
+                        self.status.emit('正在确认保存的登录状态…')
                     try:
                         account = platform.browser_account_info(session, self.cancelled.is_set)
                     except LoginRequiredError:
-                        pass  # Only rejected credentials open login; network failures preserve the session.
+                        if trace:
+                            trace.mark('saved_rejected')
                 if account is None and not self.cancelled.is_set():
-                    self.status.emit('请在独立浏览器窗口登录，完成后关闭该窗口，软件将读取账号与关注…')
+                    if platform.kind == 'youtube':
+                        self.stage.emit('opening')
+                    else:
+                        self.status.emit('请在独立浏览器窗口登录，完成后关闭该窗口，软件将读取账号与关注…')
+                    if trace:
+                        trace.mark('browser_start')
                     with AccountBrowser(platform.browser_login_url, platform.browser_cookie_domains,
                                         self.cancelled) as browser:
+                        if trace:
+                            trace.browser(browser)
+                            browser.on_login_closed = lambda: trace.mark('browser_closed')
+                        self.stage.emit('browser')
                         deadline = time.monotonic() + 300
                         while not self.cancelled.wait(.5):
                             cookies = browser.cookies()
                             keys = {item['name'] for item in cookies}
                             ready = ('auth-token' in keys if platform.kind == 'twitch' else
                                      'LOGIN_INFO' in keys and bool(keys & {'SAPISID', '__Secure-3PAPISID'}))
+                            if trace and (ready or browser.login_closed):
+                                trace.eligibility(ready, 'LOGIN_INFO' in keys, bool(keys & {'SAPISID', '__Secure-3PAPISID'}))
                             if ready:
+                                self.stage.emit('checking')
                                 records = cookie_records(cookies)
                                 session.cookies = cookie_jar(records, platform.browser_cookie_domains)
+                                if trace:
+                                    trace.validation(session.cookies)
                                 try:
                                     account = platform.browser_account_info(session, self.cancelled.is_set)
                                     break
                                 except LoginRequiredError:
+                                    if trace:
+                                        trace.mark('validation_rejected')
                                     raise LoginRequiredError('网页登录身份未确认，请重新打开窗口并完成登录，或使用 OAuth 授权') from None
                             elif browser.login_closed:
                                 raise LoginRequiredError('窗口已关闭，但未读取到完整登录状态，请重新打开并完成登录')
@@ -93,12 +119,24 @@ class BrowserAccountLoader(QThread):
                     return
                 if not isinstance(account, dict) or not account.get('uid'):
                     raise RuntimeError('未能确认平台账号，请重新登录')
+                if trace:
+                    trace.mark('account_confirmed')
                 self.identity.emit(account, records)
-                self.status.emit('已确认账号，正在读取关注列表…')
+                if platform.kind != 'youtube':
+                    self.status.emit('已确认账号，正在读取关注列表…')
+                elif not self.login_only:
+                    self.stage.emit('subscriptions')
                 rooms = [] if self.login_only else platform.browser_follow_rooms(session, self.cancelled.is_set)
             if not self.cancelled.is_set():
+                if trace:
+                    trace.mark('login_complete' if self.login_only else 'subscriptions_complete')
                 self.loaded.emit(rooms)
         except Exception as error:  # noqa: BLE001
+            if trace:
+                trace.failure(error)
             if not self.cancelled.is_set():
                 self.failed.emit(str(error) if isinstance(error, RuntimeError) else
                                  '网页登录或关注读取失败，请检查代理和网络后重试')
+        finally:
+            if trace:
+                trace.finish(session, self.cancelled.is_set())

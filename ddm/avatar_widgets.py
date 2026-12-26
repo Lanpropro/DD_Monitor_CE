@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QWidget
 
 from . import motion, theme
+from .continuous_corners import source_stylesheet
 from .sidebar_drag import ROOM_MIME
 
 AVATAR_COLORS = ["#4c6ef5", "#12b886", "#f76707", "#ae3ec9", "#1098ad", "#e8590c", "#5f3dc4"]
@@ -42,7 +43,9 @@ class Avatar(QLabel):
         self.setText((name or "?")[0])
 
     def _update_placeholder_style(self) -> None:
-        self.setStyleSheet(f"background: {self._color}; border-radius: {self._size // 2}px;")
+        style = f"background: {self._color}; border-radius: {self._size // 2}px;"
+        if source_stylesheet(self.styleSheet()) != style:
+            self.setStyleSheet(style)
 
     def set_size(self, size: int) -> None:
         """换尺寸：侧栏收起时账号头像要跟列表里的头像一样大，得重新裁一次。"""

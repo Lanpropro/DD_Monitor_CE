@@ -264,6 +264,83 @@ class WallReplayTests(unittest.TestCase):
             self.assertFalse(wall.memory.failed)
             wall.configure({})
 
+    def test_profile_cache_on_main_wall(self):
+        from ddm.recording_memory_capture import Capture
+        window = self.window([dict(room_id=str(i), uname=str(i), live=False) for i in (1, 2)], offscreen=True)
+        wall = window.wall_replay
+        first, second = window.wall.tiles[:2]
+        profile = dict(monitor_live=True, auto_cache='both', instant_minutes=7)
+        window.settings.update(streamer_defaults={'1': profile, '2': dict(profile), '99': dict(profile)},
+                               recording_replay_max_tiles=1, recording_replay_save_on_stop=False)
+        self.addCleanup(window.players.clear)
+        with patch.object(Capture, 'start_from_player', return_value='tcp://127.0.0.1:9') as start:
+            window._sync_replay_scope()
+            self.assertFalse(wall.sources)
+            wall.choose()
+            wall.dialog.shared_minutes.setValue(11)
+            for tile in (first, second):
+                tile.room['live'] = True
+                tile.stream_url = 'http://127.0.0.1/live.flv'
+                window.players[tile] = Mock(state='playing', play_session='one')
+            window._sync_replay_scope()
+            self.assertEqual(set(wall.sources), {'1', '2'})
+            self.assertEqual(wall.memory.instant, {'1', '2'})
+            self.assertEqual(start.call_count, 2)
+            self.assertEqual(wall.sources['1'].minutes, 7)
+            self.assertEqual(wall.memory.caches['1'].capture.buffer._duration, 420)
+            self.assertIn('保存最近约 7 分钟', dict(window.capture_control.replay_actions(first)))
+            dialog = wall.dialog
+            self.assertEqual(dialog.shared_minutes.value(), 11)
+            self.assertTrue(dialog.checks['1'].isChecked())
+            self.assertFalse(dialog.minutes['1'].isEnabled())
+            dialog.shared_minutes.setValue(4)
+            self.assertEqual(dialog.selected_durations()['1'], 7)
+            dialog.checks['1'].setChecked(False)
+            dialog.accept()
+            window._stop_replay(first)
+            window._sync_replay_scope()
+            self.assertNotIn('1', wall.memory.caches)
+            first.room['live'] = False
+            window._sync_replay_scope()
+            first.room['live'] = True
+            window.settings['recording_replay_enabled'] = False
+            window._sync_replay_scope()
+            self.assertEqual(wall.sources['1'].minutes, 7)
+            self.assertFalse(wall.memory.instant)
+            self.assertFalse(window.capture_control.replay_actions(first))
+            profile['monitor_live'] = False
+            window._sync_replay_scope()
+            self.assertNotIn('1', wall.sources)
+            second.setProperty('pictureInPictureTemporary', True)
+            wall.sync()
+            self.assertFalse(wall.memory.caches)
+
+    def test_profile_inheritance_and_new_live_session(self):
+        window = self.window([dict(room_id='1', uname='主播', live=True, live_start_ts=100)], offscreen=True)
+        tile = window.wall.tiles[0]
+        wall = window.wall_replay
+        row = dict(monitor_live=True, auto_cache='history')
+        window.settings.update(streamer_defaults={'1': row}, recording_replay_scope='all',
+                               recording_replay_minutes=6)
+        wall.shared_minutes = 4
+        window._sync_replay_scope()
+        self.assertEqual(wall.sources['1'].minutes, 4)
+        self.assertFalse(wall.memory.instant)
+        wall.configure({})
+        wall.sync()
+        self.assertFalse(wall.sources)
+        tile.room['live_start_ts'] = 200
+        wall.sync()
+        self.assertEqual(wall.sources['1'].minutes, 4)
+        row.update(auto_cache='both')
+        window._sync_replay_scope()
+        self.assertEqual(wall.sources['1'].minutes, 6)
+        self.assertIn('1', wall.memory.instant)
+        row.update(auto_cache='instant', instant_minutes=10)
+        window._sync_replay_scope()
+        self.assertFalse(wall.sources)
+        self.assertEqual(wall.instant_minutes('1'), 10)
+
     def test_memory_preferences_and_shared_lifetime(self):
         from ddm.settings_recording import RecordingSettingsPage
         from ddm.recording_memory_capture import Capture
@@ -289,12 +366,41 @@ class WallReplayTests(unittest.TestCase):
         with patch.object(Capture, 'start_from_player', return_value='tcp://127.0.0.1:9') as start:
             wall.configure({'1': 5})
             original = memory.caches['1']
+            self.assertFalse(memory.has_instant(first))
+            window._fill_plugin_menu(first)
+            labels = dict(first.plugin_actions)
+            self.assertIn('开启即时回放缓存', labels)
+            self.assertFalse(any(label.startswith('保存最近') for label in labels))
             with patch.object(window, 'open_settings', return_value=False) as settings:
                 window._start_replay(first)
                 settings.assert_called_once_with('recording')
                 self.assertFalse(memory.manual)
             window.settings['recording_dir'] = self.enterContext(tempfile.TemporaryDirectory())
-            window._start_replay(first)
+            window.settings['recording_enabled'] = False
+            window._sync_recording_switch()
+            first.recording_button.click()
+            self.assertTrue(first.save_clip_button.isVisible())
+            window._fill_plugin_menu(first)
+            save_recent = dict(first.plugin_actions)['保存最近约 3 分钟']
+            with patch.object(memory, 'save') as save:
+                first.save_clip_button.click()
+                save.assert_called_once_with(first)
+                window.settings['recording_replay_save_on_stop'] = False
+                first.recording_button.click()
+                self.assertTrue(first.save_clip_button.isHidden())
+                save_recent()  # A menu opened before stopping must not export wall history.
+                self.assertEqual(save.call_count, 1)
+                self.assertIs(memory.caches['1'], original)
+                self.assertTrue(wall.is_selected(first))
+                self.assertEqual([label for label, _ in window.capture_control.replay_actions(first)],
+                                 ['开启即时回放缓存'])
+                first.recording_button.click()
+                window.settings['recording_replay_save_on_stop'] = True
+                first.recording_button.click()
+                self.assertEqual(save.call_count, 2)
+                first.recording_button.click()
+            window.settings['recording_enabled'] = True
+            window._sync_recording_switch()
             self.assertIs(memory.caches['1'], original)
             self.assertEqual(original.capture.buffer._duration, 300)
             start.assert_called_once()
@@ -392,16 +498,22 @@ class WallReplayTests(unittest.TestCase):
         if self.app.platformName() != 'windows':
             self.enterContext(patch.object(TilePlayer, 'bind', bind))
         window = self.window([dict(room_id='1', uname='回放', live=True)], offscreen=True, layout_id='1x1')
-        window.settings.update(recording_dir=str(folder), recording_replay_minutes=1)
+        window.settings.update(recording_dir=str(folder), recording_replay_minutes=1,
+                               streamer_defaults={'1': dict(monitor_live=True, auto_cache='both', instant_minutes=4)})
         tile = window.wall.tiles[0]
         wall = window.wall_replay
         url = f'http://127.0.0.1:{server.server_port}/live.flv'
         window._play_on(tile, url, profile='app', source_codec='avc')
         live = window.players[tile]
         session = live.play_session
-        window._start_replay(tile)
+        self.assertEqual(wall.sources['1'].minutes, 4)
+        self.assertIn('1', wall.memory.instant)
         self.wait_for(lambda: '1' in wall.memory.caches, detail=lambda: (live.state, wall.memory.failed))
         capture = wall.memory.caches['1'].capture
+        self.assertEqual(capture.buffer._duration, 240)
+        window._start_replay(tile)
+        window.settings['streamer_defaults'].clear()
+        window._sync_replay_scope()
         wall.configure({'1': 4})
         self.assertIs(wall.memory.caches['1'].capture, capture)
         self.assertIsNone(wall.recorder)
@@ -434,6 +546,8 @@ class WallReplayTests(unittest.TestCase):
         actions['停止即时回放缓存']()
         self.assertFalse(wall.memory.has_instant(tile))
         self.assertIs(wall.memory.caches['1'].capture, capture)
+        with patch.object(capture.buffer, 'begin_export', side_effect=AssertionError('history-only export')):
+            self.assertFalse(wall.memory.save(tile))
         wall.configure({})
         self.assertFalse(wall.memory.caches)
         self.wait_for(lambda: list((folder / 'replays').glob('*.mp4')))

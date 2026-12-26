@@ -126,6 +126,7 @@ class SettingsDialog(SettingsWindow):
         from .settings_diagnostics import DiagnosticsPage
         from .settings_streamer_defaults import StreamerDefaultsPage
         self.guide_progress = {}
+        self.guide_offer = None
         self._page_factories = {
             PAGE_INDEX['guide']: self._guide_page,
             PAGE_INDEX['diagnostics']: lambda: DiagnosticsPage(settings, self),
@@ -361,7 +362,16 @@ class SettingsDialog(SettingsWindow):
             self.seen_versions.update(versions)
             self.updatesViewed.emit(dict(self.seen_versions))
 
+    def set_guide_offer(self, offer):
+        if self.guide_offer == offer:
+            return
+        self.guide_offer = offer
+        guide = self._loaded_pages.get(PAGE_INDEX['guide'])
+        if guide is not None:
+            guide.refresh_release()
+
     def _mark_app_update(self, offer):
+        self.set_guide_offer(offer)
         if offer and self.nav.currentRow() == PAGE_INDEX['updates']:
             self._remember_versions({'app': update_identity(offer)})
         active = bool(offer and self.seen_versions.get('app') != update_identity(offer))

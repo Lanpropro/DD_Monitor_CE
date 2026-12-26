@@ -8,7 +8,7 @@ from concurrent.futures import Future
 from urllib.parse import urlsplit
 
 import requests
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QThread, Qt, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QThread, QThreadPool, Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
 
 from . import bili
@@ -86,8 +86,55 @@ def room_banner_path(room_id: str) -> str:
                         _safe_name(room_id) + '.png')
 
 
-def load_room_banner(room_id: str) -> QPixmap | None:
-    pixmap = QPixmap(room_banner_path(room_id))
+def room_banner_files() -> set[str] | None:
+    """Only for one initial sidebar batch. Later additions read the current cache."""
+    directory = os.path.dirname(room_banner_path(''))
+    try:
+        return {os.path.normcase(name) for name in os.listdir(directory)}
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        return None
+
+
+def prepare_room_banners(rooms):
+    """Decode distant cached banners in one worker. The GUI never waits for it."""
+    from .room_artwork import supports_banner
+    files = room_banner_files()
+    if files is None:
+        return None
+    plans = {}
+    jobs = []
+    for index, room in enumerate(rooms):
+        if not supports_banner(room):
+            continue
+        key = str(room.get('room_id', ''))
+        path = room_banner_path(key)
+        if os.path.normcase(os.path.basename(path)) not in files:
+            continue
+        plans[key] = None
+        if index >= 12:
+            plans[key] = future = Future()
+            jobs.append((path, future))
+
+    def decode():
+        for path, future in jobs:
+            if future.set_running_or_notify_cancel():
+                future.set_result(QImage(path))
+
+    if jobs:
+        QThreadPool.globalInstance().start(decode)
+    return plans
+
+
+def load_room_banner(room_id: str, *, files=None) -> QPixmap | None:
+    path = room_banner_path(room_id)
+    if files is not None:
+        if os.path.normcase(os.path.basename(path)) not in files:
+            return None
+    elif not os.path.isfile(path):
+        return None
+    pixmap = QPixmap(path)
     return pixmap if not pixmap.isNull() else None
 
 

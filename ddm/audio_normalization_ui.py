@@ -123,6 +123,7 @@ class ResponseGraph(QWidget):
 
 class AudioNormalizationEditor(QWidget):
     changed = Signal()
+    layoutChanged = Signal()
 
     def __init__(self, settings=None, parent=None):
         super().__init__(parent)
@@ -215,8 +216,11 @@ class AudioNormalizationEditor(QWidget):
         stacked = self.width() < 780
         self.body.setDirection(QBoxLayout.TopToBottom if stacked else QBoxLayout.LeftToRight)
         self.layout().activate()
-        self.setMinimumHeight(max(self.layout().minimumSize().height(),
-                                  self.layout().totalHeightForWidth(self.width())))
+        height = max(self.layout().minimumSize().height(),
+                     self.layout().totalHeightForWidth(self.width()))
+        if height != self.minimumHeight():
+            self.setMinimumHeight(height)
+            self.layoutChanged.emit()
 
     def _edited(self):
         self.set_curve(dict(preset='custom', **{key: control.value() for key, control in self.controls.items()}))

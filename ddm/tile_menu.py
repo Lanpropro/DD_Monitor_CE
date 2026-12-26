@@ -397,6 +397,8 @@ class MenuPreview(MenuOrderList):
 class TileMenuEditor(QWidget):
     changed = Signal()
     layoutChanged = Signal()
+    list_type = MenuOrderList
+    hint_text = '拖动排序，关掉开关可隐藏菜单项。'
 
     def __init__(self, choices=None, parent=None, *, items=MENU_ITEMS,
                  normalize=menu_choices, preview_factory=MenuPreview, row_detail=None):
@@ -405,17 +407,18 @@ class TileMenuEditor(QWidget):
         self._labels = dict(items)
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
-        hint = QLabel('拖动排序，关掉开关可隐藏菜单项。')
+        hint = QLabel(self.hint_text)
         hint.setObjectName('SettingsHint')
         hint.setWordWrap(True)
         box.addWidget(hint)
-        self.items = MenuOrderList(self, items=items, row_detail=row_detail)
+        self.items = self.list_type(self, items=items, row_detail=row_detail)
         self.items.orderChanged.connect(self.move_before)
         self.items.selectedChanged.connect(self.select_item)
         self.items.enabledChanged.connect(self.set_enabled)
         self.checks = self.items.checks
         self.preview = preview_factory(self)
-        self.preview.orderChanged.connect(self.move_before)
+        if hasattr(self.preview, 'orderChanged'):
+            self.preview.orderChanged.connect(self.move_before)
         self.preview.selectedChanged.connect(self.select_item)
         self.columns = QBoxLayout(QBoxLayout.TopToBottom)
         self.columns.setSpacing(16)

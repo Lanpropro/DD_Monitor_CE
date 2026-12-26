@@ -227,7 +227,7 @@ class _Client(_ClientBase):
                 yield response
 
     def _inspect_uid_response(self, response, payload=None):
-        policy.inspect("account", response.status, response.headers, payload)
+        policy.inspect("account", response.status, response.headers, payload, url=blivedm.clients.web.UID_INIT_URL)
 
     @asynccontextmanager
     async def _open_websocket(self, retry_count):
@@ -301,7 +301,7 @@ class _Client(_ClientBase):
         auth_reply = header.operation == blivedm_ws_base.Operation.AUTH_REPLY
         try:
             if auth_reply:
-                policy.inspect("danmaku", payload=json.loads(body))
+                policy.inspect("danmaku", payload=json.loads(body), url="AUTH_REPLY")
             await super()._parse_business_message(header, body)
         except RequestPaused as error:
             raise self._pause_connection(error) from error

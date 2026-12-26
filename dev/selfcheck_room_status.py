@@ -27,7 +27,7 @@ def main() -> None:
     def get(_url, *, params, **_kwargs):
         calls.append(params)
         return Response({"code": 0, "data": {"by_room_ids": {
-            "3990387": {"live_status": 0, "uname": "皮特174", "title": "上次直播"},
+            "3990387": {"live_status": 0, "uname": "皮特174", "title": "上次直播", "last_live_time": 1700000000},
             "8001": {"live_status": 1, "uname": "其他主播", "online": 12000},
         }}})
 
@@ -39,8 +39,18 @@ def main() -> None:
     assert ("room_ids", "8001") in calls[0]
     assert status["3990387"]["live"] is False
     assert status["3990387"]["viewers"] == ""
+    assert status["3990387"]["last_live_ts"] == 1700000000
+    assert status["8001"]["last_live_ts"] == 0
     assert status["8001"]["live"] is True
     assert status["8001"]["viewers"] == "1.2万"
+
+    imported = {"50": {"room_id": 8001}, "51": {"room_id": 8002, "live_status": 0, "last_live_time": 1700000000}}
+    with patch.object(bili, 'my_uid', return_value=1), \
+            patch.object(bili, 'following', return_value=[{'uid': 50}, {'uid': 51}]), \
+            patch.object(bili, '_live_by_uids', return_value=imported):
+        rooms = {r['room_id']: r for r in bili.follow_rooms()}
+        assert rooms['8001']['live_known'] is False
+        assert rooms['8002']['live_known'] and rooms['8002']['last_live_ts'] == 1700000000
 
     partial = {'1001': {}, '1002': {'live_status': False}, '1003': {'live_status': 2},
                '1004': {'live_status': -1}, '1005': {'live_status': '1'}}
@@ -83,6 +93,7 @@ def main() -> None:
             patch.object(bili, "_fill_faces"):
         poller.run()
     assert events == [("ready", None)], "查询失败也必须结束刷新阶段"
+    assert poller.missing_room_ids == {"8001"}
     check_metadata_reuse()
     print("按房间号刷新、下播/失败提示及头像补充前结束状态刷新：通过")
 

@@ -145,6 +145,17 @@ plugin=Single()
         self.addCleanup(manager.unload)
         return manager
 
+    def test_manifest_is_read_once_per_load_and_invalid_entries_are_rejected(self):
+        from unittest.mock import patch
+        from ddm import plugins
+        self.make('invalid', 'raise AssertionError("must not execute")')
+        (self.root / 'invalid' / 'plugin.json').write_text('{}', encoding='utf-8')
+        with patch.object(plugins, 'read_manifest', wraps=plugins.read_manifest) as read:
+            manager = self.manager(['bundle', 'invalid'])
+        self.assertEqual([call.args[1] for call in read.call_args_list].count('bundle'), 1)
+        self.assertIn('plugin.json', dict(manager.skipped)['invalid'])
+        self.assertEqual(set(manager.platforms), {'alpha', 'beta'})
+
     def test_partial_replacement_keeps_other_legacy_platform(self):
         self.provider('single_alpha', 'alpha')
         settings = {'bundle': {'logo': False, 'mapping': {'room': 'owner'}, 'unrelated': 'keep'}}

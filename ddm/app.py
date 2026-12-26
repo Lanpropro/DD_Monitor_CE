@@ -31,6 +31,7 @@ from . import plugins as plugin_api
 from . import theme
 from . import version as version_module
 from . import watchdog
+from . import startup_timing
 from . import window_fullscreen
 from .auto_quality import AUTO_QUALITY, OVERSEAS_PLATFORMS
 from .fullscreen_cursor import FullscreenCursor
@@ -70,8 +71,9 @@ from .tile_widgets import Tile
 from .wall_widgets import WallGrid
 from .playback_controls import VolumeButton
 from .watch_history import WatchHistory
+from .follow_activity import FollowActivity
 from .system_tray import SystemTray
-from .single_instance import SingleInstance, restore_main_window
+from .single_instance import SingleInstance, open_document, restore_main_window, source_runtime
 
 #: 音频巡检间隔（毫秒）：格子记的静音 / 音量和播放器**实际**的值走散了就按格子重下发
 AUDIO_AUDIT_MS = 2_000
@@ -118,6 +120,7 @@ EMPTY_HINT = ("还没有直播间\n\n"
 class MainWindow(QMainWindow):
     use_native_title_bar = True
     guide = None
+    exploration = None
 
     @qt_lifecycle.construction
     def __init__(self, rooms: list[dict], wall_rooms: list[dict] | None = None,
@@ -285,6 +288,7 @@ class MainWindow(QMainWindow):
         self._root_layout.setContentsMargins(0, 0, 0, 0)
         self._root_layout.setSpacing(0)
 
+        startup_timing.phase('sidebar')
         self.sidebar = Sidebar(
             rooms, parent=root,
             card_mode=bool(self.settings.get("sidebar_card_mode", True)),
@@ -304,6 +308,7 @@ class MainWindow(QMainWindow):
         # 否则布局变大时，原本隐藏的关注会被误显示成新格子的主播。
         # 没显式指定布局（正式启动就是这样）时，先按配置里存的那套摆；
         # 新配置也就是第一次启动，用 FIRST_LAYOUT（1 主画面 + 5 小环绕）。
+        startup_timing.phase('wall')
         self.wall = WallGrid(
             [self.room_placement.prepare_wall_entry(room) for room in (wall_rooms or ())],
             layout_id if layout_id and layout_id != "auto"
@@ -315,6 +320,7 @@ class MainWindow(QMainWindow):
             pane_layouts=ui.get("pane_layouts"), seamless=self.settings['wall_seamless'],
             outer_seamless=self.settings['wall_outer_seamless'],
             snap_grid_auto_portraits=ui.get("snap_grid_auto_portraits"))
+        startup_timing.phase('controls')
         self._wall_control_hover = WallControlHover(self.wall)
 
         #: 画面墙那一块（画面墙 + 空态提示），横竖两套排布共用它
@@ -355,7 +361,9 @@ class MainWindow(QMainWindow):
         self.sidebar.addToWallRequested.connect(self.add_to_wall)
         self.sidebar.removeRequested.connect(self.remove_room)
         self.sidebar.openBrowserRequested.connect(self._open_room_browser)
-        self.sidebar.deleteRequested.connect(self.remove_rooms)
+        from .follow_cleanup import FollowCleanup
+        self.follow_cleanup = FollowCleanup(self)
+        self.sidebar.deleteRequested.connect(self.follow_cleanup.confirm)
         self.sidebar.logoutRequested.connect(self.logout)
         self.sidebar.platformLogoutRequested.connect(self.logout)
         self.sidebar.loginRequested.connect(lambda: self.open_login())
@@ -433,6 +441,7 @@ class MainWindow(QMainWindow):
 
         bili.set_login_cookies(self.state.get("sessdata", ""), self.state.get("bili_jct", ""),
                                self.state.get("buvid3", ""))
+        startup_timing.phase('restore')
         self._restore_ui()
         # 如果构造时显式指定了布局（自检/预览脚本会这么干），别被配置里的覆盖掉。
         # 记到哪个方向名下要看**布局本身**——构造时窗口还没尺寸，is_portrait() 不可靠。
@@ -445,12 +454,22 @@ class MainWindow(QMainWindow):
             # 不要因为窗口方向不符就换成别的（自检/预览脚本依赖这一点）
             self.orientation = ("portrait" if layouts.is_portrait_layout(layout_id)
                                 else "landscape")
+        startup_timing.phase('layout')
         self._apply_orientation()          # 先按窗口方向把排布和布局定下来
+        startup_timing.phase('preferences')
         self.apply_danmaku_settings()
         self.apply_preview_settings()
         self._refresh_meta()
+        # Keep the wall's style initialized before PiP can reparent it. The root
+        # no longer re-polishes the entire sidebar and wall at first show.
+        self.wall.style().polish(self.wall)
+        if not self.thread().loopLevel():
+            # Finish queued host polish before plugins install application filters.
+            # Only drain this event type before exec(), never timers or input.
+            QApplication.sendPostedEvents(None, QEvent.PolishRequest)
 
         # 插件：在界面都搭好之后再装载，插件里的注册/回调这时能拿到完整的窗口
+        startup_timing.phase('plugins')
         self.plugins = plugin_api.PluginManager(
             window=self,
             enabled=self.state.get("plugins_enabled"),
@@ -465,14 +484,18 @@ class MainWindow(QMainWindow):
         self.plugins.load()
         for tile in self.wall.tiles:
             self.plugins.attach_tile(tile, startup=True)
+        startup_timing.phase('skin_accounts')
         self.refresh_skin()
         self._restore_platform_accounts()
+        startup_timing.phase('room_sync')
         self._sync_platform_rooms()
         self.sidebar.browser_url_resolver = self._room_browser_url
         print(f"[插件] {self.plugins.summary}", file=sys.stderr, flush=True)
         for entry, reason in self.plugins.skipped:
             print(f"[插件] 跳过 {entry}：{reason}", file=sys.stderr, flush=True)
+        startup_timing.phase('tray')
         self._tray = SystemTray(self)
+        startup_timing.phase('services')
         from .bili_viewing_playback import BiliViewingPlayback
         self.bili_viewing = BiliViewingPlayback(self)
         self.bili_viewing.configure(self.settings['bili_viewing_report'], self.settings['bili_viewing_scope'])
@@ -484,17 +507,11 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._start_startup_tiles)
         if layout_ui.get('drawing_session'):
             QTimer.singleShot(0, self, self.layout_presets.restore_drawing)
-        # 封面和头像都先用本地留的那张顶上去（纯读文件、不联网），别让卡片空着
-        # 等状态轮询 —— 收起的关注栏整条只剩一个头像，更等不得
-        QTimer.singleShot(120, self.load_cached_covers)
-        QTimer.singleShot(120, self.load_cached_avatars)
-        QTimer.singleShot(800, self.refresh_account)
-        QTimer.singleShot(1200, self.load_room_avatars)
+        QTimer.singleShot(0, self, self._schedule_startup_refreshes)
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(self.poll_interval_ms())
         self._poll_timer.timeout.connect(self.refresh_status)
         self._poll_timer.start()
-        QTimer.singleShot(1500, self.refresh_status)
         # 看过人数（和 B 站页面一致）单独拉，只查画面墙上的房间
         self._stats_timer = QTimer(self)
         self._stats_timer.setInterval(POLL_INTERVAL_MS)
@@ -520,8 +537,43 @@ class MainWindow(QMainWindow):
         self._set_plugin_updates(cached.get('offers', []))
         if os.environ.get("DDM_SETTINGS_PROCESS") == "1":
             # Start the child process before the first wall paint occupies the event loop.
+            startup_timing.phase('settings_warm')
             self._get_settings_process().warm()
         self._startup_update_timer.start()
+
+    def _schedule_startup_refreshes(self) -> None:
+        # 慢机器显示窗口可能花几秒。进入事件循环后再计时，避免首轮集中触发。
+        if self._closing:
+            return
+        if self._startup_update_timer.isActive():
+            self._startup_update_timer.start()
+        # Count the first audio check from here, too. Reading volume and mute
+        # during MPV startup can block the GUI until the output is ready.
+        if self._audio_audit_timer.isActive():
+            self._audio_audit_timer.start()
+        # Only arm the next job after the previous one returns. A slow first
+        # frame must not leave every refresh overdue on the same event turn.
+        jobs = iter(((120, 'cached_covers', self.load_cached_covers),
+                     (120, 'cached_avatars', self.load_cached_avatars),
+                     (560, 'account_refresh', self.refresh_account),
+                     (400, 'room_avatars', self.load_room_avatars),
+                     (300, 'status_refresh', self.refresh_status)))
+
+        def schedule_next():
+            if not self._closing and (step := next(jobs, None)):
+                delay, name, job = step
+
+                def run():
+                    if not self._closing:
+                        try:
+                            with startup_timing.step(name):
+                                job()
+                        finally:
+                            schedule_next()
+
+                QTimer.singleShot(delay, self, run)
+
+        schedule_next()
 
     def _check_startup_update(self) -> None:
         return self.app_updates.check_startup_update()
@@ -580,6 +632,7 @@ class MainWindow(QMainWindow):
         self.sidebar.workspace_controls.restore_pins(
             (self.state.get('ui') or {}).get('workspace_pins'))
         self.sidebar.watch_history = WatchHistory(self.state.get("watch_history"))
+        self.sidebar.follow_activity = FollowActivity(self.state.get("follow_activity"))
         geometry = self.state.get("geometry")
         self._geometry_restored = False
         if geometry:
@@ -746,6 +799,7 @@ class MainWindow(QMainWindow):
         super().hideEvent(event)
 
     def showEvent(self, event) -> None:
+        self.shortcut_control.start_listening()
         watchdog.WATCHDOG.note("show")
         super().showEvent(event)
         self.refresh_theme()
@@ -784,7 +838,12 @@ class MainWindow(QMainWindow):
         return self.settings_control.set_appearance(mode)
 
     def open_guide(self, replay=False, action=None):
-        if self._closing or self.guide is not None:
+        if self._closing or self.guide is not None or self.exploration is not None:
+            return
+        if action == 'explore':
+            from .exploration import Exploration
+            self.exploration = Exploration(self)
+            self.exploration.start()
             return
         from design.guide.accept import HostedGuide
         self.hover_preview.stop()
@@ -919,6 +978,7 @@ class MainWindow(QMainWindow):
             "custom_order": list(self.sidebar.custom_order),
             "follow_folders": self.sidebar.folder_state(),
             "watch_history": self.sidebar.watch_history.state(),
+            "follow_activity": self.sidebar.follow_activity.state(str(r["room_id"]) for r in self.sidebar.rooms()),
             "settings": dict(self.settings),
             "emoticon_order": deepcopy(self.state.get("emoticon_order", {})),
             "geometry": str(self._fullscreen_presentation.save_window_geometry().toBase64(),
@@ -933,7 +993,11 @@ class MainWindow(QMainWindow):
         return self.stream_playback.check_audio_output_device()
 
     def closeEvent(self, event) -> None:
-        if self._tray.handle_close(event):
+        from .recording_exit import handle_close, wait_for_recordings
+        if self._closing:
+            event.ignore()
+            return
+        if handle_close(self, event):
             return
         if not self.layout_presets.close_drawing():
             event.ignore()
@@ -954,6 +1018,9 @@ class MainWindow(QMainWindow):
         self._fullscreen_cursor.stop()
         # 先关闭独立设置界面；迟到回调不得访问正在释放的播放器。
         self._closing = True
+        for poller in (self._poller, self._stats_poller):
+            if poller is not None and self._loader_running(poller):
+                poller.requestInterruption()
         self.bili_viewing.configure(False)
         self.bili_intimacy.configure(False)
         self.screen_awake.set_enabled(False)
@@ -987,6 +1054,7 @@ class MainWindow(QMainWindow):
         for thread in list(self._platform_info_running):
             thread.requestInterruption()
         self._stats_refresh_timer.stop()
+        wait_for_recordings(self)
         self.wall_replay.shutdown()
         self.recorder.shutdown()
         self._audio_audit_timer.stop()      # 收尾期间别再去碰正在释放的播放器
@@ -1060,9 +1128,10 @@ class MainWindow(QMainWindow):
         self._danmaku_retired.clear()
         platform_threads = [thread for thread in list(self._resolvers_running) + preview_threads
                             if getattr(thread, "platform", None) is not None]
-        poller = self._poller
-        if poller is not None and getattr(poller, "platforms", None):
-            platform_threads.append(poller)
+        # A slow Bilibili request can also outlive the initial shutdown budget.
+        for poller in (self._poller, self._stats_poller):
+            if poller is not None and self._loader_running(poller):
+                poller.wait()
         follow_loader = getattr(self, "_follow_loader", None)
         if getattr(follow_loader, "platform", None) is not None:
             platform_threads.append(follow_loader)
@@ -1219,8 +1288,8 @@ class MainWindow(QMainWindow):
     def _retry_now(self, tile) -> None:
         return self.playback_recovery.retry_now(tile)
 
-    def _stop_tile(self, tile) -> None:
-        return self.stream_playback.stop_tile(tile)
+    def _stop_tile(self, tile, *, replacing=False) -> None:
+        return self.stream_playback.stop_tile(tile, replacing=replacing)
 
     def _match_sync_holds(self, tile):
         return self.stream_playback.match_sync_holds(tile)
@@ -1304,7 +1373,8 @@ class MainWindow(QMainWindow):
         return self.room_status.refresh_follow()
 
     def _on_status_updated(self, status: dict) -> None:
-        return self.room_status.apply_status(status)
+        with startup_timing.step('room_status'):
+            return self.room_status.apply_status(status)
 
     # ---- 全局操作 ----
     def _on_tile_clicked(self, room: dict) -> None:
@@ -1414,13 +1484,11 @@ class MainWindow(QMainWindow):
         tile.replayRequested.connect(lambda t=tile: self.wall_replay.toggle_review(t))
         if not getattr(tile, "_recording_wired", False):
             tile.recordingRequested.connect(lambda t=tile: self._toggle_recording(t))
+            tile.instantReplayRequested.connect(lambda t=tile: self.capture_control.toggle_replay(t))
+            tile.save_clip_button.clicked.connect(lambda _checked=False, t=tile: self.capture_control.save_clip(t))
             tile.roomChanged.connect(lambda t=tile: self.capture_control.sync_tile_recording(t))
             tile._recording_wired = True
-        # 录制总开关关掉时，新格子也别露出「● 录制」按钮
-        setter = getattr(tile, "set_recording_available", None)
-        if setter is not None:
-            setter(self._recording_enabled())
-            self.capture_control.sync_tile_recording(tile)
+        self.capture_control.sync_tile_recording(tile)
         tile.fullscreenRequested.connect(lambda requested: self._on_fullscreen(requested))
         tile.closeRequested.connect(self._on_close_tile)
         tile.pluginMenuRequested.connect(lambda t=tile: self._fill_plugin_menu(t))
@@ -1788,6 +1856,7 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         sys.stdout.reconfigure(errors="replace")
     except Exception:  # noqa: BLE001
         pass
+    startup_timing.phase('qt')
     app = QApplication(argv)
     guide_accept = not getattr(sys, 'frozen', False) and '--guide-accept' in argv
     if guide_accept:
@@ -1799,15 +1868,22 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         if not lock.tryLock(0):
             QMessageBox.information(None, '引导验收', '验收版正在运行，请切换到已打开的窗口。')
             return 0
+    startup_timing.phase('instance')
     instance = None
-    if getattr(sys, "frozen", False):
+    frozen = getattr(sys, "frozen", False)
+    document = argv[2] if len(argv) == 3 and argv[1] == '--open-file' else None
+    if frozen or (sys.platform == 'win32' and not guide_accept and not os.environ.get('DDM_NO_SAVE')):
         try:
-            instance = SingleInstance(app)
-            if not instance.start():
+            # Source checkouts can run side by side. File launches share the first
+            # window of the same dev profile, independently of the packaged app.
+            runtime = None if frozen else source_runtime(config_module.data_root())
+            instance = SingleInstance(app, runtime_dir=runtime)
+            if not instance.start(document, allow_multiple=not frozen):
                 return 0
         except (OSError, RuntimeError) as error:
             QMessageBox.critical(None, "无法启动软件", str(error))
             return 1
+    startup_timing.phase('config')
     log_path = setup_file_log()
     from .localization import install_chinese_translations
     install_chinese_translations(app)
@@ -1821,10 +1897,12 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
             state = restore_pending(config_module.CONFIG_PATH, state)
         except (OSError, ValueError) as error:
             backup_error = str(error)
+    startup_timing.phase('theme')
     saved_settings = state.get("settings") or {}
     show_welcome = not state
     app_icon.apply_icon(saved_settings.get("app_icon_style"))
     theme.apply(saved_settings.get("appearance_mode", "dark"))
+    startup_timing.phase('notice')
     from .user_notice import confirm_user_notice
     try:
         confirm_user_notice(state)
@@ -1833,6 +1911,9 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         if instance is not None:
             instance.close()
         return 1
+    startup_timing.phase('rooms')
+    from .plugin_startup import warm_dependencies
+    warm_dependencies(plugin_api.DEFAULT_PLUGINS_DIR, state.get('plugins_enabled'))
     t_load = time.perf_counter()
     settings = dict(config_module.DEFAULT_SETTINGS)
     settings.update(state.get("settings") or {})
@@ -1855,11 +1936,19 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     print(f"[播放器] 解码方式={decode_mode}",
           file=sys.stderr, flush=True)
 
+    extended = os.environ.pop('DDM_STARTUP_PROBE', '') == '1.5'
+    if extended:
+        startup_timing.start_details()
+    if any(room.get('room_id') for room in wall):
+        from .player import warm_backend
+        warm_backend()
+    startup_timing.phase('window')
     window = MainWindow(sidebar, wall,
                         layout_id=(state.get("ui") or {}).get("layout") or "",
                         state=state)
     if guide_accept:
         window.setWindowTitle(window.windowTitle() + '  ·  引导验收版')
+    startup_timing.phase('hooks')
     from .feature_mark_ui import install
     install(window)
     window.startup_diagnostics = startup_diagnostics
@@ -1875,17 +1964,20 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
     ticker.setInterval(watchdog.TICK_MS)
     ticker.timeout.connect(watchdog.tick)
     ticker.start()
-    window.show_initial_maximized()
+    if extended:
+        from .startup_response import StartupResponse
+        monitor = StartupResponse(window)
+        app.aboutToQuit.connect(monitor.finish)
+    startup_timing.phase('show')
+    with startup_timing.step('show_call'):
+        window.show_initial_maximized()
+    startup_timing.phase('post_show')
     from .update_install import schedule_cleanup
     schedule_cleanup(config_module.REPO, config_module.data_root())
     if show_welcome:
         QTimer.singleShot(0, window, window.open_guide)
     from .legacy_cleanup import start_legacy_cleanup
     start_legacy_cleanup(config_module.REPO)
-    # 首窗显示后在后台准备拼音词典，避免第一次输入拼音时同步加载。
-    from importlib import import_module
-    from threading import Thread
-    Thread(target=import_module, args=('pypinyin',), name='pinyin-warmup').start()
     if not guide_accept and not os.environ.get("DDM_NO_SAVE"):
         def announce():
             if window.guide is not None:
@@ -1895,7 +1987,11 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         QTimer.singleShot(0, window, announce)
     if instance is not None:
         window._single_instance = instance
-        instance.set_restore(lambda: restore_main_window(window))
+        def show_document(path):
+            restore_main_window(window)
+            QTimer.singleShot(0, window, lambda: open_document(window, path))
+
+        instance.set_restore(lambda: restore_main_window(window), show_document)
     if config_module.DATA_MIGRATION_ERROR:
         QMessageBox.warning(window, '数据迁移未完成', config_module.DATA_MIGRATION_ERROR)
     if backup_error:
@@ -1906,7 +2002,11 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
           f"界面构建 {(t_window - t_rooms) * 1000:.0f} ms | "
           f"窗口显示 {(t_show - t0) * 1000:.0f} ms",
           file=sys.stderr, flush=True)
+    startup_timing.phase('event_loop')
+    if not extended:
+        startup_timing.watch_response(window)
     code = app.exec()
+    startup_timing.finish()
     settings_process = getattr(window, '_settings_process', None)
     settings_stopped = settings_process is None or settings_process.finish()
     watchdog.stop()

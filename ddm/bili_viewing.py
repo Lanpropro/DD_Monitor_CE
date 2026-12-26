@@ -53,7 +53,7 @@ class ViewingClient:
                 policy.inspect('viewing', response.status_code, response.headers)
                 raise ViewingError(f'HTTP {response.status_code}')
             reply = response.json()
-            policy.inspect('viewing', payload=reply)
+            policy.inspect('viewing', payload=reply, url=url)
         code = reply.get('code') if isinstance(reply, dict) else None
         if code == -101:
             raise ViewingLoginRequired('B 站登录已失效')

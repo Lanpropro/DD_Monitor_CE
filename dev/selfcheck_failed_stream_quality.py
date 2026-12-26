@@ -93,7 +93,10 @@ player.videoResolutionChanged.connect(lambda resolution: playback.on_video_resol
 player._check()
 assert tile.quality_button.text() == '1920×1080' and not tile.quality_button.isEnabled()
 tile.quality_locked = True
-CaptureControl(SimpleNamespace(_capture_quality={tile: (room_id, tile.quality)})).restore_capture_quality(tile)
+host = SimpleNamespace(_capture_quality={tile: (room_id, tile.quality)}, settings={},
+                       recorder=SimpleNamespace(sessions={}, supports_replay=False),
+                       _pending_capture=set(), _recording_since={})
+CaptureControl(host).restore_capture_quality(tile)
 assert not tile.quality_locked and not tile.quality_button.isEnabled()
 properties['time-pos'] = 2
 player._check()

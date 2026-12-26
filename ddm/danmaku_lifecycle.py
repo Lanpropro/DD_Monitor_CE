@@ -14,6 +14,12 @@ from .danmaku_sources import is_live_danmaku_source
 from .super_chat_model import SuperChatStore, sc_duration_overrides
 
 
+_VIDEO_SLIDERS = {
+    'video_danmaku_area', 'video_danmaku_size', 'video_danmaku_speed',
+    'video_danmaku_opacity', 'video_danmaku_outline_width',
+}
+
+
 class DanmakuLifecycle:
     def __init__(self, host):
         self.host = host
@@ -377,7 +383,13 @@ class DanmakuLifecycle:
     def on_video_danmaku_settings_changed(self, values: dict) -> None:
         host = self.host
         host.settings.update(values)
-        host.apply_danmaku_settings()
+        # Independent edits are already applied by the tile and emit an empty
+        # patch for persistence. Video sliders never affect panel history.
+        if values and values.keys() <= _VIDEO_SLIDERS:
+            for tile in self._video_tiles():
+                tile.apply_video_danmaku_settings(host.settings)
+        elif values:
+            host.apply_danmaku_settings()
         host._save_timer.start()
 
     def apply_danmaku_settings(self) -> None:

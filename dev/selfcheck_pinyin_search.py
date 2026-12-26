@@ -124,7 +124,7 @@ def main():
              dict(room_id='9104', uname='大橙橙橙子', title='', live=True),
              dict(room_id='9105', uname='大东彦', title='', live=True)]
     with patch('ddm.app.QTimer.singleShot'):
-        window = MainWindow([], [], state={'plugins_enabled': []})
+        window = MainWindow([], [], state={'plugins_enabled': [], 'settings': {'close_behavior': 'exit'}})
     dialog = FollowImportDialog(rooms, {'9103'})
     try:
         for room in rooms:

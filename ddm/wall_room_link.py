@@ -1,7 +1,7 @@
 """Drop a single external room link onto the main wall without changing the drag source."""
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
 
 from .room_input import bili_room_id, extract_room_input, is_bili_short_url
 from .sidebar_drag import ROOM_MIME
@@ -105,10 +105,8 @@ class RoomLinkTarget:
         return ''
 
 
-def handle_room_link(wall, event, *, tile=None, commit=False):
-    mime = event.mimeData()
-    if (wall is None or any(mime.hasFormat(kind) for kind in (ROOM_MIME, TILE_MIME, DANMAKU_MIME))
-            or not (mime.hasUrls() or mime.hasText())):
+def handle_room_link(wall, event, *, tile=None, commit=False, link=''):
+    if wall is None:
         return False
     host = wall.window()
     if (getattr(host, 'wall', None) is not wall or not hasattr(host, 'room_placement')
@@ -116,9 +114,17 @@ def handle_room_link(wall, event, *, tile=None, commit=False):
         return False
     if tile is not None and (tile not in wall.tiles or tile.property('roomDropOnly') or recording(host, tile)):
         return False
-    link = _room_link(mime, host.plugins)
     if not link:
-        return False
+        mime = event.mimeData()
+        if (any(mime.hasFormat(kind) for kind in (ROOM_MIME, TILE_MIME, DANMAKU_MIME))
+                or not (mime.hasUrls() or mime.hasText())):
+            return False
+        link = _room_link(mime, host.plugins)
+        if not link:
+            return False
+    if tile is not None and not commit:
+        # Snapshot only the URL. A browser may serve MIME data over synchronous OLE.
+        tile._link_drag = link
     unit = None
     if tile is None:
         grid = wall.snap_grid
@@ -126,6 +132,11 @@ def handle_room_link(wall, event, *, tile=None, commit=False):
         if commit or unit is None:
             grid.hide_drag_guide()
         if unit is None:
+            # Qt stops forwarding moves to the wall if the link enters over a margin.
+            if event.type() == QEvent.DragEnter and grid.interactive():
+                event.setDropAction(Qt.CopyAction)
+                event.accept()
+                return True
             event.ignore()
             return True
         if not commit:

@@ -60,4 +60,5 @@ def prepare(manager, manifest_reader, *, removing=()):
         (manager.enabled is None or legacy in manager.enabled)}
     blocked_legacy = {providers[plugin_id] for plugin_id in manager._blocked_replacements}
     manager._platform_replacements = {key: value for key, value in exclusions.items() if key not in blocked_legacy}
-    return sorted(entries, key=lambda name: (not bool(manifests.get(name, {}).get('replaces')), name))
+    entries.sort(key=lambda name: (not bool(manifests.get(name, {}).get('replaces')), name))
+    return [(name, manifests.get(name)) for name in entries]

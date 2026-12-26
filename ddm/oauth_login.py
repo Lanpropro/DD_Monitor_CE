@@ -149,7 +149,9 @@ class OAuthAccountDialog(QDialog):
         layout.addWidget(self.remember)
         actions = QHBoxLayout()
         self.forget_button = QPushButton('退出账号')
+        self.forget_button.setProperty('textActionKind', 'plain')
         self.read_button = QPushButton(action_label)
+        self.read_button.setProperty('textActionKind', 'primary')
         self.reauthorize_button = QPushButton('重新授权')
         cancel = QPushButton('取消')
         for button in (self.forget_button, self.reauthorize_button, self.read_button, cancel):
@@ -265,11 +267,15 @@ class OAuthAccountDialog(QDialog):
                 else:
                     self.account_store.clear()
         except (OSError, RuntimeError):
+            if trace := getattr(self._worker, 'trace', None):
+                trace.mark('save_failed')
             self._failed('授权保存失败；取消「记住登录」后重试')
             self._read_cancelled = True
             self._worker.cancel()
             return
         self.account, self._auth = account, tokens
+        if trace := getattr(self._worker, 'trace', None):
+            trace.mark('identity_applied', remember=self.remember.isChecked())
         if hasattr(self._owner, '_platform_login_sessions'):
             self._owner._platform_login_sessions[self.platform.kind] = {
                 'cookies': [], 'auth': tokens, 'remember': self.remember.isChecked()}

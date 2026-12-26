@@ -857,6 +857,23 @@ def check_widgets(app):
         assert panel.super_chats._cards[0].name.textFormat() == Qt.PlainText
         assert panel.super_chats._cards[0].message.textFormat() == Qt.PlainText
         assert "#FFFFFF" in panel.super_chats._cards[0].styleSheet()
+        card = panel.super_chats._cards[0]
+        panel.super_chats.presentation.collapse(card.chat_id)
+        app.processEvents()
+        old_width = card.width()
+        with patch.object(card, 'setStyleSheet', wraps=card.setStyleSheet) as apply_style:
+            with (patch.object(card, 'set_event', wraps=card.set_event) as bind,
+                  patch.object(card, 'raise_', wraps=card.raise_) as raise_card):
+                panel.resize(680, 420)
+                app.processEvents()
+                bind.assert_not_called()
+                raise_card.assert_not_called()
+            assert card.width() > old_width
+            apply_style.assert_not_called()
+            panel.super_chats.presentation.expand(card.chat_id, manual=True)
+            app.processEvents()
+            assert apply_style.called and card.message.isVisible()
+        panel.resize(480, 420)
         panel.set_super_chats([
             super_chat.normalize(chat("dark", background_color="#1f2a44")),
         ])
@@ -1069,6 +1086,90 @@ def check_official_palette(app):
     palette = super_chat.super_chat_palette(30)
     palette['background_color'] = '#FF0000'
     assert super_chat.super_chat_palette(30)['background_color'] == '#EDF5FF'
+
+
+def check_dense_panel(app):
+    from PySide6.QtGui import QWheelEvent
+
+    panel = DanmakuPanel()
+    panel.resize(406, 401)
+    panel.show()
+    app.processEvents()
+    stack = panel.super_chats
+
+    def wheel(widget, delta=-120):
+        center = widget.rect().center()
+        event = QWheelEvent(center, widget.mapToGlobal(center), QPoint(), QPoint(0, delta),
+                            Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        app.sendEvent(widget, event)
+        app.processEvents()
+        assert event.isAccepted()
+
+    def visible_cards():
+        shown = []
+        for card in stack._cards[:len(stack._events)]:
+            rect = card.geometry().translated(stack._content.pos())
+            area = stack.rect() if stack.mask().isEmpty() else stack.mask().boundingRect()
+            if area.intersects(rect):
+                assert area.contains(rect), ('SC row clipped', rect, area)
+                shown.append(card)
+        assert shown
+        return shown
+
+    try:
+        events = [chat(str(i), start_time=i, message='这是一条用于核对中文换行的醒目留言，继续加油！')
+                  for i in range(6)]
+        panel.set_super_chats(events)
+        for i in (1, 3, 4, 5):
+            stack.presentation.collapse(str(i))
+        app.processEvents()
+        first, second, third = stack._cards[:3]
+        for card in (first, third):
+            body = card.message
+            assert body.y() >= card.header.height(), 'SC body overlaps the header'
+            assert body.document().size().height() <= body.viewport().height(), 'SC text clipped'
+        assert first in visible_cards() and stack._scroll_maximum > 0
+        seen = set(visible_cards())
+        wheel(first.message.viewport())
+        assert stack._scroll_offset > 0
+        seen.update(visible_cards())
+        for _ in events:
+            wheel(visible_cards()[0].header)
+            seen.update(visible_cards())
+        assert len(seen) == len(events)
+        assert stack._cards[-1] in visible_cards()
+        wheel(stack._cards[-1].name, 12000)
+        assert stack._scroll_offset == 0
+        QTest.mouseClick(second.name, Qt.LeftButton)
+        app.processEvents()
+        assert second in visible_cards() and not second.message.isHidden()
+
+        panel.set_super_chats([chat('long', price=100, message='一条特别长的留言' * 100), *events])
+        app.processEvents()
+        bar = first.message.verticalScrollBar()
+        assert first in visible_cards() and bar.maximum() > 0
+        wheel(first.message.viewport())
+        assert bar.value() > 0 and stack._scroll_offset == 0
+        bar.setValue(bar.maximum())
+        wheel(first.message.viewport())
+        assert stack._scroll_offset > 0
+        wheel(second.message.viewport(), 120)
+        assert stack._scroll_offset == 0 and bar.value() == bar.maximum()
+        wheel(first.message.viewport(), 120)
+        assert bar.value() < bar.maximum()
+
+        panel.set_super_chats(events[:1])
+        app.processEvents()
+        assert stack.mask().isEmpty() and stack._scroll_offset == 0
+        header = panel.height() - panel.body.viewport().height()
+        for height in (76, 88, 94, 200):
+            panel.resize(406, header + height)
+            app.processEvents()
+            line = first.message.document().begin().layout().lineAt(0)
+            assert first.isVisible() and first.message.viewport().height() >= line.height(), height
+    finally:
+        panel.close()
+    print('PASS: dense panel shows whole SC cards and chains body scrolling to the stack')
 
 
 def check_adaptive_content(app):
@@ -1316,6 +1417,7 @@ def main():
     if sys.argv[1:] == ['--readability-only']:
         check_small_viewport_readability(app)
         check_adaptive_content(app)
+        check_dense_panel(app)
         check_widgets(app)
         print('PASS: readable small SC, downward expansion, constrained body scrolling and existing panel/video widgets')
         return
@@ -1323,6 +1425,7 @@ def main():
     check_theme_stability(app)
     check_official_palette(app)
     check_adaptive_content(app)
+    check_dense_panel(app)
     check_store()
     check_display_durations()
     check_drawer_store()

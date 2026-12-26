@@ -20,7 +20,7 @@ MAX_BYTES = 16 * 1024 * 1024
 LOCAL_SETTINGS = {'screenshot_dir', 'recording_dir', 'skin_background', 'skin_parts',
                   'skin_package_owner', 'skin_background_override', 'skin_mask_override', 'skin_sidebar_override'}
 OPTIONAL_SETTINGS = {
-    'tile_context_menu': list, 'tray_context_menu': list, 'volume_normalization_curve': dict,
+    'tile_context_menu': list, 'tray_context_menu': list, 'input_context_menu': list, 'volume_normalization_curve': dict,
     'super_chat_position': list, 'super_chat_panel_position': list, 'super_chat_scale_curve': list,
     'video_danmaku_scale_curve': list,
 }
@@ -49,7 +49,7 @@ def _object(value):
 def _setting_shape(key, value):
     if value is None:
         return True
-    if key in ('tile_context_menu', 'tray_context_menu'):
+    if key in ('tile_context_menu', 'tray_context_menu', 'input_context_menu'):
         return all(isinstance(row, dict) and isinstance(row.get('id'), str) for row in value)
     if key in ('super_chat_position', 'super_chat_panel_position'):
         return len(value) == 2 and all(type(coordinate) in (int, float) and 0 <= coordinate <= 1

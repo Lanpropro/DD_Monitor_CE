@@ -1,15 +1,20 @@
 """Developer-only motion lab. Never writes application preferences."""
 import time
+from importlib.util import find_spec
 
 from PySide6.QtCore import QTimer, Qt, QSize, QSignalBlocker
-from PySide6.QtGui import QFont, QIcon
+from PySide6.QtGui import QFont, QIcon, QPen
 from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow, QMessageBox,
                                QScrollArea, QStackedWidget, QSlider, QSpinBox, QVBoxLayout, QWidget)
 from ddm import motion, theme, motion_profile as profile
+from ddm.dock_feedback import attach, icon_color
+from ddm.sidebar_navigation import NavigationButton
+from ddm.sidebar_widgets import AppearanceButton
 from ddm.ui import ActionButton, SegmentedControl
 from dev.control_library import isolate
 from dev.control_library.gallery import Gallery
+from dev.control_library.icon_library import IconLibrary
 from dev.control_library.index import MOTION, RELATED
 from .catalog import GROUPS, NAMES, LABELS, UNITS, CURVE_NAMES, Library, duration, progress
 from .samples import Sample
@@ -51,12 +56,47 @@ def column(kind, margin=16):
     return frame, box
 
 
+class WindowAction(NavigationButton):
+    def _paint_icon(self, painter):
+        painter.setPen(QPen(icon_color(self), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        if self.kind == 'minimize':
+            painter.drawLine(-6, 0, 6, 0)
+        elif self.window().isMaximized():
+            painter.drawRoundedRect(-6, -3, 9, 9, 1, 1)
+            painter.drawLine(-3, -6, 6, -6)
+            painter.drawLine(6, -6, 6, 3)
+        else:
+            painter.drawRoundedRect(-6, -6, 12, 12, 1, 1)
+
+
+HAS_CHROME = find_spec('ddm.window_chrome') is not None
+if HAS_CHROME:
+    from ddm.window_chrome import WindowTitleBar
+
+    class LabTitleBar(WindowTitleBar):
+        def __init__(self, window):
+            super().__init__(window)
+            self.row.removeWidget(self.close_button)
+            self.close_button.hide()
+            self.close_button.deleteLater()
+            self.close_button = NavigationButton('关闭窗口', 'close', self)
+            self.close_button.clicked.connect(window.close)
+            self.row.addWidget(self.close_button)
+            self.row.insertWidget(2, window.theme_button)
+
+        def _button(self, symbol, name, action):
+            button = WindowAction(name, 'minimize' if symbol == '−' else 'maximize', self)
+            button.clicked.connect(action)
+            self.row.insertWidget(self.row.count() - 1, button)
+            return button
+
+
 class Lab(QMainWindow):
     def __init__(self, library=None, *, controls=False):
         super().__init__()
         isolate(QApplication.instance())
         self.library = library or Library()
-        self.setWindowTitle('DD监控室CE  ·  控件库与动效实验室')
+        self.setWindowTitle('DD监控室CE  ·  控件库、图标库与动效实验室')
         logo = profile.DIRECTORY.parents[1] / 'assets' / 'logo.svg'
         self.setWindowIcon(QIcon(str(logo)))
         self.resize(1340, 826)
@@ -73,16 +113,30 @@ class Lab(QMainWindow):
         self.native = None
         root, shell = column('shell', 20)
         self.setCentralWidget(root)
-        self.theme_button = button('浅色模式', self.toggle_theme, check=True)
+        self.theme_button = AppearanceButton(self)
+        self.theme_button.setObjectName('NavigationButton')
+        self.theme_button.setFixedSize(34, 34)
+        self.theme_button.setAccessibleName('切换深浅色')
+        self.theme_button.setProperty('dockMotion', 'appearance')
+        attach(self.theme_button)
+        self.title_bar = None
+        if HAS_CHROME:
+            self.setWindowFlag(Qt.FramelessWindowHint)
+            self.setProperty('appWindowChrome', True)
+            self.title_bar = LabTitleBar(self)
+            self.setMenuWidget(self.title_bar)
+        self.theme_button.clicked.connect(lambda: self.toggle_theme(not self.light))
         self.ab = button('A / B 对比', self.toggle_ab, check=True)
         brand = label('', 'brand')
         brand.setPixmap(self.windowIcon().pixmap(32, 32))
-        self.tabs = SegmentedControl([('controls', '控件库'), ('motion', '动效实验室')],
+        self.tabs = SegmentedControl([('controls', '控件库'), ('icons', '图标库'), ('motion', '动效实验室')],
                                      'controls' if controls else 'motion')
-        self.tabs.setFixedWidth(260)
+        self.tabs.setFixedWidth(348)
         self.related = button('查看对应控件', self.open_control)
         line(shell, brand, label('DD 监控室 CE', 'hero'), self.tabs, None,
-             self.related, self.theme_button, self.ab)
+             self.related, self.ab)
+        if self.title_bar is None:
+            shell.itemAt(0).layout().addWidget(self.theme_button)
         self.pages = QStackedWidget()
         shell.addWidget(self.pages, 1)
         self.gallery = Gallery()
@@ -91,6 +145,9 @@ class Lab(QMainWindow):
             self.sources.setdefault(effect, key)
         self.gallery.motionRequested.connect(self.open_motion)
         self.pages.addWidget(self.gallery)
+        self.icons = IconLibrary()
+        self.icons.compareRequested.connect(self.open_icon)
+        self.pages.addWidget(self.icons)
         self.motion_page = QWidget()
         self.pages.addWidget(self.motion_page)
         body = QHBoxLayout(self.motion_page)
@@ -189,18 +246,27 @@ class Lab(QMainWindow):
         self.switch_page(self.tabs.value())
 
     def switch_page(self, page):
-        controls = page == 'controls'
-        self.ab.setVisible(not controls)
-        self.related.setVisible(not controls and self.key in self.sources)
-        if controls:
-            self.pause()
-            self.preview.hide()
-            self.pages.setCurrentWidget(self.gallery)
-            if self.gallery.stage.widget() is None:
-                self.gallery.refresh()
-        else:
+        playing = page == 'motion'
+        self.ab.setVisible(playing)
+        self.related.setVisible(playing and self.key in self.sources)
+        if playing:
             self.pages.setCurrentWidget(self.motion_page)
             self.restart()
+            return
+        self.pause()
+        self.preview.hide()
+        self.pages.setCurrentWidget(self.icons if page == 'icons' else self.gallery)
+        if page == 'controls' and self.gallery.stage.widget() is None:
+            self.gallery.refresh()
+
+    def open_icon(self, name):
+        self.gallery.search.clear()
+        if self.gallery.key == 'lucide-bar':
+            self.gallery.refresh()
+        else:
+            self.gallery.show_scene('lucide-bar')
+        self.tabs.setValue('controls')
+        self.gallery.stage.widget().preview_icon(name)
 
     def open_motion(self, key):
         self.search.clear()
@@ -215,7 +281,7 @@ class Lab(QMainWindow):
         if MOTION.get(key) != self.key and self.key not in RELATED.get(key, ()):
             key = self.sources[self.key]
         self.gallery.search.clear()
-        self.gallery.listing.setCurrentItem(self.gallery.index[key])
+        self.gallery.show_scene(key)
         self.tabs.setValue('controls')
         self.gallery.effects.setCurrentIndex(self.gallery.effects.findData(self.key))
 
@@ -251,7 +317,6 @@ class Lab(QMainWindow):
         if self.key == 'swap':
             self.status.setText('仅保存为实验预设。播放器仍使用原有秒切。')
         elif self.key == 'refresh':
-            from importlib.util import find_spec
             if not find_spec('ddm.plugin_action_ui'):
                 self.status.setText('此分支未接入插件刷新按钮，仅可试验及保存。')
                 self.apply_button.setEnabled(False)
@@ -288,6 +353,8 @@ class Lab(QMainWindow):
         self.light = light
         self.gallery.clear()
         theme.apply('light' if light else 'dark')
+        self.theme_button.refresh_theme()
+        self.icons.refresh_theme()
         self.setStyleSheet(style())
         if self.tabs.value() == 'controls':
             self.gallery.refresh()

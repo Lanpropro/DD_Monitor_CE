@@ -13,7 +13,6 @@ class SidebarIconDrag(QObject):
         self.source = None
         self.ghost = None
         self.marker = None
-        QApplication.instance().installEventFilter(self)
 
     def groups(self):
         sidebar = self.navigation.sidebar

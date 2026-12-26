@@ -17,8 +17,10 @@ from ddm.widgets import Tile
 def main():
     app = QApplication([])
     owner = QWidget()
+    owner.settings = {}
     owner.resize(800, 600)
     tile = Tile({'room_id': 'douyu:123', 'platform': 'douyu', 'uname': 'Fixture'}, owner)
+    tile.setProperty('fullscreen', True)
     tile.resize(800, 600)
     owner._fullscreen_tile = tile
     owner.isActiveWindow = lambda: False
@@ -33,7 +35,9 @@ def main():
     now = [100.0]
     point = tile.video.mapToGlobal(tile.video.rect().center())
     geometry = tile.video.geometry()
-    with patch.object(tile.video, '_clip_native_video', return_value=True), patch.object(
+    with patch.object(tile.bottom, 'isActiveWindow', return_value=False), patch(
+            'ddm.motion.enabled', return_value=False), patch.object(
+            tile.video, '_clip_native_video', return_value=True), patch.object(
             tile, '_apply_native_controls_mask', return_value=False), patch.object(
             module.sys, 'platform', 'win32'), patch.object(
             module.QApplication, 'platformName', return_value='windows'), patch.object(

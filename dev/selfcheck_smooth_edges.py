@@ -207,6 +207,7 @@ class SmoothEdges(unittest.TestCase):
 
     def test_corner_marker_has_an_empty_ring_and_fills_when_selected(self):
         marker = NavSelectionCheck()
+        marker.setObjectName("NavCheck")
         marker.resize(28, 28)
         try:
             for mode in ('dark', 'light'):
@@ -222,7 +223,11 @@ class SmoothEdges(unittest.TestCase):
                 self.assertGreater(rim.red(), 200)
                 for x, y in ((14, 14), (14, 9), (14, 18), (9, 14), (18, 14)):
                     self.assertEqual(selected.pixelColor(round(x * scale), round(y * scale)), accent)
-                for x, y in ((2, 2), (0, 0), (27, 27)):
+                marker.setDown(True)
+                pressed = marker.grab().toImage()
+                marker.setDown(False)
+                self.assertNotEqual(pressed.pixelColor(round(5 * scale), round(14 * scale)), accent)
+                for x, y in ((1, 14), (26, 14), (2, 2), (0, 0), (27, 27)):
                     self.assertEqual(selected.pixelColor(round(x * scale), round(y * scale)),
                                      empty.pixelColor(round(x * scale), round(y * scale)))
         finally:

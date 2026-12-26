@@ -1,9 +1,21 @@
 """video danmaku raster; VideoDanmaku retains comment state, timers and Qt ownership."""
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QRectF, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QPushButton, QWidget
 from .danmaku_content import has_unicode_emoji, uses_emoji_scale
 from .danmaku_raster import CommentRaster, CommentRasterJob
+
+
+def _repaint_pool():
+    # Avoid nine simultaneous batches competing with the GUI for the GIL.
+    app = QCoreApplication.instance()
+    pool = getattr(app, '_danmaku_repaint_pool', None)
+    if pool is None:
+        pool = app._danmaku_repaint_pool = QThreadPool(app)
+        pool.setMaxThreadCount(1)
+        app.aboutToQuit.connect(pool.clear)
+        app.aboutToQuit.connect(pool.waitForDone)
+    return pool
 
 
 class VideoDanmakuRaster:
@@ -82,13 +94,21 @@ class VideoDanmakuRaster:
         host = self.host
         return QPixmap.fromImage(host._comment_renderer()._render_text(text, color, self_sent))
 
+    def waiting_for_style(self):
+        timer = self.host._comment_resize_timer
+        return timer.isActive() and timer.interval() > 0
+
     def queue_comment_raster(self):
         host = self.host
         if host._comment_raster_job is not None:
             return  # The active batch will request the latest geometry when it returns.
+        # New arrivals and late image callbacks must not flush a pending style drag.
+        comments = () if self.waiting_for_style() else host.comments
+        if not comments and not host._pending_comments:
+            return
         renderer = host._comment_renderer()
         cached, rows = [], []
-        for comment in host.comments:
+        for comment in comments:
             official = uses_emoji_scale(comment.event)
             key = renderer.key(comment.text, comment.color, comment.runs, comment.self_sent, official=official)
             if key == comment.raster_key:
@@ -98,13 +118,15 @@ class VideoDanmakuRaster:
             else:
                 rows.append((id(comment), key, comment.text, QColor(comment.color),
                              tuple(comment.runs), comment.self_sent, official))
+        repainting = bool(rows)
         for identifier, (text, color, runs, self_sent, event) in host._pending_comments.items():
             rows.append((identifier, None, text, QColor(color), tuple(runs), self_sent, uses_emoji_scale(event)))
         host._apply_comment_rasters(cached)
         if rows:
             job = host._comment_raster_job = CommentRasterJob(renderer, rows)
             job.signals.finished.connect(host._finish_comment_raster, Qt.QueuedConnection)
-            QThreadPool.globalInstance().start(job)
+            pool = _repaint_pool() if repainting else QThreadPool.globalInstance()
+            pool.start(job)
 
     def finish_comment_raster(self, images):
         host = self.host
@@ -126,6 +148,7 @@ class VideoDanmakuRaster:
         if host._quick_animated() and host.timer.isActive():
             host._tick()
         reflowed = False
+        lane_height = None
         for comment in host.comments:
             result = images.get(id(comment))
             if result is None or result[0] == comment.raster_key:
@@ -146,8 +169,10 @@ class VideoDanmakuRaster:
             comment.x = host.width() - progress * (host.width() + width)
             comment.speed = (host.width() + width) / 8 * int(host.settings.get('video_danmaku_speed') or 100) / 100
             if host._quick_layer is not None and host._quick_group is not None:
+                if lane_height is None:
+                    lane_height = host.lane_height()
                 host._quick_layer.update(comment.render_id, image, comment.x,
-                    comment.lane * host.lane_height(), width,
+                    comment.lane * lane_height, width,
                     comment.image.height() / comment.image.devicePixelRatioF(), comment.motion_speed)
         if reflowed:
             host._prune_lanes()

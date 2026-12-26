@@ -133,6 +133,21 @@ def main():
                     window.start_tile.assert_called_once_with(first)
                     assert window.players[second] is players[1] and players[1].player is cores[1]
                     assert '8765' not in window.current_state()['rooms']
+                    # Wait for the old video output to give up this exact native window.
+                    assert players[0]._released and players[0].player is None
+                    for _ in range(100):
+                        if first._retiring_output is None:
+                            break
+                        pump(app, .05)
+                    assert first._retiring_output is None
+                    replacement = TilePlayer(first.video, window, silent=True)
+                    players.append(replacement)
+                    window.players[first] = replacement
+                    replacement.play(str(media))
+                    ready(app, replacement)
+                    assert int(first.video.winId()) == handles[first]
+                    assert players[1].player is cores[1] and players[1]._prop('vo-configured')
+                    window._stop_tile(first)
 
                 # Restoring a wall-only platform room must not require a follow.
                 first.set_room(dict(room_id='fixture:42', platform='fixture', playback_mode='browser',

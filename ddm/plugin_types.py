@@ -242,6 +242,13 @@ class PluginContext:
     def register_tile_control(self, control_id, factory, *, priority=0) -> None:
         self._manager.register_tile_control(self.name, control_id, factory, priority=priority)
 
+    def register_platform_tile_control(self, platform, control_id, factory, *, priority=0) -> None:
+        """Create the control on the first matching room, then keep it for the tile."""
+        if not isinstance(platform, str) or not platform:
+            raise ValueError('platform must be a non-empty ID')
+        self._manager.register_tile_control(self.name, control_id, factory, priority=priority,
+                                            platform=platform)
+
     def set_tile_caption(self, tile, original, translated="", *, style=None, visible=True,
                          on_style_changed=None) -> bool:
         """Show a caption owned by this context on a supported tile."""
@@ -411,6 +418,12 @@ class PluginContext:
                 return False
         return pages.show_page(self.name, widget, manages_content=manages_content,
                                pause_wall_playback=pause_wall_playback)
+
+    @property
+    def workspace_revision(self) -> int:
+        """Compare before and after deferred work to avoid replacing a newer page."""
+        pages = self._manager._workspace_pages
+        return pages.revision if pages is not None else 0
 
     def collapse_workspace_follow(self) -> bool:
         """Collapse the host follow sidebar for the currently embedded plugin."""
@@ -615,6 +628,12 @@ class Plugin:
         """本体播报事件。只读，别在这里改 ``payload`` 里的对象。"""
 
     # ---- 界面 ----
+    document_suffixes = ()  # Lowercase suffixes including the dot, e.g. ".ddcut".
+
+    def open_document(self, path):
+        """Open an existing file of a declared type in the current instance."""
+        raise NotImplementedError
+
     # Optional hook for the shortcut on the host recording page while this plugin manages it.
     open_managed_recording_settings = None
 

@@ -86,8 +86,9 @@ class ReplayWallPreview(QFrame):
 class ReplaySelection(QDialog):
     COMPACT_SIZE = QSize(424, 500)
 
-    def __init__(self, parent, rooms, selected, durations, *, individual, shared_minutes):
+    def __init__(self, parent, rooms, selected, durations, *, individual, shared_minutes, automatic=None, locked=None):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
+        self._locked = locked or {}
         self.setWindowTitle('直播回放')
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setProperty('customControlSurface', True)
@@ -181,6 +182,8 @@ class ReplaySelection(QDialog):
             row_widget = QWidget(body)
             duration = QHBoxLayout(row_widget)
             duration.setContentsMargins(0, 0, 0, 0)
+            if automatic and room_id in automatic:
+                name += ' · 开播自动缓存'
             text = ElidedLabel(name, row_widget)
             text.setTextFormat(Qt.PlainText)
             spin = QSpinBox(row_widget)
@@ -196,8 +199,13 @@ class ReplaySelection(QDialog):
             duration.addLayout(detail, 1)
             stepper = StepperControl(spin)
             duration.addWidget(stepper)
-            stepper.setVisible(individual)
-            self.individual.toggled.connect(stepper.setVisible)
+            if room_id in self._locked:
+                spin.setValue(self._locked[room_id])
+                stepper.setEnabled(False)
+                stepper.setToolTip('由「关注与监控」中的开播自动缓存控制')
+            else:
+                stepper.setVisible(individual)
+                self.individual.toggled.connect(stepper.setVisible)
             self.minutes[room_id] = spin
             self.estimates[room_id] = estimate
             layout.addWidget(row_widget)
@@ -295,6 +303,5 @@ class ReplaySelection(QDialog):
         return tuple(room_id for room_id, check in self.checks.items() if check.isChecked())
 
     def selected_durations(self):
-        if self.individual.isChecked():
-            return {room_id: self.minutes[room_id].value() for room_id in self.selected_rooms()}
-        return dict.fromkeys(self.selected_rooms(), self.shared_minutes.value())
+        return {key: self._locked.get(key, self.minutes[key].value() if self.individual.isChecked()
+                                      else self.shared_minutes.value()) for key in self.selected_rooms()}

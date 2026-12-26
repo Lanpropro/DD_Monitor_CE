@@ -27,7 +27,7 @@ from .fullscreen_cursor import set_native_cursor
 from .playback_badges import LoadingIndicator, PauseIndicator, StreamBadge, TimeBadge, TitleBadge
 from .playback_volume_feedback import VolumeFeedback
 from .playback_controls import (
-    DanmakuSettingsButton, DanmakuToggleButton, PauseButton, RecordingButton, RefreshButton, ReplayButton, TileButton,
+    DanmakuSettingsButton, DanmakuToggleButton, PauseButton, RecordingButton, RefreshButton, ReplayButton, SaveClipButton, TileButton,
     VolumeButton, VolumePopup, VolumeSlider
 )
 from .sidebar_drag import ROOM_MIME
@@ -70,6 +70,7 @@ class Tile(QFrame):
     audioChannelChanged = Signal(dict, int)
     pauseToggled = Signal(dict)
     recordingRequested = Signal()
+    instantReplayRequested = Signal()
     replayRequested = Signal()
     roomChanged = Signal()
     codecSettingsRequested = Signal()
@@ -135,6 +136,7 @@ class Tile(QFrame):
         self.quality_options: list[dict] = []
 
         # 画面区域：高度扣掉底部信息条，保证画面完整可见
+        self.ensurePolished()  # Install local QSS before creating the video and controls.
         self.video = VideoSurface(self)
         self.video.setObjectName("TileVideo")
         self.video.setAttribute(Qt.WA_StyledBackground, True)
@@ -214,11 +216,11 @@ class Tile(QFrame):
         self.fullscreen_button.setFixedSize(28, 26)
         self.fullscreen_button.setToolTip("全屏查看这一路（F）")
         self.fullscreen_button.clicked.connect(lambda: self.fullscreenRequested.emit(self))
-        self.recording_button = RecordingButton("● 录制")
+        self.save_clip_button = SaveClipButton()
+        self.recording_button = RecordingButton("● REC")
         self.recording_button.setObjectName("TileCtrl")
         self.recording_button.setFixedSize(64, 26)
-        self.recording_button.setToolTip("开始录制这一路（右键可保存即时回放）")
-        self.recording_button.clicked.connect(self.recordingRequested)
+        self.recording_button.clicked.connect(self.state_control.capture_clicked)
         self.danmaku_button = DanmakuToggleButton("弹")
         self.danmaku_button.setObjectName("TileToggle")
         self.danmaku_button.setCheckable(True)
@@ -298,13 +300,14 @@ class Tile(QFrame):
         self.replay_button.hide()
         bottom_layout.addWidget(self.danmaku_button, 0, Qt.AlignVCenter)
         bottom_layout.addWidget(self.danmaku_settings_button, 0, Qt.AlignVCenter)
+        bottom_layout.addWidget(self.save_clip_button, 0, Qt.AlignVCenter)
         bottom_layout.addWidget(self.recording_button, 0, Qt.AlignVCenter)
         bottom_layout.addWidget(self.recording_time, 0, Qt.AlignVCenter)
         bottom_layout.addWidget(self.fullscreen_button, 0, Qt.AlignVCenter)
         self.bottom.contrast_groups = (
             (self.pause_button, self.volume_button, self.volume_slider, self.volume_label),
-            (self.replay_button, self.danmaku_button, self.danmaku_settings_button, self.recording_button,
-             self.recording_time, self.fullscreen_button),
+            (self.replay_button, self.danmaku_button, self.danmaku_settings_button, self.save_clip_button,
+             self.recording_button, self.recording_time, self.fullscreen_button),
         )
 
         # 悬停时出现在画面右上角，透明模式与底栏共用原生合成。
@@ -325,7 +328,8 @@ class Tile(QFrame):
         self.controls.contrast_groups = ((self.quality_button,), (self.reload_button,), (self.close_button,))
         for button in (self.quality_button, self.reload_button, self.close_button,
                        self.pause_button, self.volume_button, self.fullscreen_button,
-                       self.replay_button, self.danmaku_button, self.danmaku_settings_button, self.recording_button):
+                       self.replay_button, self.danmaku_button, self.danmaku_settings_button,
+                       self.save_clip_button, self.recording_button):
             button.setFocusPolicy(Qt.TabFocus)
             button.setProperty('tileButton', True)
             button.setCursor(Qt.PointingHandCursor)
@@ -353,6 +357,7 @@ class Tile(QFrame):
         self.volume_feedback = VolumeFeedback(self)
         self.volume_feedback.visibilityChanged.connect(self._update_quick_danmaku_mask)
         #: 悬停浮层相关的控件都建好了，之后 set_controls_visible 才能重摆布局
+        self._overlays_shown = False
         self._overlay_ready = True
         self._move_repaint_timer = QTimer(self)
         self._move_repaint_timer.setSingleShot(True)
@@ -420,15 +425,17 @@ class Tile(QFrame):
     def _layout_bottom_controls(self) -> None:
         return self.presentation_control.layout_bottom_controls()
 
-    def set_recording_state(self, state: str, *, managed: bool = False) -> None:
-        return self.state_control.set_recording_state(state, managed=managed)
+    def set_recording_state(self, state: str, *, managed=False, combined=False, replay_only=False,
+                            caching=False, pending=False) -> None:
+        self.state_control.set_recording_state(state, managed=managed, combined=combined,
+                                               replay_only=replay_only, caching=caching, pending=pending)
 
     def set_recording_elapsed(self, text: str) -> None:
         """更新「● REC」旁边的已录制时长；空串就把标签收起来。"""
         return self.state_control.set_recording_elapsed(text)
 
     def set_recording_available(self, available: bool) -> None:
-        """录制功能总开关：关掉时把底栏的「● 录制」按钮收起来。"""
+        """设置录制和即时回放共用入口的可用性。"""
         return self.state_control.set_recording_available(available)
 
     def _update_recording_button(self, *, layout: bool = True) -> None:
@@ -449,6 +456,7 @@ class Tile(QFrame):
             self._layout_areas()
 
     def dragEnterEvent(self, event) -> None:
+        self._link_drag = ''
         if (event.mimeData().hasFormat(ROOM_MIME) or event.mimeData().hasFormat(TILE_MIME)
                 or event.mimeData().hasFormat(DANMAKU_MIME)):
             event.acceptProposedAction()
@@ -458,7 +466,6 @@ class Tile(QFrame):
                 return  # The wall guide paints above the video without changing its geometry.
             self._set_drop_active(True)
         elif handle_room_link(self.parentWidget(), event, tile=self):
-            self._link_drag = True
             self._set_drop_active(True)
 
     def dragMoveEvent(self, event) -> None:
@@ -473,13 +480,17 @@ class Tile(QFrame):
         event.accept()
 
     def dragLeaveEvent(self, event) -> None:
-        self._link_drag = False
+        self._link_drag = ''
         self._set_drop_active(False)
 
     def dropEvent(self, event) -> None:
-        self._link_drag = False
+        link = getattr(self, '_link_drag', '')
+        self._link_drag = ''
         self._set_drop_active(False)
-        if event.mimeData().hasFormat(ROOM_MIME):
+        if link:
+            if not handle_room_link(self.parentWidget(), event, tile=self, commit=True, link=link):
+                event.ignore()
+        elif event.mimeData().hasFormat(ROOM_MIME):
             room_id = bytes(event.mimeData().data(ROOM_MIME)).decode("utf-8", "ignore")
             tile_of = getattr(self.window(), '_tile_of', None)
             new_room = str(self.room.get('room_id')) != room_id and (tile_of is None or tile_of(room_id) is None)
@@ -724,10 +735,12 @@ class Tile(QFrame):
             self.controls.sync_owner_position()
         if self.intimacy_bar.qt_composited:
             self.intimacy_bar.sync_owner_position()
-        self._move_repaint_timer.start(0)
-        parent = self.parentWidget()
-        if parent is not None:
-            parent.update(QRect(event.oldPos(), self.size()))
+        # Initial placement has no previous backing-store pixels to repair.
+        if self._overlays_shown:
+            self._move_repaint_timer.start(0)
+            parent = self.parentWidget()
+            if parent is not None:
+                parent.update(QRect(event.oldPos(), self.size()))
         # 等大格子换位不会移动内部浮层，共享弹幕组仍需更新墙内坐标。
         self.video_danmaku.schedule_quick_geometry()
         if self.video_caption is not None:
@@ -836,7 +849,10 @@ class Tile(QFrame):
                 self._video_mask_key = None
             elif watched is self.controls:
                 self._controls_mask_key = None
-            if self.isVisible():
+            # First show applies the mask immediately after creating the control HWND.
+            initial_controls = (watched is self.controls and not self._overlays_shown
+                                and event.type() == QEvent.WinIdChange)
+            if self.isVisible() and not initial_controls:
                 self._mask_refresh_timer.start(0)
         return super().eventFilter(watched, event)
 
@@ -887,9 +903,10 @@ class Tile(QFrame):
                        self.time_badge, self.controls,
                        self.intimacy_bar,
                        self.spinner, self.pause_overlay):
-            # These overlays acquire their own HWND on first show, above native video.
+            # Keep the stream badge ready before player binding. Other hidden
+            # indicators acquire their own HWND when first revealed.
             if widget.isHidden() and widget in (self.title_badge, self.time_badge,
-                                                self.spinner, self.pause_overlay):
+                                                self.intimacy_bar, self.spinner, self.pause_overlay):
                 continue
             if not widget.testAttribute(Qt.WA_NativeWindow):
                 widget.setAttribute(Qt.WA_NativeWindow, True)
@@ -898,6 +915,7 @@ class Tile(QFrame):
                 continue
             widget.raise_()
         self.intimacy_bar.sync_overlay_visibility()
+        self._overlays_shown = True
         self._round_video()
         self._update_controls_mask()
         self._layout_cover()

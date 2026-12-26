@@ -22,6 +22,45 @@ class LiveElapsedTests(unittest.TestCase):
         window._on_status_updated({'7001': dict(live=live, title='Fixture', uname='Fixture',
             viewers='', face='', cover_url='', live_start_ts=start)})
 
+    def test_follow_activity_survives_offline_without_reusing_elapsed_time(self):
+        from ddm.follow_activity import FollowActivity
+        window, _ = self.live_window()
+        room = window.sidebar.items()[0].room
+        self.status(window, live=False)
+        self.assertEqual(window.sidebar.follow_activity.recent(room, 7), 'unknown')
+        self.status(window, live=True, start=int(time.time()) - 600)
+        self.status(window, live=False)
+        self.assertNotIn('live_start_ts', room)
+        state = window.current_state()['follow_activity']
+        self.assertEqual(FollowActivity(state).recent(room, 7), 'recent')
+
+    def test_failed_refresh_cannot_select_stale_offline_and_imported_live_is_remembered(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        window, _ = self.live_window()
+        sidebar = window.sidebar
+        self.status(window, live=False)
+        info = dict(live=False, title='Fixture', viewers='', last_live_ts=int(time.time()) - 100 * 86400)
+        window._on_status_updated({'7001': info})
+        sidebar.set_select_mode(True)
+        sidebar.range_button.click()
+        drawer = sidebar.range_drawer
+        drawer.checks['activity']['quiet'].click()
+        self.assertEqual(drawer.chosen_ids(), {'7001'})
+        poller = SimpleNamespace(room_ids=['7001'], missing_room_ids={'7001'})
+        with patch.object(window, '_poller', poller):
+            window.room_status.status_ready(poller)
+        self.assertFalse(drawer.chosen_ids())
+        self.assertEqual(drawer.entries['7001']['status'], 'unknown')
+        window._on_status_updated({'7001': info})
+        self.assertEqual(drawer.chosen_ids(), {'7001'})
+        sidebar.set_select_mode(False)
+        live = dict(room_id='7002', uname='Imported', live=True, live_known=True)
+        sidebar.add_room(live)
+        window._finish_follow_import([live], [live], folder_id='', pending_count=0)
+        window._on_status_updated({'7002': dict(live=False, title='Fixture')})
+        self.assertEqual(sidebar.follow_activity.recent(dict(live, live=False), 7), 'recent')
+
     def assert_time_beside_title(self, tile):
         self.assertFalse(tile.title_badge.isHidden())
         self.assertFalse(tile.time_badge.isHidden())

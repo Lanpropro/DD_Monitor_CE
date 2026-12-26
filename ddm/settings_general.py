@@ -400,6 +400,7 @@ class GeneralSettingsPage(QWidget):
         # The staging grid has no parent. Showing the options there creates a top-level window.
         self.viewing_options.setVisible(self.bili_viewing_scope.value() == 'all')
         self.viewing_options.layoutChanged.connect(self._refresh_viewing_section, Qt.QueuedConnection)
+        self.normalization_editor.layoutChanged.connect(self._refresh_normalization_section, Qt.QueuedConnection)
         self.sections.entries[:0] = [('close', self.window_options, False), ('interface', self.interface, False)]
         self.playback.sections.entries.insert(3, ('wheel', self.wheel, False))
         playback = self.wall.sections.section('fullscreen').grid
@@ -504,6 +505,11 @@ class GeneralSettingsPage(QWidget):
         refresh_grid_item(self.sections.section('viewing').grid, self.viewing_options)
         self.sections.refresh_section('viewing')
 
+    def _refresh_normalization_section(self):
+        sections = self.playback.sections
+        refresh_grid_item(sections.section('normalization').grid, self.normalization_editor)
+        sections.refresh_section('normalization')
+
     def _show_folder_collapse_hint(self, mode):
         self.folder_collapse_hint.setVisible(mode == 'previous')
 
@@ -597,6 +603,7 @@ class TraySettingsPage(QWidget):
         menu = SettingsSection('画面右键菜单')
         menu.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         self.sections.add_section('menu', menu, wide=True)
+        from .input_menu_editor import InputMenuEditor
         from .tile_menu import TileMenuEditor
         from .tray_menu import TRAY_MENU_ITEMS, TrayMenuPreview, tray_menu_choices
         self.tile_menu = TileMenuEditor(settings.get('tile_context_menu'))
@@ -620,22 +627,30 @@ class TraySettingsPage(QWidget):
         self.tray_menu.checks['toggle'].setToolTip('在托盘菜单中提供显示和隐藏窗口的入口。')
         QWidget.setTabOrder(self.tray_menu.checks['layout_preview'], self.preview_audio)
         tray.grid.addWidget(self.tray_menu, 0, 0, 1, 2)
+        inputs = SettingsSection('输入框右键菜单')
+        inputs.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+        self.sections.add_section('input_menu', inputs, wide=True)
+        self.input_menu = InputMenuEditor(settings.get('input_context_menu'))
+        inputs.grid.addWidget(self.input_menu, 0, 0, 1, 2)
         self.tile_menu.layoutChanged.connect(lambda: self.sections.refresh_section('menu'))
-        self.tray_menu.layoutChanged.connect(self._refresh_tray_menu)
-        self.tray_menu.changed.connect(self._refresh_tray_menu)
+        for key, editor in (('tray_menu', self.tray_menu), ('input_menu', self.input_menu)):
+            editor.layoutChanged.connect(lambda name=key: self._refresh_menu(name))
+            editor.changed.connect(lambda name=key: self._refresh_menu(name))
         layout.addStretch(1)
 
-    def _refresh_tray_menu(self):
+    def _refresh_menu(self, key):
         # Wait for the editor's new size hints before rebuilding the card's layout item.
-        QTimer.singleShot(0, self, lambda: self.sections.refresh_section('tray_menu'))
+        QTimer.singleShot(0, self, lambda: self.sections.refresh_section(key))
 
     def values(self):
         return {"tray_preview_audio": self.preview_audio.isChecked(),
                 "tile_context_menu": self.tile_menu.values(),
-                "tray_context_menu": self.tray_menu.values()}
+                "tray_context_menu": self.tray_menu.values(),
+                "input_context_menu": self.input_menu.values()}
 
     def reset(self):
         from .config import DEFAULT_SETTINGS
         self.preview_audio.setChecked(DEFAULT_SETTINGS["tray_preview_audio"])
         self.tile_menu.set_choices(DEFAULT_SETTINGS['tile_context_menu'])
         self.tray_menu.set_choices(DEFAULT_SETTINGS['tray_context_menu'])
+        self.input_menu.set_choices(DEFAULT_SETTINGS['input_context_menu'])

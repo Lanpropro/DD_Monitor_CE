@@ -11,7 +11,7 @@ os.environ.setdefault("DDM_NO_SAVE", "1")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from PySide6.QtCore import QPoint, Qt, QUrl
-from PySide6.QtGui import QColor, QFontDatabase, QFontInfo, QPixmap, QTextDocument
+from PySide6.QtGui import QColor, QFontDatabase, QFontInfo, QFontMetricsF, QPixmap, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout
 
@@ -34,16 +34,46 @@ def event_for(message):
     return events[0]
 
 
+def check_rolling_alignment(families):
+    from ddm.danmaku_raster import CommentRaster
+
+    image = QPixmap(40, 40)
+    image.fill(QColor("#fc2387"))
+    for family in families:
+        font = theme.danmaku_font(family, 36)
+        for scale in (100, 150, 200):
+            renderer = CommentRaster(font, 1, 2, 900, {URL: image.toImage()},
+                                     emoticon_scales=(scale, scale))
+            for label, url in (("[emoji]", URL), ("😀", "")):
+                runs = [("够僵", ""), (label, url)]
+                result = renderer._render_content("够僵" + label, QColor("white"), runs, official=True)
+                split = round(QFontMetricsF(renderer.font).horizontalAdvance("够僵") + 5)
+                dpr = result.devicePixelRatio()
+
+                def bounds(start, end):
+                    rows = [y for y in range(result.height()) if any(
+                        result.pixelColor(x, y).alpha() > 96 for x in range(start, end))]
+                    assert rows
+                    return (rows[0] + rows[-1]) / (2 * dpr), (rows[-1] - rows[0] + 1) / dpr
+
+                center, _ = bounds(0, round((split - 2) * dpr))
+                icon, height = bounds(round((split + 2) * dpr), result.width())
+                assert abs(center - icon) <= 2, (family, scale, label, center, icon)
+                if url:
+                    assert abs(height - 36 * scale / 100) <= 1, (family, scale, height)
+
+
 def check_preview_alignment(app):
     fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
     for name in ("seguiemj.ttf", "msyh.ttc", "MiSans-Regular.otf"):
         if (fonts / name).is_file():
             QFontDatabase.addApplicationFont(str(fonts / name))
-    families = [family for family in ("Microsoft YaHei UI", "MiSans")
+    families = [family for family in ("Microsoft YaHei UI", "MiSans", "MiSans VF")
                 if family in QFontDatabase.families()]
     if not families or "Segoe UI Emoji" not in QFontDatabase.families():
         print("SKIP: Windows chat fonts unavailable for the pixel alignment check")
         return
+    check_rolling_alignment(families)
     preview = DanmakuEmoticonPreview()
     preview.resize(500, 340)
     preview.show()

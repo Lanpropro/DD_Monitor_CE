@@ -39,6 +39,50 @@ class StartupWmiTests(unittest.TestCase):
                                 text=True, encoding="utf-8", timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_frozen_streamlink_uses_direct_caller_only_for_verified_source(self):
+        self.run_child("""
+import inspect, runpy, sys, tempfile, warnings
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import streamlink.compat as installed
+hook = runpy.run_path("dev/pyi_hooks/hook-streamlink.compat.py")["hook"]
+path = Path(installed.__file__)
+original = path.read_bytes()
+code = compile(original, str(path), "exec")
+node = SimpleNamespace(identifier="streamlink.compat", filename=str(path), code=code)
+api = SimpleNamespace(module=node)
+with patch("importlib.metadata.version", return_value="8.6.2"):
+    hook(api)
+    assert node.code is code
+with tempfile.TemporaryDirectory() as temp:
+    changed = Path(temp) / "compat.py"
+    changed.write_bytes(original + b"# changed")
+    node.filename = str(changed)
+    hook(api)
+    assert node.code is code
+node.filename = str(path)
+hook(api)
+assert node.code is not code and path.read_bytes() == original
+ns = {"__name__": "streamlink.compat"}
+exec(node.code, ns)
+def behavior(deprecated):
+    caller = {"__name__": "fixture", "__spec__": SimpleNamespace(name="fixture"),
+              "deprecated": deprecated, "__getattr__": lambda name: "fallback"}
+    with warnings.catch_warnings(record=True) as logs:
+        warnings.simplefilter("always")
+        exec("deprecated({'foo': (None, 7, 'legacy'), 'alias': ('sys.version', None, 'alias')})", caller)
+        assert "deprecated" not in caller
+        assert caller["__getattr__"]("foo") == 7
+        assert caller["__getattr__"]("alias") == sys.version
+        assert caller["__getattr__"]("unknown") == "fallback"
+        return [(entry.category, str(entry.message)) for entry in logs]
+baseline = behavior(installed.deprecated)
+with patch.object(inspect, "stack", side_effect=AssertionError("whole stack")):
+    assert behavior(ns["deprecated"]) == baseline
+assert installed.deprecated is not ns["deprecated"]
+""")
+
     def test_dependency_import_uses_native_windows_metadata(self):
         self.run_child(BOOTSTRAP)
 

@@ -89,6 +89,7 @@ def set_sessdata(value: str) -> None:
     global SESSION_DATA, BILI_JCT
     with _COOKIE_LOCK:
         if not value or value != SESSION_DATA:
+            policy.forget_voucher()
             BILI_JCT = ""            # CSRF 属于账号，不能跟到另一个会话。
         SESSION_DATA = value or ""
         _UID_CACHE["uid"] = None
@@ -180,6 +181,7 @@ def room_info(room_id: str) -> dict | None:
         "viewers": viewers,
         "face": info.get("face") or "",
         "live_start_ts": _parse_live_time(info.get("live_time")),
+        "last_live_ts": _parse_live_time(info.get("last_live_time")),
         "cover_url": (info.get("keyframe") if live else info.get("cover")) or info.get("cover") or "",
     }
     # 同一个坑：getRoomBaseInfo 不给 face，得拿 uid 去另一个接口补
@@ -667,20 +669,45 @@ def play_url(room_id: str, quality: int = 250,
 from .bili_workers import (StreamResolver, InfoResolver, FollowLoader, StatusPoller, AccountLoader, StatsPoller)
 
 
-def my_uid(force: bool = False) -> int | None:
+class FollowLoginRequired(RuntimeError):
+    """B 站已明确返回未登录，导入页可引导重新登录。"""
+
+
+def _follow_options(verified, **params):
+    cookies = _cookies()
+    options = {"cookies": cookies}
+    if verified is not None:
+        if not verified.session or verified.session != cookies.get("SESSDATA"):
+            raise RuntimeError("B 站账号已切换，请重新读取关注")
+        cookies["x-bili-gaia-vtoken"] = verified.token
+        params["gaia_vtoken"] = verified.token
+        options["allow_redirects"] = False
+    if params:
+        options["params"] = params
+    return options
+
+
+def my_uid(force: bool = False, *, for_import=False, verified=None) -> int | None:
     """当前登录账号的 UID，未登录返回 None。"""
     if _UID_CACHE["uid"] and not force:
         return _UID_CACHE["uid"]
     try:
         data = request_json("account", requests.get, "https://api.bilibili.com/x/web-interface/nav",
-                            headers=HEADERS, cookies=_cookies(), timeout=10)
+                            headers=HEADERS, timeout=10, **_follow_options(verified))
     except RequestPaused:
         raise
-    except Exception:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001
+        if for_import:
+            raise RuntimeError("无法读取 B 站账号信息，请检查网络后重试") from error
         return None
-    if data.get("code") != 0 or not (data.get("data") or {}).get("isLogin"):
+    info = data.get("data") or {}
+    if data.get("code") == -101 or info.get("isLogin") is False:
         return None
-    uid = int(data["data"]["mid"])
+    if data.get("code") != 0 or not info.get("isLogin") or not info.get("mid"):
+        if for_import:
+            raise RuntimeError("B 站账号信息读取失败，请稍后重试")
+        return None
+    uid = int(info["mid"])
     _UID_CACHE["uid"] = uid
     return uid
 
@@ -711,6 +738,8 @@ def _follow_json(group, request, step: str, url: str, **kwargs) -> dict:
             raise RuntimeError(f"{step}网络请求失败，请重新读取") from error
         else:
             if isinstance(payload, dict):
+                if payload.get("code") == -101:
+                    raise FollowLoginRequired(payload.get("message") or "B 站登录已失效")
                 return payload
             reason = f"{step}返回的数据格式异常（HTTP {status}）"
             retry = False
@@ -719,7 +748,7 @@ def _follow_json(group, request, step: str, url: str, **kwargs) -> dict:
         time.sleep(0.5)
 
 
-def following(uid: int, page_size: int = 50, max_pages: int | None = None) -> list[dict]:
+def following(uid: int, page_size: int = 50, max_pages: int | None = None, *, verified=None) -> list[dict]:
     """拉取关注列表（分页）。"""
     result: list[dict] = []
     seen = set()
@@ -728,8 +757,8 @@ def following(uid: int, page_size: int = 50, max_pages: int | None = None) -> li
         data = _follow_json(
             "following", requests.get, f"B 站关注列表第 {page} 页",
             "https://api.bilibili.com/x/relation/followings",
-            params={"vmid": uid, "pn": page, "ps": page_size, "order": "desc"},
-            headers=HEADERS, cookies=_cookies(), timeout=10)
+            headers=HEADERS, timeout=10,
+            **_follow_options(verified, vmid=uid, pn=page, ps=page_size, order="desc"))
         if data.get("code") != 0:
             raise RuntimeError(data.get("message") or "读取 B 站关注失败")
         items = (data.get("data") or {}).get("list") or []
@@ -750,14 +779,14 @@ def following(uid: int, page_size: int = 50, max_pages: int | None = None) -> li
     return result
 
 
-def _live_by_uids(uids: list[int]) -> dict:
+def _live_by_uids(uids: list[int], *, verified=None) -> dict:
     if not uids:
         return {}
     data = _follow_json(
         "live-by-uid", requests.post, "B 站直播间信息",
         "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids",
         data=json.dumps({"uids": uids}),
-        headers=HEADERS, cookies=_cookies(), timeout=15)
+        headers=HEADERS, timeout=15, **_follow_options(verified))
     if data.get("code") != 0:
         return {}
     return data.get("data") or {}
@@ -808,17 +837,17 @@ def _fill_faces(result: dict[str, dict], uids: dict[str, int]) -> None:
             info["face"] = faces.get(room_id, "")
 
 
-def follow_rooms() -> list[dict]:
+def follow_rooms(*, verified=None) -> list[dict]:
     """把关注列表转换成直播间列表（只保留有直播间的账号）。"""
-    uid = my_uid()
+    uid = my_uid(for_import=True, verified=verified)
     if uid is None:
-        raise RuntimeError("未登录或登录已失效")
-    follows = following(uid)
+        raise FollowLoginRequired("未登录或登录已失效")
+    follows = following(uid, verified=verified)
     infos: dict[int, dict] = {item["uid"]: item for item in follows}
     rooms: list[dict] = []
     uids = list(infos.keys())
     for start in range(0, len(uids), 100):
-        data = _live_by_uids(uids[start:start + 100])
+        data = _live_by_uids(uids[start:start + 100], verified=verified)
         for key, info in data.items():
             try:
                 account_uid = int(key)
@@ -827,7 +856,7 @@ def follow_rooms() -> list[dict]:
             room_id = info.get("room_id")
             if not room_id:
                 continue
-            live = info.get("live_status") == 1
+            live = _room_live(info)
             if face := info.get("face"):
                 bili_room_cache.faces.put(account_uid, (str(room_id), face))
             rooms.append({
@@ -835,7 +864,9 @@ def follow_rooms() -> list[dict]:
                 "uid": account_uid,
                 "uname": info.get("uname") or infos.get(account_uid, {}).get("uname", ""),
                 "title": info.get("title") or "",
-                "live": live,
+                "live": live is True,
+                "live_known": live is not None,
+                "last_live_ts": _parse_live_time(info.get("last_live_time")),
                 "viewers": "",
                 "face": info.get("face") or "",
                 "cover_url": (info.get("keyframe") if live else info.get("cover")) or info.get("cover") or "",
@@ -885,6 +916,7 @@ def _rooms_status_base(room_ids: list[str], *, resolve_missing=True, timeout=15)
                               or info.get("cover") or "",
                 "viewers": (f"{online / 10000:.1f}万" if online >= 10000 else str(online)) if live else "",
                 "live_start_ts": _parse_live_time(info.get("live_time")),
+                "last_live_ts": _parse_live_time(info.get("last_live_time")),
             }
             try:
                 uid = int(info.get("uid") or 0)

@@ -128,6 +128,8 @@ class RoomImageTests(unittest.TestCase):
         sidebar._head_strip._avatars['5'] = item({'room_id': 5})
         for card in (sidebar._items[3], sidebar._smart_cards['folder', '3'], sidebar._head_strip._avatars['5']):
             card.visibleRegion.return_value = SimpleNamespace(isEmpty=lambda: False)
+        host.load_cached_covers()
+        self.assertEqual(host._cover_cache_loader.items, ['3', '4', '5', '1', '2'])
         host.load_cached_avatars()
         self.assertEqual(host._avatar_cache_loader.items, ['3', '4', '5', '1', '2'])
         self.assertEqual([room['room_id'] for room in sidebar.rooms()], [1, 2, 3, 4, 5])
@@ -213,6 +215,45 @@ class ImageThreadTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_cache_burst_yields_merges_sources_and_preserves_newer_images(self):
+        host = Host([{'room_id': str(i)} for i in range(48)])
+        cards = list(host.sidebar._items)
+        with patch.object(app_module, 'CachedAvatarLoader', Loader), \
+                patch.object(app_module, 'CachedCoverLoader', Loader):
+            host.load_cached_avatars()
+            host.load_cached_covers()
+        old, new = QPixmap(8, 8), QPixmap(12, 12)
+        for i in range(48):
+            host._avatar_cache_loader.loaded.emit(str(i), old)
+        host._cover_cache_loader.loaded.emit('7', old)
+        cards[0].thumb.set_face.assert_not_called()
+        host._on_room_avatar('6', new)
+        host._on_room_cover('7', new)
+        host._on_room_cover('9', new)
+        host._cover_cache_loader.loaded.emit('9', old)
+        host.sidebar._items.remove(cards[2])
+        host.sidebar._items.reverse()
+        refresh = host.wall.pane_danmaku.refresh_sources
+        refresh.reset_mock()
+        host.room_images._flush_cache()
+        self.assertLessEqual(sum(card.thumb.set_face.called for card in cards), 13)
+        self.assertEqual(refresh.call_count, 1)
+        deadline = time.monotonic() + 2
+        while not cards[-1].thumb.set_face.called and time.monotonic() < deadline:
+            self.app.processEvents()
+        self.assertLess(refresh.call_count, 46)
+        cards[2].thumb.set_face.assert_not_called()
+        cards[6].thumb.set_face.assert_called_once_with(new)
+        cards[7].thumb.set_cover.assert_called_once_with(new)
+        cards[9].thumb.set_cover.assert_called_once_with(new)
+        cards[-1].thumb.set_face.assert_called_once_with(old)
+        host._cover_cache_loader.loaded.emit('8', old)
+        host._closing = True
+        host.room_images._flush_cache()
+        cards[8].thumb.set_cover.assert_not_called()
+        self.assertFalse(host.room_images._pending)
+        host.deleteLater()
 
     def test_station_badge_reuses_downloaded_avatar_and_preserves_wide_logo(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -323,7 +364,8 @@ class ImageThreadTests(unittest.TestCase):
                          'load_cached_avatars', '_check_startup_update', '_check_startup_plugins'):
                 stack.enter_context(patch.object(MainWindow, name))
             room = {'room_id': '1001', 'uname': 'Fixture', 'live': False}
-            window = MainWindow([room], [], layout_id='1x1', state={'plugins_enabled': [],
+            rooms = [room] + [dict(room, room_id=str(i)) for i in range(1002, 1015)]
+            window = MainWindow(rooms, [], layout_id='1x1', state={'plugins_enabled': [],
                 'settings': {'auto_update': False, 'preview_on_hover': False,
                              'close_behavior': 'exit'}})
             try:

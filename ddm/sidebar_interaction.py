@@ -39,7 +39,9 @@ class SidebarInteraction:
         host = self.host
         item = None
         viewport = host.scroll.viewport()
+        # The fullscreen wall covers the sidebar without hiding its widgets.
         if (host.isVisible() and viewport.isVisible()
+                and getattr(host.window(), '_fullscreen_tile', None) is None
                 and not QApplication.activePopupWidget() and not QApplication.activeModalWidget()):
             pointer = QCursor.pos()
             if viewport.rect().contains(viewport.mapFromGlobal(pointer)):
@@ -126,6 +128,8 @@ class SidebarInteraction:
 
     def focus_search(self) -> None:
         """Ctrl+F：聚焦关注搜索，保留当前收放状态。"""
+        from .search import warm_pinyin
+        warm_pinyin()
         host = self.host
         host.set_follow_hidden(False)
         if host.collapsed:

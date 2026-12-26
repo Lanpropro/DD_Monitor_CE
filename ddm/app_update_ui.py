@@ -114,6 +114,7 @@ class AppUpdatePage(OnlinePage):
         self.notes = UpdateNotesBrowser()
         self.show_current_notes()
         self.release_button = ActionButton('打开发布页面')
+        self.release_button.setProperty('textActionKind', 'plain')
         self.release_button.clicked.connect(lambda: QDesktopServices.openUrl(
             QUrl(f'https://github.com/{online.APP_REPOSITORY}/releases')))
         self.notes_section.grid.addWidget(self.release_button, 0, 0, 1, 2, Qt.AlignLeft)

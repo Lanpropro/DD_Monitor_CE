@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFontComboBox, QFrame, QLineEdit, QMenu, QPushButton,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFontComboBox, QFrame, QLineEdit, QMenu, QPushButton, QStyle,
                               QToolButton, QVBoxLayout, QWidget)
 from ddm import theme
 from ddm import continuous_corners as corners
@@ -54,6 +54,20 @@ class ContinuousCornersTests(unittest.TestCase):
             read_style.assert_called_once()
             surface.eventFilter(button, style_event)
             self.assertEqual(surface.values(button)['border-radius'], '8px')
+
+    def test_leaf_backdrop_does_not_discard_unrelated_surface_cache(self):
+        parent = QWidget(self.host)
+        parent.setStyleSheet(corners.stylesheet(
+            'QWidget[roomBackdrop="true"] #Child { border-radius: 9px; }'))
+        child = QWidget(parent)
+        child.setObjectName('Child')
+        leaf = QWidget(self.host)
+        surface = corners._filter
+        before = surface.values(child)
+        leaf.setProperty('roomBackdrop', True)
+        self.assertIs(surface.values(child), before)
+        parent.setProperty('roomBackdrop', True)
+        self.assertEqual(surface.values(child)['border-radius'], '9px')
 
     def test_continuous_curve_differs_from_circle_but_keeps_bounds(self):
         rect = QRectF(0, 0, 100, 60)
@@ -294,7 +308,9 @@ class ContinuousCornersTests(unittest.TestCase):
                                 QTest.keyRelease(button, key)
 
     def test_typed_local_states_keep_the_shared_surface(self):
-        button = QPushButton('Account', self.host)
+        button = QPushButton(self.host)
+        button.setAccessibleName('Account')
+        button.setIcon(button.style().standardIcon(QStyle.SP_DirIcon))
         button.setObjectName('IconButton')
         button.setCheckable(True)
         button.setStyleSheet('QPushButton#IconButton:checked {background: #227744;}')
@@ -307,7 +323,9 @@ class ContinuousCornersTests(unittest.TestCase):
         self.assertEqual(checked.pixelColor(checked.width() // 2, 4), QColor('#227744'))
 
     def test_theme_uses_stable_qss_and_current_surface_palette(self):
-        button = QPushButton('Action', self.host)
+        button = QPushButton(self.host)
+        button.setAccessibleName('Action')
+        button.setIcon(button.style().standardIcon(QStyle.SP_DirIcon))
         button.setObjectName('IconButton')
         button.setFocusPolicy(Qt.NoFocus)
         self.box.addWidget(button)
@@ -319,6 +337,28 @@ class ContinuousCornersTests(unittest.TestCase):
             self.assertEqual(APP.styleSheet(),stable)
             image = button.grab().toImage()
             self.assertEqual(image.pixelColor(image.width()//2,4),theme.qcolor(theme.CONTENT))
+
+    def test_text_action_has_clear_idle_and_accent_checked_surface(self):
+        button = QPushButton('Account', self.host)
+        button.setObjectName('IconButton')
+        button.setCheckable(True)
+        button.setFocusPolicy(Qt.NoFocus)
+        self.box.addWidget(button)
+        self.show()
+        for mode in ('light', 'dark'):
+            theme.apply(mode)
+            button.setChecked(False)
+            APP.processEvents()
+            idle = button.grab().toImage()
+            self.assertEqual(idle.pixelColor(idle.width() // 2, 4).alpha(), 0)
+            button.setChecked(True)
+            checked = button.grab().toImage()
+            self.assertEqual(checked.pixelColor(0, 0), idle.pixelColor(0, 0))
+            actual = checked.pixelColor(checked.width() // 2, 4)
+            expected = theme.qcolor(theme.ACCENT)
+            self.assertAlmostEqual(actual.alphaF(), .14, delta=.01)
+            for got, want in zip(actual.getRgb()[:3], expected.getRgb()[:3]):
+                self.assertAlmostEqual(got, want, delta=4)
 
     def test_menu_and_checkbox_keep_original_actions(self):
         check = QCheckBox('Enable',self.host)

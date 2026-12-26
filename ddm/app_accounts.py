@@ -1,5 +1,6 @@
 """Main window app accounts; window remains the only state and Qt lifetime owner."""
 from copy import deepcopy
+from datetime import date
 import os
 import sys
 from weakref import WeakSet
@@ -332,6 +333,22 @@ class AppAccounts:
         legacy_pins = {str(room["room_id"]): room["legacy_pin"] for room in selected if "legacy_pin" in room}
         if legacy_pins:
             selected = [{key: value for key, value in room.items() if key != "legacy_pin"} for room in selected]
+
+        def finish(added_rooms):
+            legacy_added = [str(room["room_id"]) for room in added_rooms if str(room["room_id"]) in legacy_pins]
+            pinned = [room_id for room_id in legacy_added if legacy_pins[room_id]]
+            if pinned:
+                host.sidebar.apply_pins(list(dict.fromkeys((*host.sidebar.pinned, *pinned))))
+            host._finish_follow_import(selected, added_rooms, folder_id=folder_id, pending_count=pending_count)
+            if legacy_added:
+                host.refresh_status(force=True)
+            if on_complete is not None:
+                on_complete()
+
+        self.add_follow_batches(selected, finish)
+
+    def add_follow_batches(self, selected, finish):
+        host = self.host
         # Small imports finish immediately; large imports yield between bounded batches.
         added_rooms = []
         offset = 0
@@ -353,15 +370,7 @@ class AppAccounts:
             timer.stop()
             timer.deleteLater()
             host._follow_import_timer = None
-            legacy_added = [str(room["room_id"]) for room in added_rooms if str(room["room_id"]) in legacy_pins]
-            pinned = [room_id for room_id in legacy_added if legacy_pins[room_id]]
-            if pinned:
-                host.sidebar.apply_pins(list(dict.fromkeys((*host.sidebar.pinned, *pinned))))
-            host._finish_follow_import(selected, added_rooms, folder_id=folder_id, pending_count=pending_count)
-            if legacy_added:
-                host.refresh_status(force=True)
-            if on_complete is not None:
-                on_complete()
+            finish(added_rooms)
 
         timer.timeout.connect(import_batch)
         import_batch()
@@ -369,7 +378,10 @@ class AppAccounts:
     def finish_follow_import(self, selected, added_rooms, *, folder_id, pending_count):
         host = self.host
         folders = {}
+        today = date.today().toordinal()
         for room in added_rooms:
+            if room.get('live_known') is True and (room.get('live') or room.get('last_live_ts')):
+                host.sidebar.follow_activity.observe(str(room['room_id']), room, today)
             target = folder_id or room.get("pending_folder_id")
             if target:
                 folders.setdefault(target, []).append(str(room["room_id"]))
@@ -384,7 +396,11 @@ class AppAccounts:
             message += f"，另保存 {pending_count} 个待识别账号"
         print(message)
         from .online_ui import show_result
-        show_result(host, message, rooms=added_rooms)
+        if added_rooms:
+            show_result(host, message, rooms=added_rooms, action_text='撤销本次导入',
+                        on_click=host.follow_cleanup.import_action(added_rooms))
+        else:
+            show_result(host, message, rooms=[])
 
     def refresh_meta(self) -> None:
         """只负责画面墙的显隐（右侧原来那行文字已经去掉，画面填满）。"""

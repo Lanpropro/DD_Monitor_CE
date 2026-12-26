@@ -11,7 +11,7 @@ SESSION_MODES = ('folders', 'responsiveness', 'notices', 'danmaku', 'drag',
                  'douyu', 'douyu-deep', 'theme', 'fullscreen', 'tiles', 'dock-hover')
 SOURCE_MODES = ('responsiveness-profile', 'fullscreen-input', 'settings-scroll',
                 'settings-performance', 'control-swap', 'wall-replacement', 'sc',
-                'danmaku-motion', 'window-resize', 'window-dpi-profile', 'live-elapsed')
+                'danmaku-motion', 'window-resize', 'window-dpi-profile', 'live-elapsed', 'youtube-login')
 MATCH_MODES = ('match-d3d11', 'match-d3d11-quick')
 REQUEST_NAME = 'mcp-startup-diagnostics.sqlite3'
 REQUEST_TTL_SECONDS = 600
