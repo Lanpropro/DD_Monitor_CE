@@ -12,18 +12,23 @@ class AppNotices:
         self._windows_live = {}
         self._screenshot_bursts = {}
 
-    def screenshot_saved(self, room, path):
+    def screenshot_saved(self, room, path, *, copied=None):
         now = monotonic()
         bursts = self._screenshot_bursts
         for identity, (last, _key, _count) in tuple(bursts.items()):
             if now - last > 3:
                 del bursts[identity]
-        identity = str(room.get('room_id') or ''), Path(path).parent
+        identity = str(room.get('room_id') or ''), Path(path).parent if path else None, copied
         previous = bursts.get(identity)
         key, count = (previous[1], previous[2] + 1) if previous else (('screenshot', uuid4().hex), 1)
         bursts[identity] = now, key, count
         message = f'已成功截图 {count} 张'
-        self.show_notice(message, rooms=(room,), kind='screenshot', file_path=path, notice_key=key)
+        if copied is True:
+            message = f'已保存 {count} 张，最新截图已复制到剪贴板' if path else '截图已复制到剪贴板'
+        elif copied is False:
+            message = f'已保存 {count} 张，复制到剪贴板失败'
+        self.show_notice(message, rooms=(room,), kind='screenshot', file_path=path, notice_key=key,
+                         auto_room_link=False)
         return message
 
     def check_official_announcement(self):
