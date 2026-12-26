@@ -1,12 +1,13 @@
 """Panel-only Super Chat drawer, pointer resizing and chronological cards."""
-from PySide6.QtCore import QDateTime, QEasingCurve, QEvent, QPointF, QRect, QRectF, QTimer, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QDateTime, QEvent, QPointF, QRect, QRectF, QTimer, Qt
 from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QPushButton,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
     QScrollArea, QSizePolicy, QStyle, QVBoxLayout, QWidget,
 )
 
-from . import motion_profile, motion, theme
+from . import theme
+from .danmaku_drawer import PanelDrawer
 from .super_chat_avatar import SuperChatAvatar
 from .super_chat_layout import paint_sc_background, readable_text_color
 from .super_chat_model import (
@@ -15,84 +16,6 @@ from .super_chat_model import (
     remaining_seconds, super_chat_palette,
 )
 from .super_chat_widgets import SuperChatAvatarView
-
-
-class DrawerDragButton(QPushButton):
-    dragged = Signal(int)
-    dragFinished = Signal(bool)
-    resizeRequested = Signal(int)
-
-    def __init__(self, parent, *, handle=False):
-        super().__init__(parent)
-        self.handle = handle
-        self._origin = None
-        self._dragging = False
-        self.setCursor(Qt.SizeVerCursor)
-        self.setAutoDefault(False)
-        self.setFocusPolicy(Qt.StrongFocus)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self._origin = event.globalPosition().y()
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event):
-        if self._origin is None:
-            return super().mouseMoveEvent(event)
-        offset = round(event.globalPosition().y() - self._origin)
-        if self._dragging or abs(offset) >= QApplication.startDragDistance():
-            self._dragging = True
-            self.dragged.emit(offset)
-        event.accept()
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self._dragging:
-            self.dragged.emit(round(event.globalPosition().y() - self._origin))
-            self._finish(True)
-            event.accept()
-            return
-        if event.button() == Qt.LeftButton:
-            self._origin = None
-        super().mouseReleaseEvent(event)
-
-    def mouseDoubleClickEvent(self, event):
-        if self.handle and event.button() == Qt.LeftButton:
-            self._origin = None
-            self.setDown(False)
-            self.resizeRequested.emit(0)
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
-
-    def _finish(self, accepted):
-        dragged = self._dragging
-        self._origin, self._dragging = None, False
-        if dragged:
-            self.setDown(False)
-            self.dragFinished.emit(accepted)
-
-    def event(self, event):
-        if event.type() == QEvent.UngrabMouse:
-            self._finish(False)
-        return super().event(event)
-
-    def keyPressEvent(self, event):
-        key = event.key()
-        if self.handle and key in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_Escape):
-            self.resizeRequested.emit({Qt.Key_Up: -24, Qt.Key_Down: 24}.get(key, 0))
-            event.accept()
-        else:
-            super().keyPressEvent(event)
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        if not self.handle or self.text():
-            return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(QPen(theme.qcolor(theme.TEXT3), 1.5, Qt.SolidLine, Qt.RoundCap))
-        center = self.rect().center()
-        painter.drawLine(center.x() - 14, center.y(), center.x() + 14, center.y())
 
 
 class _DrawerStatusLabel(QLabel):
@@ -213,39 +136,22 @@ class DrawerChatCard(QFrame):
         self.status.setText(f'剩余 {format_remaining(left)}' if left else '已过期')
 
 
-class SuperChatDrawer(QFrame):
-    modeChanged = Signal(bool)
-    SNAP_HEIGHT = 70
-
+class SuperChatDrawer(PanelDrawer):
     def __init__(self, panel, header):
-        super().__init__(panel)
-        self.setObjectName('SCFeedDrawer')
-        self.panel = panel
+        super().__init__(panel, header, 'SCFeed', 'SC')
         self.room_id = ''
         self.enabled = True
         self.column_limit = DEFAULT_DRAWER_COLUMNS
         self.column_width = DEFAULT_DRAWER_COLUMN_WIDTH
         self.entry_limit = DEFAULT_DRAWER_ENTRY_LIMIT
         self._timeline = []
+        self._follow_tail = True
         self.cards = {}
         self._placement = None
-        self._open = False
-        self._follow_tail = True
-        self._preferred_height = 320
-        self._drag_origin = None
-        self._floating_glass = False
-        self.trigger = DrawerDragButton(header)
-        self.trigger.setObjectName('SCFeedTrigger')
-        self.trigger.setFixedSize(24, 24)
-        self.trigger.setText('SC')
-        self.trigger.clicked.connect(self.toggle)
-
-        box = QVBoxLayout(self)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(0)
+        box = self.layout()
         self.empty = QLabel('暂无醒目留言', alignment=Qt.AlignCenter)
         self.empty.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
-        box.addWidget(self.empty, 1)
+        box.insertWidget(0, self.empty, 1)
         self.scroll = QScrollArea()
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setWidgetResizable(True)
@@ -266,46 +172,12 @@ class SuperChatDrawer(QFrame):
         bar = self.scroll.verticalScrollBar()
         bar.rangeChanged.connect(self._scroll_range_changed)
         bar.valueChanged.connect(self._track_scroll)
-        box.addWidget(self.scroll, 1)
-        self.handle = DrawerDragButton(self, handle=True)
-        self.handle.setObjectName('SCFeedResize')
-        self.handle.setFixedHeight(23)
-        self.handle.setToolTip('上拖到顶或双击可收起。方向键调整高度，Home 收回。')
-        self.handle.setAccessibleName('调整 SC 抽屉高度，双击收起')
-        self.handle.resizeRequested.connect(self._keyboard_resize)
-        self.handle_row = QHBoxLayout()
-        self.handle_row.setContentsMargins(8, 2, 8, 6)
-        self.handle_row.addWidget(self.handle)
-        box.addLayout(self.handle_row)
-        for button in (self.trigger, self.handle):
-            button.dragged.connect(self._drag)
-            button.dragFinished.connect(self._finish_drag)
-
-        self._snap = QVariantAnimation(self, duration=motion_profile.value('drawer'),
-                                        easingCurve=motion_profile.curve('drawer', QEasingCurve.OutCubic))
-        self._snap.setEndValue(0)
-        self._snap.valueChanged.connect(self._set_height)
-        self._snap.finished.connect(lambda: self._set_height(0))
-        theme.signals().changed.connect(self._refresh_style)
+        box.insertWidget(1, self.scroll, 1)
         self._refresh_style()
-        self.trigger.hide()
-        self.hide()
-
-    @property
-    def opened(self):
-        return self._open
 
     @property
     def entries(self):
         return self._timeline[-self.entry_limit:]
-
-    def _max_height(self):
-        bar = self.panel.composer_bar
-        usable = self.panel.height() - self.panel.header.height() - (0 if bar.isHidden() else bar.height())
-        return max(0, usable - min(120, max(0, usable // 3)))
-
-    def _snap_height(self):
-        return max(self.handle_row.minimumSize().height(), min(self.SNAP_HEIGHT, self._max_height() // 2))
 
     def configure(self, settings):
         self.column_limit = drawer_columns(settings.get('super_chat_drawer_columns'))
@@ -333,10 +205,7 @@ class SuperChatDrawer(QFrame):
             self._render()
 
     def geometry_changed(self):
-        maximum = self._max_height()
-        if self.opened and (maximum < 46 or self.height() > maximum):
-            self._set_height(maximum if maximum >= 46 else 0)
-        self._sync_trigger()
+        super().geometry_changed()
         if self.opened:
             self._render()
 
@@ -353,67 +222,6 @@ class SuperChatDrawer(QFrame):
         self.trigger.setAccessibleName(description)
         self.trigger.setVisible(supported)
         self.trigger.setEnabled(self._max_height() >= 46)
-
-    def toggle(self):
-        self._snap.stop()
-        self._set_height(0 if self.opened else self._preferred_height)
-
-    def _set_height(self, requested):
-        height = min(self._max_height(), max(0, int(requested)))
-        opened = bool(height)
-        previous, self._open = self._open, opened
-        focus = QApplication.focusWidget()
-        if previous and not opened and focus is not None and self.isAncestorOf(focus):
-            self.trigger.setFocus()
-        if opened:
-            self.setFixedHeight(height)
-        self.setVisible(opened)
-        if previous != opened:
-            self.trigger.setProperty('expanded', opened)
-            self.trigger.style().unpolish(self.trigger)
-            self.trigger.style().polish(self.trigger)
-            self._sync_trigger()
-            if opened:
-                self._render()
-            self.modeChanged.emit(opened)
-
-    def _drag(self, offset):
-        if self._drag_origin is None:
-            self._snap.stop()
-            self._drag_origin = self.height() if self.opened else 0
-        requested = self._drag_origin + offset
-        if requested <= 0:
-            self._drag_origin = None
-            self.handle.setText('')
-            if self.opened:
-                self._set_height(0)
-            return
-        height = max(self.handle_row.minimumSize().height(), requested)
-        self.handle.setText('松开收回' if height <= self._snap_height() else '')
-        self._set_height(height)
-
-    def _finish_drag(self, accepted):
-        initial, self._drag_origin = self._drag_origin, None
-        self.handle.setText('')
-        if not accepted:
-            self._set_height(initial or 0)
-        elif self.opened and self.height() <= self._snap_height():
-            if motion.enabled():
-                self._snap.setStartValue(self.height())
-                self._snap.start()
-            else:
-                self._set_height(0)
-        elif self.opened:
-            self._preferred_height = self.height()
-
-    def _keyboard_resize(self, offset):
-        self._snap.stop()
-        height = self.height() + offset
-        if not offset or height <= self._snap_height():
-            self._set_height(0)
-        else:
-            self._set_height(height)
-            self._preferred_height = self.height()
 
     def _track_scroll(self, value):
         bar = self.scroll.verticalScrollBar()
@@ -474,33 +282,12 @@ class SuperChatDrawer(QFrame):
             for card in self.cards.values():
                 card.tick()
 
-    def set_floating_glass(self, enabled):
-        if enabled == self._floating_glass:
-            return
-        self._floating_glass = enabled
-        self._refresh_surface()
-
     def _refresh_style(self):
-        ink = readable_text_color(theme.ACCENT).name()
-        self.trigger.setStyleSheet(f'#SCFeedTrigger {{background:transparent;color:{theme.TEXT1};'
-                                   f'border:1px solid transparent;border-radius:{theme.RADIUS_MD}px;'
-                                   f'font-size:13px;font-weight:700;padding:0;outline:none}}'
-                                   f'#SCFeedTrigger:hover {{background:{theme.CONTENT_HOVER};border-color:{theme.ACCENT}}}'
-                                   f'#SCFeedTrigger[expanded="true"] {{background:{theme.ACCENT};color:{ink}}}'
-                                   f'#SCFeedTrigger:focus {{border-color:{theme.ACCENT}}}')
-        self._refresh_surface()
+        super()._refresh_style()
         for card in self.cards.values():
             card.refresh_style()
 
     def _refresh_surface(self):
-        background = 'transparent' if self._floating_glass else theme.ELEVATED
-        self.setStyleSheet(f'#SCFeedDrawer {{background:{background}}}'
-                           f'#SCFeedDrawer QLabel {{color:{theme.TEXT1}}}'
-                           f'#SCFeedDrawer QScrollArea {{background:{background}}}'
-                           f'#SCFeedResize {{background:{theme.CONTENT_HOVER};color:{theme.TEXT2};'
-                           f'border:1px solid {theme.BORDER_STRONG};border-radius:{theme.RADIUS_MD}px;'
-                           f'font-size:11px;padding:0}}'
-                           f'#SCFeedResize:hover, #SCFeedResize:focus {{background:{theme.ACCENT_SOFT};'
-                           f'border-color:{theme.ACCENT}}}')
+        super()._refresh_surface()
         self.scroll.viewport().setAutoFillBackground(not self._floating_glass)
         self.feed.setAutoFillBackground(not self._floating_glass)

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QThread, Qt, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFrame, QPushButton, QWidget
@@ -148,6 +148,112 @@ def check_drawer_store():
         same_second = [entry['id'] for entry in store.timeline(store.active(now=moment))
                        if entry['id'].startswith('received-')]
         assert same_second == ['received-first', 'received-second']
+
+
+def check_focus_drawer(app):
+    from ddm.danmaku import _Handler
+    from ddm.danmaku_focus import SETTING, match_label, normalize
+    from ddm.danmaku_focus_dialog import FocusDialog
+    from ddm.danmaku_lifecycle import DanmakuLifecycle
+
+    messages = []
+    handler = _Handler(messages.append)
+    for guard, expected in ((1, '总督'), (2, '提督'), (3, '舰长'), (0, '房管')):
+        handler._on_danmaku(SimpleNamespace(room_id=123, room_owner_uid=42), SimpleNamespace(
+            uid=9, uname='用户', msg='无牌', dm_type=0, privilege_type=guard, admin=int(not guard)))
+        assert not messages[-1]['medal'] and match_label(messages[-1], normalize(None)) == expected
+    event = dict(kind='danmaku', room_id='123', uid='42', uname='主播甲', text='开播', bili_anchor_uid=42)
+    levels = normalize({'roles': [], 'medal': 20, 'glory': 30})
+    for owner, level, match in ((42, 20, True), (42, 19, False), (43, 30, False)):
+        medal = dict(owner_uid=owner, level=level)
+        assert bool(match_label(dict(event, bili_fan_medal=medal), levels)) == match
+    assert not match_label(dict(event, bili_glory_level=29), levels)
+    assert match_label(dict(event, bili_glory_level=30), levels)
+    assert not match_label(dict(event, platform='other'), normalize(None))
+    assert not match_label(dict(event, uid='', bili_anchor_uid=''), normalize(None))
+
+    panel = DanmakuPanel()
+    panel.setAttribute(Qt.WA_DontShowOnScreen)
+    panel.resize(388, 430)
+    drawer, sc = panel.focus_drawer, panel.super_chat_drawer
+    host = SimpleNamespace(settings={}, _save_timer=QTimer(panel))
+    lifecycle = DanmakuLifecycle(host)
+    lifecycle.panels = lambda: (panel,)
+    drawer.rulesChanged.connect(lifecycle._save_focus_rules)
+    drawer.set_sources(('123', '456'))
+    sc.set_room('123')
+    panel.show()
+    try:
+        app.processEvents()
+        assert sc.trigger.geometry().right() < drawer.trigger.x() and not drawer.trigger.icon().isNull()
+        panel.add_events([event, dict(event, kind='gift'), dict(event, uid=8, text='普通')])
+        assert not drawer.entries
+        original = panel.body.toPlainText()
+        sc.trigger.click()
+        drawer.trigger.click()
+        assert drawer.opened and not sc.opened and len(drawer.entries) == 1
+        assert panel.body.toPlainText() == original and '普通' not in drawer.feed.toPlainText()
+        drawer.filter_button.click()
+        editor = drawer.findChild(FocusDialog)
+        editor.scope.setCurrentIndex(2)
+        assert editor.inherit.isChecked() and not editor.uids.isEnabled()
+        editor.inherit.setChecked(False)
+        for check in editor.roles.values():
+            check.setChecked(False)
+        editor.uids.setText('not-a-uid')
+        editor.accept()
+        assert not editor.error.isHidden() and not host.settings
+        editor.uids.setText('008，8 9')
+        editor.levels['glory'].setValue(30)
+        editor.accept()
+        assert host.settings[SETTING]['rooms']['456']['uids'] == ['8', '9']
+        assert host._save_timer.isActive()
+        host._save_timer.stop()
+        panel.add_events([dict(event, room_id='456', text='客房主播'),
+                          dict(event, room_id='456', uid='8', text='指定', bili_glory_level=30),
+                          dict(event, uid=8, text='同人别房')])
+        assert len(drawer.entries) == 2 and drawer.feed.toPlainText().count('指定') == 1
+        assert '客房主播' not in drawer.feed.toPlainText() and '同人别房' not in drawer.feed.toPlainText()
+        lifecycle._save_focus_rules('456', None)
+        assert '客房主播' in drawer.feed.toPlainText() and '指定' not in drawer.feed.toPlainText()
+        panel.filter_events(lambda e: e['room_id'] != '456')
+        assert drawer.feed.toPlainText().endswith('开播')
+        panel.set_max_blocks(20)
+        panel.add_events([dict(event, text=str(i)) for i in range(26)])
+        assert len(drawer.entries) == drawer.feed.document().blockCount() == 20
+        panel.add_event(dict(event, uid=8))
+        assert len(drawer.entries) == drawer.feed.document().blockCount() == 19
+        assert drawer.feed.toPlainText().splitlines()[0].endswith('：7')
+        sc.trigger.click()
+        assert sc.opened and not drawer.opened and not drawer.entries
+        panel.apply_super_chat_settings({'super_chat_drawer_enabled': False})
+        drawer.trigger.click()
+        assert drawer.opened and drawer.feed.document().blockCount() == 19
+        panel.clear()
+        assert not drawer.entries and not drawer.feed.toPlainText()
+        panel.set_max_blocks(300)
+        panel.add_events([dict(event, text=str(i)) for i in range(250)])
+        assert len(drawer.entries) == drawer.feed.document().blockCount() == drawer.LIMIT
+        bar = drawer.feed.verticalScrollBar()
+        bar.setValue(0)
+        panel.add_event(event)
+        assert bar.value() < bar.maximum() and len(drawer.entries) == drawer.LIMIT
+        drawer.set_sources(('456',))
+        assert not drawer.entries and not drawer.feed.toPlainText()
+        panel.add_event(dict(event, room_id='456', text='换房'))
+        assert drawer.feed.toPlainText().strip().endswith('换房')
+        QTest.keyClick(drawer.handle, Qt.Key_Home)
+        assert not drawer.opened
+        QTest.mousePress(drawer.trigger, Qt.LeftButton, pos=drawer.trigger.rect().center())
+        end = drawer.trigger.rect().center() + QPoint(0, 150)
+        QTest.mouseMove(drawer.trigger, end)
+        QTest.mouseRelease(drawer.trigger, Qt.LeftButton, pos=end)
+        assert drawer.opened and drawer.height() == 150
+        drawer.set_sources(('other:123',))
+        assert not drawer.opened and drawer.trigger.isHidden()
+    finally:
+        panel.close()
+        panel.deleteLater()
 
 
 def check_drawer_widget(app):
@@ -1161,6 +1267,7 @@ def main():
         check_display_durations()
         check_drawer_store()
         check_drawer_widget(app)
+        check_focus_drawer(app)
         check_floating_drawer(app)
         check_drawer_avatar_download()
         check_drawer_room_lifecycle()
@@ -1185,6 +1292,7 @@ def main():
     check_display_durations()
     check_drawer_store()
     check_drawer_widget(app)
+    check_focus_drawer(app)
     check_floating_drawer(app)
     check_drawer_avatar_download()
     check_text_contrast()

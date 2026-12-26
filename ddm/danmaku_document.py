@@ -111,6 +111,8 @@ class DanmakuDocument:
             "bili_room_id": event.get('bili_room_id'),
             "bili_anchor_uid": event.get('bili_anchor_uid'),
             "bili_fan_medal": event.get('bili_fan_medal'),
+            "bili_guard_level": event.get('bili_guard_level'),
+            "bili_admin": event.get('bili_admin') is True,
             "bili_glory_level": event.get('bili_glory_level'),
             "emoticon": event.get("emoticon") or "",
             "dm_type": event.get("dm_type", 0),
@@ -145,6 +147,8 @@ class DanmakuDocument:
             timeline.end('chat.sidebar_scroll_state', scroll)
         if previous and removed >= previous:
             scroll_state = (scroll_state[0], 0, scroll_state[2])
+        if host.focus_drawer.opened:
+            host.focus_drawer.append_events(entries[-host.max_blocks:], host._blocks[:removed])
         host._blocks.extend(entries)
         if removed:
             del host._blocks[:removed]
@@ -201,6 +205,7 @@ class DanmakuDocument:
         scroll_state = host._scroll_state(max(0, len(host._blocks) - host.max_blocks))
         if len(host._blocks) > host.max_blocks:
             host._blocks = host._blocks[-host.max_blocks:]
+            host.focus_drawer.refresh()
         host.body.document().setMaximumBlockCount(host.max_blocks)
         host._restore_scroll_state(scroll_state)
 
@@ -210,7 +215,7 @@ class DanmakuDocument:
         self.apply_style(self._font_selection, value, emoticon_scales=self._emoticon_scales)
         host.fontSizeChanged.emit(host._base_size)
 
-    def block_html(self, entry: dict) -> str:
+    def block_html(self, entry: dict, label='') -> str:
         host = self.host
         size = host._font_size()
         color = "#202630" if theme.is_light() else "#e6e9ee"
@@ -220,6 +225,9 @@ class DanmakuDocument:
         name = f'<span style="color:{name_color}">{_escape(entry["uname"])}</span>'
         mark = (f'<span style="color:{theme.PINK};font-weight:700">▍</span> '
                 if entry.get("self_sent") else "")
+        if label:
+            mark = (f'<span style="font-size:{max(10, size - 2)}px;color:{theme.TEXT2};'
+                    f'background-color:{theme.CONTENT_HOVER}">&nbsp;{label}&nbsp;</span>&nbsp;') + mark
         body = host._body_html(entry)
         line_height = self.EMOTICON_LINE_HEIGHT if '<img ' in body else 150
         return (f'<div style="font-size:{size}px;line-height:{line_height}%;margin:0 0 4px 0">'
@@ -352,6 +360,7 @@ class DanmakuDocument:
         if EMOJI_FONT in html:
             self._align_unicode_emoji(0)
         host._has_content = bool(host._blocks)
+        host.focus_drawer.refresh()
         if anchor is not None:
             block = document.findBlockByNumber(anchor)
             delta = document.documentLayout().blockBoundingRect(block).top() - old_top
@@ -382,6 +391,7 @@ class DanmakuDocument:
         host = self.host
         document = host.body.document()
         if self._loaded_emoticons:
+            host.focus_drawer.refresh_emoticons(self._loaded_emoticons)
             for index, entry in enumerate(host._blocks):
                 if not self._loaded_emoticons.isdisjoint(entry.get('_emoticon_urls', ())):
                     self._emoticon_blocks[id(entry)] = (entry, document.findBlockByNumber(index))
