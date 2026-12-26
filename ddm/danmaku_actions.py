@@ -43,6 +43,11 @@ class CommentToolbar(QDialog):
         self.block_user_button = self._button(self.block_user_action, surface)
         layout.addWidget(self.block_button)
         layout.addWidget(self.block_user_button)
+        self.focus_action = QAction('加入特看', self)
+        self.focus_button = self._button(self.focus_action, surface)
+        self.focus_action.setEnabled(False)
+        self.focus_button.hide()
+        layout.addWidget(self.focus_button)
         self.refresh_theme()
 
     def _button(self, action, parent):
@@ -137,14 +142,62 @@ class CommentUndoNotice(QFrame):
         self.timer.start(2500)
 
 
+def _prepare_focus(menu, blocker, event, room_id):
+    from .danmaku_focus import SETTING, active_rule, normalize_settings
+    from .danmaku_level_filter import identity
+
+    rid = identity(room_id)
+    if (not rid or blocker is None or event.get('kind', 'danmaku') != 'danmaku'
+            or event.get('platform') not in ('bilibili', '', None)):
+        return
+    uid = identity(event.get('uid'))
+    rules = normalize_settings(blocker.host.settings.get(SETTING))
+    if not rules['enabled']:
+        return
+    row = active_rule(rules, rid)
+    added = row['users'].get(uid, {}).get('enabled')
+    menu.command_actions.append(menu.focus_action)
+    menu.focus_button.show()
+    menu.focus_action.setEnabled(bool(uid) and not added)
+    if added:
+        menu.focus_action.setText('已加入特看')
+        menu.focus_button.setText(menu.focus_action.text())
+    scope = '共用规则' if row is rules['global'] else '本房间独立规则'
+    menu.focus_button.setToolTip(f'{scope} · UID {uid}，可在设置 → 弹幕 → 特看筛选中管理'
+                                 if uid else '平台未提供有效 UID，无法加入特看')
+
+
+def _add_focus(host, event, room_id, parent, position):
+    from .danmaku_blocking import publish_chat_rules
+    from .danmaku_focus import SETTING, active_rule, avatar_url, normalize_settings
+    from .danmaku_level_filter import identity
+
+    uid = identity(event.get('uid'))
+    if host._closing or not uid:
+        return
+    current = normalize_settings(host.settings.get(SETTING))
+    if not current['enabled']:
+        return
+    users = active_rule(current, identity(room_id))['users']
+    user = users.setdefault(uid, {'name': ''})
+    user.update(name=str(event.get('uname') or user['name']), enabled=True)
+    if face := avatar_url(event.get('face')):
+        user['face'] = face
+    publish_chat_rules(host, SETTING, current)
+    for panel in host.danmaku_lifecycle.panels():
+        panel.focus_drawer.configure(current)
+    QToolTip.showText(position, '已加入特看', parent)
+
+
 def show_comment_menu(parent, message, controls, position, finished=None, restore=None, *, blocked=None):
     event = dict(message) if isinstance(message, dict) else {'text': str(message)}
     text = str(event.get('text') or '')
-    room_id = str(event.get('room_id') or (controls.room_id() if controls is not None else
-                                         getattr(parent, '_linked_room_id', '')))
+    room_id = str(event.get('room_id') or (controls.room_id() if controls is not None else '')
+                  or getattr(parent, '_linked_room_id', '') or (getattr(parent, 'room', None) or {}).get('room_id', ''))
     blocker = getattr(parent, '_danmaku_blocking', None)
     menu = CommentToolbar(parent)
     copy, repeat, block, block_user = menu.command_actions
+    _prepare_focus(menu, blocker, event, room_id)
     copy.setEnabled(bool(text))
     repeat.setToolTip('复制并发送到当前直播间')
     menu.repeat_button.setToolTip(repeat.toolTip())
@@ -162,6 +215,8 @@ def show_comment_menu(parent, message, controls, position, finished=None, restor
                 QApplication.clipboard().setText(text)
             if menu.chosen is repeat and not controls.repeat_message(event, room_id):
                 QToolTip.showText(position, '当前房间的发送入口不可用，请检查登录状态或发送控件。', parent)
+            if menu.chosen is menu.focus_action and menu.focus_action.isEnabled():
+                _add_focus(blocker.host, event, room_id, parent, position)
             if menu.chosen is block or menu.chosen is block_user:
                 reverse = blocker.block(event, room_id, user=menu.chosen is block_user)
                 if reverse:

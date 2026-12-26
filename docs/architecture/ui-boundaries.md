@@ -11,6 +11,7 @@
 | 职责 | 维护模块 | 状态归属 |
 | --- | --- | --- |
 | 弹幕面板、文档、阅读位置与 SC 卡片 | `danmaku_widgets`、`danmaku_document`、`danmaku_scrolling`、`super_chat_widgets` | 面板持有消息、图片加载器和 Qt 子控件；连接与快照由宿主协调 |
+| 弹幕栏抽屉 | `danmaku_drawer`、`super_chat_drawer`、`danmaku_focus_drawer`、`settings_danmaku_focus`、`danmaku_focus` | 面板管理两个抽屉互斥。SC 沿用独立历史，特看仅在展开时从当前面板保留的弹幕筛选。弹幕设置页编辑共用及单房间规则，启用的房间规则整套覆盖共用规则。弹幕操作栏从原消息取 UID 和头像，经 `publish_chat_rules` 同步已打开的设置页并保存。 |
 | 画面 SC 拖动 | `video_super_chat`、`video_danmaku_quick` | 浮层只在本次平移期间保留卡片图像和局部形状。内容、折叠、缩放或滚动变化时重新布局，松手以最终全局坐标落位。Quick 继续跟踪顶层遮挡 |
 | 开播提醒 | `result_notice`、`update_notice` | 直播卡片按独立经过时间推进入场和退出。前一张收回后，紧邻的下一张持有正在收拢的间距，其余卡片沿用同一个偏移。关闭兜底、全屏定位和遮罩更新仍归通知基类 |
 | 浮层动作诊断 | `live_diagnostics`、`overlay_motion_diagnostics` | 运行中通过宿主 MCP 选择 `overlay-motion`，按指定窗口汇总拖动、绘制、遮挡、通知与界面心跳耗时。计时结束时解除挂钩，不保存图像和消息内容 |

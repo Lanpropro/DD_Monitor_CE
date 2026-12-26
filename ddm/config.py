@@ -204,6 +204,7 @@ DEFAULT_SETTINGS = {
     "danmaku_block_words": [],  # 屏蔽词：弹幕里包含这些词就不显示
     "danmaku_blocked_users": [],  # 本体统一屏蔽：{platform, uid, uname}，无ID时按昵称匹配
     "bili_danmaku_levels": {},
+    "bili_danmaku_focus": {},
     "video_danmaku_size": 28,
     "video_danmaku_speed": 100,
     "video_danmaku_opacity": 80,

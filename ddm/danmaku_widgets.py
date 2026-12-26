@@ -328,10 +328,14 @@ class DanmakuPanel(QFrame):
         self.composer_bar.hide()
         layout.addWidget(self.composer_bar)
         self.super_chat_drawer = SuperChatDrawer(self, header)
-        header_box.insertWidget(header_box.indexOf(self.font_controls) + 1,
-                                self.super_chat_drawer.trigger, 0, Qt.AlignVCenter)
-        layout.insertWidget(1, self.super_chat_drawer)
-        self.super_chat_drawer.modeChanged.connect(self._on_super_chat_drawer_mode)
+        from .danmaku_focus_drawer import FocusDrawer
+        self.focus_drawer = FocusDrawer(self, header)
+        self.drawers = (self.super_chat_drawer, self.focus_drawer)
+        for index, drawer in enumerate(self.drawers, 1):
+            header_box.insertWidget(header_box.indexOf(self.font_controls) + index,
+                                    drawer.trigger, 0, Qt.AlignVCenter)
+            layout.insertWidget(index, drawer)
+            drawer.modeChanged.connect(self._on_drawer_mode)
         scroll_bar.rangeChanged.connect(self._follow_chat_on_drawer_resize)
         self.composer_bar.installEventFilter(self)
         self._tile_controls = None
@@ -344,7 +348,8 @@ class DanmakuPanel(QFrame):
         self._layout_header()
         if self._tile_controls is not None:
             self._tile_controls.layout_panel()
-        self.super_chat_drawer.geometry_changed()
+        for drawer in self.drawers:
+            drawer.geometry_changed()
         self._sync_super_chat_limit()
 
     def set_composer_controls_visible(self, visible):
@@ -374,9 +379,7 @@ class DanmakuPanel(QFrame):
         used = (margins.left() + margins.right() + 4 * box.spacing()
                 + sum(box.itemAt(i).widget().sizeHint().width() for i in (0, 1))
                 + self.count.width())
-        trigger = self.super_chat_drawer.trigger
-        if not trigger.isHidden():
-            used += trigger.width() + box.spacing()
+        used += sum(d.trigger.width() + box.spacing() for d in self.drawers if not d.trigger.isHidden())
         expanded = max(minimum, min(124, self.width() - used))
         self.font_controls.setMaximumWidth(0 if self.font_slider.isHidden() else expanded)
 
@@ -385,7 +388,8 @@ class DanmakuPanel(QFrame):
             self._position_bottom_button()
             self._sync_super_chat_limit()
         if watched is getattr(self, 'composer_bar', None) and event.type() in (QEvent.Show, QEvent.Hide):
-            self.super_chat_drawer.geometry_changed()
+            for drawer in self.drawers:
+                drawer.geometry_changed()
         return super().eventFilter(watched, event)
 
     def _position_bottom_button(self):
@@ -496,6 +500,7 @@ class DanmakuPanel(QFrame):
         self._scroll_revision += 1
         self._scroll_trim_remainder = 0.0
         self._blocks = []
+        self.focus_drawer.refresh()
         self._message_epoch += 1
         self._has_content = False
         self._received = 0
@@ -560,14 +565,18 @@ class DanmakuPanel(QFrame):
     def _super_chat_limit(self):
         return 1 if not self.super_chat_drawer.opened and self.body.viewport().height() >= 76 else 0
 
-    def _on_super_chat_drawer_mode(self, opened):
+    def _on_drawer_mode(self, opened):
         if opened:
+            for drawer in self.drawers:
+                if drawer is not self.sender() and drawer.opened:
+                    drawer.toggle()
+        if self.super_chat_drawer.opened:
             self.super_chats.set_events(self.super_chats._events, 0)
         else:
             self._sync_super_chat_limit()
 
     def _follow_chat_on_drawer_resize(self, _minimum, _maximum):
-        if self.super_chat_drawer.opened:
+        if self._follow_tail and any(d.opened for d in self.drawers):
             self._scroll_to_bottom()
 
     def apply_super_chat_settings(self, settings):
