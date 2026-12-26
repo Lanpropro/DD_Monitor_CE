@@ -3,17 +3,15 @@ from collections import deque
 from functools import lru_cache
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QTextDocument
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QSizePolicy, QTextBrowser
+from PySide6.QtWidgets import QFrame, QSizePolicy, QTextBrowser
 
 from . import theme
 from .danmaku_drawer import PanelDrawer
-from .danmaku_focus import ROLES, match_label, normalize_settings
-from .danmaku_focus_dialog import FocusDialog
+from .danmaku_focus import matches, normalize_settings
 from .super_chat_layout import readable_text_color
-from .ui import ActionButton
 from .ui.labels import ElidedLabel
 
 
@@ -29,6 +27,19 @@ def _focus_icon(color):
 
 
 class _Feed(QTextBrowser):
+    def contextMenuEvent(self, event):
+        from .danmaku_actions import add_focus_action
+        from .danmaku_widgets import chat_text_menu
+        menu = chat_text_menu(self, event.pos())
+        drawer = self.parentWidget()
+        block = self.cursorForPosition(event.pos()).block()
+        rect = self.document().documentLayout().blockBoundingRect(block)
+        if (0 <= block.blockNumber() < len(drawer.entries)
+                and rect.contains(event.pos().x(), event.pos().y() + self.verticalScrollBar().value())):
+            add_focus_action(menu, drawer.panel, drawer.entries[block.blockNumber()])
+        menu.exec(event.globalPos())
+        menu.deleteLater()
+
     def loadResource(self, kind, url):
         if kind == QTextDocument.ImageResource:
             return self.parentWidget().panel.body.document().resource(kind, url)
@@ -36,7 +47,6 @@ class _Feed(QTextBrowser):
 
 
 class FocusDrawer(PanelDrawer):
-    rulesChanged = Signal(str, object)
     LIMIT = 200
 
     def __init__(self, panel, header):
@@ -49,15 +59,8 @@ class FocusDrawer(PanelDrawer):
         self.entries = deque(maxlen=self.LIMIT)
         self.summary = ElidedLabel()
         self.summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.filter_button = ActionButton('筛选')
-        self.filter_button.setAccessibleName('设置特看筛选条件')
-        self.filter_button.setFixedSize(52, 26)
-        self.filter_button.clicked.connect(self._edit)
-        row = QHBoxLayout()
-        row.setContentsMargins(10, 6, 8, 0)
-        row.addWidget(self.summary, 1)
-        row.addWidget(self.filter_button)
-        self.layout().insertLayout(0, row)
+        self.summary.setContentsMargins(10, 6, 8, 0)
+        self.layout().insertWidget(0, self.summary)
         self.feed = _Feed(self)
         self.feed.setFrameShape(QFrame.NoFrame)
         self.feed.setOpenLinks(False)
@@ -82,19 +85,6 @@ class FocusDrawer(PanelDrawer):
         self.feed.setStyleSheet('background:transparent;border:none')
         self.feed.viewport().setAutoFillBackground(False)
         self.summary.setStyleSheet(f'color:{theme.TEXT2};font-size:12px')
-        self.filter_button.setStyleSheet(f'QPushButton#IconButton {{padding:0;min-height:24px;font-size:12px;'
-                                         f'color:{theme.TEXT1};background:{theme.CONTENT_HOVER};border-radius:6px}}'
-                                         f'QPushButton#IconButton:hover {{background:{theme.ACCENT_SOFT}}}')
-
-    def _edit(self):
-        dialog = FocusDialog(self, self.rules, self.sources)
-        dialog.setAttribute(Qt.WA_DeleteOnClose)
-        dialog.accepted.connect(self._apply_editor)
-        dialog.open()
-
-    def _apply_editor(self):
-        dialog = self.sender()
-        self.rulesChanged.emit(dialog.room, dialog.result_rule)
 
     def configure(self, value):
         rules = normalize_settings(value)
@@ -115,7 +105,7 @@ class FocusDrawer(PanelDrawer):
         if self.opened and not self.sources:
             self.toggle()
         self.trigger.setVisible(bool(self.sources))
-        self.trigger.setEnabled(self._max_height() >= 90 or self.opened)
+        self.trigger.setEnabled(self._max_height() >= 76 or self.opened)
         action = '收起' if self.opened else '展开'
         self.trigger.setAccessibleName(action + '特看弹幕抽屉')
         self.trigger.setToolTip(action + '特看弹幕，按身份、UID 或等级筛选。点击或向下拖动。')
@@ -127,34 +117,21 @@ class FocusDrawer(PanelDrawer):
             self.feed.clear()
 
     def _update_summary(self):
-        rooms = self.rules['rooms']
-        local = [rid for rid in self.sources if rid in rooms]
-        scope = '本房间规则' if local else '共用规则'
-        rule = rooms.get(self.sources[0], self.rules['global'])
-        names = [ROLES[key] for key in rule['roles']]
-        if rule['uids']:
-            names.append(f"UID × {len(rule['uids'])}")
-        for key, name in (('medal', '粉丝牌'), ('glory', '荣耀')):
-            if rule[key]:
-                names.append(f"{name} ≥ {rule[key]}")
-        detail = '按来源房间筛选' if local and len(self.sources) > 1 else '、'.join(names)
-        if local and len(self.sources) > 1:
-            scope = '按房间筛选'
-        self.summary.setText(f'特看  {len(self.entries)} 条  ·  {scope}')
-        self.summary.setToolTip(f'最多显示最近 {self.LIMIT} 条匹配弹幕\n{detail}')
+        self.summary.setText(f'特看  {len(self.entries)} 条')
+        self.summary.setToolTip(f'最多显示最近 {self.LIMIT} 条匹配弹幕。前往设置 → 弹幕 → 特看筛选修改规则。')
 
     def _match(self, entry):
         rid = str(entry['room_id'])
         if rid in self.sources:
-            return match_label(entry, self.rules['rooms'].get(rid, self.rules['global']))
-        return ''
+            return matches(entry, self.rules['rooms'].get(rid, self.rules['global']))
+        return False
 
     def refresh(self):
         if self.opened:
             self._render()
 
     def refresh_emoticons(self, urls):
-        if self.opened and any(not urls.isdisjoint(e['_emoticon_urls']) for e, _ in self.entries):
+        if self.opened and any(not urls.isdisjoint(e['_emoticon_urls']) for e in self.entries):
             bar = self.feed.verticalScrollBar()
             value = bar.value() if bar.value() < bar.maximum() - 2 else None
             self._render()
@@ -164,13 +141,13 @@ class FocusDrawer(PanelDrawer):
     def _render(self):
         self.entries.clear()
         for entry in reversed(self.panel._blocks):
-            if label := self._match(entry):
-                self.entries.appendleft((entry, label))
+            if self._match(entry):
+                self.entries.appendleft(entry)
                 if len(self.entries) == self.LIMIT:
                     break
         self.feed.document().setMaximumBlockCount(self.LIMIT)
         self.feed.document().setDefaultFont(self.panel.body.document().defaultFont())
-        self.feed.setHtml(''.join(self.panel.document_control.block_html(e, label) for e, label in self.entries))
+        self.feed.setHtml(''.join(self.panel._block_html(e) for e in self.entries))
         bar = self.feed.verticalScrollBar()
         bar.setValue(bar.maximum())
         self._update_summary()
@@ -179,12 +156,12 @@ class FocusDrawer(PanelDrawer):
         fragments = []
         previous = len(self.entries)
         for entry in expired:
-            if self.entries and self.entries[0][0] is entry:
+            if self.entries and self.entries[0] is entry:
                 self.entries.popleft()
         for entry in entries:
-            if label := self._match(entry):
-                self.entries.append((entry, label))
-                fragments.append(self.panel.document_control.block_html(entry, label))
+            if self._match(entry):
+                self.entries.append(entry)
+                fragments.append(self.panel._block_html(entry))
         if not fragments and previous == len(self.entries):
             return
         bar = self.feed.verticalScrollBar()

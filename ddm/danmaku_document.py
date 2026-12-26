@@ -215,7 +215,7 @@ class DanmakuDocument:
         self.apply_style(self._font_selection, value, emoticon_scales=self._emoticon_scales)
         host.fontSizeChanged.emit(host._base_size)
 
-    def block_html(self, entry: dict, label='') -> str:
+    def block_html(self, entry: dict) -> str:
         host = self.host
         size = host._font_size()
         color = "#202630" if theme.is_light() else "#e6e9ee"
@@ -225,9 +225,6 @@ class DanmakuDocument:
         name = f'<span style="color:{name_color}">{_escape(entry["uname"])}</span>'
         mark = (f'<span style="color:{theme.PINK};font-weight:700">▍</span> '
                 if entry.get("self_sent") else "")
-        if label:
-            mark = (f'<span style="font-size:{max(10, size - 2)}px;color:{theme.TEXT2};'
-                    f'background-color:{theme.CONTENT_HOVER}">&nbsp;{label}&nbsp;</span>&nbsp;') + mark
         body = host._body_html(entry)
         line_height = self.EMOTICON_LINE_HEIGHT if '<img ' in body else 150
         return (f'<div style="font-size:{size}px;line-height:{line_height}%;margin:0 0 4px 0">'

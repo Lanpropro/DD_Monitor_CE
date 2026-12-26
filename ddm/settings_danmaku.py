@@ -4,6 +4,8 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 from . import config, theme
 from .danmaku_emoticon_preview import DanmakuEmoticonPreview
+from .danmaku_focus import SETTING as FOCUS_SETTING
+from .settings_danmaku_focus import FocusSettings
 from .danmaku_level_filter import SETTING as BILI_LEVEL_SETTING
 from .settings_danmaku_levels import DanmakuLevelsEditor
 from .super_chat_model import (
@@ -461,6 +463,8 @@ class DanmakuSettingsPage(QWidget):
         self.bili_levels.layoutChanged.connect(self._schedule_level_layout)
         self.bili_levels.profileAdded.connect(
             lambda card: QTimer.singleShot(0, card, lambda: self.scroll.ensureWidgetVisible(card, 0, 12)))
+        self.focus_rules = FocusSettings(settings.get(FOCUS_SETTING), streamer_rooms)
+        self.sections.add_section('focus', self.focus_rules, wide=True)
         self.sections.add_section('sc_placement', placement, wide=True)
         self.sections.add_section('sc_drawer', self._create_sc_drawer_section(settings))
         self.sections.add_section('sc_duration', self._create_sc_duration_section(settings))
@@ -606,6 +610,8 @@ class DanmakuSettingsPage(QWidget):
             self.block_edit.setPlainText('\n'.join(values['danmaku_block_words'] or []))
         if 'danmaku_blocked_users' in values:
             self.blocked_users.set_users(values['danmaku_blocked_users'])
+        if FOCUS_SETTING in values:
+            self.focus_rules.set_rules(values[FOCUS_SETTING])
         if BILI_LEVEL_SETTING in values:
             self.bili_levels.set_rules(values[BILI_LEVEL_SETTING])
 
@@ -683,6 +689,8 @@ class DanmakuSettingsPage(QWidget):
         self.blocked_users.set_users([])
         self.blocked_users.changed.emit()
         self.bili_levels.reset()
+        self.focus_rules.set_rules({})
+        self.focus_rules.changed.emit()
 
     def _selected_font_family(self) -> str:
         return self.font_box.currentText() if self.font_box.currentIndex() > 0 else ''
@@ -708,6 +716,7 @@ class DanmakuSettingsPage(QWidget):
             "danmaku_block_words": [word for word in words if word],
             "danmaku_blocked_users": self.blocked_users.users(),
             BILI_LEVEL_SETTING: self.bili_levels.values(),
+            FOCUS_SETTING: self.focus_rules.values(),
             "super_chat_enabled": self.super_chat_enabled.isChecked(),
             "super_chat_drawer_enabled": self.sc_drawer_enabled.isChecked(),
             "super_chat_drawer_keep_expired_only_open": self.sc_drawer_keep_expired_only_open.isChecked(),

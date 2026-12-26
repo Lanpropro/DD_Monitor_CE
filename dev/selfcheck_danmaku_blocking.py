@@ -965,6 +965,90 @@ class BlockingTests(unittest.TestCase):
             page.close()
             page.deleteLater()
 
+    def test_focus_rolling_context_only_over_message_and_reactivates_user(self):
+        from PySide6.QtGui import QContextMenuEvent
+        from PySide6.QtWidgets import QMenu
+        from ddm.danmaku_focus import SETTING
+
+        tile = self.window.wall.tiles[0]
+        tile.room = {'room_id': '1001'}
+        self.window.settings[SETTING] = {'global': {'users': {'42': {'enabled': False}}}}
+        overlay = tile.video_danmaku
+        comment = SimpleNamespace(event={'uid': 42, 'uname': '阿星', 'kind': 'danmaku'})
+        pos = tile.rect().center()
+        event = QContextMenuEvent(QContextMenuEvent.Mouse, pos, tile.mapToGlobal(pos))
+        commands = []
+
+        class Menu(QMenu):
+            def exec(menu, point):
+                commands.append([a.text() for a in menu.actions()])
+                if commands[-1] and commands[-1][0] == '加入特看':
+                    menu.actions()[0].trigger()
+
+        with patch.object(tile, 'build_menu', side_effect=lambda **kw: Menu(tile)), \
+                patch.object(overlay, 'isVisible', return_value=True), \
+                patch.object(overlay, 'comment_at', side_effect=[None, comment]), \
+                patch.object(danmaku_actions.QToolTip, 'showText'):
+            tile.contextMenuEvent(event)
+            tile.contextMenuEvent(event)
+        self.assertEqual(commands, [[], ['加入特看']])
+        users = self.window.settings[SETTING]['global']['users']
+        self.assertEqual(users, {'42': {'name': '阿星', 'enabled': True}})
+
+    def test_focus_context_tracks_sender_room_and_updates_open_settings(self):
+        from PySide6.QtWidgets import QMenu
+        from ddm.danmaku_focus import SETTING, normalize_settings
+
+        panel = self.window.wall.danmaku
+        rules = normalize_settings({'global': {'uids': ['77']}, 'rooms': {'233': {'roles': []}}})
+        self.window.settings[SETTING] = rules
+        drawer = panel.focus_drawer
+        drawer.configure(rules)
+        drawer.set_sources(('1001', '233'))
+        drawer.trigger.click()
+        dialog = self.window._create_settings_dialog()
+        try:
+            dialog.show()
+            dialog.nav.setCurrentRow(dialog.PAGE_INDEX['danmaku'])
+            APP.processEvents()
+            editor = dialog.danmaku_page.focus_rules
+            self.assertEqual(editor.users.count(), 1)
+            editor.scope.setCurrentIndex(editor.scope.findData('233'))
+            panel.add_event(dict(kind='danmaku', room_id='233', uid='42', uname='阿星', text='这条'))
+            APP.processEvents()
+            menu = QMenu(panel)
+            point = panel.body.viewport().mapToGlobal(panel.body.cursorRect().center())
+            panel.add_focus_at(menu, point)
+            action = menu.actions()[0]
+            self.assertEqual(action.text(), '加入特看')
+            panel.add_event(dict(kind='danmaku', room_id='1001', uid='9', uname='阿星', text='下一条'))
+            with patch.object(danmaku_actions.QToolTip, 'showText'):
+                action.trigger()
+            self.assertEqual(drawer.feed.toPlainText(), '阿星：这条')
+            self.assertEqual(editor.users.count(), 1)
+            self.assertIn('阿星', editor.users.item(0).text())
+            self.assertEqual(editor.users.item(0).data(Qt.UserRole), '42')
+            self.assertEqual(list(editor.values()['global']['users']), ['77'])
+            self.assertEqual(self.window.settings[SETTING], editor.values())
+            editor.users.item(0).setCheckState(Qt.Unchecked)
+            self.assertFalse(editor.values()['rooms']['233']['users']['42']['enabled'])
+            self.assertTrue(self.window.settings[SETTING]['rooms']['233']['users']['42']['enabled'])
+            editor.users.item(0).setSelected(True)
+            editor.remove.click()
+            self.assertFalse(editor.values()['rooms']['233']['users'])
+            for uid in ('42', '0', ''):
+                menu = QMenu(panel)
+                danmaku_actions.add_focus_action(menu, panel, dict(room_id='233', uid=uid))
+                self.assertFalse(menu.actions()[0].isEnabled())
+                self.assertIn('已加入' if uid == '42' else '未提供 UID', menu.actions()[0].text())
+            menu = QMenu(panel)
+            danmaku_actions.add_focus_action(menu, panel, dict(room_id='other:233', uid='42'))
+            self.assertFalse(menu.actions())
+        finally:
+            dialog.auto_save.stop()
+            dialog.close()
+            dialog.deleteLater()
+
     def test_menu_updates_loaded_and_lazy_settings_without_restoring_old_rules(self):
         dialog = self.window._create_settings_dialog()
         try:

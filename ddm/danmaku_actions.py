@@ -137,6 +137,53 @@ class CommentUndoNotice(QFrame):
         self.timer.start(2500)
 
 
+def add_focus_action(menu, owner, event):
+    """Bind the clicked message now, before the live history can advance."""
+    from .danmaku_focus import SETTING, normalize_settings
+    from .danmaku_level_filter import identity
+
+    controller = getattr(owner, '_danmaku_blocking', None)
+    if controller is None or not event or event.get('kind', 'danmaku') != 'danmaku':
+        return
+    rid = identity(event.get('room_id') or getattr(owner, '_linked_room_id', '')
+                   or (getattr(owner, 'room', None) or {}).get('room_id'))
+    if not rid or event.get('platform') not in ('bilibili', '', None):
+        return
+    host = controller.host
+    uid = identity(event.get('uid'))
+    name = str(event.get('uname') or '')
+    rules = normalize_settings(host.settings.get(SETTING))
+    row = rules['rooms'].get(rid, rules['global'])
+    added = row['users'].get(uid, {}).get('enabled')
+    action = QAction('已加入特看' if added else '加入特看', menu)
+    action.setEnabled(bool(uid) and not added)
+    scope = '本房间规则' if rid in rules['rooms'] else '共用规则'
+    if not uid:
+        action.setText('加入特看（未提供 UID）')
+        action.setToolTip('平台未提供有效 UID，无法加入特看')
+    else:
+        action.setToolTip(f'{scope} · UID {uid}，可在设置 → 弹幕 → 特看筛选中管理')
+    menu.setToolTipsVisible(True)
+    first = menu.actions()[0] if menu.actions() else None
+    menu.insertAction(first, action)
+    if first:
+        menu.insertSeparator(first)
+
+    def add():
+        if host._closing or not uid:
+            return
+        from .danmaku_blocking import publish_chat_rules
+        current = normalize_settings(host.settings.get(SETTING))
+        users = current['rooms'].get(rid, current['global'])['users']
+        users[uid] = {'name': name or users.get(uid, {}).get('name', ''), 'enabled': True}
+        publish_chat_rules(host, SETTING, current)
+        for panel in host.danmaku_lifecycle.panels():
+            panel.focus_drawer.configure(current)
+        QToolTip.showText(menu.mapToGlobal(menu.rect().topLeft()), '已加入特看', owner)
+
+    action.triggered.connect(add)
+
+
 def show_comment_menu(parent, message, controls, position, finished=None, restore=None, *, blocked=None):
     event = dict(message) if isinstance(message, dict) else {'text': str(message)}
     text = str(event.get('text') or '')

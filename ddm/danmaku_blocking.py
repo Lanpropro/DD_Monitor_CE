@@ -46,21 +46,8 @@ class DanmakuBlocking:
         return undo
 
     def _set_rules(self, key, value):
-        host = self.host
-        host.settings[key] = value
-        settings_process = getattr(host, '_settings_process', None)
-        if settings_process is not None:
-            settings_process.push_settings({key: value})
-        # An already open or lazy settings page must not restore the old rules.
-        from .dialogs import SettingsDialog
-        for dialog in host.findChildren(SettingsDialog):
-            dialog._initial_settings[key] = value
-            page = dialog._loaded_pages.get(dialog.PAGE_INDEX['danmaku'])
-            if page is not None:
-                page.sync_blocking({key: value})
-            dialog.auto_save.adopt('settings', {key: value})
+        publish_chat_rules(self.host, key, value)
         self.apply()
-        host._save_timer.start()
 
     def apply(self):
         host = self.host
@@ -74,3 +61,19 @@ class DanmakuBlocking:
             tile.video_danmaku.filter_events(lambda event, rid=room_id: allowed(event, rid))
         for room_id in host._super_chats:
             host._publish_super_chats(room_id)
+
+
+def publish_chat_rules(host, key, value):
+    host.settings[key] = value
+    settings_process = getattr(host, '_settings_process', None)
+    if settings_process is not None:
+        settings_process.push_settings({key: value})
+    # An already open or lazy settings page must not restore the old rules.
+    from .dialogs import SettingsDialog
+    for dialog in host.findChildren(SettingsDialog):
+        dialog._initial_settings[key] = value
+        page = dialog._loaded_pages.get(dialog.PAGE_INDEX['danmaku'])
+        if page is not None:
+            page.sync_blocking({key: value})
+        dialog.auto_save.adopt('settings', {key: value})
+    host._save_timer.start()

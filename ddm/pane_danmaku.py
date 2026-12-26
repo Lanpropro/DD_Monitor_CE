@@ -946,10 +946,14 @@ class PaneDanmaku:
         if panel in self.floating:
             menu = QMenu(panel)
             menu.addAction('关闭弹幕浮窗', lambda: self.return_floating(panel))
-            menu.exec(point)
-            menu.deleteLater()
         elif (cell := self.cell_at(panel, point)) is not None:
-            self.open_menu(cell, point)
+            menu = self.create_menu(cell)
+        else:
+            return
+        panel.add_focus_at(menu, point)
+        if not menu.isEmpty():
+            menu.exec(point)
+        menu.deleteLater()
 
     def create_menu(self, cell):
         menu = QMenu(self.wall)

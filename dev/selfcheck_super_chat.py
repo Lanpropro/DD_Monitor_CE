@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QThread, QTimer, Qt, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QPoint, QRect, QThread, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFrame, QPushButton, QWidget
@@ -152,34 +152,29 @@ def check_drawer_store():
 
 def check_focus_drawer(app):
     from ddm.danmaku import _Handler
-    from ddm.danmaku_focus import SETTING, match_label, normalize
-    from ddm.danmaku_focus_dialog import FocusDialog
-    from ddm.danmaku_lifecycle import DanmakuLifecycle
+    from ddm.danmaku_focus import matches, normalize
+    from ddm.settings_danmaku_focus import FocusSettings
 
     messages = []
     handler = _Handler(messages.append)
-    for guard, expected in ((1, '总督'), (2, '提督'), (3, '舰长'), (0, '房管')):
+    for guard, expected in ((1, 'governor'), (2, 'admiral'), (3, 'captain'), (0, 'admin')):
         handler._on_danmaku(SimpleNamespace(room_id=123, room_owner_uid=42), SimpleNamespace(
             uid=9, uname='用户', msg='无牌', dm_type=0, privilege_type=guard, admin=int(not guard)))
-        assert not messages[-1]['medal'] and match_label(messages[-1], normalize(None)) == expected
+        assert not messages[-1]['medal'] and matches(messages[-1], normalize({'roles': [expected]}))
     event = dict(kind='danmaku', room_id='123', uid='42', uname='主播甲', text='开播', bili_anchor_uid=42)
     levels = normalize({'roles': [], 'medal': 20, 'glory': 30})
     for owner, level, match in ((42, 20, True), (42, 19, False), (43, 30, False)):
         medal = dict(owner_uid=owner, level=level)
-        assert bool(match_label(dict(event, bili_fan_medal=medal), levels)) == match
-    assert not match_label(dict(event, bili_glory_level=29), levels)
-    assert match_label(dict(event, bili_glory_level=30), levels)
-    assert not match_label(dict(event, platform='other'), normalize(None))
-    assert not match_label(dict(event, uid='', bili_anchor_uid=''), normalize(None))
+        assert bool(matches(dict(event, bili_fan_medal=medal), levels)) == match
+    assert not matches(dict(event, bili_glory_level=29), levels)
+    assert matches(dict(event, bili_glory_level=30), levels)
+    assert not matches(dict(event, platform='other'), normalize(None))
+    assert not matches(dict(event, uid='', bili_anchor_uid=''), normalize(None))
 
     panel = DanmakuPanel()
     panel.setAttribute(Qt.WA_DontShowOnScreen)
     panel.resize(388, 430)
     drawer, sc = panel.focus_drawer, panel.super_chat_drawer
-    host = SimpleNamespace(settings={}, _save_timer=QTimer(panel))
-    lifecycle = DanmakuLifecycle(host)
-    lifecycle.panels = lambda: (panel,)
-    drawer.rulesChanged.connect(lifecycle._save_focus_rules)
     drawer.set_sources(('123', '456'))
     sc.set_room('123')
     panel.show()
@@ -193,28 +188,29 @@ def check_focus_drawer(app):
         drawer.trigger.click()
         assert drawer.opened and not sc.opened and len(drawer.entries) == 1
         assert panel.body.toPlainText() == original and '普通' not in drawer.feed.toPlainText()
-        drawer.filter_button.click()
-        editor = drawer.findChild(FocusDialog)
+        assert drawer.feed.toPlainText() == '主播甲：开播'
+        editor = FocusSettings({}, {'123': {}, '456': {}})
         editor.scope.setCurrentIndex(2)
-        assert editor.inherit.isChecked() and not editor.uids.isEnabled()
+        assert editor.inherit.isChecked() and not editor.uid.isEnabled()
         editor.inherit.setChecked(False)
         for check in editor.roles.values():
             check.setChecked(False)
-        editor.uids.setText('not-a-uid')
-        editor.accept()
-        assert not editor.error.isHidden() and not host.settings
-        editor.uids.setText('008，8 9')
+        editor.uid.setText('not-a-uid')
+        editor._add()
+        assert not editor.users.count()
+        editor.uid.setText('008，8 9')
+        editor._add()
         editor.levels['glory'].setValue(30)
-        editor.accept()
-        assert host.settings[SETTING]['rooms']['456']['uids'] == ['8', '9']
-        assert host._save_timer.isActive()
-        host._save_timer.stop()
+        assert list(editor.values()['rooms']['456']['users']) == ['8', '9']
+        drawer.configure(editor.values())
         panel.add_events([dict(event, room_id='456', text='客房主播'),
                           dict(event, room_id='456', uid='8', text='指定', bili_glory_level=30),
                           dict(event, uid=8, text='同人别房')])
         assert len(drawer.entries) == 2 and drawer.feed.toPlainText().count('指定') == 1
         assert '客房主播' not in drawer.feed.toPlainText() and '同人别房' not in drawer.feed.toPlainText()
-        lifecycle._save_focus_rules('456', None)
+        editor.inherit.setChecked(True)
+        drawer.configure(editor.values())
+        editor.deleteLater()
         assert '客房主播' in drawer.feed.toPlainText() and '指定' not in drawer.feed.toPlainText()
         panel.filter_events(lambda e: e['room_id'] != '456')
         assert drawer.feed.toPlainText().endswith('开播')

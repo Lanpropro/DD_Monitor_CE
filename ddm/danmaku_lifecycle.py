@@ -294,26 +294,11 @@ class DanmakuLifecycle:
         panel.set_max_blocks(int(host.settings.get('danmaku_max_blocks') or 3000))
         panel.apply_super_chat_settings(host.settings)
         panel.focus_drawer.configure(host.settings.get(danmaku_focus.SETTING))
-        panel.focus_drawer.rulesChanged.connect(self._save_focus_rules)
         panel.fontSizeChanged.connect(host._on_danmaku_font_size)
         drawer = panel.super_chat_drawer
         drawer.modeChanged.connect(lambda opened: self._on_sc_drawer_mode(drawer, opened))
         panel.superChatDismissed.connect(lambda chat_id, p=panel:
             host._dismiss_super_chat(getattr(p, '_linked_room_id', ''), chat_id))
-
-    def _save_focus_rules(self, room, row):
-        host = self.host
-        rules = danmaku_focus.normalize_settings(host.settings.get(danmaku_focus.SETTING))
-        if not room:
-            rules['global'] = row
-        elif row is None:
-            rules['rooms'].pop(room, None)
-        else:
-            rules['rooms'][room] = row
-        host.settings[danmaku_focus.SETTING] = rules
-        for panel in self.panels():
-            panel.focus_drawer.configure(rules)
-        host._save_timer.start()
 
     def switch_tile_to_danmaku(self, cell=-1):
         host = self.host
