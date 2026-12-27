@@ -114,6 +114,7 @@ class FeatureMarkReviewTests(unittest.TestCase):
     def test_build_checks_before_payload_removal(self):
         script = (marks.ROOT / 'dev/build_release.ps1').read_text(encoding='utf-8-sig')
         call = script.index('check_feature_marks.py')
+        self.assertGreater(call, script.index('$display ='))
         self.assertLess(call, script.index('Remove-Item -LiteralPath $app'))
         self.assertIn('--build --tag $ReleaseTag --revision $UpdateRevision', script[call:call + 160])
         self.assertIn('if ($LASTEXITCODE)', script[call:call + 220])
