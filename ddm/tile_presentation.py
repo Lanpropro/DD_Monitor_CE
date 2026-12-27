@@ -138,6 +138,9 @@ class TilePresentation:
                 layout.setStretchFactor(host.status_label, 0)
                 extensions.spacer.setFixedWidth(max(0, right - 2 * spacing - x - fitted))
         layout.activate()
+        if host.bottom.property('overVideo'):
+            # Shared rounded backings extend beyond the children's dirty rectangles.
+            host.bottom.update()
 
     def raise_overlays(self, *, visible_only=False) -> None:
         """把浮层重新抬到**原生视频窗口**之上。
