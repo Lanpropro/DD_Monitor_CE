@@ -74,6 +74,8 @@ class MarksOverlay(QWidget):
 
 
 def mark_button(button, marks, key):
+    if any(item.entries == (key,) for item in button.findChildren(MarksOverlay)):
+        return
     MarksOverlay(button, marks, (key,))
     button.clicked.connect(lambda: marks.seen(key))
 
@@ -90,8 +92,24 @@ def install(window):
         save()
     sidebar = window.sidebar
     MarksOverlay(sidebar.settings_button, marks, SETTINGS)
-    MarksOverlay(sidebar.layout_button, marks, LAYOUTS)
-    mark_button(sidebar.navigation.follow_button, marks, 'follow')
+    if LAYOUTS:
+        MarksOverlay(sidebar.layout_button, marks, LAYOUTS)
+    MarksOverlay(sidebar.navigation.follow_button, marks, ('batch_follow', 'import_follow'))
+    mark_button(sidebar.batch_button, marks, 'batch_follow')
+    MarksOverlay(sidebar.navigation.add_button, marks, ('import_follow',))
+    MarksOverlay(sidebar.navigation.collapsed_add_button, marks, ('import_follow',))
+    MarksOverlay(sidebar.import_button, marks, ('import_follow',))
+    sidebar.importFollowsClicked.connect(lambda: marks.seen('import_follow'))
+
+    def mark_tile(tile):
+        mark_button(tile.recording_button, marks, 'record_entry')
+        mark_button(tile.danmaku_settings_button, marks, 'video_danmaku')
+
+    window.wall.tileCreated.connect(mark_tile)
+    for tile in window.wall.tiles:
+        mark_tile(tile)
+    for panel in window.danmaku_lifecycle.panels():
+        mark_button(panel.focus_drawer.trigger, marks, 'focus')
 
 
 class _MarkVisit(QObject):
@@ -137,6 +155,8 @@ class _MarkVisit(QObject):
 
 
 def mark_layout(picker, marks):
+    if not LAYOUTS:
+        return
     from .layouts import CUSTOM_GRID_GROUP
 
     def entries():
@@ -177,28 +197,52 @@ def bind_settings(dialog, saved):
 
     dialog.auto_save.closeRequested.connect(prepare_close)
 
-    def attach(label, key, control=None):
+    def attach(label, key, signal=None):
         MarksOverlay(label, marks, (key,), capsule=True)
-        (control or label.buddy()).clicked.connect(lambda: visit.pending.add(key))
+        if signal is not None:
+            signal.connect(lambda: visit.pending.add(key))
 
-    def tag_labels(page, items):
+    def tag(page, key, text, signal=None):
         for label in page.findChildren(QLabel):
-            if label.text() in items and label.buddy() is not None:
-                attach(label, items[label.text()])
+            if label.text() == text:
+                if signal is None and label.buddy() is not None:
+                    signal = label.buddy().clicked
+                attach(label, key, signal)
+                break
 
-    general = dialog.general_page
-    tag_labels(general.wall, {'独立弹幕栏跟随主播': 'follow_chat', '外部无边界': 'wall_outer_seamless'})
-    tag_labels(general, {'观看时长上报范围': 'scope', 'B站亲密度任务': 'task'})
-    general.bili_viewing_scope.buttons['all'].clicked.connect(lambda: visit.pending.add('scope'))
-    for label in general.viewing_options.findChildren(QLabel):
-        if label.text() == '优先上报主播':
-            attach(label, 'priority', general.viewing_options.edit)
+    tag(dialog.general_page, 'snapshot', '自动复制到剪贴板')
 
     def page_created(index, page):
         if index == PAGE_INDEX['danmaku']:
-            tag_labels(page, {'浮窗弹幕发送栏': 'float_send', 'OBS 窗口采集兼容': 'capture'})
+            tag(page.focus_rules, 'focus', '特看筛选', page.focus_rules.enabled_switch.clicked)
+            tag(page, 'video_danmaku', '画面弹幕', page.video_danmaku_scale.clicked)
+        elif index == PAGE_INDEX['recording']:
+            tag(page, 'record_entry', '格子录制按钮')
+            tag(page, 'save_on_stop', '关闭即时回放时自动保存')
+        elif index == PAGE_INDEX['tray']:
+            tag(page, 'input_menu', '输入框右键菜单', page.input_menu.changed)
+        elif index == PAGE_INDEX['guide']:
+            MarksOverlay(page.explore, marks, ('explore',))
+            page.explore.pressed.connect(lambda: visit.pending.add('explore'))
+        elif index == PAGE_INDEX['streamer_defaults']:
+            def mark_card(card):
+                tag(card, 'auto_cache', '开播自动缓存', card.auto_cache.activated)
+
+            for card in page.cards.values():
+                mark_card(card)
+            page.profileCreated.connect(mark_card)
+        elif index == PAGE_INDEX['plugins'] and hasattr(page, 'store_page'):
+            page.mark_visit = page.store_page.mark_visit = visit
 
     dialog.pageCreated.connect(page_created)
+    dialog.recordingPageReplaced.connect(lambda page: page_created(PAGE_INDEX['recording'], page))
+
+
+def mark_repository(page, button):
+    visit = getattr(page, 'mark_visit', None)
+    if visit is not None:
+        MarksOverlay(button, visit.marks, ('repository',))
+        button.clicked.connect(lambda: visit.pending.add('repository'))
 
 
 def mark_notice(button, window, kind):
@@ -207,6 +251,8 @@ def mark_notice(button, window, kind):
         return
     key = 'announcement' if kind == 'announcement' else (
         'replace' if kind == 'live' and button.text() == '替换' else None)
+    if key not in FEATURES:
+        key = None
     badge = getattr(button, 'notice_mark', None)
     if not key and badge is None:
         return

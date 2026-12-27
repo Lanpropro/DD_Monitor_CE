@@ -33,6 +33,7 @@ class SettingsDialog(SettingsWindow):
     updatesViewed = Signal(object)
     appearanceChanged = Signal(str)
     pageCreated = Signal(int, object)
+    recordingPageReplaced = Signal(object)
     navigationRequested = Signal(str, str, str)
     streamerQualityRequested = Signal(str, str)
     medalsRequested = Signal(str)
@@ -258,6 +259,7 @@ class SettingsDialog(SettingsWindow):
         page = self._recording_settings_page(values)
         self._loaded_pages[index] = page
         self._add_setting_links('recording', page)
+        self.recordingPageReplaced.emit(page)
         self.stack.insertWidget(index, page)
         if self.stack.currentWidget() is previous:
             self.stack.setCurrentWidget(page)

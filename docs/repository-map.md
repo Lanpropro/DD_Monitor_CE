@@ -115,6 +115,7 @@
 - `dev/check_live_restore.py`
 - `dev/check_medal_size.py`
 - `dev/check_preview_live.py`
+- `dev/check_feature_marks.py`
 - `dev/check_release_package.py`
 - `dev/check_setup_install.py`
 - `dev/check_setup_permissions.py`
@@ -381,6 +382,7 @@
 - `dev/selfcheck_recording_schedule.py`
 - `dev/selfcheck_recording_plugin_settings.py`
 - `dev/selfcheck_recording_shutdown.py`
+- `dev/selfcheck_feature_mark_release.py`
 - `dev/selfcheck_release_metadata.py`
 - `dev/selfcheck_release_startup_mcp.py`
 - `dev/selfcheck_hotfix_updates.py`
