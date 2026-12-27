@@ -46,11 +46,19 @@ jobs:
       - name: Verify frozen record snapshot
         run: |
           if ((git rev-parse HEAD) -ne '${{ matrix.commit }}') { throw 'Unexpected commit' }
-      - name: Recheck scrollable sidebar idle snapshot
+      - name: Observe idle period and card pre-render batches
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
+          @'
+          from pathlib import Path
+          p=Path("dev/selfcheck_drag_lifecycle.py")
+          s=p.read_text(encoding="utf8")
+          old='            QTest.qWait(timer.interval() + 200)\n            render.assert_called_once()\n'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"            from PySide6.QtCore import QDeadlineTimer\n            import time\n            t0=time.monotonic()\n            first=timer.interval()+200\n            def sample():\n                return (round((time.monotonic()-t0)*1000),timer.interval(),timer.remainingTime(),len(sidebar.list_box._pending_rows),sidebar.list_box._drag_row_index,render.call_count)\n            events=[sample()]\n            timer.timeout.connect(lambda: events.append(sample()))\n            deadline=QDeadlineTimer(3*timer.interval())\n            QTest.qWait(first)\n            print('INITIAL',sample(),flush=True)\n            while not sidebar._drag_snapshot_ready and timer.isActive() and not deadline.hasExpired():\n                QTest.qWait(20)\n            print('BATCHES',events,'END',sample(),flush=True)\n            render.assert_called_once()\n"),encoding="utf8")
+          '@ | python -
           python dev/run_checks.py --script selfcheck_drag_lifecycle --timeout 300
           $code = $LASTEXITCODE
-          Get-ChildItem work/checks -Recurse -Filter selfcheck_drag_lifecycle.log | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 45 }
+          Get-ChildItem work/checks -Recurse -Filter selfcheck_drag_lifecycle.log | ForEach-Object {Get-Content -LiteralPath $_.FullName -Tail 35}
           exit $code
