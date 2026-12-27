@@ -6,8 +6,8 @@ from urllib.parse import urljoin, urlsplit
 
 from PySide6.QtCore import QObject, QUrl, Slot
 
-from .announcement_content import is_https, set_announcement_content
-from .notice_dialog import NoticeDialog
+from .announcement_content import is_https
+from .announcement_window import AnnouncementWindow
 from .online_tasks import OnlineTask
 from .release_repository import session
 from .result_notice import show_result
@@ -81,6 +81,7 @@ class OfficialAnnouncement(QObject):
     def __init__(self, host):
         super().__init__(host)
         self.host = host
+        self.reader = None
         url = ANNOUNCEMENT_URL
         self.task = OnlineTask(lambda cancelled, _progress: _fetch_announcement(url, cancelled), None, self)
         self.task.succeeded.connect(self._ready)
@@ -88,6 +89,8 @@ class OfficialAnnouncement(QObject):
         self.task.start()
 
     def cancel(self):
+        if self.reader is not None:
+            self.reader.close()
         task, self.task = self.task, None
         if task is not None:
             task.requestInterruption()
@@ -112,22 +115,63 @@ class OfficialAnnouncement(QObject):
         task.deleteLater()
 
     def deliver(self, announcement):
-        key, title, body, url, markdown = announcement
+        key, title = announcement[:2]
         host = self.host
+        notice_key = ("official-announcement", key)
+
+        def open_reader():
+            self.show_details(announcement)
+
         if host.state.get("official_announcement_id") == key:
+            if self._progress(key):
+                center = host.sidebar.notification_button.center
+                center.add(title, kind="announcement", key=notice_key, callback=open_reader,
+                           action="继续阅读", read=True)
             return
-        show_result(host, title, kind="announcement", notice_key=("official-announcement", key),
-                    on_click=lambda: self.show_details(title, body, url, markdown), persistent=True)
+        show_result(host, title, kind="announcement", notice_key=notice_key, on_click=open_reader, persistent=True)
         host.state["official_announcement_id"] = key
+        host.state.pop("official_announcement_progress", None)
         host._save_timer.start()
 
-    def show_details(self, title, body, url, markdown=""):
+    def _progress(self, key):
+        state = self.host.state
+        value = state.get("official_announcement_progress")
+        if state.get("official_announcement_id") == key and isinstance(value, float) and 0 < value < 1:
+            return value
+        return 0
+
+    def show_details(self, announcement):
+        if self.host._closing:
+            return
         if hasattr(self.host, 'feature_marks'):
             self.host.feature_marks.seen('announcement')
-        dialog = NoticeDialog("官方公告", title, "我知道了", self.host,
-                              settings=self.host.settings, link=url)
-        try:
-            set_announcement_content(dialog.content, body, url, markdown)
-            dialog.exec()
-        finally:
-            dialog.deleteLater()
+        if self.reader is not None and self.reader.key != announcement[0]:
+            self.reader.close()
+        if self.reader is None:
+            self.reader = AnnouncementWindow(self.host, announcement, self._progress(announcement[0]))
+            self.reader.finished.connect(self._reader_closed)
+            self.host.destroyed.connect(self.reader.close)
+        reader = self.reader
+        if reader.isMinimized():
+            reader.showNormal()
+        reader.show()
+        reader.raise_()
+        reader.activateWindow()
+
+    @Slot()
+    def _reader_closed(self):
+        reader, self.reader = self.reader, None
+        if self.host.state.get("official_announcement_id") != reader.key:
+            return
+        progress = reader.reading_progress()
+        center = self.host.sidebar.notification_button.center
+        for entry in center.entries:
+            if entry.key == ("official-announcement", reader.key):
+                entry.action = "继续阅读" if progress else "查看详情"
+                if entry in center.rows:
+                    center.rows[entry].action.setText(entry.action)
+                break
+        if self._progress(reader.key) != progress:
+            self.host.state["official_announcement_progress"] = progress
+            if not self.host._closing:
+                self.host._save_timer.start()

@@ -11,7 +11,7 @@ from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, QPoint,
 from PySide6.QtGui import QFont, QImage, QTextDocument
 from PySide6.QtNetwork import QNetworkReply
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QTextBrowser, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QTextBrowser, QWidget
 
 from ddm import announcement_content as content, motion, official_announcement as bulletin, theme
 from ddm.app_notices import AppNotices
@@ -224,6 +224,9 @@ def main():
             host.settings.update(settings_glass_enabled=True, settings_glass_opacity=48)
 
             def view(dialog):
+                assert dialog.isVisible() and not dialog.isModal() and not dialog.parentWidget()
+                assert not app.activeModalWidget() and not dialog.windowHandle().transientParent()
+                assert dialog.confirm_button.icon().isNull()
                 assert dialog.heading.text() == ANNOUNCEMENT["title"]
                 assert dialog.content.toPlainText() == ANNOUNCEMENT["body"]
                 assert dialog.confirm_button.text() == "我知道了"
@@ -232,7 +235,7 @@ def main():
                 assert original.kind == "external_link" and not original.text()
                 assert original.accessibleName() == original.toolTip() == "查看原文"
                 row = dialog.window_header.row
-                assert row.indexOf(original) + 1 == row.indexOf(dialog.window_header.close_button)
+                assert row.indexOf(original) + 1 == row.indexOf(dialog.minimize_button)
                 with patch("ddm.notice_dialog.QDesktopServices.openUrl") as open_url:
                     original.click()
                     open_url.assert_called_once_with(QUrl(ANNOUNCEMENT["link"]))
@@ -240,7 +243,7 @@ def main():
                 assert dialog.property("settings_glass_opacity") == 48
                 with patch("ddm.settings_window.apply_frame", return_value=False), \
                         patch("ddm.settings_window.apply_blur", side_effect=lambda _window, enabled: enabled) as blur:
-                    dialog.show()
+                    dialog._sync_frame()
                     app.processEvents()
                     blur.assert_called_with(dialog, True)
                     viewport = dialog.content.viewport()
@@ -249,10 +252,12 @@ def main():
                     dialog.set_material({**host.settings, "settings_glass_enabled": False})
                     blur.assert_called_with(dialog, False)
                     assert dialog.grab().toImage().pixelColor(point).alpha() == 255
-                    dialog.hide()
+                    dialog.confirm_button.click()
 
-            with patch.object(bulletin.NoticeDialog, "exec", lambda dialog: view(dialog)):
-                QTest.mouseClick(popup.action, Qt.LeftButton)
+            assert popup.action.icon().isNull()
+            QTest.mouseClick(popup.action, Qt.LeftButton)
+            view(controller.official_announcement.reader)
+            assert controller.official_announcement.reader is None
             assert host._result_notice is None
             assert not entry.unread
             controller.cancel_official_announcement()
@@ -289,12 +294,81 @@ def main():
             assert paths == ["/active", "/active", "/expired", "/empty", "/missing", "/oversize", "/pending"], paths
             check_picture_download(server, picture)
             host, controller = launch("/rich", {}, visible=True)
-            with patch.object(bulletin.NoticeDialog, "exec", return_value=0):
-                entry = host.sidebar.notification_button.center.entries[0]
-                assert entry.kind == "announcement"
-                with patch.object(bulletin, "set_announcement_content", wraps=content.set_announcement_content) as render:
-                    host._result_notice.action.click()
-                    assert render.call_args.args[3] == "## 更新\n\n**新功能**"
+            entry = host.sidebar.notification_button.center.entries[0]
+            assert entry.kind == "announcement"
+            host._result_notice.action.click()
+            reader = controller.official_announcement.reader
+            assert reader.content.toPlainText().split() == ["更新", "新功能"]
+            controller.cancel_official_announcement()
+            assert not reader.isVisible()
+            host.close()
+            host.deleteLater()
+
+            state = {}
+            responses["/annual"] = (200, json.dumps(dict(ANNOUNCEMENT, id="annual-2027",
+                title="年度回顾", body="回顾和展望\n" * 150)).encode())
+            host, controller = launch("/annual", state, visible=True)
+            button = QPushButton("主窗操作", host)
+            button.setCheckable(True)
+            button.show()
+            center = host.sidebar.notification_button.center
+            entry, = center.entries
+            popup = host._result_notice
+            assert not popup.action.icon().isNull()
+            assert popup.action.objectName() == "PrimaryButton" and not popup.action.property("customControlSurface")
+            popup.action.click()
+            app.processEvents()
+            reader = controller.official_announcement.reader
+            assert not reader.confirm_button.icon().isNull()
+            assert reader.confirm_button.text() == "谢谢陪伴，明年见！"
+            assert reader.confirm_button.objectName() == "PrimaryButton"
+            assert not reader.confirm_button.property("customControlSurface")
+            assert reader.isVisible() and not reader.isModal() and not app.activeModalWidget()
+            QTest.mouseClick(button, Qt.LeftButton)
+            assert button.isChecked()
+            bar = reader.content.verticalScrollBar()
+            assert bar.maximum() > 100
+            position = bar.maximum() // 3
+            bar.setValue(position)
+            reader.minimize_button.click()
+            assert reader.isMinimized()
+            center.show()
+            row = center.rows[entry]
+            assert not row.action.icon().isNull()
+            row.action.click()
+            app.processEvents()
+            assert controller.official_announcement.reader is reader and not reader.isMinimized()
+            assert bar.value() == position
+            reader.window_header.close_button.click()
+            assert controller.official_announcement.reader is None
+            assert entry.action == row.action.text() == "继续阅读"
+            assert abs(state["official_announcement_progress"] - 1/3) < .01
+            entry.callback()
+            app.processEvents()
+            reader = controller.official_announcement.reader
+            assert abs(reader.content.verticalScrollBar().value() - position) <= 1, (position, reader.reading_progress())
+            controller.cancel_official_announcement()
+            host.close()
+            host.deleteLater()
+
+            host, controller = launch("/annual", state.copy(), visible=True)
+            center = host.sidebar.notification_button.center
+            entry, = center.entries
+            assert not entry.unread and entry.action == "继续阅读"
+            assert not getattr(host, "_result_notice", None)
+            entry.callback()
+            app.processEvents()
+            reader = controller.official_announcement.reader
+            assert abs(reader.reading_progress() - 1/3) < .01
+            reader.content.verticalScrollBar().triggerAction(reader.content.verticalScrollBar().SliderAction.SliderToMaximum)
+            reader.confirm_button.click()
+            assert not host.state["official_announcement_progress"]
+            assert entry.action == "查看详情"
+            entry.callback()
+            reader = controller.official_announcement.reader
+            center.clear()
+            reader.close()
+            assert not center.entries and controller.official_announcement.reader is None
             host.close()
             host.deleteLater()
         finally:

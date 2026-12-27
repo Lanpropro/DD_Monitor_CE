@@ -857,6 +857,7 @@ class MainWindow(QMainWindow):
             "guide_step": self.state.get("guide_step", ""),
             "guide_completed": bool(self.state.get("guide_completed")),
             "official_announcement_id": self.state.get("official_announcement_id", ""),
+            "official_announcement_progress": self.state.get("official_announcement_progress", 0),
             "suspended_platform_rooms": self.state.get("suspended_platform_rooms", {}),
             "sessdata": cookies.get("SESSDATA", ""),
             "bili_jct": cookies.get("bili_jct", ""),
