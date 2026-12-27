@@ -68,7 +68,15 @@ class SharedReplay(QObject):
                 if room in self.wall.auto_history or room in self.wall.stopped_instant:
                     continue
                 if (tile.isVisible() and tile.room.get('live') and (tile.stream_url or room in self.instant)
-                        and tile not in host.recorder.sessions and tile not in host._pending_capture
+                        and not self.wall.recording_supplies_replay(tile)
+                        and host._replay_suppressed.get(tile) != room):
+                    wanted.add(room)
+        else:
+            # Clip-only recordings have no replay segments. Follow them with the player's tap.
+            for room, tile in rooms.items():
+                session = host.recorder.sessions.get(tile)
+                if (session and session.recording and not session.stopping and not session.supports_replay
+                        and tile.room.get('live') and room not in self.wall.stopped_instant
                         and host._replay_suppressed.get(tile) != room):
                     wanted.add(room)
         tile = host._fullscreen_tile

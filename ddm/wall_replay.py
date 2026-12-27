@@ -28,6 +28,7 @@ class _ReplaySource:
     stream_codec: str = ''
     stream_headers: dict = field(default_factory=dict)
     comments: deque = field(default_factory=deque)
+    from_history: bool = False
 
     def isVisible(self):
         # A selected room can remain on the wall in a temporarily hidden layout.
@@ -203,9 +204,14 @@ class WallReplay(QObject):
 
     def instant_targets(self, rooms):
         return {key for key in self.auto_instant if key not in self.stopped_instant
-                and rooms[key] not in self.host.recorder.sessions
-                and rooms[key] not in self.host._pending_capture
+                and not self.recording_supplies_replay(rooms[key])
                 and self.host._replay_suppressed.get(rooms[key]) != key}
+
+    def recording_supplies_replay(self, tile):
+        session = self.host.recorder.sessions.get(tile)
+        if session is not None:
+            return session.supports_replay
+        return tile in self.host._pending_capture and self.host.recorder.supports_replay
 
     def _sync_profiles(self, rooms):
         profiles = self.host.settings.get('streamer_defaults')
@@ -249,7 +255,11 @@ class WallReplay(QObject):
         selected = self._manual_history.copy()
         selected.update((key, value) for key, value in self.auto_history.items()
                         if key not in self.stopped_history)
-        if selected == {key: source.minutes for key, source in self.sources.items()}:
+        # Plugins can expose an existing instant cache as a review source. Its
+        # owner refreshes it in memory.sync(); do not close that view every tick.
+        history = {key: source.minutes for key, source in self.sources.items()
+                   if source.from_history or key not in rooms or key not in self.memory.instant}
+        if selected == history:
             return
         if selected.keys() - self.sources.keys() and self.recorder is None:
             if not ffmpeg_path(self.host.settings):
@@ -257,13 +267,15 @@ class WallReplay(QObject):
                 return
             if not self._ram and not self._open_disk():
                 return
-        for room_id in self.sources.keys() - selected.keys():
+        for room_id in history.keys() - selected.keys():
             self._remove(room_id)
         for room_id, minutes in selected.items():
-            if room_id in self.sources and self.sources[room_id].minutes == minutes:
+            if room_id in history and history[room_id] == minutes:
                 continue
             tile = rooms[room_id]
-            source = self.sources.setdefault(room_id, _ReplaySource(dict(tile.room), minutes))
+            if room_id not in history:
+                self.sources[room_id] = _ReplaySource(dict(tile.room), minutes, from_history=True)
+            source = self.sources[room_id]
             source.minutes = minutes
             self._trim_comments(source, time.time())
             if view := self._reviews.get(room_id):
