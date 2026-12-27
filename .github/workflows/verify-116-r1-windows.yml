@@ -18,7 +18,7 @@ jobs:
         with:
           ref: 0ec4a8e87019400c4a6337936526be4c9626c49c
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
@@ -42,15 +42,41 @@ jobs:
       - name: Verify frozen revision
         run: |
           if ((git rev-parse HEAD) -ne '0ec4a8e87019400c4a6337936526be4c9626c49c') { throw 'Unexpected commit' }
-      - name: Recheck native fullscreen key delivery
+      - name: Trace accepted fullscreen key dispatch
+        if: success() || failure()
         run: |
+          git restore -- dev/selfcheck_fullscreen_switch.py
+          git checkout --detach 0ec4a8e87019400c4a6337936526be4c9626c49c
+          if ((git rev-parse HEAD) -ne '0ec4a8e87019400c4a6337936526be4c9626c49c') { throw 'Wrong revision' }
+          @'
+          from pathlib import Path
+          p=Path("dev/selfcheck_fullscreen_switch.py")
+          src=p.read_text(encoding="utf8")
+          old="        post_f()\n        assert window._handle_shortcut(window.shortcuts['focus'])\n        QApplication.setActiveWindow(window)\n        wait_for_quick(90)\n"
+          assert src.count(old)==1
+          p.write_text(src.replace(old,"        from PySide6.QtCore import QAbstractNativeEventFilter\n        from ctypes.wintypes import MSG\n        events=[]\n        origin=time.perf_counter()\n        def report(kind,*args):\n            app=QApplication.instance()\n            def typ(w):return type(w).__name__ if w else '-'\n            events.append((int(1000*(time.perf_counter()-origin)), kind, *args, typ(app.activeWindow()),typ(app.focusWindow()),typ(app.focusWidget()), bool(window._fullscreen_tile),window.isFullScreen(),control._queued_fullscreen_toggle))\n        class NativeTrace(QAbstractNativeEventFilter):\n            def nativeEventFilter(self,t,msg):\n                m=MSG.from_address(int(msg))\n                if m.message in (256,257):\n                    report('native',int(m.wParam),m.hWnd,int(window.winId()),m.time)\n                return False\n        class KeyTrace(QObject):\n            def eventFilter(self,item,e):\n                if e.type() in (QEvent.ShortcutOverride,QEvent.KeyPress,QEvent.KeyRelease):\n                    report(e.type().name,type(item).__name__,e.key(),e.modifiers().value,e.timestamp())\n                elif e.type()==QEvent.Shortcut:\n                    report('Shortcut',type(item).__name__,e.key().toString(),e.isAmbiguous())\n                return False\n        nt=NativeTrace()\n        kt=KeyTrace()\n        app=QApplication.instance()\n        app.installNativeEventFilter(nt)\n        app.installEventFilter(kt)\n        stack.callback(app.removeNativeEventFilter,nt)\n        stack.callback(app.removeEventFilter,kt)\n        report('before',int(window.winId()),window.shortcuts['focus'])\n        post_f()\n        assert window._handle_shortcut(window.shortcuts['focus'])\n        report('handled',int(window.winId()))\n        QApplication.setActiveWindow(window)\n        report('activated',int(window.winId()))\n        wait_for_quick(90)\n        report('90ms',repr(received))\n        print('TRACE',events,flush=True)\n        print('BINDINGS',[(type(x.parent()).__name__,x.isEnabled(),x.parent().isActiveWindow()) for x in window._window_shortcuts if x.key().toString()=='F'],flush=True)\n        if not received:\n            events.clear()\n            wait_for_quick(650)\n            report('late',repr(received))\n            print('DELAYED',events,flush=True)\n            raise AssertionError('not seen at original check')\n"),encoding="utf8")
+          '@ | python -
           python dev/run_checks.py --script selfcheck_fullscreen_switch --timeout 300
           $code = $LASTEXITCODE
-          Get-ChildItem work/checks -Recurse -Filter selfcheck_fullscreen_switch.log | ForEach-Object { Get-Content -LiteralPath $_.FullName -Tail 35 }
+          $log = Get-ChildItem work/checks -Recurse -Filter selfcheck_fullscreen_switch.log | Sort-Object LastWriteTime | Select-Object -Last 1
+          Select-String -Path $log.FullName -Pattern '^TRACE|^BINDINGS|^DELAYED|AssertionError|^PASS' | ForEach-Object { $_.Line }
           exit $code
-      - name: Verify plugin replacements
+      - name: Trace baseline fullscreen key dispatch
         if: success() || failure()
-        run: python dev/checks/bootstrap.py dev/selfcheck_plugin_replacements.py
-      - name: Verify usage guide
-        if: success() || failure()
-        run: python -m design.guide.test_accept
+        run: |
+          git restore -- dev/selfcheck_fullscreen_switch.py
+          git checkout --detach 63e8be846ffd9324f284d5d421654cf700e4861a
+          if ((git rev-parse HEAD) -ne '63e8be846ffd9324f284d5d421654cf700e4861a') { throw 'Wrong revision' }
+          @'
+          from pathlib import Path
+          p=Path("dev/selfcheck_fullscreen_switch.py")
+          src=p.read_text(encoding="utf8")
+          old="        post_f()\n        assert window._handle_shortcut(window.shortcuts['focus'])\n        QApplication.setActiveWindow(window)\n        wait_for_quick(90)\n"
+          assert src.count(old)==1
+          p.write_text(src.replace(old,"        from PySide6.QtCore import QAbstractNativeEventFilter\n        from ctypes.wintypes import MSG\n        events=[]\n        origin=time.perf_counter()\n        def report(kind,*args):\n            app=QApplication.instance()\n            def typ(w):return type(w).__name__ if w else '-'\n            events.append((int(1000*(time.perf_counter()-origin)), kind, *args, typ(app.activeWindow()),typ(app.focusWindow()),typ(app.focusWidget()), bool(window._fullscreen_tile),window.isFullScreen(),control._queued_fullscreen_toggle))\n        class NativeTrace(QAbstractNativeEventFilter):\n            def nativeEventFilter(self,t,msg):\n                m=MSG.from_address(int(msg))\n                if m.message in (256,257):\n                    report('native',int(m.wParam),m.hWnd,int(window.winId()),m.time)\n                return False\n        class KeyTrace(QObject):\n            def eventFilter(self,item,e):\n                if e.type() in (QEvent.ShortcutOverride,QEvent.KeyPress,QEvent.KeyRelease):\n                    report(e.type().name,type(item).__name__,e.key(),e.modifiers().value,e.timestamp())\n                elif e.type()==QEvent.Shortcut:\n                    report('Shortcut',type(item).__name__,e.key().toString(),e.isAmbiguous())\n                return False\n        nt=NativeTrace()\n        kt=KeyTrace()\n        app=QApplication.instance()\n        app.installNativeEventFilter(nt)\n        app.installEventFilter(kt)\n        stack.callback(app.removeNativeEventFilter,nt)\n        stack.callback(app.removeEventFilter,kt)\n        report('before',int(window.winId()),window.shortcuts['focus'])\n        post_f()\n        assert window._handle_shortcut(window.shortcuts['focus'])\n        report('handled',int(window.winId()))\n        QApplication.setActiveWindow(window)\n        report('activated',int(window.winId()))\n        wait_for_quick(90)\n        report('90ms',repr(received))\n        print('TRACE',events,flush=True)\n        print('BINDINGS',[(type(x.parent()).__name__,x.isEnabled(),x.parent().isActiveWindow()) for x in window._window_shortcuts if x.key().toString()=='F'],flush=True)\n        if not received:\n            events.clear()\n            wait_for_quick(650)\n            report('late',repr(received))\n            print('DELAYED',events,flush=True)\n            raise AssertionError('not seen at original check')\n"),encoding="utf8")
+          '@ | python -
+          python dev/run_checks.py --script selfcheck_fullscreen_switch --timeout 300
+          $code = $LASTEXITCODE
+          $log = Get-ChildItem work/checks -Recurse -Filter selfcheck_fullscreen_switch.log | Sort-Object LastWriteTime | Select-Object -Last 1
+          Select-String -Path $log.FullName -Pattern '^TRACE|^BINDINGS|^DELAYED|AssertionError|^PASS' | ForEach-Object { $_.Line }
+          exit $code
