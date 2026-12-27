@@ -9,7 +9,7 @@ from .corner_geometry import continuous_path
 from . import motion_profile, app_icon, motion, theme
 from .update_notice_details import notice_details_html
 from .update_version import release_label
-from .widget_support import _repolish
+from .widget_support import TILE_BAR_HEIGHT, _repolish
 from .window_fullscreen import set_presentation_owner
 
 
@@ -54,6 +54,7 @@ class UpdateNotice(QFrame):
     dismissed = Signal(object)
     updateRequested = Signal(str)
     _slide_distance = motion_profile.value('notice', 'distance')
+    _notice_position = 'top_left'
 
     def __init__(self, parent):
         super().__init__(parent, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
@@ -259,7 +260,7 @@ class UpdateNotice(QFrame):
             margins = self.layout().contentsMargins()
             document = self.details.document()
             document.setTextWidth(max(1, width - margins.left() - margins.right()))
-            remaining = max(0, owner.height() - self._stack_y() - height - 16)
+            remaining = max(0, owner.height() - self._stack_inset() - height - 16)
             details_height = min(ceil(document.size().height()), remaining, 320)
             self.details.setFixedHeight(details_height)
             height += details_height
@@ -289,17 +290,28 @@ class UpdateNotice(QFrame):
     def reposition(self):
         owner = self._fullscreen_owner or self.parentWidget()
         offset = round(-self._slide_distance * (1 - self._progress)) if motion.enabled() else 0
-        left = max(0, min(16, owner.width() - self.width() - 16))
-        self.move(owner.mapToGlobal(QPoint(left + offset, self._stack_y())))
+        x = max(0, min(16, owner.width() - self.width() - 16)) + offset
+        y = self._stack_inset()
+        if self._notice_position.endswith('_right'):
+            x = owner.width() - self.width() - x
+        if self._notice_position.startswith('bottom_'):
+            y = owner.height() - self.height() - y
+        self.move(owner.mapToGlobal(QPoint(x, y)))
 
-    def _stack_y(self):
-        y = 20 if self._fullscreen_owner is None else theme.TILE_CONTROL_HEIGHT + 16
+    def _stack_inset(self):
+        inset = 20
+        if self._fullscreen_owner is not None:
+            if self._notice_position.startswith('bottom_'):
+                bar = getattr(self._fullscreen_owner, 'bottom', None)
+                inset = TILE_BAR_HEIGHT + getattr(bar, 'timeline_height', 0) + 16
+            else:
+                inset = theme.TILE_CONTROL_HEIGHT + 16
         for notice in getattr(self.parentWidget(), '_notices', []):
             if notice is self:
                 break
-            if notice.isVisible():
-                y += notice.height() + 8 + notice._stack_offset
-        return y + self._stack_offset
+            if notice._notice_position == self._notice_position and notice.isVisible():
+                inset += notice.height() + 8 + notice._stack_offset
+        return inset + self._stack_offset
 
     def _advance_stack(self):
         # The next notice owns the closing gap. Later entries follow that same offset.
@@ -337,9 +349,10 @@ class UpdateNotice(QFrame):
         if self in notices:
             index = notices.index(self)
             notices.pop(index)
-            if (index < len(notices) and self._live_notice and self._leaving
+            following = next((item for item in notices[index:]
+                              if item._notice_position == self._notice_position), None)
+            if (following is not None and self._live_notice and self._leaving
                     and parent.isVisible() and not getattr(parent, '_closing', False) and motion.enabled()):
-                following = notices[index]
                 following._stack_offset += self.height() + 8 + self._stack_offset
                 following._stack_start = following._stack_offset
                 following._stack_clock.start()
