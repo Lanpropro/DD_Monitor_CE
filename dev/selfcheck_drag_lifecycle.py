@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 os.environ['DDM_NO_SAVE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QDeadlineTimer, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFrame, QWidget
@@ -249,7 +249,10 @@ class DragLifecycleTests(unittest.TestCase):
             sidebar._prepare_drag_snapshot()
             render.assert_not_called()
             self.assertTrue(timer.isActive())
-            QTest.qWait(timer.interval() + 200)
+            # The idle timeout starts several interruptible batches, not the render itself.
+            deadline = QDeadlineTimer(3 * timer.interval())
+            while not sidebar._drag_snapshot_ready and timer.isActive() and not deadline.hasExpired():
+                QTest.qWait(20)
             render.assert_called_once()
             self.assertTrue(sidebar._drag_snapshot_ready)
             bar.setValue(0)
