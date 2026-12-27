@@ -1,9 +1,10 @@
 """Annual review artwork shared by the notification and reading window."""
 import re
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QSize, Qt
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QWidget
 
 
 _POPPER = b"""<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
@@ -31,19 +32,33 @@ def style_announcement_button(button, key, *, closing=False):
     button.setIconSize(QSize(22, 22))
     if closing:
         button.setText("谢谢陪伴，明年见！")
-        button.installEventFilter(_Confetti(button))
+        _Confetti(button)
 
 
-class _Confetti(QObject):
+class _Confetti(QWidget):
     """Decorate the margins without replacing the themed button surface."""
+    def __init__(self, button):
+        super().__init__(button)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setGeometry(button.rect())
+        button.installEventFilter(self)
+
     def eventFilter(self, button, event):
-        if event.type() != QEvent.Paint or button.width() - button.fontMetrics().horizontalAdvance(button.text()) < 270:
-            return False
-        with QPainter(button) as painter:
+        if event.type() == QEvent.Resize:
+            self.setGeometry(button.rect())
+        return False
+
+    def paintEvent(self, event):
+        button = self.parentWidget()
+        if self.width() - button.fontMetrics().horizontalAdvance(button.text()) < 270:
+            return
+        with QPainter(self) as painter:
             painter.setRenderHint(QPainter.Antialiasing)
             for side in (1, -1):
                 painter.save()
-                painter.translate(0 if side == 1 else button.width(), button.height() / 2)
+                inset = self.width() * .035
+                painter.translate(inset if side == 1 else self.width() - inset, self.height() / 2)
                 painter.scale(side, side)
                 for x, y, dx, dy, color in (
                         (21, -5, 2, 4, "#ffdb76"), (34, 7, 4, -2, "#76ebdf"),
@@ -52,4 +67,3 @@ class _Confetti(QObject):
                     painter.setPen(QPen(QColor(color), 2.5, Qt.SolidLine, Qt.RoundCap))
                     painter.drawLine(QPointF(x, y), QPointF(x + dx, y + dy))
                 painter.restore()
-        return False

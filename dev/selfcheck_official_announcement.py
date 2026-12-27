@@ -254,8 +254,11 @@ def main():
                     assert dialog.grab().toImage().pixelColor(point).alpha() == 255
                     dialog.confirm_button.click()
 
+            normal_popup = popup.action.objectName(), popup.action.property("customControlSurface")
             assert popup.action.icon().isNull()
             QTest.mouseClick(popup.action, Qt.LeftButton)
+            normal = controller.official_announcement.reader.confirm_button
+            normal_button = normal.objectName(), normal.property("customControlSurface"), normal.size()
             view(controller.official_announcement.reader)
             assert controller.official_announcement.reader is None
             assert host._result_notice is None
@@ -315,14 +318,14 @@ def main():
             entry, = center.entries
             popup = host._result_notice
             assert not popup.action.icon().isNull()
-            assert popup.action.objectName() == "PrimaryButton" and not popup.action.property("customControlSurface")
+            assert (popup.action.objectName(), popup.action.property("customControlSurface")) == normal_popup
             popup.action.click()
             app.processEvents()
             reader = controller.official_announcement.reader
             assert not reader.confirm_button.icon().isNull()
             assert reader.confirm_button.text() == "谢谢陪伴，明年见！"
-            assert reader.confirm_button.objectName() == "PrimaryButton"
-            assert not reader.confirm_button.property("customControlSurface")
+            confirm = reader.confirm_button
+            assert (confirm.objectName(), confirm.property("customControlSurface"), confirm.size()) == normal_button
             assert reader.isVisible() and not reader.isModal() and not app.activeModalWidget()
             QTest.mouseClick(button, Qt.LeftButton)
             assert button.isChecked()
