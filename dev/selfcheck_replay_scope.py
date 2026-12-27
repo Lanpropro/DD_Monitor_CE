@@ -124,6 +124,7 @@ def main() -> None:
         window.show()
         settle(app, 0.5)
     recorder = FakeRecorder()
+    original_recorder = window.recorder
     window.recorder = recorder
     try:
         tiles = [tile for tile in window.wall.tiles if tile.isVisible()]
@@ -132,6 +133,12 @@ def main() -> None:
             tile.stream_url = "https://example.invalid/live.flv"
         # 2x2 有四个格子、但只有三个房间，空格子不该被开缓存
         live_tiles = [tile for tile in tiles if tile.room.get("room_id")]
+        recorder.supports_replay = False
+        assert not window._replay_enabled(), "仅切片不提供磁盘回放"
+        window.settings["recording_replay_storage"] = "ram"
+        assert window._replay_enabled(), "仅切片仍可复用播放器的内存回放"
+        window.settings["recording_replay_storage"] = "disk"
+        recorder.supports_replay = True
         print(f"可见格子 {len(tiles)} 个，其中有直播的 {len(live_tiles)} 个")
 
         print("\n=== 1. 默认范围：只跟着录制走，不自动铺开缓存 ===")
@@ -588,6 +595,7 @@ def main() -> None:
         assert any("录制这一路" in text for text in texts), \
             "总开关打开后菜单里该恢复录制项"
     finally:
+        window.recorder = original_recorder
         window.close()
         settle(app, 0.25)
     print("\n全部通过")
