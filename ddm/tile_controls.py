@@ -259,7 +259,8 @@ class TileControls:
             host._restore_normal_cursor()
             host._control_last_move = now
             return
-        if not host.rect().contains(host.mapFromGlobal(position)):
+        local = host.mapFromGlobal(position)
+        if not host.rect().contains(local):
             host._restore_normal_cursor()
             host._normal_hover_active = False
             host.set_controls_visible(False)
@@ -274,38 +275,44 @@ class TileControls:
         over_controls = any(widget.isVisible() and widget.rect().contains(widget.mapFromGlobal(position))
                             for widget in hover_widgets
                             if widget is not host.bottom or host.bottom.controls_exposed())
+        over_video = not over_controls and host.childAt(local) is host.video
         if moved or over_controls:
-            host._restore_normal_cursor()
+            self.restore_normal_cursor(native_cursor=native_cursor, moving=moved and over_video)
             host._control_last_move = now
             if not host._overlay_visible:
                 host.set_controls_visible(True)
         elif now - host._control_last_move >= host.CONTROL_IDLE_SECONDS:
             if host._overlay_visible:
                 host.set_controls_visible(False)
-            if (not host.property('keepWindowedVideoCursor')
-                    and host.video.rect().contains(host.video.mapFromGlobal(position))):
+            if (over_video and host._player_active and not host.paused
+                    and not host._interactive_resize and host.window().isActiveWindow()
+                    and not host.property('keepWindowedVideoCursor')):
                 if not host._normal_cursor_hidden:
                     host._normal_cursor = host.video.cursor() if host.video.testAttribute(Qt.WA_SetCursor) else None
                     host.video.setCursor(Qt.BlankCursor)
                     host._normal_cursor_hidden = True
                 set_native_cursor(Qt.BlankCursor, host.video)
+            else:
+                host._restore_normal_cursor()
         if host._overlay_visible:
             host._sync_control_hover(position)
 
-    def restore_normal_cursor(self, *, native_cursor) -> None:
-        set_native_cursor = native_cursor
+    def restore_normal_cursor(self, *, native_cursor, moving=False) -> None:
         host = self.host
-        if not host._normal_cursor_hidden:
+        if host._normal_cursor_hidden:
+            if host._normal_cursor is None:
+                host.video.unsetCursor()
+            else:
+                host.video.setCursor(host._normal_cursor)
+            host._normal_cursor_hidden = False
+            host._normal_cursor = None
+        elif not moving or host.property('keepWindowedVideoCursor'):
             return
-        if host._normal_cursor is None:
-            host.video.unsetCursor()
-        else:
-            host.video.setCursor(host._normal_cursor)
-        host._normal_cursor_hidden = False
-        host._normal_cursor = None
+        # Leaving a tile resets its Qt state outside its HWND. Reapply the cursor
+        # on movement over the video itself, never over its buttons or editors.
         if (host.isVisible() and QApplication.overrideCursor() is None
-                and host.video.rect().contains(host.video.mapFromGlobal(QCursor.pos()))):
-            set_native_cursor(host.video.cursor().shape(), host.video)
+                and (moving or host.childAt(host.mapFromGlobal(QCursor.pos())) is host.video)):
+            native_cursor(host.video.cursor().shape(), host.video)
 
     def hide_controls_if_outside(self) -> None:
         host = self.host

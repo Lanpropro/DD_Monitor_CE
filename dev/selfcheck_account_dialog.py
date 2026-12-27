@@ -47,6 +47,147 @@ def follows_ready(dialog):
     return isinstance(dialog.page, FollowImportDialog) and not dialog.page.property("loading")
 
 
+def check_bili_recovery(app, owner):
+    from ddm import bili_request_policy as limits
+    from ddm.ui.basics import ActionButton
+    import json
+    from urllib.parse import parse_qs
+    from PySide6.QtCore import QObject, Signal
+    from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+
+    class Reply(QObject):
+        finished = Signal()
+        aborted = False
+
+        def send(self, data):
+            self.readAll = lambda: json.dumps(data).encode()
+            self.finished.emit()
+
+        def abort(self):
+            self.aborted = True
+            self.finished.emit()
+
+        def error(self):
+            return QNetworkReply.NoError
+
+        def attribute(self, key):
+            assert key == QNetworkRequest.HttpStatusCodeAttribute
+            return 200
+
+    policy = limits.RequestPolicy()
+    def response(payload):
+        return Mock(status_code=200, headers={}, json=lambda: payload)
+    with patch.object(limits, "policy", policy), patch.object(bili, "_UID_CACHE", {"uid": None}), \
+            patch.object(bili.requests, "get") as get, \
+            patch.object(QNetworkAccessManager, "post", side_effect=lambda *_: Reply()) as post:
+        try:
+            policy.inspect("streams", payload={"v_voucher": "private"}, url="/room/play")
+        except limits.RequestPaused:
+            pass
+        dialog = AccountPlatformDialog(owner, {}, import_follows=True)
+        dialog.show()
+        wait_for(app, lambda: dialog._bili_loader is None)
+        get.assert_not_called()
+        post.assert_not_called()
+        assert "网页验证" in dialog.status.text() and "侧栏" not in dialog.status.text()
+        assert dialog.import_bar.account.uname == "待验证"
+        with patch.dict(owner._accounts, {"bilibili": {"uname": "test"}}):
+            dialog._update_platform_labels()
+            assert dialog.import_bar.account.uname == "test"
+        assert dialog.verify_button.isVisible() and isinstance(dialog.verify_button, ActionButton)
+        assert "手动" in dialog.retry_button.text() and not dialog.import_bar.refresh.isEnabled()
+        assert not dialog.page.import_button.isEnabled()
+        QTest.mouseClick(dialog.verify_button, Qt.LeftButton)
+        popup = dialog._verification_dialog
+        assert popup.isVisible() and popup.browser.page().profile().isOffTheRecord()
+        req, form = post.call_args.args
+        assert req.url().toString() == "https://api.bilibili.com/x/gaia-vgate/v1/register"
+        assert req.attribute(QNetworkRequest.RedirectPolicyAttribute) == QNetworkRequest.ManualRedirectPolicy
+        assert parse_qs(bytes(form).decode())["v_voucher"] == ["private"]
+        pending = popup.client._reply
+        dialog._open_bili_verification()
+        post.assert_called_once()
+        popup.reject()
+        assert pending.aborted and dialog._verification_dialog is None and dialog.isVisible()
+        assert policy.verification_required()
+        get.assert_not_called()
+        dispose(app, dialog)
+        assert policy.verification_required(), "Closing must not resume requests"
+
+        dialog = AccountPlatformDialog(owner, {}, import_follows=True)
+        dialog.show()
+        wait_for(app, lambda: dialog._bili_loader is None)
+        get.side_effect = [response({"code": 0, "data": {"isLogin": True, "mid": 123}}),
+                           response({"code": -352, "data": {"v_voucher": "private"}}),
+                           response({"code": 0, "data": {"list": [], "total": 0}})]
+        QTest.mouseClick(dialog.retry_button, Qt.LeftButton)
+        wait_for(app, lambda: dialog._bili_loader is None)
+        assert get.call_count == 2 and dialog.verify_button.isVisible()
+        assert policy.verification_required() and "private" not in dialog.status.text()
+        def submit():
+            QTest.mouseClick(dialog.verify_button, Qt.LeftButton)
+            popup = dialog._verification_dialog
+            with patch.object(popup.browser, "setHtml") as page:
+                popup.client._reply.send({"code": 0, "data": {"type": "geetest", "token": "server-token",
+                                                             "geetest": {"gt": "test", "challenge": "test"}}})
+                html = page.call_args.args[0]
+                assert "server-token" not in html and "private" not in html and bili.SESSION_DATA not in html
+            popup.bridge.ready()
+            answer = {"geetest_challenge": "reply", "geetest_validate": "proof", "geetest_seccode": "code"}
+            count = post.call_count
+            popup.bridge.submit(answer)
+            popup.bridge.submit(answer)
+            popup.bridge.error()  # A late widget error must not cancel the server confirmation.
+            assert post.call_count == count + 1 and popup.client._reply is not None
+            req, form = post.call_args.args
+            assert req.url().path().endswith("/validate")
+            assert parse_qs(bytes(form).decode())["token"] == ["server-token"]
+            assert get.call_count == 2 and policy.verification_required()
+            return popup
+
+        popup = submit()
+        popup.client._reply.send({"code": 0, "data": {"is_valid": 0}})
+        assert popup.isVisible() and get.call_count == 2 and policy.verification_required()
+        popup.reject()
+        popup = submit()
+        with patch.object(bili, "SESSION_DATA", "new-session"):
+            popup.client._reply.send({"code": 0, "data": {"is_valid": 1, "grisk_id": "stale"}})
+        assert popup.isVisible() and get.call_count == 2 and policy.verification_required()
+        popup.reject()
+        popup = submit()
+        popup.client._reply.send({"code": 0, "data": {"is_valid": 1, "grisk_id": "verified"}})
+        assert dialog._verification_dialog is None and not popup.isVisible()
+        wait_for(app, lambda: follows_ready(dialog))
+        assert get.call_count == 3 and not policy.verification_required()
+        assert get.call_args.kwargs["params"]["gaia_vtoken"] == "verified"
+        assert dialog.page.rooms == [] and dialog.import_bar.refresh.isEnabled()
+        dispose(app, dialog)
+
+        get.side_effect = [response({"code": -101})]
+        dialog = AccountPlatformDialog(owner, {}, import_follows=True)
+        dialog.show()
+        wait_for(app, lambda: dialog._bili_loader is None)
+        assert dialog.retry_button.text() == "重新登录" and not dialog.verify_button.isVisible()
+        assert dialog.import_bar.account.uname == "登录已失效"
+        QTest.mouseClick(dialog.retry_button, Qt.LeftButton)
+        assert isinstance(dialog.page, LoginWindow)
+        with patch.object(bili, "follow_rooms", return_value=[]):
+            dialog.page._on_success("test-session")
+            wait_for(app, lambda: follows_ready(dialog))
+        dispose(app, dialog)
+
+        get.side_effect = [response({"code": -352})]
+        dialog = AccountPlatformDialog(owner, {}, import_follows=True)
+        dialog.show()
+        wait_for(app, lambda: dialog._bili_loader is None)
+        assert "限制请求" in dialog.status.text() and not dialog.verify_button.isVisible()
+        assert dialog.retry_button.text() == "重新读取" and not policy.verification_required()
+        QTest.mouseClick(dialog.retry_button, Qt.LeftButton)
+        wait_for(app, lambda: dialog._bili_loader is None)
+        assert "限制请求" in dialog.status.text()
+        dispose(app, dialog)
+
+
 def main():
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication([])
@@ -172,6 +313,8 @@ def main():
                 completed.assert_called_once_with(QDialog.Accepted)
                 dispose(app, dialog)
                 assert not isValid(bili_page) and not isValid(douyu_page)
+
+            check_bili_recovery(app, owner)
 
             with patch.object(bili, "follow_rooms", side_effect=[RuntimeError("test failure"), []]):
                 dialog = AccountPlatformDialog(owner, {"斗鱼": provider}, import_follows=True)

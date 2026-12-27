@@ -431,8 +431,20 @@ def check_quick_pacing_close(app):
     if app.platformName() != 'windows':
         return
 
-    from shiboken6 import isValid
-    from ddm.video_danmaku_quick import _MovingDanmakuWindow, _RenderFence
+    from PySide6.QtCore import SIGNAL
+    from ddm.video_danmaku_quick import _MovingDanmakuWindow
+
+    with patch('ddm.video_danmaku_composition._pacing_library', return_value=None):
+        fallback = _MovingDanmakuWindow()
+        try:
+            # Qt itself may already have listeners before the first show.
+            baseline = fallback.receivers(SIGNAL('frameSwapped()'))
+            fallback.show()
+            assert fallback.receivers(SIGNAL('frameSwapped()')) == baseline
+        finally:
+            fallback.close()
+            fallback.deleteLater()
+            app.sendPostedEvents(None, QEvent.DeferredDelete)
 
     window = _MovingDanmakuWindow()
     window.setFlags(Qt.Tool | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint)
@@ -446,44 +458,22 @@ def check_quick_pacing_close(app):
             assert time.perf_counter() < deadline, 'Qt Quick window did not start rendering'
             app.processEvents()
             time.sleep(.005)
-        assert window._pace_connection is not None
-
-        original_run = _RenderFence.run
-        schedule = window.scheduleRenderJob
-        jobs = []
-
-        def delay_return(job):
-            original_run(job)
-            time.sleep(.08)
-
-        def remember(job, stage):
-            jobs.append(job)
-            schedule(job, stage)
-
-        with patch.object(_RenderFence, 'run', delay_return), \
-                patch.object(window, 'scheduleRenderJob', side_effect=remember):
-            window._disconnect_render_pacing()
-            assert len(jobs) == 1
-            try:
-                assert not isValid(jobs[0]), 'The render job must be destroyed before a synchronous Quick operation'
-            finally:
-                # On failure let the original job finish before closing the fixture.
-                cleanup_until = time.perf_counter() + 2
-                while isValid(jobs[0]) and time.perf_counter() < cleanup_until:
-                    time.sleep(.005)
-
-        window.show()
-        window.hide()
-        assert not window.isVisible()
-        window.show()
-        assert window.isVisible() and window._pace_connection is not None
-        assert not window.grabWindow().isNull()
-        assert window._pace_connection is not None
+        expected = baseline + int(window._set_period is not None)
+        with patch.object(window, 'scheduleRenderJob', wraps=window.scheduleRenderJob) as schedule:
+            for _ in range(5):
+                window.hide()
+                assert not window.isVisible()
+                window.show()
+                app.processEvents()
+                assert window.isVisible()
+                assert not window.grabWindow().isNull()
+                assert window.receivers(SIGNAL('frameSwapped()')) == expected
+            schedule.assert_not_called()
     finally:
         window.close()
         window.deleteLater()
         app.sendPostedEvents(None, QEvent.DeferredDelete)
-    print('PASS: Qt Quick drains render job destruction before hide and grab, then shows again')
+    print('PASS: Qt Quick hides, restores and grabs without waiting on Python render jobs')
 
 
 def wait_comment_raster(app, overlay):
@@ -1086,7 +1076,7 @@ def check_settings(app):
             '显示弹幕栏字号滑块', '联动调整', '显示 B 站舰队标识', '显示消息来源的主播头像', '按来源为发言者昵称着色',
             '显示醒目留言', 'SC 随画面缩放', '同步画面与弹幕栏的 SC 位置', '弹幕随画面缩放', 'OBS 窗口采集兼容',
             '关闭后保留直播格', '浮窗毛玻璃', '浮窗弹幕发送栏', '启用 SC 抽屉', '仅展开时保留过期 SC', '隐藏未佩戴本房粉丝牌',
-            '本房粉丝牌过滤', '直播荣耀过滤'}, \
+            '本房粉丝牌过滤', '直播荣耀过滤', '启用特看', '启用独立规则', '主播', '房管', '舰长', '提督', '总督'}, \
             'Global danmaku settings expose the supported switches'
         page.super_chat_enabled.setChecked(False)
         page.super_chat_opacity.setValue(35)
@@ -1098,7 +1088,15 @@ def check_settings(app):
         assert page.values()['super_chat_collapse_delay'] == 12
         assert page.values()['super_chat_scale'] == 145
         assert page.values()['super_chat_scale_with_video'] is True
+        assert not page.focus_rules.enabled_switch.isChecked()
+        page.focus_rules.enabled_switch.click()
+        page.focus_rules.roles['anchor'].setChecked(False)
+        page.focus_rules.uid.setText('42')
+        page.focus_rules.uid.returnPressed.emit()
+        assert '42' in page.values()['bili_danmaku_focus']['global']['users']
         page.reset()
+        focus = page.values()['bili_danmaku_focus']
+        assert not focus['enabled'] and 'anchor' in focus['global']['roles'] and not focus['global']['users'] and not focus['rooms']
         assert page.values()['super_chat_collapse_delay'] == 3
         assert page.values()['super_chat_scale'] == 100
         assert page.values()['super_chat_scale_with_video'] is False

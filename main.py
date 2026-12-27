@@ -7,6 +7,17 @@
 import os
 import sys
 
+# Explorer invokes pythonw directly so the document path never passes through cmd.exe.
+if __name__ == '__main__' and not getattr(sys, 'frozen', False) and sys.argv[1:2] == ['--open-file']:
+    from pathlib import Path
+    deps = Path(__file__).resolve().parent / 'work' / 'deps'
+    if (deps / 'PySide6' / 'QtCore.pyd').is_file():
+        sys.path.insert(0, str(deps))
+    os.environ.setdefault('DDM_SETTINGS_PROCESS', '1')
+    os.environ.setdefault('DDM_QTQUICK_DANMAKU', '1')
+    os.environ.setdefault('DDM_MATCH_QUICK_DANMAKU', '1')
+    os.environ.setdefault('DDM_MATCH_MONITOR', '0')
+
 # Python 3.12 的 WMI 查询可能在导入 aiohttp 时卡住，使用系统版本接口回退。
 if sys.platform == "win32" and not getattr(sys, "frozen", False):
     from pathlib import Path
@@ -74,6 +85,10 @@ os.chdir(PROJ)                       # 配置、日志、头像缓存都按这�
 if PROJ not in sys.path:
     sys.path.insert(0, PROJ)
 
+if __name__ == "__main__":
+    from ddm import startup_timing
+    startup_timing.begin()
+
 from ddm import config           # noqa: E402
 
 try:
@@ -100,6 +115,7 @@ except (OSError, ValueError) as error:
 if __name__ == "__main__":
     from ddm import diagnostics
     diagnostics.start(os.path.join(config.data_root(), 'logs'))
+    startup_timing.phase('imports')
     if sys.argv[1:2] == ['--wait-plugin-uninstall']:
         from ddm.plugin_packages import wait_for_removal_restart
         wait_for_removal_restart(sys.argv)

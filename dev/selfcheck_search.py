@@ -3,13 +3,13 @@
 要钉住的：
   1. 按主播名 / 房间号 / 直播标题搜索，大小写不敏感；
   2. 多个词（空格分开）要全部命中才算匹配；
-  3. 过滤只「藏起来」：条目顺序、置顶、多选态都不动；
+  3. 过滤保留条目顺序、置顶和勾选，隐藏项不计入批量操作；
   4. 藏起来的条目**不占位**（下面的卡片要顶上来的位置连续）；
   5. 一条都不匹配时给一句空态提示，不留一片空白；
   6. 清空搜索（清空按钮 / search.clear()）之后全部恢复；
   7. 过滤中收到状态刷新（resort）后过滤依然生效，新标题也参与搜索；
   8. 竖屏顶部那排头像跟着过滤；
-  9. 进多选态会把搜索清掉（免得批量删除选中看不见的条目）。
+  9. 进多选态保留当前搜索结果。
  10. Ctrl+F 保持侧栏收放状态并聚焦搜索框；
  11. 18 个关注起自动切换紧凑列表，阈值与开关均可调整；
  12. 画面墙中的房间在卡片和竖屏头像条都有蓝色标记。
@@ -177,15 +177,15 @@ def main() -> None:
         print(f"  过滤「老张」后头像排={strip_rooms}")
         assert strip_rooms == ["9103"], "竖屏头像排也该只剩匹配的那几个"
 
-        print("\n=== 10. 进多选态会把搜索清掉 ===")
+        print("\n=== 10. 进多选态保留当前搜索结果 ===")
         sidebar.search.setText("老张")
         settle(app)
         sidebar.set_select_mode(True)
         settle(app)
         print(f"  进多选后 搜索框={sidebar.search.text()!r}"
               f" 过滤词={sidebar.filter_text!r} 可见={len(sidebar.visible_items())}")
-        assert sidebar.search.text() == "" and sidebar.filter_text == ""
-        assert len(sidebar.visible_items()) == len(sidebar._items)   # noqa: SLF001
+        assert sidebar.search.text() == sidebar.filter_text == "老张"
+        assert len(sidebar.visible_items()) == 1
 
         print("\n=== 11. Ctrl+F：保留收起状态并聚焦搜索 ===")
         sidebar.set_select_mode(False)
@@ -288,11 +288,9 @@ def main() -> None:
     finally:
         window.close()
         settle(app, 0.2)
+        app.shutdown()
     print("\n全部通过")
 
 
 if __name__ == "__main__":
     main()
-    sys.stdout.flush()
-    sys.stderr.flush()
-    os._exit(0)

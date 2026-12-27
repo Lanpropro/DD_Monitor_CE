@@ -50,6 +50,148 @@ assert not any(name in sys.modules for name in (
         for name in ('VolumePopup', '_icon_color', '_draw_arrow_head'):
             self.assertIs(getattr(widgets, name), getattr(playback_controls, name))
 
+    def test_save_clip_scissors_follow_accent(self):
+        from ddm.playback_controls import SaveClipButton
+
+        button = SaveClipButton()
+        self.addCleanup(button.deleteLater)
+        for accent in ('#0088ff', '#ff4400'):
+            with patch.object(theme, 'ACCENT', accent):
+                image = button.grab().toImage()
+                colors = [image.pixelColor(x, y).name() for x in range(image.width())
+                          for y in range(image.height())]
+                self.assertIn(accent, colors)
+
+    def test_capture_actions_follow_bar_mode_not_glass(self):
+        from ddm.playback_controls import RecordingButton
+        from ddm.playback_material import sync_controls
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': '42', 'live': True})
+        self.addCleanup(tile.deleteLater)
+        tile.settings = {}
+        tile.resize(620, 250)
+        tile.show()
+        self.addCleanup(tile.close)
+        tile.set_recording_state('', combined=True)
+        for mode in ('normal', 'transparent', 'fullscreen', 'restored'):
+            tile.settings['windowed_transparent_controls'] = mode == 'transparent'
+            tile.setProperty('fullscreen', mode == 'fullscreen')
+            tile._layout_areas()
+            tile.set_controls_visible(True)
+            QApplication.processEvents()
+            tile.recording_button.click()
+            QApplication.processEvents()
+            menu = QApplication.activePopupWidget()
+            self.assertIsInstance(menu, QMenu)
+            items = [a.defaultWidget().findChild(RecordingButton) for a in menu.actions()]
+            overlay = mode in ('transparent', 'fullscreen')
+            expected = theme.VIDEO_CONTROL_BACKING[3] if overlay else 255
+            for opacity in (None, 0, 70, 100):
+                with self.subTest(mode=mode, opacity=opacity):
+                    sync_controls(tile, {'settings_glass_enabled': opacity is not None,
+                                         'settings_glass_opacity': opacity or 0})
+                    QApplication.processEvents()
+                    image = menu.grab().toImage()
+                    scale = image.devicePixelRatio()
+                    x = image.width() // 2
+                    self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+                    self.assertEqual(image.pixelColor(x, image.height() // 2).alpha(), 0)
+                    for item in items:
+                        y = item.mapTo(menu, QPoint(0, 4)).y()
+                        self.assertEqual(image.pixelColor(x, round(y * scale)).alpha(), expected)
+                        self.assertEqual(bool(item.property('overVideo')), overlay)
+            menu.hide()
+
+    def test_capture_entry_center_material_and_independent_states(self):
+        from ddm.tile_widgets import Tile
+
+        tile = Tile({'room_id': '42', 'live': True})
+        self.addCleanup(tile.deleteLater)
+        tile.resize(620, 220)
+        tile.show()
+        self.addCleanup(tile.close)
+        button = tile.recording_button
+        events = []
+        tile.recordingRequested.connect(lambda: events.append('record'))
+        tile.instantReplayRequested.connect(lambda: events.append('replay'))
+        tile.save_clip_button.clicked.connect(lambda: events.append('save'))
+        tile.set_recording_state('', combined=True)
+        QApplication.processEvents()
+        self.assertEqual(button.text().strip(), '● REC')
+        self.assertTrue(button.property('captureMenu'))
+        self.assertFalse(button.property('recording'))
+        self.assertTrue(tile.save_clip_button.isHidden())
+
+        def choose(index, label):
+            button.click()
+            QApplication.processEvents()
+            menu = QApplication.activePopupWidget()
+            self.assertIsInstance(menu, QMenu)
+            center = button.mapToGlobal(button.rect().center())
+            self.assertLessEqual(abs(menu.frameGeometry().center().x() - center.x()), 1)
+            self.assertLess(menu.frameGeometry().bottom(), center.y())
+            self.assertTrue(menu.testAttribute(Qt.WA_TranslucentBackground))
+            action = menu.actions()[index]
+            self.assertEqual(action.text(), label)
+            from ddm.playback_controls import RecordingButton
+            items = [entry.defaultWidget().findChild(RecordingButton) for entry in menu.actions()]
+            item = items[index]
+            self.assertEqual(item.accessibleName(), label)
+            self.assertEqual(item.toolTip(), label)
+            active = label.startswith(('取消', '停止', '关闭'))
+            self.assertEqual([entry.text() for entry in items], ['● REC', '■ IR'])
+            self.assertEqual(item.property('replayOnly' if index else 'recording'), active)
+            self.assertGreaterEqual(item.width(), button.width())
+            self.assertEqual(item.height(), button.height())
+            self.assertLessEqual(abs(item.mapToGlobal(item.rect().center()).x() - center.x()), 1)
+            QTest.mouseClick(item, Qt.LeftButton)
+            self.assertFalse(menu.isVisible())
+            QApplication.processEvents()
+
+        choose(1, '开启即时回放')
+        tile.set_recording_state('cache', combined=True, caching=True)
+        self.assertIn('● IR', button.text())
+        self.assertTrue(button.property('replayOnly'))
+        self.assertTrue(tile.save_clip_button.isVisible())
+        self.assertEqual(tile.save_clip_button.width(), 26)
+        self.assertEqual(tile.save_clip_button.height(), 26)
+        tile.save_clip_button.click()
+        tile.save_clip_button.click()
+        choose(0, '开始录制')
+        tile.set_recording_state('record', combined=True, caching=True)
+        tile.replay_button.show()
+        tile.set_recording_elapsed('02:12')
+        for width in (620, 360, 312, 280):
+            tile.resize(width, 220)
+            QApplication.processEvents()
+            self.assertIn('REC', button.text())
+            self.assertTrue(button.property('recording'))
+            row = [tile.danmaku_settings_button, tile.save_clip_button, button, tile.fullscreen_button]
+            for left, right in zip(row, row[1:]):
+                self.assertLess(left.geometry().right(), right.x(), width)
+        choose(1, '关闭即时回放')
+        tile.set_recording_state('', combined=True, pending=True)
+        choose(0, '取消录制请求')
+        button.click()
+        menu = QApplication.activePopupWidget()
+        QTest.keyClick(menu, Qt.Key_Down)
+        QTest.keyClick(menu, Qt.Key_Escape)
+        self.assertFalse(menu.isVisible())
+        button.click()
+        menu = QApplication.activePopupWidget()
+        QTest.keyClick(menu, Qt.Key_Down)
+        QTest.keyClick(menu, Qt.Key_Return)
+        self.assertFalse(menu.isVisible())
+        tile.set_recording_state('record')
+        self.assertFalse(button.property('captureMenu'))
+        self.assertTrue(tile.save_clip_button.isHidden())
+        button.click()
+        tile.set_recording_state('', replay_only=True)
+        button.click()
+        self.assertFalse(button.property('captureMenu'))
+        self.assertEqual(events, ['replay', 'save', 'save', 'record', 'replay', 'record', 'record', 'record', 'replay'])
+
     def test_click_keyboard_disabled_and_qt_parent(self):
         button = ui.TileButton('Play', self.owner)
         self.owner.layout().addWidget(button)

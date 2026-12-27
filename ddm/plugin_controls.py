@@ -70,6 +70,7 @@ class TileControls:
         self._tile = weakref.ref(tile)
         self._on_shutdown = on_shutdown
         self.entries = []
+        self._waiting = {}
         self._disposed = False
         self._panel = None
         self._bottom_layout_batch_depth = 0
@@ -89,9 +90,9 @@ class TileControls:
         index = bar.indexOf(tile.status_label) + 1
         bar.insertWidget(index, self.widget)
         bar.insertWidget(index + 1, self.spacer)
-        bar.insertWidget(bar.indexOf(tile.recording_button), self.recording_group, 0, Qt.AlignVCenter)
+        bar.insertWidget(bar.indexOf(tile.save_clip_button), self.recording_group, 0, Qt.AlignVCenter)
         left, right, *other = tile.bottom.contrast_groups
-        index = right.index(tile.recording_button)
+        index = right.index(tile.save_clip_button)
         tile.bottom.contrast_groups = (left, right[:index] + (self.recording_group,) + right[index:], *other)
 
     @staticmethod
@@ -172,6 +173,11 @@ class TileControls:
         self._bottom_layout_pending = False
         tile = self._tile()
         if tile is not None and not self._disposed:
+            wall = tile.parentWidget()
+            if hasattr(wall, '_sync_danmaku_controls'):
+                wall._sync_danmaku_controls()
+            if self._panel is not None:
+                self.layout_panel()
             tile._bottom_layout_signature_value = None
             tile._layout_bottom_controls()
 
@@ -202,11 +208,6 @@ class TileControls:
             return
         tile = self._tile()
         if tile is not None and not self._disposed:
-            wall = tile.parentWidget()
-            if hasattr(wall, '_sync_danmaku_controls'):
-                wall._sync_danmaku_controls()
-            if self._panel is not None:
-                self.layout_panel()
             self._bottom_layout_pending = True
             self._flush_bottom_layout()
 
@@ -299,10 +300,14 @@ class TileControls:
         self.widget.setVisible(target is not None)
         return True
 
-    def add(self, owner, key, factory, priority, order):
+    def add(self, owner, key, factory, priority, order, platform=None):
         if self._disposed or any(e.owner == owner and e.key == key for e in self.entries):
             return
         tile = self._tile()
+        if platform is not None and tile.room.get('platform') != platform:
+            self._waiting[owner, key] = (platform, factory, priority, order)
+            return
+        self._waiting.pop((owner, key), None)
         wrapper = QWidget(self.widget)
         layout = QHBoxLayout(wrapper)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -347,11 +352,16 @@ class TileControls:
         entry = _Entry(owner, key, priority, order, wrapper, ctx, control, factory)
         self.entries.append(entry)
         self.entries.sort(key=lambda e: (-e.priority, e.order))
-        group_layout = group.layout()
+        index = 0
         for item in self.entries:
+            if item is entry:
+                break
             if self._group(item.control) is group:
-                group_layout.removeWidget(item.wrapper)
-                group_layout.addWidget(item.wrapper)
+                index += 1
+        group.layout().insertWidget(index, wrapper)
+        if self._bottom_layout_batch_depth and control.widget.objectName() == 'DanmakuComposer':
+            from .theme import prepare_composer_style
+            prepare_composer_style(control.widget)
         self._deliver(entry, tile.room)
         self.invalidate()
 
@@ -365,6 +375,11 @@ class TileControls:
     def set_room(self, room):
         for entry in tuple(self.entries):
             self._deliver(entry, room)
+        # add() delivers the current room itself. Existing controls still get
+        # every transition so they can clear drafts and cancel requests.
+        for (owner, key), (platform, factory, priority, order) in tuple(self._waiting.items()):
+            if platform == room.get('platform'):
+                self.add(owner, key, factory, priority, order)
         self.invalidate()
 
     def applicable(self):
@@ -454,6 +469,9 @@ class TileControls:
         return False
 
     def remove_owner(self, owner=None):
+        for key in tuple(self._waiting):
+            if owner is None or key[0] == owner:
+                del self._waiting[key]
         for entry in tuple(self.entries):
             if owner is not None and entry.owner != owner:
                 continue

@@ -1,5 +1,6 @@
 """验证功能版 README 的下载版本、链接、展示图与贡献者入口。"""
 import ast
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -22,10 +23,14 @@ def check():
     download_version = published.group(1) if published else version
     assert all(value == download_version for value in archives + executables), "stale README download version"
     links = re.findall(r"\]\(([^)]+)\)", readme)
+    history = json.loads((ROOT / "ddm/assets/release-history.json").read_text(encoding="utf-8"))
+    assert history[0]["tag"] == f"v{download_version}", "Update history must match the published version"
+    assert f"docs/releases/RELEASE-v{download_version}.md" in links, "README must link the published release notes"
     release_download = f"https://github.com/Lanpropro/DD_Monitor_CE/releases/download/v{download_version}/"
     for filename in ("DDMonitorSetup.exe", f"DDMonitorCE-v{download_version}-exe.zip"):
         assert release_download + filename in links, f"download must point to the published release: {filename}"
-    if download_version != version:
+    # Older maintenance branches can point to a newer published build.
+    if tuple(map(int, version.split("."))) > tuple(map(int, download_version.split("."))):
         assert f"本地候选版本 **{version}**" in readme, "Unpublished source version must be identified as a local candidate"
     anchors = {re.sub(r"[^\w\s\-]", "", heading.lower()).replace(" ", "-")
                for heading in re.findall(r"^#{1,6}\s+(.+)$", readme, re.M)}

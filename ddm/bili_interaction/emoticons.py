@@ -294,6 +294,7 @@ class EmoticonPopup(AnchoredPopup):
         self.refresh_spinner=RefreshSpinner()
         header.addWidget(self.refresh_spinner,0,Qt.AlignVCenter)
         self.retry_button = QPushButton("重试")
+        self.retry_button.setProperty('textActionKind', 'plain')
         _style_button(self.retry_button)
         self.retry_button.setFixedSize(48, theme.TILE_CONTROL_HEIGHT)
         self.retry_button.setToolTip("重新获取当前直播间的表情列表")

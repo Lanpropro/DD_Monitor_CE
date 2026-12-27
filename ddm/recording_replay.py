@@ -5,7 +5,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from .recording_session import (_Session)
+from .recording_session import SaveTask, _Session
 
 
 class RecordingReplay:
@@ -125,6 +125,8 @@ class RecordingReplay:
                 if error:
                     host._say('切片素材保存失败，原始分段保留：' + error, session.room)
                 if saved is not None:
+                    if host._exiting:
+                        session.save_task.result = True
                     host._say(session.recording_message("saved", saved), session.room)
                     return True
             if not parts:
@@ -158,6 +160,10 @@ class RecordingReplay:
             _adopt_process(process)         # 导出同样是后台活，别跟游戏抢盘
             host.exports.append((process, result, parts, full))
             host._export_rooms[result] = dict(session.room)
+            task = (session.save_task if host._exiting and full == session.recording
+                    else SaveTask(host._export_rooms[result], full))
+            task.start(result, needed)
+            host.export_tasks[result] = task
             if getattr(session, 'catalog_metadata', False):
                 host._export_info[result] = {'room': dict(session.room), 'title': session.room.get('title') or session.name,
                     'created_at': session.created_at, 'kind': 'recording' if full else 'replay'}

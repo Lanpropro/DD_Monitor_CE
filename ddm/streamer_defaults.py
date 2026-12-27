@@ -1,6 +1,7 @@
 """Saved room defaults and resolution matching for playback and recording."""
 import re
 
+from .wall_replay_settings import MAX_MINUTES
 from .follow_folders import normalize_folders, recording_folders
 from .recording_schedule import normalize_schedule, normalize_title_keywords
 
@@ -36,6 +37,11 @@ def room_defaults(settings, room_id):
         return {}
     values = {key: True for key in ('auto_record', 'windows_recording_notice', 'windows_live_notice')
               if row.get(key) is True}
+    if row.get('auto_cache') in ('instant', 'history', 'both'):
+        values['auto_cache'] = row['auto_cache']
+    for key in ('instant_minutes', 'history_minutes'):
+        if type(row.get(key)) is int and 1 <= row[key] <= MAX_MINUTES:
+            values[key] = row[key]
     if row.get('recording_policy') in ('off', 'live', 'schedule'):
         values['recording_policy'] = row['recording_policy']
     if schedule := normalize_schedule(row.get('recording_schedule')):
@@ -65,7 +71,8 @@ def monitors_live(row):
     enabled = row.get('monitor_live')
     if isinstance(enabled, bool):
         return enabled
-    return recording_policy(row) in ('live', 'schedule') or row.get('windows_live_notice') is True
+    return (recording_policy(row) in ('live', 'schedule') or row.get('windows_live_notice') is True
+            or row.get('auto_cache') in ('instant', 'history', 'both'))
 
 
 def recording_policy(row):
@@ -115,7 +122,8 @@ def streamer_profile_group(row):
         value = row.get(key)
         label = value['label'] if isinstance(value, dict) else QUALITY_LABELS.get(value, '继承')
         qualities.append(label.strip().casefold() if key in row else None)
-    return (*qualities, row.get('volume'), monitors_live(row), recording_policy(row),
+    return (*qualities, row.get('auto_cache'), row.get('instant_minutes'), row.get('history_minutes'),
+            row.get('volume'), monitors_live(row), recording_policy(row),
             normalize_schedule(row.get('recording_schedule')),
             normalize_title_keywords(row.get('recording_title_keywords')),
             bool(row.get('windows_recording_notice')), bool(row.get('windows_live_notice')),

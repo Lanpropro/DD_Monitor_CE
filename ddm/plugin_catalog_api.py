@@ -43,7 +43,7 @@ def _package_metadata(path, plugin_id, plugin_version):
         author = manifest.get('author', '')
         if not isinstance(author, str):
             raise ValueError('插件作者必须是字符串')
-        return {key: manifest[key] for key in ('name', 'description')} | {
+        return {key: manifest[key] for key in ('name', 'description', 'repository') if key in manifest} | {
             'min_app_version': minimum, 'author': author,
             'icon_png': package_icon(folder, manifest.get('icon'))}
 
@@ -115,6 +115,8 @@ def _verified_offer(client, current_version, plugin_id, candidate, previous, can
                 all(key in previous for key in _PACKAGE_METADATA) and
                 (previous.get('available') or previous.get('reason', '').startswith('请先更新本体至 '))):
             offer.update({key: previous[key] for key in _PACKAGE_METADATA})
+            if 'repository' in previous:
+                offer['repository'] = previous['repository']
             if companions:
                 offer['companions'] = companions
                 if previous.get('delta'):

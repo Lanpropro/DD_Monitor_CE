@@ -134,7 +134,9 @@ def main():
                                  progress=lambda *value: progress.append(value))
         assert Path(result).read_bytes() == b'123456' and progress[-1] == (6, 6)
         for content in (b'123', b'654321', b'1234567'):
-            rejected(lambda: online.download(info, root / 'bad.zip', Client([Response(content)])))
+            client = Client([Response(content), Response(status_code=404)])
+            rejected(lambda: online.download(info, root / 'bad.zip', client))
+            assert not client.responses, 'Invalid plugin downloads must consult the mirror'
             assert not (root / 'bad.zip').exists() and not (root / 'bad.zip.part').exists()
         rejected(lambda: online.download(info, root / 'cancel.zip', Client([Response(b'123456')]), cancelled=lambda: True))
         assert not (root / 'cancel.zip.part').exists()

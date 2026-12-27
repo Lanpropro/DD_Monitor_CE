@@ -14,7 +14,7 @@ os.environ['DDM_NO_SAVE'] = '1'
 os.environ.pop('DDM_SETTINGS_PROCESS', None)
 runpy.run_path('main.py', run_name='bootstrap')
 
-from PySide6.QtCore import QAbstractAnimation, QPoint, QRect, Qt, QTimer
+from PySide6.QtCore import QAbstractAnimation, QEvent, QPoint, QRect, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QToolButton
 
@@ -86,6 +86,9 @@ class HostTests(unittest.TestCase):
             self.win.guide.close()
         self.win.close()
         self.app.processEvents()
+        # Closing hides the real host. Don't retain its timers and filters for later tests.
+        self.win.deleteLater()
+        self.app.sendPostedEvents(self.win, QEvent.DeferredDelete)
 
     def click(self, text):
         card = self.g.travelling or self.g.card
@@ -667,22 +670,257 @@ class HostTests(unittest.TestCase):
             self.click('自己探索')
             self.assertIsNone(self.win.guide)
 
+    def start_exploring(self):
+        self.g.close()
+        # Keep targets on an actual screen even with WA_DontShowOnScreen.
+        self.win.move(self.win.screen().availableGeometry().center() - self.win.rect().center())
+        self.win.open_guide(replay=True, action='explore')
+        QTest.qWait(50)
+        self.assertIsNone(self.win.guide)
+        mode = self.win.exploration
+        self.assertTrue(mode.bar.isVisible())
+        self.addCleanup(lambda: mode.stop() if self.win.exploration else None)
+        return mode
+
+    def test_explore_read_only_and_exit(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QKeyEvent, QWheelEvent
+        mode = self.start_exploring()
+        button = QPushButton('action', self.win)
+        button.show()
+        calls = []
+        button.clicked.connect(lambda: calls.append(1))
+        tile = self.win.wall.tiles[0]
+        before = (tile.volume, self.win.wall.layout_id, self.win.state.get('guide_step'))
+        with patch.object(self.win.shortcut_control, 'handle_shortcut') as shortcut:
+            QTest.mouseClick(button, Qt.LeftButton)
+            QTest.mouseDClick(button, Qt.LeftButton)
+            QTest.keyClick(self.win, Qt.Key_R)
+            QTest.keyClick(button, Qt.Key_Space)
+            for kind in (QEvent.ShortcutOverride, QEvent.KeyPress, QEvent.KeyRelease):
+                self.app.sendEvent(self.win.windowHandle(), QKeyEvent(kind, Qt.Key_R, Qt.NoModifier))
+            self.assertFalse(shortcut.called)
+        wheel = QWheelEvent(QPointF(2, 2), QPointF(tile.mapToGlobal(QPoint(2, 2))), QPoint(),
+                            QPoint(0, -120), Qt.NoButton, Qt.ShiftModifier, Qt.ScrollUpdate, False)
+        self.app.sendEvent(tile, wheel)
+        self.assertEqual(calls, [])
+        self.assertEqual(before, (tile.volume, self.win.wall.layout_id, self.win.state.get('guide_step')))
+        self.playback.assert_not_called()
+        QTest.keyClick(self.win, Qt.Key_Escape)
+        self.assertIsNone(self.win.exploration)
+        QTest.mouseClick(button, Qt.LeftButton)
+        self.assertEqual(calls, [1])
+
+    def test_explore_browse_and_detail(self):
+        mode = self.start_exploring()
+        from ddm.settings_pages import PAGE_INDEX
+        bar = self.win.sidebar
+        from PySide6.QtGui import QCursor
+        point = bar.layout_button.mapToGlobal(bar.layout_button.rect().center())
+        # A test on a hidden Windows desktop must not depend on the real pointer.
+        with patch.object(QCursor, 'pos', return_value=point), \
+                patch.object(QApplication, 'widgetAt', return_value=bar.layout_button):
+            mode._poll()
+            self.assertTrue(mode.outline.isVisible())
+            self.assertFalse(mode.bubble.isVisible())
+            QTest.qWait(260)
+            self.assertTrue(mode.bubble.isVisible(), (mode.rect, self.win.screen().availableGeometry()))
+        self.assertEqual(mode.bubble.title.text(), '布局预设')
+        self.assertEqual(mode.bubble.mode.text(), '可浏览')
+        self.assertFalse(mode.bubble.geometry().intersects(mode.bar.geometry()))
+        mode.inspect(mode.bubble, mode.bubble.geometry().center())
+        self.assertTrue(mode.bubble.isVisible())
+        QTest.mouseClick(mode.bubble.detail_button, Qt.LeftButton)
+        QTest.qWait(120)
+        dialog = mode.settings
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX['guide'])
+        self.assertEqual(dialog.stack.currentWidget().view, ('article', 'choose-layout'))
+        item = dialog.nav.visualItemRect(dialog.nav.item(PAGE_INDEX['playback']))
+        QTest.mouseClick(dialog.nav.viewport(), Qt.LeftButton, pos=item.center())
+        self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX['playback'])
+        from ddm.ui import ToggleSwitch
+        switch = next(w for w in dialog.stack.currentWidget().findChildren(ToggleSwitch)
+                      if w.isVisible() and w.isEnabled())
+        checked = switch.isChecked()
+        QTest.mouseClick(switch, Qt.LeftButton)
+        self.assertEqual(switch.isChecked(), checked)
+        self.assertFalse(dialog._auto_save_enabled)
+        dangerous = QPushButton('恢复默认背景', dialog.stack.currentWidget(), objectName='SettingsRelatedAction')
+        calls = []
+        dangerous.clicked.connect(lambda: calls.append(True))
+        dangerous.show()
+        QTest.mouseClick(dangerous, Qt.LeftButton)
+        self.assertFalse(calls)
+        QTest.mouseClick(dialog.window_header.close_button, Qt.LeftButton)
+        self.assertFalse(dialog.isVisible())
+        QTest.mouseClick(mode.bar.exit_button, Qt.LeftButton)
+        self.assertIsNone(self.win.exploration)
+
+    def test_explore_panels_do_not_apply_or_consume_notices(self):
+        mode = self.start_exploring()
+        bar = self.win.sidebar
+        layout = self.win.wall.layout_id
+        QTest.mouseClick(bar.layout_button, Qt.LeftButton)
+        picker = mode.panel
+        self.assertTrue(picker.isVisible())
+        name = next(key for key in picker.tabs.buttons if key != picker.group())
+        QTest.mouseClick(picker.tabs.buttons[name], Qt.LeftButton)
+        self.assertEqual(picker.group(), name)
+        self.assertTrue(mode._is_tab(picker.tabs.buttons[name]))
+        card = next(b for b in picker.findChildren(QToolButton) if b.isVisible() and b.text())
+        QTest.mouseClick(card, Qt.LeftButton)
+        self.assertEqual(self.win.wall.layout_id, layout)
+        mode.close_panel()
+        center = bar.notification_button.center
+        center.add('仅测试', kind='info')
+        unread = [e.unread for e in center.entries]
+        QTest.mouseClick(bar.notification_button, Qt.LeftButton)
+        self.assertTrue(mode.panel.isVisible())
+        self.assertEqual(unread, [e.unread for e in center.entries])
+        mode.close_panel()
+        with patch.object(self.win.wall_replay, 'configure') as configure:
+            QTest.mouseClick(bar.replay_button, Qt.LeftButton)
+            self.assertIsNotNone(self.win.wall_replay.dialog)
+            mode.close_panel()
+            self.assertIsNone(self.win.wall_replay.dialog)
+            configure.assert_not_called()
+        with patch.object(self.win.wall_removal, 'remove_selected') as remove:
+            previous = self.win.wall_removal.selected
+            QTest.mouseClick(bar.clear_wall_button, Qt.LeftButton)
+            QTest.mouseClick(mode.panel.scope_buttons['all'], Qt.LeftButton)
+            QTest.mouseClick(mode.panel.remove_button, Qt.LeftButton)
+            mode.close_panel()
+            self.assertIs(self.win.wall_removal.selected, previous)
+            remove.assert_not_called()
+        QTest.mouseClick(bar.workspace_controls.launcher, Qt.LeftButton)
+        self.assertTrue(bar.workspace_controls.popup.isVisible())
+        with patch.object(self.win.shortcut_control, 'handle_shortcut') as shortcut:
+            QTest.keyClick(bar.workspace_controls.search, Qt.Key_R)
+            self.assertFalse(shortcut.called)
+            self.assertEqual(bar.workspace_controls.search.text(), '')
+        mode.stop()
+        self.assertFalse(bar.workspace_controls.popup.isVisible())
+
+    def test_explore_player_and_menus(self):
+        mode = self.start_exploring()
+        tile = self.win.wall.tiles[0]
+        tile.set_controls_visible(False)
+        mode.inspect(tile, tile.mapToGlobal(QPoint(10, 10)))
+        self.assertTrue(tile._overlay_visible)
+        record = tile.recording_button
+        mode.inspect(record, record.mapToGlobal(record.rect().center()))
+        self.assertIs(mode.target[0], record)
+        mode._explain()
+        self.assertTrue(mode.bubble.isVisible(), (mode.rect, self.win.screen().availableGeometry()))
+        self.assertIn('快捷键', mode.bubble.bindings.text())
+        calls = []
+        record.clicked.connect(lambda: calls.append('record'))
+        QTest.mouseClick(record, Qt.LeftButton)
+        self.assertFalse(calls)
+        if getattr(tile, '_capture_mode', '') == 'combined':
+            self.assertEqual(list(mode.panel.items.values()), ['manual-record', 'save-replay'])
+        mode.close_panel()
+        QTest.mouseClick(tile, Qt.RightButton)
+        self.assertTrue(mode.panel.items)
+        mode.close_panel()
+        self.assertFalse(tile._overlay_visible)
+        bar = self.win.sidebar
+        QTest.mouseClick(bar.wall_settings_button, Qt.LeftButton)
+        panel = mode.panel
+        self.assertTrue(panel.isVisible())
+        QTest.mouseClick(panel.volume, Qt.LeftButton)
+        self.assertIs(self.win.exploration, mode)
+        mode.close_panel()
+        QTest.mouseClick(bar.navigation.monitor_button, Qt.LeftButton)
+        panel = mode.panel
+        self.assertTrue(panel.isVisible())
+        QTest.mouseClick(panel.settings_button, Qt.LeftButton)
+        self.assertFalse(panel.isVisible())
+        self.assertTrue(mode.settings.isVisible())
+        self.assertEqual(mode.settings.PAGES[mode.settings.nav.currentRow()][0], 'streamer_defaults')
+        mode.stop()
+        self.playback.assert_not_called()
+
+    def test_explore_settings_and_tour_handoff(self):
+        mode = self.start_exploring()
+        before = dict(self.win.settings)
+        from ddm.settings_pages import SETTINGS_PAGES
+        for key, _title in SETTINGS_PAGES:
+            mode.browse(key)
+            self.app.processEvents()
+            self.assertTrue(mode.settings.stack.currentWidget().isVisible(), key)
+        self.assertEqual(before, self.win.settings)
+        mode.browse('guide')
+        page = mode.settings.stack.currentWidget()
+        self.assertFalse(page.explore.isVisible())
+        self.assertIsNone(self.win.guide)
+        QTest.mouseClick(page.search, Qt.LeftButton)
+        QTest.keyClicks(page.search, 'REC')
+        self.assertEqual(page.view, ('search', 'REC'))
+        page.search.setText('布局')
+        QTest.keyClick(page.search, Qt.Key_Return)
+        self.assertEqual(page.view[0], 'article')
+        self.assertIsNone(self.win.guide)
+        page.scroll.ensureWidgetVisible(page.launch_tour)
+        with patch.object(HostedGuide, 'show', self.show_hidden):
+            QTest.mouseClick(page.launch_tour, Qt.LeftButton)
+            QTest.qWait(100)
+        self.assertIsNone(self.win.exploration)
+        self.assertEqual(self.win.guide.page, 'overview')
+        self.playback.assert_not_called()
+
+    def test_explore_from_local_settings(self):
+        self.g.close()
+        dialog = self.win._create_settings_dialog()
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        entry = dialog.findChild(HelpButton)
+        QTimer.singleShot(100, entry.click)
+        QTimer.singleShot(350, dialog, lambda: dialog.stack.currentWidget().explore.click())
+        QTimer.singleShot(1800, dialog, dialog.reject)
+        dialog.exec()
+        QTest.qWait(160)
+        self.assertIsNotNone(self.win.exploration)
+        self.win.exploration.stop()
+        self.assertIsNone(self.app.overrideCursor())
+        self.app.setOverrideCursor(Qt.CrossCursor)
+        try:
+            with patch.object(self.win, '_show_notice') as notice:
+                self.win.open_guide(action='explore')
+                self.assertIsNone(self.win.exploration)
+                notice.assert_called_once()
+                self.assertEqual(self.app.overrideCursor().shape(), Qt.CrossCursor)
+        finally:
+            self.app.restoreOverrideCursor()
+
+    def test_explore_from_worker(self):
+        self._worker_request('--explore-probe')
+
     def test_settings_worker_guide(self):
+        self._worker_request('--settings-probe')
+
+    def _worker_request(self, probe):
         from ddm import settings_process
         self.g.go('drag')
         self.g.close()
         client = self.win._get_settings_process()
-        worker = [sys.executable, ['-m', 'design.guide.test_accept', '--settings-probe']]
+        self.win._available_update = {'version': '99.1', 'notes': '新版说明', 'url': 'omitted'}
+        worker = [sys.executable, ['-m', 'design.guide.test_accept', probe]]
         with patch.object(settings_process, 'worker_command', return_value=worker), \
                 patch.dict(os.environ, DDM_SETTINGS_PROCESS='1'), \
                 patch.object(HostedGuide, 'show', self.show_hidden):
             try:
                 self.win._open_sidebar_settings()
                 for _ in range(400):
-                    if self.win.guide is not None:
+                    if self.win.guide is not None or self.win.exploration is not None:
                         break
                     QTest.qWait(40)
                 self.assertFalse(client.visible)
+                if probe == '--explore-probe':
+                    self.assertIsNotNone(self.win.exploration)
+                    self.win.exploration.stop()
+                    self.assertEqual(self.win.current_state()['guide_step'], 'drag')
+                    return
                 self.assertIsNotNone(self.win.guide)
                 self.assertEqual(self.win.guide.page, 'drag')
             finally:
@@ -846,14 +1084,29 @@ class StartupTests(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:2] == ['--settings-probe']:
+    if sys.argv[1:2] in (['--settings-probe'], ['--explore-probe']):
+        explore = sys.argv[1] == '--explore-probe'
         from ddm import settings_process, settings_worker
 
         def click_guide(dialog):
             dialog.setAttribute(Qt.WA_DontShowOnScreen)
             dialog.show()
             dialog.findChild(HelpButton).click()
-            QTimer.singleShot(0, dialog.stack.currentWidget().actions['resume'].click)
+            guide = dialog.stack.currentWidget()
+            from ddm import version
+            notes = Path(__file__).resolve().parents[2] / 'docs' / 'releases' / f'RELEASE-v{version.VERSION}.md'
+            if notes.exists() and not version.UPDATE_REVISION:
+                assert guide.installed[3].strip() == notes.read_text(encoding='utf-8-sig').strip()
+
+            def resume_when_synced():
+                if not dialog.guide_offer:
+                    QTimer.singleShot(50, dialog, resume_when_synced)
+                    return
+                assert dialog.guide_offer == {'version': '99.1', 'notes': '新版说明'}
+                assert guide.available[0] == 'v99.1'
+                (guide.explore if explore else guide.actions['resume']).click()
+
+            QTimer.singleShot(0, dialog, resume_when_synced)
 
         with patch.object(settings_process, '_activate_dialog', click_guide):
             sys.exit(settings_worker.run_worker())

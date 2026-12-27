@@ -18,6 +18,42 @@ UNLISTED_STORE_PLUGINS = RETIRED_BUNDLED_PLUGINS | {"domestic_live"}
 RENAMED_PLUGINS = {"huya_watch": "domestic_live"}
 
 
+# Verified against DD_Monitor_Plugins/plugins and community/ddtracker.json. Never
+# guess a source tree for an unlisted plugin or route through a download URL.
+_SOURCE_PATHS = {folder.lower(): folder for folder in (
+    'DDCut_Replay', 'bili_live', 'bili_watchlater', 'chzzk_live', 'domestic_live',
+    'douyin_live', 'douyu_live', 'f1_play', 'global_live', 'huya_live', 'live_translate',
+    'm3u_live', 'match_sync', 'proxy_control', 'qie_live', 'tencent_video_live',
+    'twitch_live', 'youtube_live',
+)}
+_SOURCE_AUTHORS = {'bili_live': 'reon-nynes', 'ddtracker': 'laplace-dragon'}
+_REPOSITORY = re.compile(
+    r'(?:(https://(?:github\.com|gitlab\.com|gitee\.com|gitcode\.com|codeberg\.org))/)?'
+    r'([a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99})/?')
+
+
+def plugin_repository_url(entry):
+    """Only open recognized source directories or explicit repository roots."""
+    if 'repository' in entry:
+        value = entry['repository']
+        match = _REPOSITORY.fullmatch(value) if isinstance(value, str) else None
+        if not match:
+            return ''
+        return (match[1] or 'https://github.com') + '/' + match[2]
+    plugin_id = entry['id']
+    author = entry.get('author', '')
+    if not isinstance(author, str) or author.strip().lstrip('@').casefold() not in (
+            '', _SOURCE_AUTHORS.get(plugin_id, 'lanpropro')):
+        return ''
+    if plugin_id == 'ddtracker':
+        return 'https://github.com/laplace-dragon/DDTracker-CE'
+    folder = _SOURCE_PATHS.get(plugin_id)
+    if not folder:
+        return ''
+    from .release_repository import PLUGIN_REPOSITORY
+    return f'https://github.com/{PLUGIN_REPOSITORY}/tree/main/plugins/{folder}'
+
+
 def read_manifest(folder: str, expected_id: str) -> dict | None:
     """读取新格式元数据；没有清单的旧插件仍可按原方式装载。"""
     path = os.path.join(folder, "plugin.json")

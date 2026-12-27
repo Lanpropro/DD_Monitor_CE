@@ -123,7 +123,11 @@ class DragLifecycleTests(unittest.TestCase):
             # Other lifecycle tests deliberately leave synthetic button state set.
             with patch.object(QApplication, 'mouseButtons', return_value=Qt.NoButton):
                 self.app.processEvents()
-            self.assertEqual(sibling.resizes, 1, 'Pending hidden resize must be handled before dragging')
+                self.assertEqual(sibling.resizes, 0, 'First turn must stay available for input')
+                self.assertTrue(sidebar._drag_snapshot_timer.isActive())
+                sidebar._drag_snapshot_timer.stop()
+                sidebar._prepare_drag_snapshot()
+            self.assertEqual(sibling.resizes, 1, 'Idle preparation must flush pending hidden resizes')
             item = sidebar.items()[0]
             initial = item._drag_pixmap().toImage()
             item.name_label.setText('Updated after preparation')
@@ -142,6 +146,114 @@ class DragLifecycleTests(unittest.TestCase):
             window.close()
             window.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def test_snapshot_prepares_distant_rows_in_interruptible_idle_batches(self):
+        sidebar = self.sidebar
+        timer = sidebar._drag_snapshot_timer
+        pending = sidebar.list_box._pending_rows
+        initial = len(pending)
+        self.assertGreater(initial, 8)
+        with patch.object(QApplication, 'mouseButtons', return_value=Qt.NoButton), \
+                patch.object(sidebar, 'render', wraps=sidebar.render) as render:
+            timer.stop()
+            sidebar._prepare_drag_snapshot()
+            render.assert_not_called()
+            self.assertTrue(timer.isActive())
+            self.assertTrue(0 < initial - len(pending) <= 8)
+            self.assertFalse(sidebar._drag_snapshot_ready)
+            bar = sidebar.scroll.verticalScrollBar()
+            bar.setValue(bar.maximum())
+            self.assertTrue(sidebar.items()[-1].thumb.isVisible())
+            self.assertGreater(timer.interval(), 1000)
+            remaining = len(pending)
+            with patch.object(QApplication, 'mouseButtons', return_value=Qt.LeftButton):
+                sidebar._prepare_drag_snapshot()
+            self.assertEqual(len(pending), remaining)
+            sidebar.hide()
+            self.assertFalse(timer.isActive())
+            sidebar._prepare_drag_snapshot()
+            self.assertEqual(len(pending), remaining)
+            render.assert_not_called()
+            sidebar.show()
+            for _ in range(initial + 1):
+                timer.stop()
+                sidebar._prepare_drag_snapshot()
+                if sidebar._drag_snapshot_ready:
+                    break
+            self.assertFalse(pending)
+            render.assert_called_once()
+            self.assertTrue(sidebar._drag_snapshot_ready)
+
+    def test_folded_folders_do_not_flush_hidden_rows_in_the_first_turn(self):
+        sidebar = Sidebar([dict(room_id=str(i), uname=f'Room {i}') for i in range(30)],
+                          self.window, auto_compact=False)
+        sidebar.setGeometry(0, 0, 248, 700)
+        sidebar.set_folders([dict(id='folded', name='Group', type='normal', collapsed=True,
+                                  rooms=[str(i) for i in range(30)])])
+        with patch.object(QApplication, 'mouseButtons', return_value=Qt.NoButton), \
+                patch.object(sidebar, 'render', wraps=sidebar.render) as render:
+            sidebar.show()
+            self.app.processEvents()
+            self.assertEqual(sidebar.scroll.verticalScrollBar().maximum(), 0)
+            render.assert_not_called()
+            self.assertTrue(sidebar._drag_snapshot_timer.isActive())
+            self.assertGreater(sidebar._drag_snapshot_timer.interval(), 1000)
+            rows = sidebar.items()
+
+            def pending():
+                return sum(row.thumb.testAttribute(Qt.WA_PendingResizeEvent) for row in rows)
+
+            initial = pending()
+            self.assertGreater(initial, 8)
+            sidebar._drag_snapshot_timer.stop()
+            sidebar._prepare_drag_snapshot()
+            self.assertTrue(0 < initial - pending() <= 8)
+            render.assert_not_called()
+            sidebar.hide()
+            self.assertFalse(sidebar._drag_snapshot_timer.isActive())
+            sidebar.show()
+            for _ in range(len(rows) + 1):
+                sidebar._drag_snapshot_timer.stop()
+                sidebar._prepare_drag_snapshot()
+                if sidebar._drag_snapshot_ready:
+                    break
+            render.assert_called_once()
+            self.assertTrue(all(row.isHidden() for row in rows))
+            sidebar.toggle_folder('folded')
+            self.app.processEvents()
+            self.assertTrue(rows[0].isVisible())
+            self.assertFalse(rows[0]._drag_pixmap().isNull())
+
+    def test_scrollable_sidebar_waits_for_idle_before_snapshot(self):
+        sidebar = self.sidebar
+        timer = sidebar._drag_snapshot_timer
+        bar = sidebar.scroll.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        with patch.object(QApplication, 'mouseButtons', return_value=Qt.NoButton), \
+                patch.object(sidebar, 'render', wraps=sidebar.render) as render:
+            sidebar.hide()
+            sidebar._drag_snapshot_ready = False
+            sidebar.show()
+            self.app.processEvents()
+            render.assert_not_called()
+            self.assertTrue(timer.isActive())
+            timer.start(1)
+            bar.setValue(bar.maximum())
+            self.assertGreater(timer.interval(), 1000)
+            # A late timeout delivered after a busy GUI turn is not idle.
+            timer.start(1)
+            sidebar._drag_snapshot_tick -= .3
+            sidebar._sync_pointer_hover()
+            self.assertGreater(timer.interval(), 1000)
+            sidebar._drag_snapshot_tick -= .3
+            sidebar._prepare_drag_snapshot()
+            render.assert_not_called()
+            self.assertTrue(timer.isActive())
+            QTest.qWait(timer.interval() + 200)
+            render.assert_called_once()
+            self.assertTrue(sidebar._drag_snapshot_ready)
+            bar.setValue(0)
+            self.assertFalse(timer.isActive())
 
     def test_snapshot_preparation_skips_hidden_sidebar_and_active_gesture(self):
         with patch.object(self.sidebar, 'render', wraps=self.sidebar.render) as render:
@@ -385,6 +497,8 @@ class DragLifecycleTests(unittest.TestCase):
 
     def test_another_application_window_can_receive_the_room(self):
         other = QWidget()
+        # Windows hit testing respects occlusion even when QApplication.widgetAt is stubbed.
+        other.setWindowFlag(Qt.WindowStaysOnTopHint)
         other.setAttribute(Qt.WA_ShowWithoutActivating)
         receiver = DropTarget(other)
         receiver.resize(200,200)

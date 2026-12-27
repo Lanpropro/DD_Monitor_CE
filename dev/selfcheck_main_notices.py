@@ -76,6 +76,7 @@ class MainNoticesTests(unittest.TestCase):
         user32 = Mock()
         video = Mock()
         video.winId.return_value = 123
+        video.internalWinId.return_value = 123
         user32.GetCursorPos.return_value = True
         user32.WindowFromPoint.return_value = 456
         user32.IsChild.return_value = False
@@ -87,10 +88,88 @@ class MainNoticesTests(unittest.TestCase):
             user32.IsChild.return_value = True
             module.set_native_cursor(Qt.BlankCursor, video)
             user32.SetCursor.assert_called_once_with(None)
+            module.set_native_cursor(Qt.SizeHorCursor, video)
+            user32.SetCursor.assert_called_once_with(None)
+            video.internalWinId.return_value = 0
+            module.set_native_cursor(Qt.PointingHandCursor, video)
+            video.winId.assert_not_called()
+            user32.SetCursor.assert_called_once_with(None)
+
+    def test_idle_empty_and_offline_tiles_keep_cursor_without_forcing_native_windows(self):
+        window = self.window([{'room_id': '1001', 'live': False}])
+        for tile, button in ((window.wall.tiles[0], 'replace_room_button'),
+                             (window.wall.tiles[1], 'add_room_button')):
+            control = getattr(tile, button)
+            self.assertTrue(control.isVisible())
+            point = tile.video.mapToGlobal(QPoint(30, tile.video.height() // 2))
+            with patch('ddm.widgets.QCursor.pos', return_value=point) as pointer, \
+                    patch('ddm.tile_widgets.set_native_cursor') as native:
+                tile._poll_control_hover()
+                tile._control_last_move -= tile.CONTROL_IDLE_SECONDS + 1
+                tile._poll_control_hover()
+                self.assertFalse(tile._overlay_visible)
+                self.assertFalse(tile._normal_cursor_hidden)
+                self.assertNotEqual(tile.video.cursor().shape(), Qt.BlankCursor)
+                native.reset_mock()
+                pointer.return_value = control.mapToGlobal(control.rect().center())
+                tile._poll_control_hover()
+                native.assert_not_called()
+
+    def test_crossing_back_to_video_repairs_native_cursor_after_idle_and_exit(self):
+        window = self.window([{'room_id': '1001'}, {'room_id': '1002'}])
+        left, right = window.wall.tiles[:2]
+        right.set_video_active(True)
+        point = right.video.mapToGlobal(right.video.rect().center())
+        with patch('ddm.widgets.QCursor.pos', return_value=point) as pointer, \
+                patch('ddm.tile_widgets.set_native_cursor') as native:
+            right._poll_control_hover()
+            right._control_last_move -= right.CONTROL_IDLE_SECONDS + 1
+            right._poll_control_hover()
+            self.assertTrue(right._normal_cursor_hidden)
+            pointer.return_value = left.video.mapToGlobal(left.video.rect().center())
+            native.reset_mock()
+            right._poll_control_hover()
+            self.assertFalse(right._normal_cursor_hidden)
+            native.assert_not_called()
+            for dx in (0, 3, 6):
+                pointer.return_value = point + QPoint(dx, 0)
+                right._poll_control_hover()
+                native.assert_called_once_with(Qt.PointingHandCursor, right.video)
+                native.reset_mock()
+            right._poll_control_hover()
+            native.assert_not_called()
+            right._control_last_move -= right.CONTROL_IDLE_SECONDS + 1
+            right._poll_control_hover()
+            self.assertTrue(right._normal_cursor_hidden)
+            right.set_offline()
+            right._poll_control_hover()
+            self.assertFalse(right._normal_cursor_hidden)
+            self.assertNotEqual(right.video.cursor().shape(), Qt.BlankCursor)
+
+    def test_windowed_video_only_hides_cursor_during_active_playback(self):
+        window = self.window([{'room_id': '1001'}])
+        tile = window.wall.tiles[0]
+        tile.set_video_active(True)
+        point = tile.video.mapToGlobal(tile.video.rect().center())
+        with patch('ddm.widgets.QCursor.pos', return_value=point), \
+                patch('ddm.tile_widgets.set_native_cursor'), \
+                patch.object(window, 'isActiveWindow', return_value=True) as active:
+            tile._poll_control_hover()
+            tile._control_last_move -= tile.CONTROL_IDLE_SECONDS + 1
+            tile._poll_control_hover()
+            self.assertTrue(tile._normal_cursor_hidden)
+            tile.set_paused(True)
+            tile._poll_control_hover()
+            self.assertFalse(tile._normal_cursor_hidden)
+            tile.set_paused(False)
+            active.return_value = False
+            tile._poll_control_hover()
+            self.assertFalse(tile._normal_cursor_hidden)
 
     def test_normal_tile_hides_top_overlays_when_idle_and_wakes_on_native_pointer_move(self):
         window = self.window([{'room_id': '1001', 'uname': 'Fixture'}])
         tile = window.wall.tiles[0]
+        tile.set_video_active(True)
         position = [tile.video.mapToGlobal(tile.video.rect().center())]
         clock = [100.0]
         cursor = tile.video.cursor().shape()
@@ -123,6 +202,7 @@ class MainNoticesTests(unittest.TestCase):
     def test_windowed_tile_can_keep_its_cursor_when_idle(self):
         window = self.window([{'room_id': '1001'}])
         tile = window.wall.tiles[0]
+        tile.set_video_active(True)
         tile.setProperty('keepWindowedVideoCursor', True)
         point = tile.video.mapToGlobal(tile.video.rect().center())
         tile.video.setCursor(Qt.CrossCursor)
@@ -139,6 +219,7 @@ class MainNoticesTests(unittest.TestCase):
     def test_normal_cursor_restores_for_menu_hide_and_fullscreen_without_a_global_override(self):
         window = self.window([{'room_id': '1001'}])
         tile = window.wall.tiles[0]
+        tile.set_video_active(True)
         position = tile.video.mapToGlobal(tile.video.rect().center())
         tile.video.setCursor(Qt.CrossCursor)
         clock = [100.0]
@@ -2155,16 +2236,60 @@ class MainNoticesTests(unittest.TestCase):
             if item.room.get('room_id') in ('1001', '1002'):
                 item.check.click()
         self.assertEqual(window.sidebar.batch_label.text(), '已选 2 个')
-        window.sidebar.delete_button.click()
+        with patch('ddm.follow_cleanup.ConfirmRemoval.exec', return_value=0):
+            window.sidebar.delete_button.click()
+        self.assertTrue(window.sidebar.select_mode)
+        self.assertEqual(set(window.sidebar.selected_sort_ids()), {'1001', '1002'})
+        choices = []
+
+        def confirm(dialog):
+            choices.append(set(dialog.chosen_ids()))
+            dialog.protect['playing'].setChecked(False)
+            choices.append(set(dialog.chosen_ids()))
+            return dialog.DialogCode.Accepted
+
+        with patch('ddm.follow_cleanup.ConfirmRemoval.exec', confirm):
+            window.sidebar.delete_button.click()
         self.app.processEvents()
+        self.assertEqual(choices, [set(), {'1001', '1002'}])
         self.assertEqual([room['room_id'] for room in window.sidebar.rooms()], ['1003'])
         self.assertFalse(window.sidebar.select_mode)
         self.assertEqual(len(window.wall.tiles), count)
         self.assertIn(remaining_tile, window.wall.tiles)
         self.assertEqual([tile.room['room_id'] for tile in window.wall.tiles if tile.room.get('room_id')], ['1003'])
-        self.assertTrue({widget for widget in QApplication.topLevelWidgets() if widget.isVisible()} <= visible_windows)
+        opened = {widget for widget in QApplication.topLevelWidgets() if widget.isVisible()} - visible_windows
+        self.assertLessEqual(opened, {getattr(window, '_result_notice', None)})
         saved = window.current_state()
         self.assertEqual([room['room_id'] for room in saved['wall'] if room.get('room_id')], ['1003'])
+
+    def test_batch_delete_protects_pins_alerts_and_recording_started_during_confirmation(self):
+        rooms = [dict(room_id=str(i), uname=str(i), live=False) for i in range(1001, 1007)]
+        window = self.window(rooms[:1])
+        window.sidebar.add_rooms(rooms[1:])
+        window.sidebar.apply_pins(['1002'])
+        window.settings['streamer_defaults'] = {'1003': {'monitor_live': True, 'windows_live_notice': True}}
+        window.sidebar.set_select_mode(True)
+        for item in window.sidebar.items():
+            item.check.click()
+        choices = []
+        source = object()
+        session = SimpleNamespace(room_id='1004', recording=True, started_at=1, stopping=False)
+
+        def confirm(dialog):
+            choices.append(set(dialog.chosen_ids()))
+            # A background recording can start while the user reviews the list.
+            window.recorder.sessions[source] = session
+            return dialog.DialogCode.Accepted
+
+        with patch.dict(window.recorder.sessions), patch.object(window.wall_replay.memory, 'instant', {'1006'}), \
+                patch('ddm.follow_cleanup.ConfirmRemoval.exec', confirm):
+            window.sidebar.delete_button.click()
+            self.app.processEvents()
+            self.assertIs(window.recorder.sessions.get(source), session)
+        self.assertEqual(choices, [{'1004', '1005'}])
+        self.assertEqual({room['room_id'] for room in window.sidebar.rooms()}, {'1001', '1002', '1003', '1004', '1006'})
+        self.assertEqual(window.sidebar.pinned, ['1002'])
+        self.assertEqual(window.sidebar.notification_button.center.entries[-1].action, '撤销移除')
 
     def test_full_wall_adds_to_follows_without_creating_an_outside_slot(self):
         rooms = [dict(room_id=str(index), uname=f'主播 {index}', live=False) for index in range(1, 7)]

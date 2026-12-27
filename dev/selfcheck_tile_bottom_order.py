@@ -64,6 +64,7 @@ def check_volume_icon_alignment(app):
 
 
 def check_volume_unmutes(app, tile):
+    from ddm.shortcut_actions import DEFAULT_HOVER_WHEEL_VOLUME_STEP
     changes = []
     tile.volumeChanged.connect(lambda room, value: changes.append(('volume', value)))
     tile.muteToggled.connect(lambda room, muted: changes.append(('mute', muted)))
@@ -82,7 +83,7 @@ def check_volume_unmutes(app, tile):
             event = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, delta),
                                 Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
             QApplication.sendEvent(tile.volume_button, event)
-            expected = 47 if delta > 0 else 37
+            expected = 42 + (1 if delta > 0 else -1) * DEFAULT_HOVER_WHEEL_VOLUME_STEP
         else:
             tile.set_volume(60)
             expected = 60
@@ -160,8 +161,11 @@ def main():
             assert [widget.x() for widget in visible] == sorted(widget.x() for widget in visible)
             assert tile.danmaku_settings_button.isVisible()
             assert tile.fullscreen_button.geometry().right() < tile.bottom.width()
-            tile.set_recording_state("record")
+            tile.set_recording_state("record", combined=True, caching=True)
             tile.set_recording_elapsed("0:00:10")
+            app.processEvents()
+            assert tile.save_clip_button.isVisible()
+            assert tile.save_clip_button.geometry().right() < tile.recording_button.x()
             app.processEvents()
             if tile.recording_time.isVisible():
                 assert tile.recording_button.x() < tile.recording_time.x() < tile.fullscreen_button.x()

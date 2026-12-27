@@ -3,16 +3,26 @@ import asyncio
 from concurrent.futures import Future
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from email.utils import parsedate_to_datetime
+import logging
 import math
 from threading import Lock
 import time
+from urllib.parse import urlsplit
 
 import requests
 
 
+@dataclass(frozen=True)
+class Verification:
+    group: str
+    endpoint: str
+    started: str
+
+
 class RequestPaused(requests.RequestException):
-    def __init__(self, reason: str, remaining: float = 0, *, verification=False):
+    def __init__(self, reason: str, remaining: float = 0, *, verification: Verification | None = None):
         self.remaining = max(0.0, remaining)
         self.verification = verification
         if verification:
@@ -52,12 +62,13 @@ class RequestPolicy:
         self._active = 0
         self._lock = Lock()
         self._cooldowns: dict[str, Cooldown] = {}
-        self._verification_required = False
+        self._verification: Verification | None = None
+        self._voucher = ""
         self._shared: dict[tuple, Future] = {}
 
     def _check(self, group):
-        if self._verification_required:
-            raise RequestPaused("验证", verification=True)
+        if self._verification:
+            raise RequestPaused("验证", verification=self._verification)
         cooldown = self._cooldowns.get(group)
         if cooldown:
             remaining = cooldown.until - time.monotonic()
@@ -129,15 +140,23 @@ class RequestPolicy:
         finally:
             self._finish(group, ticket, replied)
 
-    def inspect(self, group, status=None, headers=None, payload=None):
+    def inspect(self, group, status=None, headers=None, payload=None, *, url=""):
         payload = payload if isinstance(payload, dict) else {}
         data = payload.get("data")
         challenge = payload.get("v_voucher") or (isinstance(data, dict) and data.get("v_voucher"))
         code = payload.get("code")
         if challenge:
             with self._lock:
-                self._verification_required = True
-            raise RequestPaused("验证", verification=True)
+                if self._verification:
+                    raise RequestPaused("验证", verification=self._verification)
+                # Keep the ticket out of exception objects, diagnostics and URLs.
+                self._voucher = challenge if isinstance(challenge, str) else ""
+                verification = self._verification = Verification(
+                    group, urlsplit(url).path or group, datetime.now().isoformat(timespec="seconds"))
+            logging.getLogger(__name__).warning(
+                "[B站网页验证] 首次触发时间=%s 分组=%s 接口=%s",
+                verification.started, verification.group, verification.endpoint)
+            raise RequestPaused("验证", verification=verification)
         if status in (412, 429):
             reason = f"HTTP {status}"
         elif code in (-412, -352, -509):
@@ -156,11 +175,24 @@ class RequestPolicy:
 
     def verification_required(self):
         with self._lock:
-            return self._verification_required
+            return self._verification is not None
 
-    def resume_verified(self):
+    def voucher_for(self, expected):
         with self._lock:
-            self._verification_required = False
+            return self._voucher if expected is self._verification else ""
+
+    def forget_voucher(self):
+        with self._lock:
+            self._voucher = ""
+
+    def resume_verified(self, expected=None):
+        with self._lock:
+            # A dialog may still show a previous challenge after a sidebar refresh.
+            if expected is not None and self._verification is not expected:
+                return False
+            self._verification = None
+            self._voucher = ""
+            return True
 
     def share(self, key, fetch):
         """Join an identical in-flight lookup. Completed credentials are never cached here."""
@@ -198,7 +230,7 @@ def request_json(group, send, url, **kwargs):
             if http_error:
                 response.raise_for_status()
             raise
-        policy.inspect(group, status, headers, payload)
+        policy.inspect(group, status, headers, payload, url=url)
         if http_error:
             response.raise_for_status()
         return payload

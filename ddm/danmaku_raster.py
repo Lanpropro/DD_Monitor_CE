@@ -3,8 +3,9 @@ import math
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QFontMetricsF, QImage, QPainter, QPainterPath,
-                          QPen, QTextCharFormat, QTextCursor, QTextDocument)
+                          QPen, QTextDocument)
 
+from .danmaku_alignment import InlineImageHandler, align_unicode_emoji, text_ink_center
 from .danmaku_content import content_html, has_unicode_emoji, scaled_emoticon_height
 from .corner_geometry import continuous_path
 from . import theme
@@ -30,26 +31,42 @@ class CommentRaster:
             content = (QFontMetrics(self.font).elidedText(text, Qt.ElideRight, self.limit),)
         return self.font.toString(), self.outline, self.scale, color.rgba(), self_sent, content
 
+    def _expand_outline(self, image):
+        # Dilate the glyph coverage once instead of stroking every contour.
+        # Keep the image libraries off the startup and no-outline paths.
+        import cv2
+        import numpy as np
+
+        # ARGB32 in physical pixels, independent of the device pixel ratio.
+        pixels = np.frombuffer(image.bits(), np.uint32).reshape(image.height(), image.width())
+        alpha = (pixels >> 24).astype(np.uint8)
+        radius = max(1, round(self.outline * self.scale))
+        size = 2 * radius + 1
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
+        np.left_shift(cv2.dilate(alpha, kernel), 24, dtype=np.uint32, out=pixels)
+
     def _render_content(self, text, color, runs, self_sent=False, *, official=False) -> QImage:
-        if not has_unicode_emoji(text) and not any(url in self._images for _, url in runs if url):
+        unicode_emoji = has_unicode_emoji(text)
+        if not unicode_emoji and not any(url in self._images for _, url in runs if url):
             return self._render_text(text, color, self_sent)
         outline = self.outline
         pad = (9 if self_sent else 4) + math.ceil(outline)
         document = QTextDocument()
         document.setDefaultFont(self.font)
         document.setDocumentMargin(0)
+        handler = None
         for _, url in runs:
             if url in self._images:
+                if handler is None:
+                    handler = InlineImageHandler(document.documentLayout(), rolling=True)
+                handler.register_image(url, self._images[url])
                 document.addResource(QTextDocument.ImageResource, QUrl(url), self._images[url])
         body = content_html(runs or [(text, '')], self._images, self._image_heights[official],
                             emoji_pixels=self._emoji_pixels)
         document.setHtml(f'<span style="color:{color.name()}">{body}</span>')
+        if unicode_emoji:
+            align_unicode_emoji(document, 0)
         if outline:
-            style = QTextCharFormat()
-            style.setTextOutline(QPen(Qt.black, outline * 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            cursor = QTextCursor(document)
-            cursor.select(QTextCursor.Document)
-            cursor.mergeCharFormat(style)
             transparent = QImage(1, 1, QImage.Format_ARGB32_Premultiplied)
             transparent.fill(Qt.transparent)
             for _, url in runs:
@@ -64,15 +81,20 @@ class CommentRaster:
         image.fill(Qt.transparent)
         painter = QPainter(image)
         painter.save()
-        painter.translate(pad, pad)
+        # Keep the aligned ink inside the bitmap even when an emote dominates the line.
+        line = document.firstBlock().layout().lineAt(0)
+        center = line.ascent() + text_ink_center(self.font)
+        painter.translate(pad, pad + document.size().height() / 2 - center)
         document.drawContents(painter)
         if outline:
-            # Qt's text-outline pass covers thin glyph interiors; paint the
-            # original colored text over it. Images are drawn only in this pass
-            # so translucent emotes retain their original alpha.
-            style.setTextOutline(QPen(Qt.NoPen))
-            cursor.select(QTextCursor.Document)
-            cursor.mergeCharFormat(style)
+            # Only text contributes to the mask. Draw translucent emotes once.
+            transform = painter.transform()
+            painter.restore()
+            painter.end()
+            self._expand_outline(image)
+            painter = QPainter(image)
+            painter.save()
+            painter.setTransform(transform)
             for _, url in runs:
                 if url in self._images:
                     document.addResource(QTextDocument.ImageResource, QUrl(url), self._images[url])
@@ -122,12 +144,12 @@ class CommentRaster:
         painter = QPainter(image)
         painter.setRenderHint(QPainter.Antialiasing)
         if outline:
-            painter.save()
             painter.translate(pad - left, pad - top)
             for _, _, _, path in paths:
-                painter.strokePath(path, QPen(Qt.black, outline * 2, Qt.SolidLine,
-                                             Qt.RoundCap, Qt.RoundJoin))
-            painter.restore()
+                painter.fillPath(path, Qt.black)
+            painter.end()
+            self._expand_outline(image)
+            painter = QPainter(image)
         # Draw each glyph run with a font that contains the codepoint.
         painter.setPen(color)
         for x, run_text, run_font, _ in paths:

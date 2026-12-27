@@ -1,8 +1,12 @@
 """Sidebar list implementation; shared sidebar state stays with its owner."""
+from itertools import islice
+import time
+
 from PySide6.QtCore import QPoint, QRect, QSize, QTimer, Qt
+from PySide6.QtGui import QPixmap, QRegion
 from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QWidget
 from .row_motion import glide_to, advance_row_animations
-from . import theme
+from . import startup_timing, theme
 from .sidebar_drag import FOLDER_MIME, NAV_MIME
 from .widget_support import (
     CAROUSEL_WIDTH, NAV_COMPACT_ITEM_HEIGHT, NAV_ITEM_GAP, NAV_ITEM_HEIGHT,
@@ -28,6 +32,8 @@ class RoomListBox(QWidget):
     def __init__(self, sidebar, parent=None):
         super().__init__(parent)
         self.sidebar = sidebar
+        self._pending_rows: dict[NavItem, int] = {}
+        self._drag_row_index = 0
         self.setAcceptDrops(True)
         #: 过滤到一条不剩（或本来就没关注）时顶上来的一句话，
         #: 免得列表区一片空白，让人以为列表坏了
@@ -149,6 +155,60 @@ class RoomListBox(QWidget):
     def _advance_row_animations(self, *, finish=False) -> None:
         return advance_row_animations(self, finish=finish)
 
+    def _reveal_range(self):
+        # Include a row beyond either edge so ordinary wheel steps are ready.
+        viewport = self.sidebar.scroll.viewport()
+        width, height = self.item_size()
+        offset, span, step = ((-self.x(), viewport.width(), width) if self.horizontal
+                              else (-self.y(), viewport.height(), height))
+        return offset - 2 * step, offset + span + step
+
+    def reveal_rows(self):
+        if not self._pending_rows:
+            return
+        low, high = self._reveal_range()
+        ready = [row for row, start in self._pending_rows.items() if low <= start <= high]
+        for row in ready:
+            self._reveal_row(row)
+
+    def _reveal_row(self, row):
+        del self._pending_rows[row]
+        row.thumb.show()
+        row.layout().activate()
+
+    def prepare_drag_rows(self):
+        # QWidget.render flushes pending resizes for every hidden thumbnail.
+        # Bound each idle turn by both row count and time on slower machines.
+        deadline = time.monotonic() + .006
+        if self._pending_rows:
+            for row in list(islice(self._pending_rows, 8)):
+                self._reveal_row(row)
+                if time.monotonic() >= deadline:
+                    break
+            return True
+
+        # Folded cards never enter _pending_rows. Prepare their pending resizes
+        # locally before the final render touches every sibling in the window.
+        rows = self.sidebar._items
+        if len(rows) <= 8 or self._drag_row_index >= len(rows):
+            return False
+        pixel = QPixmap(1, 1)
+        region = QRegion(QRect(0, 0, 1, 1))
+        for row in rows[self._drag_row_index:self._drag_row_index + 8]:
+            self._drag_row_index += 1
+            row.prepare_drag_resize(pixel, region)
+            if time.monotonic() >= deadline:
+                break
+        return True
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self.reveal_rows()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.reveal_rows()
+
     def hideEvent(self, event) -> None:
         self._advance_row_animations(finish=True)
         super().hideEvent(event)
@@ -183,6 +243,12 @@ class RoomListBox(QWidget):
                         pass
         # 不要在这里改 width：卡片宽度必须和侧栏内容宽度一致，
         # 差几个像素就会让头像和列表对不齐（自检里钉着这一条）
+        self._pending_rows.clear()
+        # A smart-folder copy renders its original, even if it is off screen.
+        sources = {card.original for card in order if isinstance(card, SmartFolderCard)}
+        for source in sources:
+            source.thumb.show()
+        low, high = self._reveal_range()
         run = 0
         for entry in order:
             if entry is None:
@@ -201,6 +267,17 @@ class RoomListBox(QWidget):
                                entry_width, entry_height)
                 move_animated = animate and (target.intersects(visible_rect)
                     or (not entering and not entry.isHidden() and entry.geometry().intersects(visible_rect)))
+            # Keep the row itself visible for drag, selection and hit testing.
+            # Once its content has appeared, leave it alone on later scrolls.
+            if (isinstance(entry, NavItem) and not entry.thumb.testAttribute(Qt.WA_WState_Created)
+                    and entry not in sources):
+                pending = not low <= run <= high
+                if pending and move_animated:
+                    start = entry.x() if horizontal else entry.y()
+                    pending = max(start, run) < low or min(start, run) > high
+                entry.thumb.setVisible(not pending)
+                if pending:
+                    self._pending_rows[entry] = run
             entry.setVisible(True)
             entry.resize(entry_width, entry_height)
             if horizontal:
@@ -332,7 +409,15 @@ class CarouselScroll(QScrollArea):
         super().__init__(parent)
         self.horizontal_only = False
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        box = self.widget()
+        if isinstance(box, RoomListBox):
+            box.reveal_rows()
+
     def wheelEvent(self, event) -> None:
+        if isinstance(self.widget(), RoomListBox):
+            startup_timing.scroll_event('wheel')
         if not self.horizontal_only:
             super().wheelEvent(event)
             return

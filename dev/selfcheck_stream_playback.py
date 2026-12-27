@@ -140,6 +140,37 @@ class StreamPlaybackTests(unittest.TestCase):
         self.assertTrue(TilePlayer.seek_cached(player, 22.))
         player.seek_to.assert_called_once_with(22.)
 
+    def test_resolution_snapshot_precedes_playing_callbacks_but_signal_follows_them(self):
+        from ddm.player import TilePlayer
+
+        def play(change=None, *, report=True):
+            order = []
+            props = {'time-pos': 1, 'vo-configured': True, 'video-params': {'w': 640, 'h': 360}}
+
+            def read(name, default=None):
+                if name == 'video-params':
+                    order.append(name)
+                return props.get(name, default)
+
+            player = TilePlayer(self.tile.video, self.host)
+            player._media = 'fixture'
+            player.play_session = 'first'
+            player.report_video_resolution = report
+            player._recover_decoder = lambda: False
+            player._prop = read
+            player.stateChanged.connect(order.append)
+            if change:
+                player.stateChanged.connect(lambda state: setattr(player, *change))
+            player.videoResolutionChanged.connect(order.append)
+            player._check()
+            return order
+
+        self.assertEqual(play(), ['video-params', 'playing', '640×360'])
+        self.assertEqual(play(report=False), ['playing'])
+        for change in (('_media', None), ('play_session', 'next'), ('report_video_resolution', False)):
+            with self.subTest(change=change):
+                self.assertEqual(play(change), ['video-params', 'playing'])
+
     def test_source_resolution_is_reported_only_to_the_active_tile(self):
         self.tile.room['room_id'] = 'm3u:preset:fixture'
         self.tile.quality_options = [{'qn': 0, 'desc': '源自适应'}]
@@ -255,6 +286,37 @@ class StreamPlaybackTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.stack.close()
 
+    def test_replacement_waits_for_old_output_without_blocking_or_restarting_stale_rooms(self):
+        from ddm.player import TilePlayer
+        host, tile = self.host, self.tile
+        host._replay_suppressed = {}
+        for action in ('replace', 'stop', 'close'):
+            with self.subTest(action=action), patch('ddm.player.QThreadPool') as pool:
+                player = host.players[tile] = TilePlayer(tile.video, host)
+                core = player.player = Mock()
+                host.stream_playback.stop_tile(tile, replacing=True)
+                self.assertTrue(player._released)
+                self.assertIsNone(player.player)
+                core.command.assert_not_called()
+                core.terminate.assert_not_called()
+                tile.room = dict(room_id='2002', live=True)
+                host.start_tile(tile)
+                host.stream_playback.stop_tile(tile)
+                tile.room = dict(room_id='3003', live=True)
+                host.start_tile(tile)
+                self.assertNotIn(tile, host._resolvers)
+                if action == 'stop':
+                    host.stream_playback.stop_tile(tile)
+                elif action == 'close':
+                    host._closing = True
+                pool.globalInstance.return_value.start.call_args.args[0]()
+                self.app.processEvents()
+                core.terminate.assert_called_once_with()
+                if action == 'replace':
+                    self.assertEqual(host._resolvers[tile].room_id, '3003')
+                    host.stream_playback.stop_tile(tile)
+                self.assertNotIn(tile, host._resolvers)
+
     def test_first_stream_uses_selected_resolution_and_manual_change_removes_pending(self):
         self.tile.room.update(_streamer_playback=True, _streamer_pending_height=1440)
         self.host.start_tile(self.tile)
@@ -353,6 +415,45 @@ class StreamPlaybackTests(unittest.TestCase):
             "from ddm.player import mpv; assert mpv is sys.modules['mpv']"],
             cwd=ROOT, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_audio_baseline_pending_never_blocks_playback_or_reads_a_dead_window(self):
+        playback = self.host.stream_playback
+        pending = self.host._audio_reload = Mock()
+        with patch('ddm.stream_playback.QThreadPool') as pool:
+            self.host._play_on(self.tile, 'fixture:first')
+            pool.globalInstance.return_value.start.assert_called_once()
+            query = pool.globalInstance.return_value.start.call_args.args[0]
+        self.host.players[self.tile].play.assert_called_once()
+        with patch('PySide6.QtMultimedia.QMediaDevices.defaultAudioOutput') as audio:
+            audio.return_value.id.return_value = b'first'
+            playback.check_audio_output_device()
+            audio.assert_not_called()
+            query()
+            audio.return_value.id.return_value = b'next'
+            playback.check_audio_output_device()
+            self.assertEqual(self.host._default_audio_output_id, b'first')
+            pending.check.assert_called_once_with(self.host, b'next')
+            self.host._closing = True
+            playback.check_audio_output_device()
+            self.assertEqual(audio.call_count, 2)
+
+    def test_audio_change_during_first_query_or_failed_query_forces_an_audit(self):
+        playback = self.host.stream_playback
+        reload = self.host._audio_reload = Mock()
+        with patch('ddm.stream_playback.QThreadPool') as pool, \
+                patch('PySide6.QtMultimedia.QMediaDevices.defaultAudioOutput') as audio:
+            for failed in (False, True):
+                playback._start_audio_monitor()
+                if not failed:
+                    self.host._audio_devices.audioOutputsChanged.emit()
+                audio.side_effect = OSError() if failed else None
+                audio.return_value.id.return_value = b'next'
+                pool.globalInstance.return_value.start.call_args.args[0]()
+                audio.side_effect = None
+                playback.check_audio_output_device()
+                self.assertIsNone(self.host._default_audio_output_id)
+                reload.check.assert_called_once_with(self.host, b'next')
+                reload.reset_mock()
 
     def test_audio_monitor_starts_once_at_first_accepted_stream(self):
         self.host._play_on(self.tile, 'fixture:stale', room_id='different')

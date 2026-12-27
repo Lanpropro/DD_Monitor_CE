@@ -19,10 +19,10 @@ from PySide6.QtWidgets import QApplication
 from ddm.single_instance import SingleInstance
 
 
-def child(root):
+def child(root, path=None):
     app = QApplication([])
     instance = SingleInstance(app, runtime_dir=root)
-    if not instance.start():
+    if not instance.start(path):
         print('secondary', flush=True)
         return 0
     with (Path(root) / 'owners.txt').open('a') as handle:
@@ -65,8 +65,8 @@ class SingleInstanceTests(unittest.TestCase):
         self.instances.append(instance)
         return instance
 
-    def spawn(self):
-        process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--claim', str(self.root)],
+    def spawn(self, *args):
+        process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--claim', str(self.root), *args],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                    encoding='utf-8', errors='replace')
         self.children.append(process)
@@ -77,6 +77,47 @@ class SingleInstanceTests(unittest.TestCase):
         while not condition() and time.monotonic() < deadline:
             QTest.qWait(20)
         self.assertTrue(condition(), 'Timed out waiting for instance fixture')
+
+    def test_file_launches_queue_until_ready_then_reuse_the_owner(self):
+        first = str(self.root / '模板 one.ddcut')
+        second = str(self.root / ('直播切片 & 100% ' * 12 + '.ddcut'))
+        owner = self.instance()
+        self.assertTrue(owner.start(first))
+        duplicate = self.spawn(second)
+        self.wait(lambda: duplicate.poll() is not None)
+        self.assertEqual(duplicate.returncode, 0, duplicate.communicate()[1])
+        opened = []
+        restore = Mock()
+        owner.set_restore(restore, opened.append)
+        self.assertEqual(opened, [first, second])
+        another = self.spawn(first)
+        self.wait(lambda: another.poll() is not None)
+        self.assertEqual(opened, [first, second, first])
+        self.assertFalse((self.root / 'owners.txt').exists())
+        self.assertTrue(self.instance().start(allow_multiple=True))
+        self.assertEqual(opened, [first, second, first])
+
+    def test_only_matching_plugin_receives_file(self):
+        from ddm.single_instance import open_document
+        window = Mock(_closing=False)
+        other = Mock(document_suffixes=('.other',))
+        editor = Mock(document_suffixes=('.ddcut',))
+        window.plugins.plugins = [other, editor]
+        path = self.root / '切片.DDCUT'
+        path.touch()
+        with patch('ddm.single_instance.QMessageBox.warning') as warning:
+            open_document(window, str(path))
+            editor.open_document.assert_called_once_with(path)
+            other.open_document.assert_not_called()
+            warning.assert_not_called()
+            open_document(window, str(self.root / '不存在.ddcut'))
+            unknown = path.with_suffix('.json')
+            unknown.touch()
+            open_document(window, str(unknown))
+            self.assertEqual(warning.call_count, 2)
+            window.plugins.plugins = []
+            open_document(window, str(path))
+            self.assertEqual(warning.call_count, 3)
 
     def test_repeated_launch_notifies_owner_and_exits(self):
         owner = self.instance()
@@ -238,5 +279,5 @@ class SingleInstanceTests(unittest.TestCase):
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--claim']:
-        raise SystemExit(child(sys.argv[2]))
+        raise SystemExit(child(*sys.argv[2:]))
     unittest.main()

@@ -27,6 +27,131 @@ from ddm.ui import SettingsSurface
 APP = QApplication.instance() or QApplication([])
 
 
+class GuideTests(unittest.TestCase):
+    def test_local_catalog_and_full_text_search(self):
+        from importlib.util import find_spec
+        from ddm.guide_content import articles, search_articles
+        from ddm.settings_guide import _ICONS
+        from ddm.settings_search import CATALOG
+        from ddm.shortcut_actions import DEFAULT_SHORTCUTS
+        catalog = articles()
+        self.assertEqual(len(_ICONS), 12)
+        self.assertEqual(set(a.category for a in catalog.values()), set(_ICONS))
+        self.assertEqual('follow-range' in catalog, find_spec('ddm.follow_activity') is not None)
+        for article in catalog.values():
+            self.assertTrue(article.title and article.body and article.summary)
+            self.assertFalse(set(article.related) - catalog.keys())
+            self.assertFalse(set(article.shortcuts) - DEFAULT_SHORTCUTS.keys())
+            if article.target:
+                page, section, label = article.target
+                self.assertIn(label, dict(CATALOG[page])[section].split('|'))
+        for query in ('加人', '目标文件夹', '关注 房间号', 'tianjia', 'tjdyg'):
+            self.assertIn(catalog['add-room'], search_articles(query, {}), query)
+        self.assertIn(catalog['fullscreen'], search_articles('Ctrl+K', {'focus': 'Ctrl+K'}))
+        self.assertIn('已禁用', ' '.join(catalog['fullscreen'].bindings({'focus': ''})))
+        self.assertEqual(search_articles('不存在的教程ZZ123', {}), [])
+
+    def open_guide(self):
+        from ddm.feature_marks import FeatureMarks
+        settings = dict(config.DEFAULT_SETTINGS, feature_marks=FeatureMarks(None, {}).snapshot())
+        dialog = SettingsDialog(settings, {'focus': 'Ctrl+K'}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.navigation.add_guide_entry(dialog)
+        dialog.resize(1200, 800)
+        dialog.show()
+        dialog.nav.setCurrentRow(PAGE_INDEX['guide'])
+        dialog.stack.finish_transition()
+        QTest.qWait(80)
+        return dialog, dialog.stack.currentWidget()
+
+    def test_browse_search_return_and_locate_without_editing(self):
+        from ddm.settings_guide import GuideEntry
+        from ddm.settings_search import _SettingHighlight
+        dialog, guide = self.open_guide()
+        original = dialog.settings()
+        self.assertEqual(len(guide.categories.buttons), 12)
+        self.assertEqual(guide.categories.columns, 3)
+        guide.categories.buttons[0].click()
+        self.assertEqual(guide.view, ('category', '快速入门'))
+        guide.detail.findChildren(GuideEntry)[0].click()
+        self.assertEqual(guide.view, ('article', 'add-room'))
+        guide.back.click()
+        self.assertEqual(guide.view, ('category', '快速入门'))
+        guide.search.setText('全屏观看')
+        guide.search.returnPressed.emit()
+        self.assertEqual(guide.view, ('article', 'fullscreen'))
+        self.assertIn('Ctrl+K', ' '.join(w.text() for w in guide.detail.findChildren(QLabel)))
+        related = next(b for b in guide.detail.findChildren(QPushButton)
+                       if b.objectName() == 'SettingsRelatedAction')
+        related.click()
+        self.assertEqual(guide.view, ('article', 'control-sound'))
+        guide.back.click()
+        jump = next(b for b in guide.detail.findChildren(QPushButton) if b.text() == '定位到设置')
+        jump.click()
+        QTest.qWait(100)
+        self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX['playback'])
+        page = dialog.stack.currentWidget()
+        glow = page.findChild(_SettingHighlight)
+        self.assertIsNotNone(glow)
+        self.assertTrue(glow.testAttribute(Qt.WA_TransparentForMouseEvents))
+        label = next(w for w in page.findChildren(QLabel) if w.text() == '全屏时独享声音')
+        self.assertTrue(glow.geometry().contains(label.geometry()))
+        self.assertEqual(dialog.settings(), original)
+        QTest.qWait(2600)
+        self.assertFalse(isValid(glow))
+        dialog.nav.setCurrentRow(PAGE_INDEX['guide'])
+        guide.back.click()
+        self.assertEqual(guide.search.text(), '全屏观看')
+        guide.search.setText('不存在的教程ZZ123')
+        self.assertEqual(guide.results, [])
+        guide.search.clear()
+        self.assertEqual(guide.view, ('home', ''))
+        dialog.resize(760, 850)
+        QTest.qWait(100)
+        self.assertEqual(guide.sections.columns, 1)
+        self.assertLess(guide.categories.columns, 3)
+        self.assertEqual(guide.scroll.horizontalScrollBar().maximum(), 0)
+
+    def test_article_reflects_shortcut_changes_after_navigation(self):
+        dialog, guide = self.open_guide()
+        guide._open('article', 'fullscreen')
+        dialog.nav.setCurrentRow(PAGE_INDEX['shortcuts'])
+        dialog.stack.finish_transition()
+        dialog.shortcut_page._row_toggles['focus'].setChecked(False)
+        dialog.nav.setCurrentRow(PAGE_INDEX['guide'])
+        dialog.stack.finish_transition()
+        QTest.qWait(80)
+        text = ' '.join(label.text() for label in guide.detail.findChildren(QLabel))
+        self.assertIn('已禁用', text)
+        self.assertNotIn('Ctrl+K', text)
+
+    def test_missing_articles_keep_tour_and_updates_available(self):
+        with patch('ddm.settings_guide.articles', return_value={}):
+            dialog, guide = self.open_guide()
+            self.assertFalse(guide.categories.buttons)
+            self.assertTrue(guide.actions['overview'].isVisible())
+            self.assertTrue(guide.version.isVisible())
+
+    def test_update_sync_and_global_search_into_marks(self):
+        dialog, guide = self.open_guide()
+        tag = guide.version.text()
+        dialog.set_guide_offer({'version': '98.6.0', 'notes': '- 新版演示内容'})
+        self.assertIn('98.6.0', guide.summary.text())
+        self.assertEqual(guide.version.text(), tag)
+        guide._open('release')
+        self.assertIn('新版演示内容', ' '.join(w.text() for w in guide.detail.findChildren(QLabel)))
+        dialog.set_guide_offer(None)
+        self.assertNotIn('新版演示内容', ' '.join(w.text() for w in guide.detail.findChildren(QLabel)))
+        dialog.navigationRequested.emit('guide', '功能标记', '重置已读')
+        QTest.qWait(80)
+        self.assertTrue(guide.mark_options.isVisible())
+        dialog.navigationRequested.emit('guide', '新手导览', '快速设置')
+        QTest.qWait(80)
+        self.assertTrue(guide.sections.isVisible())
+        self.assertFalse(guide.mark_options.isVisible())
+
+
 class FeatureMarkTests(unittest.TestCase):
     def test_read_scope_expiry_and_color_preferences(self):
         from ddm.feature_marks import FeatureMarks, PAGES, TYPES, LIFETIME, BATCH
@@ -100,13 +225,18 @@ class FeatureMarkTests(unittest.TestCase):
         self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX['guide'])
         self.assertNotIn('guide', marks.read)
         self.assertTrue(marks.dots(PAGES['general']))
-        recent = ' '.join(label.text() for label in dialog.stack.currentWidget().findChildren(QLabel))
-        for section in ('播放与声音', '画面墙', '关注与监控', '内部无边界', '外部无边界'):
-            self.assertIn(section, recent)
+        from ddm.guide_updates import current_release
+        tag, date, points, _ = current_release()
+        guide = dialog.stack.currentWidget()
+        self.assertIn(tag, guide.version.text())
+        self.assertIn(date, guide.version.text())
+        if points:
+            self.assertEqual(guide.summary.text(), points[0])
         actions = {b.text(): b for b in dialog.stack.currentWidget().findChildren(QPushButton)}
         self.assertTrue({'继续上次', '从头观看', '快速设置'} <= set(actions))
         from ddm.ui import ToggleSwitch
-        guide = dialog.stack.currentWidget()
+        actions['功能标记'].click()
+        self.assertTrue(guide.mark_options.isVisible())
         switch = guide.findChildren(ToggleSwitch)[0]
         switch.click()
         self.assertIn('new', marks.hidden)
@@ -361,7 +491,7 @@ class SettingsNavigationTests(unittest.TestCase):
         self.assertTrue(self.navigation.collapsed)
 
     def test_category_links_search_and_audio_edits(self):
-        from ddm.settings_navigation import LINKS
+        from ddm.settings_navigation import LINKS, SettingsLinkButton
         from ddm.ui import ActionButton
         dialog = self.dialog
         dialog.auto_save.start()
@@ -373,6 +503,7 @@ class SettingsNavigationTests(unittest.TestCase):
                 page = dialog.general_page if source == 'general' else dialog.stack.currentWidget()
                 section = page.sections.section(card)
                 button = section.findChild(ActionButton, 'SettingsRelatedAction')
+                self.assertIsInstance(button, SettingsLinkButton)
                 title = next(item for item in section.findChildren(QLabel) if item.buddy() is button)
                 action = '管理菜单' if destination == 'tray' else '前往' + dialog.PAGES[PAGE_INDEX[destination]][1]
                 self.assertEqual(title.text(), caption)
@@ -390,6 +521,7 @@ class SettingsNavigationTests(unittest.TestCase):
                     self.assertEqual(button.geometry().right(), divider.geometry().right())
                     self.assertTrue(section.rect().contains(button.geometry()))
                     self.assertGreaterEqual(button.width(), button.sizeHint().width())
+                    self.assertGreaterEqual(button.width() - button.fontMetrics().horizontalAdvance(action), 56)
                 button.click()
                 APP.processEvents()
                 self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX[destination])
@@ -427,6 +559,8 @@ class SettingsNavigationTests(unittest.TestCase):
             self.assertEqual(search.results.rowCount(), 1)
             self.assertIn('数据与存储 › 设置与关注备份', search.results.item(0).text())
         self.assertFalse(self.dialog._loaded_pages)
+        search.setText('剪贴板')
+        self.assertIn('常规 › 直播快照', search.results.item(0).text())
         search.setText('截图保存目录')
         self.assertEqual(search.results.rowCount(), 1)
         self.assertIn('数据与存储 › 直播快照', search.results.item(0).text())
@@ -685,6 +819,31 @@ class SettingsNavigationTests(unittest.TestCase):
             self.assertTrue(card.live_notice.isChecked())
             card.live_notice.click()
             self.assertNotIn('windows_live_notice', dialog.settings()['streamer_defaults']['1001'])
+
+    def test_streamer_auto_cache_minutes(self):
+        settings = dict(config.DEFAULT_SETTINGS, streamer_defaults={'1001': dict(name='主播', monitor_live=True)})
+        dialog = SettingsDialog(settings, {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        dialog.nav.setCurrentRow(PAGE_INDEX['streamer_defaults'])
+        page = dialog.stack.currentWidget()
+        card = page.cards[('1001',)]
+        self.assertEqual(card.auto_cache.currentData(), 'off')
+        card.auto_cache.setCurrentIndex(card.auto_cache.findData('history'))
+        card.history_minutes.setValue(4)
+        card.auto_cache.setCurrentIndex(card.auto_cache.findData('both'))
+        card.instant_minutes.setValue(9)
+        self.assertEqual(card.history_minutes.value(), 9)
+        self.assertFalse(card.history_minutes.isEnabled())
+        saved = dialog.settings()
+        reopened = type(page)(saved, {})
+        self.addCleanup(reopened.deleteLater)
+        card = reopened.cards[('1001',)]
+        self.assertEqual(card.history_minutes.value(), 9)
+        card.instant_minutes.setValue(0)
+        self.assertEqual(card.history_minutes.value(), 0)
+        card.auto_cache.setCurrentIndex(card.auto_cache.findData('history'))
+        self.assertEqual(card.history_minutes.value(), 4)
+        self.assertTrue(card.history_minutes.isEnabled())
 
     def test_streamer_monitor_pause_preserves_both_notification_and_recording_preferences(self):
         rows = {'1001': {'name': '主播', 'auto_record': True, 'windows_live_notice': True,
@@ -961,13 +1120,14 @@ class SettingsNavigationTests(unittest.TestCase):
         header = page.scroll.widget().layout().itemAt(0).layout()
         self.assertEqual([header.itemAt(i).widget().text() for i in range(header.count())], ['关注与监控'])
         self.assertEqual(page.merge.toolTip(), '未选头像时编辑整组，选中后单独编辑。')
-        self.assertEqual(card.monitor_live.toolTip(), '关闭后暂停 Windows 开播通知及后续自动录制，保留设置。')
+        self.assertEqual(card.monitor_live.toolTip(), '关闭后暂停 Windows 开播通知、自动缓存及后续自动录制，保留设置。')
         self.assertEqual(card.windows_notice.toolTip(), '自动开录、确认下播或计划结束时通知。')
         self.assertEqual(card.windows_notice.accessibleDescription(), card.windows_notice.toolTip())
         card.toggle.click()
         left, right = card.details.section('playback'), card.details.section('capture')
         strategy = card.auto_record.parentWidget()
-        capture_fields = (strategy, card.recording, card.auto_record_mode, card.windows_notice)
+        capture_fields = (strategy, card.recording, card.auto_record_mode, card.windows_notice,
+                          card.auto_cache, card.instant_minutes.parentWidget(), card.history_minutes.parentWidget())
         for size, columns in (((1040, 700), 2), ((480, 760), 1)):
             page.resize(*size)
             # Resizing the outer scroll area and switching the column layout

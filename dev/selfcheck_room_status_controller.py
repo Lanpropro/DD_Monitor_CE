@@ -289,6 +289,16 @@ class RoomStatusTests(unittest.TestCase):
         self.assertEqual(len(Poller.instances), 1)
         host.sidebar.set_refreshing.assert_not_called()
 
+    def test_closing_discards_queued_poll_results(self):
+        tile = Mock(room={'room_id': '1001'})
+        host = Host(tiles=[tile])
+        host._closing = True
+        host.room_status.apply_stats({'1001': {'online_text': '123'}})
+        host.room_status.apply_status({'1001': {'live': True}})
+        host.room_status.status_failed('timeout')
+        tile.set_watched.assert_not_called()
+        host.sidebar.count_label.setText.assert_not_called()
+
     def test_destroyed_worker_reference_is_replaced(self):
         host = Host([{'room_id': '1001'}])
         deleted = Mock()

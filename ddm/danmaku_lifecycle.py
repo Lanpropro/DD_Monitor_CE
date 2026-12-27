@@ -4,6 +4,7 @@ from html import escape
 
 from PySide6.QtCore import QObject, QTimer
 
+from . import danmaku_focus
 from .danmaku_filter import event_blocked, platform_name, text_blocked
 from . import bili
 from .danmaku import DanmakuClient, DanmakuEvents
@@ -11,6 +12,12 @@ from . import config as config_module
 from . import plugins as plugin_api
 from .danmaku_sources import is_live_danmaku_source
 from .super_chat_model import SuperChatStore, sc_duration_overrides
+
+
+_VIDEO_SLIDERS = {
+    'video_danmaku_area', 'video_danmaku_size', 'video_danmaku_speed',
+    'video_danmaku_opacity', 'video_danmaku_outline_width',
+}
 
 
 class DanmakuLifecycle:
@@ -105,6 +112,7 @@ class DanmakuLifecycle:
             panel.super_chat_drawer.set_room(room_id)
             source_name = room.get('uname') if panel in pip_targets else None
             extra = mixed.get(panel, ())
+            panel.focus_drawer.set_sources((room_id, *extra))
             picker = getattr(panel, 'source_picker', None)
             preserve_history = (previous != room_id and room_id and picker is not None
                                 and {room_id, *extra} <= picker.mix.rooms.keys())
@@ -291,6 +299,7 @@ class DanmakuLifecycle:
         panel.set_font_slider_visible(host.settings.get('danmaku_font_slider_visible') is True)
         panel.set_max_blocks(int(host.settings.get('danmaku_max_blocks') or 3000))
         panel.apply_super_chat_settings(host.settings)
+        panel.focus_drawer.configure(host.settings.get(danmaku_focus.SETTING))
         panel.fontSizeChanged.connect(host._on_danmaku_font_size)
         drawer = panel.super_chat_drawer
         drawer.modeChanged.connect(lambda opened: self._on_sc_drawer_mode(drawer, opened))
@@ -374,7 +383,13 @@ class DanmakuLifecycle:
     def on_video_danmaku_settings_changed(self, values: dict) -> None:
         host = self.host
         host.settings.update(values)
-        host.apply_danmaku_settings()
+        # Independent edits are already applied by the tile and emit an empty
+        # patch for persistence. Video sliders never affect panel history.
+        if values and values.keys() <= _VIDEO_SLIDERS:
+            for tile in self._video_tiles():
+                tile.apply_video_danmaku_settings(host.settings)
+        elif values:
+            host.apply_danmaku_settings()
         host._save_timer.start()
 
     def apply_danmaku_settings(self) -> None:
@@ -394,6 +409,7 @@ class DanmakuLifecycle:
             panel.set_font_slider_visible(show_font_slider)
             panel.set_max_blocks(int(host.settings.get("danmaku_max_blocks") or 3000))
             panel.apply_super_chat_settings(host.settings)
+            panel.focus_drawer.configure(host.settings.get(danmaku_focus.SETTING))
         for tile in self._video_tiles():
             tile.apply_video_danmaku_settings(host.settings)
         durations = sc_duration_overrides(host.settings.get('super_chat_duration_overrides'))

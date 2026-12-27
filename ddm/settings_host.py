@@ -53,6 +53,45 @@ class SettingsHost(QObject):
         self.timer.timeout.connect(self.sync)
         self.timer.start()
 
+    def _prepare_surface(self):
+        if self.stack.windowHandle() is not None:
+            return
+        self.stack.setProperty('embeddedSettings', True)
+        self.stack.setProperty('settingsGlassContent', True)
+        from .theme import refresh_theme_properties
+        refresh_theme_properties(self.stack)
+        self.stack.layout().setSizeConstraint(QLayout.SetNoConstraint)
+        self.stack.setMinimumSize(0, 0)
+        self.stack.setAttribute(Qt.WA_TranslucentBackground)
+        self.stack.setParent(None, Qt.FramelessWindowHint)
+        self.stack.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.stack.style().polish(self.stack)
+        windows = QApplication.platformName() == 'windows'
+        if windows:
+            # Select Qt's composited backing store before creating the HWND.
+            # Its raster flush also moves a layered child on scaled monitors.
+            from PySide6.QtWidgets import QRhiWidget
+            compositor = QRhiWidget(self.stack)
+            compositor.setFixedSize(0, 0)
+            compositor.hide()
+        self.stack.winId()
+
+    def _prepare_after_paint(self):
+        if not self.timer.isActive() or self.embedded:
+            return
+        self._prepare_surface()
+        QTimer.singleShot(0, self, self._prepare_appearance)
+
+    def _prepare_appearance(self):
+        if not self.timer.isActive() or self.embedded:
+            return
+        # Keep the hidden editor out of settings collection and autosave until visited.
+        index = PAGE_INDEX['appearance']
+        page = self.dialog._page_factories[index]()
+        page.setParent(self.stack)
+        page.hide()
+        self.dialog._page_factories[index] = lambda: page
+
     def _auto_status(self, state, error):
         self.client._send({'kind': 'auto-status', 'state': state, 'error': error})
 
@@ -76,6 +115,7 @@ class SettingsHost(QObject):
     def handle(self, message):
         kind = message['kind']
         if kind == 'host-general':
+            QTimer.singleShot(0, self, self._prepare_after_paint)
             master = self.dialog.general_page._checks['sidebar_platform_logos'].isChecked()
             self.client._send({'kind': 'host-general-controls', 'controls': [
                 {'name': name, 'label': check.text(), 'checked': check.isChecked() and
@@ -84,25 +124,8 @@ class SettingsHost(QObject):
         elif kind == 'host-page':
             self.pending_search = None
             if not self.embedded:
-                self.stack.setProperty('embeddedSettings', True)
-                self.stack.setProperty('settingsGlassContent', True)
-                from .theme import refresh_theme_properties
-                refresh_theme_properties(self.stack)
-                self.stack.layout().setSizeConstraint(QLayout.SetNoConstraint)
-                self.stack.setMinimumSize(0, 0)
-                self.stack.setAttribute(Qt.WA_TranslucentBackground)
-                self.stack.setParent(None, Qt.FramelessWindowHint)
-                self.stack.setAttribute(Qt.WA_ShowWithoutActivating)
-                self.stack.style().polish(self.stack)
+                self._prepare_surface()
                 windows = QApplication.platformName() == 'windows'
-                if windows:
-                    # Select Qt's composited backing store before creating the HWND.
-                    # Its raster flush also moves a layered child on scaled monitors.
-                    from PySide6.QtWidgets import QRhiWidget
-                    compositor = QRhiWidget(self.stack)
-                    compositor.setFixedSize(0, 0)
-                    compositor.hide()
-                self.stack.winId()
                 # Establish Qt's parent before the worker embeds the HWND, so
                 # layered repaints use child coordinates from the first frame.
                 self.embedded_parent = QWindow.fromWinId(message['parent_hwnd'])
@@ -213,7 +236,10 @@ class SettingsHost(QObject):
     def sync(self):
         context = host_layout_context(self.window)
         self.stack.setProperty('settings_portrait', context['portrait'])
+        offer = self.window._available_update or {}
         state = {'kind': 'host-state', 'values': self.values(), **context,
+                 'guide_offer': {key: offer[key] for key in
+                                 ('version', 'release_tag', 'revision', 'published_at', 'notes') if key in offer},
                  'material_background': self.stack.property('settings_backdrop_path') or '',
                  'save_enabled': self.dialog.confirm_button.isEnabled(),
                  'action_visible': not self.dialog.confirm_button.isHidden(),

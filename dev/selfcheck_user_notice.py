@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from threading import Thread
 from unittest.mock import patch
 
 os.environ["DDM_NO_SAVE"] = "1"
@@ -115,6 +116,16 @@ def main():
             patch.object(app_module.TilePlayer, "backend_version", return_value="test"):
         os.environ.pop("DDM_NO_SAVE", None)
         with ExitStack() as startup:
+            warmups = []
+            start = Thread.start
+
+            def record_start(worker):
+                if worker.name == "pinyin-warmup":
+                    warmups.append(worker.name)
+                    return
+                return start(worker)
+
+            startup.enter_context(patch.object(Thread, "start", record_start))
             startup.enter_context(patch("ddm.feature_mark_ui.install"))
             startup.enter_context(patch("ddm.windows_exe_icons.launch_sync"))
             startup.enter_context(patch("ddm.state_backup.restore_pending", side_effect=lambda path, state: state))
@@ -130,8 +141,13 @@ def main():
         window.assert_called_once()
         window.return_value.show_initial_maximized.assert_called_once()
         start_cleanup.assert_called_once_with(config.REPO)
-        welcome, announce = app_module.QTimer.singleShot.call_args_list
         host = window.return_value
+        # Only the callbacks bound to this startup window belong to this assertion.
+        assert not warmups, 'Do not load search dictionaries during main window startup'
+        welcome, announce = [
+            call for call in app_module.QTimer.singleShot.call_args_list
+            if len(call.args) == 3 and call.args[1] is host
+        ]
         assert welcome.args == (0, host, host.open_guide)
         assert announce.args[:2] == (0, host)
         check = host.notice_control.check_official_announcement

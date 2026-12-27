@@ -16,13 +16,12 @@ class SidebarSelection:
 
     def set_select_mode(self, enabled: bool) -> None:
         host = self.host
+        if not enabled and host.range_drawer is not None:
+            host.range_drawer.dismiss(animate=False)
         host.select_mode = enabled
         if enabled:
             host.clear_sort_selection()
         host.batch_button.setChecked(enabled)
-        if enabled and host.filter_text:
-            # 进多选就把搜索清掉：藏起来的条目也还在「已选」里，批量删太危险
-            host.search.clear()
         # 竖屏时 batch_bar 被借到横栏第一行里（见 _adopt_bar_row），
         # 露不露由 _sync_top_mode 统一决定，这里只管横屏那一列。
         if host.side != "top":
@@ -37,16 +36,39 @@ class SidebarSelection:
 
     def update_batch_label(self) -> None:
         host = self.host
-        count = sum(1 for item in host._items if item.is_checked())
+        count = sum(1 for item in host._items if not item.filtered_out and item.is_checked())
         host.batch_label.setText(f"已选 {count} 个")
+        host.batch_label.setToolTip("仅统计当前显示的勾选，移除时跳过隐藏项")
+        host.delete_button.setEnabled(count > 0)
         host._sync_sort_selection()
+
+    def select_ids(self, room_ids, *, invert=False):
+        if invert:
+            room_ids = set(self.selected_sort_ids()) ^ room_ids
+        for item in self.host._items:
+            item.check.setChecked(not item.filtered_out and str(item.room['room_id']) in room_ids)
+        self.update_batch_label()
+
+    def toggle_range(self, checked):
+        from .follow_cleanup_ui import SelectionRange
+        host = self.host
+        if checked:
+            if host.range_drawer is None:
+                host.range_drawer = SelectionRange(host)
+            host.range_drawer.open()
+        elif host.range_drawer is not None:
+            host.range_drawer.dismiss()
+
+    def add_undo_action(self, menu):
+        if self.host.undo_follow_removal:
+            menu.addSeparator()
+            menu.addAction('撤销上次移除', self.host.undo_follow_removal)
 
     def emit_delete(self) -> None:
         host = self.host
-        chosen = [item.room for item in host._items if item.is_checked()]
+        chosen = [item.room for item in host.visible_items() if item.is_checked()]
         if chosen:
             host.deleteRequested.emit(chosen)
-        host.set_select_mode(False)
 
     def selected_sort_ids(self) -> list[str]:
         host = self.host

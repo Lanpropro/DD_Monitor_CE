@@ -47,6 +47,60 @@ class SidebarPresentationTests(unittest.TestCase):
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
         self.stack.close()
 
+    def test_initial_rows_reveal_on_scroll_resize_and_filter_without_losing_positions(self):
+        rooms = [dict(room_id=str(1000 + i), uname=f'Fixture{i}') for i in range(96)]
+        bar = module.Sidebar(rooms, auto_compact=False)
+        self.addCleanup(bar.deleteLater)
+        self.addCleanup(bar.close)
+        bar.resize(300, 610)
+        bar.show()
+        self.app.processEvents()
+        rows = bar.visible_items()
+        self.assertEqual(len(rows), len(rooms))
+        self.assertTrue(rows[0].isVisible())
+        self.assertTrue(all(row.isVisible() for row in rows))
+        self.assertFalse(rows[-1].thumb.isVisible())
+        self.assertFalse(rows[-1].filtered_out)
+        self.assertGreater(rows[-1].y(), bar.height())
+        viewport = bar.scroll.viewport()
+
+        def check_view():
+            rect = QRect(bar.list_box.mapFrom(viewport, QPoint()), viewport.size())
+            visible = [row for row in bar.visible_items() if row.geometry().intersects(rect)]
+            self.assertTrue(visible)
+            for row in visible:
+                self.assertTrue(row.isVisible())
+                self.assertTrue(row.thumb.isVisible())
+
+        scroll = bar.scroll.verticalScrollBar()
+        for target in (scroll.maximum(), scroll.maximum() // 2, 0):
+            scroll.setValue(target)
+            check_view()
+        self.assertTrue(rows[-1].thumb.isVisible())
+        bar.resize(300, 1150)
+        self.app.processEvents()
+        check_view()
+        bar.apply_filter('Fixture72')
+        self.app.processEvents()
+        self.assertEqual(bar.visible_items(), [rows[72]])
+        check_view()
+        bar.apply_filter('')
+        self.app.processEvents()
+        self.assertEqual(bar.visible_items(), rows)
+        check_view()
+        bar.set_card_mode(False)
+        bar.set_side('top')
+        bar.resize(1200, 240)
+        self.app.processEvents()
+        horizontal = bar.scroll.horizontalScrollBar()
+        self.assertGreater(horizontal.maximum(), 0)
+        horizontal.setValue(horizontal.maximum() * 3 // 4)
+        check_view()
+        bar.set_side('left')
+        bar.resize(300, 680)
+        self.app.processEvents()
+        check_view()
+
     def test_reselecting_a_room_only_repolishes_cards_whose_selection_changes(self):
         self.sidebar.add_room({'room_id': 'fixture:2', 'uname': 'Second'})
         first, second = self.sidebar.items()
@@ -199,6 +253,49 @@ class SidebarPresentationTests(unittest.TestCase):
         self.assertEqual(avatar.recording_state, '')
         self.assertEqual(new.thumb.face.recording_state, '')
 
+    def test_youtube_status_distinguishes_premiere_and_live_without_restarting_playback(self):
+        rid = 'youtube:UC' + 'a' * 22
+        item = self.sidebar._append_item(dict(room_id=rid, platform='youtube', live=False, live_known=False))
+        tile = Mock(room=dict(item.room, live=True, live_known=True))
+        host = SimpleNamespace(sidebar=self.sidebar, wall=SimpleNamespace(tiles=[]),
+                               hover_preview=SimpleNamespace(_room_id=lambda: None),
+                               _sync_replay_scope=Mock(), sync_danmaku=Mock(), _load_room_banners=Mock(),
+                               _startup_status_complete=False, _save_timer=Mock())
+        status = RoomStatus(host)
+
+        def check(label, subtitle=None):
+            self.assertEqual(item.badge.text(), label)
+            self.assertEqual(item.sub._full_text, subtitle or label)
+
+        check('待刷新')
+        status.apply_status({rid: dict(live=False, live_known=False, title='')})
+        check('待刷新')
+        status.apply_status({rid: dict(live=True, is_premiere=True, title='首映标题')})
+        check('首映中', '首映标题')
+        host.wall.tiles = [tile]
+        host.sync_danmaku.reset_mock()
+        status.apply_status({rid: dict(live=True, is_premiere=True, title='', viewers='')})
+        check('首映中')
+        self.assertTrue(tile.room.get('is_premiere'))
+        status.apply_status({rid: dict(live=True, title='', viewers='')})
+        check('直播中')
+        self.assertFalse(item.room.get('is_premiere'))
+        self.assertFalse(tile.room.get('is_premiere'))
+        host.sync_danmaku.assert_not_called()
+        host.wall.tiles = []
+        status.apply_status({rid: dict(live=False, title='', is_premiere=True)})
+        check('未开播')
+        status.apply_status({rid: dict(live=False, live_known=False, title='')})
+        check('待刷新')
+        host._save_timer.start.assert_called_once_with()
+
+    def test_imported_premiere_label_is_limited_to_current_youtube_broadcasts(self):
+        for rid, live, label in (('youtube:1', True, '首映中'), ('youtube:2', False, '未开播'),
+                                 ('twitch:3', True, '直播中')):
+            item = self.sidebar._append_item(dict(room_id=rid, live=live, live_known=True, is_premiere=True))
+            self.assertEqual(item.badge.text(), label)
+            self.assertEqual(item.sub._full_text, label)
+
     def test_offline_refresh_preserves_portrait_follow_collapse(self):
         sidebar = self.sidebar
         room, = sidebar.items()
@@ -208,11 +305,12 @@ class SidebarPresentationTests(unittest.TestCase):
         self.assertTrue(sidebar.collapsed)
         self.assertTrue(sidebar.scroll.isHidden())
         self.assertFalse(sidebar._head_scroll.isHidden())
-        host = SimpleNamespace(sidebar=sidebar, wall=SimpleNamespace(tiles=[]),
+        host = SimpleNamespace(sidebar=sidebar, wall=SimpleNamespace(tiles=[]), _save_timer=Mock(),
                                hover_preview=SimpleNamespace(_room_id=lambda: None),
                                _sync_replay_scope=Mock(), sync_danmaku=Mock(), _load_room_banners=Mock())
 
         RoomStatus(host).apply_status({'fixture:1': {'live': False, 'title': ''}})
+        host._save_timer.start.assert_called_once_with()
 
         self.assertFalse(room.room['live'])
         self.assertTrue(sidebar.collapsed)

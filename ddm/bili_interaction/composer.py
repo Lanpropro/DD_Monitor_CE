@@ -166,6 +166,7 @@ class DanmakuComposer(QWidget):
         self.gift_button.clicked.connect(self.open_gifts)
         row.addWidget(self.gift_button)
         self.send_button = QPushButton("发送")
+        self.send_button.setProperty('textActionKind', 'primary')
         self.send_button.setFixedSize(44, self.HEIGHT)
         self.send_button.clicked.connect(self.send_text)
         row.addWidget(self.send_button)

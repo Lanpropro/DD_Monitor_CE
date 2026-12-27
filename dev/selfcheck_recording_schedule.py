@@ -176,6 +176,20 @@ class RecordingScheduleTests(unittest.TestCase):
         self.auto.tick(now=at(28, 2, 30))
         self.assertFalse(self.recorder.sessions)
 
+    def test_rebroadcast_waits_for_previous_stop_without_losing_start(self):
+        self.auto.apply_status({'1001': {'live': True, 'live_start_ts': 10}}, now=at(27, 23))
+        first, = self.recorder.started
+        self.recorder.sessions[first].stopping = True
+        with patch.object(self.recorder, 'stop'):
+            self.auto.apply_status({'1001': {'live': False}}, now=at(27, 23, 1))
+        live = {'1001': {'live': True, 'live_start_ts': 20}}
+        self.auto.apply_status(live, now=at(27, 23, 2))
+        self.assertEqual(len(self.recorder.started), 1)
+        self.recorder.sessions.pop(first)
+        self.auto.apply_status(live, now=at(27, 23, 3))
+        self.auto.apply_status(live, now=at(27, 23, 4))
+        self.assertEqual(len(self.recorder.started), 2)
+
     def test_folder_plan_migrates_to_room_cards_without_replacing_overrides(self):
         plan = ((4, 1380, 60),)
         folders = [{'id': 'event', 'name': '赛事', 'rooms': ['1', '2', '3', '4', 'fixture:6'],

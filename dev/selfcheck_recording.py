@@ -176,6 +176,10 @@ def check_live_flv_timestamps(ffmpeg):
         try:
             url = f'http://127.0.0.1:{server.server_port}/stream.FLV?token=fixture'
             fixed = input_args(url, {})
+            background = input_args(url, {}, reconnect=False)
+            assert '-reconnect' not in background and '-reconnect' in fixed
+            assert int(background[background.index('-rw_timeout') + 1]) == 8_000_000
+            assert '-rw_timeout' not in input_args('capture.mp4', {})
             position = fixed.index('live_flv')
             old = fixed[:position - 1] + fixed[position + 1:]
             durations = []
@@ -275,7 +279,7 @@ def check_background_recording(app, root, source, *, offline):
     recorder.backgroundTransition.connect(lambda event, room: transitions.append((event, room['room_id'])))
     recorder.changed.connect(lambda source: activity.append(any(
         session.started_at and not session.stopping for session in recorder.sessions.values())))
-    with patch('ddm.recording.input_args', side_effect=lambda url, headers: ['-re', *input_args(url, headers)]), \
+    with patch('ddm.recording.input_args', side_effect=lambda url, headers, **kw: ['-re', *input_args(url, headers, **kw)]), \
             patch.object(recorder, '_export', wraps=recorder._export) as export:
         try:
             status = {'fixture:1001': {'live': True, 'uid': '123', 'face': 'https://fixture.invalid/avatar.jpg'}}
@@ -490,8 +494,8 @@ def check_replay_indicator(app):
         for mode in ('dark', 'light'):
             theme.apply(mode)
             app.setStyleSheet(theme.qss())
-            for width in (26, 64):
-                button = RecordingButton('●' if width == 26 else '● REC')
+            for width in (36, 64):
+                button = RecordingButton('IR' if width == 36 else '● IR')
                 button.setObjectName('TileCtrl')
                 button.setProperty('tileButton', True)
                 button.setProperty('replayOnly', True)
@@ -514,7 +518,7 @@ def main():
     app = QApplication(sys.argv)
     check_replay_indicator(app)
     if '--indicator-only' in sys.argv:
-        print('PASS: blue REC indicator in both themes and button widths')
+        print('PASS: blue IR indicator in both themes and button widths')
         return
     check_chzzk_recording_input()
     check_recording_source_isolation()
@@ -883,7 +887,17 @@ def main():
         app.processEvents()
         tile = window.wall.tiles[0]
         window.settings.update(dict(settings, recording_lock_quality=False, recording_replay_storage="disk"))
-        assert tile.recording_button.text() == "● 录制"
+        def choose_capture(index, expected):
+            tile.recording_button.click()
+            menu = app.activePopupWidget()
+            assert menu is not None
+            action = menu.actions()[index]
+            assert action.text() == expected, action.text()
+            menu.hide()
+            action.trigger()
+
+        assert "● REC" in tile.recording_button.text()
+        assert not tile.recording_button.property('recording')
         assert tile.volume_label.x() < tile.status_label.x() < tile.recording_button.x(), \
             "音量控件应在底栏左侧，录制按钮在右侧"
         tile.room["live"] = True
@@ -895,11 +909,12 @@ def main():
         with patch('ddm.recording.SEGMENT_SECONDS', 30), patch(
                 'ddm.recording.input_args', side_effect=lambda url, _headers:
                 ['-re', '-stream_loop', '-1', '-i', url]):
-            window._start_replay(tile)
+            choose_capture(1, '开启即时回放')
         cached_session = window.recorder.sessions[tile]
         cached_process = cached_session.process
         assert cached_session.manual_replay and not cached_session.recording
-        assert tile.recording_button.text() == '● REC'
+        assert '● IR' in tile.recording_button.text()
+        assert tile.save_clip_button.isVisible()
         assert tile.recording_button.property('replayOnly') is True
         assert '即时回放' in tile.recording_button.accessibleName()
         assert tile.quality == before_quality and tile not in window._pending_capture
@@ -938,12 +953,13 @@ def main():
         assert not cached_session.recording_started_at
         promotion_time = replay_started_at + 1
         with patch('ddm.recording.time.monotonic', return_value=promotion_time):
-            tile.recording_button.click()
+            choose_capture(0, '开始录制')
         assert tile in window.recorder.sessions
         assert window.recorder.sessions[tile] is cached_session
         assert cached_session.process is cached_process, "转为录制应复用回放进程和已有缓存"
         assert cached_session.recording_started_at == cached_session.output_started_at == promotion_time
-        assert tile.recording_button.text() == "● REC"
+        assert "● REC" in tile.recording_button.text()
+        assert tile.save_clip_button.isVisible()
         assert tile.recording_button.property('replayOnly') is False
         assert tile.recording_button.property("recording") is True
         assert tile.recording_time.text(), "Recording status signal must update the duration label"
@@ -951,11 +967,60 @@ def main():
         labels = [label for label, _callback in tile.plugin_actions]
         assert any("停止录制" in label for label in labels)
         assert any("保存最近" in label for label in labels)
+        window.settings['recording_replay_save_on_stop'] = False
+        with patch.object(window.recorder, 'save_replay') as save:
+            tile.save_clip_button.click()
+            tile.save_clip_button.click()
+            assert save.call_count == 2
+            choose_capture(1, '关闭即时回放')
+            assert save.call_count == 2 and tile.save_clip_button.isHidden()
+            assert cached_session.recording and not cached_session.stopping
+            assert cached_session.process is cached_process
+            choose_capture(1, '开启即时回放')
+            assert tile.save_clip_button.isVisible()
+        window.settings['recording_replay_save_on_stop'] = True
         window._offline_tile(tile)
         assert until(app, lambda: tile not in window.recorder.sessions and
                      not window.recorder.exports)
         assert tile.recording_button.property("recording") is False
         assert not tile.recording_time.text(), "Stopping must clear the duration label"
+        # A replay started before recording must survive stopping the full recording.
+        tile.room["live"] = True
+        tile.stream_url = str(source)
+        window.settings["recording_lock_quality"] = False
+        with patch('ddm.recording.SEGMENT_SECONDS', 1), patch(
+                'ddm.recording.input_args', side_effect=lambda url, _headers:
+                ['-re', '-stream_loop', '-1', '-i', url]):
+            choose_capture(1, '开启即时回放')
+            choose_capture(0, '开始录制')
+            session = window.recorder.sessions[tile]
+            assert until(app, lambda: bool(session.finished_parts()), 8)
+            choose_capture(0, '停止录制')
+            assert until(app, lambda: not session.recording and not window.recorder.exports)
+            assert window.recorder.sessions[tile] is session and session.replay_parts
+            assert tile.save_clip_button.isVisible() and "IR" in tile.recording_button.text()
+            before = set((root / 'out' / 'replays').glob('格子录制*.mp4'))
+            window.settings['recording_replay_save_on_stop'] = False
+            tile.save_clip_button.click()
+            assert until(app, lambda: not window.recorder.exports)
+            choose_capture(1, '关闭即时回放')
+            assert until(app, lambda: tile not in window.recorder.sessions and not window.recorder.exports)
+            assert len(set((root / 'out' / 'replays').glob('格子录制*.mp4')) - before) == 1
+            window.settings['recording_replay_save_on_stop'] = True
+
+            # Auto replay can be stopped even before the first segment seals.
+            before = set((root / 'out' / 'replays').glob('格子录制*.mp4'))
+            choose_capture(0, '开始录制')
+            session = window.recorder.sessions[tile]
+            process = session.process
+            assert tile.save_clip_button.isVisible()
+            choose_capture(1, '关闭即时回放')
+            assert session.save_on_seal and tile.save_clip_button.isHidden()
+            assert until(app, lambda: not session.save_on_seal and not window.recorder.exports, 8)
+            assert session.process is process and process.poll() is None
+            choose_capture(0, '停止录制')
+            assert until(app, lambda: tile not in window.recorder.sessions and not window.recorder.exports)
+            assert len(set((root / 'out' / 'replays').glob('格子录制*.mp4')) - before) == 1
         hidden = window.wall.tiles[1]
         hidden.set_room({"uname": "隐藏格子", "room_id": "60007", "live": False})
         hidden.room["live"] = True
@@ -970,6 +1035,8 @@ def main():
                      not window.recorder.exports)
         # 没有目录时，格子按钮先把设置打开到「录制」；取消则不录制。
         window.settings["recording_dir"] = ""
+        window.settings["recording_replay_enabled"] = False
+        window._sync_recording_switch()
         with patch.object(window, "open_settings", return_value=False) as open_settings:
             tile.recording_button.click()
         open_settings.assert_called_once_with("recording")
@@ -986,6 +1053,8 @@ def main():
             "首次录制应直接打开设置中的录制页"
         # 开启原画锁定：先请求原画，实际取到原画后才启动 FFmpeg；结束恢复原画前画质。
         window.settings.update(settings)
+        window.settings['recording_replay_enabled'] = True
+        window._sync_recording_switch()
         window.settings["recording_lock_quality"] = True
         tile.room["live"] = True
         tile.quality = 250
@@ -1018,9 +1087,9 @@ def main():
         assert "未提供原画" in notice.call_args.args[0]
         # A second button click cancels the original-quality request and unlocks the tile.
         with patch.object(window, "start_tile"):
-            tile.recording_button.click()
+            choose_capture(0, '开始录制')
             assert tile in window._pending_capture
-            tile.recording_button.click()
+            choose_capture(0, '取消录制请求')
         assert tile not in window._pending_capture and tile not in window.recorder.sessions
         assert tile.quality == 250 and not tile.quality_locked and tile.quality_button.isEnabled()
         with patch.object(window, "start_tile"):
@@ -1053,7 +1122,7 @@ def main():
             assert resolve.call_count == 2
 
         tile.set_actual_quality(250)
-        window.recorder.sessions[tile] = SimpleNamespace(recording=False, stopping=False)
+        window.recorder.sessions[tile] = SimpleNamespace(recording=False, stopping=False, supports_replay=True, replay_disabled=False)
         with patch.object(window.recorder, 'stop') as stop, patch.object(window, 'start_tile') as resolve:
             window._start_capture(tile, recording=True)
             stop.assert_called_once_with(tile)

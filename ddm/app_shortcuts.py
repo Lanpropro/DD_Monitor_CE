@@ -1,5 +1,6 @@
 """Main window app shortcuts; window remains the only state and Qt lifetime owner."""
 import sys
+from shiboken6 import isValid
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut, QWindow
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QTextEdit, QWidget
@@ -14,6 +15,7 @@ from .shortcut_actions import (
 from .video_surface import VideoSurface
 
 
+_SHORTCUT_EVENTS = frozenset((QEvent.ShortcutOverride, QEvent.KeyPress, QEvent.Wheel))
 _LIVE_CURSOR = object()
 _CLOSE_KEY_QUEUE_LIMIT_MS = 150
 
@@ -27,17 +29,21 @@ class AppShortcuts(QObject):
     def __init__(self, host):
         super().__init__(host)
         self.host = host
+        self.navigation = None
+        self.panels = None
         self._fullscreen_toggle_finished = None
         self._queued_fullscreen_toggle = False
         self._close_key = None
         self._shortcut_fullscreen_tile = None
         self._close_layout_changed = None
 
+    def start_listening(self) -> None:
+        if not hasattr(self.host, '_shortcut_wheel_filter'):
+            QApplication.instance().installEventFilter(self)
+            self.host._shortcut_wheel_filter = True
+
     def refresh_shortcuts(self) -> None:
         host = self.host
-        if not hasattr(host, '_shortcut_wheel_filter'):
-            QApplication.instance().installEventFilter(self)
-            host._shortcut_wheel_filter = True
         if not hasattr(host, "_shortcut_focus_connected"):
             application = QApplication.instance()
             assert isinstance(application, QApplication)
@@ -120,7 +126,21 @@ class AppShortcuts(QObject):
         return True
 
     def eventFilter(self, watched, event):
+        # Share the application filter so polish, layout and paint events
+        # cross the Qt/Python boundary only once for these three observers.
         event_type = event.type()
+        if event_type in _SHORTCUT_EVENTS and self._shortcut_event(watched, event, event_type):
+            return True
+        panels = self.panels
+        if panels is not None and event_type in panels.PANEL_EVENTS and isValid(panels):
+            panels.eventFilter(watched, event)
+        nav = self.navigation
+        if (nav is not None and (event_type in nav.INPUT_EVENTS or nav.icon_drag.source is not None)
+                and isValid(nav)):
+            return nav.eventFilter(watched, event)
+        return False
+
+    def _shortcut_event(self, watched, event, event_type):
         if event_type in (QEvent.ShortcutOverride, QEvent.KeyPress) and self._tile_plugin_shortcut(watched, event):
             return True
         if event_type == QEvent.ShortcutOverride:

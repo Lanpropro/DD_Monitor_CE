@@ -10,7 +10,7 @@ import time
 import traceback
 import weakref
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QObject, QTimer, Qt, Slot
 from shiboken6 import isValid
 
 
@@ -316,10 +316,11 @@ class MotionTrace:
         VideoDanmaku.set_native_video = set_native_video
 
 
-class _QuickCadence:
-    """The render callback records a timestamp only; the GUI timer aggregates it."""
+class _QuickCadence(QObject):
+    """Measure GUI delivery of queued swaps, never call Python on the render thread."""
 
     def __init__(self, layer, write):
+        super().__init__()
         self.layer = layer
         self.write = write
         self.timestamps = deque(maxlen=1024)
@@ -330,10 +331,12 @@ class _QuickCadence:
             self.connect()
 
     def connect(self):
-        self.connection = self.layer.window.frameSwapped.connect(self.mark, Qt.DirectConnection)
+        self.connection = self.layer.window.frameSwapped.connect(self.mark, Qt.QueuedConnection)
 
+    @Slot()
     def mark(self):
-        self.timestamps.append(time.perf_counter())
+        if self.connection is not None:
+            self.timestamps.append(time.perf_counter())
 
     def stop(self):
         if self.connection is not None:
@@ -362,7 +365,7 @@ class _QuickCadence:
                        comments=len(overlay.comments), window_id=int(window.winId()), dpr=window.devicePixelRatio(),
                        scroll_bottom=overlay.y() + min(overlay.height(), overlay.lane_count() * overlay.lane_height()))
             return
-        self.write('quick-cadence', time=datetime.now().astimezone().isoformat(timespec='milliseconds'),
+        self.write('quick-cadence', clock='gui-delivery', time=datetime.now().astimezone().isoformat(timespec='milliseconds'),
                    comments=len(overlay.comments), swaps=len(stamps), swap_gap_ms=_milliseconds(gaps),
                    gap_count=len(gaps),
                    over_50_ms=sum(gap > .05 for gap in gaps), over_100_ms=sum(gap > .1 for gap in gaps),

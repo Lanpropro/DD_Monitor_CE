@@ -139,30 +139,34 @@ class PortraitSidebar:
             for button in self._animated_buttons():
                 attach(button)
                 button.setProperty('portraitDockMotion', True)
-            if host._drawing_drawer is not None:
-                self.add_follow_drawer(host._drawing_drawer)
+            self.sync_follow_drawers()
         host._bar_row.show()
         self.controls.show()
 
     def set_drawing_drawer(self, drawer):
+        if drawer is not None and self.host.range_drawer is not None:
+            self.host.range_drawer.dismiss(animate=False)
+        self.host._drawing_drawer = drawer
+        self.sync_follow_drawers()
+
+    def sync_follow_drawers(self):
         host = self.host
+        if not host._bar_in_use:
+            return
         if host._portrait_follow_row is not None:
             index = self.remove_follow_drawer()
             host._layout.insertWidget(index, host.scroll, 1)
-        host._drawing_drawer = drawer
-        if drawer is not None and host._bar_in_use:
-            self.add_follow_drawer(drawer)
-
-    def add_follow_drawer(self, drawer):
-        host = self.host
+        drawer = host.range_drawer or host._drawing_drawer
+        if drawer is None:
+            return
         index = host._layout.indexOf(host.scroll)
         host._layout.removeWidget(host.scroll)
-        host._layout.removeWidget(drawer)
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
         host._layout.insertLayout(index, row, 1)
         row.addWidget(host.scroll, 1)
+        host._layout.removeWidget(drawer)
         row.addWidget(drawer)
         host._portrait_follow_row = row
 
@@ -171,7 +175,7 @@ class PortraitSidebar:
         row = host._portrait_follow_row
         index = host._layout.indexOf(row)
         row.removeWidget(host.scroll)
-        row.removeWidget(host._drawing_drawer)
+        row.takeAt(0)  # The other widget may be either drawer.
         host._layout.removeItem(row)
         host._portrait_follow_row = None
         delete(row)

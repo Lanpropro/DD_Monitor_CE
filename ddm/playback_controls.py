@@ -1,10 +1,12 @@
 """Playback buttons and popup; playback state and native surfaces stay with the host."""
+from functools import lru_cache
 import math
+from pathlib import Path
 
-from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QEvent, QPointF, QRectF, Qt, Signal, QVariantAnimation
+from PySide6.QtCore import QAbstractAnimation, QByteArray, QEasingCurve, QEvent, QPoint, QPointF, QRect, QRectF, Qt, Signal, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QFrame, QPushButton, QStyle, QStyleOption, QStyleOptionButton
+from PySide6.QtWidgets import QFrame, QPushButton, QStyle, QStyleOption, QStyleOptionButton, QVBoxLayout, QWidget, QWidgetAction
 
 from .corner_geometry import continuous_path
 from . import motion_profile, motion, theme
@@ -321,7 +323,81 @@ class VolumePopup(QFrame):
         self.style().drawPrimitive(QStyle.PE_Widget, option, painter, self)
 
 
+@lru_cache(maxsize=2)
+def _scissors_icon(accent):
+    svg = Path(theme.asset('lucide-scissors.svg')).read_bytes()
+    return QSvgRenderer(svg.replace(b'currentColor', accent.encode()))
+
+
+class SaveClipButton(TileButton):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('TileCtrl')
+        self.setFixedSize(26, 26)
+        self.setAccessibleName('保存即时回放片段')
+        self.hide()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        with QPainter(self) as painter:
+            self._scale_press(painter)
+            _scissors_icon(theme.ACCENT).render(painter, QRectF(3, 3, 20, 20))
+
+
 class RecordingButton(TileButton):
+    def open_actions(self, tile, recording, caching, pending):
+        menu = motion.AnimatedMenu(tile)
+        menu.setWindowFlags(menu.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        menu.setAttribute(Qt.WA_TranslucentBackground)
+        menu.setStyleSheet('QMenu { background: transparent; border: none; padding: 0; }'
+                           'QMenu::item:selected { background: transparent; }')
+        label = '取消录制请求' if pending else '停止录制' if recording else '开始录制'
+        for code, active, name, callback in (
+                ('REC', recording or pending, label, tile.recordingRequested.emit),
+                ('IR', caching, '关闭即时回放' if caching else '开启即时回放', tile.instantReplayRequested.emit)):
+            action = QWidgetAction(menu)
+            action.setText(name)
+            item = CaptureActionButton(code, active, name, over_video=bool(self.property('overVideo')))
+            item.setFixedSize(max(56, self.width()), self.height())
+            item.clicked.connect(action.trigger)
+            row = QWidget()
+            layout = QVBoxLayout(row)
+            layout.setContentsMargins(0, 4 if menu.actions() else 0, 0, 0)
+            layout.addWidget(item)
+            action.setDefaultWidget(row)
+            action.triggered.connect(callback)
+            menu.addAction(action)
+            menu.hovered.connect(lambda current, a=action, b=item: b.set_popup_open(current == a))
+        self.set_popup_open(True)
+        menu.aboutToHide.connect(lambda: self.set_popup_open(False))
+        menu.aboutToHide.connect(menu.deleteLater)
+        tile.roomChanged.connect(menu.hide)
+        size = menu.sizeHint()
+        target = self.mapToGlobal(QPoint((self.width() - size.width()) // 2, -size.height() - 5))
+        menu.popup(target)
+        # Keyboard activation may leave the pointer on another monitor.
+        if self.screen().availableGeometry().contains(QRect(target, menu.size())):
+            menu.move(target)
+
+    def _paint_button(self, painter, option):
+        super()._paint_button(painter, option)
+        if not self.property('captureMenu'):
+            return
+        color = self.palette().buttonText().color()
+        if self.property('replayOnly'):
+            color = theme.qcolor(theme.ACCENT)
+        elif self.property('recording'):
+            color = theme.qcolor(theme.ERROR)
+        x = (self.width() + self.fontMetrics().horizontalAdvance(self.text().rstrip())) / 2 + 1
+        y = self.height() / 2
+        arrow = QPainterPath(QPointF(x - 2, y - 4))
+        arrow.lineTo(x + 2, y)
+        arrow.lineTo(x - 2, y + 4)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(color, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(arrow)
+
     def paintEvent(self, event):
         managed_recording = self.property('managedRecording') and self.property('recording')
         if not self.property('replayOnly') and not managed_recording:
@@ -340,6 +416,31 @@ class RecordingButton(TileButton):
         painter.setPen(QColor(ink))
         painter.setFont(self.font())
         painter.drawText(self.rect(), Qt.AlignCenter, self.text())
+
+
+class CaptureActionButton(RecordingButton):
+    def __init__(self, code, active, name, *, over_video):
+        super().__init__('● REC' if code == 'REC' else '■ IR')
+        self.setProperty('overVideo', over_video)
+        self.setObjectName('TileCtrl')
+        self.setProperty('tileButton', True)
+        self.setProperty('recording', active and code == 'REC')
+        self.setProperty('replayOnly', active and code == 'IR')
+        self.setToolTip(name)
+        self.setAccessibleName(name)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def _paint_button(self, painter, option):
+        painter.save()
+        self._scale_press(painter)
+        rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        over_video = self.property('overVideo')
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen if over_video else QPen(theme.qcolor(theme.BORDER), 1))
+        painter.setBrush(QColor(*theme.VIDEO_CONTROL_BACKING) if over_video else theme.qcolor(theme.ELEVATED))
+        painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        painter.restore()
+        super()._paint_button(painter, option)
 
 
 def _overlay_hovered(button: QPushButton) -> bool:

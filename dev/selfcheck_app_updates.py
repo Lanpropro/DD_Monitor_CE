@@ -25,6 +25,7 @@ class Host(QObject):
         self._closing = False
         self.settings = {'auto_update': True}
         self.plugins = Mock()
+        self.plugins.plugins = []
         self.plugins.catalog.return_value = []
         self._available_update = self._startup_update_task = self._startup_plugin_task = None
         self._startup_update_timer = QTimer(self)
@@ -221,6 +222,14 @@ class AppUpdatesTests(unittest.TestCase):
         host._startup_plugin_task.start.assert_called_once_with()
         self.assertFalse(window.isVisible())
 
+    def test_local_guide_receives_background_result_without_loading_update_page(self):
+        dialog = self.host._local_settings_dialog = Mock()
+        offer = {'version': '99.0', 'notes': '新版说明'}
+        self.host._set_app_update(offer)
+        dialog.set_guide_offer.assert_called_once_with(offer)
+        self.host._set_app_update(None)
+        dialog.set_guide_offer.assert_called_with(None)
+
     def test_background_result_preserves_in_progress_and_prepared_manual_updates(self):
         host = self.host
         host._available_update = {'version': '9.0'}
@@ -366,6 +375,14 @@ class AppUpdatesTests(unittest.TestCase):
                 self.assertIsNone(getattr(host, field))
                 QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
                 self.assertFalse(isValid(current))
+
+    def test_running_plugins_do_not_require_rescanning_for_update_check(self):
+        host = self.host
+        host.plugins.plugins = [object()]
+        with patch('ddm.app_updates.config_module.data_root', return_value='fixture-root'):
+            host._check_startup_plugins()
+        self.assertIsNotNone(host._startup_plugin_task)
+        host.plugins.catalog.assert_not_called()
 
     def test_opted_in_startup_reads_preview_catalog(self):
         host = self.host

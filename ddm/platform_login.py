@@ -176,14 +176,26 @@ class PlatformFollowDialog(QDialog):
             return
         self._read_cancelled = False
         jar = requests.cookies.RequestsCookieJar()
+        records = []
+        undecodable = False
         for cookie in self._cookies.values():
-            if cookie.expirationDate().isValid() and cookie.expirationDate().toSecsSinceEpoch() <= \
-                    time.time():
+            expires = cookie.expirationDate()
+            if expires.isValid() and expires.toSecsSinceEpoch() <= time.time():
                 continue
-            jar.set(bytes(cookie.name()).decode("utf-8"), bytes(cookie.value()).decode("utf-8"),
-                    domain=cookie.domain(), path=cookie.path() or "/", secure=cookie.isSecure())
-        self._saved_cookies = [bytes(cookie.toRawForm()).decode("utf-8")
-                               for cookie in self._cookies.values()]
+            # 虎牙等网页可能附带非 UTF-8 数据。请求和保存只使用能完整还原的同一批记录。
+            try:
+                name = bytes(cookie.name()).decode("utf-8")
+                value = bytes(cookie.value()).decode("utf-8")
+                raw = bytes(cookie.toRawForm()).decode("utf-8")
+            except UnicodeDecodeError:
+                undecodable = True
+                continue
+            jar.set(name, value, domain=cookie.domain(), path=cookie.path() or "/", secure=cookie.isSecure())
+            records.append(raw)
+        if undecodable and not records:
+            self._failed(f"{self.platform.label}登录信息无法读取，请在官方页面重新登录后重试")
+            return
+        self._saved_cookies = records
         self.status.setText("正在确认账号信息…" if self.login_only else "正在后台读取关注，完成后可勾选导入…")
         self.read_button.setEnabled(self._interactive_read)
         self.forget_button.setEnabled(self._interactive_read)

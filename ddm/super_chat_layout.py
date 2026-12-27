@@ -53,7 +53,8 @@ def sc_card_height(event, width, scale=1.0, collapsed=False):
     return math.ceil(max(100 * scale, padding + document.size().height() + 1))
 
 
-def sc_card_geometry(events, base_width, scale, available_width, available_height, collapsed=False, scroll_stack=False):
+def sc_card_geometry(events, base_width, scale, available_width, available_height,
+                     collapsed=False, scroll_stack=False, *, panel=False):
     if not events:
         return 1, 1, scale, []
     scale = max(MIN_SC_SCALE, min(scale, max(1, available_width) / base_width))
@@ -64,7 +65,11 @@ def sc_card_geometry(events, base_width, scale, available_width, available_heigh
         if height <= max(1, available_height) or scale == MIN_SC_SCALE or attempt == 7:
             break
         scale = max(MIN_SC_SCALE, scale * max(1, available_height) / height * .98)
-    if height > max(1, available_height):
+    if panel and height > max(1, available_height):
+        # Panel cards scroll as a list. Only an oversized single message needs its own scrollbar.
+        heights = [min(value, max(1, available_height)) for value in heights]
+        height = sum(heights) + 8 * scale * (len(heights) - 1)
+    elif height > max(1, available_height):
         # Keep readable type; constrain bodies and let their views scroll instead.
         budget = max(1, available_height - 8 * scale * (len(heights) - 1))
         minimum = round(56 * scale) + 2 * sc_body_padding(scale) + max(12, round(14 * scale)) + 1
@@ -93,7 +98,8 @@ def sc_stack_layout(events, viewport_width, viewport_height, scale=1.0,
                     scale_strength=35, scale_curve=None):
     if not events:
         return [], scale, QRectF()
-    margin = 8 if panel else 10
+    # In a short pane, give the outside spacing to the card before clipping its first line.
+    margin = min(8, max(0, (viewport_height - round(100 * MIN_SC_SCALE)) // 2)) if panel else 10
     base_width = min(340, max(150 if panel else 168,
                              round(viewport_width * (.46 if panel else .30))))
     if not panel and sc_compact_viewport(viewport_width, viewport_height):
@@ -113,7 +119,7 @@ def sc_stack_layout(events, viewport_width, viewport_height, scale=1.0,
             base_width = max(base_width, min(225, round(viewport_width * .72)))
     width, height, scale, heights = sc_card_geometry(
         events, base_width, scale, viewport_width - 2 * margin,
-        available_height, collapsed, scroll_stack=True)
+        available_height, collapsed, scroll_stack=True, panel=panel)
     visible_height = min(height, available_height)
     spans = (max(0, viewport_width - 2 * margin - width),
              max(0, viewport_height - 2 * margin - visible_height))

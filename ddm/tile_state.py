@@ -168,19 +168,28 @@ class TileState:
         host.apply_video_danmaku_settings()
         host.videoDanmakuSettingsChanged.emit({})
 
-    def set_recording_state(self, state: str, *, managed: bool = False) -> None:
+    def capture_clicked(self):
         host = self.host
+        if host._capture_mode == 'combined':
+            host.recording_button.open_actions(host, host._recording_state == 'record',
+                                               host._instant_replay, host._recording_pending)
+        elif host._capture_mode == 'replay':
+            host.instantReplayRequested.emit()
+        else:
+            host.recordingRequested.emit()
+
+    def set_recording_state(self, state, *, managed, combined, replay_only, caching, pending):
+        host = self.host
+        host._capture_mode = 'combined' if combined else 'replay' if replay_only else 'record'
+        host._instant_replay = caching
+        host._recording_pending = pending
         host._recording_state = state
-        host.recording_button.setProperty("managedRecording", managed)
-        host.recording_button.setEnabled(not managed)
+        button = host.recording_button
+        button.setProperty("managedRecording", managed)
+        button.setProperty("recording", state == "record")
+        button.setEnabled(not managed)
         host._update_recording_button()
-        host.recording_button.setProperty("recording", state == "record")
-        _repolish(host.recording_button)
-        host.recording_button.setToolTip(
-            "录制由「主播监控」管理" if managed else
-            "停止录制这一路" if state == "record" else
-            "即时回放缓存中；点击开始完整录制" if state == "cache" else
-            "开始录制这一路（右键可保存即时回放）")
+        _repolish(button)
 
     def set_recording_elapsed(self, text: str) -> None:
         """更新「● REC」旁边的已录制时长；空串就把标签收起来。"""
@@ -191,7 +200,7 @@ class TileState:
         host._layout_bottom_controls()
 
     def set_recording_available(self, available: bool) -> None:
-        """录制功能总开关：关掉时把底栏的「● 录制」按钮收起来。"""
+        """两项都不可用时，隐藏共用入口和保存按钮。"""
         host = self.host
         host._recording_available = bool(available)
         host._update_recording_button()
@@ -200,29 +209,41 @@ class TileState:
         host = self.host
         if not hasattr(host, "recording_button"):
             return
-        # 录制功能总开关关掉时，整个「● 录制」按钮收起来（见 set_recording_available）。
-        # 放在这里而不是 set_recording_available 里：录制状态每次变都会走这个方法，
-        # 各处刷新不会把按钮又露出来。
+        button = host.recording_button
         available = getattr(host, "_recording_available", True)
-        host.recording_button.setVisible(available)
-        if not available:
-            if layout:
-                host._layout_bottom_controls()
-            return
+        button.setVisible(available)
+        host.save_clip_button.setVisible(available and host._instant_replay)
+        state = host._recording_state
+        managed = button.property('managedRecording')
+        button.setProperty('replayOnly', state == 'cache')
+        if managed:
+            action = '录制由「主播监控」管理'
+        elif host._capture_mode == 'combined':
+            action = '选择录制或即时回放'
+        elif host._capture_mode == 'replay':
+            action = '关闭即时回放' if host._instant_replay else '开启即时回放'
+        else:
+            action = '取消录制请求' if host._recording_pending else '停止录制这一路' if state == 'record' else '开始录制这一路'
+        status = '录制中，' if state == 'record' else ''
+        if host._instant_replay:
+            status += '即时回放缓存中，'
+        button.setAccessibleName(status + action)
+        button.setToolTip(status + action)
+        label = '● IR' if state == 'cache' else '● REC'
+        if managed and not state:
+            label = '● 监控'
         narrow = host.width() < 320
-        state = getattr(host, "_recording_state", "")
-        managed = bool(host.recording_button.property('managedRecording'))
-        compact_rec = narrow and managed and state == 'record'
-        host.recording_button.setProperty('replayOnly', state == 'cache')
-        host.recording_button.setAccessibleName(
-            ('正在录制，由主播监控管理' if state == 'record' else '录制由主播监控管理') if managed else
-            '即时回放缓存中；点击开始完整录制' if state == 'cache' else
-            '停止录制这一路' if state == 'record' else '开始录制这一路')
-        labels = ({"record": "●", "cache": "●", "": "●"} if narrow else
-                  {"record": "● REC", "cache": "● REC", "": "● 录制"})
-        host.recording_button.setFixedWidth(42 if compact_rec else 26 if narrow else 64)
-        host.recording_button.setText('REC' if compact_rec else labels.get(state, "●"))
-        host.recording_button.update()
+        compact = host.width() < 300
+        if compact:
+            label = label.removeprefix('● ')
+        expands = host._capture_mode == 'combined' and not managed
+        button.setProperty('captureMenu', expands)
+        # Reserve less text padding for the chevron on the 36 px compact button.
+        padding = '\u2002' if compact else '\u2003'
+        button.setText(label + (padding if expands else ''))
+        normal = 72 if expands else 64
+        button.setFixedWidth(36 if compact else 56 if narrow else normal)
+        button.update()
         if layout:
             host._layout_bottom_controls()
 

@@ -388,11 +388,25 @@ class FollowLoader(QThread):
 
     loaded = Signal(list)
     failed = Signal(str)
+    verification_required = Signal(object)
+    login_required = Signal()
+
+    def __init__(self, parent=None, *, verified=None):
+        super().__init__(parent)
+        self._verified = verified
 
     def run(self) -> None:
         from . import bili as api
+        verified, self._verified = self._verified, None
         try:
-            self.loaded.emit(api.follow_rooms())
+            self.loaded.emit(api.follow_rooms() if verified is None else api.follow_rooms(verified=verified))
+        except api.RequestPaused as error:
+            if error.verification:
+                self.verification_required.emit(error.verification)
+            else:
+                self.failed.emit(str(error))
+        except api.FollowLoginRequired:
+            self.login_required.emit()
         except Exception as error:  # noqa: BLE001
             self.failed.emit(str(error))
 
@@ -407,6 +421,10 @@ class StatusPoller(QThread):
     @qt_lifecycle.construction
     def __init__(self, room_ids: list[str], parent=None, *, platforms=None):
         super().__init__(parent)
+        self.prepare_poll(room_ids, platforms=platforms)
+
+    def prepare_poll(self, room_ids, *, platforms=None):
+        self.status_summary = None
         self.room_ids = list(room_ids)
         self.platforms = platforms or {}
 
@@ -432,6 +450,8 @@ class StatusPoller(QThread):
             self.failed.emit(str(error))
         # 各平台查完就送达；失败不阻塞其他平台，也不误标成下播。
         for kind, platform in self.platforms.items():
+            if self.isInterruptionRequested():
+                return
             ids = [rid for rid in self.room_ids if str(rid).startswith(kind + ":")]
             if not ids:
                 continue
@@ -444,9 +464,12 @@ class StatusPoller(QThread):
                 self.failed.emit(f"{platform.label or kind} 状态获取失败")
         # Snapshot before avatar enrichment, which may emit the same rooms again.
         requested = set(self.room_ids)
+        self.missing_room_ids = requested - returned
         self.status_summary = dict(requested=len(requested), returned=len(returned & requested),
                                    errors=errors, elapsed_ms=round((time.monotonic() - started) * 1000, 2))
         self.status_ready.emit()
+        if self.isInterruptionRequested():
+            return
         before = {rid: info.get("face") for rid, info in status.items()}
         api._fill_faces(status, uids)
         enriched = {rid: info for rid, info in status.items() if info.get("face") != before[rid]}
@@ -477,6 +500,9 @@ class StatsPoller(QThread):
     @qt_lifecycle.construction
     def __init__(self, room_ids: list[str], parent=None):
         super().__init__(parent)
+        self.prepare_poll(room_ids)
+
+    def prepare_poll(self, room_ids):
         self.room_ids = [str(item) for item in room_ids]
 
     @qt_lifecycle.running
@@ -484,6 +510,8 @@ class StatsPoller(QThread):
         from . import bili as api
         result = {}
         for room_id in self.room_ids:
+            if self.isInterruptionRequested():
+                return
             stats = api.room_stats(room_id)
             if stats:
                 result[room_id] = stats

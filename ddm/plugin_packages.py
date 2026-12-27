@@ -169,7 +169,7 @@ class PluginPackages:
                 self.host.skipped.append((plugin_id, f'卸载尚未完成：{error}'))
         return pending_removals(root)
 
-    def catalog(self, *, manifest_reader) -> list[dict]:
+    def catalog(self, *, manifest_reader, include_icons=True) -> list[dict]:
         """设置页使用的插件目录、元数据和本次启动状态。"""
         host = self.host
         read_manifest = manifest_reader
@@ -184,12 +184,16 @@ class PluginPackages:
         for folder in sorted(set(os.listdir(root)) | pending):
             removing = folder in pending
             location = root / folder
-            if removing and not location.is_dir():
-                location = root / '.uninstall' / folder / 'package'
-            if not removing and folder in getattr(host, '_replaced_plugins', ()):
-                continue
             if not removing and (folder.startswith((".", "_")) or folder in RETIRED_BUNDLED_PLUGINS
-                                 or not (location / 'plugin.py').is_file()):
+                                 or folder in getattr(host, '_replaced_plugins', ())):
+                continue
+            try:
+                if removing and not location.is_dir():
+                    location = root / '.uninstall' / folder / 'package'
+                if not removing and not (location / 'plugin.py').is_file():
+                    continue
+            except OSError:
+                # Match the loader's per-plugin isolation when refreshing the catalog.
                 continue
             if not removing and folder in RENAMED_PLUGINS and os.path.isfile(os.path.join(
                     host.plugins_dir, RENAMED_PLUGINS[folder], "plugin.py")):
@@ -207,7 +211,7 @@ class PluginPackages:
                 "name": manifest["name"] if manifest else (str(plugin.name or folder) if plugin else folder),
                 "description": manifest["description"] if manifest else (str(plugin.description or "") if plugin else ""),
                 "version": manifest["version"] if manifest else (str(plugin.version or "") if plugin else ""),
-                "icon_png": package_icon(location, manifest.get("icon")) if manifest else "",
+                "icon_png": package_icon(location, manifest.get("icon")) if include_icons and manifest else "",
                 "enabled": host.enabled is None or folder in host.enabled,
                 "status": "已加载" if plugin else (
                     "已禁用" if reason == "配置里没有启用" else
@@ -216,6 +220,8 @@ class PluginPackages:
             })
             if manifest and isinstance(manifest.get('author'), str) and manifest['author'].strip():
                 entries[-1]['author'] = manifest['author'].strip()
+            if manifest and 'repository' in manifest:
+                entries[-1]['repository'] = manifest['repository']
             if removing:
                 entries[-1].update(enabled=False, pending_removal=True, status='待重启卸载',
                                    reason=skipped.get(folder, '将在下次启动时继续卸载'))

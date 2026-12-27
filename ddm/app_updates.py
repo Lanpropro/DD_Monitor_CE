@@ -5,6 +5,7 @@ from time import time
 
 from . import config as config_module
 from . import version as version_module
+from . import startup_timing
 from .update_version import release_label, running_revision, update_identity
 
 
@@ -165,6 +166,9 @@ class AppUpdates:
     def set_app_update(self, offer):
         host = self.host
         host._available_update = offer
+        dialog = getattr(host, '_local_settings_dialog', None)
+        if dialog is not None:
+            dialog.set_guide_offer(offer)
         host._mark_updates()
 
     def set_plugin_updates(self, offers):
@@ -172,7 +176,8 @@ class AppUpdates:
         from .online_ui import plugin_update_offers
         include_preview = host.settings.get('plugin_preview_updates', False)
         host._plugin_catalog_offers = [offer for offer in offers if include_preview or not offer.get('prerelease')]
-        host._plugin_update_offers = plugin_update_offers(host.plugins, host._plugin_catalog_offers)
+        with startup_timing.step('plugin_offers'):
+            host._plugin_update_offers = plugin_update_offers(host.plugins, host._plugin_catalog_offers)
         host._mark_updates()
 
     def mark_updates(self):
@@ -219,8 +224,12 @@ class AppUpdates:
         if deadline is None:
             return
         self._next_plugin_check_at = deadline
-        if host._startup_plugin_task is not None or not host.plugins.catalog():
+        if host._startup_plugin_task is not None:
             return
+        # Disabled or failed installations still qualify for updates.
+        with startup_timing.step('plugin_check'):
+            if not host.plugins.plugins and not host.plugins.catalog(include_icons=False):
+                return
         from . import online
         from .online_ui import OnlineTask
         from .plugin_catalog_api import plugin_catalog_path

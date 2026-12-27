@@ -63,6 +63,15 @@ def normalize_rules(value):
     return result
 
 
+def medal_belongs_here(event, medal, room_id, source_room):
+    owner = identity(medal.get('owner_uid'))
+    anchor = identity(event.get('bili_anchor_uid'))
+    if owner and anchor:
+        return owner == anchor
+    medal_room = identity(medal.get('room_id'))
+    return medal_room in (room_id, source_room) if medal_room else None
+
+
 def _blocks_medal(event, rule, room_id, source_room):
     if not isinstance(rule, dict):
         return False
@@ -75,14 +84,8 @@ def _blocks_medal(event, rule, room_id, source_room):
         return False
     if medal.get('worn') is False:
         return hide_unworn
-    owner = identity(medal.get('owner_uid'))
-    anchor = identity(event.get('bili_anchor_uid'))
-    medal_room = identity(medal.get('room_id'))
-    if owner and anchor:
-        belongs_here = owner == anchor
-    elif medal_room:
-        belongs_here = medal_room in (room_id, source_room)
-    else:
+    belongs_here = medal_belongs_here(event, medal, room_id, source_room)
+    if belongs_here is None:
         return False
     if not belongs_here:
         return hide_unworn
