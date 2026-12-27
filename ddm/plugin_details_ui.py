@@ -24,7 +24,9 @@ class PluginDetailsPanel(QFrame):
         entry = installed_entry if installed_entry is not None else offer
         url = plugin_repository_url(entry)
         if url:
+            from .feature_mark_ui import mark_repository
             button = PluginActionButton('打开对应仓库')
+            mark_repository(page, button)
             button.setAutoDefault(False)
             button.setAccessibleName('打开 ' + entry['name'] + ' 的源码仓库')
             button.setToolTip('打开源码仓库\n' + url)

@@ -15,6 +15,7 @@ from .ui import ToggleSwitch, page_header
 class StreamerDefaultsPage(QWidget):
     changed = Signal()
     qualityRequested = Signal(str, str)
+    profileCreated = Signal(object)
 
     def __init__(self, settings, rooms, *, following=None):
         super().__init__()
@@ -118,6 +119,7 @@ class StreamerDefaultsPage(QWidget):
                 selected = group[0] if len(group) == 1 else next(
                     (key for key in group if key in selections), None)
                 card = self.cards[group] = StreamerProfileCard(self, group, selected)
+                self.profileCreated.emit(card)
             if self.profiles.indexOf(card) != index:
                 self.profiles.insertWidget(index, card)
             card.update_summary()
