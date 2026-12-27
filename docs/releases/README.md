@@ -8,7 +8,7 @@
 
 | 文档 | 说明 |
 | --- | --- |
-| [v1.1.6 更新说明](RELEASE-v1.1.6.md) | 当前正式版，关注整理、录制与即时回放、特看和自由探索 |
+| [v1.1.6 更新说明](RELEASE-v1.1.6.md) | 当前正式版，修订 1 恢复功能标记并修复透明控制栏圆角 |
 | [v1.1.5 更新说明](RELEASE-v1.1.5.md) | 共享内存回放、链接换台、自动停止上报和启动优化 |
 | [v1.1.4 更新说明](RELEASE-v1.1.4.md) | 关注栏搜索、画面内换台、设置动效和视频背景 |
 | [v1.1.3 范围核对表](next-review.md) | 当时的验收记录，供追溯 |
@@ -50,6 +50,10 @@
 - 打开详情后才加载图片。仅加载 `https://raw.githubusercontent.com/Lanpropro/DD_Monitor_CE/main/docs/assets/announcements/` 下的静态 PNG、JPEG 或 WebP。文件名用公告 ID 加小写扩展名，每张最多 5 MiB、2000 万像素，每条最多 4 张不同的图片。其他图片只显示替代文字。
 
 ## v1.1.6 发布记录
+
+2026-12-27 在原 [v1.1.6 发布页](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v1.1.6) 更新修订 1。修订 1 恢复升级后的功能标记，同一功能的多个入口共享已读状态。修复透明控制栏中回看与弹幕底板断开、切换即时回放后圆角残留的问题。Windows x64 构建对应 `0ec4a8e87019400c4a6337936526be4c9626c49c`，保留修订 0 的原标签，增量从修订 0 升级。维护者已验收新包和说明，已核对全部 6 个附件的 SHA-256。
+
+[#418](https://github.com/Lanpropro/DD_Monitor_CE/pull/418) 合入 develop（`8ac472caeed3340f18dc168aa4407c2326383437`），[#419](https://github.com/Lanpropro/DD_Monitor_CE/pull/419) 合入 main（`46fe210258c57f624aaf626e6c3135ef89acd024`）。独立插件未随本次修订发布。
 
 2026-12-27 发布 [v1.1.6](https://github.com/Lanpropro/DD_Monitor_CE/releases/tag/v1.1.6)，修订 0。标签和 Windows x64 构建对应 `a3462de2aff06fe386bfb190781bc41b50fdb14b`，Qt 6.11.2。6 个正式附件的 SHA-256 均已核对，增量基线为 v1.1.5 修订 0。
 
