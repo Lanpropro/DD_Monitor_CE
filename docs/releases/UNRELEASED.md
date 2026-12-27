@@ -2,6 +2,12 @@
 
 > 类型：记录 ｜ 状态：维护中 ｜ 适用版本：日常开发版 ｜ 更新：2026-12-27 ｜ 读者：维护者
 
+## v1.1.6 修订 1 功能标记（待集成，待人工验收，未发布）
+
+- 2026-12-27，修复从旧版本升级后功能标记沿用原有已读和到期时间的问题。新批次保留颜色和隐藏偏好，首次启动起显示 5 天。同一功能的分类、主界面和设置项共用已读状态。普通修复仅列入正文。
+- 标记覆盖关注多选、登录导入、录制与回放、自动缓存、特看、弹幕调节、直播快照、外观、菜单管理、插件仓库与自由探索。打包前由 `dev/check_feature_marks.py` 逐块核对发布说明与清单。
+- 功能提交 `6d5feeb2`、`696768bd`，日常集成 `bb8fdcba`、`9c702500`。候选修订号和说明见 `7f3566e5`，未替换正式附件。
+
 ## B 站稍后再看 1.5.3（插件已发布，日常版待重启）
 
 - 2026-12-26，维护者确认采用 MCP 实测和本轮回归。插件分支 `function/bili-watchlater-popup-start` 上的 `57c69d8`、`94a7c6d`、`103169a` 已集成，正式标签 [bili-watchlater-v1.5.3](https://github.com/Lanpropro/DD_Monitor_Plugins/releases/tag/bili-watchlater-v1.5.3) 源码 `2e5ea33`。[develop #287](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/287) 合入 `f42660f`，[main #288](https://github.com/Lanpropro/DD_Monitor_Plugins/pull/288) 合入 `26486cf`。包含侧栏右键移除、缺少编号时补查、加载动画及浏览位置恢复。
