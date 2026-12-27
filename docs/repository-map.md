@@ -660,6 +660,10 @@
 - `docs/releases/RELEASE-v0.8.md`
 - `docs/releases/RELEASE-v0.8-hotfix.1.md`
 - `docs/releases/announcement.json`
+- `docs/assets/announcements/annual-2026-ddcut-editor.png`
+- `docs/assets/announcements/annual-2026-match.webp`
+- `docs/assets/announcements/annual-2026-portrait.png`
+- `docs/assets/announcements/annual-2026-wall.png`
 - `docs/releases/UNRELEASED.md`
 - `docs/releases/RELEASE-v0.9.md`
 - `docs/releases/RELEASE-v0.9.1.md`
