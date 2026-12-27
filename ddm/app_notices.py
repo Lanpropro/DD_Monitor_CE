@@ -126,7 +126,7 @@ class AppNotices:
                           auto_room_link=False)
 
     def show_notice(self, message: str, *, rooms=(), kind="info", on_click=None, file_path=None,
-                     notice_key=None, pending=False, auto_room_link=True) -> None:
+                     notice_key=None, pending=False, auto_room_link=True, card=None) -> None:
         host = self.host
         if host._closing:
             return
@@ -146,6 +146,21 @@ class AppNotices:
                 url = host._room_browser_url(rooms[0])
                 if url:
                     on_click = lambda target=url: host._open_room_browser(target)
+        if card is not None:
+            from .result_notice import show_card
+            return show_card(host, card, message, rooms, kind, persistent)
         show_result(host, message, rooms=rooms, kind=kind, on_click=on_click,
                     persistent=persistent or pending, file_path=file_path,
                     notice_key=notice_key, pending=pending)
+
+    def dismiss_cards(self, owner, key=None, *, history=True):
+        host = self.host
+        for notice in tuple(getattr(host, '_notices', ())):
+            card = getattr(notice, '_card', None)
+            if card is not None and card.owner is owner and (key is None or card.key == key):
+                if history or not card.history:
+                    card.revoke()
+                notice.dismiss(animate=False)
+        button = getattr(getattr(host, 'sidebar', None), 'notification_button', None)
+        if history and button is not None:
+            button.center.remove_cards(owner, key)

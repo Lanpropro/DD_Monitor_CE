@@ -205,6 +205,7 @@ class UpdateNotice(QFrame):
         custom = values_for('notices')
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
+        painter.setOpacity(getattr(self, '_background_opacity', 1.0))
         painter.setBrush(theme.qcolor(custom.get('background', theme.ELEVATED)))
         painter.setPen(Qt.NoPen if custom.get('border_width') == 0 else
             QPen(theme.qcolor(custom.get('border_color', 'rgba(131, 131, 145, 0.31)')),
@@ -382,7 +383,8 @@ class UpdateNotice(QFrame):
     def eventFilter(self, watched, event):
         kind = event.type()
         parent = self.parentWidget()
-        if watched is parent and kind == QEvent.WindowIconChange and not self.indicator.text():
+        if (watched is parent and kind == QEvent.WindowIconChange and not self.indicator.text()
+                and not getattr(self, '_card', None)):
             self._sync_app_icon()
         if not self.isVisible():
             return False

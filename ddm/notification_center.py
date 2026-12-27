@@ -83,6 +83,7 @@ class NoticeEntry:
     file_path: str = ''
     secondary_callback: object = None
     secondary_action: str = '查看详情'
+    card: object = None
 
 
 class NoticeMessage(QTextEdit):
@@ -129,6 +130,7 @@ class NoticeRow(QFrame):
     def __init__(self, entry, parent):
         super().__init__(parent)
         self.entry = entry
+        self._card = entry.card
         self.setObjectName('HistoryNotice')
         self.setProperty('customControlSurface', True)
         screenshot = entry.kind == 'screenshot'
@@ -179,10 +181,14 @@ class NoticeRow(QFrame):
             icon.setProperty('appearanceLight', theme.is_light())
             icon.setFixedSize(28, 28)
             icon.setAlignment(Qt.AlignCenter)
+            if entry.card:
+                entry.card.set_icon(icon)
             header.addWidget(icon, 0, Qt.AlignTop)
         content = QVBoxLayout()
         content.setSpacing(6)
-        self.category = QLabel(category)
+        self.category = QLabel()
+        self.category.setTextFormat(Qt.PlainText)
+        self.category.setText(entry.card.title if entry.card else category)
         self.category.setObjectName('NoticeHeading')
         self.category.setWordWrap(True)
         category_row = QHBoxLayout()
@@ -197,6 +203,13 @@ class NoticeRow(QFrame):
         self.timestamp.setAccessibleName(entry.time)
         category_row.addWidget(self.timestamp)
         content.addLayout(category_row)
+        if entry.card and entry.card.subtitle:
+            subtitle = QLabel()
+            subtitle.setObjectName('NoticeDescription')
+            subtitle.setTextFormat(Qt.PlainText)
+            subtitle.setWordWrap(True)
+            subtitle.setText(entry.card.subtitle)
+            content.addWidget(subtitle)
         self.message = NoticeMessage(entry.message)
         self.message.setObjectName('NoticeText')
         if not screenshot:
@@ -247,10 +260,14 @@ class NoticeRow(QFrame):
         self.setMinimumHeight(layout.totalHeightForWidth(max(80, parent.width())))
 
     def activate(self):
+        if self.entry.card is not self._card:
+            return
         self.window().hide()
         self.entry.callback()
 
     def activate_secondary(self):
+        if self.entry.card is not self._card:
+            return
         self.window().hide()
         self.entry.secondary_callback()
 
@@ -266,6 +283,8 @@ class NoticeRow(QFrame):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self._paper is None:
+            if self._card:
+                self._card.fit_actions(self)
             self.setMinimumHeight(self.layout().totalHeightForWidth(self.width()))
             self.layout().activate()
 
@@ -401,16 +420,19 @@ class NotificationCenter(QFrame):
         self._sync()
 
     def add(self, message, *, kind='info', callback=None, action='查看详情', key=None, rooms=(), replace=False,
-            file_path=None, secondary_callback=None, secondary_action='查看详情'):
+            file_path=None, secondary_callback=None, secondary_action='查看详情', card=None):
         unread = not self.isVisible() or bool(self._clear_pending)
         if key is not None:
-            if key in self._seen_keys:
+            if card or key in self._seen_keys:
                 entry = next((entry for entry in reversed(self.entries) if entry.key == key), None)
                 if not replace:
                     return entry
                 row = self.rows.get(entry)
                 if (entry is not None and entry not in self._clear_pending
                         and (row is None or row._paper is None)):
+                    if entry.card:
+                        entry.card.revoke()
+                    entry.card = card
                     entry.message, entry.kind = str(message), kind
                     entry.callback, entry.action = callback, action
                     entry.secondary_callback, entry.secondary_action = secondary_callback, secondary_action
@@ -429,9 +451,9 @@ class NotificationCenter(QFrame):
                     return entry
         entry = NoticeEntry(str(message), kind, datetime.now().strftime('%H:%M:%S'),
                             callback, action, unread, tuple(dict(room) for room in rooms[:3]), key,
-                            str(file_path or ''), secondary_callback, secondary_action)
+                            str(file_path or ''), secondary_callback, secondary_action, card=card)
         self.entries.append(entry)
-        if key is not None:
+        if key is not None and not card:
             self._seen_keys.add(key)
         if self.isVisible():
             self._add_row(entry)
@@ -441,7 +463,7 @@ class NotificationCenter(QFrame):
 
     def _add_row(self, entry):
         row = NoticeRow(entry, self.scroll.widget())
-        if hasattr(row, 'action') and entry.kind in ('live', 'announcement'):
+        if not entry.card and hasattr(row, 'action') and entry.kind in ('live', 'announcement'):
             from .feature_mark_ui import mark_notice
             mark_notice(row.action, self.button.window(), entry.kind)
         row.removed.connect(self._remove)
@@ -450,13 +472,20 @@ class NotificationCenter(QFrame):
 
     def refresh_live_room_actions(self, label):
         for entry in self.entries:
-            if entry.kind == 'live' and not entry.file_path and entry.callback is not None:
+            if entry.kind == 'live' and not entry.card and not entry.file_path and entry.callback is not None:
                 entry.action = label
                 row = self.rows.get(entry)
                 if row is not None:
                     row.action.setText(label)
                     from .feature_mark_ui import mark_notice
                     mark_notice(row.action, self.button.window(), 'live')
+
+    def remove_cards(self, owner, key):
+        for entry in tuple(self.entries):
+            card = entry.card
+            if card is not None and card.owner is owner and (key is None or card.key == key):
+                card.revoke()
+                self._remove(entry)
 
     def _remove(self, entry):
         if entry not in self.entries:
@@ -565,7 +594,10 @@ class NotificationCenter(QFrame):
         if not self.entries:
             return height + self.empty.minimumHeight()
         row_height = 54 + 2 * self.title.fontMetrics().lineSpacing()
-        return min(480, height + len(self.entries) * row_height)
+        # Two buttons and the subtitle must be reachable without scrolling a single card.
+        card_space = sum(max(0, row.minimumHeight() + self.list_layout.spacing() - row_height)
+                         for entry, row in self.rows.items() if entry.card)
+        return min(480, height + len(self.entries) * row_height + card_space)
 
     def paintEvent(self, event):
         with QPainter(self) as painter:
