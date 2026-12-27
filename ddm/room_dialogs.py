@@ -11,7 +11,7 @@ from .follow_folders import default_folder
 from .folder_icons import create_folder_dialog
 from .search import matches_text
 from .motion import AnimatedDialog
-from .follow_import_ui import FollowImportDelegate, FollowImportFolderButton, FollowImportItem, FollowImportList
+from .follow_import_ui import FollowImportDelegate, FollowImportFolderButton, FollowImportItem, FollowImportList, follow_live_label
 from .ui.basics import ActionButton
 from .ui.select import SelectControl
 
@@ -243,15 +243,18 @@ class FollowImportDialog(QDialog):
         self._avatar_timer.stop()
         super().hideEvent(event)
 
+    def _visible_items(self, margin=0):
+        visible = self.list.viewport().rect().adjusted(0, -margin, 0, margin)
+        for index in range(self.list.count()):
+            item = self.list.item(index)
+            if not item.isHidden() and self.list.visualItemRect(item).intersects(visible):
+                yield item
+
     def request_visible_avatars(self):
         if not self.isVisible():
             return
-        visible = self.list.viewport().rect().adjusted(0, -80, 0, 80)
         faces = {}
-        for index in range(self.list.count()):
-            item = self.list.item(index)
-            if item.isHidden() or not self.list.visualItemRect(item).intersects(visible):
-                continue
+        for item in self._visible_items(80):
             room = item.data(Qt.UserRole)
             key = str(room.get('room_id') or 'account:' + str(room.get('anchor_uid')))
             if key in self._requested_avatars:
@@ -400,7 +403,7 @@ class FollowImportDialog(QDialog):
         status = room.get("legacy_status") or (
             "直播间待识别" if not room.get("room_id") else
             "直播状态待刷新" if room.get("live_known") is False else
-            "直播中" if room["live"] else "未开播")
+            follow_live_label(room))
         if room.get("legacy_pin"):
             status += "（原版置顶）"
         if room.get("follow_account_ref"):

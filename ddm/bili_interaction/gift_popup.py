@@ -118,6 +118,7 @@ class GiftQuantityPopup(AnchoredPopup):
         self.edit=QLineEdit('1');self.edit.setAccessibleName('礼物数量');self.edit.textChanged.connect(self._validate)
         self.row.addWidget(self.edit);self.total=QLabel();self.row.addWidget(self.total)
         self.send_button=QPushButton('赠送');_style_button(self.send_button)
+        self.send_button.setProperty('textActionKind', 'primary')
         self.send_button.setFixedHeight(theme.TILE_CONTROL_HEIGHT)
         self.send_button.clicked.connect(self._send);self.row.addWidget(self.send_button)
         self.setFixedWidth(168)

@@ -52,6 +52,7 @@ class CommentToolbar(QDialog):
 
     def _button(self, action, parent):
         button = QPushButton(action.text(), parent)
+        button.setProperty('textActionKind', 'text')
         button.setFixedHeight(32)
         button.setMinimumWidth(52)
         button.setAutoDefault(False)

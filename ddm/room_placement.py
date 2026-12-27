@@ -76,9 +76,9 @@ class RoomPlacement:
             # 已经在别的格子里：两边交换，避免同一个直播间出现两次
             room, previous = dict(other.room), dict(tile.room)
             host.recorder.stop(other)
-            host._stop_tile(other)
+            host._stop_tile(other, replacing=True)
         host.recorder.stop(tile)
-        host._stop_tile(tile)
+        host._stop_tile(tile, replacing=True)
         if other is not None:
             if follows_room:
                 _swap_audio_settings(other, tile)

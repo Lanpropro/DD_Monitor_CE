@@ -14,13 +14,15 @@ from .ui.selection import SegmentMotion
 
 _REFRESH = '<path d="M20 10a8 8 0 1 0-.8 6M20 4v6h-6"/>'
 _CLOCK = '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'
+_EXTERNAL_LINK = '<path d="M13 4h7v7M20 4l-10 10M9 5H4v15h15v-5"/>'
 _ACTIONS = {
     '装载插件': '<path d="M3 17V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM9 13h6m-3-3v6"/>',
     'official': '<path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6"/>',
     'author': '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/>',
     '刷新插件商店': _REFRESH,
     '刷新中…': _REFRESH,
-    '打开发布页面': '<path d="M13 4h7v7M20 4l-10 10M9 5H4v15h15v-5"/>',
+    '打开发布页面': _EXTERNAL_LINK,
+    '打开对应仓库': _EXTERNAL_LINK,
     '安装': ICONS['tray'],
     '更新': ICONS['updates'],
     '已安装': '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
@@ -226,13 +228,14 @@ class PluginActionButton(ActionButton):
     def _sync_style(self):
         key = '账号设置' if self.text().endswith('账号设置') else self.text()
         primary = key in ('安装', '更新', '重试', '刷新插件商店', '刷新中…')
-        color = theme.ACCENT if primary else theme.TEXT2
+        self.setProperty('textActionKind', 'primary' if primary else 'danger' if key == '删除' else 'text')
+        color = '#ffffff' if primary else theme.TEXT2
         if key == '装载插件':
             color = theme.ACCENT
         elif key == '已安装':
             color = theme.SUCCESS
         elif key == '删除':
-            color = theme.ERROR
+            color = '#ffffff'
         if key in _ACTIONS and not self.property('updateReady'):
             self.setIcon(_icon(key, theme.qcolor(color).name()))
         style = f'#IconButton {{border-radius: {theme.RADIUS_MD}px; padding: 0 9px;}}'
@@ -276,7 +279,7 @@ class PluginRefreshButton(PluginActionButton):
 
     def _advance_spin(self):
         self._spin_angle = (self._spin_angle + 30) % 360
-        self.setIcon(_icon('刷新中…', theme.qcolor(theme.ACCENT).name(), self._spin_angle))
+        self.setIcon(_icon('刷新中…', '#ffffff' if self.isEnabled() else theme.TEXT2, self._spin_angle))
 
 
 def paint_placeholder(painter, offer):

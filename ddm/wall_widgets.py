@@ -62,6 +62,7 @@ class WallGrid(QWidget):
         self.setProperty('seamless', bool(seamless))
         self.outer_seamless = bool(outer_seamless)
         self.setAttribute(Qt.WA_StyledBackground, True)
+        self.ensurePolished()  # Install local QSS before creating the tiles.
         self._quick_danmaku_layer = None
         self.free_overlay_region = QRegion()
         self._quick_danmaku_attempted = False

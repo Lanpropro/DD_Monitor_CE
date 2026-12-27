@@ -4,70 +4,16 @@ from itertools import islice
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRectF, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import (
-    QColor, QCursor, QDrag, QFont, QFontMetrics, QFontMetricsF, QImage, QKeySequence, QPainter,
-    QPainterPath, QPalette, QPen, QPixmap, QPyTextObject, QTextBlockFormat, QTextCharFormat,
-    QTextCursor, QTextDocument, QTextFormat,
+    QColor, QCursor, QDrag, QFont, QFontMetrics, QKeySequence, QPainter,
+    QPainterPath, QPalette, QPen, QTextBlockFormat,
+    QTextCursor, QTextDocument,
     QTextOption
 )
 from . import motion, theme
+from .danmaku_alignment import InlineImageHandler, align_unicode_emoji
 from .danmaku_content import EMOJI_FONT, content_html, content_runs, scaled_emoticon_height, uses_emoji_scale
 from .danmaku_format import (_brightness, _medal_chip, _escape)
 from .image_workers import ChatImageRequests
-
-
-def _text_ink_center(font):
-    return QFontMetricsF(font).tightBoundingRect('弹幕').center().y()
-
-
-class _InlineImageHandler(QPyTextObject):
-    """Align pictures to the chat text while retaining Qt's sizing and wrapping."""
-
-    def __init__(self, layout):
-        super().__init__(layout)
-        self._image_handler = layout.handlerForObject(QTextFormat.ImageObject)
-        self._font = None
-        self._ink_center = 0.0
-        self._image_centers = {}
-        layout.registerHandler(QTextFormat.ImageObject, self)
-
-    def intrinsicSize(self, document, position, fmt):
-        return self._image_handler.intrinsicSize(document, position, fmt)
-
-    def drawObject(self, painter, rect, document, position, fmt):
-        image_format = fmt.toImageFormat()
-        name = image_format.name()
-        if (image_format.verticalAlignment() == QTextCharFormat.AlignMiddle
-                and not name.startswith('chat-source:')):
-            block = document.findBlock(position)
-            layout = block.layout()
-            line = layout.lineForTextPosition(position - block.position())
-            if line.isValid():
-                font = document.defaultFont()
-                if self._font != font:
-                    self._font = font
-                    self._ink_center = _text_ink_center(font)
-                baseline = layout.position().y() + line.y() + line.ascent()
-                _, ink = self._image_centers.get(name, (None, .5))
-                rect = rect.translated(0, baseline + self._ink_center - rect.top() - ink * rect.height())
-        self._image_handler.drawObject(painter, rect, document, position, fmt)
-
-    def register_image(self, name, image):
-        if name.startswith(('medal:', 'chat-source:')):
-            return
-        key = image.cacheKey()
-        if name in self._image_centers and self._image_centers[name][0] == key:
-            return
-        center = .5
-        if image.hasAlphaChannel():
-            source = image.toImage() if isinstance(image, QPixmap) else image
-            alpha = source.convertToFormat(QImage.Format_Alpha8)
-            data = alpha.constBits()
-            stride, width = alpha.bytesPerLine(), alpha.width()
-            rows = [row for row in range(alpha.height())
-                    if any(data[row * stride:row * stride + width])]
-            if rows:
-                center = (rows[0] + rows[-1] + 1) / (2 * alpha.height())
-        self._image_centers[name] = key, center
 
 
 class DanmakuDocument:
@@ -164,7 +110,7 @@ class DanmakuDocument:
             host._has_content = True
         if EMOJI_FONT in markup:
             document = host.body.document()
-            self._align_unicode_emoji(max(0, document.blockCount() - len(entries)))
+            align_unicode_emoji(self.host.body.document(), max(0, document.blockCount() - len(entries)))
         if timeline is not None:
             timeline.end('chat.sidebar_insert', insertion, len(entries))
             scroll = timeline.begin()
@@ -240,38 +186,6 @@ class DanmakuDocument:
         return content_html(content_runs(entry), host._images, height, fit_line=True,
                             emoji_pixels=scaled_emoticon_height(size, emoji))
 
-    def _align_unicode_emoji(self, first_block, count=None):
-        document = self.host.body.document()
-        block = document.findBlockByNumber(first_block)
-        end = document.blockCount() if count is None else first_block + count
-        fragments = []
-        while block.isValid() and block.blockNumber() < end:
-            for item in block:
-                fragment = item.fragment()
-                fmt = fragment.charFormat()
-                if fmt.fontFamilies() and fmt.fontFamilies()[0] == EMOJI_FONT:
-                    fragments.append((fragment.position(), fragment.length(), fmt.font()))
-            block = block.next()
-        if not fragments:
-            return
-        text_center = _text_ink_center(document.defaultFont())
-        offsets = {}
-        cursor = QTextCursor(document)
-        cursor.beginEditBlock()
-        for position, length, font in fragments:
-            if font not in offsets:
-                metrics = QFontMetricsF(font)
-                # Qt expresses a positive baseline offset as a percentage
-                # of the emoji font height, moving the glyph up.
-                style = QTextCharFormat()
-                emoji_center = metrics.tightBoundingRect('😀').center().y()
-                style.setBaselineOffset(100 * (emoji_center - text_center) / metrics.height())
-                offsets[font] = style
-            cursor.setPosition(position)
-            cursor.setPosition(position + length, QTextCursor.KeepAnchor)
-            cursor.mergeCharFormat(offsets[font])
-        cursor.endEditBlock()
-
     def medal_html(self, medal: dict) -> str:
         """将粉丝牌渲染为随弹幕字号和 DPI 缩放的内嵌图片。"""
         host = self.host
@@ -319,7 +233,7 @@ class DanmakuDocument:
         """把图片挂到文本文档上，这样富文本里的 <img> 才画得出来。"""
         document = self.host.body.document()
         if self._inline_images is None and not key.startswith('chat-source:'):
-            self._inline_images = _InlineImageHandler(document.documentLayout())
+            self._inline_images = InlineImageHandler(document.documentLayout())
         if self._inline_images is not None:
             self._inline_images.register_image(key, image)
         document.addResource(QTextDocument.ImageResource, QUrl(key), image)
@@ -356,7 +270,7 @@ class DanmakuDocument:
         for url, image in host._images.items():       # 图片按 url 注册成文档资源
             host._register_image(url, image)
         if EMOJI_FONT in html:
-            self._align_unicode_emoji(0)
+            align_unicode_emoji(self.host.body.document(), 0)
         host._has_content = bool(host._blocks)
         host.focus_drawer.refresh()
         if anchor is not None:
@@ -418,7 +332,7 @@ class DanmakuDocument:
                 style.setLineHeight(self.EMOTICON_LINE_HEIGHT, QTextBlockFormat.ProportionalHeight.value)
                 cursor.setBlockFormat(style)
                 if EMOJI_FONT in markup:
-                    self._align_unicode_emoji(index, 1)
+                    align_unicode_emoji(self.host.body.document(), index, 1)
         finally:
             transaction.endEditBlock()
         if previous_top is not None and anchor.isValid():

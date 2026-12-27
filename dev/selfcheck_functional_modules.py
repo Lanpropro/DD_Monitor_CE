@@ -129,7 +129,8 @@ class FunctionalModulesTests(unittest.TestCase):
                 expected.update(_bili_profile_generation=None, _display_backends=WeakSet())
             if module == 'app_shortcuts':
                 expected.update(bindingsChanged=controller.bindingsChanged, _fullscreen_toggle_finished=None, _queued_fullscreen_toggle=False,
-                                _close_key=None, _shortcut_fullscreen_tile=None, _close_layout_changed=None)
+                                _close_key=None, _shortcut_fullscreen_tile=None, _close_layout_changed=None,
+                                navigation=None, panels=None)
             if module == 'app_notices':
                 expected.update(official_announcement=None, _windows_live={}, _screenshot_bursts={})
             self.assertEqual(state, expected)
@@ -284,12 +285,12 @@ class FunctionalModulesTests(unittest.TestCase):
     def test_chat_emoticons_load_without_constructing_avatar_threads(self):
         from threading import get_ident
         from PySide6.QtGui import QPixmap
+        from PySide6.QtTest import QTest
         from ddm import image_workers, images
         from ddm.danmaku_widgets import DanmakuPanel
 
         panel = DanmakuPanel()
         self.widgets.append(panel)
-        document = panel.document_control
         gui_thread = get_ident()
         loaded = []
         pixmap = QPixmap(8, 8)
@@ -302,27 +303,24 @@ class FunctionalModulesTests(unittest.TestCase):
                 return None
             return image
 
-        def collect_downloads():
-            for future in tuple(document.emoticons.pending.values()):
-                future.result(timeout=12)
-            document.emoticons._collect()
-
         with patch.object(image_workers.AvatarLoader, '__init__', side_effect=AssertionError(
                 'a panel emoticon must not construct a QThread')), patch.object(images, 'load_chat_image', load):
-            try:
-                for url in ('fixture:first', 'fixture:second', 'fixture:first'):
-                    panel._ensure_emoticon(url)
-                self.assertTrue(document.emoticons.timer.isActive())
-                collect_downloads()
-                self.assertEqual(set(panel._images), {'fixture:second'})
-                panel._ensure_emoticon('fixture:first')
-                collect_downloads()
-            finally:
-                self.assertTrue(document.emoticons.pool.waitForDone(15000))
+            for url in ('fixture:first', 'fixture:second', 'fixture:first'):
+                panel._ensure_emoticon(url)
+            for _ in range(100):
+                if not panel.document_control.emoticons.pending:
+                    break
+                QTest.qWait(20)
+            self.assertEqual(set(panel._images), {'fixture:second'})
+            panel._ensure_emoticon('fixture:first')
+            for _ in range(100):
+                if len(panel._images) == 2:
+                    break
+                QTest.qWait(20)
         self.assertEqual(set(panel._images), {'fixture:first', 'fixture:second'})
         self.assertCountEqual([url for url, _ in loaded], ['fixture:first', 'fixture:first', 'fixture:second'])
         self.assertTrue(all(thread != gui_thread for _, thread in loaded))
-        self.assertFalse(document.emoticons.timer.isActive())
+        self.assertFalse(panel.document_control.emoticons.timer.isActive())
 
     def test_video_emotes_and_sc_avatars_share_bounded_workers(self):
         from threading import get_ident

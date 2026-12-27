@@ -8,7 +8,7 @@ class SidebarFilter:
         self.host = host
 
     def apply_filter(self, text: str) -> None:
-        """搜索框一有动静就过滤；批量删除的勾选状态不受影响。"""
+        """搜索保留勾选，但计数与批量操作只针对当前可见结果。"""
         host = self.host
         wanted = (text or "").strip().lower()
         if wanted == host.filter_text:
@@ -40,6 +40,10 @@ class SidebarFilter:
                 host._sort_selected_ids.discard(str(item.room.get("room_id")))
                 item.set_sort_selected(False)
                 item.check.setChecked(False)
+        if host.select_mode:
+            host._update_batch_label()
+            if host.range_drawer is not None:
+                host.range_drawer.refresh()
 
     def matches(self, item, words: list[str], folder_id=None) -> bool:
         """主播名 / 房间号 / 直播间标题 / 文件夹名，大小写不敏感；多个词必须全匹配。"""

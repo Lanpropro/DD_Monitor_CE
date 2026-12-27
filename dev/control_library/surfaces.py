@@ -1,12 +1,11 @@
 """Construct the application's own surfaces with local example data only."""
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, QPoint, QRect, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QScrollArea, QWidget
 from ddm import config, layouts, theme
 from ddm.account_widgets import AccountRow
-from ddm.audio_normalization_ui import AudioNormalizationEditor
 from ddm.cache_settings import CachePie
 from ddm.caption_toolbar import CaptionToolbar
 from ddm.danmaku_widgets import DanmakuPanel
@@ -20,20 +19,18 @@ from ddm.pip_window import PictureInPictureTools
 from ddm.playback_badges import LoadingIndicator
 from ddm.room_add_followed import FollowedRoomPicker
 from ddm.room_add_panel import RoomAddPanel
-from ddm.room_presets_ui import RoomPresetsPage
-from ddm.settings_danmaku_blocking import BlockedUsersEditor
+from ddm.follow_folders import SORT_MODES
 from ddm.settings_diagnostics import DiagnosticsPage
 from ddm.settings_plugins import PluginRemovePrompt
 from ddm.settings_recording import RecordingSettingsPage
-from ddm.settings_shortcuts import ShortcutSettingsPage
-from ddm.settings_window import SettingsWindow
+from ddm.dialogs import SettingsDialog
+from ddm.settings_layout import settle_page_columns
 from ddm.sidebar_folders import FollowFolderButton
 from ddm.sidebar_item import NavItem
 from ddm.skin_gallery import SkinGallery
 from ddm.stream_info import StreamInfoDialog
 from ddm.super_chat_widgets import SuperChatCard
 from ddm.system_tray import CloseWindowDialog
-from ddm.tile_menu import MenuOrderList, MENU_ITEMS
 from ddm.tile_widgets import Tile
 from ddm.tray_preview import TrayLayoutPreview
 from ddm.update_notice import UpdateNotice
@@ -44,10 +41,9 @@ from ddm.workspace_controls import WorkspaceControls
 from ddm.caption_preview import CaptionPlacementPreview
 from ddm.danmaku_actions import CommentToolbar
 from ddm.danmaku_float_window import DanmakuFloatSlot
-from ddm.pane_source_picker import SourcePicker
+from ddm.pane_danmaku import PaneDanmaku
 from ddm.settings_notifications import NoticeBlurPreview
 from ddm.settings_streamer_profiles import StreamerProfileCard
-from ddm.settings_theme_editor import SettingsThemeEditor
 from ddm.sidebar_folders import SmartFolderDialog
 from ddm.skin_preview import SkinPreview
 from ddm.user_notice import UserNoticeDialog
@@ -90,6 +86,10 @@ class EmbeddedLayoutPicker(LayoutPicker):
         QApplication.instance().removeEventFilter(self)
         # The popup's original mask predates the layout's final size.
         self.clearMask()
+        # Recompute the board after the popup is embedded and its font is polished.
+        self._reflow()
+        self.scroll.widget().layout().invalidate()
+        self.scroll.widget().layout().activate()
 
     def closeEvent(self, event):
         event.ignore()
@@ -109,15 +109,16 @@ def surface(widget, root=None, *, width, height, live=False):
     owner.setAttribute(Qt.WA_ShowWithoutActivating)
     owner.resize(width, height)
     if live:
-        widget.setMinimumSize(widget.minimumSize().expandedTo(widget.minimumSizeHint()))
-        if root is None:
-            widget.setMinimumWidth(max(width, widget.minimumWidth()))
-            widget.setMinimumHeight(max(height, widget.minimumHeight()))
-        widget.resize(width if root is None else widget.sizeHint().width(),
-                      height if root is None else widget.sizeHint().height())
         if root is not None:
+            owner.show()
+            owner.layout().activate()
+            size = widget.size()
             widget.setParent(None)
+            owner.hide()
             widget._gallery_owner = root
+            widget.resize(size)
+        # Keep the actual parent allocation, including sizes below sizeHint().
+        widget.setProperty('gallerySize', widget.size())
         return widget
     # Keep popups, account, file and playback actions out of the live host.
     if isinstance(widget, LoadingIndicator):
@@ -129,6 +130,11 @@ def surface(widget, root=None, *, width, height, live=False):
         owner.show()
         if owner.layout():
             owner.layout().activate()
+        # Resolve responsive cards and scrollbars before measuring these crops.
+        if isinstance(owner, (RecordingSettingsPage, DiagnosticsPage, StreamInfoDialog)):
+            for child in reversed(owner.findChildren(QWidget)):
+                QCoreApplication.sendPostedEvents(child, QEvent.LayoutRequest)
+            QCoreApplication.sendPostedEvents(owner, QEvent.LayoutRequest)
         targets = getattr(widget, '_capture_controls', None)
         if targets:
             rect = QRect()
@@ -149,11 +155,6 @@ def surface(widget, root=None, *, width, height, live=False):
 
 
 def following(key):
-    if key == 'room-search':
-        sidebar = SidebarFixture()
-        followed = FollowedRoomPicker(sidebar, None)
-        followed.load(set())
-        return surface(followed.search, followed, width=300, height=150, live=True)
     if key in ('room-add', 'replace-room'):
         sidebar = SidebarFixture()
         from ddm.sidebar_navigation import AddRoomButton
@@ -170,7 +171,9 @@ def following(key):
             anchor.wall_seamless = False
             inline._replacing = True
             inline._set_replacement_tile(anchor)
-        return surface(inline, width=300, height=140 if key == 'replace-room' else 94)
+            inline.fit_to_search()
+        return surface(inline, width=320 if key == 'replace-room' else 280,
+                       height=240 if key == 'replace-room' else 132)
     if key == 'room-picker':
         sidebar = SidebarFixture()
         followed = FollowedRoomPicker(sidebar, None)
@@ -178,6 +181,9 @@ def following(key):
         return surface(followed, width=382, height=184)
     if key == 'follow-import':
         import_list = FollowImportList()
+        import_list.setObjectName('FollowList')
+        import_list.setMouseTracking(True)
+        import_list.setUniformItemSizes(True)
         import_list.setItemDelegate(FollowImportDelegate(set(), import_list))
         for row, room in enumerate((ROOM, SECOND)):
             item = FollowImportItem(room['uname'])
@@ -204,11 +210,12 @@ def following(key):
         workspace = WorkspaceControls(SidebarFixture())
         workspace.sidebar.removeEventFilter(workspace)
         workspace.popup.removeEventFilter(workspace)
-        return surface(workspace.popup, width=294, height=160)
+        size = workspace.popup.sizeHint()
+        return surface(workspace.popup, width=size.width(), height=size.height())
     if key == 'account-menu':
-        account = AccountRow()
+        account = AccountRow(allow_logout=True)
         account.set_account('示例账号', uid='10001')
-        return surface(account, width=245, height=34)
+        return surface(account, width=theme.SIDEBAR_WIDTH - 24, height=34)
     raise KeyError(key)
 
 
@@ -219,15 +226,16 @@ def playback(key):
         return surface(picker, width=480, height=490, live=True)
     if key == 'room-preset':
         host = SimpleNamespace(room_presets={'version': 1, 'items': []}, room_preset_snapshot=lambda: {})
-        parent = QWidget()
-        presets = RoomPresetsPage(host, parent)
+        picker = EmbeddedLayoutPicker(layouts.DEFAULT_LAYOUT, presets_host=host)
+        picker.set_group(picker._presets_key)
+        presets = picker.presets_page
         presets.name_form.show()
-        return surface(presets, parent, width=390, height=156)
+        return surface(presets, picker, width=456, height=360)
     if key == 'wall-remove':
         host = QWidget()
         removal = RemovalMenu(RemovalFixture(host))
         removal.layout_name.setText('当前布局 · 双画面')
-        removal.remove_button.setText('移除所选')
+        removal.remove_button.setText('移除所选 0 路')
         return surface(removal, width=370, height=168)
     if key == 'wall-quick':
         wall_owner = QWidget()
@@ -254,9 +262,11 @@ def playback(key):
         tile = Tile({'room_id':'10001','muted':False,'volume':40, 'quality':10000})
         tile.vertical_volume.setValue(40)
         tile.volume_menu.adjustSize()
-        return surface(tile.volume_menu, width=55, height=130)
+        return surface(tile.volume_menu, width=tile.volume_menu.width(), height=tile.volume_menu.height())
     if key == 'stream-state':
-        return surface(LoadingIndicator(text='连接中…'), width=180, height=58)
+        badge = LoadingIndicator(text='连接中…')
+        badge.adjustSize()
+        return surface(badge, width=badge.width(), height=badge.height())
     if key == 'stream-info':
         info = StreamInfoDialog(lambda: dict(room='示例直播间', width=1920, height=1080, fps=60, codec='h264'))
         return surface(info, width=480, height=390)
@@ -281,13 +291,49 @@ def playback(key):
     raise KeyError(key)
 
 
-def system(key):
-    if key == 'shortcut-edit':
-        shortcut = ShortcutSettingsPage({})
-        return surface(shortcut._rows['mute'], shortcut, width=850, height=700, live=True)
+def settings_sample(key):
+    # Use the dialog's page factories and column layout at a representative desktop size.
+    values = dict(config.DEFAULT_SETTINGS, appearance_mode='light' if theme.is_light() else 'dark')
+    window = SettingsDialog(values, {}, preview=True)
+    window.setAttribute(Qt.WA_DontShowOnScreen)
+    window.setAttribute(Qt.WA_ShowWithoutActivating)
+    window.resize(1080, 800)
+    window.show()
     if key == 'settings-caption':
-        shell = SettingsWindow()
-        return surface(shell.window_header, shell, width=480, height=270)
+        return surface(window.window_header, window, width=window.width(), height=window.height())
+    category = {
+        'shortcut-edit': 'shortcuts', 'blocked-users': 'danmaku', 'audio-response': 'playback',
+        'menu-order': 'tray', 'appearance-page': 'appearance', 'theme-editor': 'appearance',
+        'settings-material': 'appearance',
+    }[key]
+    index = window.PAGE_INDEX[category]
+    page = window._page(index)
+    window.nav.setCurrentRow(index)
+    window.stack.finish_transition()
+    # Flush only this page's deferred layout, without dispatching input or timers.
+    for child in reversed(page.findChildren(QWidget)):
+        QCoreApplication.sendPostedEvents(child, QEvent.LayoutRequest)
+    settle_page_columns(page)
+    if key == 'appearance-page':
+        return surface(window, width=window.width(), height=window.height())
+    if key == 'shortcut-edit':
+        widget = page._rows['mute']
+    elif key == 'blocked-users':
+        widget = page.blocked_users
+    elif key == 'audio-response':
+        widget = window.general_page.normalization_editor.preview_panel
+    elif key == 'menu-order':
+        widget = page.tile_menu.items
+    elif key == 'theme-editor':
+        widget = page.theme_editor
+        widget.changed.disconnect(page._preferences_changed)
+    else:
+        widget = page.material_editor
+        widget.changed.disconnect(page._emit_material)
+    return surface(widget, window, width=window.width(), height=window.height(), live=True)
+
+
+def system(key):
     if key == 'close-choice':
         return surface(CloseWindowDialog(), width=420, height=170)
     if key == 'cache-pie':
@@ -301,21 +347,15 @@ def system(key):
         skin = SkinGallery()
         skin.refresh()
         return surface(skin, width=320, height=126)
-    if key == 'blocked-users':
-        return surface(BlockedUsersEditor([]), width=380, height=182, live=True)
-    if key == 'audio-response':
-        audio_editor = AudioNormalizationEditor()
-        return surface(audio_editor.preview_panel, audio_editor, width=680, height=350, live=True)
-    if key == 'menu-order':
-        menu_order = MenuOrderList(items=MENU_ITEMS[:3])
-        menu_order.set_choices([dict(id=key, enabled=True) for key, _ in MENU_ITEMS[:3]])
-        return surface(menu_order, width=290, height=135, live=True)
     if key == 'notices':
+        from ddm.sidebar_navigation import RAIL_WIDTH
         notice_owner = QWidget()
+        notice_owner.resize(theme.SIDEBAR_WIDTH + RAIL_WIDTH, 850)
         notice_button = NotificationButton(notice_owner)
         notices = notice_button.center
         notices.add('示例直播间开播了', kind='live', callback=NOTHING)
-        return surface(notices, width=320, height=170)
+        notices.reposition()
+        return surface(notices, width=notices.width(), height=notices.height())
     if key == 'update-notice':
         update_owner = QWidget()
         update = UpdateNotice(update_owner)
@@ -346,16 +386,6 @@ def system(key):
 
 
 def extensions(key):
-    if key == 'appearance-page':
-        from ddm.settings_material_editor import SettingsMaterialEditor
-        from ddm.settings_navigation import SettingsNavigation
-        window = SettingsWindow()
-        nav = SettingsNavigation([('general','常规'), ('appearance','外观'), ('danmaku','弹幕')], window)
-        nav.nav.setCurrentRow(1)
-        window.window_header.set_search(nav.search)
-        window.body_layout.addWidget(nav)
-        window.body_layout.addWidget(SettingsMaterialEditor(dict(config.DEFAULT_SETTINGS)), 1)
-        return surface(window, width=724, height=422)
     if key == 'drawing':
         from ddm.free_layout_tools import GridOptions
         return surface(GridOptions(), width=335, height=140, live=True)
@@ -378,11 +408,13 @@ def extensions(key):
         return surface(replay, width=430, height=360)
     if key == 'tile-bar':
         tile = Tile(dict(ROOM, muted=False, volume=40, quality=10000))
-        tile.bottom.setFixedSize(680, 36)
+        tile.resize(680, 360)
+        tile._layout_areas()
+        tile._layout_bottom_controls()
         return surface(tile.bottom, tile, width=680, height=360)
     if key == 'smart-folder':
         sidebar = SidebarFixture()
-        sidebar.SORT_MODES = [('custom', '自定义'), ('frequent', '常看优先')]
+        sidebar.SORT_MODES = SORT_MODES
         sidebar.rooms = lambda: [ROOM, SECOND]
         smart = SmartFolderDialog(sidebar, dict(FOLDER, rule={'status': 'live'}))
         return surface(smart, width=480, height=410)
@@ -392,7 +424,7 @@ def extensions(key):
                                    ('huya','虎牙'),('twitch','Twitch'),('youtube','YouTube')])
         tabs.set_current('bilibili')
         tabs.selectionRequested.connect(tabs.set_current)
-        return surface(tabs, width=550, height=40, live=True)
+        return surface(tabs, width=542, height=34, live=True)
     if key == 'danmaku-source':
         panel = DanmakuPanel()
         wall = QWidget()
@@ -406,13 +438,11 @@ def extensions(key):
             face.fill(theme.qcolor(color))
             local_faces.append(SimpleNamespace(room=room, thumb=SimpleNamespace(face_pixmap=lambda pixmap=face: pixmap)))
         wall.sidebar = SimpleNamespace(items=lambda: local_faces)
-        source = SourcePicker(panel, SimpleNamespace(cell_tiles=lambda: {0:one,1:two}, bindings=dict,
-            wall=wall, target=lambda _: one, send_target=lambda _: one, cell_for_tile=lambda _: 0, floating={}))
-        from ddm.ui import NavigationButton
-        panel.float_button = NavigationButton('弹出弹幕栏', 'pip', panel.header)
-        panel.header.layout().insertWidget(panel.header.layout().indexOf(source), panel.float_button)
-        source.refresh()
-        source.set_expanded(True, animate=False)
+        controller = SimpleNamespace(cell_tiles=lambda: {0:one,1:two}, bindings=dict,
+            wall=wall, target=lambda _: one, send_target=lambda _: one, cell_for_tile=lambda _: 0, floating={})
+        PaneDanmaku._install_panel_menu(controller, panel)
+        panel.source_picker.refresh()
+        panel.source_picker.set_expanded(True, animate=False)
         return surface(panel.header, panel, width=310, height=130)
     if key == 'comment-actions':
         return surface(CommentToolbar(), width=320, height=44)
@@ -424,8 +454,6 @@ def extensions(key):
         return surface(float_slot, float_owner, width=256, height=105)
     if key == 'caption-placement':
         return surface(CaptionPlacementPreview(), width=335, height=190, live=True)
-    if key == 'theme-editor':
-        return surface(SettingsThemeEditor(dict(config.DEFAULT_SETTINGS)), width=395, height=194, live=True)
     if key == 'skin-parts':
         return surface(SkinPreview(), width=450, height=320, live=True)
     if key == 'notice-blur':
@@ -441,8 +469,4 @@ def extensions(key):
         notice = UserNoticeDialog()
         notice._capture_controls = [notice.content, notice.confirm_button]
         return surface(notice, width=640, height=620)
-    if key == 'settings-material':
-        from ddm.settings_material_editor import SettingsMaterialEditor
-        material = SettingsMaterialEditor(dict(config.DEFAULT_SETTINGS, settings_glass_enabled=True))
-        return surface(material, width=580, height=331, live=True)
     raise KeyError(key)

@@ -78,6 +78,7 @@ class WorkspacePages(QObject):
         self.wall_playback_suspended = False
         self.active = None
         self.hidden = {}
+        self.revision = 0
         container.installEventFilter(self)
 
     def show_page(self, owner, widget, *, manages_content=False, pause_wall_playback=False):
@@ -102,6 +103,7 @@ class WorkspacePages(QObject):
             if pause_wall_playback and self.set_wall_playback_suspended is not None:
                 self.wall_playback_suspended = True
                 self.set_wall_playback_suspended(True)
+        self.revision += 1
         widget.show()
         widget.raise_()
         self.changed.emit()

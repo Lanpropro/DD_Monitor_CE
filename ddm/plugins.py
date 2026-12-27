@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import config as config_module
+from . import startup_timing
 from .danmaku_sources import ROOM_SUPPORTS_LIVE_DANMAKU
 from .plugin_worker import worker_command
 from .file_ops import replace_directory
@@ -53,7 +54,7 @@ from .plugin_credentials import (CredentialSnapshot, CredentialStore,
 #: User-installed plugins follow the data folder, separate from bundled resources.
 REPO = config_module.data_root()
 DEFAULT_PLUGINS_DIR = os.path.join(REPO, "plugins_user")
-from .plugin_manifest import (PLUGIN_ID, PLUGIN_INVENTORY, RETIRED_BUNDLED_PLUGINS, RENAMED_PLUGINS, read_manifest)
+from .plugin_manifest import (PLUGIN_ID, PLUGIN_INVENTORY, RENAMED_PLUGINS, read_manifest)
 # 旧发布包的记录插件已由本体接管；覆盖升级保留文件，但不再执行或展示。
 
 
@@ -135,9 +136,11 @@ class PluginManager:
 
     # ---- 装载 ----
     def load_bili_interaction(self):
-        from .bili_interaction import BiliInteraction
+        with startup_timing.plugin_step('bili_live', 'import'):
+            from .bili_interaction import BiliInteraction
         if self._bili_interaction is None:
-            self._bili_interaction = BiliInteraction(self)
+            with startup_timing.plugin_step('bili_live', 'load'):
+                self._bili_interaction = BiliInteraction(self)
 
     def _runtime_components(self):
         if self._bili_interaction is not None:
@@ -168,18 +171,14 @@ class PluginManager:
                 previous = self.plugin_settings.pop(old)
                 self.plugin_settings[new] = {**previous, **self.plugin_settings.get(new, {})}
         from .plugin_replacements import prepare
-        for entry in prepare(self, read_manifest, removing=removing):
+        for entry, manifest in prepare(self, read_manifest, removing=removing):
             if entry in self._replaced_plugins:
-                continue
-            if entry.startswith((".", "_")) or entry in RETIRED_BUNDLED_PLUGINS:
                 continue
             if entry in RENAMED_PLUGINS and os.path.isfile(os.path.join(
                     self.plugins_dir, RENAMED_PLUGINS[entry], "plugin.py")):
                 continue                  # 新旧目录共存时只装载新插件
             folder = os.path.join(self.plugins_dir, entry)
             module_path = os.path.join(folder, "plugin.py")
-            if not os.path.isfile(module_path):
-                continue
             if self.enabled is not None and entry not in self.enabled:
                 self.skipped.append((entry, "配置里没有启用"))
                 continue
@@ -187,13 +186,16 @@ class PluginManager:
                 self.skipped.append((entry, "请先更新旧组合插件，或安装该组合的全部独立平台插件"))
                 continue
             try:
-                manifest = read_manifest(folder, entry)
-                plugin = self._load_module(entry, module_path)
+                if manifest is None:  # Report invalid manifests through the existing failure path.
+                    manifest = read_manifest(folder, entry)
+                with startup_timing.plugin_step(entry, 'import'):
+                    plugin = self._load_module(entry, module_path)
             except Exception as error:           # noqa: BLE001
                 self.skipped.append((entry, f"装载失败：{error}"))
                 traceback.print_exc()
                 continue
             if plugin is None:
+                startup_timing.plugin_failure(entry, "entry")
                 self.skipped.append((entry, "没有找到名为 plugin 的 Plugin 实例"))
                 continue
             if manifest:
@@ -205,10 +207,11 @@ class PluginManager:
             plugin.context = context
             try:
                 self._loading_owner = entry
-                plugin.on_load(context)
-                if plugin.skin is not None:
-                    from .skins import plugin_skin
-                    plugin_skin(plugin, folder)
+                with startup_timing.plugin_step(entry, 'load'):
+                    plugin.on_load(context)
+                    if plugin.skin is not None:
+                        from .skins import plugin_skin
+                        plugin_skin(plugin, folder)
             except Exception as error:           # noqa: BLE001
                 context._active = False
                 for kind in [kind for kind, owner in self._platform_owner.items() if owner == entry]:
@@ -239,12 +242,20 @@ class PluginManager:
                   file=sys.stderr, flush=True)
 
     def _load_module(self, name: str, path: str) -> Plugin | None:
+        from .plugin_startup import prepare_provider
+        prepare_provider(name)
         spec = importlib.util.spec_from_file_location(f"ddm_plugin_{name}", path)
         if spec is None or spec.loader is None:
             return None
         module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            # Match importlib: a failed execution must not publish a partial module.
+            if sys.modules.get(spec.name) is module:
+                del sys.modules[spec.name]
+            raise
         plugin = getattr(module, "plugin", None)
         return plugin if isinstance(plugin, Plugin) else None
 
@@ -269,12 +280,12 @@ class PluginManager:
             if context._recording is not None:
                 context._recording.close()
 
-    def register_tile_control(self, owner, control_id, factory, *, priority=0):
+    def register_tile_control(self, owner, control_id, factory, *, priority=0, platform=None):
         key = (owner, str(control_id))
         if not control_id or key in self._tile_providers or not callable(factory):
             raise ValueError('tile control needs a unique ID and callable factory')
         self._provider_order += 1
-        self._tile_providers[key] = (factory, int(priority), self._provider_order)
+        self._tile_providers[key] = (factory, int(priority), self._provider_order, platform)
         if self._loading_owner != owner:
             for tile in tuple(self._tiles):
                 self.attach_tile(tile)
@@ -286,9 +297,10 @@ class PluginManager:
             controls = tile._plugin_controls = TileControls(tile, on_shutdown=self._tiles.discard)
             tile.destroyed.connect(controls.shutdown)
         with controls.batch_bottom_layout() if startup else nullcontext():
-            for (owner, key), (factory, priority, order) in self._tile_providers.items():
+            for (owner, key), provider in self._tile_providers.items():
                 if self._loading_owner != owner:
-                    controls.add(owner, key, factory, priority, order)
+                    with startup_timing.plugin_step(owner, 'controls') if startup else nullcontext():
+                        controls.add(owner, key, *provider)
 
     def detach_tile(self, tile):
         self._tiles.discard(tile)
@@ -331,9 +343,9 @@ class PluginManager:
         """删除插件目录；返回 False 表示将在下次启动时继续卸载。"""
         return self.package_control.remove_plugin(plugin_id)
 
-    def catalog(self) -> list[dict]:
+    def catalog(self, *, include_icons=True) -> list[dict]:
         """设置页使用的插件目录、元数据和本次启动状态。"""
-        return self.package_control.catalog(manifest_reader=read_manifest)
+        return self.package_control.catalog(manifest_reader=read_manifest, include_icons=include_icons)
 
     # ---- 事件 ----
     def emit(self, event: str, **payload) -> None:

@@ -5,11 +5,12 @@ from copy import deepcopy
 from PySide6.QtCore import QRectF, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QRegion
 from PySide6.QtWidgets import (QDialog, QFileDialog, QLabel,
-                              QPushButton, QStackedWidget, QVBoxLayout, QWidget)
+                              QStackedWidget, QVBoxLayout, QWidget)
 
-from . import bili, theme
+from . import bili, bili_request_policy, theme
 from .bili import FollowLoader
 from .legacy_follow_preview import LegacyFollowPreview
+from .youtube_follow_preview import YouTubeFollowPreview
 from .room_configuration import read_legacy_follows
 from .room_dialogs import FollowImportDialog
 from .account_widgets import AccountRow
@@ -51,6 +52,9 @@ class AccountPlatformDialog(QDialog):
         self._platform_pages = {}
         self._follow_pages = {}
         self._bili_loader = None
+        self._verification_dialog = None
+        self._bili_verification = None
+        self._bili_login_expired = False
         self._pending_rooms = None
         self._closing_result = None
         self._pending_platform = ""
@@ -90,7 +94,11 @@ class AccountPlatformDialog(QDialog):
             local_file = self.kind == _LEGACY_SOURCE
             self.import_bar.account.setVisible(not local_file)
             self.import_bar.refresh.setVisible(not local_file)
-            if not local_file:
+            if self.kind == "bilibili" and self._bili_login_expired:
+                self.import_bar.set_account({"uname": "登录已失效"}, self.kind)
+            elif self.kind == "bilibili" and self._bili_verification and not account.get("uname"):
+                self.import_bar.set_account({**account, "uname": "待验证"}, self.kind)
+            elif not local_file:
                 self.import_bar.set_account((account or {"uname": "已登录"}) if logged else {}, self.kind)
             self.import_bar.refresh.setEnabled(not local_file and isinstance(self.page, FollowImportDialog)
                                                and not self.page.property("loading"))
@@ -123,6 +131,8 @@ class AccountPlatformDialog(QDialog):
             self.select_platform(kind)
 
     def _clear_page(self):
+        if self._verification_dialog is not None:
+            self._verification_dialog.reject()
         if self.page is not None:
             old = self.page
             browser_page = old in self._platform_pages.values()
@@ -295,18 +305,19 @@ class AccountPlatformDialog(QDialog):
             if self.import_follows and bili.SESSION_DATA:
                 self._load_bili()
             else:
-                from .login import LoginWindow
-                page = LoginWindow(self.owner)
-                page.sessionData.connect(self.owner._on_login)
-                self._set_page(page)
+                self._show_bili_login()
         else:
             from .platform_login import PlatformFollowDialog
             from .oauth_login import OAuthAccountDialog
             from .browser_account_dialog import BrowserAccountDialog, prefer_browser_login
             page = self._platform_pages.get(kind)
             if page is None:
-                auto_read = self.import_follows and kind in self.owner._accounts
-                dialog_type = (BrowserAccountDialog if prefer_browser_login(self.providers[kind], self.owner) else
+                force_login = self.reauthenticate and kind == self._reauthenticate_kind
+                youtube_login = kind == 'youtube' and (force_login or
+                    self.owner._accounts.get(kind, {}).get('_login_expired', False))
+                auto_read = self.import_follows and kind in self.owner._accounts and not youtube_login
+                browser_login = prefer_browser_login(provider, self.owner, reauthenticate=force_login)
+                dialog_type = (BrowserAccountDialog if browser_login else
                                OAuthAccountDialog if getattr(self.providers[kind], "oauth_provider", "") else
                                PlatformFollowDialog)
                 page = dialog_type(self.providers[kind], self.pages, owner=self.owner,
@@ -318,10 +329,12 @@ class AccountPlatformDialog(QDialog):
                 page.finished.connect(lambda result, p=page: self._page_finished(result, p))
                 page.readFailed.connect(lambda _reason, p=page: self._platform_failed(p))
                 self._platform_pages[kind] = page
-                if (self.reauthenticate and kind == self._reauthenticate_kind
-                        and dialog_type is BrowserAccountDialog):
+                if (force_login or youtube_login) and dialog_type is BrowserAccountDialog:
                     page._cookies = []
-                    self.reauthenticate = False
+                    if page.guide:
+                        page.guide.ready()
+                    if force_login:
+                        self.reauthenticate = False
                 if auto_read:
                     if (getattr(self.providers[kind], "follow_browser_init_script", "")
                             or getattr(self.providers[kind], "oauth_provider", "")):
@@ -334,8 +347,9 @@ class AccountPlatformDialog(QDialog):
                     return
             else:
                 if isinstance(page, BrowserAccountDialog):
-                    page.status.setText("点击「登录并读取关注」复用登录状态或打开官方登录窗口" if self.import_follows else
-                                        "点击「打开网页登录」，在独立浏览器完成登录")
+                    if not page.guide:
+                        page.status.setText("点击「登录并读取关注」复用登录状态或打开官方登录窗口" if self.import_follows else
+                                            "点击「打开网页登录」，在独立浏览器完成登录")
                 elif getattr(self.providers[kind], "oauth_provider", ""):
                     page.status.setText("点击「读取关注」复用授权或在系统浏览器授权" if self.import_follows else
                                         "点击「开始授权」，在系统浏览器完成登录")
@@ -407,6 +421,12 @@ class AccountPlatformDialog(QDialog):
         else:
             self._show_rooms(page.rooms)
 
+    def _show_bili_login(self):
+        from .login import LoginWindow
+        page = LoginWindow(self.owner)
+        page.sessionData.connect(self.owner._on_login)
+        self._set_page(page)
+
     def _show_loading(self, title):
         existing = {str(room.get("room_id")) for room in self.owner.sidebar.rooms()}
         page = FollowImportDialog([], existing, self.owner)
@@ -423,27 +443,78 @@ class AccountPlatformDialog(QDialog):
         self.status.setObjectName("AppSubtitle")
         self.status.setAlignment(Qt.AlignCenter)
         self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
-        self.retry_button = QPushButton("重新读取")
-        self.retry_button.setObjectName("IconButton")
-        self.retry_button.setCursor(Qt.PointingHandCursor)
-        self.retry_button.setAutoDefault(False)
-        self.retry_button.clicked.connect(self._load_bili)
-        self.retry_button.setEnabled(False)
-        self.retry_button.hide()
-        layout.addWidget(self.retry_button, 0, Qt.AlignHCenter)
+        self.verify_button = ActionButton("前往 B 站验证")
+        self.verify_button.setObjectName("PrimaryButton")
+        self.verify_button.clicked.connect(self._open_bili_verification)
+        self.retry_button = ActionButton("重新读取")
+        self.retry_button.clicked.connect(self._retry_bili)
+        for button in (self.verify_button, self.retry_button):
+            button.setAutoDefault(False)
+            button.setEnabled(False)
+            button.hide()
+            layout.addWidget(button, 0, Qt.AlignHCenter)
         layout.addStretch(1)
         self._set_page(page)
 
-    def _load_bili(self):
+    def _open_bili_verification(self):
+        if self._verification_dialog is not None or self._closing_result is not None or self.owner._closing:
+            return
+        if not bili_request_policy.policy.voucher_for(self._bili_verification):
+            self.status.setText("验证请求已失效，请手动重新读取关注。")
+            return
+        try:
+            from .bili_verification_dialog import BiliVerificationDialog
+        except ImportError:
+            self.status.setText("内嵌浏览器不可用，请稍后手动重新读取关注。")
+            return
+        dialog = BiliVerificationDialog(self._bili_verification, self)
+        self._verification_dialog = dialog
+        dialog.finished.connect(self._verification_finished)
+        dialog.open()
+        dialog.client.start()
+
+    def _verification_finished(self, result):
+        dialog = self._verification_dialog
+        if self.sender() is not dialog:
+            return
+        self._verification_dialog = None
+        if (result != QDialog.Accepted or self._closing_result is not None or self.owner._closing
+                or self.kind != "bilibili" or self._bili_loader is not None):
+            return
+        if (dialog.verified is None or dialog.verified.session != bili.SESSION_DATA
+                or dialog.client.verification is not self._bili_verification
+                or not bili_request_policy.policy.resume_verified(self._bili_verification)):
+            self.status.setText("验证请求已更新，请手动重新读取关注。")
+            return
+        self._load_bili(verified=dialog.verified)
+
+    def _retry_bili(self):
+        if self._verification_dialog is not None:
+            return
+        if self._closing_result is not None or self.owner._closing or self._bili_loader is not None:
+            return
+        if self._bili_login_expired:
+            self._show_bili_login()
+            return
+        if self._bili_verification is not None:
+            bili_request_policy.policy.resume_verified(self._bili_verification)
+        self._load_bili()
+
+    def _load_bili(self, *, verified=None):
+        self._bili_verification = None
+        self._bili_login_expired = False
         self._show_loading("读取 B 站关注")
         self._busy(True)
         self._pending_rooms = None
-        loader = FollowLoader(self.owner)
+        loader = FollowLoader(self.owner, verified=verified)
         self._bili_loader = loader
         self.owner._follow_loader = loader
         loader.loaded.connect(self._bili_loaded)
         loader.failed.connect(self._bili_failed)
+        loader.verification_required.connect(self._bili_needs_verification)
+        loader.login_required.connect(self._bili_needs_login)
         loader.finished.connect(self._bili_finished)
         loader.finished.connect(loader.deleteLater)
         loader.start()
@@ -451,6 +522,25 @@ class AccountPlatformDialog(QDialog):
     def _bili_loaded(self, rooms):
         if self._closing_result is None and not self.owner._closing:
             self._pending_rooms = rooms
+
+    def _bili_needs_verification(self, verification):
+        if self._closing_result is not None or self.owner._closing:
+            return
+        self._bili_verification = verification
+        self.page.header.setText("等待网页验证")
+        self.status.setText("B 站要求完成网页验证\n请在弹窗内完成验证，通过后将自动重新读取关注。")
+        self.verify_button.show()
+        self.retry_button.setText("手动重新读取")
+        self.retry_button.show()
+
+    def _bili_needs_login(self):
+        if self._closing_result is not None or self.owner._closing:
+            return
+        self._bili_login_expired = True
+        self.page.header.setText("需要重新登录")
+        self.status.setText("B 站登录已失效，请重新登录后读取关注。")
+        self.retry_button.setText("重新登录")
+        self.retry_button.show()
 
     def _bili_failed(self, reason):
         if self._closing_result is None:
@@ -465,6 +555,7 @@ class AccountPlatformDialog(QDialog):
         if self._closing_result is not None or self.owner._closing:
             return
         self._busy(False)
+        self.verify_button.setEnabled(True)
         self.retry_button.setEnabled(True)
         if self._pending_rooms is not None:
             self._show_rooms(self._pending_rooms)
@@ -539,6 +630,8 @@ class AccountPlatformDialog(QDialog):
             page.secondary_actions.addWidget(self._legacy_file_button(page.status))
             page.secondary_actions.addWidget(page.status, 1)
             page.secondary_actions.addWidget(page.retry)
+        elif self.kind == "youtube" and callable(getattr(self.providers.get(self.kind), "rooms_status", None)):
+            page = YouTubeFollowPreview(rooms, existing, self.owner, self.providers[self.kind], sidebar_avatars)
         else:
             page = FollowImportDialog(rooms, existing, self.owner, folders=sidebar.folder_state(),
                                       folder_creator=sidebar.create_folder, room_menu=self.kind == "douyin",
@@ -635,6 +728,8 @@ class AccountPlatformDialog(QDialog):
         if self._closing_result is not None:
             return
         self._closing_result = result
+        if self._verification_dialog is not None:
+            self._verification_dialog.reject()
         legacy = self._follow_pages.get(_LEGACY_SOURCE)
         if legacy is not None:
             legacy.stop_lookup()

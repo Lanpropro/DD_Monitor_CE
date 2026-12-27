@@ -555,6 +555,158 @@ class FollowImportUITests(unittest.TestCase):
             self.assertFalse(dialog.isVisible())
         owner.close()
 
+    def _youtube_preview(self, lookup, count=3):
+        owner = QWidget()
+        owner._accounts = {}
+        owner._closing = False
+        owner._platform_info_running = set()
+        owner._start_avatar_loader = Mock()
+        owner.sidebar = SimpleNamespace(rooms=lambda: [], folder_state=lambda: [], create_folder=None)
+        provider = SimpleNamespace(kind='youtube', label='YouTube', rooms_status=lookup)
+        account = AccountPlatformDialog(owner, {'youtube': provider}, import_follows=True,
+                                        platform_kind='legacy_config')
+        account.setAttribute(Qt.WA_DontShowOnScreen)
+        account.kind = 'youtube'
+        rooms = [dict(room_id=f'youtube:UC{i:022}', platform='youtube', uname=f'频道{i:03}',
+                      live=False, live_known=False, title='') for i in range(count)]
+        account._show_rooms(rooms)
+        account.show()
+
+        def cleanup():
+            account.close()
+            for worker in list(owner._platform_info_running):
+                self.assertTrue(worker.wait(4000))
+            self.app.processEvents()
+            owner.deleteLater()
+
+        self.addCleanup(cleanup)
+        return account
+
+    def _wait_for_status(self, condition):
+        for _ in range(150):
+            if condition():
+                return
+            QTest.qWait(10)
+        self.assertTrue(condition())
+
+    def test_youtube_visible_status_preserves_selection_and_premiere(self):
+        def lookup(ids):
+            return {rid: dict(live=i != 0, title=['预约预告', '首映节目', '正在直播'][i],
+                              uname='禁止覆盖', debug='临时值', **({'is_premiere': True} if i < 2 else {}))
+                    for i, rid in enumerate(ids)}
+
+        account = self._youtube_preview(lookup)
+        page = account.page
+        offline, premiere, live = (page.list.item(i) for i in range(3))
+        offline.setCheckState(Qt.Checked)
+        page.sort_control.setCurrentIndex(1)
+        self._wait_for_status(lambda: '首映中' in premiere.text())
+        self.assertIs(page.list.item(0), premiere)
+        self.assertIn('直播中', live.text())
+        self.assertIn('未开播', offline.text())
+        self.assertNotIn('预约预告', offline.text())
+        self.assertEqual(page.selected(), [page.rooms[0]])
+        page._check_live()
+        page.import_button.click()
+        self.assertEqual([room['uname'] for room in account.rooms], ['频道001', '频道002', '频道000'])
+        self.assertEqual([room['title'] for room in account.rooms], ['首映节目', '正在直播', ''])
+        self.assertEqual([room['is_premiere'] for room in account.rooms], [True, False, False])
+        self.assertTrue(all(room['live_known'] and 'debug' not in room for room in account.rooms))
+
+    def test_youtube_queries_only_visible_unknown_once_after_scroll_and_filter(self):
+        calls = []
+
+        def lookup(ids):
+            calls.append(ids)
+            return {rid: dict(live=True, title='节目') for rid in ids}
+
+        account = self._youtube_preview(lookup, 160)
+        page = account.page
+        page.rooms[0]['live_known'] = True
+        page._set_room_item(page.list.item(0), page.rooms[0])
+        self._wait_for_status(lambda: not page._populating and page.rooms[1]['live_known'])
+        self.assertFalse(page.rooms[80]['live_known'])
+        page.list.scrollToBottom()
+        self._wait_for_status(lambda: page.rooms[-1]['live_known'])
+        page.search_edit.setText('频道080')
+        self._wait_for_status(lambda: page.rooms[80]['live_known'])
+        self.assertEqual(page.search_edit.text(), '频道080')
+        self.assertTrue(page._avatar_items[page.rooms[0]['room_id']].isHidden())
+        page.request_visible_avatars()
+        QTest.qWait(80)
+        queried = [rid for ids in calls for rid in ids]
+        self.assertNotIn(page.rooms[0]['room_id'], queried)
+        self.assertEqual(len(queried), len(set(queried)))
+        self.assertLess(len(queried), 60)
+        self.assertLessEqual(max(map(len, calls)), 6)
+
+    def test_youtube_unknown_or_failed_status_requires_explicit_retry(self):
+        calls = []
+
+        def lookup(ids):
+            calls.append(ids)
+            if len(calls) == 1:
+                raise TimeoutError
+            if len(calls) == 2:
+                return {ids[0]: dict(live=True, live_known=False, title='待确认')}
+            return {rid: dict(live=False) for rid in ids}
+
+        account = self._youtube_preview(lookup, 2)
+        page = account.page
+        for attempt in (1, 2):
+            self._wait_for_status(lambda: len(calls) == attempt and page.retry.isVisible())
+            QTest.qWait(80)
+            self.assertEqual(len(calls), attempt)
+            self.assertFalse(any(room['live_known'] for room in page.rooms))
+            self.assertIn('直播状态待刷新', page.list.item(0).text())
+            page.retry.click()
+        self._wait_for_status(lambda: all(room['live_known'] for room in page.rooms))
+        self.assertFalse(page.retry.isVisible())
+
+    def test_youtube_close_interrupts_worker_without_keeping_the_page_active(self):
+        entered, release = Event(), Event()
+
+        def lookup(ids):
+            entered.set()
+            release.wait(3)
+            return {ids[0]: dict(live=True, title='过期结果')}
+
+        account = self._youtube_preview(lookup, 1)
+        self.addCleanup(release.set)
+        self._wait_for_status(entered.is_set)
+        worker, = account.owner._platform_info_running
+        page = account.page
+        account.reject()
+        self.assertTrue(worker.isInterruptionRequested())
+        release.set()
+        self._wait_for_status(lambda: not account.owner._platform_info_running)
+        self.assertFalse(page.rooms[0]['live_known'])
+
+    def test_youtube_hidden_and_replaced_pages_drop_stale_status(self):
+        calls, release = [], Event()
+
+        def lookup(ids):
+            calls.append(ids)
+            if len(calls) == 1:
+                release.wait(3)
+            return {rid: dict(live=True, title=f'节目{len(calls)}') for rid in ids}
+
+        account = self._youtube_preview(lookup, 1)
+        old = account.page
+        self.addCleanup(release.set)
+        self._wait_for_status(lambda: bool(calls))
+        account.select_platform('legacy_config')
+        account.select_platform('youtube')
+        account._show_rooms([dict(old.rooms[0])])
+        QTest.qWait(80)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(account.owner._platform_info_running), 1)
+        release.set()
+        self._wait_for_status(lambda: account.page.rooms[0]['live_known'])
+        self.assertEqual(account.page.rooms[0]['title'], '节目2')
+        self.assertFalse(old.rooms[0]['live_known'])
+        self.assertFalse(account.owner._platform_info_running)
+
     def test_legacy_roomid_formats(self):
         from ddm.room_configuration import read_legacy_follows
 

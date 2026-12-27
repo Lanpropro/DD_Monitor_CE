@@ -9,8 +9,9 @@ import uuid
 from pathlib import Path
 from typing import ClassVar
 
-from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QObject, Qt, QThreadPool, QTimer, Signal
 
+from . import startup_timing
 from .audio_output import audio_filters, linear_volume
 from .audio_normalization import LiveVolumeNormalizer, normalize_curve
 from .auto_quality import AutoQuality, OVERSEAS_PLATFORMS
@@ -24,6 +25,23 @@ _dll_directory = None
 if sys.platform == "win32" and (_runtime / "libmpv-2.dll").is_file():
     os.environ["PATH"] = str(_runtime) + os.pathsep + os.environ.get("PATH", "")
     _dll_directory = os.add_dll_directory(str(_runtime))
+
+
+def warm_backend():
+    """Only load the Python binding and DLL. The player and HWND stay on the UI thread."""
+    if 'mpv' in sys.modules:
+        return
+    from threading import Thread
+
+    def load():
+        try:
+            with startup_timing.step('mpv_warm'):
+                import mpv  # noqa: F401
+        except Exception:
+            # A normal bind retries the import and reports backend errors as before.
+            return
+
+    Thread(target=load, name='mpv-warmup', daemon=True).start()
 
 
 def __getattr__(name):
@@ -46,6 +64,11 @@ PREVIEW_STARTUP_OPTIONS = {"demuxer_lavf_analyzeduration": 0.1}
 
 def decode_media_options(mode: str) -> tuple[str, ...]:
     return () if mode not in HWDEC or mode == "auto" else (f"hwdec={HWDEC[mode]}",)
+
+
+class _OutputRelease(QObject):
+    finished = Signal()
+    resume = None
 
 
 class TilePlayer(QObject):
@@ -216,25 +239,27 @@ class TilePlayer(QObject):
         if self.player is not None and hwnd != self._bound_hwnd:
             self._destroy_core()
         if self.player is None:
-            import mpv
-            self.player = mpv.MPV(
-                wid=str(hwnd), vo="gpu", gpu_api="d3d11", gpu_context="d3d11",
-                # Open GPU output on mpv's playback thread once media is ready.
-                force_window=False,
-                hwdec=HWDEC[self.decode_mode], vd_lavc_threads=2,
-                ao="null" if self.silent else "wasapi", audio="no" if self.silent else "auto",
-                audio_channels="stereo", volume=linear_volume(self.volume), mute=self.muted or self._replay_muted,
-                **EMBEDDED_OPTIONS,
-                **(PREVIEW_STARTUP_OPTIONS if self.silent else {}),
-                input_default_bindings=False, input_vo_keyboard=False, input_cursor=False,
-                input_builtin_dragging=False, idle=True, keep_open=True,
-                # Close WASAPI on mpv's core thread, not during GUI-thread termination.
-                gapless_audio=False,
-                cache=True, demuxer_max_bytes="16MiB",
-                demuxer_max_back_bytes="32MiB" if self._live_rewind else 0,
-                **({"force_seekable": True, "demuxer_seekable_cache": True} if self._live_rewind else {}),
-                network_timeout=8, log_handler=self._log, loglevel="error",
-            )
+            with startup_timing.step('mpv_import'):
+                import mpv
+            with startup_timing.step('mpv_create'):
+                self.player = mpv.MPV(
+                    wid=str(hwnd), vo="gpu", gpu_api="d3d11", gpu_context="d3d11",
+                    # Open GPU output on mpv's playback thread once media is ready.
+                    force_window=False,
+                    hwdec=HWDEC[self.decode_mode], vd_lavc_threads=2,
+                    ao="null" if self.silent else "wasapi", audio="no" if self.silent else "auto",
+                    audio_channels="stereo", volume=linear_volume(self.volume), mute=self.muted or self._replay_muted,
+                    **EMBEDDED_OPTIONS,
+                    **(PREVIEW_STARTUP_OPTIONS if self.silent else {}),
+                    input_default_bindings=False, input_vo_keyboard=False, input_cursor=False,
+                    input_builtin_dragging=False, idle=True, keep_open=True,
+                    # Close WASAPI on mpv's core thread, not during GUI-thread termination.
+                    gapless_audio=False,
+                    cache=True, demuxer_max_bytes="16MiB",
+                    demuxer_max_back_bytes="32MiB" if self._live_rewind else 0,
+                    **({"force_seekable": True, "demuxer_seekable_cache": True} if self._live_rewind else {}),
+                    network_timeout=8, log_handler=self._log, loglevel="error",
+                )
             if TilePlayer._version == "?":
                 version = self._prop("mpv-version")
                 if isinstance(version, str):
@@ -268,7 +293,8 @@ class TilePlayer(QObject):
     def _play_media(self, url, profile, headers, options, *, caption_playback=None) -> None:
         self._stop_media(url)
         self.caption_playback = caption_playback
-        self.bind()
+        with startup_timing.step('mpv_bind'):
+            self.bind()
         self.url = url
         self.stream_profile = self._play_request[1] if caption_playback is not None else profile
         session_id = self.play_session = uuid.uuid4().hex[:8]
@@ -349,7 +375,8 @@ class TilePlayer(QObject):
     def _start_pending_media(self, start=None):
         if self.player is not None and self._media is not None and not self._released:
             file_options = () if start is None else (-1, f"{start},hr-seek=yes")
-            self.player.command("loadfile", self._media, "replace", *file_options)
+            with startup_timing.step('loadfile'):
+                self.player.command("loadfile", self._media, "replace", *file_options)
             self._set("pause", self.paused)
 
     def can_capture_replay(self, url, codec):
@@ -410,6 +437,25 @@ class TilePlayer(QObject):
             self._catchup_speed = 1.0
         self._bound = False
         self._bound_hwnd = 0
+
+    def release_for_replacement(self, finished) -> _OutputRelease | None:
+        """Detach on the GUI thread. Only the retired libmpv handle goes to the worker."""
+        self.set_replay_capture('')
+        core, self.player = self.player, None
+        self.release()
+        if core is None:
+            return None
+        signals = _OutputRelease()
+        signals.finished.connect(finished, Qt.QueuedConnection)
+
+        def retire():
+            try:
+                core.terminate()
+            finally:
+                signals.finished.emit()
+
+        QThreadPool.globalInstance().start(retire)
+        return signals
 
     def release(self) -> None:
         if self._released:
@@ -755,12 +801,16 @@ class TilePlayer(QObject):
                 self._source_read_error = False
             self._startup_buffering = False
             self._stall_ticks = 0
+            # A playing callback can queue a first-frame screenshot in mpv.
+            # Read before that queue, but keep the resolution signal after playing.
+            session = self.play_session if self.report_video_resolution else None
+            params = self._prop('video-params') if session is not None else None
             if self.state != "frozen":
                 self._set_state("playing")
             if self._track_video_fit:
                 self._update_video_fit()
-            if self.report_video_resolution:
-                params = self._prop('video-params') or {}
+            if (params and self.report_video_resolution and self._media is not None
+                    and session == self.play_session):
                 width, height = params.get('w'), params.get('h')
                 if width and height:
                     resolution = f'{width}×{height}'

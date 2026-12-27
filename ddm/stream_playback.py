@@ -3,9 +3,9 @@ import sys
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QThreadPool, QTimer
 
-from . import bili, watchdog
+from . import bili, startup_timing, watchdog
 from . import plugins as plugin_api
 from .auto_quality import AUTO_QUALITY, OVERSEAS_PLATFORMS
 from .free_layout_zoom import is_wall_covered
@@ -97,6 +97,18 @@ class StreamPlayback:
                    wall_quality: WallQualityRequest | None = None, resolver_type) -> None:
         host = self.host
         StreamResolver = resolver_type
+        retiring = getattr(tile, '_retiring_output', None)
+        if retiring is not None:
+            # The previous video output still owns this HWND. Keep just the latest request.
+            room = tile.room
+
+            def resume():
+                if not host._closing and tile in host.wall.tiles and tile.room is room:
+                    self.start_tile(tile, stream_quality=stream_quality, wall_quality=wall_quality,
+                                    resolver_type=resolver_type)
+
+            retiring.resume = resume
+            return
         if getattr(host, "_tray", None) is not None and host._tray.hold_playback(tile):
             return
         if host._match_sync_holds(tile):
@@ -389,11 +401,8 @@ class StreamPlayback:
                 tile.quality_button.setToolTip(
                     f"请求 {tile._quality_name(requested_quality)}，平台实际返回 {tile._quality_name(quality)}")
         if host._audio_devices is None:
-            from PySide6.QtMultimedia import QMediaDevices
-            host._audio_devices = QMediaDevices(host)
-            host._default_audio_output_id = bytes(host._audio_devices.defaultAudioOutput().id())
-            host._audio_devices.audioOutputsChanged.connect(self.check_audio_output_device)
-            host._audio_device_timer.start()
+            with startup_timing.step('audio_monitor'):
+                self._start_audio_monitor()
         player = host.players.get(tile)
         if player is None:
             player = TilePlayer(tile.video, host)
@@ -442,8 +451,9 @@ class StreamPlayback:
         player.configure_auto_quality(str(room.get("room_id") or ""),
             options if tile.quality == AUTO_QUALITY and profile in OVERSEAS_PLATFORMS else [])
         try:
-            player.play(url, profile, tile.stream_headers,
-                        options=host.media_options(tile))
+            with startup_timing.step('play'):
+                player.play(url, profile, tile.stream_headers,
+                            options=host.media_options(tile))
         except (RuntimeError, OSError) as error:
             tile.set_buffering(False)
             tile.set_status(str(error))
@@ -557,10 +567,47 @@ class StreamPlayback:
         elif tile.room.get("room_id") and tile.room.get("live") and not tile.paused:
             host._schedule_retry(tile)
 
+    def _start_audio_monitor(self):
+        from concurrent.futures import Future
+        from PySide6.QtMultimedia import QMediaDevices
+
+        host = self.host
+        host._audio_devices = QMediaDevices(host)
+        # The first WASAPI stream opens the OS default itself. Only the later
+        # hotplug audit needs its ID. Never pass the window or player to the pool.
+        result = host._initial_output = Future()
+        host._audio_changed_pending = False
+
+        def query():
+            try:
+                with startup_timing.step('audio_query'):
+                    device_id = bytes(QMediaDevices.defaultAudioOutput().id())
+                result.set_result(device_id)
+            except Exception as error:
+                result.set_exception(error)
+
+        host._audio_devices.audioOutputsChanged.connect(self._audio_outputs_changed)
+        host._audio_device_timer.start()
+        QThreadPool.globalInstance().start(query)
+
+    def _audio_outputs_changed(self):
+        if self.host._initial_output is not None:
+            self.host._audio_changed_pending = True
+        self.check_audio_output_device()
+
     def check_audio_output_device(self) -> None:
         host = self.host
         if host._closing or host._audio_devices is None:
             return
+        initial = getattr(host, "_initial_output", None)
+        if initial is not None:
+            if not initial.done():
+                return
+            host._initial_output = None
+            # A device may have changed while the initial lookup was pending.
+            # Compare with a fresh ID, and force one refresh on lookup failure.
+            host._default_audio_output_id = (None if host._audio_changed_pending or initial.exception()
+                                             else initial.result())
         watchdog.WATCHDOG.note("audio-query", once=True)
         device_id = bytes(host._audio_devices.defaultAudioOutput().id())
         watchdog.WATCHDOG.note("audio-ready", once=True)
@@ -621,8 +668,11 @@ class StreamPlayback:
             tile.stop_elapsed_timer()
         tile.raise_overlays()
 
-    def stop_tile(self, tile) -> None:
+    def stop_tile(self, tile, *, replacing=False) -> None:
         host = self.host
+        retiring = getattr(tile, '_retiring_output', None)
+        if retiring is not None:
+            retiring.resume = None
         dialog = host._codec_dialogs.get(tile)
         if dialog is not None:
             dialog.close()
@@ -631,7 +681,15 @@ class StreamPlayback:
         host._stream_attempts.pop(tile, None)
         player = host.players.pop(tile, None)
         if player is not None:
-            player.release()
+            if replacing and hasattr(player, 'release_for_replacement'):
+                def released():
+                    output, tile._retiring_output = tile._retiring_output, None
+                    if output.resume is not None:
+                        output.resume()
+
+                tile._retiring_output = player.release_for_replacement(released)
+            else:
+                player.release()
             if tile.property('videoAdapted'):
                 tile.presentation_control.sync_video_fit()
         resolver = host._resolvers.pop(tile, None)

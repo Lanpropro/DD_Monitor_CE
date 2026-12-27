@@ -22,6 +22,77 @@ from ddm.data_settings import DataSettingsPage
 from ddm.ui import ActionButton, ToggleSwitch
 
 
+class GuideUpdateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        from ddm import guide_updates, release_history
+        self.guide = guide_updates
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='ddm-guide-updates-')))
+        self.history = self.root / 'release-history.json'
+        self.notes = self.root / 'docs/releases/RELEASE-v8.3.2.md'
+        self.notes.parent.mkdir(parents=True)
+        stack.enter_context(patch.object(guide_updates, '__file__', str(self.root / 'ddm/guide_updates.py')))
+        stack.enter_context(patch.object(sys, 'executable', str(self.root / 'app.exe')))
+        stack.enter_context(patch.object(release_history, '_HISTORY', self.history))
+        stack.enter_context(patch.object(version, 'VERSION', '8.3.2'))
+        stack.enter_context(patch.object(version, 'UPDATE_REVISION', 0))
+        stack.enter_context(patch.object(sys, 'frozen', False, create=True))
+        self.history.write_text(json.dumps([
+            dict(tag='v8.4', published_on='2026-04-01', points=['其他版本']),
+            dict(tag='v8.3.2', published_on='2026-03-01', points=['当前摘要']),
+        ]), encoding='utf-8')
+
+    def test_current_uses_matching_history_and_source_notes(self):
+        text = '# DD监控室CE v8.3.2 更新说明\n\n- 说明正文。'
+        self.notes.write_text(text, encoding='utf-8-sig')
+        self.assertEqual(self.guide.current_release(), ('v8.3.2', '2026-03-01', ['当前摘要'], text))
+        self.notes.write_text('# DD监控室CE v8.4 更新说明\n\n- 错误正文。', encoding='utf-8')
+        self.assertEqual(self.guide.current_release(), ('v8.3.2', '2026-03-01', ['当前摘要'], ''))
+
+    def test_broken_history_and_source_fall_back_to_packaged_notes(self):
+        self.history.write_text('{', encoding='utf-8')
+        self.notes.write_bytes(b'\xff')
+        self.assertEqual(self.guide.current_release(), ('v8.3.2', '', [], ''))
+        text = '# 当前版本\n\n- 离线摘要。附加细节。'
+        (self.root / self.notes.name).write_text(text, encoding='utf-8')
+        self.assertEqual(self.guide.current_release(), ('v8.3.2', '', ['离线摘要。'], text))
+
+    def test_cumulative_source_hotfix_and_higher_offer_use_different_notes(self):
+        version.UPDATE_REVISION = 2
+        self.notes.write_text('累计正文', encoding='utf-8')
+        self.assertEqual(self.guide.current_release(), ('v8.3.2-hotfix.2', '2026-03-01', ['当前摘要'], '累计正文'))
+        offer = dict(version='8.3.2', revision=3, release_tag='v8.3.2', notes='- 新修复。',
+                     published_at='2026-03-01T19:00:00Z')
+        self.assertEqual(self.guide.available_release(offer),
+                         ('v8.3.2-hotfix.3', '2026-03-02', ['新修复。'], '- 新修复。'))
+
+    def test_packaged_standalone_hotfix_ignores_base_version_summary(self):
+        sys.frozen = True
+        (self.root / 'ddm-build.json').write_text(json.dumps(dict(version='8.3.2', revision=2)), encoding='utf-8')
+        text = '# DD监控室CE v8.3.2-hotfix.2 更新说明\n\n- 独立热修。'
+        (self.root / self.notes.name).write_text(text, encoding='utf-8')
+        self.assertEqual(self.guide.current_release(), ('v8.3.2-hotfix.2', '', ['独立热修。'], text))
+        self.assertIsNone(self.guide.available_release(dict(version='8.3.2', revision=2)))
+        self.assertEqual(self.guide.available_release(dict(version='8.3.2', release_tag='v8.3.2-hotfix.10'))[0],
+                         'v8.3.2-hotfix.10')
+
+    def test_rejects_old_or_mismatched_or_invalid_offers(self):
+        for offer in (None, {}, dict(version='8.3.2'), dict(version='8.3.1', revision=99),
+                      dict(version='8.5', release_tag='v8.4'), dict(version='8.5', release_tag=8),
+                      dict(version='8.5', revision=2, release_tag='v8.5-hotfix.1'),
+                      dict(version='8.5-preview.1'), dict(version=9)):
+            with self.subTest(offer=offer):
+                self.assertIsNone(self.guide.available_release(offer))
+        for invalid in (-1, '3', True, 2.0, {}, None):
+            with self.subTest(revision=invalid):
+                self.assertIsNone(self.guide.available_release(dict(version='8.5', revision=invalid)))
+
+
 class UpdateSettingsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -235,6 +306,30 @@ class UpdateSettingsTests(unittest.TestCase):
         with patch('ddm.app_update_ui.QDesktopServices.openUrl') as open_url:
             page.release_button.click()
             self.assertTrue(open_url.call_args.args[0].toString().endswith('/releases'))
+
+    def test_disabled_update_action_is_legible_in_light_theme(self):
+        self.appearance('light')
+
+        def check_text(button):
+            self.assertFalse(button.isEnabled())
+            image = button.grab().toImage()
+            # Exclude the rounded border; only the text should darken the white centre.
+            ink = sum(image.pixelColor(x, y).lightness() < 160
+                      for y in range(image.height() // 4, 3 * image.height() // 4)
+                      for x in range(image.width() // 5, 4 * image.width() // 5))
+            self.assertGreater(ink, 10, button.text())
+
+        check_text(self.page(frozen=False).action)
+        page = self.page()
+        check_text(page.action)
+        page._busy(True)
+        check_text(page.action)
+        page._release_ready(None)
+        check_text(page.action)
+        self.appearance('dark')
+        self.appearance('light')
+        self.app.processEvents()
+        check_text(page.action)
 
     def test_source_and_exe_idle_busy_and_release_states(self):
         source = self.page(frozen=False)

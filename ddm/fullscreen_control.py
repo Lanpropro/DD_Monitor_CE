@@ -75,6 +75,7 @@ class FullscreenControl:
               f"房间={tile.room.get('room_id', '')} 音量={tile.volume} "
               f"声道={tile.audio_channel} 静音={tile.muted}", file=sys.stderr, flush=True)
         host._fullscreen_tile = tile
+        host.hover_preview.cancel()
         if host.settings.get('notice_hide_fullscreen', False):
             for notice in tuple(getattr(host, '_notices', [])):
                 notice.dismiss(animate=False)

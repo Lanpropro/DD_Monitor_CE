@@ -88,6 +88,8 @@ def add_setting_links(key, page, requested):
         action = '管理菜单' if target == 'tray' else '前往' + SETTINGS_PAGES[PAGE_INDEX[target]][1]
         button = SettingsLinkButton(action, card)
         button.setObjectName('SettingsRelatedAction')
+        button.setProperty('settingsLink', (target, section, label))
+        button.setProperty('textActionKind', 'navigation')
         button.setMinimumWidth(theme.SETTINGS_STEPPER_WIDTH)
         button.setAccessibleName(f'{text}，{action}')
         caption.setBuddy(button)
@@ -103,7 +105,7 @@ def _icon(painter, key, rect, color):
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
            f'fill="none" stroke="{color.name()}" stroke-opacity="{color.alphaF()}" '
            'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'
-           + ICONS[key] + '</svg>')
+           + (ICONS.get(key) or PATHS[key]) + '</svg>')
     QSvgRenderer(QByteArray(svg.encode())).render(painter, rect)
 
 

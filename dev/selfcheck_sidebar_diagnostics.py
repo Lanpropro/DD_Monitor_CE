@@ -89,6 +89,31 @@ class SidebarEvidenceTests(unittest.TestCase):
         self.assertEqual(item.y(), correct.y() + 400, 'Capture must leave bad geometry intact')
         self.assertTrue(hidden_item.isHidden())
 
+    def test_deferred_cards_do_not_mask_bad_geometry_or_missing_visible_rows(self):
+        sidebar = Sidebar([dict(room_id=str(i), uname=str(i)) for i in range(48)], auto_compact=False)
+        self.addCleanup(sidebar.deleteLater)
+        self.addCleanup(sidebar.close)
+        sidebar.setGeometry(-14000, -14000, 248, 750)
+        sidebar.show()
+        self.app.processEvents()
+        capture = FolderMotionCapture(self.probe, sidebar, extended=True)
+        self.addCleanup(capture.close)
+        evidence = capture.evidence
+        self.assertEqual(evidence.inspect()['mismatches'], 0)
+        last = sidebar.visible_items()[-1]
+        self.assertFalse(last.isHidden())
+        self.assertTrue(last.thumb.isHidden())
+        original = last.pos()
+        last.move(original + QPoint(0, 10))
+        self.assertGreater(evidence.inspect()['mismatches'], 0)
+        last.move(original)
+        scroll = sidebar.scroll.verticalScrollBar()
+        scroll.setValue(scroll.maximum())
+        self.assertTrue(last.isVisible())
+        self.assertEqual(evidence.inspect()['mismatches'], 0)
+        last.thumb.hide()
+        self.assertGreater(evidence.inspect()['mismatches'], 0)
+
     def test_expected_slots_follow_compact_orientation_search_and_smart_copies(self):
         for compact in (True, False):
             self.sidebar.set_card_mode(compact)

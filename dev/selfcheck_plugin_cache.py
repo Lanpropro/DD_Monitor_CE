@@ -147,10 +147,13 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(new_install.calls[0][0], full['browser_download_url'])
             mismatch = Client([Response(content)])
             self.assertEqual(Path(download(mismatch, dict(before, version='0.9'))).read_bytes(), content)
-            corrupt = Client([Response(b'wrong delta'), Response(content)])
+            # A failed delta check consults the mirror before falling back to the full ZIP.
+            corrupt = Client([Response(b'wrong delta'), Response(status_code=404), Response(content)])
             self.assertEqual(Path(download(corrupt, before)).read_bytes(), content)
             self.assertEqual([url for url, _ in corrupt.calls],
-                             [patch_asset['browser_download_url'], full['browser_download_url']])
+                             [patch_asset['browser_download_url'], 'https://ddmonitor.top/dl/' + patch_asset['name'],
+                              full['browser_download_url']])
+            self.assertFalse(corrupt.calls[1][1]['allow_redirects'])
             (installed / 'runtime.exe').write_bytes(b'\0' * len(native))
             damaged = Client([Response(patch_data.getvalue()), Response(content)])
             self.assertEqual(Path(download(damaged, before)).read_bytes(), content)
@@ -335,14 +338,16 @@ class DiscoveryTests(unittest.TestCase):
         external = release()
         external['assets'][0]['browser_download_url'] = 'https://example.com/plugin.zip'
         cases.append((external, []))
-        cases.append((release(), [Response(b'bad')]))
+        cases.append((release(), [Response(b'bad'), Response(status_code=404)]))
         content = package(version='2.0')
         cases.append((release(content=content), [Response(content)]))
         broken = b'not a ZIP'
         cases.append((release(content=broken), [Response(broken)]))
         for item, downloads in cases:
             with self.subTest(item=item):
-                offer, = online.plugin_catalog(Client([published([item]), *downloads]), '9.0')
+                client = Client([published([item]), *downloads])
+                offer, = online.plugin_catalog(client, '9.0')
+                self.assertFalse(client.responses)
                 self.assertFalse(offer['available'])
                 self.assertIn('核验失败', offer['reason'])
 

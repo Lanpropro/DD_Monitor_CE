@@ -51,10 +51,10 @@ def check_recolor(app):
         entered, release = threading.Event(), threading.Event()
         original = CommentRaster._render_content
 
-        def blocked(renderer, *args):
+        def blocked(renderer, *args, official=False):
             entered.set()
             assert release.wait(5)
-            return original(renderer, *args)
+            return original(renderer, *args, official=official)
 
         with patch.object(CommentRaster, '_render_content', blocked):
             settings.update(video_danmaku_color_mode='custom', video_danmaku_color='#ff0000')

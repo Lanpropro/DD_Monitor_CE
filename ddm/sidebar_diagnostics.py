@@ -281,8 +281,11 @@ class SidebarEvidence(QObject):
             if not isValid(entry):
                 continue
             rectangle = expected.get(entry)
+            thumb = getattr(entry, 'thumb', None)
+            missing_content = (thumb is not None and thumb.isHidden() and rectangle is not None
+                               and rectangle.intersects(visible))
             mismatch = ((rectangle is not None and (entry.isHidden() or entry.geometry() != rectangle)) or
-                        (rectangle is None and not entry.isHidden() and not model['truncated']))
+                        (rectangle is None and not entry.isHidden() and not model['truncated']) or missing_content)
             mismatches += bool(mismatch)
             relevant = (not entry.isHidden() and entry.geometry().intersects(visible)) or (rectangle is not None and rectangle.intersects(visible))
             if relevant and len(rows) < self.ROW_LIMIT:

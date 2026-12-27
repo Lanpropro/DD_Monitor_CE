@@ -1,6 +1,6 @@
 """Super Chat cards and stacks inside chat panes; state stays with each Qt widget."""
 from PySide6.QtCore import QEvent, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QTextOption
+from PySide6.QtGui import QColor, QPainter, QRegion, QTextOption
 from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QTextBrowser, QVBoxLayout, QWidget
 from . import motion, theme
 from .super_chat_model import SC_CONTENT_COLOR, SC_PRICE_COLOR, SC_USER_COLOR, format_price, format_remaining, order_super_chats, remaining_seconds, super_chat_palette
@@ -101,7 +101,8 @@ class SuperChatCard(QFrame):
         self.message = SuperChatMessage()
         self.message.setObjectName("SuperChatMessage")
         self.message.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.message.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        # QTextBrowser's default minimum height can push the text into the fixed header.
+        self.message.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         layout.addWidget(self.header)
         layout.addWidget(self.message)
         self._paper = None
@@ -134,11 +135,11 @@ class SuperChatCard(QFrame):
         self.message.setToolTip(message)
         self.left.setText(f"剩 {remaining}")
         self.ensurePolished()
-        self.setFixedHeight(sc_card_height(event, self.width(), self._scale, self._collapsed))
+        self.fit_height(sc_card_height(event, self.width(), self._scale, self._collapsed))
         close_style = sc_close_button_style(self._scale)
         if self.close_button.styleSheet() != close_style:
             self.close_button.setStyleSheet(close_style)
-        self.setStyleSheet(
+        card_style = (
             "QFrame#SuperChatCard {"
             "background:transparent;border:0;"
             "}"
@@ -148,6 +149,10 @@ class SuperChatCard(QFrame):
             f"QFrame#SuperChatCard QLabel#SuperChatPrice {{color:{SC_PRICE_COLOR};font-size:{round((13 if self._collapsed else 15) * self._scale)}px;}}"
             f"QFrame#SuperChatCard QLabel#SuperChatTime {{font-size:{max(11, round(11 * self._scale))}px;color:{header_text};}}"
             f"QFrame#SuperChatCard QTextBrowser#SuperChatMessage {{background:transparent;border:0;padding:0;color:{SC_CONTENT_COLOR};font-size:{max(1, round(14 * self._scale))}px;}}")
+
+        # Reapplying an unchanged sheet repolishes every child on each panel resize.
+        if self.styleSheet() != card_style:
+            self.setStyleSheet(card_style)
 
     def _refresh_avatar(self):
         self.avatar.update()
@@ -172,9 +177,20 @@ class SuperChatCard(QFrame):
         self.header.layout().setSpacing(round(6 * scale))
         self.avatar.setFixedSize(round((24 if collapsed else 36) * scale), round((24 if collapsed else 36) * scale))
         self.close_button.setFixedSize(round(20 * scale), round(20 * scale))
-        padding = sc_body_padding(scale)
-        self.message.setViewportMargins(round(11 * scale), padding, round(11 * scale), padding)
         self.message.setVisible(not collapsed)
+
+    def fit_height(self, height):
+        self.setFixedHeight(height)
+        if self._collapsed:
+            return
+        padding = sc_body_padding(self._scale)
+        if height < 100 * self._scale:
+            spare = height - self.header.height() - self.message.fontMetrics().height() - 1
+            padding = min(padding, max(0, spare // 2))
+        side = round(11 * self._scale)
+        margins = self.message.viewportMargins()
+        if margins.top() != padding or margins.left() != side:
+            self.message.setViewportMargins(side, padding, side, padding)
 
     def animate_dismiss(self, chat_id):
         if self._paper is not None or self.chat_id != str(chat_id) or not self.isVisible() or not motion.enabled():
@@ -235,7 +251,9 @@ class SuperChatStack(QWidget):
         self._content = QWidget(self._viewport)
         self._viewport.installEventFilter(self)
         self._content.installEventFilter(self)
+        # Scroll by whole cards so both ends of the viewport stay readable.
         self._scroll_offset = 0
+        self._wheel_remainder = 0
         self._scroll_maximum = 0
         self.alpha = QGraphicsOpacityEffect(self._viewport)
         self._viewport.setGraphicsEffect(self.alpha)
@@ -261,11 +279,15 @@ class SuperChatStack(QWidget):
 
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Wheel and self._scroll_maximum:
-            over_message = any(watched is card.message or card.message.isAncestorOf(watched)
-                               for card in self._cards)
-            if not over_message:
-                self.wheelEvent(event)
-                return True
+            delta = event.pixelDelta().y() or event.angleDelta().y()
+            for card in self._cards:
+                if watched is card.message or card.message.isAncestorOf(watched):
+                    bar = card.message.verticalScrollBar()
+                    if (delta < 0 and bar.value() < bar.maximum()) or (delta > 0 and bar.value() > 0):
+                        return False
+                    break
+            self.wheelEvent(event)
+            return True
         if event.type() == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
             for index, card in enumerate(self._cards[:len(self._events)]):
                 if watched is card.close_button:
@@ -274,7 +296,8 @@ class SuperChatStack(QWidget):
                     chat_id = self._events[index]['id']
                     if self.presentation.is_collapsed(chat_id):
                         self.presentation.expand(chat_id, manual=True)
-                        self._scroll_to(max(self._scroll_offset, card.geometry().bottom() + 1 - self.height()))
+                        if card.geometry().bottom() + self._content.y() >= self.height():
+                            self._scroll_to(index)
                         return True
                     if self.presentation.stays_expanded(chat_id) and (
                             watched is card.header or card.header.isAncestorOf(watched)):
@@ -318,23 +341,41 @@ class SuperChatStack(QWidget):
         self.arrange()
         self.update()
 
-    def arrange(self):
+    def sync_geometry(self, size, scale, limit):
+        # Panel and viewport resize notifications can describe the same layout.
+        resized = self.size() != size
+        reconfigured = False
+        self._effective_scale = scale
+        self.resize(size)
+        self.setVisible(bool(self._events) and self._enabled and limit != 0)
+        for card, event in zip(self._cards, self._events):
+            collapsed = self.presentation.is_collapsed(event)
+            if card._scale != scale or card._collapsed != collapsed:
+                card.configure(scale, collapsed)
+                card.set_event(event)
+                reconfigured = True
+        if resized or reconfigured:
+            self.arrange(geometry_only=not reconfigured)
+            self.update()
+
+    def arrange(self, *, geometry_only=False):
         _, height, _, heights = sc_card_geometry(self._events, self.width() / self._effective_scale,
             self._effective_scale, self.width(), self.height(), self.presentation.is_collapsed,
-            scroll_stack=True)
+            scroll_stack=True, panel=True)
         rects = sc_stack_rects(self.width(), self.height(), len(self._events),
                                scale=self._effective_scale, card_heights=heights)
         content_height = max(round(height), rects[-1].toAlignedRect().bottom() + 1) if rects else 0
-        self._scroll_maximum = max(0, content_height - self.height())
         self._viewport.setGeometry(self.rect())
         self._content.resize(self.width(), content_height)
-        self._scroll_to(self._scroll_offset)
         for index in reversed(range(len(self._cards))):
             card = self._cards[index]
-            card.setVisible(index < len(rects))
+            if not geometry_only:
+                card.setVisible(index < len(rects))
             if index < len(rects):
-                card.setFixedHeight(round(rects[index].height()))
+                card.fit_height(round(rects[index].height()))
                 card.setGeometry(rects[index].toAlignedRect())
+                if geometry_only:
+                    continue
                 card.close_button.show()
                 action = '关闭' if self.presentation.is_collapsed(self._events[index]) else '收起'
                 card.close_button.setToolTip(f'{action}这条醒目留言')
@@ -343,15 +384,37 @@ class SuperChatStack(QWidget):
                 card.setToolTip('点击展开醒目留言' if self.presentation.is_collapsed(self._events[index]) else '')
                 card.raise_()
 
+        cards = self._cards[:len(rects)]
+        overflow = cards[-1].geometry().bottom() + 1 - self.height() if cards else 0
+        self._scroll_maximum = next((i for i, card in enumerate(cards) if card.y() >= overflow), 0)
+        self._scroll_to(self._scroll_offset)
+
     def _scroll_to(self, offset):
-        self._scroll_offset = max(0, min(round(offset), self._scroll_maximum))
-        self._content.move(0, -self._scroll_offset)
+        self._scroll_offset = max(0, min(offset, self._scroll_maximum))
+        if not self._scroll_maximum:
+            self._content.move(0, 0)
+            self.clearMask()
+            self._wheel_remainder = 0
+            return
+        top = self._cards[self._scroll_offset].y()
+        self._content.move(0, -top)
+        bottom = top
+        for card in self._cards[self._scroll_offset:len(self._events)]:
+            end = card.geometry().bottom() + 1
+            if end > top + self.height():
+                break
+            bottom = end
+        self.setMask(QRegion(0, 0, self.width(), bottom - top))
 
     def wheelEvent(self, event):
         if not self._scroll_maximum:
             return super().wheelEvent(event)
-        delta = event.pixelDelta().y() or event.angleDelta().y() / 120 * 42
-        self._scroll_to(self._scroll_offset - delta)
+        delta = event.pixelDelta().y() / 42 or event.angleDelta().y() / 120
+        self._wheel_remainder += delta
+        steps = int(self._wheel_remainder)
+        self._wheel_remainder -= steps
+        if steps:
+            self._scroll_to(self._scroll_offset - steps)
         event.accept()
 
     def paintEvent(self, event):

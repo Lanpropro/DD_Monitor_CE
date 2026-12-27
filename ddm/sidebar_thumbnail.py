@@ -2,6 +2,7 @@
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QRegion
 from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QWidget
+from . import theme
 from .avatar_widgets import FollowAvatar
 from .corner_geometry import continuous_path
 from .video_surface import VideoSurface
@@ -24,39 +25,31 @@ class NavThumb(QFrame):
     AVATAR_SIZE = 28                # 展开卡片上的圆形主播头像
     PORTRAIT_AVATAR_SIZE = 48
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, card_mode=True):
         super().__init__(parent)
         self.setObjectName("NavThumb")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setMinimumSize(0, self.HEIGHT)
-        self.setMaximumSize(16777215, self.HEIGHT)
+        height = self.HEIGHT if card_mode else self.LIST_HEIGHT
+        self.setFixedHeight(height)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self._size = (self.WIDTH, self.HEIGHT)
+        self._size = (self.WIDTH, height)
         self._compact = False
-        self._card_mode = True
+        self._card_mode = card_mode
         self._portrait_strip = False
         self._player: TilePlayer | None = None
+        self._received_resize = False
         self._overlay_widgets: tuple[QWidget, QWidget, QWidget, QWidget] | None = None
 
         self.cover = QLabel(self)
         self.cover.setObjectName("NavThumbCover")
+        self.cover.setProperty("appearanceLight", theme.is_light())
         self.cover.setAlignment(Qt.AlignCenter)
         self.cover.setText("")
-        self.cover.setGeometry(0, 0, self.WIDTH, self.HEIGHT)
+        self.cover.setGeometry(0, 0, self.WIDTH, height)
         _ignore_mouse(self.cover)
 
-        self.video = VideoSurface(self)
-        self.video.setObjectName("NavThumbVideo")
-        self.video.setAttribute(Qt.WA_StyledBackground, True)
-        self.video.setGeometry(0, 0, self.WIDTH, self.HEIGHT)
-        self.video.setVisible(False)
-
-        self.hint = QLabel(self)
-        self.hint.setObjectName("NavThumbHint")
-        self.hint.setAlignment(Qt.AlignCenter)
-        self.hint.setGeometry(0, 0, self.WIDTH, self.HEIGHT)
-        self.hint.setVisible(False)
-        _ignore_mouse(self.hint)
+        self._video = None
+        self._hint = None
 
         # 头像挂在整行上，收起时仍能和底部账号头像保持同一条中线。
         self.face = FollowAvatar("", 0, self.AVATAR_SIZE,
@@ -68,8 +61,46 @@ class NavThumb(QFrame):
         self._cover_hold = False         # 布局切换期间挂起封面重裁，见 set_cover_hold()
         self._cover_source: QPixmap | None = None
         self._banner_source: QPixmap | None = None
+        self._pending_banner = None
         self._compact_background = True
         self._face_source: QPixmap | None = None
+        self._face_dirty = False
+
+        if not card_mode:
+            self._render_face()
+
+    def _ensure_preview(self):
+        if self._video is not None:
+            return
+        self._video = VideoSurface(self)
+        self._video.setObjectName("NavThumbVideo")
+        self._video.setAttribute(Qt.WA_StyledBackground, True)
+        self._video.setGeometry(self.rect())
+        self._video.setVisible(False)
+
+        self._hint = QLabel(self)
+        self._hint.setObjectName("NavThumbHint")
+        self._hint.setAlignment(Qt.AlignCenter)
+        self._hint.setGeometry(self.rect())
+        self._hint.setVisible(False)
+        _ignore_mouse(self._hint)
+        if self._overlay_widgets:
+            # Keep the loading hint below the original card labels.
+            self._hint.stackUnder(self._overlay_widgets[0])
+            self._video.stackUnder(self._hint)
+
+    @property
+    def video(self):
+        self._ensure_preview()
+        return self._video
+
+    @property
+    def hint(self):
+        self._ensure_preview()
+        return self._hint
+
+    def preview_visible(self):
+        return self._video is not None and self._video.isVisible()
 
     # ---- 外观 ----
     def set_overlay_widgets(self, name: QWidget, title: QWidget, badge: QWidget,
@@ -89,12 +120,16 @@ class NavThumb(QFrame):
         if hasattr(card, '_layout_selection_marker'):
             card._layout_selection_marker()
         compact = self._compact_thumb()
-        platform.setVisible(not self.video.isVisible() and
+        platform.setVisible(not self.preview_visible() and
                             platform.property("showPlatform") is not False)
         icon_size = QSize(14, 14) if compact else QSize(24, 22)
         if platform.size() != icon_size:
             platform.setFixedSize(icon_size)
             platform.setPixmap(platform.icon.pixmap(12 if compact else 20, 12 if compact else 20))
+        # The platform icon is needed before show. Wait for the first resize
+        # to measure the labels, otherwise adjustSize caches an unstyled badge.
+        if not self._received_resize:
+            return
         if compact:
             platform.move(self.face.pos() + QPoint(0, max(0, self.face.height() - platform.height())))
             platform.setVisible(platform.property("showPlatform") is not False)
@@ -151,7 +186,27 @@ class NavThumb(QFrame):
         self._cover_source = pixmap
         self._render_cover()
 
+    def defer_banner(self, room_id, future):
+        self._pending_banner = room_id, future
+
+    def showEvent(self, event):
+        if self._face_dirty:
+            self._render_face()
+        if self._pending_banner is not None:
+            room_id, future = self._pending_banner
+            if future.done() and not future.cancelled():
+                pixmap = QPixmap.fromImage(future.result())
+            else:
+                # A filter or reorder may expose a distant row before the worker.
+                from .images import load_room_banner
+                pixmap = load_room_banner(room_id)
+            self.set_banner(pixmap)
+        super().showEvent(event)
+
     def set_banner(self, pixmap) -> None:
+        if self._pending_banner is not None:
+            self._pending_banner[1].cancel()
+            self._pending_banner = None
         self._banner_source = None if pixmap is None or pixmap.isNull() else pixmap
         if not self._card_mode:
             self._render_cover()
@@ -164,7 +219,11 @@ class NavThumb(QFrame):
         if pixmap is None or pixmap.isNull():
             return
         self._face_source = pixmap
-        self._render_face()
+        # The collapsed row displays the avatar even when its thumb is hidden.
+        if self.isHidden() and not self._compact_thumb():
+            self._face_dirty = True
+        else:
+            self._render_face()
 
     def face_pixmap(self) -> QPixmap | None:
         """已经下载好的主播头像（顶部横栏的头像排要用同一张）。"""
@@ -193,6 +252,7 @@ class NavThumb(QFrame):
         另外：拿不到头像时不再直接 return，而是用主播名首字顶着 —— 否则连尺寸和
         位置都不更新，收起后条目的留白也全是错的。
         """
+        self._face_dirty = False
         self.face.ring_margin = self.COMPACT_RING_MARGIN if self._compact_thumb() else FollowAvatar.RING_MARGIN
         size = self._avatar_size()
         pixmap = self._face_source
@@ -207,7 +267,7 @@ class NavThumb(QFrame):
         self._place_face()
         # 紧凑条目只有头像可认，所以一定要露；卡片模式封面才是主体，头像还没下到
         # 就先别占那一块。视频预览占着整块时两者都让位。
-        self.face.setVisible(not self.video.isVisible() and
+        self.face.setVisible(not self.preview_visible() and
                              (self._compact_thumb() or pixmap is not None or bool(self.face.recording_state)))
 
     def _face_local_rect(self) -> QRect:
@@ -260,13 +320,15 @@ class NavThumb(QFrame):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._received_resize = True
         size = (self.width(), self.height())
         if size != self._size:
             was_compact = self._compact_thumb()
             self._size = size
             self.cover.setGeometry(self.rect())
-            self.video.setGeometry(self.rect())
-            self.hint.setGeometry(self.rect())
+            if self._video is not None:
+                self._video.setGeometry(self.rect())
+                self._hint.setGeometry(self.rect())
             self._render_cover()
             if was_compact != self._compact_thumb():
                 self._render_face()
@@ -290,18 +352,20 @@ class NavThumb(QFrame):
         if not self._card_mode and not self._compact_background:
             source = None
         has_background = source is not None and not source.isNull()
+        self.cover.setVisible(has_background and not self._compact)
+        # Defer label restyling along with the crop until the row comes into view.
+        if has_background and self.visibleRegion().isEmpty():
+            self._cover_dirty = True
+            return
+        self._cover_dirty = False
         if self._overlay_widgets is not None:
             for label in self._overlay_widgets[:2]:
                 if label.property('roomBackdrop') != has_background:
                     label.setProperty('roomBackdrop', has_background)
-                    _repolish(label)
-        self.cover.setVisible(has_background and not self._compact)
-        if source is None or source.isNull():
+                    if label.testAttribute(Qt.WA_WState_Polished):
+                        _repolish(label)
+        if not has_background:
             return
-        if self.visibleRegion().isEmpty():
-            self._cover_dirty = True
-            return
-        self._cover_dirty = False
         width, height = self._size
         from .cover_focus import source_rect
         crop = source_rect(source, width, height,
@@ -330,6 +394,8 @@ class NavThumb(QFrame):
 
     def set_hint(self, text: str) -> None:
         """封面上的小提示（连接中…/取流失败），播放起来就藏掉。"""
+        if not text and self._hint is None:
+            return
         self.hint.setText(text or "")
         if text and not self.video.isVisible() and not self._compact_thumb():
             self.hint.setGeometry(self._preview_rect())
@@ -425,9 +491,10 @@ class NavThumb(QFrame):
             self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._size = (self.width(), self.height())
         self.cover.setGeometry(self.rect())
-        preview_rect = self._preview_rect() if self.video.isVisible() else self.rect()
-        self.video.setGeometry(preview_rect)
-        self.hint.setGeometry(preview_rect if self.hint.isVisible() else self.rect())
+        if self._video is not None:
+            preview_rect = self._preview_rect() if self._video.isVisible() else self.rect()
+            self._video.setGeometry(preview_rect)
+            self._hint.setGeometry(preview_rect if self._hint.isVisible() else self.rect())
         self.cover.setVisible(not compact)
         self._render_face()          # 可见性也归它管（见 _render_face）
         self._render_cover()
@@ -476,7 +543,7 @@ class NavThumb(QFrame):
 
     def stop(self) -> None:
         """收掉预览，回到封面（播放器留着复用，下回悬停直接 play）。"""
-        if self._player is None and self.video.isHidden() and self.hint.isHidden():
+        if self._video is None or (self._player is None and self._video.isHidden() and self._hint.isHidden()):
             return
         self.video.setVisible(False)
         self.hint.setVisible(False)

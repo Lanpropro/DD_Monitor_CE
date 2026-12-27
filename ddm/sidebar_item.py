@@ -1,5 +1,6 @@
 """Sidebar item implementation; shared sidebar state stays with its owner."""
-from PySide6.QtCore import QMimeData, QPoint, QRect, QRectF, QTimer, Qt, Signal
+from functools import cached_property
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QMenu, QWidget
 from . import motion, theme
@@ -17,6 +18,10 @@ from .sidebar_thumbnail import NavThumb
 
 class NavSelectionCheck(QCheckBox):
     """卡片右上角的选择位，保留复选框的键盘和无障碍行为。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setProperty('customControlSurface', True)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -47,7 +52,8 @@ class NavItem(QFrame):
     hovered = Signal(dict)             # 鼠标停在条目上（给悬停预览用）
     unhovered = Signal(dict)
 
-    def __init__(self, room: dict, index: int, parent=None):
+    def __init__(self, room: dict, index: int, parent=None, *, platform_icons=None, card_mode=True,
+                 banner_files=None):
         super().__init__(parent)
         self.setObjectName("NavItem")
         self.room = room
@@ -57,9 +63,9 @@ class NavItem(QFrame):
         self.setProperty("onWall", False)
         self.setProperty("portraitStrip", False)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(NAV_ITEM_HEIGHT)
+        self.setFixedHeight(NAV_ITEM_HEIGHT if card_mode else NAV_LIST_ITEM_HEIGHT)
         self._compact = False
-        self._card_mode = True
+        self._card_mode = card_mode
         self._compact_spacers = False
         self._portrait_strip = False
         self.select_mode = False
@@ -68,62 +74,54 @@ class NavItem(QFrame):
         self._pinned = bool(room.get("pinned"))
         self.drop_host = None            # 侧栏：拖动排序时由它来排
         self._alert: LiveAlert | None = None
-        self._hover_leave_timer = QTimer(self)
-        self._hover_leave_timer.setSingleShot(True)
-        self._hover_leave_timer.setInterval(60)
-        self._hover_leave_timer.timeout.connect(self._clear_hover_if_outside)
         self.setAcceptDrops(True)
 
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(8, 6, 10, 6)
         self._layout.setSpacing(10)
 
-        self.thumb = NavThumb(self)
-        self.check = NavSelectionCheck(self.thumb)
-        self.check.setObjectName("NavCheck")
-        self.check.setFixedSize(28, 28)
-        self.check.setAccessibleName("选择直播间")
-        self.check.setVisible(False)
-        self.check.clicked.connect(lambda: self.checkedChanged.emit())
+        self.thumb = NavThumb(self, card_mode=card_mode)
+        self._check = None
 
         from .images import load_room_banner
         from .room_artwork import supports_banner
-        if supports_banner(room):
-            self.thumb.set_banner(load_room_banner(str(room.get('room_id', ''))))
+        room_id = str(room.get('room_id', ''))
+        if banner_files is not None and banner_files.get(room_id) is not None:
+            self.thumb.defer_banner(room_id, banner_files[room_id])
+        elif (room_id in banner_files if banner_files is not None else supports_banner(room)):
+            banner = load_room_banner(room_id)
+            if banner is not None:
+                self.thumb.set_banner(banner)
         self._layout.addWidget(self.thumb, 1)
-
-        # 收起关注栏时不再有文字徽标，用头像右下角的小圆点提示正在直播。
-        self.live_dot = QWidget(self.thumb.face)
-        self.live_dot.setObjectName("NavLiveDot")
-        self.live_dot.setAttribute(Qt.WA_StyledBackground, True)
-        self.live_dot.setFixedSize(12, 12)
-        # Avatar 会用内联样式切换占位色/透明背景；圆点也用内联样式，避免被父级覆盖。
-        self.live_dot.setStyleSheet(
-            f"background: {theme.PINK}; border: 2px solid palette(alternate-base); border-radius: 6px;")
-        self.live_dot.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self.live_dot.setVisible(False)
 
         self.name_label = ElidedLabel(room.get("uname") or room.get("room_id", ""), self.thumb)
         self.name_label.setObjectName("NavName")
-        self.name_label.setProperty("cardMode", True)
+        self.name_label.setProperty("cardMode", card_mode)
         self.sub = ElidedLabel(self._subtitle(), self.thumb)
         self.sub.setObjectName("NavSub")
-        self.sub.setProperty("cardMode", True)
+        self.sub.setProperty("cardMode", card_mode)
         _ignore_mouse(self.name_label)
         _allow_shrink(self.name_label)
         _ignore_mouse(self.sub)
         _allow_shrink(self.sub)
         self.badge = QLabel(self._live_text(), self.thumb)
-        if (not self._awaiting_room() and room.get("platform") in ("huya", "douyu", "douyin", "twitch", "youtube")
+        if (not self._awaiting_room() and room.get("platform") in ("huya", "douyu", "douyin", "twitch")
                 and not room.get("live_known", True)):
             self.badge.setText("待刷新")
         self.badge.setObjectName("BadgeLive" if room.get("live") else "BadgeOff")
+        if not room.get("live"):
+            self.badge.setProperty("appearanceLight", theme.is_light())
         _ignore_mouse(self.badge)
         platform = room_platform(room)
         labels = {"huya": "虎牙", "douyu": "斗鱼", "douyin": "抖音", "twitch": "Twitch", "youtube": "YouTube", "chzzk": "CHZZK"}
         label = "B站" if str(room.get("room_id", "")).isdigit() else labels.get(platform, platform)
         self.platform_badge = QLabel(self)
-        self.platform_badge.icon = platform_icon(platform)
+        # Reuse the decoded built-in icon, but allow per-room branding to detach.
+        if platform_icons is None:
+            platform_icons = {}
+        if platform not in platform_icons:
+            platform_icons[platform] = platform_icon(platform)
+        self.platform_badge.icon = QIcon(platform_icons[platform])
         self._branded_avatar = None
         self._badge_from_avatar = False
         self.has_station_badge = False
@@ -136,6 +134,39 @@ class NavItem(QFrame):
         _ignore_mouse(self.platform_badge)
         self.thumb.set_overlay_widgets(self.name_label, self.sub, self.badge, self.platform_badge)
         self.setToolTip("等待开播确认房间" if self._awaiting_room() else "")
+
+    @cached_property
+    def _hover_leave_timer(self):
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(60)
+        timer.timeout.connect(self._clear_hover_if_outside)
+        return timer
+
+    @property
+    def check(self):
+        if self._check is None:
+            self._check = NavSelectionCheck(self.thumb)
+            self._check.setObjectName("NavCheck")
+            self._check.setFixedSize(28, 28)
+            self._check.setAccessibleName("选择直播间")
+            self._check.setVisible(False)
+            self._check.clicked.connect(lambda: self.checkedChanged.emit())
+        return self._check
+
+    @cached_property
+    def live_dot(self):
+        # 收起关注栏时不再有文字徽标，用头像右下角的小圆点提示正在直播。
+        dot = QWidget(self.thumb.face)
+        dot.setObjectName("NavLiveDot")
+        dot.setAttribute(Qt.WA_StyledBackground, True)
+        dot.setFixedSize(12, 12)
+        # Avatar 会用内联样式切换占位色/透明背景；圆点也用内联样式，避免被父级覆盖。
+        dot.setStyleSheet(
+            f"background: {theme.PINK}; border: 2px solid palette(alternate-base); border-radius: 6px;")
+        dot.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        dot.setVisible(False)
+        return dot
 
     def set_room_card_branding(self, branding):
         self._badge_from_avatar = bool(branding.get('badge_from_avatar'))
@@ -176,6 +207,10 @@ class NavItem(QFrame):
             return
         self.setProperty("onWall", on_wall)
         _repolish(self)
+        if not self.isVisible():
+            # The root no longer sends StyleChange to all descendants on first show.
+            # Sync just this frame's border margins before the first layout.
+            QApplication.sendEvent(self, QEvent(QEvent.StyleChange))
 
     def set_recording_state(self, state: str) -> None:
         self.thumb.set_recording_state(state)
@@ -196,6 +231,8 @@ class NavItem(QFrame):
         self._layout.setContentsMargins(8, 6, 10, 6)
 
     def _sync_live_dot(self) -> None:
+        if not (self._compact or self._portrait_strip) and 'live_dot' not in self.__dict__:
+            return
         size = self.live_dot.width()
         self.live_dot.move(max(0, self.thumb.face.width() - size),
                            max(0, self.thumb.face.height() - size))
@@ -271,7 +308,7 @@ class NavItem(QFrame):
         self.check.raise_()
 
     def is_checked(self) -> bool:
-        return self.check.isChecked()
+        return self._check is not None and self._check.isChecked()
 
     def set_selected(self, selected: bool) -> None:
         if self.property("selected") == selected:
@@ -298,6 +335,11 @@ class NavItem(QFrame):
             return "待确认"
         if self.room.get("live_from_playback") and not self.room.get("live_known", False):
             return "待检测"
+        if room_platform(self.room) == "youtube":
+            if not self.room.get("live_known", True):
+                return "待刷新"
+            if self.room.get("live") and self.room.get("is_premiere"):
+                return "首映中"
         return "直播中" if self.room.get("live") else "未开播"
 
     def set_live(self, live: bool) -> None:
@@ -324,8 +366,8 @@ class NavItem(QFrame):
         self.room["title"] = title or ""
         text = self._subtitle()
         if self.sub._full_text != text:
+            # Text is elided within the existing label bounds. Only a badge or size change needs layout.
             self.sub.setText(text)
-            self.thumb._layout_overlay()
 
     def set_uname(self, uname: str) -> None:
         """补上主播名：启动时占位条目只有「房间 X」，状态刷新后才拿到真名。"""
@@ -333,7 +375,6 @@ class NavItem(QFrame):
         text = self.room["uname"] or str(self.room.get("room_id") or "")
         if self.name_label._full_text != text:
             self.name_label.setText(text)
-            self.thumb._layout_overlay()
 
     def set_pinned(self, pinned: bool) -> None:
         self._pinned = bool(pinned)
@@ -417,6 +458,14 @@ class NavItem(QFrame):
             if item is self:
                 return index
         return 0
+
+    def prepare_drag_resize(self, pixel, region):
+        # A visible target flushes the entire window. Hidden children can
+        # settle their own layouts without revealing a card or saving pixels.
+        for widget in (self.thumb, self.thumb.cover, self.thumb.face, self._check):
+            if (widget is not None and not widget.isVisible()
+                    and widget.testAttribute(Qt.WA_PendingResizeEvent)):
+                widget.render(pixel, QPoint(), region, QWidget.RenderFlag(0))
 
     def _drag_pixmap(self, count: int = 1) -> QPixmap:
         """把这张卡片抽出来当拖动时跟着鼠标的"影子"（补一层卡片底色，看着是被抓起来）。"""

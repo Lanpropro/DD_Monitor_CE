@@ -14,6 +14,10 @@ def set_native_cursor(shape, widget=None):
         return
     user32 = ctypes.windll.user32
     if widget is not None:
+        # A cursor check must not promote an offline placeholder to a native window.
+        owner = widget.internalWinId()
+        if not owner:
+            return
         user32.GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
         user32.WindowFromPoint.argtypes = (wintypes.POINT,)
         user32.WindowFromPoint.restype = wintypes.HWND
@@ -21,17 +25,21 @@ def set_native_cursor(shape, widget=None):
         point = wintypes.POINT()
         if not user32.GetCursorPos(ctypes.byref(point)):
             return
-        target, owner = user32.WindowFromPoint(point), int(widget.winId())
+        target = user32.WindowFromPoint(point)
         if target != owner and not user32.IsChild(owner, target):
             return
     user32.SetCursor.argtypes = (ctypes.c_void_p,)
     if shape == Qt.BlankCursor:
         user32.SetCursor(None)
     else:
-        resource = {Qt.PointingHandCursor: 32649, Qt.IBeamCursor: 32513,
-                    Qt.CrossCursor: 32515}.get(shape, 32512)
+        resource = {Qt.ArrowCursor: 32512, Qt.PointingHandCursor: 32649,
+                    Qt.IBeamCursor: 32513, Qt.CrossCursor: 32515}.get(shape)
+        if resource is None and widget is not None:
+            return
         user32.LoadCursorW.restype = ctypes.c_void_p
-        user32.SetCursor(user32.LoadCursorW(None, resource))
+        cursor = user32.LoadCursorW(None, resource or 32512)
+        if cursor:
+            user32.SetCursor(cursor)
 
 
 class FullscreenCursor(QObject):

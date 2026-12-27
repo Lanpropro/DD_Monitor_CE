@@ -598,10 +598,8 @@ class DanmakuPanel(QFrame):
         if not rects:
             return
         bounds = bounds.toAlignedRect()
-        self.super_chats._effective_scale = scale
-        self.super_chats.resize(bounds.size())
+        self.super_chats.sync_geometry(bounds.size(), scale, self._super_chat_limit())
         self.super_chats.move(self.body.mapTo(self, viewport.pos()) + bounds.topLeft())
-        self.super_chats.set_events(self.super_chats._events, self._super_chat_limit())
         self.super_chats.raise_()
 
     def _scroll_state(self, removed_blocks: int = 0) -> tuple[bool, int, int]:

@@ -439,7 +439,19 @@ class SidebarNavigation(QObject):
         sidebar._layout.insertWidget(sidebar._layout.indexOf(sidebar.search)+1, self.filters)
         from .sidebar_icon_drag import SidebarIconDrag
         self.icon_drag = SidebarIconDrag(self)
-        QApplication.instance().installEventFilter(self)
+        self._listening = False
+
+    def start_listening(self):
+        # Children receive thousands of polish/layout events before the first show.
+        if not self._listening:
+            self._listening = True
+            owner = self.sidebar.window()
+            router = getattr(owner, 'shortcut_control', None)
+            if router is not None and getattr(owner, 'sidebar', None) is self.sidebar:
+                router.navigation = self
+                router.start_listening()
+            else:
+                QApplication.instance().installEventFilter(self)
 
     def toggle_search(self):
         if self.search_popup is not None and self.search_popup.isVisible():
@@ -562,8 +574,12 @@ class SidebarNavigation(QObject):
             sidebar.set_collapsed(False, animate=False)
         self.activate(self.follow_button)
 
+    INPUT_EVENTS = frozenset((QEvent.MouseButtonPress, QEvent.ShortcutOverride, QEvent.KeyPress, QEvent.FocusIn))
+
     def eventFilter(self, watched, event):
         kind = event.type()
+        if kind not in self.INPUT_EVENTS and self.icon_drag.source is None:
+            return False
         pointer = kind == QEvent.MouseButtonPress
         escape = kind in (QEvent.ShortcutOverride, QEvent.KeyPress) and event.key() == Qt.Key_Escape
         if (pointer and watched is not self.add_button) or escape:
@@ -571,9 +587,15 @@ class SidebarNavigation(QObject):
         keyboard = kind == QEvent.FocusIn and event.reason() in (
             Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason)
         if (pointer or keyboard) and isinstance(watched, QWidget):
+            if watched is self.sidebar.search:
+                from .search import warm_pinyin
+                warm_pinyin()
             column = self.sidebar._column
             if watched is column or column.isAncestorOf(watched):
                 self.activate(self.follow_button, animate=pointer)
+        # Keep the original filter order without dispatching every Qt event twice.
+        if pointer or self.icon_drag.source is not None:
+            return self.icon_drag.eventFilter(watched, event)
         return False
 
     def sync_count(self):
@@ -634,6 +656,7 @@ class SidebarNavigation(QObject):
             menu.addSeparator()
         sorting = menu.addMenu('默认分组排序')
         sidebar.add_folder_sort_menu(sorting, sidebar.default_folder())
+        sidebar.selection_control.add_undo_action(menu)
         menu.popup(self.manage_button.mapToGlobal(QPoint(0, self.manage_button.height()+4)))
         self.menu = menu
 

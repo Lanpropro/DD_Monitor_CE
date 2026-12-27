@@ -96,11 +96,25 @@ with zipfile.ZipFile(archive) as package:
     packaged_files = {name.split('/', 1)[1] for name in package.namelist() if not name.endswith('/')}
 assert set(inventory['files']) == packaged_files, '程序清单与最终 EXE ZIP 不一致'
 
+
+class UpgradeDirectory(tempfile.TemporaryDirectory):
+    def cleanup(self):
+        # Windows may keep a font in use briefly after the probe exits.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                return super().cleanup()
+            except PermissionError as error:
+                if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+
+
 if args.old_zip:
     # 用真实旧包模拟用户目录，合并解压新包，然后启动覆盖后的 exe。
     work = repo / "work"
     work.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="release_upgrade_", dir=work) as temporary:
+    with UpgradeDirectory(prefix="release_upgrade_", dir=work) as temporary:
         root = Path(temporary).resolve()
         assert root.is_relative_to(work.resolve())
 

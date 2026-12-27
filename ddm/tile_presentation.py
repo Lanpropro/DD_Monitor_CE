@@ -44,7 +44,7 @@ class TilePresentation:
                       for e in getattr(getattr(host, '_plugin_controls', None), 'entries', ())),
                 host.isVisible(),
                 bool(getattr(host, "_fullscreen_controls_hidden", False)),
-                host.recording_time.text(),
+                host.recording_time.text(), host.recording_button.width(), host.save_clip_button.isHidden(),
                 host.replay_button.isHidden(), host._replay_view is not None,
                 bool(getattr(host, "_recording_available", True)),
                 host.status_label.text(),
@@ -91,7 +91,7 @@ class TilePresentation:
         layout.activate()       # 让上面定的固定宽度立刻生效，下面算剩余宽度才准
         others = [host.pause_button, host.volume_button, host.volume_label, host.replay_button,
                   host.danmaku_button, host.danmaku_settings_button,
-                  host.recording_button, host.recording_time, host.fullscreen_button]
+                  host.save_clip_button, host.recording_button, host.recording_time, host.fullscreen_button]
         visible = [widget for widget in others if not widget.isHidden()]
         fixed = sum(widget.sizeHint().width() if widget is host.recording_time else widget.width()
                     for widget in visible)
@@ -121,7 +121,7 @@ class TilePresentation:
             left_controls = [w for w in (host.pause_button, host.volume_button,
                 host.volume_slider, host.volume_label) if not w.isHidden()]
             right_controls = [w for w in (host.replay_button, host.danmaku_button, host.danmaku_settings_button,
-                extensions.recording_group, host.recording_button, host.recording_time,
+                extensions.recording_group, host.save_clip_button, host.recording_button, host.recording_time,
                 host.fullscreen_button) if not w.isHidden()]
             left = margin + sum(w.width() for w in left_controls) + spacing * len(left_controls)
             right = (host.bottom.width() - margin - sum(w.width() for w in right_controls)
@@ -698,29 +698,28 @@ class TilePresentation:
             # 跨屏后逻辑轮廓相同，Qt 会跳过 setMask，留下按旧 DPI 换算的原生区域。
             host.controls.clearMask()
         host._controls_mask_scale = scale
-        region = QRegion()
-        for path in self.top_control_paths():
-            # 原生底色只能按整数区域裁切；扩张轮廓会露出圆角外的黑色底层。
-            region = region.united(QRegion(path.toFillPolygon().toPolygon()))
-        if host.controls.property('overVideo'):
-            if host.controls.qt_composited:
-                # Qt's alpha surface supplies the smooth edge inside each button.
-                region = QRegion()
-                for button in (host.quality_button, host.reload_button, host.close_button):
-                    region |= QRegion(button.geometry())
-            host.controls.set_button_region(region)
-            return
-        if (sys.platform == "win32" and QApplication.platformName() == "windows"
-                and host.controls.internalWinId()):
-            # Let Qt paint the complete antialiased edge; clip the native backing
-            # at physical-pixel resolution instead of scaling a logical region.
-            paint_region = QRegion()
+        over_video = host.controls.property('overVideo')
+        native = (not over_video and sys.platform == "win32" and QApplication.platformName() == "windows"
+                  and host.controls.internalWinId())
+        if native or (over_video and host.controls.qt_composited):
+            # Native clipping and Qt alpha composition both paint the complete button rectangles.
+            region = QRegion()
             for button in (host.quality_button, host.reload_button, host.close_button):
-                paint_region = paint_region.united(QRegion(button.geometry()))
-            host.controls.setMask(paint_region)
+                region |= QRegion(button.geometry())
+            if over_video:
+                host.controls.set_button_region(region)
+                return
+            host.controls.setMask(region)
             if host._apply_native_controls_mask(scale):
                 return
-        host.controls.setMask(region)
+        # Only the non-composited and fallback paths need a polygon mask.
+        region = QRegion()
+        for path in self.top_control_paths():
+            region = region.united(QRegion(path.toFillPolygon().toPolygon()))
+        if over_video:
+            host.controls.set_button_region(region)
+        else:
+            host.controls.setMask(region)
 
     def apply_native_controls_mask(self, scale: float) -> bool:
         host = self.host

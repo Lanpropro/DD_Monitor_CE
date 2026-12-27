@@ -48,6 +48,7 @@ class Window(QObject):
 
     def __init__(self, sidebar):
         super().__init__()
+        self.settings = {}
         self.sidebar = sidebar
         self.wall = SimpleNamespace(tiles=[])
         self._closing = False
@@ -65,7 +66,9 @@ class Window(QObject):
 
 def has_color(button, color):
     image = button.grab().toImage()
-    return any(image.pixelColor(x, y) == QColor(color)
+    # Subpixel press feedback can round the painted accent by one level.
+    expected = QColor(color).getRgb()
+    return any(all(abs(a - b) <= 1 for a, b in zip(image.pixelColor(x, y).getRgb(), expected))
                for x in range(image.width()) for y in range(image.height()))
 
 
@@ -91,7 +94,7 @@ def main(side):
         QTest.mouseClick(button, Qt.LeftButton)
         first = window._poller
         assert first is not None and button.isEnabled() and not button.isDown()
-        assert has_color(button, theme.ACCENT), "busy icon must remain visible"
+        assert button.property("refreshing") and has_color(button, theme.ACCENT), "busy icon must remain visible"
         count = len(Poller.instances)
         for _ in range(3):
             QTest.mouseClick(button, Qt.LeftButton)

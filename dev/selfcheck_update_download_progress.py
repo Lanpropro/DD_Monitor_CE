@@ -113,11 +113,11 @@ class UpdateDownloadTests(unittest.TestCase):
         self.app.processEvents()
         self.assertTrue(predicate())
 
-    def package(self, key, version='2.0'):
+    def package(self, key, version='2.0', **metadata):
         path = self.root / (key + '.zip')
         with zipfile.ZipFile(path, 'w') as archive:
             archive.writestr(key + '/plugin.json', json.dumps(dict(
-                id=key, name=key, description='Test', version=version, min_app_version='0.3')))
+                id=key, name=key, description='Test', version=version, min_app_version='0.3', **metadata)))
             archive.writestr(key + '/plugin.py', "raise RuntimeError('must not execute')")
         return path
 
@@ -631,19 +631,101 @@ class UpdateDownloadTests(unittest.TestCase):
         page.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_plugin_repository_metadata_and_url_validation(self):
+        from ddm.plugin_catalog_api import _package_metadata
+        from ddm.plugin_delta import catalog_details
+        from ddm.plugin_manifest import plugin_repository_url
+
+        repo = 'https://gitee.com/team/plugin'
+        package = self.package('community', repository=repo)
+        metadata = _package_metadata(package, 'community', '2.0')
+        self.assertEqual(metadata['repository'], repo)
+        data = dict(metadata, schema=1, id='community', version='2.0', full_sha256='abc')
+        details = catalog_details(data, 'community', '2.0', {'sha256': 'abc'}, {})
+        self.assertEqual(plugin_repository_url(dict(id='community', **details)), repo)
+
+        for value in ('', None, 7, 'file:///x', 'http://github.com/a/b', 'https://github.com@other.org/a/b',
+                      'https://github.com.evil.net/a/b', 'https://127.0.0.1/a/b', 'https://github.com/a/..',
+                      'https://github.com/a/b?q=1', 'https://github.com/a/%2fb', 'https://github.com/a/b#x'):
+            self.assertFalse(plugin_repository_url(dict(id='unknown', repository=value)), value)
+        self.assertFalse(plugin_repository_url(dict(id='youtube_live', author='unrelated')))
+        self.assertFalse(plugin_repository_url(dict(id='youtube_live', author=7)))
+        self.assertFalse(plugin_repository_url(dict(id='ddtracker', author='unknown')))
+        self.assertEqual(plugin_repository_url(dict(id='custom', repository='example/project')),
+                         'https://github.com/example/project')
+
+    def test_plugin_repository_links_only_in_details_and_keep_panel_open(self):
+        from ddm.settings_plugins import PluginSettingsPage
+        self.stack.enter_context(patch.object(PluginStorePage, 'open_catalog'))
+        launch = self.stack.enter_context(patch('PySide6.QtGui.QDesktopServices.openUrl'))
+        expected = {
+            'ddcut_replay': 'https://github.com/Lanpropro/DD_Monitor_Plugins/tree/main/plugins/DDCut_Replay',
+            'youtube_live': 'https://github.com/Lanpropro/DD_Monitor_Plugins/tree/main/plugins/youtube_live',
+            'ddtracker': 'https://github.com/laplace-dragon/DDTracker-CE',
+            'custom': 'https://gitlab.com/other/project',
+            'unknown': None,
+        }
+        offers = []
+        for key in expected:
+            metadata = {'repository': expected[key]} if key == 'custom' else {}
+            if key == 'ddtracker':
+                metadata['author'] = 'laplace-dragon'
+            self.manager.install_zip(str(self.package(key, '1.0', **metadata)))
+            offers.append(dict(id=key, name=key, version='2.0', available=True, **metadata))
+        page = PluginSettingsPage(self.manager)
+        try:
+            store = page.store_page
+            store.offers = offers
+            store.show_offers(offers)
+            page._show_update_notes(offers)
+            page.resize(620, 600)
+            page.show()
+            launch.assert_not_called()
+            for tab, owner, cards in ((0, page, page._installed_cards), (1, store, store._offer_cards)):
+                page.tabs.setCurrentIndex(tab)
+                self.app.processEvents()
+                for key, url in expected.items():
+                    card = cards[key]
+                    self.assertFalse(any('仓库' in b.text() for b in card.findChildren(QPushButton)))
+                    toggle = owner._detail_buttons[key]
+                    toggle.click()
+                    self.app.processEvents()
+                    panel = owner._details[key]
+                    buttons = [b for b in panel.findChildren(QPushButton) if b.text() == '打开对应仓库']
+                    self.assertEqual(len(buttons), int(bool(url)), key)
+                    if not url:
+                        continue
+                    button = buttons[0]
+                    self.assertTrue(button.isVisible())
+                    self.assertFalse(button.icon().isNull())
+                    self.assertIn(key, button.accessibleName())
+                    self.assertIn(url, button.toolTip())
+                    QTest.mouseClick(button, Qt.LeftButton)
+                    launch.assert_called_once()
+                    self.assertEqual(launch.call_args.args[0].toString(), url)
+                    self.assertTrue(toggle.isChecked() and panel.isVisible())
+                    launch.reset_mock()
+                    toggle.click()
+                    self.assertFalse(button.isVisible())
+                self.assertEqual((store.scroll if tab else page.installed_scroll).horizontalScrollBar().maximum(), 0)
+        finally:
+            page.store_page.stop()
+            page.close()
+            page.deleteLater()
+
     def test_plugin_cards_keep_text_inside_at_large_font_and_narrow_width(self):
         from ddm.settings_plugins import PluginSettingsPage
         self.stack.enter_context(patch.object(PluginStorePage, 'open_catalog'))
-        key = 'fixture'
+        key = 'youtube_live'
         self.manager.install_zip(str(self.package(key, '1.0')))
         offer = dict(id=key, name='测试插件一', description='本地样式验收测试包',
-                     version='2.0', available=True, author='ExampleAuthor')
+                     version='2.0', available=True, author='Lanpropro')
         state = dict(received=4 * 1024 * 1024, total=8 * 1024 * 1024,
                      speed=1024 * 1024, percent=50, phase='downloading')
-        for font_size in (13, 20):
+        for mode, font_size in (('dark', 13), ('light', 13), ('dark', 20), ('light', 20)):
             theme.configure_appearance({'appearance_font': theme.danmaku_font_family(),
                                         'appearance_font_size': font_size})
-            theme.apply('dark')
+            theme.apply(mode)
             page = PluginSettingsPage(self.manager)
             store = page.store_page
             store.downloads.states[key] = state
@@ -656,6 +738,14 @@ class UpdateDownloadTests(unittest.TestCase):
                 self.app.processEvents()
                 card = page._installed_cards[key] if tab == 0 else store._offer_cards[key]
                 progress = page._installed_progress[key] if tab == 0 else store._progress_widgets[key]
+                owner = page if tab == 0 else store
+                owner._detail_buttons[key].click()
+                self.app.processEvents()
+                panel = owner._details[key]
+                button = next(b for b in panel.findChildren(QPushButton) if b.text() == '打开对应仓库')
+                self.assertGreaterEqual(button.width(), button.fontMetrics().horizontalAdvance(button.text())
+                                       + button.iconSize().width() + 4)
+                self.assertTrue(panel.rect().contains(button.geometry()))
                 self.assertTrue(progress.bar.isVisible())
                 self.assertFalse(progress.button.isVisible())
                 self.assertGreaterEqual(card.height(), card.minimumSizeHint().height())
@@ -667,7 +757,7 @@ class UpdateDownloadTests(unittest.TestCase):
                 directory = os.environ.get('DDM_UPDATE_PREVIEW')
                 if directory:
                     Path(directory).mkdir(parents=True, exist_ok=True)
-                    card.grab().save(str(Path(directory) / f'plugin-{font_size}-{tab}.png'))
+                    card.grab().save(str(Path(directory) / f'plugin-{mode}-{font_size}-{tab}.png'))
             store.downloads.states[key] = dict(state, phase='ready', percent=100)
             store._busy(False)
             self.app.processEvents()

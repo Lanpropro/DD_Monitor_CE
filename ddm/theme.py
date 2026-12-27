@@ -17,7 +17,7 @@ from weakref import WeakKeyDictionary
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QPalette
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QDialogButtonBox,
-                               QLineEdit, QPushButton, QSlider, QToolButton, QWidget)
+                               QLineEdit, QMenu, QPushButton, QSlider, QToolButton, QWidget)
 
 
 def qcolor(value, fallback: str = "#000000") -> QColor:
@@ -309,12 +309,16 @@ _THEME_SELECTORS = frozenset((*_THUMB_TEXT_SELECTORS, 'NavigationButton', 'Badge
 _signals = None
 _preferences = {'appearance_accent': '', 'appearance_font': '', 'appearance_font_size': 13}
 _applied_typography = None
+_input_menu_choices = None
 
 
 def configure_appearance(values):
     """Store validated tokens; callers decide when to refresh the palette."""
     global FONT_FAMILY, FONT_CONTROL, FONT_CAPTION, FONT_BODY, FONT_HEADING, _preferences
+    global _input_menu_choices
     from .appearance_preferences import normalize
+    if 'input_context_menu' in values:
+        _input_menu_choices = values['input_context_menu']
     current = normalize({**_preferences, **values})
     if current == _preferences:
         return False
@@ -357,7 +361,7 @@ def _set_skin_property(widget):
 
 def _skin_style(widget):
     name = widget.objectName()
-    if name in ('Root', 'WallGrid', 'TileVideo'):
+    if name in ('WallGrid', 'TileVideo'):
         return (f'#{name}[skinBackground="dark"], #{name}[skinBackground="light"] '
                 '{background: transparent;}')
     if name not in _SKIN_COLORS:
@@ -510,7 +514,9 @@ def _light_style(widget):
     return _conditional_light_style({
         'Search': '#Search {color: #202630; placeholder-text-color: #5E6A7D;}',
         'DanmakuInput': '#DanmakuInput {color: #202630; placeholder-text-color: #5E6A7D;}',
-        'PrimaryButton': '#PrimaryButton {color: #FFFFFF;} #PrimaryButton[updateReady="true"] {color: palette(window-text);} #PrimaryButton[addRoom="true"] {background: #FB7299; color: #202630;} #PrimaryButton[addRoom="true"]:hover {background: #FC87A8;} #PrimaryButton[addRoom="true"]:pressed {background: #EC6089;}',
+        'PrimaryButton': '#PrimaryButton {color: #FFFFFF;} '
+                         '#PrimaryButton[updateAction="true"]:disabled {color: #5E6A7D;} '
+                         '#PrimaryButton[updateReady="true"] {color: palette(window-text);} #PrimaryButton[addRoom="true"] {background: #FB7299; color: #202630;} #PrimaryButton[addRoom="true"]:hover {background: #FC87A8;} #PrimaryButton[addRoom="true"]:pressed {background: #EC6089;}',
         'WallGrid': '#WallGrid {background: #E6EBF2;}',
         'Tile': '#Tile, #Tile[empty="true"] {background: #FFFFFF; border: 1px solid #BCC8D8; border-radius: 10px;} #Tile:hover {border-color: #95A7BE;}' + TILE_FULLSCREEN_STYLE,
         'TileVideo': '#TileVideo {background: #FFFFFF;}',
@@ -578,6 +584,9 @@ class ThemeSignals(QObject):
                 widget.style().unpolish(widget)
                 widget.style().polish(widget)
                 widget.update()
+        if kind == QEvent.Polish and isinstance(widget, QMenu):
+            from .input_menu import style_input_menu
+            style_input_menu(widget, _input_menu_choices)
         if kind == QEvent.Polish and isinstance(widget, (QPushButton, QToolButton)):
             widget.setMouseTracking(True)
             widget.setAttribute(Qt.WA_Hover, True)
@@ -588,6 +597,9 @@ class ThemeSignals(QObject):
                     widget.setObjectName('PrimaryButton')
                 elif role in (QDialogButtonBox.RejectRole, QDialogButtonBox.NoRole):
                     widget.setObjectName('IconButton')
+            if isinstance(widget, QPushButton):
+                from .ui.text_button import install_text_action
+                install_text_action(widget)
         if (kind == QEvent.Polish and isinstance(widget, (QAbstractButton, QComboBox, QSlider))
                 and not widget.testAttribute(Qt.WA_SetCursor)):
             widget.setCursor(Qt.PointingHandCursor)
@@ -600,18 +612,32 @@ class ThemeSignals(QObject):
                 return True
         # Newly opened settings/popups need the same exceptions as existing UI.
         if kind == QEvent.Polish and isinstance(widget, QWidget):
-            _set_skin_property(widget)
-            refresh_theme_properties(widget)
-        if kind == QEvent.Polish and isinstance(widget, QWidget):
-            from .skin_parts import style_for
-            extra = _light_style(widget) + _skin_style(widget) + style_for(widget)
-            if extra and widget not in _styles:
-                from .continuous_corners import source_stylesheet, stylesheet
-                source = source_stylesheet(widget.styleSheet())
-                styled = stylesheet(source + '\n' + extra)
-                _styles[widget] = (source, {name: globals()[name] for name in _DARK}, styled)
-                widget.setStyleSheet(styled)
+            _install_widget_style(widget)
         return False
+
+
+def prepare_composer_style(composer):
+    # Apply the normal local rules before Qt polishes the editor subtree.
+    # Changing the parent stylesheet later would repolish every child.
+    for widget in (composer, *composer.findChildren(QAbstractButton, 'TileCtrl')):
+        if widget not in _styles and not widget.testAttribute(Qt.WA_WState_Polished):
+            _install_widget_style(widget)
+
+
+def _install_widget_style(widget):
+    _set_skin_property(widget)
+    changed = _set_theme_properties(widget)
+    from .skin_parts import style_for
+    extra = _light_style(widget) + _skin_style(widget) + style_for(widget)
+    if extra and widget not in _styles:
+        from .continuous_corners import source_stylesheet, stylesheet
+        source = source_stylesheet(widget.styleSheet())
+        styled = stylesheet(source + '\n' + extra)
+        _styles[widget] = (source, {name: globals()[name] for name in _DARK}, styled)
+        widget.setStyleSheet(styled)
+    elif changed:
+        # Installing local QSS above already polishes with the new properties.
+        _refresh_widget_palette(widget, invalidate=True)
 
 
 def signals():
@@ -771,6 +797,9 @@ QWidget {{
 }}
 QMainWindow, #Root {{
     background: {BG};
+}}
+#Root[skinBackground="dark"], #Root[skinBackground="light"] {{
+    background: transparent;
 }}
 QDialog {{
     background: {BG};
@@ -2136,6 +2165,12 @@ QMenu::item {{
 QMenu::item:selected {{
     background: {ACCENT_SOFT};
     color: {ACCENT};
+}}
+QMenu[inputMenu="true"]::item {{
+    padding: 8px 12px;
+}}
+QMenu[inputMenu="true"]::item:disabled {{
+    color: {TEXT4};
 }}
 QMenu::separator {{
     height: 1px;

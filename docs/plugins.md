@@ -178,6 +178,7 @@ plugins_user/
 ```
 
 - `id` 必须与目录名一致；`name`、`description`、`version` 必须是非空字符串。设置页优先从清单读取卡片信息，启动时才导入 `plugin.py`、查找 `plugin` 实例并调用 `on_load`。
+- 可选的 `repository` 用于「已安装」与「插件商店」卡片详情里的「打开对应仓库」按钮。填写 GitHub 的 `owner/repo`，或 GitHub、GitLab、Gitee、GitCode、Codeberg 上的 HTTPS 仓库根地址，例如 `https://gitlab.com/team/project`。不接受下载链接、账号凭据、查询参数或锚点。商店使用独立元数据时，同步填写该字段。缺少可确认的仓库时隐藏按钮。
 - 可选的 `min_app_version` 声明最低本体版本。插件商店及在线更新按它检查兼容性，缺省按 `0.3` 处理；手动导入 ZIP 和启动装载不执行这一版本门槛检查。使用新增接口的插件仍应在 `on_load` 检查必要方法，给出兼容要求或降级路径，不能只依赖版本号。
 - 旧插件没有 `plugin.json` 仍可从磁盘加载；新 ZIP 包必须有清单。装载不会覆盖同 ID 的已有插件，也不会当场执行代码，重启后生效。
 - 以 `_` 或 `.` 开头的目录会被**跳过**（给模板和插件自己的数据用）。
@@ -225,6 +226,8 @@ plugins_user/
 
 安装 `domestic_live` 后，旧 `huya_watch` 的启用选择和插件设置自动迁移；
 新旧目录共存时只加载并展示新插件，原有房间 ID、关注和格子暂存数据继续沿用。
+
+内置的 Streamlink 依赖由宿主在启动期间准备。若根包导入中断，宿主丢弃该次新产生、失去根包的子模块，保留之前已有的模块。已识别的平台在执行入口前使用同一准备流程。预加载不运行插件入口或注册回调，后续正常加载也不会重放注册。持续缺失的依赖仍按导入失败报告。
 
 ## 最小插件
 
@@ -356,6 +359,12 @@ class MyPlugin(api.Plugin):
 
 平台实现 `rooms_status` 供后台刷新，返回以带平台前缀的房间号为键的字典，
 字段与 `RoomInfo.as_dict()` 一致。网络失败不能返回伪造的下播状态。
+如果平台能确认该主播最近一次直播的时间，可在 `rooms_status` 的对应房间中提供 `last_live_ts`（Unix 秒）。
+没有可靠历史时请省略该字段。当前场次计时 `live_start_ts`、预约时间和最近观看时间都不能代替它。
+关注页的「范围」按本机自然日计算近 7、30 或 90 天，包含今天。当前正在直播或本机在区间内见过直播时，优先排除「未见开播」。
+没有平台历史时，只有每天至少一次明确状态且未见直播才匹配「未见开播」。轮询间隔或关机期间可能漏记。
+无法判断当前状态时，请提供 `live_known=False`，该次结果不计入本机有效观测。
+
 平台可通过 `RoomInfo.extra['display_room_id']` 及状态字典提供显示用房间号（字符串），
 供关注栏与画中画选择器搜索；该字段随平台房间资料保存，不能替换播放与弹幕使用的 `room_id`。
 抖音平台若能取得主播个人资料头图，可通过 `RoomInfo.extra['banner_url']` 或状态字典的
@@ -437,6 +446,8 @@ context.set_setting("show_badge", False)     # 写，并通知本体落盘
   录像、抓别的平台这类事本来就需要完整的网络和文件访问。
 
 ## 格子内控件扩展
+
+只适用于单一平台的控件可先检查 context.register_platform_tile_control 是否可调用，再传入平台 ID、控件 ID、工厂和 priority。工厂在格子首次收到 platform 匹配的房间时创建控件，创建后仍收到所有切换通知，须自行处理离开平台时的隐藏与取消。卸载前一直未匹配的工厂不会执行。旧版宿主和通用控件使用以下原接口。
 
 插件可调用 `context.register_tile_control("controls", factory, priority=100)`。
 `factory(TileControlContext)` 返回 `ddm.plugins.TileControl`；其中 `parent` 是本体管理的
@@ -588,6 +599,12 @@ B 站互动由本体提供，其他平台的互动能力通过插件扩展。
 
 独立表情消息（`dm_type=1`）保留 `emoticon_unique`，通过可选的 `TileControl.repeat_message(event)` 发送。控件应复用自己的表情发送流程及登录、忙碌检查，并返回是否已受理；默认返回 `False`。本体在调用前检查房间是否仍相同及控件是否可用。缺少表情编号或插件未实现该接口时禁用表情“+1”，不退回发送描述文本；复制仍使用原文本，混合文字的行内表情继续走普通文字发送。
 
+## 从资源管理器打开文件（配套开发接口）
+
+插件可在 `Plugin` 上声明小写后缀元组 `document_suffixes = ('.ddcut',)`，并实现 `open_document(self, path)`。Windows 打开命令使用 `--open-file "%1"`，文件名是单独的参数。宿主在主窗口就绪后，将存在的文件路径以 `pathlib.Path` 传给第一个匹配的已启用插件。插件应先校验文件，再切换工作区。异常由本体显示，文件路径不会通过事件广播给其他插件。
+
+源码开发版普通启动允许多开，同一用户、同一数据目录的文件请求由首个实例接收。打包版沿用单实例通道。插件负责提供文件关联的启用与取消入口，旧宿主可用 `hasattr(api.Plugin, 'document_suffixes')` 判断是否支持。
+
 ## 独立工作区入口（配套开发接口）
 
 `context.register_workspace_control(control_id, tool_button, priority=0)` 将插件的 `QToolButton` 注册到可搜索的功能中心，返回是否有可用侧栏。无界面宿主返回 False，插件可保留旧入口；没有插件时仍可从功能中心进入插件商店。
@@ -612,6 +629,8 @@ B 站互动由本体提供，其他平台的互动能力通过插件扩展。
 `context.show_workspace(widget, manages_content=False, pause_wall_playback=False, supports_portrait=False)` 将 QWidget 嵌入主内容区并替换画面墙显示，返回是否成功。功能页必须使用普通 QWidget 而非独立窗口；返回/关闭页面恢复原内容的可见状态，后台任务由插件管理，不能因返回而取消。播放型功能页可设置 `pause_wall_playback=True`，在显示期间暂停画面墙观看，退出后恢复。录制继续进行，保留的播放器在功能页显示期间静音。
 
 竖屏打开接管中央内容区的插件页时，宿主默认先询问是否切换到横屏。取消时保留当前页面和窗口方向，调用返回 `False`，插件应停止后续启动操作。已适配竖屏的页面可传入 `supports_portrait=True`，兼容旧宿主时应先检查参数支持情况。独立工具窗口、普通弹窗和关注栏扩展页不经过此入口。
+
+如果插件需要等按钮绘制完再加载页面，可在收到请求时保存只读的 `context.workspace_revision`。实际加载前再次读取，数值变化表示已有更新的中央页面打开过，应放弃旧请求。旧版本体没有这个属性，插件可用 `getattr(context, "workspace_revision", None)` 兼容。
 
 在 `context.show_workspace()` 成功后，插件可以按自己的开关调用 `context.collapse_workspace_follow()`，把关注栏收起到头像栏。只有当前内嵌工作区的所属插件可调用此操作。关闭工作区时保留关注栏当前状态，用户可使用宿主控件展开。兼容旧宿主的插件可用 `getattr` 检查接口。
 

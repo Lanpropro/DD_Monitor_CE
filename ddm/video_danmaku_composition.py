@@ -7,13 +7,42 @@ import sys
 from PySide6.QtGui import QImage
 
 
-@cache
-def _library():
+def _binary(filename):
     root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1]))
-    name = 'danmaku-composition/DDMonitorDanmaku.dll'
+    name = f'danmaku-composition/{filename}'
     path = root / name
     if not path.is_file() and not getattr(sys, 'frozen', False):
         path = root / 'work' / name
+    return path
+
+
+@cache
+def _pacing_library():
+    try:
+        dll = c.CDLL(str(_binary('DDMonitorPacing.dll')))
+    except OSError:
+        # Source checkouts without the native helper use Qt's swap interval.
+        return None
+    dll.install_pacer.argtypes = [c.c_void_p]
+    dll.install_pacer.restype = c.c_void_p
+    dll.set_period.argtypes = [c.c_void_p, c.c_longlong]
+    dll.set_period.restype = None
+    return dll
+
+
+def install_pacer(window):
+    from shiboken6 import getCppPointer
+    dll = _pacing_library()
+    if dll:
+        handle = dll.install_pacer(getCppPointer(window)[0])
+        if handle:
+            return lambda ns: dll.set_period(handle, ns)
+    return None
+
+
+@cache
+def _library():
+    path = _binary('DDMonitorDanmaku.dll')
     # OleDLL raises OSError on failed HRESULTs, including device removal.
     dll = c.OleDLL(str(path))
     ptr, key, uint = c.c_void_p, c.c_uint64, c.c_uint

@@ -431,15 +431,41 @@ def check_queued_fullscreen_key(window):
         assert post_message(hwnd, 0x0100, 0x46, 0x00210001)
         assert post_message(hwnd, 0x0101, 0x46, 0xc0210001)
 
-    with patch.object(window, '_tile_under_cursor', return_value=tile):
+    control = window.shortcut_control
+    activate = control._activate_shortcut
+    received = []
+
+    def observe(sequence):
+        received.append((sequence, control._queued_fullscreen_toggle))
+        return activate(sequence)
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(window, '_tile_under_cursor', return_value=tile))
+        stack.enter_context(patch.object(control, '_activate_shortcut', observe))
+        # PostMessage supplies only VK_F. Qt also reads the receiving thread's
+        # modifier state, which can still contain e.g. Shift on a private desktop.
+        user32 = ctypes.windll.user32
+        saved = (ctypes.c_ubyte * 256)()
+        if not user32.GetKeyboardState(saved):
+            raise ctypes.WinError()
+        plain = type(saved).from_buffer_copy(saved)
+        # Shift/Ctrl/Alt, Windows keys and the left/right modifier variants.
+        for key in (0x10, 0x11, 0x12, 0x5B, 0x5C, *range(0xA0, 0xA6)):
+            plain[key] = 0
+        if not user32.SetKeyboardState(plain):
+            raise ctypes.WinError()
+        stack.callback(user32.SetKeyboardState, saved)
+
         post_f()
         assert window._handle_shortcut(window.shortcuts['focus'])
         QApplication.setActiveWindow(window)
         wait_for_quick(90)
+        assert received == [('F', True)], received
         assert window.isFullScreen(), 'F queued during a toggle was replayed'
         QApplication.setActiveWindow(window)
         post_f()
         wait_for_quick(90)
+        assert received == [('F', True), ('F', False)], received
         assert not window.isFullScreen(), 'A fresh native F must exit fullscreen'
         assert window._handle_shortcut(window.shortcuts['focus'])
         QApplication.setActiveWindow(tile.bottom)

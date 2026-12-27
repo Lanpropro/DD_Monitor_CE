@@ -45,6 +45,8 @@ def catalog_details(data, plugin_id, version, full, companions):
             or not all(details[key].strip() for key in ('name', 'description'))
             or (details['icon_png'] and not decode_catalog_icon(details['icon_png']))):
         raise ValueError('插件商店元数据无效')
+    if 'repository' in data:
+        details['repository'] = data['repository']
     version_key(details['min_app_version'])
     declared, delta = data.get('delta'), companions.get('delta')
     if (isinstance(declared, dict) and delta

@@ -43,9 +43,96 @@ def check_button(app, button, *, segment=False):
     button.clearFocus()
 
 
+def check_text_actions(app):
+    from unittest.mock import patch
+
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QColor, QEnterEvent
+    from PySide6.QtWidgets import QDialogButtonBox
+    from ddm import motion
+    from ddm.ui import ActionButton
+    from ddm.ui.text_button import TextButton
+
+    box = QWidget()
+    box.setStyleSheet('QWidget#TextActionFixture {background: #18202b;}')
+    box.setObjectName('TextActionFixture')
+    row = QVBoxLayout(box)
+    primary = QPushButton('保存', objectName='PrimaryButton')
+    secondary = ActionButton('取消')
+    plain = QPushButton('查看详情', objectName='SettingsTextButton')
+    danger = QPushButton('删除', objectName='DangerButton')
+    link = TextButton('OAuth 授权（高级）', kind='plain')
+    toggle = TextButton('批量添加', kind='text')
+    toggle.setCheckable(True)
+    navigation = ActionButton('前往常规')
+    navigation.setProperty('textActionKind', 'navigation')
+    navigation.setFixedWidth(158)
+    icon = ActionButton('×')
+    group = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    for button in (primary, secondary, plain, danger, toggle, navigation, link, icon, group):
+        row.addWidget(button)
+    box.show()
+    app.processEvents()
+    assert primary.property('customControlSurface') and secondary.property('customControlSurface')
+    assert not icon.property('customControlSurface')
+    assert link.fontMetrics().elidedText(link.text(), Qt.ElideRight, link.width()) == link.text()
+    assert group.button(QDialogButtonBox.Ok).property('customControlSurface')
+
+    def pixels(button):
+        image = button.grab().toImage()
+        return image, image.pixelColor(round(6 * image.devicePixelRatio()), image.height() // 2)
+
+    with patch.object(motion, 'enabled', return_value=False):
+        for light in (False, True):
+            theme.apply('light' if light else 'dark')
+            app.processEvents()
+            with patch.object(theme, 'ACCENT', '#783bba'):
+                for button in (primary, secondary, plain, danger):
+                    app.sendEvent(button, QEvent(QEvent.Leave))
+                assert pixels(primary)[1] == QColor('#783bba')
+                assert pixels(danger)[1].red() > pixels(danger)[1].green()
+                assert pixels(secondary)[1].alpha() == pixels(plain)[1].alpha() == 0
+                for button in (secondary, plain):
+                    start, background = pixels(button)
+                    size = button.size()
+                    app.sendEvent(button, QEnterEvent(QPointF(), QPointF(), QPointF()))
+                    hover, color = pixels(button)
+                    assert start != hover and (color == background) == (button is plain)
+                    QTest.mousePress(button, Qt.LeftButton)
+                    assert pixels(button)[0] != hover and size == button.size()
+                    QTest.mouseRelease(button, Qt.LeftButton)
+                    app.sendEvent(button, QEvent(QEvent.Leave))
+                app.sendEvent(toggle, QEvent(QEvent.Leave))
+                arrow = pixels(navigation)[0]
+                ratio = arrow.devicePixelRatio()
+                right = arrow.width() - round(20 * ratio)
+                assert any(arrow.pixelColor(x, y).alpha() for x in range(right, arrow.width())
+                           for y in range(arrow.height()))
+                idle = pixels(toggle)[1]
+                toggle.setChecked(True)
+                assert pixels(toggle)[1] != idle
+                toggle.setChecked(False)
+                toggle.primary = True
+                assert pixels(toggle)[1] == QColor('#783bba')
+                toggle.primary = False
+                assert pixels(toggle)[1] == idle
+                with patch.object(theme, 'ACCENT', '#ffff00'):
+                    assert pixels(primary)[1].green() < 210
+                primary.setEnabled(False)
+                assert pixels(primary)[1] != QColor('#783bba')
+                primary.setEnabled(True)
+                primary.setProperty('updateReady', True)
+                assert pixels(primary)[1] != QColor('#783bba')
+                primary.setProperty('updateReady', False)
+    theme.apply('dark')
+    box.close()
+    box.deleteLater()
+
+
 def main():
     app = QApplication(sys.argv)
-    app.setStyleSheet(theme.qss())
+    theme.apply("dark")
+    check_text_actions(app)
     sidebar = Sidebar([])
     sidebar.resize(280, 600)
     sidebar.show()

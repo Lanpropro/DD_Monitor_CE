@@ -11,8 +11,9 @@ from shiboken6 import isValid
 from .recording_memory_capture import Capture
 from .recording_memory_export import export_snapshot
 from .recording_output import ffmpeg_path
+from .recording_session import SaveTask
 from .recording_process import _adopt_process, _FFMPEG_FLAGS
-from .wall_replay_settings import cache_minutes, memory_budget_mb
+from .wall_replay_settings import memory_budget_mb
 
 
 def _launch(args, *, stdout):
@@ -38,6 +39,7 @@ class RoomCache:
 
 class SharedReplay(QObject):
     saved = Signal(str, dict)
+    saveFailed = Signal(str)
 
     def __init__(self, wall):
         super().__init__(wall)
@@ -47,7 +49,7 @@ class SharedReplay(QObject):
         self.manual = set()
         self.instant = set()
         self.failed = {}
-        self.exports = set()
+        self.exports = {}
         self.saved.connect(self.host._record_notice)
 
     def _instant_rooms(self, rooms):
@@ -57,12 +59,14 @@ class SharedReplay(QObject):
             return set()
         self.manual.intersection_update(room for room, tile in rooms.items()
                                         if tile.room.get('live') is not False)
-        wanted = self.manual.copy()
+        wanted = self.manual | self.wall.instant_targets(rooms)
         if host._replay_scope() == 'all':
             limit = host._replay_max_tiles()
             for room, tile in rooms.items():
                 if limit > 0 and len(wanted) >= limit:
                     break
+                if room in self.wall.auto_history or room in self.wall.stopped_instant:
+                    continue
                 if (tile.isVisible() and tile.room.get('live') and (tile.stream_url or room in self.instant)
                         and tile not in host.recorder.sessions and tile not in host._pending_capture
                         and host._replay_suppressed.get(tile) != room):
@@ -70,7 +74,8 @@ class SharedReplay(QObject):
         tile = host._fullscreen_tile
         if tile is not None and tile.room.get('live') and host.settings.get('recording_replay_fullscreen', True):
             room = str(tile.room.get('room_id') or '')
-            if room in rooms and host._replay_suppressed.get(tile) != room:
+            if (room in rooms and host._replay_suppressed.get(tile) != room
+                    and room not in self.wall.auto_history and room not in self.wall.stopped_instant):
                 wanted.add(room)
         return wanted
 
@@ -89,7 +94,7 @@ class SharedReplay(QObject):
         instant = self._instant_rooms(rooms)
         wanted = {room: source.minutes for room, source in self.wall.sources.items() if room in rooms}
         for room in instant:
-            wanted[room] = max(wanted.get(room, 0), cache_minutes(host.settings.get('recording_replay_minutes')))
+            wanted[room] = max(wanted.get(room, 0), self.wall.instant_minutes(room))
         for room in self.failed.keys() - wanted.keys():
             del self.failed[room]
         before = self.instant.intersection(self.caches)
@@ -158,16 +163,17 @@ class SharedReplay(QObject):
 
     def save(self, tile):
         host = self.host
-        room = dict(tile.room)
-        room_id = str(room.get('room_id') or '')
-        cache = self.caches.get(room_id)
-        if cache is None or not host._replay_enabled():
+        # A wall-history consumer can keep the buffer alive after instant replay stops.
+        if not host._replay_enabled() or not self.has_instant(tile):
             return False
+        room = dict(tile.room)
+        room_id = str(room['room_id'])
+        cache = self.caches[room_id]
         directory = host.recorder.directory_setting
         if not directory:
             host._record_notice('请先在录制设置中选择录像目录', room)
             return False
-        minutes = cache_minutes(host.settings.get('recording_replay_minutes'))
+        minutes = self.wall.instant_minutes(room_id)
         try:
             snapshot = cache.capture.buffer.begin_export(minutes * 60)
         except RuntimeError as error:
@@ -177,18 +183,24 @@ class SharedReplay(QObject):
         extension = host.settings.get('recording_format', 'mp4')
         reserve = max(256, int(host.settings.get('recording_min_free_mb', 2048))) * 1024 * 1024
 
+        task = SaveTask(room, False)
+
         def export():
             try:
-                path = export_snapshot(snapshot, _launch, Path(directory) / 'replays', name, extension, reserve)
+                path = export_snapshot(snapshot, _launch, Path(directory) / 'replays', name, extension, reserve, task=task)
+                task.result = True
                 message = f'已保存即时回放：{path}'
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                task.result = False
                 message = f'导出即时回放失败：{error}'
+                if isValid(self):
+                    self.saveFailed.emit(f'{name}：{message}')
             if isValid(self):
                 self.saved.emit(message, room)
 
-        self.exports = {job for job in self.exports if job.is_alive()}
+        self.exports = {job: item for job, item in self.exports.items() if job.is_alive()}
         job = Thread(target=export, name='ddm-replay-export', daemon=True)
-        self.exports.add(job)
+        self.exports[job] = task
         job.start()
         host._record_notice('正在导出即时回放', room)
         return True
@@ -202,6 +214,5 @@ class SharedReplay(QObject):
 
     def shutdown(self):
         self.clear()
-        deadline = monotonic() + 10
         for job in self.exports:
-            job.join(timeout=max(0, deadline - monotonic()))
+            job.join()

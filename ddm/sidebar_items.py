@@ -149,10 +149,11 @@ class SidebarItems:
         else:
             action[1]((room,))
 
-    def append_item(self, room: dict, *, item_type) -> NavItem:
+    def append_item(self, room: dict, *, item_type, platform_icons=None, banner_files=None) -> NavItem:
         host = self.host
         NavItem = item_type
-        item = NavItem(room, len(host._items), parent=host.list_box)
+        item = NavItem(room, len(host._items), parent=host.list_box, platform_icons=platform_icons,
+                       card_mode=host.card_mode, banner_files=banner_files)
         self.apply_room_card_branding(item)
         room_id = str(room.get("room_id"))
         if room_id and room_id not in host.import_order:
@@ -160,23 +161,23 @@ class SidebarItems:
         if room_id and room_id not in host.custom_order:
             host.custom_order.append(room_id)     # 新加的房间先排在自定义顺序最后
         item.drop_host = host                 # 列表内部拖动排序
-        item.clicked.connect(host.roomSelected.emit)
-        item.openRequested.connect(self.open_room)
-        item.addRequested.connect(host.addToWallRequested.emit)
-        item.removeRequested.connect(host.removeRequested.emit)
-        item.openBrowserRequested.connect(host.openBrowserRequested.emit)
+        item.clicked.connect(host.roomSelected)
+        item.openRequested.connect(host._open_follow_room)
+        item.addRequested.connect(host.addToWallRequested)
+        item.removeRequested.connect(host.removeRequested)
+        item.openBrowserRequested.connect(host.openBrowserRequested)
         item.checkedChanged.connect(host._update_batch_label)
         item.pinToggled.connect(host.toggle_pin)
-        item.hovered.connect(host.previewHovered.emit)
-        item.unhovered.connect(host.previewUnhovered.emit)
-        item.set_card_mode(host.card_mode)
+        item.hovered.connect(host.previewHovered)
+        item.unhovered.connect(host.previewUnhovered)
         item.thumb.set_compact_background(host.compact_background)
         item.set_portrait_strip(host.side == "top" and not host.card_mode)
         item.set_compact(host.side == "left" and host.collapsed)
         item.set_on_wall(room_id in host._wall_room_ids)
         if room_id in self._recording_states:
             item.set_recording_state(self._recording_states[room_id])
-        item.set_select_mode(host.select_mode)
+        if host.select_mode:
+            item.set_select_mode(True)
         host._items.append(item)
         item.resize(host.list_box.width(), item.height())
         item.show()
@@ -247,36 +248,33 @@ class SidebarItems:
             host.list_box.relayout(animate=True, duration=220, revealing=entering)
 
     def remove_room(self, room: dict) -> None:
+        self.remove_rooms([room])
+
+    def remove_rooms(self, rooms):
         host = self.host
-        item = next((entry for entry in host._items
-                     if str(entry.room.get("room_id")) == str(room.get("room_id"))), None)
-        if item is None:
+        ids = {str(room['room_id']) for room in rooms}
+        selected = [item for item in host._items if str(item.room['room_id']) in ids]
+        if not selected:
             return
-        item.hide()
-        item.drop_live_alert()
-        item.thumb.stop()               # 缩略图里可能正在放预览
-        item.thumb.release_player()
-        item.setParent(None)
-        item.deleteLater()
-        host._items.remove(item)
-        room_id = str(room.get("room_id"))
-        host._folder_pending.discard(room_id)
-        for folder in host.folders:
-            if room_id in folder["rooms"]:
-                folder["rooms"].remove(room_id)
-        host._sort_selected_ids.discard(room_id)
-        if host._sort_anchor == room_id:
+        host._items = [item for item in host._items if str(item.room['room_id']) not in ids]
+        for item in selected:
+            item.hide()
+            item.drop_live_alert()
+            item.thumb.stop()
+            item.thumb.release_player()
+            item.setParent(None)
+            item.deleteLater()
+        host._folder_pending.difference_update(ids)
+        host._entering_room_ids.difference_update(ids)
+        host._sort_selected_ids.difference_update(ids)
+        if host._sort_anchor in ids:
             host._sort_anchor = None
-        if room_id in host.import_order:
-            host.import_order.remove(room_id)
-        if room_id in host.custom_order:
-            host.custom_order.remove(room_id)
+        for order in (host.pinned, host.import_order, host.custom_order, *(f['rooms'] for f in host.folders)):
+            order[:] = [rid for rid in order if rid not in ids]
         host.set_compact_policy(host.preferred_card_mode, host.auto_compact,
                                 host.compact_threshold)
         host.refresh_filter()
-        host._sync_count()
-        host._refresh_wall_marks()      # 删完也重设一次，蓝框状态别留旧账
-        host.refresh_strip()
+        host._refresh_wall_marks()
 
     def rooms(self) -> list[dict]:
         host = self.host
@@ -320,7 +318,7 @@ class SidebarItems:
             changed = item.platform_badge.property("showPlatform") != show
             if changed:
                 item.platform_badge.setProperty("showPlatform", show)
-            item.platform_badge.setVisible(show and not item.thumb.video.isVisible())
+            item.platform_badge.setVisible(show and not item.thumb.preview_visible())
             if changed:
                 item.thumb._layout_overlay()
         shown = len(host.visible_items())

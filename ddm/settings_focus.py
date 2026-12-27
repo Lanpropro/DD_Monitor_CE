@@ -4,7 +4,11 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QComboBox,
                                QScrollArea, QSlider, QWidget)
 
+from .motion import SettingsStack
+
 WHEEL_SPEEDS = (1, 2, 3, 4)
+_PAGE_INPUT = (QEvent.Wheel, QEvent.MouseButtonPress, QEvent.MouseButtonDblClick,
+               QEvent.KeyPress, QEvent.InputMethod)
 
 
 def normalize_wheel_speed(speed):
@@ -22,17 +26,24 @@ class SettingsInputFocus(QObject):
         self.parent().setProperty('settings_wheel_speed', normalize_wheel_speed(speed))
 
     def eventFilter(self, watched, event):
-        root = self.parent()
         kind = event.type()
-        if (kind == QEvent.Wheel and isinstance(watched, QWidget) and root.isVisible()
-                and (watched is root or root.isAncestorOf(watched))):
+        if kind not in _PAGE_INPUT or not isinstance(watched, QWidget):
+            return False
+        root = self.parent()
+        if not root.isVisible() or not (watched is root or root.isAncestorOf(watched)):
+            return False
+        # Hosted pages have their own input root. Keep navigation clicks outside
+        # the page so rapid category changes still continue the current fade.
+        stack = root if isinstance(root, SettingsStack) else getattr(root, 'stack', None)
+        if isinstance(stack, SettingsStack) and (watched is stack or stack.isAncestorOf(watched)):
+            stack.finish_transition()
+        if kind == QEvent.Wheel:
             return self._wheel(watched, event)
-        if kind == QEvent.MouseButtonPress and isinstance(watched, QWidget):
-            if root.isVisible() and (watched is root or root.isAncestorOf(watched)):
-                focus = QApplication.focusWidget()
-                if (focus is not None and root.isAncestorOf(focus) and focus is not watched
-                        and not focus.isAncestorOf(watched)):
-                    focus.clearFocus()
+        if kind == QEvent.MouseButtonPress:
+            focus = QApplication.focusWidget()
+            if (focus is not None and root.isAncestorOf(focus) and focus is not watched
+                    and not focus.isAncestorOf(watched)):
+                focus.clearFocus()
         return False
 
     def _wheel(self, watched, event):

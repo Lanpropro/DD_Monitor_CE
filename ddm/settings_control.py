@@ -185,6 +185,7 @@ class SettingsControl:
         if not hosted:
             from .settings_process import guide_progress
             dialog.guide_progress = guide_progress(host)
+            dialog.guide_offer = host._available_update
             dialog.navigation.add_guide_entry(dialog)
             dialog.finished.connect(lambda: self.replay_guide(dialog.property('guideRequested'))
                                     if dialog.property('guideRequested') else None)
@@ -324,7 +325,7 @@ class SettingsControl:
         windowed_bar_settings = {'windowed_transparent_controls', 'windowed_auto_hide_controls'}
         presentation_only = bool(changed_keys) and changed_keys <= (
             MATERIAL_DEFAULTS.keys() | APPEARANCE_DEFAULTS.keys() | config_module.FLOAT_GLASS_KEYS
-            | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu',
+            | windowed_bar_settings | {'notice_banner_enabled', 'tray_context_menu', 'input_context_menu',
                                        'settings_wheel_speed', 'wall_seamless', 'wall_outer_seamless',
                                        'app_icon_style', 'feature_marks',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',

@@ -387,6 +387,7 @@ def run_worker():
                                                 message['section'], message['label'])
             elif kind == 'host-state' and self.dialog is not None:
                 self.dialog.set_host_layout(bool(message.get('portrait', False)), message.get('work_area'))
+                self.dialog.set_guide_offer(message.get('guide_offer'))
                 self.dialog.host_values = message['values']
                 if theme.configure_appearance(message['values']):
                     theme.apply(theme.mode())

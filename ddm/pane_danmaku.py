@@ -665,8 +665,16 @@ class PaneDanmaku:
             self._layout_changed_in_fullscreen = False
             self.wall.relayout(force=True)
 
-    def refresh_sources(self):
+    def refresh_sources(self, *, avatar_rooms=None):
+        # Cache batches only change faces. A newly assigned panel gets a full
+        # refresh from sync_danmaku, using the latest images from the sidebar.
+        if avatar_rooms is not None and avatar_rooms.isdisjoint(
+                str(tile.room.get('room_id')) for tile in self.wall.tiles):
+            return
         for panel in self.all_panels():
+            if (avatar_rooms is not None and panel not in self.panels.values()
+                    and panel not in self.floating and panel.isHidden()):
+                continue
             if hasattr(panel, 'source_picker'):
                 panel.source_picker.refresh()
             entry = self.floating.get(panel)

@@ -5,7 +5,9 @@
 本页说明软件本体如何组成：有哪些进程、代码分几层、状态由谁持有、一次播放或一次设置保存经过哪些模块。
 文件级清单见[仓库文件分类清单](../repository-map.md)，单条功能的交互细节见对应设计文档。
 
-指南首页由 `ddm/settings_guide.py` 按需创建。主窗口保存导览步骤和完成状态，独立设置进程只接收进度摘要，关闭后交回所选导览操作。`ddm/feature_marks.py` 管理本机批次、已读和五天期限，`ddm/feature_mark_ui.py` 负责入口圆点和设置胶囊，`ddm/feature_mark_options.py` 在指南中管理颜色、显示和已读。设置通过既有自动保存通道交回主窗口。
+指南首页由 `ddm/settings_guide.py` 按需创建。主窗口保存导览步骤和完成状态，独立设置进程接收进度摘要和已有更新的版本信息与说明，关闭后交回所选导览操作。`ddm/guide_content.py` 从 `ddm/assets/guide.md` 加载分类教程，使用实际快捷键和本地全文搜索。教程复用设置搜索的定位通道，只高亮控件，不触发操作。`ddm/guide_updates.py` 从程序目录读取当前版本和热修说明，与可用新版分开展示，不发起更新请求。`ddm/feature_marks.py` 管理本机批次、已读和五天期限，`ddm/feature_mark_ui.py` 负责入口圆点和设置胶囊，`ddm/feature_mark_options.py` 在指南中管理颜色、显示和已读。设置通过既有自动保存通道交回主窗口。
+
+自由探索由主窗口按需创建。`ddm/exploration.py` 管理临时事件过滤、悬停计时、浏览白名单和退出清理。`ddm/explore_targets.py` 从本体控件和设置目录匹配固定说明、教程及快捷键，不读取输入框内容。`ddm/explore_ui.py` 绘制状态条、轮廓与说明气泡。`ddm/explore_panels.py` 提供只读菜单、布局选择器及使用设置副本的浏览窗口，不启动自动保存、更新或插件管理任务。独立设置进程和本地窗口通过原有导览请求返回 `explore`。仅从详情主动进入新手导览时才结束只读限制并转交已有导览。
 
 主窗口沿用 `geometry` 字段保存 Qt 窗口位置、普通尺寸与最大化状态。`FullscreenPresentation` 恢复成功后清除播放全屏标记。进入播放全屏前保留窗口快照，直到播放全屏结束且 Qt 已退出全屏才允许更新快照，避免自动保存或关窗时写入临时状态。`MainWindow._restore_ui` 记录恢复结果，`WindowLayout` 在新配置或恢复失败时默认最大化。画中画独立保存窗口位置。
 
@@ -54,7 +56,7 @@ DD监控室CE 是 Windows 桌面应用，核心能力是同一面画面墙里播
 | 更新助手 | `main.py --apply-update <计划>` / `--apply-update-elevated` | 等待主程序退出、替换文件、必要时请求 UAC | 完成或失败后退出 |
 | 独立诊断工具 | `tools/diagnostics` 构建的 EXE | 用户按需抓取窗口现场和已有日志 | 用户关闭 |
 
-源码开发版允许多开；打包版通过 `ddm/single_instance.py` 限制每个用户一个实例，重复启动时唤回已有窗口。
+源码开发版允许手动多开，Windows 同一开发数据目录的文件请求交给首个实例。打包版通过 `ddm/single_instance.py` 限制每个用户一个实例，重复启动时唤回已有窗口。资源管理器的 `--open-file` 参数通过同一用户的本地通道转交。窗口就绪后只通知声明对应 `document_suffixes` 的首个已启用插件，由其 `open_document(path)` 处理。
 主界面与设置进程通过标准输出上的 JSON 行通信，前缀为 `DDM_SETTINGS:`；不是网络端口，也不共享 Qt 对象。
 
 ## 3. 代码分层与依赖方向
@@ -265,7 +267,7 @@ B 站职责：`bili.py` 统一持有 HTTP 接口、凭据和协议参数；`bili
 
 皮肤编辑职责：`skin_controls.py` 为共享素材控件/文件名显示；`skin_part_settings.py` 为分区外观编辑与预览；`skin_settings.py` 保留全局背景/遮罩控件和旧导出。分区对话框按需构造全局控件，避免互相提前导入，皮肤素材/预览/应用继续复用原有独立模块。
 
-弹幕呈现职责：`danmaku_format.py` 为富文本/勋章格式；`danmaku_document.py` 为文档、表情和有界历史；`danmaku_scrolling.py` 为跟随及滚动位置；面板保留 Qt 控件和事件。`video_danmaku_raster.py` 为异步光栅资源，`video_danmaku_surface.py` 为原生/Quick 表面接线；VideoDanmaku 继续负责弹幕准入、轨道与时钟，SC 画笔归 video_super_chat，旧静态入口保留。
+弹幕呈现职责：`danmaku_format.py` 为富文本/勋章格式；`danmaku_document.py` 为文档、表情和有界历史；`danmaku_alignment.py` 供列表与滚动弹幕共用，按文字可见区域校准图片和 Unicode 表情的垂直位置；`danmaku_scrolling.py` 为跟随及滚动位置；面板保留 Qt 控件和事件。`video_danmaku_raster.py` 为异步光栅资源，`video_danmaku_surface.py` 为原生/Quick 表面接线；VideoDanmaku 继续负责弹幕准入、轨道与时钟，SC 画笔归 video_super_chat，旧静态入口保留。
 
 弹幕图片由 `image_workers.py` 的 ChatImageRequests 调度。应用持有最多 4 个工作线程的共享池，任务只携带请求数据和结果对象。`images.py` 使用 QImage 解码并复用表情缓存。画面、弹幕文档和 SC 头像分别管理待处理请求，借助所属控件的定时器在主线程取回结果。清空或销毁时取消排队请求并丢弃在途结果。应用退出先清空线程池队列，再等待运行中任务结束。
 
@@ -319,11 +321,15 @@ SelectControl由组合框继续持有唯一模型和选中值，关闭时仅绘�
 
 开发诊断从本体 MCP 发起。运行中采集由本地管道按 PID 调度。启动专项由 `ddm/diagnostic_startup_request.py` 保存一次性请求，源码版 `main.py` 领取后交给 `dev/startup_diagnostics.py` 安装对应采集器。用户仍可从设置或独立工具导出已有诊断日志。
 
-直播状态和人数轮询的请求协调、完成回调及状态落地集中在 `ddm/room_status.py`；主窗口保留原入口，按调用时的构造器创建轮询线程，并继续持有 Qt 线程引用和关闭流程，兼容既有平台与检查替身。
+直播状态和人数轮询由 `ddm/room_status.py` 协调。每个主窗口按需创建并持有各一个 `StatusPoller` 和 `StatsPoller`，信号只连接一次。主线程处理完成信号并等待该轮退出后，才可更新房间列表、平台快照和状态摘要，重新启动同一个 QThread 对象。空闲时不运行后台线程。关闭时请求中断，等待进行中的请求结束，轮询对象随父窗口销毁。
 
 房间头像、封面和横幅的加载协调及界面回填集中在 `ddm/room_images.py`；主窗口保留原入口和调用时加载器构造器，继续持有线程引用及退出等待。缓存读写与下载仍由 `ddm/images.py` 实现，图片协调器不负责账号头像和播放器。
 
 录制开关、即时回放范围与额度、录制前画质锁定/恢复及录制计时集中在 `ddm/capture_control.py`；主窗口保留原方法入口，继续持有会话、待开始任务、画质记录和退出流程。FFmpeg 执行仍在 `ddm/recording.py`，录制源解析及通知入口保留在主窗口。
+
+开播自动缓存由 `streamer_defaults.py` 校验主播策略，`wall_replay.py` 根据主墙上的开播房间合并手动选择和主播策略。观看时长继承侧栏设置，即时回放继承录制设置，同时开启时两者使用即时回放时长。主播明确指定的时长优先，即时回放总开关仍控制保存权限。手动停止按房间保留至确认下播或识别到新的开播时间。内存模式由 `recording_memory.py` 复用播放器缓存，磁盘模式保留独立会话。关注列表和独立画中画不会单独触发主播缓存。
+
+播放格的 REC / IR 共用入口由 `tile_state.py` 根据两项开关、上报的录制状态与缓存状态决定操作。`playback_controls.py` 绘制剪刀，并在主键上方居中显示菜单，底色沿用播放控制栏。`capture_control.py` 为剪刀和右键菜单选择现有内存缓存或录制分段。完整录制自动提供回放，单独关闭回放不停止录制。手动开启的磁盘缓存升级为录制后，结束录制时会封装完整文件并切回缓存。设置中的「关闭即时回放时自动保存」默认开启，独立于手动保存与退出清理。
 
 B 站弹幕发送栏的表情和礼物按钮共用 `TileCtrl` 背景与交互高亮。`ddm/bili_interaction/emoticons.py` 中的 `EmoticonButton` 只绘制笑脸图标。视频透明底栏的按钮在常态、禁用和仅获焦时都透出底栏背景。
 

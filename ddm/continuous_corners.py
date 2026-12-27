@@ -8,6 +8,7 @@ from functools import lru_cache
 from hashlib import sha256
 import math
 import re
+import time
 from weakref import WeakKeyDictionary
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (QApplication, QAbstractItemView, QCheckBox, QMenu
                               QStyle, QStyleOptionButton, QWidget)
 
 
+from . import startup_timing
 from .corner_geometry import continuous_path
 from .dock_feedback import hovered
 
@@ -213,6 +215,7 @@ def _color(value, palette):
     return color
 
 
+@lru_cache(maxsize=128)
 def _number(value):
     match = re.match(r'[\d.]+', value)
     return float(match[0]) if match else 0
@@ -292,6 +295,21 @@ def _paint(painter, rect, values, palette):
     return _draw_surface(painter, rect, values, palette)
 
 
+@lru_cache(maxsize=512)
+def _outline(bounds, radius, radii, width):
+    rect = QRectF(*bounds)
+    inset = width / 2
+    surface = rect.adjusted(inset, inset, -inset, -inset)
+    uniform = len(set(radii)) == 1
+    if uniform and radius >= min(rect.width(), rect.height()) / 2 - 1:
+        path = QPainterPath()
+        path.addRoundedRect(surface, max(0, radius - inset), max(0, radius - inset))
+    else:
+        path = continuous_path(surface, max(0, radius - inset), corners=(
+            None if uniform else tuple(max(0, r - inset) for r in radii)))
+    return surface, path
+
+
 def _draw_surface(painter, rect, values, palette):
     radius = _number(values.get('border-radius', '0'))
     radii = tuple(_number(values.get('border-'+corner+'-radius', str(radius)))
@@ -311,13 +329,8 @@ def _draw_surface(painter, rect, values, palette):
     pen.setStyle({'dashed':Qt.DashLine,'dotted':Qt.DotLine,'none':Qt.NoPen}.get(border_style,pen.style()))
     painter.setPen(pen)
     painter.setBrush(_color(fill, palette))
-    inset = width/2
-    surface = QRectF(rect).adjusted(inset, inset, -inset, -inset)
-    path = continuous_path(surface, max(0, radius-inset), corners=(
-        tuple(max(0,r-inset) for r in radii) if len(set(radii))>1 else None))
-    if len(set(radii)) == 1 and radius >= min(rect.width(),rect.height())/2-1:
-        path = QPainterPath()
-        path.addRoundedRect(surface, max(0,radius-inset), max(0,radius-inset))
+    # Reuse only immutable geometry. Theme colors and wallpaper remain live.
+    surface, path = _outline(rect.getRect(), radius, radii, width)
     # A square, borderless fill must cover whole pixels up to the shared
     # widget edge. Antialiasing it blends in the wallpaper at fractional DPI.
     if not width and not any(radii) and not painter.deviceTransform().isRotating():
@@ -335,6 +348,9 @@ def _draw_surface(painter, rect, values, palette):
         painter.restore()
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(path)
+    if not any(key in values for key in ('border-top', 'border-right', 'border-bottom', 'border-left')):
+        painter.restore()
+        return True
     for side, start, end in (
             ('top', surface.topLeft(), surface.topRight()),
             ('right', surface.topRight(), surface.bottomRight()),
@@ -367,7 +383,7 @@ class SurfaceFilter(QObject):
         while current is not None:
             ancestors.append(current)
             current = current.parentWidget()
-        sources.extend(w.styleSheet() for w in reversed(ancestors) if w.styleSheet())
+        sources.extend(source for w in reversed(ancestors) if (source := w.styleSheet()))
         key = widget.objectName(), subcontrol, tuple(states.items()), tuple(sources)
         cached = self.cache.setdefault(widget, {})
         if key in cached:
@@ -431,11 +447,16 @@ class SurfaceFilter(QObject):
             self.global_style = None
             self.cache.pop(widget, None)
         elif kind in (QEvent.DynamicPropertyChange, QEvent.ParentChange, QEvent.EnabledChange):
-            if kind == QEvent.DynamicPropertyChange and bytes(event.propertyName()).decode() in _ancestor_properties:
+            # A leaf cannot participate as an ancestor in any cached selector.
+            if (kind == QEvent.DynamicPropertyChange and bytes(event.propertyName()).decode() in _ancestor_properties
+                    and widget.findChild(QWidget, options=Qt.FindDirectChildrenOnly) is not None):
                 self.cache.clear()
             else:
                 self.cache.pop(widget, None)
         elif kind == QEvent.Paint and not widget.property('customControlSurface'):
+            observer = startup_timing.surface_observer
+            if observer is not None:
+                started = time.perf_counter()
             values = self.values(widget)
             adapted = widget.objectName() == 'Tile' and widget.property('videoAdapted')
             if adapted or (not widget.property('tileButton') and any(key.endswith('radius') for key in values)):
@@ -446,6 +467,8 @@ class SurfaceFilter(QObject):
                             # A native tile can repaint over its previous tinted pixels.
                             backdrop(widget, painter, event.rect())
                     _paint(painter, widget.rect(), values, widget.palette())
+            if observer is not None:
+                observer(widget, started, time.perf_counter())
             if isinstance(widget, QMenu) and widget.activeAction() is not None:
                 painter = QPainter(widget)
                 _paint(painter, widget.actionGeometry(widget.activeAction()),

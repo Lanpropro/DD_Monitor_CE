@@ -31,6 +31,222 @@ class BrowserAccountTests(unittest.TestCase):
             browser_cookie_domains=('twitch.tv',), browser_account_info=Mock(return_value={'uid': '123', 'uname': 'Fixture'}),
             browser_follow_rooms=Mock(return_value=[{'room_id': 'twitch:fixture'}]))
 
+    def test_youtube_guides_login_and_recovers_from_closed_window(self):
+        platform = self.platform()
+        platform.kind = 'youtube'
+        page = BrowserAccountDialog(platform, login_only=True)
+        self.addCleanup(page.close)
+        page.show()
+        app.processEvents()
+        self.assertTrue(page.forget_button.isHidden())
+        self.assertTrue(page.read_button.primary)
+        self.assertTrue(page.oauth_button.plain)
+        self.assertEqual(page.oauth_button.height(), 24)
+        self.assertEqual(page.read_button.height(), 34)
+        self.assertFalse(page.guide.cancel.primary)
+        self.assertFalse(page.guide.cancel.plain)
+        self.assertEqual(page.read_button.width(), page.read_button.fontMetrics().horizontalAdvance(page.read_button.text()) + 24)
+        browser = Mock(login_closed=True)
+        browser.__enter__ = Mock(return_value=browser)
+        browser.__exit__ = Mock(return_value=False)
+        browser.cookies.return_value = []
+        with patch('ddm.browser_account_worker.AccountBrowser', return_value=browser):
+            page.read_button.click()
+            self.assertTrue(page.oauth_button.isHidden())
+            self.assertFalse(page.read_button.primary)
+            self.assertTrue(page._worker.wait(3000))
+            app.processEvents()
+        self.assertIsNone(page._worker)
+        self.assertEqual(page.guide.step, 1)
+        self.assertIn('窗口已关闭', page.status.text())
+        self.assertEqual(page.read_button.text(), '重新登录')
+        self.assertTrue(page.read_button.primary)
+        self.assertTrue(page.oauth_button.isVisible())
+        platform.browser_account_info.assert_not_called()
+
+    def test_youtube_saved_login_subscription_retry_and_logout(self):
+        owner = QWidget()
+        self.addCleanup(owner.close)
+        owner._platform_login_sessions = {'youtube': {'cookies': ['fixture']}}
+        owner._accounts = {'youtube': {'uid': '123'}}
+        owner._render_account = Mock()
+        platform = self.platform()
+        platform.kind = 'youtube'
+        platform.browser_follow_rooms.side_effect = RuntimeError('读取失败')
+        page = BrowserAccountDialog(platform, owner=owner)
+        self.addCleanup(page.close)
+        page.show()
+        self.assertTrue(page.forget_button.isVisible())
+        self.assertEqual(page.read_button.text(), '读取订阅')
+        with patch('ddm.browser_account_worker.AccountBrowser', side_effect=AssertionError('Unexpected login')):
+            page.read_button.click()
+            self.assertTrue(page._worker.wait(3000))
+            app.processEvents()
+        self.assertEqual(page.read_button.text(), '重试读取订阅')
+        self.assertEqual(page.guide.step, 2)
+        self.assertIn('youtube', owner._accounts)
+        page.forget_button.click()
+        self.assertEqual(page.guide.step, 0)
+        self.assertTrue(page.forget_button.isHidden())
+        self.assertNotIn('youtube', owner._accounts)
+
+    def test_youtube_relogin_preserves_previous_account_until_confirmed(self):
+        owner = QWidget()
+        self.addCleanup(owner.close)
+        owner._platform_login_sessions = {'youtube': {'cookies': ['old']}}
+        owner._accounts = {'youtube': {'uid': 'old'}}
+        owner._render_account = Mock()
+        platform = self.platform()
+        platform.kind = 'youtube'
+        platform.browser_cookie_domains = ('youtube.com',)
+        error = RuntimeError('无法解析 YouTube 登录配置，请重试或使用 OAuth 授权')
+        platform.browser_account_info.side_effect = [error, error, {'uid': 'new'}, {'uid': 'new'}]
+        platform.browser_follow_rooms.side_effect = [error, [{'room_id': 'youtube:fixture'}]]
+        page = BrowserAccountDialog(platform, owner=owner)
+        self.addCleanup(page.close)
+        page.show()
+        app.processEvents()
+
+        def click(button):
+            button.click()
+            self.assertTrue(page.guide.relogin.isHidden())
+            self.assertTrue(page._worker.wait(3000))
+            app.processEvents()
+            self.assertIsNone(page._worker)
+
+        browser = Mock(login_closed=True)
+        browser.__enter__ = Mock(return_value=browser)
+        browser.__exit__ = Mock(return_value=False)
+        browser.cookies.side_effect = [[], [
+            dict(name=name, value='fixture', domain='.youtube.com', secure=True)
+            for name in ('LOGIN_INFO', 'SAPISID')]]
+        with patch('ddm.browser_account_worker.AccountBrowser', return_value=browser) as opened:
+            self.assertTrue(page.guide.relogin.isHidden())
+            click(page.read_button)
+            self.assertIn('无法解析', page.status.text())
+            self.assertTrue(page.guide.relogin.isVisible())
+            self.assertEqual(page.guide.relogin.text(), '重新网页登录')
+            self.assertEqual(page.read_button.text(), '重试当前账号')
+            click(page.read_button)
+            opened.assert_not_called()
+            click(page.guide.relogin)
+            self.assertEqual(opened.call_count, 1)
+            self.assertEqual(owner._accounts['youtube']['uid'], 'old')
+            self.assertEqual(page._cookies, ['old'])
+            self.assertEqual(owner._platform_login_sessions['youtube']['cookies'], ['old'])
+            self.assertTrue(page.guide.relogin.isVisible())
+            click(page.guide.relogin)
+            self.assertEqual(owner._accounts['youtube']['uid'], 'new')
+            self.assertNotEqual(page._cookies, ['old'])
+            self.assertEqual(page._cookies, owner._platform_login_sessions['youtube']['cookies'])
+            self.assertEqual(page.read_button.text(), '重试读取订阅')
+            self.assertTrue(page.guide.relogin.isVisible())
+            click(page.read_button)
+            self.assertEqual(opened.call_count, 2)
+            self.assertEqual(page.rooms, [{'room_id': 'youtube:fixture'}])
+
+    def test_youtube_cancel_relogin_keeps_saved_account(self):
+        owner = QWidget()
+        self.addCleanup(owner.close)
+        owner._platform_login_sessions = {'youtube': {'cookies': ['old']}}
+        owner._accounts = {'youtube': {'uid': 'old'}}
+        owner._render_account = Mock()
+        platform = self.platform()
+        platform.kind = 'youtube'
+        page = BrowserAccountDialog(platform, owner=owner, login_only=True)
+        self.addCleanup(page.close)
+        page.show()
+        page._failed('无法解析 YouTube 登录配置，请重试或使用 OAuth 授权')
+        app.processEvents()
+        with patch('ddm.browser_account_worker.AccountBrowser'):
+            page.guide.relogin.click()
+            self.assertEqual(page._worker.saved, [])
+            self.assertEqual(page.guide.step, 0)
+            self.assertTrue(page.guide.relogin.isHidden())
+            page.read_button.click()
+            self.assertTrue(page._worker.wait(3000))
+            app.processEvents()
+        self.assertEqual(owner._accounts['youtube']['uid'], 'old')
+        self.assertEqual(page._cookies, ['old'])
+        self.assertEqual(page.read_button.text(), '确认账号')
+        self.assertTrue(page.guide.relogin.isHidden())
+        page._failed('网络连接失败')
+        page.forget_button.click()
+        self.assertTrue(page.guide.relogin.isHidden())
+        self.assertEqual(page.read_button.text(), '打开浏览器登录')
+
+    def test_youtube_trace_is_scoped_and_redacted(self):
+        import json
+        import requests
+        from ddm.oauth_worker import OAuthLoader
+        from dev.diagnose_youtube_login import install
+        marker = 'private-fixture'
+        with TemporaryDirectory() as folder, patch.object(BrowserAccountLoader, 'trace_factory', None), \
+                patch.object(OAuthLoader, 'trace_factory', None):
+            root = Path(folder)
+            request_id = 'a' * 32
+            install(root, request_id)
+            path = root / 'work/youtube-login' / (request_id + '.jsonl')
+            self.run_loader(self.platform(), cookie_records(COOKIES))
+            self.assertEqual(len(path.read_text().splitlines()), 1)
+            platform = self.platform()
+            platform.kind = 'youtube'
+            platform.browser_cookie_domains = ('youtube.com', 'google.com')
+            native = Mock(login_closed=True, executable='msedge.exe', proxy='http://' + marker)
+            native.__enter__ = Mock(return_value=native)
+            native.__exit__ = Mock(return_value=False)
+            native.cookies.side_effect = lambda: native.on_login_closed() or [
+                dict(name=name, value=marker, domain='www.youtube.com', secure=True)
+                for name in ('LOGIN_INFO', 'SAPISID')]
+
+            def validate(session, cancelled):
+                session.trust_env = False
+                session.get('https://www.youtube.com/feed/channels?q=' + marker)
+                raise LoginRequiredError('YouTube 登录状态不完整，请重新打开网页登录')
+
+            platform.browser_account_info = validate
+            with patch('ddm.browser_account_worker.AccountBrowser', return_value=native), \
+                    patch.object(requests.Session, 'send', return_value=Mock(status_code=200)):
+                _, identities, _, errors = self.run_loader(platform, [])
+            self.assertTrue(errors)
+            self.assertFalse(identities)
+            platform.browser_account_info = Mock(side_effect=requests.exceptions.ProxyError(marker))
+            self.run_loader(platform, cookie_records(COOKIES))
+            text = path.read_text()
+            for secret in (marker, 'LOGIN_INFO', 'SAPISID', 'youtube.com', 'https:', 'fixture-only'):
+                self.assertNotIn(secret, text)
+            rows = [json.loads(line) for line in text.splitlines()]
+            first = {r['stage']: r for r in rows if r.get('attempt') == 1}
+            self.assertIn('browser_closed', first)
+            self.assertTrue(first['browser_result']['ready'])
+            self.assertFalse(first['validate']['root_domain'])
+            self.assertTrue(first['validate']['subdomain'])
+            self.assertFalse(first['http_start']['same_proxy'])
+            self.assertEqual(first['http_end']['status'], 200)
+            self.assertEqual(first['failure']['category'], 'domain_mismatch')
+            self.assertEqual(rows[-2]['category'], 'proxy')
+            platform.account_info = Mock(return_value={'uid': marker})
+            worker = OAuthLoader(platform, {}, {}, login_only=True)
+            with patch('ddm.oauth_login.authorize', return_value={'access_token': marker}):
+                worker.run()
+            text = path.read_text()
+            self.assertNotIn(marker, text)
+            oauth = [json.loads(line) for line in text.splitlines() if json.loads(line).get('attempt') == 3]
+            self.assertTrue(oauth[0]['oauth'])
+            self.assertEqual([item['stage'] for item in oauth],
+                             ['begin', 'account_confirmed', 'login_complete', 'worker_end'])
+
+    def test_youtube_prefers_default_supported_browser_across_install_roots(self):
+        with patch.dict(os.environ, {'PROGRAMFILES': 'one', 'PROGRAMFILES(X86)': 'two'}), \
+                patch.object(Path, 'is_file', lambda p: p.as_posix() in {
+                    'one/Google/Chrome/Application/chrome.exe', 'two/Microsoft/Edge/Application/msedge.exe'}):
+            with patch.object(browser, 'default_https_browser', return_value='MSEdgeHTM'):
+                self.assertEqual(Path(browser.find_browser(prefer_default=True)).name, 'msedge.exe')
+                self.assertEqual(Path(browser.find_browser()).name, 'chrome.exe')
+            for association in ('ChromeHTML', 'FirefoxURL', ''):
+                with patch.object(browser, 'default_https_browser', return_value=association):
+                    self.assertEqual(Path(browser.find_browser(prefer_default=True)).name, 'chrome.exe')
+
     def test_proxy_is_explicit_and_credentials_not_put_on_command_line(self):
         with patch.object(browser, 'getproxies', return_value={'https': 'http://127.0.0.1:1234'}):
             self.assertEqual(browser.browser_proxy(), 'http://127.0.0.1:1234')
@@ -110,7 +326,7 @@ class BrowserAccountTests(unittest.TestCase):
         self.assertTrue(identity and loaded == [[]])
         native.__exit__.assert_called_once()
 
-    def test_configured_official_client_is_used_for_first_login(self):
+    def test_configured_client_only_selects_oauth_by_default_for_twitch(self):
         owner = SimpleNamespace(_platform_login_sessions={}, _accounts={})
         with TemporaryDirectory() as root, patch.dict(os.environ, {'DDM_NO_SAVE': '0'}), \
                 patch('ddm.browser_account_dialog.AccountStore',
@@ -121,12 +337,53 @@ class BrowserAccountTests(unittest.TestCase):
                 platform.oauth_provider = kind
                 self.assertTrue(prefer_browser_login(platform, owner))
                 AccountStore(kind + '_oauth_client', root=root).save([], {'client_id': 'fixture'})
-                self.assertFalse(prefer_browser_login(platform, owner))
+                self.assertEqual(prefer_browser_login(platform, owner), kind == 'youtube')
                 owner._platform_login_sessions[kind] = {'cookies': cookie_records(COOKIES)}
                 self.assertTrue(prefer_browser_login(platform, owner))
                 owner._platform_login_sessions.clear()
                 AccountStore(kind + '_oauth_client', root=root).path.write_bytes(b'invalid-fixture')
                 self.assertTrue(prefer_browser_login(platform, owner))
+
+    def test_youtube_config_is_not_an_account_and_expiry_requires_login(self):
+        from ddm.account_dialog import AccountPlatformDialog
+        from ddm.account_widgets import AccountRow
+        owner = QWidget()
+        self.addCleanup(owner.close)
+        owner._accounts, owner._platform_login_sessions = {}, {}
+        owner._closing, owner._follow_loader = False, None
+        owner.plugins = SimpleNamespace(_platform_owner={'youtube': 'youtube_live'})
+        owner._clear_platform_account = Mock()
+        platform = self.platform()
+        platform.kind = platform.oauth_provider = 'youtube'
+        platform.label = 'YouTube'
+        store = Mock()
+        store.load_account.return_value = {'client_id': 'fixture.apps.googleusercontent.com'}
+        store.load.return_value = []
+        store.load_auth.return_value = {}
+        with patch.dict(os.environ, DDM_NO_SAVE='0'), patch('ddm.browser_account_dialog.AccountStore', return_value=store), \
+                patch('ddm.oauth_login.AccountStore', return_value=store), patch.object(BrowserAccountDialog, '_read') as read:
+            def open_page(**options):
+                dialog = AccountPlatformDialog(owner, {'YouTube': platform}, platform_kind='youtube', **options)
+                self.addCleanup(dialog.close)
+                return dialog.page
+
+            for importing in (False, True):
+                page = open_page(import_follows=importing)
+                self.assertIsInstance(page, BrowserAccountDialog)
+                self.assertEqual(page.guide.step, 0)
+                self.assertFalse(page.oauth_button.isHidden())
+            owner._accounts['youtube'] = {'uid': '123', 'uname': 'Fixture'}
+            owner._platform_login_sessions['youtube'] = {'auth': {'access_token': 'fixture'}}
+            self.assertEqual(open_page().findChild(AccountRow).uname, 'Fixture')
+            self.assertFalse(prefer_browser_login(platform, owner))
+            self.assertIsInstance(open_page(reauthenticate=True), BrowserAccountDialog)
+            owner._accounts['youtube']['_login_expired'] = True
+            for importing in (False, True):
+                page = open_page(import_follows=importing)
+                self.assertIsInstance(page, BrowserAccountDialog)
+                self.assertEqual(page.guide.step, 0)
+            read.assert_not_called()
+            store.clear.assert_not_called()
 
     def test_offline_login_selection_does_not_read_client_configuration(self):
         platform = self.platform()
