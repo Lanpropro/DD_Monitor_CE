@@ -153,20 +153,154 @@ class GuideTests(unittest.TestCase):
 
 
 class FeatureMarkTests(unittest.TestCase):
+    def test_upgrade_from_legacy_batch_keeps_preferences_but_renews_five_days(self):
+        from ddm.feature_marks import BATCH, FEATURES, LIFETIME, FeatureMarks
+        now = 2000000
+        self.assertNotEqual(BATCH, 'after-1.1.2')
+        legacy = dict(batch='after-1.1.2', start=now - LIFETIME, read=list(FEATURES),
+                      hidden=['improved'], colors={'new': '#234567'})
+        with patch('ddm.feature_marks.time', return_value=now):
+            marks = FeatureMarks(None, legacy)
+            self.assertEqual(marks.start, now)
+            self.assertFalse(marks.read)
+            self.assertEqual(marks.colors['new'], '#234567')
+            self.assertEqual(marks.hidden, {'improved'})
+            self.assertTrue(marks.visible('snapshot'))
+            self.assertFalse(marks.visible('appearance'))
+            self.assertFalse(marks.visible('wall_outer_seamless'))
+            marks.seen('snapshot')
+            saved = marks.snapshot()
+        with patch('ddm.feature_marks.time', return_value=now + 1):
+            resumed = FeatureMarks(None, saved)
+            self.assertFalse(resumed.visible('snapshot'))
+            self.assertEqual(resumed.start, now)
+        with patch('ddm.feature_marks.time', return_value=now + LIFETIME):
+            expired = FeatureMarks(None, saved)
+            expired.set_all(False)
+            self.assertFalse(expired.dots(FEATURES))
+
+    def test_release_dots_share_read_receipts_across_entry_points(self):
+        from types import SimpleNamespace
+        from PySide6.QtCore import Signal
+        from ddm.feature_mark_ui import install, MarksOverlay
+        from ddm.feature_marks import BATCH, PAGES, TYPES
+
+        class Host(QWidget):
+            tileCreated = Signal(object)
+            importFollowsClicked = Signal()
+
+        host = Host()
+        self.addCleanup(host.deleteLater)
+        host.settings = {}
+        host._save_timer = SimpleNamespace(start=lambda: None)
+        host.sidebar = host.wall = host
+        host.navigation = SimpleNamespace(follow_button=QPushButton(host), add_button=QPushButton(host),
+                                          collapsed_add_button=QPushButton(host))
+        host.batch_button = QPushButton(host)
+        host.settings_button = QPushButton(host)
+        host.import_button = QPushButton(host)
+        trigger = QPushButton(host)
+        panel = SimpleNamespace(focus_drawer=SimpleNamespace(trigger=trigger))
+        host.danmaku_lifecycle = SimpleNamespace(panels=lambda: [panel])
+        host.tiles = [SimpleNamespace(recording_button=QPushButton(host), danmaku_settings_button=QPushButton(host))]
+        install(host)
+        marks = host.feature_marks
+        self.assertEqual(host.settings['feature_marks']['batch'], BATCH)
+        parent = host.navigation.follow_button.findChild(MarksOverlay)
+        host.navigation.follow_button.click()
+        self.assertEqual(len(parent.colors), 2)
+        host.batch_button.click()
+        self.assertEqual(parent.colors, [TYPES['improved'][1]])
+        host.importFollowsClicked.emit()
+        self.assertFalse(parent.colors)
+        second = SimpleNamespace(recording_button=QPushButton(host), danmaku_settings_button=QPushButton(host))
+        host.tileCreated.emit(second)
+        self.assertTrue(second.recording_button.findChild(MarksOverlay).colors)
+        host.tiles[0].recording_button.click()
+        self.assertFalse(second.recording_button.findChild(MarksOverlay).colors)
+        self.assertEqual(marks.dots(PAGES['recording']), [TYPES['changed'][1]])
+        marks.seen('save_on_stop')
+        self.assertFalse(marks.dots(PAGES['recording']))
+        self.assertIn('record_entry', host.settings['feature_marks']['read'])
+        trigger.click()
+        self.assertEqual(marks.dots(PAGES['danmaku']), [TYPES['improved'][1]])
+        second.danmaku_settings_button.click()
+        self.assertFalse(marks.dots(PAGES['danmaku']))
+        self.assertFalse(host.tiles[0].danmaku_settings_button.findChild(MarksOverlay).colors)
+
+    def test_release_labels_on_lazy_and_rebuilt_controls(self):
+        from ddm.feature_marks import FeatureMarks
+        from ddm.feature_mark_ui import MarksOverlay
+        settings = dict(config.DEFAULT_SETTINGS, feature_marks=FeatureMarks(None, {}).snapshot())
+        dialog = SettingsDialog(settings, {}, preview=True,
+                                streamer_rooms={'101': {'name': '示例', 'followed': True, 'platform': 'B 站'}})
+        self.addCleanup(dialog.deleteLater)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.show()
+        self.assertFalse(dialog._loaded_pages)
+        for page, expected in [('general', {'snapshot'}), ('recording', {'record_entry', 'save_on_stop'}),
+                               ('tray', {'input_menu'}), ('guide', {'explore'})]:
+            dialog.nav.setCurrentRow(PAGE_INDEX[page])
+            self.assertEqual({x.entries[0] for x in dialog.stack.currentWidget().findChildren(MarksOverlay)}, expected)
+        dialog.nav.setCurrentRow(PAGE_INDEX['streamer_defaults'])
+        profiles = dialog._loaded_pages[PAGE_INDEX['streamer_defaults']]
+        profiles.add('101')
+        card = next(iter(profiles.cards.values()))
+        self.assertEqual(card.findChild(MarksOverlay).entries, ('auto_cache',))
+        card.auto_cache.activated.emit(1)
+        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        self.assertIn('auto_cache', dialog.navigation.feature_marks.read)
+        self.assertFalse(dialog.navigation.feature_marks.visible('grouping'))
+        dialog.close()
+
+    def test_plugin_repository_buttons_share_the_plugin_page_marker(self):
+        from PySide6.QtCore import Signal
+        from ddm.feature_marks import FeatureMarks
+        from ddm.feature_mark_ui import MarksOverlay
+        from ddm.plugin_details_ui import PluginDetailsPanel
+
+        class TestPage(QWidget):
+            controlsChanged = Signal()
+            changed = Signal()
+
+        settings = dict(config.DEFAULT_SETTINGS, feature_marks=FeatureMarks(None, {}).snapshot())
+        dialog = SettingsDialog(settings, {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        page = TestPage()
+        page.store_page = TestPage(page)
+        dialog._page_factories[PAGE_INDEX['plugins']] = lambda: page
+        dialog.show()
+        dialog.nav.setCurrentRow(PAGE_INDEX['plugins'])
+        entry = dict(id='example', name='示例')
+        with patch.object(PluginDetailsPanel, 'refresh_action'), \
+                patch('ddm.plugin_details_ui.plugin_repository_url', return_value='https://github.com/example/repo'), \
+                patch('ddm.plugin_details_ui.QDesktopServices.openUrl') as launch:
+            installed = PluginDetailsPanel(page, entry, installed_entry=entry)
+            store = PluginDetailsPanel(page.store_page, entry)
+            badge = installed.findChild(MarksOverlay)
+            self.assertEqual(badge.entries, ('repository',))
+            self.assertTrue(store.findChild(MarksOverlay).colors)
+            badge.parentWidget().click()
+            launch.assert_called_once()
+            dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+            self.assertFalse(store.findChild(MarksOverlay).colors)
+        dialog.close()
+
     def test_read_scope_expiry_and_color_preferences(self):
         from ddm.feature_marks import FeatureMarks, PAGES, TYPES, LIFETIME, BATCH
         with patch('ddm.feature_marks.time', return_value=2000000):
             marks = FeatureMarks(None, {})
-            self.assertEqual(marks.dots(PAGES['general']), [TYPES['new'][1], TYPES['changed'][1]])
-            self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1]])
+            self.assertEqual(marks.dots(PAGES['danmaku']), [TYPES['new'][1], TYPES['improved'][1]])
+            self.assertEqual(marks.dots(PAGES['general']), [TYPES['new'][1]])
             self.assertNotIn('playback', PAGES)
-            self.assertNotIn('streamer_defaults', PAGES)
-            self.assertNotIn('wall', PAGES['wall'])
-            marks.seen('wall_outer_seamless')
-            self.assertEqual(marks.dots(PAGES['wall']), [TYPES['new'][1]])
+            self.assertIn('streamer_defaults', PAGES)
+            self.assertNotIn('wall', PAGES)
+            marks.seen('video_danmaku')
+            self.assertEqual(marks.dots(PAGES['danmaku']), [TYPES['new'][1]])
             marks.hidden.add('new')
             marks.colors['changed'] = '#123456'
-            self.assertEqual(marks.dots(PAGES['wall']), [])
+            self.assertEqual(marks.dots(PAGES['danmaku']), [])
             saved = marks.snapshot()
             self.assertEqual(FeatureMarks(None, saved).snapshot(), saved)
             old = FeatureMarks(None, dict(saved, batch='previous'))
@@ -176,9 +310,9 @@ class FeatureMarkTests(unittest.TestCase):
             self.assertEqual(old.snapshot()['batch'], BATCH)
         with patch('ddm.feature_marks.time', return_value=2000000 + LIFETIME):
             expired = FeatureMarks(None, saved)
-            self.assertFalse(expired.visible('wall_outer_seamless'))
+            self.assertFalse(expired.visible('focus'))
             expired.set_all(False)
-            self.assertFalse(expired.visible('wall_outer_seamless'))
+            self.assertFalse(expired.visible('focus'))
 
     def test_settings_labels_read_actions_and_autosave(self):
         from ddm.feature_mark_ui import MarksOverlay
@@ -202,19 +336,19 @@ class FeatureMarkTests(unittest.TestCase):
         self.assertFalse(marks.read)
         dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
         labels = {item.entries[0]: item for item in dialog.findChildren(MarksOverlay)}
-        self.assertEqual(set(labels), {'follow_chat', 'wall_outer_seamless', 'float_send', 'capture', 'scope', 'priority', 'task'})
-        self.assertEqual(labels['wall_outer_seamless'].parentWidget().text(), '外部无边界')
+        self.assertEqual(set(labels), {'snapshot', 'focus', 'video_danmaku'})
+        self.assertEqual(labels['snapshot'].parentWidget().text(), '自动复制到剪贴板')
         for overlay in labels.values():
             self.assertTrue(overlay.testAttribute(Qt.WA_TransparentForMouseEvents))
-        dialog.danmaku_page.float_send_bar.click()
-        self.assertFalse(labels['float_send'].isHidden())
+        dialog.danmaku_page.focus_rules.enabled_switch.click()
+        self.assertFalse(labels['focus'].isHidden())
         self.assertFalse(marks.read)
         dialog.nav.setCurrentRow(PAGE_INDEX['appearance'])
-        self.assertEqual(marks.read, {'float_send'})
+        self.assertEqual(marks.read, {'focus'})
         dialog.nav.setCurrentRow(PAGE_INDEX['danmaku'])
-        self.assertTrue(labels['float_send'].isHidden())
-        self.assertFalse(labels['capture'].isHidden())
-        dialog.danmaku_page.obs_capture.click()
+        self.assertTrue(labels['focus'].isHidden())
+        self.assertFalse(labels['video_danmaku'].isHidden())
+        dialog.danmaku_page.video_danmaku_scale.click()
         self.assertTrue(marks.dots(PAGES['danmaku']))
         dialog.nav.setCurrentRow(PAGE_INDEX['appearance'])
         self.assertFalse(marks.dots(PAGES['danmaku']))
@@ -223,7 +357,7 @@ class FeatureMarkTests(unittest.TestCase):
         dialog.findChild(HelpButton).click()
         self.assertTrue(dialog.isVisible())
         self.assertEqual(dialog.nav.currentRow(), PAGE_INDEX['guide'])
-        self.assertNotIn('guide', marks.read)
+        self.assertNotIn('explore', marks.read)
         self.assertTrue(marks.dots(PAGES['general']))
         from ddm.guide_updates import current_release
         tag, date, points, _ = current_release()
@@ -240,11 +374,11 @@ class FeatureMarkTests(unittest.TestCase):
         switch = guide.findChildren(ToggleSwitch)[0]
         switch.click()
         self.assertIn('new', marks.hidden)
-        self.assertTrue(labels['priority'].isHidden())
+        self.assertTrue(labels['snapshot'].isHidden())
         actions['恢复默认'].click()
         self.assertNotIn('new', marks.hidden)
         self.assertTrue(switch.isChecked())
-        self.assertTrue(labels['float_send'].isHidden())
+        self.assertTrue(labels['focus'].isHidden())
         actions['全部已读'].click()
         self.assertFalse(marks.dots(PAGES['general']))
         QTest.qWait(2100)
@@ -257,15 +391,15 @@ class FeatureMarkTests(unittest.TestCase):
         self.assertFalse(marks.read)
         dialog.findChild(HelpButton).click()
         QTest.qWait(2100)
-        self.assertNotIn('guide', marks.read)
+        self.assertNotIn('explore', marks.read)
         dialog.reject()
         self.assertTrue(dialog.isVisible())
-        self.assertNotIn('guide', marks.read)
-        self.assertIn('guide', changes[-1]['settings']['feature_marks']['read'])
+        self.assertNotIn('explore', marks.read)
+        self.assertIn('explore', changes[-1]['settings']['feature_marks']['read'])
         dialog.auto_save.acknowledge()
         self.assertFalse(dialog.isVisible())
-        self.assertIn('guide', marks.read)
-        self.assertNotIn('guide', settings['feature_marks']['read'])
+        self.assertIn('explore', marks.read)
+        self.assertNotIn('explore', settings['feature_marks']['read'])
 
     def test_settings_dwell_only_reads_the_current_visible_page(self):
         from ddm.feature_marks import FeatureMarks, PAGES
@@ -278,7 +412,7 @@ class FeatureMarkTests(unittest.TestCase):
         dialog.show()
         marks = dialog.navigation.feature_marks
         self.assertTrue(marks.dots(PAGES['general']))
-        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        dialog.nav.setCurrentRow(PAGE_INDEX['recording'])
         dialog.hide()
         QTest.qWait(2100)
         self.assertFalse(marks.read)
@@ -290,23 +424,23 @@ class FeatureMarkTests(unittest.TestCase):
         self.assertFalse(marks.read)
         self.assertTrue(all(not b.isHidden() for b in dialog.general_page.findChildren(MarksOverlay)
                             if b.entries[0] in PAGES['general']))
-        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        dialog.nav.setCurrentRow(PAGE_INDEX['recording'])
         self.assertEqual(marks.read, set(PAGES['general']))
         self.assertFalse(marks.dots(PAGES['general']))
-        self.assertTrue(marks.dots(PAGES['wall']))
+        self.assertTrue(marks.dots(PAGES['recording']))
         self.assertTrue(all(b.isHidden() for b in dialog.general_page.findChildren(MarksOverlay)
                             if b.entries[0] in PAGES['general']))
         self.assertEqual(dialog.settings(), dict(before, feature_marks=marks.snapshot()))
-        dialog.general_page._checks['wall_outer_seamless'].click()
-        self.assertTrue(marks.visible('wall_outer_seamless'))
+        dialog.recording_page.replay_save_on_stop.click()
+        self.assertTrue(marks.visible('save_on_stop'))
         dialog.nav.setCurrentRow(PAGE_INDEX['playback'])
-        self.assertFalse(marks.visible('wall_outer_seamless'))
-        self.assertTrue(marks.visible('follow_chat'))
-        dialog.nav.setCurrentRow(PAGE_INDEX['wall'])
+        self.assertFalse(marks.visible('save_on_stop'))
+        self.assertTrue(marks.visible('record_entry'))
+        dialog.nav.setCurrentRow(PAGE_INDEX['recording'])
         QTest.qWait(2100)
-        self.assertTrue(marks.dots(PAGES['wall']))
+        self.assertTrue(marks.dots(PAGES['recording']))
         dialog.close()
-        self.assertFalse(marks.dots(PAGES['wall']))
+        self.assertFalse(marks.dots(PAGES['recording']))
         self.assertTrue(marks.dots(PAGES['danmaku']))
 
     def test_quick_click_close_excludes_time_waiting_for_save(self):
@@ -320,18 +454,20 @@ class FeatureMarkTests(unittest.TestCase):
         dialog.auto_save.start()
         changes = []
         dialog.auto_save.requested.connect(changes.append)
-        dialog.danmaku_page.float_send_bar.click()
+        dialog.danmaku_page.focus_rules.enabled_switch.click()
         dialog.auto_save.flush()
         self.assertNotIn('feature_marks', changes[0]['settings'])
         dialog.reject()
         QTest.qWait(2100)
         dialog.auto_save.acknowledge()
-        self.assertEqual(changes[-1]['settings']['feature_marks']['read'], ['float_send'])
+        self.assertEqual(changes[-1]['settings']['feature_marks']['read'], ['focus'])
         self.assertFalse(dialog.navigation.feature_marks.read)
         dialog.auto_save.acknowledge()
         self.assertFalse(dialog.isVisible())
-        self.assertEqual(dialog.navigation.feature_marks.read, {'float_send'})
+        self.assertEqual(dialog.navigation.feature_marks.read, {'focus'})
 
+    @patch.dict('ddm.feature_marks.LAYOUTS', custom_grid16_169='new', grouping='changed')
+    @patch.dict('ddm.feature_marks.FEATURES', custom_grid16_169='new', grouping='changed')
     def test_layout_dwell_does_not_apply_a_preset(self):
         from ddm.feature_mark_ui import mark_layout
         from ddm.feature_marks import FeatureMarks, LAYOUTS
@@ -366,6 +502,9 @@ class FeatureMarkTests(unittest.TestCase):
         picker.close()
         self.assertFalse(marks.dots(LAYOUTS))
 
+    @patch.dict('ddm.feature_marks.LAYOUTS', custom_grid16_169='new', grouping='changed')
+    @patch.dict('ddm.feature_marks.FEATURES', custom_grid16_169='new', grouping='changed',
+                announcement='new', replace='improved')
     def test_wall_entry_marks_do_not_consume_clicks(self):
         from ddm.feature_mark_ui import MarksOverlay, mark_layout, mark_notice
         from ddm.feature_marks import FeatureMarks, LAYOUTS

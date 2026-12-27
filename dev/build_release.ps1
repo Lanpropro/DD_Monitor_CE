@@ -63,6 +63,8 @@ if ($releaseIdentity[1] -gt 0) {
 }
 $display = (& $py -c "import sys; sys.path.insert(0, r'$repo'); from ddm import version; print(version.DISPLAY_NAME)").Trim()
 if (-not $display) { $display = "DD监控室CE" }
+& $py (Join-Path $repo "dev\check_feature_marks.py") --build --tag $ReleaseTag --revision $UpdateRevision
+if ($LASTEXITCODE) { throw "功能标记核对失败，请查看 work 下的核对单" }
 $name = "$display-$version"
 $sourceCommit = (& git -C $repo rev-parse HEAD).Trim()
 $app = Join-Path $OutDir $name

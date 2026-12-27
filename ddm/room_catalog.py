@@ -120,6 +120,9 @@ class RoomCatalog:
         host = self.host
         if self._add_panel is None:
             self._add_panel = RoomAddPanel(host.sidebar, followed_live_only=self.followed_live_only)
+            if hasattr(host, 'feature_marks'):
+                from .feature_mark_ui import MarksOverlay
+                MarksOverlay(self._add_panel.import_button, host.feature_marks, ('import_follow',))
             self._add_panel.submitted.connect(self._submit_inline)
             self._add_panel.cancel_requested.connect(self._cancel_inline)
             self._add_panel.followed_requested.connect(self._load_followed)

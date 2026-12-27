@@ -1,25 +1,19 @@
-"""Local read state for the feature set introduced after v1.1.2."""
+"""Local read state for the reviewed feature markers of one release."""
 from time import time
 
 from PySide6.QtCore import QObject, QTimer, Qt, Signal
 from PySide6.QtGui import QColor
 
+from .feature_mark_catalog import ENTRIES, PAGES, REVISION, VERSION
 
-BATCH = 'after-1.1.2'
+
+BATCH = f'v{VERSION}-r{REVISION}'
 LIFETIME = 5 * 24 * 60 * 60
 TYPES = {'new': ('新增', '#23ba81'), 'improved': ('优化', '#4798ff'), 'changed': ('变更', '#f39241')}
 # Each feature has one read receipt, shared by its entry and all ancestors.
-PAGES = {
-    'general': {'priority': 'new', 'scope': 'changed', 'task': 'new'},
-    'guide': {'guide': 'new'},
-    'appearance': {'appearance': 'improved'},
-    'wall': {'follow_chat': 'new', 'wall_outer_seamless': 'new'},
-    'danmaku': {'float_send': 'new', 'capture': 'new'},
-}
 SETTINGS = {key: kind for entries in PAGES.values() for key, kind in entries.items()}
-LAYOUTS = {'custom_grid16_169': 'new', 'grouping': 'changed'}
-NOTICES = {'announcement': 'new', 'replace': 'improved'}
-FEATURES = {**SETTINGS, **LAYOUTS, **NOTICES, 'follow': 'changed'}
+LAYOUTS = {}
+FEATURES = {**SETTINGS, **LAYOUTS, **ENTRIES}
 
 
 class FeatureMarks(QObject):
@@ -63,7 +57,8 @@ class FeatureMarks(QObject):
                     colors=dict(self.colors), hidden=sorted(self.hidden))
 
     def visible(self, key):
-        return self.expiry.isActive() and key not in self.read and FEATURES[key] not in self.hidden
+        return (key in FEATURES and self.expiry.isActive() and key not in self.read
+                and FEATURES[key] not in self.hidden)
 
     def dots(self, entries):
         active = {FEATURES[key] for key in entries if self.visible(key)}

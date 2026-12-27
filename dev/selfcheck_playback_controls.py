@@ -373,6 +373,51 @@ assert not any(name in sys.modules for name in (
         tile.set_controls_visible(True)
         self.assertTrue(tile.controls.isVisible() and tile.bottom.controls_exposed())
 
+    def test_transparent_bottom_repaints_shared_backing_after_button_changes(self):
+        from PySide6.QtCore import QObject
+        from ddm.tile_widgets import Tile
+
+        class PaintTracker(QObject):
+            def eventFilter(self, watched, event):
+                if event.type() == QEvent.Paint:
+                    self.dirty |= event.region()
+                return False
+
+        self.owner.settings = {'windowed_transparent_controls': True}
+        tile = Tile({'room_id': '10', 'uname': 'fixture', 'live': True}, self.owner)
+        self.owner.layout().addWidget(tile)
+        self.owner.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.owner.move(-10000, -10000)
+        self.owner.resize(520, 310)
+        self.owner.show()
+        tile.set_video_active(True)
+        tile.set_controls_visible(True)
+        tile.set_recording_state('', replay_only=True)
+        QTest.qWait(30)
+        bar = tile.bottom
+        self.assertTrue(bar.windowed_overlay)
+        tracker = PaintTracker(bar)
+        tracker.dirty = QRegion()
+        bar.installEventFilter(tracker)
+
+        def check_edge(button):
+            # grab() would force a full repaint and hide stale corners in the gap.
+            QTest.qWait(30)
+            point = QPoint(button.x() - 3, button.geometry().center().y())
+            self.assertTrue(tracker.dirty.contains(point), (point, tracker.dirty))
+            tracker.dirty = QRegion()
+
+        tile.replay_button.show()
+        tile._layout_bottom_controls()
+        check_edge(tile.danmaku_button)
+        tile.set_recording_state('cache', replay_only=True, caching=True)
+        check_edge(tile.danmaku_button)
+        tile.set_recording_state('', replay_only=True)
+        check_edge(tile.replay_button)
+        tile.replay_button.hide()
+        tile._layout_bottom_controls()
+        check_edge(tile.danmaku_button)
+
     def test_fitted_transparent_bars_share_material_and_stay_inside_video(self):
         from ddm.tile_widgets import Tile
         from ddm.widget_support import TILE_BAR_HEIGHT

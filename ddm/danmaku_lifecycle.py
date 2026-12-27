@@ -300,6 +300,9 @@ class DanmakuLifecycle:
         panel.set_max_blocks(int(host.settings.get('danmaku_max_blocks') or 3000))
         panel.apply_super_chat_settings(host.settings)
         panel.focus_drawer.configure(host.settings.get(danmaku_focus.SETTING))
+        if hasattr(host, 'feature_marks'):
+            from .feature_mark_ui import mark_button
+            mark_button(panel.focus_drawer.trigger, host.feature_marks, 'focus')
         panel.fontSizeChanged.connect(host._on_danmaku_font_size)
         drawer = panel.super_chat_drawer
         drawer.modeChanged.connect(lambda opened: self._on_sc_drawer_mode(drawer, opened))
