@@ -122,6 +122,15 @@ function selectExampleSegment(button, pointer) {
 
 // Existing names are the public exports of ddm.ui. HTML samples use draft styling.
 const components = [
+  ['基础与承载', 'TextButtons', '文本按钮', '参考 BewlyCat 刷新提示。悬停或点击试用按钮，仅展示反馈，不会刷新页面。',
+    `<div class="refresh-sample"><div class="refresh-actions">
+      <button type="button">稍后</button><button type="button">刷新全部页面</button>
+      <button type="button" class="primary">立即刷新</button>
+    </div><output aria-live="polite"></output></div>`, true],
+  ['基础与承载', 'PlainTextButtons', '纯文本按钮', '参考 BewlyCat 评论区，悬停时文字变蓝，按下时轻微收缩。仅供试用。',
+    `<div class="plain-sample"><div class="plain-actions">
+      <button type="button">点击查看</button><button type="button">加载全部</button>
+    </div><output aria-live="polite"></output></div>`, true],
   ['基础与承载', 'ActionButton', '操作按钮', '普通设置操作，可指定主次层级。', button('应用设置')],
   ['基础与承载', 'TitleLabel', '设置标题', '突出组标题，建立阅读顺序。', '<strong>播放与声音</strong>'],
   ['基础与承载', 'HintLabel', '说明文字', '较弱的视觉层级，长说明可换行。', '<span class="soft">重启后恢复上次布局。</span>'],
@@ -349,6 +358,13 @@ document.addEventListener('click', event => {
       button.setAttribute('aria-pressed', shown);
       document.getElementById(button.dataset.segmentView).hidden = !shown;
     });
+  }
+  if (clicked.matches('.refresh-actions button, .plain-actions button')) {
+    clicked.closest('.refresh-sample, .plain-sample').querySelector('output').textContent = '已点击「' + clicked.textContent + '」';
+  }
+  if (clicked.matches('.refresh-actions button')) {
+    clicked.disabled = true;
+    setTimeout(() => { clicked.disabled = false; }, 800);
   }
   if (clicked.matches('[data-open-dialog]')) clicked.nextElementSibling.showModal();
   if (clicked.matches('[data-demo-retry]')) {

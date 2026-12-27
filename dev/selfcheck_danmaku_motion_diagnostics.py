@@ -121,6 +121,8 @@ class MotionDiagnosticsTests(unittest.TestCase):
         self.assertFalse(any(label.startswith('qt.main_update_') for label, *_rest in timeline.events))
 
     def test_quick_swap_timestamps_are_batched_separately_from_raster_paints(self):
+        app = QApplication.instance() or QApplication([])
+
         class Window(QObject):
             frameSwapped = Signal()
 
@@ -147,8 +149,12 @@ class MotionDiagnosticsTests(unittest.TestCase):
             layer.window.frameSwapped.emit()
             layer.window.frameSwapped.emit()
             emit.assert_not_called()
+            self.assertFalse(cadence.timestamps, 'Render signals must queue delivery to the GUI')
+            app.sendPostedEvents(cadence, QEvent.MetaCall)
             cadence.sample()
+            layer.window.frameSwapped.emit()
             cadence.stop()
+            app.sendPostedEvents(cadence, QEvent.MetaCall)
             layer.window.frameSwapped.emit()
         stage, = emit.call_args.args
         row = emit.call_args.kwargs

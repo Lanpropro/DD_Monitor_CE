@@ -75,7 +75,7 @@ class RecordingSettingsPage(QWidget):
         storage.grid.addLayout(directory_row, 0, 1, 1, 2)
         self.recording_enabled = ToggleSwitch("启用录制功能")
         self.recording_enabled.setToolTip(
-            "关闭后隐藏底栏和右键菜单中的录制入口。正在录制的内容会正常保存，即时回放不受影响。")
+            "关闭后停止并保存录制。若启用即时回放，底栏按钮直接控制回放。")
         self.lock_quality = ToggleSwitch('录制时锁定可用最高分辨率')
         self.lock_quality.setToolTip('可用档位由直播源、平台和账号权限决定。录制结束后恢复录制前的画质。')
         self._field(behavior.grid, 0, '格子录制按钮', self.recording_enabled)
@@ -155,10 +155,12 @@ class RecordingSettingsPage(QWidget):
         self.replay_enabled.setToolTip(
             '关闭后不再创建即时回放缓存，已有纯缓存会停止，结束录制时也不再额外保存回放。'
             '录制本身不受影响，仍保存完整文件。')
+        self.replay_save_on_stop = ToggleSwitch('关闭即时回放时自动保存')
+        self.replay_save_on_stop.setToolTip('手动关闭缓存或结束随录制开启的回放时，自动保存最近一段。关闭后仍可点击剪刀保存。')
         self.replay_scope = SelectControl()
         for label, value, hint in (
                 ('所有播放格子', 'all', '为所有播放中的格子创建即时回放缓存；内存模式复用正在播放的直播流，磁盘模式额外取流。'),
-                ('手动 / 录制时开启', 'recorded', '默认手动开启：右键直播格子启动回放缓存；录制时自动提供回放。缓存未保存时会在停播后清理。')):
+                ('手动 / 录制时开启', 'recorded', '默认手动开启：从控制栏或右键菜单启动；录制时自动开启，可单独关闭。缓存未保存时会在停播后清理。')):
             self.replay_scope.addItem(label, value)
             self.replay_scope.setItemData(self.replay_scope.count() - 1, hint, Qt.ToolTipRole)
         self.replay_max = QSpinBox()
@@ -175,7 +177,9 @@ class RecordingSettingsPage(QWidget):
                 ('回放缓存方式', self.replay_storage, ''),
                 ('共享媒体缓存', self.replay_budget_stepper, 'MB'),
                 ('全屏临时缓存', self.replay_fullscreen, ''),
-                ('启用即时回放', self.replay_enabled, ''), ('缓存范围', self.replay_scope, ''),
+                ('启用即时回放', self.replay_enabled, ''),
+                ('关闭即时回放时自动保存', self.replay_save_on_stop, ''),
+                ('缓存范围', self.replay_scope, ''),
                 ('缓存格子上限', self.replay_max_stepper, ''),
                 ('保留最近', self.replay_minutes_stepper, '分钟'))):
             self._field(replay.grid, row, title, control, unit)
@@ -194,7 +198,8 @@ class RecordingSettingsPage(QWidget):
         self.bitrate.valueChanged.connect(self._enable_transcode)
         self.fps.currentIndexChanged.connect(self._enable_transcode)
         self.directory.textChanged.connect(self.settings_edited)
-        for control in (self.recording_enabled, self.lock_quality, self.segment_enabled, self.replay_enabled, self.replay_fullscreen):
+        for control in (self.recording_enabled, self.lock_quality, self.segment_enabled, self.replay_enabled,
+                        self.replay_save_on_stop, self.replay_fullscreen):
             control.toggled.connect(self.settings_edited)
         for control in (self.format, self.codec, self.encoder, self.fps, self.replay_scope, self.replay_storage):
             control.currentIndexChanged.connect(self.settings_edited)
@@ -238,7 +243,7 @@ class RecordingSettingsPage(QWidget):
         names = ('directory', 'browse', 'recording_enabled', 'lock_quality', 'min_free_stepper',
                  'format', 'codec', 'encoder', 'bitrate_stepper', 'fps', 'segment_stepper',
                  'replay_enabled', 'replay_scope', 'replay_max_stepper', 'replay_minutes_stepper',
-                 'replay_storage', 'replay_budget_stepper', 'replay_fullscreen')
+                 'replay_storage', 'replay_budget_stepper', 'replay_fullscreen', 'replay_save_on_stop')
         controls = {name: getattr(self, name) for name in names}
         controls['segment_stepper'] = self.segment_field
         return controls
@@ -275,6 +280,7 @@ class RecordingSettingsPage(QWidget):
         self.replay_storage.setCurrentIndex(0 if use_memory(settings) else 1)
         self.replay_budget.setValue(memory_budget_mb(settings))
         self.replay_fullscreen.setChecked(settings.get('recording_replay_fullscreen', True))
+        self.replay_save_on_stop.setChecked(settings.get('recording_replay_save_on_stop', True))
         self.replay_minutes.setValue(int(settings.get("recording_replay_minutes", 3)))
         scope = self.replay_scope.findData(
             str(settings.get("recording_replay_scope", "recorded")))
@@ -304,16 +310,19 @@ class RecordingSettingsPage(QWidget):
         其中范围选「只跟着录制走」时，上限也没有意义。
         """
         recording = self.recording_enabled.isChecked()
-        for widget in (self.directory, self.browse, self.format, self.codec,
+        replay = self.replay_enabled.isChecked()
+        self.directory.setEnabled(recording or replay)
+        self.browse.setEnabled(recording or replay)
+        for widget in (self.format, self.codec,
                        self.bitrate_stepper, self.fps, self.segment_field, self.min_free_stepper,
                        self.lock_quality):
             widget.setEnabled(recording)
         self.segment_stepper.setEnabled(self.segment_enabled.isChecked())
         self._update_codec()
-        replay = self.replay_enabled.isChecked()
         ram = self.replay_storage.currentData() == 'ram'
         self.replay_budget_stepper.setEnabled(ram)
         self.replay_fullscreen.setEnabled(ram and replay)
+        self.replay_save_on_stop.setEnabled(replay)
         self.replay_scope.setEnabled(replay)
         self.replay_minutes_stepper.setEnabled(replay)
         self.replay_max_stepper.setEnabled(replay and self.replay_scope.currentData() == "all")
@@ -348,6 +357,7 @@ class RecordingSettingsPage(QWidget):
             "recording_replay_minutes": self.replay_minutes.value(),
             "recording_replay_scope": self.replay_scope.currentData(),
             "recording_replay_enabled": self.replay_enabled.isChecked(),
+            "recording_replay_save_on_stop": self.replay_save_on_stop.isChecked(),
             "recording_replay_max_tiles": self.replay_max.value(),
             "recording_min_free_mb": self.min_free.value(),
             "recording_lock_quality": self.lock_quality.isChecked(),

@@ -108,6 +108,7 @@ class UpdateNotice(QFrame):
         self.actions.addWidget(self.action)
         self.details_action = QPushButton('查看详情', self)
         self.details_action.setObjectName('IconButton')
+        self.details_action.setProperty('textActionKind', 'plain')
         self.details_action.clicked.connect(self._toggle_details)
         self.details_action.hide()
         self.actions.addWidget(self.details_action)

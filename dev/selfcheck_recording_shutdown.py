@@ -4,11 +4,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QTextEdit, QWidget
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -40,37 +42,168 @@ def verify_outputs(folder, *, saved):
             assert "video" in result.stdout and "audio" in result.stdout
 
 
+def check_interrupted_tail(root, source, ffmpeg):
+    for damaged in (True, False):
+        folder = root / ('broken' if damaged else 'intact')
+        folder.mkdir()
+        manager = RecordingManager(dict(DEFAULT_SETTINGS, recording_format='mp4', recording_min_free_mb=256))
+        manager.timer.stop()
+        tile = FakeTile('异常收尾', '1', '')
+        session = _Session(tile, manager.settings, True, folder)
+        session.supports_replay = False
+        manager.sessions[tile] = session
+        session.active_pattern = folder / 'input_%05d.mp4'
+        first, tail = folder / 'input_00000.mp4', folder / 'input_00001.mp4'
+        shutil.copyfile(source, first)
+        tail.write_bytes(source.read_bytes()[:200] if damaged else source.read_bytes())
+        session.process = SimpleNamespace(poll=lambda: 1, returncode=1)
+        manager.stop(tile)
+        deadline = time.monotonic() + 10
+        while (manager.sessions or manager.exports) and time.monotonic() < deadline:
+            manager._poll()
+            time.sleep(.02)
+        assert not manager.sessions and not manager.exports
+        assert tail.exists() == damaged and not first.exists()
+        result, = folder.glob('异常收尾*.mp4')
+        frames = subprocess.check_output([ffmpeg, '-v', 'error', '-xerror', '-i', str(result),
+                                          '-map', '0:v', '-f', 'framemd5', '-'])
+        assert sum(not row.startswith(b'#') for row in frames.splitlines()) == (20 if damaged else 40)
+        manager.shutdown()
+
+
 def main():
     app = QApplication(sys.argv)
+    from ddm.recording_session import SaveTask
     with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
+        path = Path(directory) / 'writing.mp4'
+        task = SaveTask({'room_id': '42', 'uname': '同名主播'})
+        task.start(path, 10000)
+        assert task.remaining(task.started + 1) is None
+        path.write_bytes(b'x' * 2500)
+        assert task.remaining(task.started + 2) == 6
+        assert task.remaining(task.started + 12) is None
+        path.write_bytes(b'x' * 10000)
+        assert task.remaining(task.started + 14) is None
+        assert task.result is None
+
+    with tempfile.TemporaryDirectory() as directory:
         manager = RecordingManager(dict(DEFAULT_SETTINGS))
-        tile = FakeTile('停止切片录制', 'clip-stop', '')
-        session = _Session(tile, manager.settings, True, root)
-        session.recording_mode = 'clip'
-        session.supports_replay = False
-        part = root / 'sealed.ts'
-        part.write_bytes(b'sealed segment')
-        session.parts.append(part)
-        process = Mock()
-        process.poll.return_value = None
-        session.process = process
-        manager.sessions[tile] = session
-        with patch('ddm.recording.time.monotonic', return_value=100) as now, patch.object(
-                manager, '_export') as export:
-            manager.stop(tile)
-            process.stdin.write.assert_called_once_with(b'q\n')
-            now.return_value += STOP_TIMEOUT_SECONDS - .1
-            manager._poll()
-            process.kill.assert_not_called()
-            now.return_value += .2
-            manager._poll()
-            process.kill.assert_called_once()
-            process.poll.return_value = process.returncode = 1
-            manager._poll()
-            export.assert_called_once_with(session, [part], full=True)
-            assert tile not in manager.sessions and part.is_file()
+        result = Path(directory) / 'long.mp4'
+        process = Mock(returncode=None)
+        process.poll.side_effect = lambda: process.returncode
+
+        def finish(timeout=None):
+            if timeout is not None:
+                raise subprocess.TimeoutExpired('ffmpeg', timeout)
+            result.write_bytes(b'complete')
+            process.returncode = 0
+
+        process.wait.side_effect = finish
+        manager.exports.append((process, result, [], True))
         manager.shutdown()
+        assert not manager.exports and result.is_file(), '退出不能放弃仍在运行的导出'
+
+    from ddm.recording_exit import RecordingExitDialog, RecordingProgress, TaskList, handle_close, wait_for_recordings
+    from ddm.ui.text_button import TextButton
+    with tempfile.TemporaryDirectory() as directory:
+        parent = QWidget()
+        parent._tray = SimpleNamespace(icon=None)
+        parent.recorder = RecordingManager(dict(DEFAULT_SETTINGS))
+        parent.wall_replay = SimpleNamespace(memory=SimpleNamespace(exports=set(), saveFailed=parent.recorder.notice))
+        room = dict(uname='同一主播', room_id='1234')
+        tasks = [SaveTask(room, i != 6) for i in range(7)]
+        t = time.monotonic()
+        for i, task in enumerate(tasks):
+            path = Path(directory) / f'writing-{i}.mp4'
+            path.write_bytes(b'x' * 100)
+            task.start(path, 200 + 100 * i)
+            task.started = t - 2
+            parent.recorder.export_tasks[path] = task
+        active = _Session(FakeTile('录制中的主播', '43', ''), parent.recorder.settings, True, Path(directory))
+        parent.recorder.sessions[active.tile] = active
+        preview = TaskList(parent)
+        assert preview.box.itemAt(0).widget() is preview.rows[tasks[0]][0]
+        assert preview.box.itemAt(7).widget() is preview.rows[active.save_task][0]
+        parent.recorder.sessions.clear()
+        preview.deleteLater()
+        progress = RecordingProgress(parent)
+        assert not hasattr(progress, 'bar') and not hasattr(progress, 'status'), '保存页不显示总进度'
+        rows = progress.tasks
+        for task in tasks[:5]:
+            task.result = True
+            parent.recorder.export_tasks.pop(task.path)
+        with patch('ddm.recording_exit.time.monotonic', return_value=t):
+            rows.sync(parent)
+        assert len(rows.rows[tasks[5]]) == 4, '每个导出任务应拥有独立进度条'
+        assert rows.rows[tasks[5]][3].value() == 14
+        assert rows.rows[tasks[6]][3].value() == 12
+        assert rows.rows[tasks[5]][1].text() == '正在导出 14%'
+        assert rows.rows[tasks[6]][1].text() == '正在导出 12%'
+        assert rows.rows[tasks[0]][3].isHidden()
+        assert rows.rows[tasks[5]][2].text() == '约 12 秒'
+        tasks[6].path.write_bytes(b'x' * 900)
+        rows.sync(parent)
+        assert rows.rows[tasks[6]][3].value() == 99
+        assert rows.rows[tasks[6]][1].text() == '正在导出 99%'
+        assert rows.rows[tasks[5]][3].value() == 14
+        assert len(rows.rows) == 7 and rows.box.itemAt(0).widget() is rows.rows[tasks[5]][0]
+        assert rows.rows[tasks[0]][1].text() == '已保存'
+        tasks[5].result = False
+        rows.sync(parent)
+        assert rows.rows[tasks[5]][1].text() == '保存失败'
+        assert rows.rows[tasks[5]][3].isHidden()
+        parent.recorder.export_tasks.clear()
+        progress.deleteLater()
+        part = Path(directory) / 'original.ts'
+        part.write_bytes(b'original')
+        failed = SimpleNamespace(returncode=1, poll=lambda: 1)
+        parent.recorder.exports.append((failed, Path(directory) / 'failed.mp4', [part], True))
+        errors = []
+
+        def acknowledge():
+            dialog = app.activeModalWidget()
+            if isinstance(dialog, RecordingProgress):
+                detail = dialog.findChild(QTextEdit)
+                if detail is not None:
+                    errors.append(detail.toPlainText())
+                dialog.accept()
+
+        QTimer.singleShot(450, acknowledge)
+        wait_for_recordings(parent)
+        assert errors and directory in errors[0] and part.is_file()
+        parent.recorder.shutdown()
+        parent.close()
+
+    for mode in ('normal', 'clip', 'both'):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manager = RecordingManager(dict(DEFAULT_SETTINGS))
+            tile = FakeTile('停止录制', mode, '')
+            session = _Session(tile, manager.settings, True, root)
+            session.recording_mode = mode
+            session.supports_replay = False
+            part = root / 'sealed.ts'
+            part.write_bytes(b'sealed segment')
+            session.parts.append(part)
+            process = Mock()
+            process.poll.return_value = None
+            session.process = process
+            manager.sessions[tile] = session
+            with patch('ddm.recording.time.monotonic', return_value=100) as now, patch.object(
+                    manager, '_export') as export:
+                manager.stop(tile)
+                process.stdin.write.assert_called_once_with(b'q\n')
+                now.return_value += STOP_TIMEOUT_SECONDS - .1
+                manager._poll()
+                process.kill.assert_not_called()
+                now.return_value += .2
+                manager._poll()
+                process.kill.assert_called_once()
+                process.poll.return_value = process.returncode = 1
+                manager._poll()
+                export.assert_called_once_with(session, [part], full=True)
+                assert tile not in manager.sessions and part.is_file()
+            manager.shutdown()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         manager = RecordingManager(dict(DEFAULT_SETTINGS))
@@ -118,6 +251,7 @@ def main():
                         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
                         "-t", "2", "-c:v", "mpeg4", "-c:a", "aac", str(source)],
                        check=True, stdout=subprocess.DEVNULL)
+        check_interrupted_tail(root, source, ffmpeg)
         for saved in (False, True):
             folder = root / ("requested" if saved else "unrequested")
             settings = dict(DEFAULT_SETTINGS, recording_dir=str(folder),
@@ -181,6 +315,14 @@ def main():
             app.processEvents()
             window.settings.update(dict(DEFAULT_SETTINGS, recording_dir=str(folder),
                                         recording_min_free_mb=256))
+            window.settings['close_behavior'] = 'exit'
+            with patch.object(window._tray, 'available', return_value=True), \
+                    patch('ddm.recording_exit.RecordingExitDialog') as confirm, \
+                    patch('ddm.recording_exit.RecordingProgress') as progress:
+                assert not handle_close(window, Mock())
+                wait_for_recordings(window)
+                confirm.assert_not_called()
+                progress.assert_not_called()
             tile = window.wall.tiles[0]
             tile.set_room({"uname": "关窗录制", "room_id": "4", "live": False})
             tile.room["live"] = True
@@ -191,7 +333,54 @@ def main():
                     ["-re", "-stream_loop", "-1", "-i", url]):
                 assert window.recorder.start(tile, recording=True)
             assert until(app, lambda: bool(window.recorder.sessions[tile].finished_parts()), 8)
+            actions = []
+            roles = []
+
+            def click(name):
+                dialog = app.activeModalWidget()
+                if isinstance(dialog, RecordingExitDialog):
+                    button = getattr(dialog, name)
+                    roles.append((isinstance(button, TextButton), button.property("textActionKind")))
+                    actions.append(name)
+                    assert tuple(dialog.tasks.rows) == (window.recorder.sessions[tile].save_task,)
+                    getattr(dialog, name).click()
+
+            window._tray.exit_requested = True
+            QTimer.singleShot(0, lambda: click('cancel'))
             window.close()
+            assert actions == ['cancel'] and window.isVisible() and not window._tray.exit_requested
+            assert not window.recorder.sessions[tile].stopping
+            with patch.object(window._tray, 'available', return_value=True), patch.object(window._tray, 'hide') as hide:
+                QTimer.singleShot(0, lambda: click('tray'))
+                window.close()
+                hide.assert_called_once()
+            assert not window.recorder.sessions[tile].stopping
+
+            def save():
+                click('save')
+                QTimer.singleShot(50, check_progress)
+
+            icon = QSystemTrayIcon(window)
+
+            def check_progress():
+                dialog = app.activeModalWidget()
+                if isinstance(dialog, RecordingProgress):
+                    roles.append((isinstance(dialog.hide_button, TextButton),
+                                  dialog.hide_button.property('textActionKind')))
+                    dialog.hide_button.click()
+                    if not dialog.isVisible() and dialog.timer.isActive():
+                        actions.append('hidden')
+                    icon.activated.emit(QSystemTrayIcon.DoubleClick)
+                    if dialog.isVisible():
+                        actions.append('restored')
+                    dialog.reject()
+
+            QTimer.singleShot(0, save)
+            with patch.object(window._tray, 'icon', icon), patch.object(window._tray, 'shutdown'):
+                window.close()
+            assert actions == ['cancel', 'tray', 'save', 'hidden', 'restored'], actions
+            assert roles == [(True, kind) for kind in ('text', 'text', 'primary', 'text')], roles
+            assert not icon.isVisible()
             assert len(list(folder.glob("*.mp4"))) == 1
             assert not list((folder / "replays").glob("*.mp4"))
             assert not window.recorder.sessions and not window.recorder.exports

@@ -49,11 +49,13 @@ class RoomCatalog:
         host.state["suspended_platform_rooms"] = saved["suspended_platform_rooms"]
         rooms, wall = config_module.build_rooms(saved)
         followed = {room["room_id"] for room in rooms}
-        for room in host.sidebar.rooms():
+        current = host.sidebar.rooms()
+        present = {room["room_id"] for room in current}
+        for room in current:
             if room["room_id"] not in followed:
                 host.sidebar.remove_room(room)
         for room in rooms:
-            if not any(item["room_id"] == room["room_id"] for item in host.sidebar.rooms()):
+            if room["room_id"] not in present:
                 host.sidebar.add_room(room)
         for item in host.sidebar.items_control.items():
             room = item.room
@@ -444,7 +446,7 @@ class RoomCatalog:
         host._refresh_meta()
         host._save_timer.start()
 
-    def remove_room(self, room: dict) -> None:
+    def _detach_room(self, room: dict) -> None:
         from . import plugins as plugin_api
         host = self.host
         if host.hover_preview._room_id() == str(room.get("room_id")):
@@ -459,6 +461,10 @@ class RoomCatalog:
             host.wall.remove_room(tile.room)
             if tile not in host.recorder.sessions:
                 host._restore_capture_quality(tile)
+
+    def remove_room(self, room: dict) -> None:
+        host = self.host
+        self._detach_room(room)
         host.sidebar.remove_room(room)
         host._refresh_meta()
         print(f"已移除 {room.get('uname')}")
@@ -466,5 +472,8 @@ class RoomCatalog:
     def remove_rooms(self, rooms: list) -> None:
         host = self.host
         for room in rooms:
-            host.remove_room(room)
+            self._detach_room(room)
+        host.sidebar.items_control.remove_rooms(rooms)
+        host._refresh_meta()
+        host._save_timer.start()
         print(f"多选删除完成，共 {len(rooms)} 个")

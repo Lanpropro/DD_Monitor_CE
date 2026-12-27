@@ -43,6 +43,215 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(list(self.output.glob('*.part')), [])
         return Path(events[-1]['path'])
 
+    def test_startup_probe_limits_export_to_current_launch_and_preserves_early_exit(self):
+        # No user program, existing profile or desktop interaction. Exercise the distributed EXE.
+        tools = self.case / 'collector'
+        subprocess.run(['powershell.exe', '-NoProfile', '-File', str(ROOT / 'dev/build_diagnostics.ps1'),
+                        '-OutDir', str(tools), '-Startup'], check=True, timeout=90, stdout=subprocess.PIPE)
+        with zipfile.ZipFile(tools / 'DDM-Startup-v1.5.4.zip') as archive:
+            self.assertEqual(set(archive.namelist()), {'DDM-Startup.exe', '使用说明.txt'})
+            archive.extractall(self.case)
+        exe = self.app / 'DD监控室CE.exe'
+        fixture = self.case / 'fixture.cs'
+        fixture.write_text(r'''
+using System;
+using System.IO;
+using System.Text;
+class Fixture {
+    static int Main() {
+        string root = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        if (Environment.GetEnvironmentVariable("DDM_STARTUP_PROBE") != null) return 99;
+        File.AppendAllText(Path.Combine(root, "launches"), "1");
+        var date = DateTime.Now;
+        string prefix = date.ToString("yyyy-MM-dd HH:mm:ss,fff") + " INFO ddm.output: ";
+        string file = Path.Combine(root, "private", "logs", "ddm-" + date.ToString("yyyy-MM-dd") + ".log");
+        File.AppendAllLines(file, new string[] {
+            prefix + "PRIVATE_TOKEN",
+            prefix + "[取流] PRIVATE_ROOM 通道=PRIVATE",
+            prefix + "[首窗] response_start offset_ms=4500",
+            prefix + "[首窗] first_paint_ms=48 surface_count=400 repeat_count=52 surface_ms=314.5 max_ms=9.0",
+            prefix + "[首窗] event=UpdateRequest target=MainWindow at_ms=61 duration_ms=315.2 paints=56 paint_ms=87.2",
+            prefix + "[首窗] event=Other target=Other at_ms=9 duration_ms=30.1 paints=0 paint_ms=0.0",
+            prefix + "[首窗] job=room_status start_ms=10023 elapsed_ms=15.2 cpu_ms=0.0",
+            prefix + "[首窗] job=drag_prepare start_ms=8436 elapsed_ms=127.0 cpu_ms=15.6",
+            prefix + "[首窗] job=show_call start_ms=4211 elapsed_ms=790.1 cpu_ms=78.1",
+            prefix + "[首窗] event=UpdateRequest target=PRIVATE at_ms=61 duration_ms=315.2 paints=56 paint_ms=87.2",
+            prefix + "[首窗] event=PRIVATE target=MainWindow at_ms=61 duration_ms=315.2 paints=56 paint_ms=87.2",
+            prefix + "[首窗] first_paint_ms=48 surface_count=400 repeat_count=52 surface_ms=314.5 max_ms=9.0 PRIVATE",
+            prefix + "[首窗] first_paint_ms=1234567890 surface_count=400 repeat_count=52 surface_ms=314.5 max_ms=9.0",
+            prefix + "[首窗] checkpoint=sidebar_rows offset_ms=912",
+            prefix + "[首窗] plugin=11 import_cpu_ms=34.1",
+            prefix + "[首窗] job=audio_query start_ms=5033 elapsed_ms=401.1 cpu_ms=3.7",
+            prefix + "[首窗] heartbeat=idle ticks=9 max_ms=907.0 over50=4 over250=2",
+            prefix + "[首窗] gap=scroll at_ms=51 duration_ms=330.0 hits=3 samples=7 stack=player:219>app:971",
+            prefix + "[首窗] axis=vertical bursts=2 changes=98 active_ms=808 max_gap_ms=66",
+            prefix + "[首窗] response_end duration_ms=750 wheels=0 first_wheel_ms=-1 first_move_ms=-1",
+            prefix + "[首窗] job=PRIVATE start_ms=5033 elapsed_ms=401.1 cpu_ms=3.7",
+            prefix + "[首窗] gap=idle at_ms=1 duration_ms=44 hits=1 samples=1 stack=secret:45",
+            prefix + "[首窗] response_end duration_ms=75 wheels=1 first_wheel_ms=3 first_move_ms=3 PRIVATE",
+            prefix + "[首窗] plugin=33 import_cpu_ms=3",
+            prefix + "[插件] 跳过 PRIVATE_PLUGIN：装载失败：PRIVATE_PATH",
+            prefix + "[插件] 跳过 PRIVATE_PLUGIN：配置里没有启用",
+            prefix + "[首窗] plugin_failure=3 phase=import error=missing dependency=streamlink",
+            prefix + "[首窗] plugin_failure=3 phase=load error=missing dependency=PRIVATE",
+            prefix + "[首窗] pulse_gap start_ms=116 elapsed_ms=522.1 cpu_ms=18.2",
+            prefix + "[首窗] checkpoint=sidebar_done offset_ms=110",
+            prefix + "[首窗] preload selected=6 failed=1 cleared=12 elapsed_ms=229.6",
+            prefix + "[首窗] import_issue=0 error=import source=streamlink partial=1 orphan=1 utils=0",
+            prefix + "[首窗] import_issue=1 error=import source=PRIVATE partial=1 orphan=1 utils=0",
+            prefix + "[首窗] dispatch start_ms=520 wakes=12 blocks=13 wheels=2 changes=1",
+            prefix + "[首窗] sidebar_input wheels=2 changes=1 first_wheel_ms=88 first_move_ms=94 max_gap_ms=0",
+            prefix + "[首窗] sidebar_input wheels=2 changes=1 first_wheel_ms=88 first_move_ms=94 max_gap_ms=0 PRIVATE",
+            prefix + "[首窗] pulse_gap start_ms=116 elapsed_ms=522.1 cpu_ms=18.2 PRIVATE",
+            prefix + "[首窗] job=plugin_check start_ms=2500 elapsed_ms=0.1 cpu_ms=0.0",
+            prefix + "[启动] 日志已开启",
+            prefix + "关注房间 13 个，画面墙 4 个格子 PRIVATE_ROOM",
+            prefix.Replace("INFO", "warning") + "[插件] 3 个插件 PRIVATE_PLUGIN",
+            prefix + "[方向] 横屏 PRIVATE_TITLE",
+            prefix + "[启动插件] index=1 import_ms=20.1 load_ms=1.5 controls_ms=358.9 calls=16",
+            prefix + "[启动插件] index=2 import_ms=20.1 load_ms=1.5 controls_ms=358.9 calls=16 PRIVATE",
+            prefix + "[启动插件] index=PRIVATE import_ms=20.1 load_ms=1.5 controls_ms=358.9 calls=0",
+            prefix + "[启动插件] index=33 import_ms=1 load_ms=2 controls_ms=3 calls=0",
+            prefix + "[启动采样] stage=sidebar_rows elapsed_ms=904 at=sidebar_item:86",
+            prefix.Replace("INFO", "Info") + "[启动采样] stage=show elapsed_ms=1234 at=external",
+            prefix.Replace("INFO", "debug") + "[启动采样] stage=show elapsed_ms=999 at=external",
+            prefix + "[启动采样] stage=show elapsed_ms=1234 at=C:/PRIVATE/ddm/app.py:29",
+            prefix.Replace("INFO", "info") + "[启动分段] total_ms=3000.7 wall_ms/thread_cpu_ms paths=50.1/15.6 sidebar_rows=900.7/875.0",
+            prefix + "[启动分段] total_ms=3.0 wall_ms/thread_cpu_ms show=8/1 PRIVATE",
+            prefix + "[启动分段] total_ms=4.0 wall_ms/thread_cpu_ms PRIVATE=8/1",
+            prefix + "[启动] 配置加载 38 ms | 房间占位 6 ms | 界面构建 125 ms | 窗口显示 200 ms",
+            "2001-01-01 00:00:00,000 INFO ddm.output: [插件] 999 个插件",
+            prefix + "[插件] PRIVATE_CONTENT 777 个插件"
+        }, Encoding.UTF8);
+        return 23;
+    }
+}''', encoding='utf-8-sig')
+        subprocess.run([str(self.compiler), '/nologo', '/target:winexe', '/out:' + str(exe),
+                        str(fixture)], check=True, timeout=30)
+        env = dict(os.environ, LOCALAPPDATA=str(self.case), TEMP=str(self.case), TMP=str(self.case))
+        def run(answer):
+            return subprocess.run([str(self.case / 'DDM-Startup.exe')], cwd=self.case, env=env,
+                                  input=f'{exe}\n{answer}\n'.encode(), capture_output=True, timeout=20)
+        self.assertNotEqual(run('1').returncode, 0)
+        (self.app / '_internal').mkdir()
+        self.put('ddm-build.json', '{"version":"1.1.4","platform":"windows-x64"}')
+        self.assertNotEqual(run('0').returncode, 0)
+        self.assertFalse((self.case / 'launches').exists())
+        data = self.case / 'private'
+        (data / 'logs').mkdir(parents=True)
+        identity = hashlib.sha256(str(self.app.resolve()).lower().encode()).hexdigest()[:16]
+        location = self.case / 'DDMonitorCE' / 'locations' / (identity + '.json')
+        location.parent.mkdir(parents=True)
+        location.write_text(json.dumps({'root': str(data), 'pending': {'pid': 123}}), encoding='utf8')
+        from datetime import datetime
+        log = data / 'logs' / datetime.now().strftime('ddm-%Y-%m-%d.log')
+        log.write_text('PRIVATE_HISTORY\n', encoding='utf8')
+        env['DDM_STARTUP_PROBE'] = '1.5'  # A stale parent setting must not re-enable Qt hooks.
+        self.assertEqual(run('1').returncode, 0)
+        self.assertEqual((self.case / 'launches').read_text(), '1')
+        report, = self.case.glob('DDM-startup-*.txt')
+        text = report.read_text(encoding='utf-8-sig')
+        for expected in ('startup_probe=1.5.4 ', 'mode=external', 'stream_log', 'process_exit=23', 'main_response_not_observed', 'rooms=13 tiles=4',
+                         'plugins=3', 'orientation', 'log_open', 'migration_pending=True',
+                         'startup_sample stage=sidebar_rows elapsed_ms=904 at=sidebar_item:86',
+                         'startup_sample stage=show elapsed_ms=1234 at=external',
+                         'startup_phases total_ms=3000.7 wall_ms/thread_cpu_ms paths=50.1/15.6 sidebar_rows=900.7/875.0',
+                         'config_ms=38 rooms_ms=6 ui_ms=125 show_total_ms=200'):
+            self.assertIn(expected, text)
+        self.assertEqual(text.count('startup_detail '), 22)
+        self.assertIn('import_issue=0 error=import source=streamlink partial=1 orphan=1 utils=0', text)
+        self.assertIn('sidebar_input wheels=2 changes=1', text)
+        self.assertNotIn('sidebar_input_incomplete', text)
+        self.assertIn('dispatch start_ms=520 wakes=12 blocks=13', text)
+        self.assertIn('plugin_skipped reason=disabled', text)
+        self.assertIn('plugin_skipped reason=import', text)
+        self.assertIn('plugin_failure=3 phase=import error=missing dependency=streamlink', text)
+        self.assertIn('pulse_gap start_ms=116 elapsed_ms=522.1 cpu_ms=18.2', text)
+        self.assertIn('job=plugin_check start_ms=2500', text)
+        self.assertEqual(text.count('startup_detail event='), 2)
+        self.assertIn('first_paint_ms=48 surface_count=400 repeat_count=52', text)
+        self.assertIn('target=MainWindow at_ms=61 duration_ms=315.2 paints=56 paint_ms=87.2', text)
+        self.assertIn('startup_detail gap=scroll at_ms=51 duration_ms=330.0 hits=3 samples=7 stack=player:219>app:971', text)
+        self.assertNotIn('secret', text)
+        self.assertNotIn('response_end_not_observed', text)
+        self.assertEqual(text.count('startup_phases'), 1)
+        self.assertEqual(text.count('startup_sample'), 2)
+        self.assertEqual(text.count('startup_plugin '), 1)
+        self.assertIn('startup_plugin index=1 import_ms=20.1 load_ms=1.5 controls_ms=358.9 calls=16', text)
+        self.assertNotIn('after_ready_checks=', text)
+        self.assertNotIn('external_window_end', text)
+        self.assertNotIn('response_end_not_observed', text)
+        for private in ('PRIVATE', 'plugins=999', '777 个插件', str(self.case), self.app.name, 'ddm.output'):
+            self.assertNotIn(private, text)
+
+    def test_external_probe_tracks_recovery_and_filters_watchdog(self):
+        exe = self.app / 'DD监控室CE.exe'
+        (self.app / '_internal').mkdir()
+        self.put('ddm-build.json', '{"version":"1.1.5","platform":"windows-x64"}')
+        (self.app / 'logs').mkdir()
+        fixture = self.case / 'window.cs'
+        fixture.write_text(r'''
+using System;
+using System.IO;
+using System.Windows.Forms;
+class Fixture : Form {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    protected override bool ShowWithoutActivation { get { return true; } }
+    static void Main() {
+        if (Environment.GetEnvironmentVariable("DDM_STARTUP_PROBE") != null) return;
+        var form = new Fixture { Text = "DD监控室CE", StartPosition = FormStartPosition.Manual,
+            Left = -30000, Top = -30000, FormBorderStyle = FormBorderStyle.FixedToolWindow };
+        // An unowned input indicator can precede the real window in .NET's search.
+        var overlay = new Fixture { Text = "DD监控室CE PRIVATE", TopMost = true,
+            StartPosition = FormStartPosition.Manual, Left = -30000, Top = -30000,
+            Width = 50, Height = 50, FormBorderStyle = FormBorderStyle.None };
+        form.Shown += delegate { overlay.Show(); };
+        var timer = new Timer { Interval = 1200 };
+        timer.Tick += delegate {
+            timer.Stop();
+            var date = DateTime.Now;
+            File.WriteAllText("logs/ddm-" + date.ToString("yyyy-MM-dd") + ".log",
+                date.ToString("yyyy-MM-dd HH:mm:ss,fff") + " INFO ddm.output: [首窗] checkpoint=sidebar_done offset_ms=700\n");
+            string file = "logs/ddm-crash-" + System.Diagnostics.Process.GetCurrentProcess().Id + ".log";
+            File.WriteAllLines(file, new string[] {
+                "[卡死] 界面 4.0 秒没有响应，下面是所有线程此刻的调用栈",
+                "Thread 0x00000000 (most recent call first):",
+                "  File \"ddm/player.py\", line 99 in PRIVATE",
+                "Thread 0x" + GetCurrentThreadId().ToString("x8") + " (most recent call first):",
+                "  File \"C:\\PRIVATE\\ddm\\mpv.py\", line 123 in PRIVATE",
+                "  File \"ddm/PRIVATE.py\", line 1 in PRIVATE",
+                "  File \"ddm/app.py\", line 45 in PRIVATE",
+                "[卡死] 调用栈结束",
+                "  File \"ddm/player.py\", line 88 in PRIVATE" });
+            System.Threading.Thread.Sleep(900);
+            var end = new Timer { Interval = 800 };
+            end.Tick += delegate { end.Stop(); form.Close(); };
+            end.Start();
+        };
+        timer.Start();
+        Application.Run(form);
+    }
+}''', encoding='utf-8-sig')
+        probe = self.case / 'probe.exe'
+        for target, source, kind in ((exe, fixture, 'winexe'),
+                                     (probe, ROOT / 'tools/diagnostics/StartupProbe.cs', 'exe')):
+            subprocess.run([str(self.compiler), '/nologo', '/target:' + kind, '/out:' + str(target),
+                            '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll',
+                            str(source)], check=True, timeout=30)
+        env = dict(os.environ, LOCALAPPDATA=str(self.case), TEMP=str(self.case), TMP=str(self.case))
+        subprocess.run([str(probe)], input=f'{exe}\n1\n'.encode(), env=env, capture_output=True,
+                       timeout=15, check=True)
+        report, = self.case.glob('DDM-startup-*.txt')
+        text = report.read_text(encoding='utf-8-sig')
+        for expected in ('main_window_fallback', 'main_responding', 'responding=False', 'watchdog_stall',
+                         'watchdog_ui=mpv:123>app:45', 'process_exit=0', 'later_checks=',
+                         'first_five_start_ms=', 'sidebar_input_incomplete', 'miss_ui_cpu_ms='):
+            self.assertIn(expected, text)
+        for forbidden in ('PRIVATE', 'player:', 'external_window_end', 'response_end_not_observed'):
+            self.assertNotIn(forbidden, text)
+        self.assertIn('responding=True', text.split('responding=False')[-1])
+        self.assertRegex(text, r'wait_chain(?: state=\w+ object=\w+ cycle=\w+ requested_ms=\d+ elapsed_ms=\d+|_unavailable|_incomplete)')
+
     def test_native_text_is_redacted_and_dumps_excluded_by_default(self):
         self.put('logs/native-crash-12-abcdef.json', '{"exception_code":"0xc0000005","cookie":"PRIVATE_NATIVE"}')
         self.put('logs/qt-lifecycle-12.jsonl', '{"stage":"construct.request","object":"12:1"}')

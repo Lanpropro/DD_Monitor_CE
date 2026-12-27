@@ -106,7 +106,8 @@ class HoverPreview(QObject):
         return True
 
     def on_hover(self, room: dict) -> None:
-        if not self.enabled or self.sidebar.select_mode:
+        if (not self.enabled or self.sidebar.select_mode
+                or getattr(self.sidebar.window(), '_fullscreen_tile', None) is not None):
             return
         if self._pause_for_pointer_action():
             return

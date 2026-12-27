@@ -12,7 +12,20 @@ from urllib.request import getproxies
 import aiohttp
 
 
-def find_browser():
+def default_https_browser():
+    if os.name != 'nt':
+        return ''
+    import winreg
+    key = r'Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice'
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as choice:
+            return winreg.QueryValueEx(choice, 'ProgId')[0]
+    except OSError:
+        return ''
+
+
+def find_browser(*, prefer_default=False):
+    candidates = []
     for base in (os.environ.get('PROGRAMFILES', r'C:\Program Files'),
                  os.environ.get('PROGRAMFILES(X86)', r'C:\Program Files (x86)'),
                  os.environ.get('LOCALAPPDATA', '')):
@@ -21,7 +34,15 @@ def find_browser():
         for relative in ('Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe'):
             path = Path(base) / relative
             if path.is_file():
-                return str(path)
+                candidates.append(path)
+    if candidates:
+        if prefer_default:
+            prog_id = default_https_browser().lower()
+            preferred = {'msedgehtm': 'msedge.exe', 'chromehtml': 'chrome.exe'}.get(prog_id.split('.')[0])
+            for path in candidates:
+                if path.name == preferred:
+                    return str(path)
+        return str(candidates[0])
     raise RuntimeError('未找到 Chrome 或 Edge，请安装其中一个浏览器，或使用 OAuth 授权')
 
 
@@ -43,9 +64,10 @@ class AccountBrowser:
         self.process = None
         self.socket_url = ''
         self.login_closed = False
+        self.on_login_closed = None
 
     def __enter__(self):
-        self.executable = find_browser()
+        self.executable = find_browser(prefer_default=urlsplit(self.url).hostname == 'www.youtube.com')
         self.proxy = browser_proxy()
         self.directory = tempfile.TemporaryDirectory(prefix='ddm-account-')
         try:
@@ -106,6 +128,8 @@ class AccountBrowser:
             if self.process.poll() is None:
                 return []
             self.login_closed = True
+            if self.on_login_closed:
+                self.on_login_closed()
             self._launch(headless=True)
         if self.cancelled.is_set():
             return []

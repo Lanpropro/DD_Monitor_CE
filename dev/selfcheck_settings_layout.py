@@ -78,6 +78,9 @@ class SettingsGenieTests(unittest.TestCase):
         self.assertTrue(self.dialog.isVisible())
         self.assertIsNone(_Sheet.active)
         captures = []
+        handoff = []
+        self.dialog.aboutToFinish.connect(lambda: handoff.append(any(
+            isinstance(w, _Sheet) and w.isVisible() for w in APP.topLevelWidgets())))
         grab = self.dialog.grab
 
         def capture():
@@ -87,6 +90,8 @@ class SettingsGenieTests(unittest.TestCase):
         with patch.object(self.dialog, 'grab', capture):
             self.dialog.window_header.close_button.click()
         self.assertEqual(captures, [True])
+        if APP.platformName() == 'windows':
+            self.assertEqual(handoff, [True])
         self.assertFalse(self.dialog.isVisible())
         self.assertEqual(_Sheet.active.animation.duration(), 208)
         prepared = []
@@ -1338,7 +1343,7 @@ class SettingsLayoutTests(unittest.TestCase):
                          '拖动卡片调整位置，拖动右下角调整大小。双击恢复当前布局的默认位置和大小。')
         self.assertEqual([key for key, _card, _wide in page.sections.entries],
                          ['font_filter', 'danmaku_mix', 'danmaku_curve', 'danmaku_float', 'danmaku_drag',
-                          'blocking', 'sc_placement', 'sc_drawer', 'sc_duration'])
+                          'blocking', 'focus', 'sc_placement', 'sc_drawer', 'sc_duration'])
         card = page.sections.section('sc_placement')
         for control in (page.super_chat_enabled, page.super_chat_opacity,
                         page.super_chat_collapse_stepper, page.super_chat_scale,
@@ -1839,7 +1844,7 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.lock_quality.accessibleName(), '录制时锁定可用最高分辨率')
         self.assertIn('录制时锁定可用最高分辨率', {label.text() for label in page.findChildren(QLabel)})
         self.assertEqual(page.recording_enabled.toolTip(),
-                         '关闭后隐藏底栏和右键菜单中的录制入口。正在录制的内容会正常保存，即时回放不受影响。')
+                         '关闭后停止并保存录制。若启用即时回放，底栏按钮直接控制回放。')
         self.assertNotIn('录制时锁定可用最高分辨率', page.lock_quality.toolTip())
         self.assertIn('账号权限', page.lock_quality.toolTip())
         self.assertIn('恢复录制前的画质', page.lock_quality.toolTip())
@@ -1888,15 +1893,21 @@ class SettingsLayoutTests(unittest.TestCase):
             self.assertEqual(page.encoder.itemData(index, Qt.ToolTipRole), hint)
             self.assertEqual(page.encoder.toolTip(), hint)
         page.recording_enabled.setChecked(False)
-        for control in (page.directory, page.browse, page.format, page.codec, page.encoder,
+        self.assertTrue(page.directory.isEnabled() and page.browse.isEnabled())
+        for control in (page.format, page.codec, page.encoder,
                         page.bitrate, page.bitrate_stepper.plus, page.fps, page.segment_enabled, page.segment_minutes,
                         page.min_free, page.lock_quality):
             self.assertFalse(control.isEnabled(), type(control).__name__)
         self.assertTrue(page.replay_scope.isEnabled())
         self.assertTrue(page.replay_minutes.isEnabled())
         page.recording_enabled.setChecked(True)
+        self.assertTrue(page.replay_save_on_stop.isChecked())
+        page.replay_save_on_stop.setChecked(False)
+        self.assertFalse(page.values()['recording_replay_save_on_stop'])
+        page._load(page.values())
+        self.assertFalse(page.replay_save_on_stop.isChecked())
         page.replay_enabled.setChecked(False)
-        for control in (page.replay_scope, page.replay_minutes, page.replay_max,
+        for control in (page.replay_save_on_stop, page.replay_scope, page.replay_minutes, page.replay_max,
                         page.replay_minutes_stepper.plus, page.replay_max_stepper.plus):
             self.assertFalse(control.isEnabled(), type(control).__name__)
         self.assertTrue(page.format.isEnabled())
@@ -2245,6 +2256,62 @@ class SettingsLayoutTests(unittest.TestCase):
         self.assertEqual(page.tray_menu.values(), tray_menu_choices(None))
         self.assertEqual(page.tile_menu.values(), before['tile_context_menu'])
 
+    def test_input_menu_pins_order_visibility_preview_and_autosave(self):
+        from ddm.dialogs import TraySettingsPage
+        page = self.page('tray')
+        editor = page.input_menu
+        before = page.values()
+        save = self.dialog.auto_save
+        requested = []
+        save.requested.connect(requested.append)
+        save.start()
+
+        preview = editor.preview
+        self.assertEqual(preview.pins, ['edit-cut', 'edit-copy', 'edit-paste'])
+        self.assertFalse(editor.pins['edit-undo'].isEnabled())
+        editor.pins['edit-cut'].click()
+        self.assertEqual(preview.pins, ['edit-copy', 'edit-paste'])
+        self.assertGreater(preview.cells['edit-cut'].top(), preview.cells['edit-copy'].bottom())
+        self.assertTrue(editor.pins['edit-undo'].isEnabled())
+        editor.pins['edit-undo'].click()
+        self.assertEqual(preview.pins, ['edit-undo', 'edit-copy', 'edit-paste'])
+        editor.move_before('select-all', 'edit-redo')
+        self.assertLess(preview.cells['select-all'].top(), preview.cells['edit-redo'].top())
+        editor.checks['edit-paste'].click()
+        self.assertFalse(editor.pins['edit-paste'].isChecked())
+        self.assertFalse(editor.pins['edit-paste'].isEnabled())
+        self.assertNotIn('edit-paste', preview.cells)
+        self.assertEqual(preview.pins, ['edit-undo', 'edit-copy'])
+        expected = editor.values()
+        self.assertEqual(self.dialog.property('inputMenuChoices'), expected)
+        self.assertEqual([row['id'] for row in expected if row['pinned']], preview.pins)
+        self.assertTrue(save.timer.isActive())
+        save.flush()
+        self.assertEqual(requested[-1]['settings'], {'input_context_menu': expected})
+        save.acknowledge()
+        reopened = TraySettingsPage(page.values())
+        self.addCleanup(reopened.deleteLater)
+        self.assertEqual(reopened.input_menu.values(), expected)
+        page.reset()
+        save.flush()
+        self.assertEqual(requested[-1]['settings'], {'input_context_menu': before['input_context_menu']})
+        save.acknowledge()
+        self.assertEqual(page.values(), before)
+        self.assertEqual(preview.pins, ['edit-cut', 'edit-copy', 'edit-paste'])
+        self.assertEqual(self.dialog.property('inputMenuChoices'), editor.values())
+
+    def test_input_menu_keeps_last_visible_action(self):
+        editor = self.page('tray').input_menu
+        for key, check in editor.checks.items():
+            if key != 'select-all':
+                check.click()
+        self.assertFalse(editor.checks['select-all'].isEnabled())
+        editor.set_enabled('select-all', False)
+        self.assertEqual([row['id'] for row in editor.values() if row['enabled']], ['select-all'])
+        editor.checks['edit-cut'].click()
+        self.assertTrue(editor.checks['select-all'].isEnabled())
+        self.assertFalse(editor.pins['edit-cut'].isChecked())
+
     def test_both_menu_sections_fit_large_fonts_and_narrow_wide_sizes(self):
         from ddm.dialogs import TraySettingsPage
         previous = dict(theme._preferences)
@@ -2261,7 +2328,14 @@ class SettingsLayoutTests(unittest.TestCase):
                     settle()
                     self.assertLess(page.sections.section('menu').geometry().bottom(),
                                     page.sections.section('tray_menu').y())
-                    for kind, editor in (('tray_menu', page.tray_menu), ('menu', page.tile_menu)):
+                    self.assertLess(page.sections.section('tray_menu').geometry().bottom(),
+                                    page.sections.section('input_menu').y())
+                    for key, pin in page.input_menu.pins.items():
+                        check = page.input_menu.checks[key]
+                        self.assertTrue(page.input_menu.items.rect().contains(pin.geometry()))
+                        self.assertLess(pin.geometry().right(), check.x())
+                    for kind, editor in (('tray_menu', page.tray_menu), ('menu', page.tile_menu),
+                                         ('input_menu', page.input_menu)):
                         self.assertTrue(editor.isVisible())
                         self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
                         card = page.sections.section(kind)

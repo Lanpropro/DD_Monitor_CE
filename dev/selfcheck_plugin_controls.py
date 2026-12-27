@@ -42,6 +42,45 @@ class ControlsTests(unittest.TestCase):
         self.manager.attach_tile(tile)
         return tile
 
+    def test_platform_control_waits_for_match_then_keeps_normal_lifecycle(self):
+        ctx = api.PluginContext(self.manager, 'provider')
+        made, rooms = [], []
+
+        class Control(api.TileControl):
+            def __init__(self, context):
+                super().__init__(QLineEdit(context.parent))
+                made.append(context)
+                self.shutdown = Mock()
+
+            def set_room(self, room):
+                rooms.append(room)
+                self.widget.setVisible(room.get('platform') == 'demo')
+
+        ctx.register_platform_tile_control('demo', 'input', Control, priority=100)
+        tile = self.tile({'room_id': '123'})
+        self.manager.attach_tile(tile)
+        tile.set_room({'platform': 'other', 'room_id': 'other:a'})
+        self.assertFalse(made)
+        match = {'platform': 'demo', 'room_id': 'demo:1'}
+        tile.set_room(match)
+        self.assertEqual([c.room for c in made], [match])
+        self.assertEqual(rooms, [match])
+        controls = tile._plugin_controls
+        control = controls.entries[0].control
+        self.assertEqual([e.control for e in controls.applicable()], [control])
+        tile.set_room({})
+        self.assertFalse(controls.applicable())
+        tile.set_room(match)
+        self.assertEqual(len(made), 1)
+        self.assertEqual(len(rooms), 3)
+        self.tile(match)
+        self.assertEqual(len(made), 2)
+        waiting = self.tile()
+        self.manager._remove_tile_owner('provider')
+        control.shutdown.assert_called_once()
+        waiting.set_room(match)
+        self.assertEqual(len(made), 2)
+
     def register(self, owner='demo', priority=0, broken=False):
         controls = self.controls
         class Control(api.TileControl):
@@ -140,6 +179,10 @@ class ControlsTests(unittest.TestCase):
         self.manager.register_tile_control('demo', 'high', lambda ctx: Editor(ctx, 'high'), priority=100)
         tile = Tile({'room_id': '12'})
         self.tiles.append(tile)
+        wall = QWidget()
+        self.addCleanup(wall.deleteLater)
+        wall._sync_danmaku_controls = Mock()
+        tile.setParent(wall)
         tile.resize(900, 400)
         tile._layout_areas()
         layout_bar = tile._layout_bottom_controls
@@ -155,17 +198,33 @@ class ControlsTests(unittest.TestCase):
                 ('factory', 'high', '12'), ('room', 'high', '12'),
                 ('layout', ('high', 'low')),
             ])
+            wall._sync_danmaku_controls.assert_called_once_with()
+            wall._sync_danmaku_controls.reset_mock()
             entries = tile._plugin_controls.entries
             self.assertTrue(all(not entry.wrapper.isHidden() for entry in entries))
             self.assertTrue(all(entry.wrapper.width() >= 90 for entry in entries))
             relayout.reset_mock()
             self.manager.attach_tile(tile, startup=True)
             relayout.assert_not_called()
+            wall._sync_danmaku_controls.assert_not_called()
             entries[0].context.invalidate_layout()
+            wall._sync_danmaku_controls.assert_called_once_with()
             relayout.assert_called_once_with()
             relayout.reset_mock()
             self.register(owner='late')
             relayout.assert_called_once_with()
+
+    def test_late_controls_insert_in_priority_order_without_removing_siblings(self):
+        tile = self.tile()
+        controls = tile._plugin_controls
+        group = controls.widget.layout()
+        with patch.object(group, 'removeWidget', wraps=group.removeWidget) as remove:
+            for key, priority in [('first', 1), ('last', 0), ('top', 2), ('second', 1)]:
+                self.register(owner=key, priority=priority)
+            remove.assert_not_called()
+        self.assertEqual([e.owner for e in controls.entries], ['top', 'first', 'second', 'last'])
+        for index, entry in enumerate(controls.entries):
+            self.assertIs(group.itemAt(index).widget(), entry.wrapper)
 
     def test_equal_tiles_share_volume_style_across_pixel_rounding(self):
         wall = WallGrid([], layout_id='1x2')
@@ -364,7 +423,12 @@ class ControlsTests(unittest.TestCase):
         self.assertTrue(group.isVisible())
         self.assertEqual(group.width(), 26)
         self.assertEqual(layout.indexOf(group), layout.indexOf(tile.danmaku_settings_button) + 1)
-        self.assertEqual(layout.indexOf(group), layout.indexOf(tile.recording_button) - 1)
+        self.assertEqual(layout.indexOf(group), layout.indexOf(tile.save_clip_button) - 1)
+        self.assertEqual(layout.indexOf(tile.save_clip_button), layout.indexOf(tile.recording_button) - 1)
+        tile.set_recording_state('record', combined=True, caching=True)
+        APP.processEvents()
+        self.assertLess(group.geometry().right(), tile.save_clip_button.x())
+        self.assertLess(tile.save_clip_button.geometry().right(), tile.recording_button.x())
         self.assertIn(group, tile.bottom.contrast_groups[1])
         panel = DanmakuPanel()
         self.addCleanup(panel.deleteLater)

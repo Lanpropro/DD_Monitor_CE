@@ -638,7 +638,7 @@ def screenshot_streamer(rooms):
 
 
 def remember_result(parent, message, *, kind='info', on_click=None, file_path=None, rooms=(),
-                    notice_key=None, pending=False):
+                    notice_key=None, pending=False, action_text=''):
     sidebar = getattr(parent, 'sidebar', None)
     while sidebar is None and parent.parentWidget() is not None:
         parent = parent.parentWidget()
@@ -654,7 +654,7 @@ def remember_result(parent, message, *, kind='info', on_click=None, file_path=No
             message = message + Path(str(file_path).replace('\\', '/')).name
     else:
         callback = on_click
-        action = live_notice_action(parent) if kind == 'live' else (
+        action = live_notice_action(parent) if kind == 'live' else action_text or (
             '前往登录' if kind != 'announcement' and '登录' in message else '查看详情')
     center = sidebar.notification_button.center
     entry = center.add(message, kind=kind, callback=callback, action=action, rooms=rooms,

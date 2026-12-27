@@ -1,5 +1,33 @@
 # DD监控室CE 诊断工具 1.4
 
+## 单次启动耗时采集
+
+用 `powershell.exe -NoProfile -File dev/build_diagnostics.ps1 -Startup` 构建 `work/diagnostics-preview/DDM-Startup-v1.5.4.zip`。只分发这个 ZIP，使用步骤见 [启动采集说明](StartupProbe.md)。不带 `-Startup` 仍构建通用诊断工具。用 `python dev/selfcheck_diagnostics.py` 检查打包、选择、取消、单次启动、提前退出和日志过滤。
+
+1.5.4 在系统先选中输入法浮窗等辅助窗口时，重新查找本次启动进程内标题完全匹配、可见且没有所有者的主窗。报告中的 main_window_fallback 表示用过该查找路径。仍向真实主窗发送原有的 50 毫秒应答检查，不记录窗口标题、句柄或进程号。
+
+1.5.4 版启动时清除子进程的 DDM_STARTUP_PROBE，避开第六轮全局 Qt 事件挂接。首次响应后从进程外观察约 15 秒，保留前五秒统计及匿名阶段、插件耗时。每次外部检查即时落盘。只从本次新建的主进程看门狗日志提取有限的界面线程代码位置，详见启动采集说明。旧版首窗字段的解析白名单保留，正常使用 1.5.3 时无需等待这些字段。
+
+1.1 版还识别本体的 `[启动分段]` 和 `[启动采样]`，输出 `startup_phases` 和 `startup_sample`，仅保留固定阶段、数值和简短源码位置。普通正式版 v1.1.5 未包含这两种埋点。
+
+### 怎样读一份启动报告
+
+先确认该次是否重现、是不是开机后首次启动、平常是否用快捷方式、有无对话框或手动等待。报告由诊断程序直接启动原版 EXE，不经过平常的快捷方式。启动前先读版本与目录标记，不能重建没有经过采集器的点击时间。若只有平常的入口慢，补充入口类型、Windows 版本、是否看到系统提示及大致等待时长即可。
+
+| 时间段或现象 | 可见信息 | 优先核对的环节与缺口 |
+| --- | --- | --- |
+| 触发启动到进程创建 | `launch_return_ms`、`process_created_ms`、`launch_failed`、`process_exit` | 进程创建、磁盘或系统策略。返回前一直无进程信息时也可能是启动调用还未返回，不能据此判定拦截。 |
+| 进程创建到日志、锁 | `log_open`、`lock_before`、`lock`、`migration_pending`、`update_handoff`、盘类型 | 运行库加载、数据目录迁移、版本更新交接、模块导入、Qt 初始化、单实例通信。已有锁文件不等于锁被占用。 |
+| 进入主程序到房间列表就绪 | `notice_visible`、`error_dialog`、`config_ms`、`rooms_ms`、`rooms`、`tiles` | 配置、备份恢复、主题、须知等待、覆盖层检测、房间占位。配置阶段包含更早的初始化和可能的用户等待。 |
+| 房间就绪到 `orientation` | 房间及格子数量、初始线程累计 CPU、进程 I/O 与内存 | 主窗、关注栏、画面墙、恢复布局、方向切换。单次日志无法再分出各个控件。 |
+| `orientation` 到 `plugins` | 插件数量、跳过标记、线程状态与系统负载 | 插件导入、加载回调、挂接格子、皮肤、账号恢复、房间同步。不能把整段都算给插件。 |
+| 插件汇总到设置预热 | `tray_manual`、`same_exe_created_ms`、`settings_worker_marker_for_ms` | 托盘及商店初始化、设置预热。按 T 仅为人工标记。同名进程须结合新建的设置进程日志标记判断。未启用预热时可能没有该进程。 |
+| 预热到可交互 | `ui_ms`、`show_total_ms`、`main_visible`、`main_responding`、`response_missed_after_ready` | 剩余构造、首次显示、首轮事件处理。窗口可见不等于首帧画完。首次回复是对 50 毫秒限时消息的响应，偶发未回复不能单独判定卡死。 |
+
+`+` 是采集器观察时间，进程创建时间和 `log +` 来自系统时钟。优先比较同一时钟的差值，检查 `observer_gap_ms`。软件内部计时从应用入口开始，早期加载不在其中。可用 `show_total_ms - config_ms - rooms_ms - ui_ms` 估计构造完成至显示统计的剩余时间，存在舍入误差。
+
+`initial_thread_is_ui=True` 才能把初始线程采样对应到主窗口线程。结合相邻样本的 CPU 增量、读写增量与系统负载判断应先查计算还是等待。进程 CPU 包含其他线程，I/O 也包含缓存等操作。单点等待原因、可用内存、插件数量都不能证明根因。旧版没有主线程调用栈采样，如某段反复慢，应在该段增加内部计时再验证。若报告缺少日志，检查 `log_events`、`log_limit`、`log_unavailable` 等标记。没有记录的环节不能当作零耗时。
+
 ## 播放组件拦截与卸载登记检查
 
 遇到播放时弹出 `libmpv-2.dll` 的 `0xC0E90002` 提示，或 Windows 的应用列表无法卸载时，可单独发送 [DDMonitorCE-check.cmd](DDMonitorCE-check.cmd)。用户复现一次后，将脚本保存到可写文件夹并双击。脚本会在同一文件夹写出 `DDMonitorCE-check.txt`，完成后用记事本打开，用户可检查后手动回传。
@@ -103,3 +131,11 @@
 “本次诊断包包含已有内存转储”每次默认关闭，与是否记录转储分开。勾选后最多导出3份、每份256MB；转储可能包含账号、播放地址和聊天等内存信息，无法脱敏，请确认后手动发送。普通文本日志沿用原脱敏流程；不收集 `.part`、未知文件或链接文件。新增 `native-crashes.json` 显示实际证据和转储清单，缺少记录不表示没有崩溃。强制终止、FailFast、断电和严重内存破坏等情况可能无法记录；本功能不是 issue #222 的根因修复。
 
 开发原生组件：`dev\build_native_diagnostics.cmd`（需 Visual Studio C++ x64 工具链），输出在 `work/native-diagnostics/`。发布脚本从相同源码提交构建并打包 DLL/helper；独立工具本身仍只依赖 Windows .NET Framework。
+
+1.5.2 将插件跳过原因归入固定类别。配套主程序可附匿名 plugin_failure 序号、失败阶段、异常大类和白名单依赖类别。pulse_gap 记录首窗界面定时器间隔达到 150 毫秒时的起点、间隔和线程 CPU，起点相对进入事件循环。job 补充启动刷新及更新检查。miss_ui_cpu_ms 是外部探测未确认后读取的窗口线程累计 CPU，sample 仅代表采样瞬间，不能单独确定等待原因。未启用全局事件钩子。
+
+1.5.3 在首响后约 15 秒内保留原前五秒统计，后段约每半秒检查一次。later_checks 单列五秒后检查数和未确认数，first_five_start_ms 取全程首个连续五次成功序列的起点，未出现为 -1。未确认时只对本次主窗线程读取 Windows 等待链的瞬时状态、首个等待对象类别与环路标志。不可用记 wait_chain_unavailable。不会输出名称、句柄、进程号或线程号。瞬时快照不足以证明整段卡住。
+
+配套主程序记录 preload 预加载结果与 import_issue 固定分类，序号 0 代表共享依赖准备阶段。partial、orphan、utils 分别标识部分初始化提示、根包缺失且 utils 子模块残留、缺 utils 属性。checkpoint 相对侧栏构造起点。dispatch 的 wakes 和 blocks 统计两次心跳之间的 Qt 调度器唤醒和即将阻塞信号，不能当作阻塞时长。wheels 和 changes 为进入主循环后的累计侧栏滚轮事件数和首次滚轮后的滚动条值变化数。sidebar_input 首次滚轮、首次变化均相对进入主循环，-1 表示未观察到。变化间隔含主动停顿，不能推算逐帧流畅度。未使用全局事件钩子。
+
+等待链查询在单独任务执行，最多同时一个。requested_ms 相对发起启动，elapsed_ms 包含查询排队时间。wait_chain_busy 表示上次查询尚未结束，本次未追加。等待链和窗口探测有时间差。external_window_end 后不再发送探测消息，最多额外等两秒接收已在进行的等待链和主窗滚动汇总。未收到时分别记 wait_chain_incomplete 或 sidebar_input_incomplete。

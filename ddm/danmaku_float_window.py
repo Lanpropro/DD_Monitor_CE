@@ -206,7 +206,8 @@ class DanmakuFloatWindow(QWidget):
         panel.setProperty('customControlSurface', bool(enabled))
         _repolish(panel)
         panel.body.viewport().setAutoFillBackground(not enabled)
-        panel.super_chat_drawer.set_floating_glass(bool(enabled))
+        for drawer in panel.drawers:
+            drawer.set_floating_glass(bool(enabled))
         panel.update()
 
     def _sync_glass(self):

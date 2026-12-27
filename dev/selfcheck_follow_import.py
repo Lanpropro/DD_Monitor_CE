@@ -55,6 +55,7 @@ def main():
     app.setStyleSheet(theme.qss())
     check_import_folder_scope()
     check_import_folder_scope(existing_count=33)
+    check_import_undo()
     check_bulk_import(app)
     folders = [{"id": "games", "name": "赛事", "type": "normal"},
                {"id": "smart", "name": "直播中", "type": "smart"},
@@ -268,7 +269,10 @@ def check_import_folder_scope(existing_count=32):
             assert all(window.sidebar.folder_for(room['room_id']) == UNCLASSIFIED
                        for room in rooms), 'Importing one anchor must preserve existing folders'
             assert window.sidebar.folder_for(new['room_id']) == target
-            result.assert_called_once_with(window, '导入完成：新增 1 个', rooms=[new])
+            undo = result.call_args.kwargs['on_click']
+            assert callable(undo)
+            result.assert_called_once_with(window, '导入完成：新增 1 个', rooms=[new],
+                                           action_text='撤销本次导入', on_click=undo)
             result.reset_mock()
             # A room may be added by another entry while the import window is open.
             window._import_selected_follows([rooms[0]], folder_id=target)
@@ -283,6 +287,49 @@ def check_import_folder_scope(existing_count=32):
     finally:
         window.close()
     print(f'PASS: {existing_count} existing + 1 new follow, result counts, folder preservation and duplicate race')
+
+
+def check_import_undo():
+    with patch('ddm.app.QTimer.singleShot'):
+        window = MainWindow([], [], state={'plugins_enabled': []})
+    sidebar = window.sidebar
+    existing, first, second = [dict(room_id=str(i), uname=f'Anchor {i}', live=False)
+                               for i in range(501, 504)]
+    try:
+        sidebar.add_rooms([existing])
+        folder = sidebar.create_folder('Imported')
+        with patch.object(window, 'load_avatars_for'), patch.object(window, '_refresh_meta'), \
+                patch('ddm.online_ui.show_result') as result, \
+                patch('ddm.follow_cleanup.ConfirmRemoval.exec', return_value=QDialog.Accepted):
+            window._import_selected_follows([existing, first], folder_id=folder)
+            undo_first = result.call_args.kwargs['on_click']
+            window._import_selected_follows([first, second], folder_id=folder)
+            undo_second = result.call_args.kwargs['on_click']
+            sidebar.set_custom_order(['503', '502', '501'])
+            before = window.current_state()
+            undo_first()
+            assert set(window.current_state()['rooms']) == {'501', '503'}
+            assert result.call_args.kwargs['action_text'] == '撤销移除'
+            restore_first = result.call_args.kwargs['on_click']
+            restore_first()
+            restored = window.current_state()
+            for key in ('import_order', 'custom_order', 'follow_folders'):
+                assert restored[key] == before[key], key
+            assert sidebar.folder_for('502') == folder
+            undo_second()
+            restore_first()  # an old notice must not undo the latest removal
+            assert set(window.current_state()['rooms']) == {'501', '502'}
+
+            window._import_selected_follows([second])
+            stale = result.call_args.kwargs['on_click']
+            sidebar.remove_room(second)
+            sidebar.add_rooms([dict(second)])
+            result.reset_mock()
+            stale()
+            assert set(window.current_state()['rooms']) == {'501', '502', '503'}
+            assert not result.call_args.kwargs.get('action_text')
+    finally:
+        window.close()
 
 
 def check_bulk_import(app):
@@ -353,6 +400,24 @@ def check_bulk_import(app):
                 assert {room['room_id'] for room in window.sidebar.rooms()} == expected
                 assert set(window.current_state()['rooms']) == expected
             assert result.call_count == 2
+            sidebar = window.sidebar
+            sidebar.set_select_mode(True)
+            sidebar.selection_control.select_ids({r['room_id'] for r in rooms[:18]})
+            sidebar.apply_pins([rooms[0]['room_id']])
+            original_order = list(sidebar.custom_order)
+            with patch('ddm.follow_cleanup.ConfirmRemoval.exec', return_value=QDialog.Accepted), \
+                    patch.object(sidebar, 'refresh_filter', wraps=sidebar.refresh_filter) as refresh:
+                sidebar.delete_button.click()
+                assert refresh.call_count == 1
+            assert len(sidebar.rooms()) == len(rooms) - 17
+            sidebar.undo_follow_removal()
+            assert window._follow_import_timer is not None
+            for _ in range(10):
+                app.processEvents()
+                if window._follow_import_timer is None:
+                    break
+            assert window._follow_import_timer is None
+            assert sidebar.custom_order == original_order and sidebar.pinned == [rooms[0]['room_id']]
     finally:
         dialog.close()
         window.close()

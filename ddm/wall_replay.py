@@ -11,6 +11,7 @@ from shiboken6 import isValid
 from .danmaku_sources import is_live_danmaku_source
 from .recording import RecordingManager, RecordingSession, ffmpeg_path
 from .recording_memory import SharedReplay
+from .streamer_defaults import monitors_live
 from .toolbar_panel import ToolbarPanel
 from .wall_replay_dialog import ReplaySelection
 from .wall_replay_settings import MAX_MINUTES, cache_minutes, use_memory
@@ -84,6 +85,13 @@ class WallReplay(QObject):
                             and all(type(value) is int and 0 < value <= 32767 for value in size) else None)
         self.dialog = None
         self.sources = {}
+        self._locked_history = {}
+        self.auto_history = {}
+        self.auto_instant = {}
+        self._manual_history = {}
+        self._live_starts = {}
+        self.stopped_history = set()
+        self.stopped_instant = set()
         self._reviews = {}
         self._buttons = set()
         self._muted_players = {}
@@ -128,7 +136,8 @@ class WallReplay(QObject):
         if not anchor.isVisible():
             return
         dialog = self.dialog = ReplaySelection(self.host, self._choices(), self.sources, self.durations,
-                                               individual=self.individual, shared_minutes=self.shared_minutes)
+                                               individual=self.individual, shared_minutes=self.shared_minutes,
+                                               automatic=self.auto_history, locked=self._locked_history)
         dialog.finished.connect(self._finish_selection)
         panel = ToolbarPanel(dialog, self.host, anchor, below=sidebar.side == 'top',
                              preferred_size=QSize(*self.picker_size) if self.picker_size else dialog.COMPACT_SIZE,
@@ -136,6 +145,22 @@ class WallReplay(QObject):
         if panel.attach():
             dialog.show()
             dialog.activateWindow()
+
+    def _refresh_selection(self, previous):
+        # A room can go live while the picker is open. Keep other unsaved choices.
+        old = self.dialog
+        old.reject()
+        self.choose()
+        current = self.dialog
+        if current is None:
+            return
+        current.individual.setChecked(old.individual.isChecked())
+        current.shared_minutes.setValue(old.shared_minutes.value())
+        for key in old.checks.keys() & current.checks.keys():
+            if previous.get(key) == self.auto_history.get(key):
+                current.checks[key].setChecked(old.checks[key].isChecked())
+                if key not in self._locked_history:
+                    current.minutes[key].setValue(old.minutes[key].value())
 
     def _finish_selection(self, result):
         dialog, self.dialog = self.dialog, None
@@ -156,14 +181,76 @@ class WallReplay(QObject):
     def configure(self, durations, *, remember_room_durations=True):
         self.sync_storage()
         rooms = self._wall_rooms()
-        before = set(self.sources)
-        selected = {room_id: rooms[room_id] for room_id in durations
-                    if room_id in rooms and (room_id in self.sources or rooms[room_id].room.get('live'))}
-        updated = {room_id: cache_minutes(durations[room_id]) for room_id in selected}
+        selected = {key: cache_minutes(value) for key, value in durations.items()
+                    if key in rooms and (key in self.sources or rooms[key].room.get('live'))}
+        self.stopped_history.update(self.auto_history.keys() - selected.keys())
+        self.stopped_history.difference_update(selected)
+        updated = {key: value for key, value in selected.items() if key not in self._locked_history}
         if remember_room_durations and any(self.durations.get(key) != value for key, value in updated.items()):
             self.durations.update(updated)
             self.host._save_timer.start()
-        if selected and self.recorder is None:
+        # Confirming automatic rows must not turn them into permanent manual requests.
+        self._manual_history = {key: updated.get(key, self._manual_history.get(key, value))
+                                for key, value in selected.items()
+                                if key not in self.auto_history or key in self._manual_history}
+        for key in selected:
+            self.memory.failed.pop(key, None)
+        self.sync()
+
+    def instant_minutes(self, room):
+        return self.auto_instant.get(room, cache_minutes(self.host.settings.get('recording_replay_minutes')))
+
+    def instant_targets(self, rooms):
+        return {key for key in self.auto_instant if key not in self.stopped_instant
+                and rooms[key] not in self.host.recorder.sessions
+                and rooms[key] not in self.host._pending_capture
+                and self.host._replay_suppressed.get(rooms[key]) != key}
+
+    def _sync_profiles(self, rooms):
+        profiles = self.host.settings.get('streamer_defaults')
+        instant, history = {}, {}
+        self._locked_history = {}
+        for key, tile in rooms.items():
+            started = tile.room.get('live_start_ts')
+            offline = not tile.room.get('live') and tile.room.get('live_known', True)
+            if offline or (started and self._live_starts.get(key, started) != started):
+                self.stopped_history.discard(key)
+                self.stopped_instant.discard(key)
+                if self.host._replay_suppressed.get(tile) == key:
+                    self.host._replay_suppressed.pop(tile)
+            if offline:
+                self._live_starts.pop(key, None)
+                continue
+            if not tile.room.get('live') and key not in self.auto_instant and key not in self.auto_history:
+                continue
+            profile = profiles.get(key) if isinstance(profiles, dict) else None
+            if not isinstance(profile, dict) or not monitors_live(profile):
+                continue
+            mode = profile.get('auto_cache')
+            if mode and started:
+                self._live_starts[key] = started
+            if mode in ('instant', 'both'):
+                instant[key] = cache_minutes(profile.get('instant_minutes',
+                                                         self.host.settings.get('recording_replay_minutes')))
+            if mode == 'both':
+                history[key] = instant[key]
+            elif mode == 'history':
+                default = self.durations.get(key, self.shared_minutes) if self.individual else self.shared_minutes
+                history[key] = cache_minutes(profile.get('history_minutes', default))
+            if mode == 'both' or (mode == 'history' and profile.get('history_minutes')):
+                self._locked_history[key] = history[key]
+        self.auto_instant = instant
+        self.auto_history = history
+
+    def _apply_history(self, rooms):
+        for key in self._manual_history.keys() - rooms.keys():
+            del self._manual_history[key]
+        selected = self._manual_history.copy()
+        selected.update((key, value) for key, value in self.auto_history.items()
+                        if key not in self.stopped_history)
+        if selected == {key: source.minutes for key, source in self.sources.items()}:
+            return
+        if selected.keys() - self.sources.keys() and self.recorder is None:
             if not ffmpeg_path(self.host.settings):
                 self.host._record_notice('找不到 FFmpeg，无法开启直播回放缓存。', {})
                 return
@@ -171,9 +258,10 @@ class WallReplay(QObject):
                 return
         for room_id in self.sources.keys() - selected.keys():
             self._remove(room_id)
-        for room_id, tile in selected.items():
-            self.memory.failed.pop(room_id, None)
-            minutes = updated[room_id]
+        for room_id, minutes in selected.items():
+            if room_id in self.sources and self.sources[room_id].minutes == minutes:
+                continue
+            tile = rooms[room_id]
             source = self.sources.setdefault(room_id, _ReplaySource(dict(tile.room), minutes))
             source.minutes = minutes
             self._trim_comments(source, time.time())
@@ -187,9 +275,6 @@ class WallReplay(QObject):
                 session.pruned_at = 0
             else:
                 source.stream_url = ""
-        self.sync()
-        if before != set(self.sources):
-            self.host.sync_danmaku()
 
     def _open_disk(self):
         try:
@@ -227,17 +312,23 @@ class WallReplay(QObject):
         for tile in self.host.wall.tiles:
             self.host.capture_control.sync_tile_recording(tile)
 
-    def sync(self):
+    def sync(self, *, sync_disk=False):
         if self.host._closing:
             return
         self.sync_storage()
         rooms = self._wall_rooms()
         pip = self.host.picture_in_picture
         moved = pip.moved_room_ids
+        previous = self.auto_instant
+        previous_history = self.auto_history
+        self._sync_profiles({key: tile for key, tile in rooms.items() if key not in moved})
+        if not self._ram and (sync_disk or previous != self.auto_instant):
+            self.host.capture_control.sync_disk_replay()
         rooms.update((str(tile.room['room_id']), tile) for tile in pip.moved_tiles)
-        removed = self.sources.keys() - rooms.keys()
-        for room_id in removed:
-            self._remove(room_id)
+        before = set(self.sources)
+        self._apply_history(rooms)
+        if self.dialog is not None and previous_history != self.auto_history:
+            self._refresh_selection(previous_history)
         pending = self._ram and self.memory.sync(rooms)
         if self.sources or pending:
             if not self._timer.isActive():
@@ -276,7 +367,10 @@ class WallReplay(QObject):
                 else:
                     self.recorder.on_resolved(source)
         self._sync_buttons(rooms[room_id] for room_id in self.sources if room_id not in moved)
-        if removed:
+        for room in previous.keys() | self.auto_instant.keys():
+            if room in rooms and previous.get(room) != self.auto_instant.get(room):
+                self.host.capture_control.sync_tile_recording(rooms[room])
+        if before != set(self.sources):
             self.host.sync_danmaku()
 
     def _sync_buttons(self, tiles):

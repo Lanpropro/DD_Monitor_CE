@@ -1716,12 +1716,13 @@ def main():
                 QTest.mouseClick(delete, Qt.LeftButton)
                 assert panel.isVisible() and card.isHidden() and panel.window() is picker
                 assert any(item['id'] == discarded for item in window.room_presets['items'])
-                danger_fills = [theme.qcolor(color) for color in ('#b52b32', '#c3333c')]
+                assert confirm.property('customControlSurface')
+                danger_fill = theme.qcolor(theme.ERROR)
                 for button in (cancel, confirm):
                     button.setFocus()
                     image = confirm.grab().toImage()
-                    assert image.pixelColor(image.width() // 2, round(5 * image.devicePixelRatio())) in danger_fills
-                    assert image.pixelColor(0, 0) not in danger_fills
+                    assert image.pixelColor(image.width() // 2, round(5 * image.devicePixelRatio())) == danger_fill
+                    assert image.pixelColor(0, 0) != danger_fill
                 QTest.mouseClick(cancel, Qt.LeftButton)
                 assert panel.isHidden() and card.isVisible()
                 assert any(item['id'] == discarded for item in window.room_presets['items'])
@@ -1765,14 +1766,16 @@ def main():
             window.room_presets['items'].append(dict(target, id='outside', name='未关注房间'))
             window.apply_room_preset(key)
             tile = window.wall.tiles[0]
-            window.recorder.sessions[tile] = Mock(recording=True, stopping=False)
+            window.recorder.sessions[tile] = Mock(recording=True, stopping=False, settings={},
+                                                  started_at=0, recording_started_at=0)
             with patch('ddm.app.QMessageBox.question', return_value=QMessageBox.No) as question:
                 assert not window.apply_room_preset('outside')
                 question.assert_called_once()
                 assert room_presets.same(window.room_preset_snapshot(), a)
             window.recorder.sessions.clear()
             # Accepted recording replacement must retain the old Qt tile until asynchronous finalization.
-            window.recorder.sessions[tile] = Mock(recording=True, stopping=False, process=Mock())
+            window.recorder.sessions[tile] = Mock(recording=True, stopping=False, process=Mock(),
+                                                  settings={}, started_at=0, recording_started_at=0)
             with patch('ddm.app.QMessageBox.question', return_value=QMessageBox.Yes):
                 assert window.apply_room_preset('outside')
             assert tile in window._preset_retired_tiles and tile not in window.wall.tiles

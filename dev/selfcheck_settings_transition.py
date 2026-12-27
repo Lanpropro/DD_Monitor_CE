@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QAbstractAnimation, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea, QWidget
 from ddm import config, motion, theme
 from ddm.dialogs import SettingsDialog
 
@@ -88,6 +88,57 @@ def check_transition(app):
     print('PASS: 页面内容在动画期间重复绘制 0 次；切页、缩放、隐藏及关闭动画正常')
 
 
+def check_input_during_reveal(app):
+    from ddm.settings_focus import SettingsInputFocus
+    from ddm.settings_wheel import deliver
+
+    for hosted in (False, True):
+        # A hosted stack is its own input root. The settings shell owns local pages.
+        stack = motion.SettingsStack()
+        root = stack if hosted else QWidget()
+        if not hosted:
+            root.stack = stack
+            stack.setParent(root)
+        root.resize(480, 320)
+        stack.resize(root.size())
+        focus = SettingsInputFocus(root)
+        scroll = QScrollArea()
+        button = QPushButton('Click')
+        button.resize(350, 1200)
+        scroll.setWidget(button)
+        stack.addWidget(scroll)
+        root.show()
+        app.processEvents()
+        bar = scroll.verticalScrollBar()
+        pressed = []
+        button.pressed.connect(lambda: pressed.append(scroll.graphicsEffect()))
+
+        def stalled_reveal():
+            stack.reveal_page(1)
+            stack._fade.pause()
+            stack.grab()
+            assert scroll.graphicsEffect() is not None
+
+        with patch.object(motion, 'enabled', return_value=True):
+            stalled_reveal()
+            deliver(stack, dict(x=50, y=50, delta=-120, buttons=0, modifiers=0))
+            assert bar.value() == bar.singleStep() > 0
+            assert scroll.graphicsEffect() is None, 'First wheel left the page snapshot visible'
+            stalled_reveal()
+            QTest.mouseClick(button, Qt.LeftButton)
+            assert pressed == [None], 'Click must reach the real button once, after the snapshot is gone'
+            stalled_reveal()
+            QTest.keyClick(button, Qt.Key_Space)
+            assert pressed == [None, None]
+            stalled_reveal()
+            QTest.qWait(stack._fade.duration() + 250)
+            assert scroll.graphicsEffect() is None and stack._fade.state() == QAbstractAnimation.Stopped
+        app.removeEventFilter(focus)
+        root.close()
+        root.deleteLater()
+    print('PASS: first wheel, click, key and stalled animation timeout for local and hosted pages')
+
+
 def check_first_layout(app):
     from ddm.settings_layout import SettingsColumns
     dialog = SettingsDialog(config.DEFAULT_SETTINGS, {}, preview=True)
@@ -149,5 +200,6 @@ if __name__ == '__main__':
     app = QApplication([])
     app.setStyleSheet(theme.qss())
     check_transition(app)
+    check_input_during_reveal(app)
     check_first_layout(app)
     check_recording_scroll(app)

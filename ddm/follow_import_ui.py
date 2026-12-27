@@ -16,6 +16,12 @@ from .ui.basics import ActionButton
 from .ui.selection import SegmentMotion
 
 
+def follow_live_label(room):
+    if not room["live"]:
+        return "未开播"
+    return "首映中" if room.get("is_premiere") and str(room["room_id"]).startswith("youtube:") else "直播中"
+
+
 class _LoginSegments(QWidget):
     indicator = None
 
@@ -291,7 +297,7 @@ class FollowImportDelegate(QStyledItemDelegate):
         else:
             status = room.get('legacy_status') or (
                 '待识别' if not room.get('room_id') else '状态待刷新' if room.get('live_known') is False
-                else '直播中' if room['live'] else '未开播')
+                else follow_live_label(room))
             if room.get('legacy_pin'):
                 status += ' · 原版置顶'
             if room.get('follow_resolve_error'):

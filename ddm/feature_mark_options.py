@@ -8,7 +8,7 @@ from .settings_layout import SettingsSection
 from .ui import ActionButton, ToggleSwitch
 
 
-def add_options(page, marks):
+def build_options(page, marks):
     section = SettingsSection('功能标记')
     grid = section.grid
     grid.setColumnStretch(0, 1)
@@ -76,6 +76,6 @@ def add_options(page, marks):
     for button in (clear, reset_read, defaults):
         actions.addWidget(button)
     grid.addLayout(actions, 4, 0, 1, 3)
-    page.sections.add_section('feature_marks', section)
     marks.changed.connect(refresh)
     refresh()
+    return section

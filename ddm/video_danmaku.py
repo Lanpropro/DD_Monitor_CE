@@ -25,6 +25,7 @@ from .super_chat_model import format_price, format_remaining, super_chat_palette
 from .video_super_chat import SuperChatOverlay, _paint_super_chat
 from .video_danmaku_raster import VideoDanmakuRaster
 from .video_danmaku_surface import VideoDanmakuSurface
+from .video_danmaku_settings import VideoDanmakuSettings
 
 
 class _TimerResolution:
@@ -107,7 +108,7 @@ class VideoDanmaku(BadgeSurface):
         self._pending_comments = {}
         self._comment_resize_timer = QTimer(self)
         self._comment_resize_timer.setSingleShot(True)
-        self._comment_resize_timer.timeout.connect(self._queue_comment_raster)
+        self._comment_resize_timer.timeout.connect(self._on_comment_resize)
         self._comment_raster_job = None
         self.super_chats: list[dict] = []
         self.super_chat_overlay = SuperChatOverlay(parent)
@@ -261,37 +262,65 @@ class VideoDanmaku(BadgeSurface):
         values.update(zip(config.DANMAKU_EMOTICON_SCALE_KEYS, config.danmaku_emoticon_scale_values(settings)))
         values['danmaku_emoticon_scales_linked'] = settings.get('danmaku_emoticon_scales_linked', True)
         if values != self.settings:
+            changed = {key for key, value in values.items() if value != self.settings.get(key)}
+            if (changed and changed.issubset(VideoDanmakuSettings.STYLE_KEYS)
+                    and VideoDanmakuSettings.dragging_text_style()):
+                # Keep new arrivals, hit testing and moving textures on the same
+                # lanes until the timer requests the final size and outline.
+                if not self.raster_control.waiting_for_style():
+                    self._visible_font_pixels = self.font_pixels()
+                    self._visible_outline = self.outline_width()
+                self.settings = values
+                self._comment_resize_timer.start(VideoDanmakuSettings.STYLE_DELAY_MS)
+                if self._pending_comments:
+                    self._queue_comment_raster()
+                return
+            quick = self._quick_layer is not None and self._quick_group is not None
+            if quick and changed == {"video_danmaku_opacity"}:
+                self.settings = values
+                self._quick_layer.set_group_opacity(self._quick_group, int(values["video_danmaku_opacity"] or 80))
+                return
             if self._quick_animated() and self.timer.isActive():
                 self._tick()
             scales = config.danmaku_emoticon_scales(values)
-            area_changed = values["video_danmaku_area"] != self.settings.get("video_danmaku_area")
             redraw = (scales != config.danmaku_emoticon_scales(self.settings)
-                      or (area_changed and max(scales) > 100)
-                      or any(values.get(key) != self.settings.get(key)
-                             for key in ("danmaku_font", "video_danmaku_size", "video_danmaku_scale",
-                                         "video_danmaku_scale_strength", "video_danmaku_scale_curve",
-                                         "video_danmaku_outline_width")))
+                      or ("video_danmaku_area" in changed and max(scales) > 100)
+                      or not changed.isdisjoint(("danmaku_font", "video_danmaku_size", "video_danmaku_scale",
+                                                 "video_danmaku_scale_strength", "video_danmaku_scale_curve",
+                                                 "video_danmaku_outline_width")))
             self.settings = values
             color_changed = False
-            for comment in self.comments:
-                color = self._comment_color(comment.event)
-                color_changed |= color != comment.color
-                comment.color = color
-            for token, (text, color, runs, self_sent, event) in list(self._pending_comments.items()):
-                current = self._comment_color(event)
-                color_changed |= current != color
-                self._pending_comments[token] = (text, current, runs, self_sent, event)
+            if not changed.isdisjoint(("video_danmaku_color", "video_danmaku_color_mode")):
+                for comment in self.comments:
+                    color = self._comment_color(comment.event)
+                    color_changed |= color != comment.color
+                    comment.color = color
+                for token, (text, color, runs, self_sent, event) in list(self._pending_comments.items()):
+                    current = self._comment_color(event)
+                    color_changed |= current != color
+                    self._pending_comments[token] = (text, current, runs, self_sent, event)
             if redraw:
                 self._resize_comments()
+            elif changed == {"video_danmaku_opacity"}:
+                self.update()
+            elif changed == {"video_danmaku_area"}:
+                self._prune_lanes()
+                if quick:
+                    self._refresh_windowed_mask()
+                    return
+                self.update()
             else:
                 for comment in self.comments:
                     distance = self.width() + comment.image.width() / comment.image.devicePixelRatioF()
                     comment.speed = distance / 8 * int(values.get("video_danmaku_speed") or 100) / 100
                 self._prune_lanes()
-                if self._quick_layer is not None and self._quick_group is not None:
+                if quick:
+                    height = self.lane_height()
                     for comment in self.comments:
                         self._quick_layer.move(comment.render_id, comment.x,
-                                               comment.lane * self.lane_height(), comment.motion_speed)
+                                               comment.lane * height, comment.motion_speed)
+                    if changed == {"video_danmaku_speed"}:
+                        return
                 self.update()
             if color_changed:
                 self._comment_resize_timer.start(0)
@@ -301,8 +330,11 @@ class VideoDanmaku(BadgeSurface):
                     int(values.get("super_chat_video_opacity") or values.get("super_chat_opacity") or 80) / 100)
             if self.isVisible():
                 self._apply_layered()
-                if self.surface_control.windowed_occluders is not None:
-                    self.parentWidget()._update_quick_danmaku_mask()
+                self._refresh_windowed_mask()
+
+    def _refresh_windowed_mask(self):
+        if self.surface_control.windowed_occluders is not None and self.isVisible():
+            self.parentWidget()._update_quick_danmaku_mask()
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = bool(enabled)
@@ -340,10 +372,12 @@ class VideoDanmaku(BadgeSurface):
     def set_paused(self, paused: bool) -> None:
         if self._quick_animated() and self.timer.isActive():
             self._tick()
+        was_paused = self.paused
         self.paused = bool(paused)
         if self.paused:
             self._set_hover(None)
-        if not self.paused:
+        # An already idle, hidden overlay was stacked by set_video_active(False).
+        if not self.paused and (was_paused or self.active or self.isVisible()):
             parent = self.parentWidget()
             raise_overlays = getattr(parent, "raise_overlays", None)
             if raise_overlays is not None:
@@ -375,6 +409,8 @@ class VideoDanmaku(BadgeSurface):
         return self.surface_control.sync_visible()
 
     def font_pixels(self) -> int:
+        if self.raster_control.waiting_for_style():
+            return self._visible_font_pixels
         size = int(self.settings.get("video_danmaku_size") or 28)
         if self.settings.get("video_danmaku_scale", True):
             from .viewport_scale import viewport_scale
@@ -407,6 +443,8 @@ class VideoDanmaku(BadgeSurface):
         return min(general, limit), min(emoji, limit)
 
     def outline_width(self) -> float:
+        if self.raster_control.waiting_for_style():
+            return self._visible_outline
         width = max(0, min(6, int(self.settings.get("video_danmaku_outline_width") or 0)))
         if self.settings.get("video_danmaku_scale", True):
             width *= self.font_pixels() / int(self.settings.get("video_danmaku_size") or 28)
@@ -450,7 +488,10 @@ class VideoDanmaku(BadgeSurface):
         runs = content_runs(dict(event, text=text))
         self_sent = bool(event.get("self_sent"))
         self._pending_comments[object()] = (text, color, runs, self_sent, dict(event))
-        self._comment_resize_timer.start(0)
+        if self.raster_control.waiting_for_style():
+            self._queue_comment_raster()
+        else:
+            self._comment_resize_timer.start(0)
         for _, url in runs:
             if url:
                 self._ensure_emoticon(url)
@@ -569,6 +610,15 @@ class VideoDanmaku(BadgeSurface):
 
     def _render_text(self, text, color, self_sent=False) -> QPixmap:
         return self.raster_control.render_text(text, color, self_sent)
+
+    def _on_comment_resize(self):
+        if self._comment_resize_timer.interval() > 0:
+            delay = VideoDanmakuSettings.remaining_drag_delay()
+            if delay:
+                self._comment_resize_timer.start(delay)
+                return
+            self._refresh_windowed_mask()
+        self._queue_comment_raster()
 
     def _queue_comment_raster(self):
         return self.raster_control.queue_comment_raster()
@@ -839,6 +889,7 @@ class VideoDanmaku(BadgeSurface):
     def resizeEvent(self, event) -> None:
         # Fullscreen changes several geometries in one turn. Rasterize glyphs
         # once at the final size, outside synchronous native window resizing.
+        self._comment_resize_timer.stop()
         self._resize_comments(redraw=False)
         self._comment_resize_timer.start(0)
         self.super_chat_overlay.sync(self)

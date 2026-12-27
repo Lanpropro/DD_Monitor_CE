@@ -12,6 +12,7 @@ from .room_artwork import platform_icon, room_platform
 from .settings_layout import SettingsColumns
 from .settings_navigation import _icon as paint_settings_icon
 from .streamer_defaults import QUALITY_LABELS, monitors_live, recording_policy
+from .wall_replay_settings import MAX_MINUTES
 from .ui import Avatar, ElidedLabel, NavigationButton, SelectControl, StepperControl, ToggleSwitch
 
 RECORDING_MODES = (('沿用全局', None), ('普通录制', 'normal'), ('DDCut 切片录制', 'clip'))
@@ -174,7 +175,7 @@ class StreamerProfileCard(QFrame):
         self.details.add_section('capture', capture_options)
         playback_form.addRow(QLabel('开播监控', objectName='SettingsSectionTitle'))
         self.monitor_live = ToggleSwitch('监控开播状态')
-        self.monitor_live.setToolTip('关闭后暂停 Windows 开播通知及后续自动录制，保留设置。')
+        self.monitor_live.setToolTip('关闭后暂停 Windows 开播通知、自动缓存及后续自动录制，保留设置。')
         self.monitor_live.toggled.connect(lambda enabled: page.edit(
             'monitor_live', dict.fromkeys(self.editing_rooms, enabled)))
         playback_form.addRow('监控开播状态', self.monitor_live)
@@ -243,12 +244,43 @@ class StreamerProfileCard(QFrame):
             self.auto_record_mode.currentIndexChanged.connect(lambda _index: page.edit(
                 'auto_record_mode', dict.fromkeys(self.editing_rooms, self.auto_record_mode.currentData())))
             capture_form.addRow('自动录制方式', self.auto_record_mode)
+        capture_form.addRow(QLabel('开播自动缓存', objectName='SettingsSectionTitle'))
+        self.auto_cache = SelectControl()
+        self.auto_cache.setFixedWidth(theme.SETTINGS_STEPPER_WIDTH)
+        self.auto_cache.setAccessibleName('开播自动缓存')
+        for label, mode in (('关闭', 'off'), ('即时回放', 'instant'), ('直播回看', 'history'), ('回放并回看', 'both')):
+            self.auto_cache.addItem(label, mode)
+        self.auto_cache.currentIndexChanged.connect(self._edit_cache)
+        capture_form.addRow('缓存方式', self.auto_cache)
+        self.instant_minutes, self.history_minutes = QSpinBox(), QSpinBox()
+        for key, label, spin in (('instant_minutes', '即时回放', self.instant_minutes),
+                                 ('history_minutes', '直播回看', self.history_minutes)):
+            spin.setRange(0, MAX_MINUTES)
+            spin.setSpecialValueText('继承')
+            spin.setSuffix(' 分钟')
+            spin.setAccessibleName(label + '缓存时长')
+            spin.valueChanged.connect(lambda value, field=key: self._edit_minutes(field, value))
+            capture_form.addRow(label, StepperControl(spin))
+        hint = QLabel('仅主墙主播生效。即时回放需开启录制设置中的即时回放开关。', objectName='SettingsHint')
+        hint.setWordWrap(True)
+        capture_form.addRow(hint)
         self._loading = False
         self.load()
 
     @property
     def editing_rooms(self):
         return self.members if self.room_id is None else (self.room_id,)
+
+    def _edit_cache(self):
+        mode = self.auto_cache.currentData()
+        self.page.edit('auto_cache', dict.fromkeys(self.editing_rooms, None if mode == 'off' else mode))
+        self.update_summary()
+
+    def _edit_minutes(self, key, value):
+        self.page.edit(key, dict.fromkeys(self.editing_rooms, value or None))
+        if key == 'instant_minutes' and self.auto_cache.currentData() == 'both':
+            with QSignalBlocker(self.history_minutes):
+                self.history_minutes.setValue(value)
 
     def _edit_recording_policy(self):
         policy = self.auto_record.currentData()
@@ -341,6 +373,15 @@ class StreamerProfileCard(QFrame):
             self.windows_notice.setChecked(windows_notice)
         with QSignalBlocker(self.live_notice):
             self.live_notice.setChecked(live_notice)
+        cache = values.get('auto_cache', 'off')
+        with QSignalBlocker(self.auto_cache), QSignalBlocker(self.instant_minutes), QSignalBlocker(self.history_minutes):
+            self.auto_cache.setCurrentIndex(self.auto_cache.findData(cache))
+            self.instant_minutes.setValue(values.get('instant_minutes', 0))
+            self.history_minutes.setValue(self.instant_minutes.value() if cache == 'both'
+                                          else values.get('history_minutes', 0))
+        self.auto_cache.setEnabled(monitoring)
+        self.instant_minutes.parentWidget().setEnabled(monitoring and cache in ('instant', 'both'))
+        self.history_minutes.parentWidget().setEnabled(monitoring and cache == 'history')
         self.auto_record.setEnabled(monitoring)
         self.live_notice.setEnabled(monitoring and windows_available)
         self.windows_notice.setEnabled(monitoring and auto_record and windows_available)

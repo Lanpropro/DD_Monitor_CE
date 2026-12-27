@@ -328,8 +328,8 @@ class SourcePicker(QWidget):
 
     def _place_summary(self, header_width):
         count = len(self.summary)
-        # Leave room for the title, SC, float action and connection indicator.
-        budget = min(header_width // 2, header_width - 150)
+        # Leave room for the title, drawers, float action and connection indicator.
+        budget = min(header_width // 2, header_width - 150 - (0 if self.panel.focus_drawer.trigger.isHidden() else 30))
         step = max(1, min(self.SIZE - 2, (budget - self.SIZE) // max(1, count)))
         offset = count * step
         self.setFixedWidth(self.SIZE + offset)
@@ -359,18 +359,18 @@ class SourcePicker(QWidget):
             button = self.panel.float_button
             float_width = 0 if button.isHidden() else button.width() + layout.spacing()
             mix_width = self.mix_button.width() + layout.spacing()
-            sc_button = self.panel.super_chat_drawer.trigger
-            sc_width = 0 if sc_button.isHidden() else sc_button.width() + layout.spacing()
+            triggers = [d.trigger for d in self.panel.drawers if not d.trigger.isHidden()]
+            drawer_width = sum(button.width() + layout.spacing() for button in triggers)
             controls = sum(max(widget.minimumWidth(), min(widget.maximumWidth(), widget.sizeHint().width()))
                            for widget in self.covered)
             required = (left + controls + float_width + mix_width + layout.spacing() * (len(self.covered) + 1)
-                        + avatars + self.panel.count.width() + sc_width + layout.contentsMargins().right())
+                        + avatars + self.panel.count.width() + drawer_width + layout.contentsMargins().right())
             compact = header.width() < required
             for widget in self.covered:
                 widget.setVisible(not compact)
             layout.activate()
             left = max((widget.geometry().right() + 1 + layout.spacing()
-                        for widget in (*self.covered, button, self.mix_button, sc_button)
+                        for widget in (*self.covered, button, self.mix_button, *triggers)
                         if not widget.isHidden()), default=left)
         width = max(self.SIZE, self.panel.count.x() - layout.spacing() - left)
         self.tray.setGeometry(left, 0, width, header.height())
@@ -415,7 +415,7 @@ class SourcePicker(QWidget):
         if expanded:
             if self.covered is None:
                 layout = self.panel.header.layout()
-                reserved = (self, self.mix_button, self.panel.count, self.panel.super_chat_drawer.trigger,
+                reserved = (self, self.mix_button, self.panel.count, *(d.trigger for d in self.panel.drawers),
                             self.panel.float_button)
                 self.covered = [layout.itemAt(index).widget() for index in range(layout.count())
                     if layout.itemAt(index).widget() is not None and

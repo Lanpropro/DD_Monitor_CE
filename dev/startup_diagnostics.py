@@ -37,6 +37,9 @@ def install(root, directory, request):
     elif mode == 'control-swap':
         from .diagnose_control_swap import SwapTrace
         SwapTrace(directory / 'control-swap.jsonl').install()
+    elif mode == 'youtube-login':
+        from .diagnose_youtube_login import install as install_login
+        install_login(root, request['request_id'])
     elif mode == 'sc':
         from .diagnose_super_chat import SuperChatTrace
         SuperChatTrace(directory / 'sc-paint').install()

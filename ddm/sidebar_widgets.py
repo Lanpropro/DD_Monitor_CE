@@ -1,8 +1,9 @@
 """Follow sidebar coordination and appearance toggle; cards and account rows stay separate."""
 import os
 import sys
+import time
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QTimer, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QRectF, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import (
     QCursor, QKeySequence, QPainter, QPen, QPixmap, QRegion, QShortcut
 )
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (
     QMenu, QPushButton, QVBoxLayout, QWidget
 )
 
-from . import follow_folders, layouts, motion, theme, version as version_module
+from . import follow_folders, layouts, theme, version as version_module
 from .account_widgets import AccountPopupMenu, AccountRow
 from .avatar_widgets import RoomStrip
 from .dock_feedback import attach, icon_color
@@ -23,6 +24,7 @@ from .sidebar_folders import FollowFolderButton, SmartFolderCard, SmartFolderDia
 from .sidebar_drag import SidebarDrag
 from .sidebar_navigation import NavigationButton, RAIL_WIDTH, SidebarNavigation
 from .watch_history import WatchHistory
+from .follow_activity import FollowActivity
 from .widget_support import (
     BRAND_ASSETS_DIR, NAV_ITEM_GAP, NAV_ITEM_HEIGHT, NAV_LIST_ITEM_HEIGHT, _repolish
 )
@@ -115,6 +117,7 @@ class Sidebar(QFrame):
                  auto_compact: bool = True, compact_threshold: int = 18,
                  compact_background: bool = True):
         super().__init__(parent)
+        from . import startup_timing
         self.items_control = SidebarItems(self)
         self.interaction_control = SidebarInteraction(self)
         self.folder_control = SidebarFolderControl(self)
@@ -124,9 +127,14 @@ class Sidebar(QFrame):
         self.account_control = SidebarAccountControl(self)
         self.presentation_control = SidebarPresentation(self)
         self.setObjectName("Sidebar")
+        # 主窗口的根容器仍按原时机应用样式，侧栏先装好自己的规则再加入关注行。
+        if parent is not None and parent.objectName() == "Root":
+            self.ensurePolished()
+        startup_timing.checkpoint('sidebar_polished')
         self.setFixedWidth(theme.SIDEBAR_WIDTH + RAIL_WIDTH)
         self._items: list[NavItem] = []
         self._drag_snapshot_ready = False
+        self._drag_snapshot_tick = None
         self._drag_snapshot_timer = QTimer(self)
         self._drag_snapshot_timer.setSingleShot(True)
         self._drag_snapshot_timer.timeout.connect(self._prepare_drag_snapshot)
@@ -149,6 +157,8 @@ class Sidebar(QFrame):
         self.import_order: list[str] = []      # 导入/添加的先后顺序，用于「导入顺序」排序
         self.custom_order: list[str] = []      # 拖动排出来的顺序，切换排序方式也不丢
         self.watch_history = WatchHistory()
+        self.follow_activity = FollowActivity()
+        self.follow_alerts = set
         self._frequent_scores = {}
         self._frequent_folders = set()
         self.folders: list[dict] = follow_folders.normalize_folders([])
@@ -196,6 +206,7 @@ class Sidebar(QFrame):
         layout.addWidget(self._head_scroll)
 
         # 标题行（做成一个容器，竖屏收起时整行收掉）
+        startup_timing.checkpoint('sidebar_header')
         self._header_row = QWidget(self)
         header = QHBoxLayout(self._header_row)
         header.setContentsMargins(0, 0, 0, 0)
@@ -217,7 +228,7 @@ class Sidebar(QFrame):
         self.title_box.addWidget(subtitle)
         self._set_brand_header(compact=False)
         self.batch_button = NavigationButton("多选直播间", "multiselect")
-        self.batch_button.setToolTip("多选卡片后可一起拖动、移到最前或最后，也可批量删除")
+        self.batch_button.setToolTip("多选直播间，按文件夹或平台整理、反选、移动或批量移除")
         self.batch_button.setCheckable(True)
         self.batch_button.setFixedSize(26, 26)
         self.batch_button.clicked.connect(lambda: self.set_select_mode(not self.select_mode))
@@ -229,7 +240,8 @@ class Sidebar(QFrame):
         header.addWidget(self.toggle_button, 0, Qt.AlignTop)
         layout.addWidget(self._header_row)
 
-        self.search = QLineEdit()
+        startup_timing.checkpoint('sidebar_search')
+        self.search = QLineEdit(self._column)
         self.search.setObjectName("Search")
         self.search.setPlaceholderText("搜索主播 / 房间号 / 标题")
         self.search.setToolTip("支持中文、全拼和拼音首字母；多个词用空格分隔")
@@ -249,11 +261,12 @@ class Sidebar(QFrame):
         self.find_shortcut.activated.connect(self.focus_search)
         layout.addWidget(self.search)
 
+        startup_timing.checkpoint('sidebar_status')
         self.status_row = QWidget(self)
         status_box = QHBoxLayout(self.status_row)
         status_box.setContentsMargins(0, 0, 0, 0)
         status_box.setSpacing(4)
-        self.count_label = QLabel(f"关注中 · {len(rooms)}")
+        self.count_label = QLabel(f"关注中 · {len(rooms)}", self.status_row)
         self.count_label.setObjectName("SectionLabel")
         self.count_label.setToolTip("右键文件夹标题可设置该文件夹的排序")
         from .notification_center import NotificationButton
@@ -277,6 +290,7 @@ class Sidebar(QFrame):
         status_box.addWidget(self.refresh_button, 0, Qt.AlignRight)
         layout.addWidget(self.status_row)
 
+        startup_timing.checkpoint('sidebar_scroll')
         scroll = CarouselScroll()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -292,21 +306,41 @@ class Sidebar(QFrame):
         self._hover_sync_timer.setInterval(30)
         self._hover_sync_timer.timeout.connect(self._sync_pointer_hover)
         self.drag_session = SidebarDrag(self)
+        startup_timing.checkpoint('sidebar_rows')
+        startup_timing.phase('sidebar_rows')
+        from .images import prepare_room_banners
+        platform_icons = {}
+        banner_files = prepare_room_banners(rooms) if len(rooms) > 1 else None
         for room in rooms:
-            self._append_item(room)
+            self._append_item(room, platform_icons=platform_icons, banner_files=banner_files)
+        startup_timing.phase('sidebar_controls')
         scroll.setWidget(holder)
+        self._cover_refresh_timer = QTimer(self, singleShot=True)
+        self._cover_refresh_timer.timeout.connect(self._refresh_visible_covers)
         for bar in (scroll.verticalScrollBar(), scroll.horizontalScrollBar()):
-            bar.valueChanged.connect(lambda _value: QTimer.singleShot(0, self._refresh_visible_covers))
+            bar.valueChanged.connect(lambda _value: self._cover_refresh_timer.start(0))
+            bar.valueChanged.connect(lambda _value: startup_timing.scroll_event('move'))
             bar.valueChanged.connect(self._sync_pointer_hover)
+            bar.valueChanged.connect(self._schedule_drag_snapshot)
 
         # 底部：批量操作条 / 正常操作
         self.batch_bar = QWidget()
         batch_layout = QHBoxLayout(self.batch_bar)
         batch_layout.setContentsMargins(0, 0, 0, 0)
-        batch_layout.setSpacing(6)
+        batch_layout.setSpacing(4)
         self.batch_label = QLabel("已选 0 个")
         self.batch_label.setObjectName("NavSub")
-        self.delete_button = QPushButton("删除")
+        self.batch_label.setProperty("cardMode", False)
+        self.undo_follow_removal = None
+        self.range_button = QPushButton("范围")
+        self.range_button.setObjectName("IconButton")
+        self.range_button.setAccessibleName("选择范围")
+        self.range_drawer = None
+        self.range_button.setCheckable(True)
+        self.range_button.setMinimumWidth(54)
+        self.range_button.setProperty('textActionKind', 'disclosure')
+        self.range_button.clicked.connect(self.selection_control.toggle_range)
+        self.delete_button = QPushButton("移除")
         self.delete_button.setObjectName("DangerButton")
         self.delete_button.setCursor(Qt.PointingHandCursor)
         self.delete_button.clicked.connect(self._emit_delete)
@@ -314,6 +348,9 @@ class Sidebar(QFrame):
         self.cancel_button.setObjectName("IconButton")
         self.cancel_button.setCursor(Qt.PointingHandCursor)
         self.cancel_button.clicked.connect(lambda: self.set_select_mode(False))
+        for button in (self.range_button, self.delete_button, self.cancel_button):
+            button.setStyleSheet("padding: 0 4px;")
+        batch_layout.addWidget(self.range_button)
         batch_layout.addWidget(self.batch_label, 1)
         batch_layout.addWidget(self.delete_button)
         batch_layout.addWidget(self.cancel_button)
@@ -408,14 +445,17 @@ class Sidebar(QFrame):
         self._bar_in_use = False
         self._portrait_follow_row = None
         self._drawing_drawer = None
+        startup_timing.checkpoint('sidebar_navigation')
         self.navigation = SidebarNavigation(self, self._outer_layout)
         self._hover_sync_timer.timeout.connect(self.navigation.sync_pointer_hover)
         from .sidebar_pages import SidebarPages
         self.plugin_pages = SidebarPages(self)
         self.refresh_button.clicked.connect(self.plugin_pages.refresh)
+        startup_timing.checkpoint('sidebar_filter')
         self.refresh_filter()
         self._sync_count()
         self._sync_appearance_row()
+        startup_timing.checkpoint('sidebar_done')
 
     # ---- 账号 ----
     def _sync_appearance_row(self):
@@ -766,19 +806,52 @@ class Sidebar(QFrame):
     def _sync_pointer_hover(self) -> None:
         # Native child windows can omit Enter as well as Leave. Hit-test once
         # for the whole visible list, including rows without a live preview.
+        if self._drag_snapshot_tick is not None:
+            # Reuse the 30 ms hover timer. A busy GUI turn interrupts idle time
+            # even if the last frame before the snapshot happens to be fast.
+            now = time.monotonic()
+            if now - self._drag_snapshot_tick > .15:
+                self._schedule_drag_snapshot()
+            else:
+                self._drag_snapshot_tick = now
         return self.interaction_control.sync_pointer_hover()
 
+    def _schedule_drag_snapshot(self) -> None:
+        if not self._drag_snapshot_ready and self.isVisible():
+            # A pause to reverse scroll direction should not flush the entire window.
+            self._drag_snapshot_tick = time.monotonic()
+            self._drag_snapshot_timer.start(1500)
+
     def _prepare_drag_snapshot(self) -> None:
-        return self.interaction_control.prepare_drag_snapshot()
+        tick, self._drag_snapshot_tick = self._drag_snapshot_tick, None
+        if tick is not None and time.monotonic() - tick > .15:
+            # The preparation timer may be delivered before the hover timer.
+            self._schedule_drag_snapshot()
+            return
+        if (not self._drag_snapshot_ready and self.isVisible()
+                and not self.drag_session.active and QApplication.mouseButtons() == Qt.NoButton
+                and self.list_box.prepare_drag_rows()):
+            # Return to the event loop even after the last batch. Scrolling
+            # restarts the normal idle wait and hiding stops the same timer.
+            self._drag_snapshot_tick = time.monotonic()
+            self._drag_snapshot_timer.start(12)
+            return
+        from . import startup_timing
+        with startup_timing.step('drag_prepare'):
+            return self.interaction_control.prepare_drag_snapshot()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self.navigation.start_listening()
         self._hover_sync_timer.start()
         if not self._drag_snapshot_ready:
-            self._drag_snapshot_timer.start(0)
+            # Even with no scroll range, folded folders can hide hundreds of
+            # pending resizes. Start measuring idle time after show() returns.
+            QTimer.singleShot(0, self, self._schedule_drag_snapshot)
 
     def hideEvent(self, event) -> None:
         self._drag_snapshot_timer.stop()
+        self._drag_snapshot_tick = None
         self._hover_sync_timer.stop()
         self._set_pointer_hover(None)
         super().hideEvent(event)
@@ -803,6 +876,7 @@ class Sidebar(QFrame):
     def set_select_mode(self, enabled: bool) -> None:
         return self.selection_control.set_select_mode(enabled)
 
+    @Slot()
     def _update_batch_label(self) -> None:
         return self.selection_control.update_batch_label()
 
@@ -830,11 +904,16 @@ class Sidebar(QFrame):
         return self.selection_control.move_sort_selection(room_id, to_front)
 
     # ---- 列表维护 ----
+    @Slot(dict)
+    def _open_follow_room(self, room: dict) -> None:
+        self.items_control.open_room(room)
+
     def select_room(self, room: dict) -> None:
         return self.items_control.select_room(room)
 
-    def _append_item(self, room: dict) -> NavItem:
-        return self.items_control.append_item(room, item_type=NavItem)
+    def _append_item(self, room: dict, *, platform_icons=None, banner_files=None) -> NavItem:
+        return self.items_control.append_item(room, item_type=NavItem, platform_icons=platform_icons,
+                                              banner_files=banner_files)
 
     def add_room(self, room: dict) -> bool:
         return self.items_control.add_room(room)
@@ -945,6 +1024,7 @@ class Sidebar(QFrame):
     def _play_live_alerts_now(items: list) -> None:
         return SidebarItems.play_live_alerts_now(items)
 
+    @Slot(dict)
     def toggle_pin(self, room: dict) -> None:
         return self.sort_control.toggle_pin(room)
 

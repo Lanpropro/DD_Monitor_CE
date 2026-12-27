@@ -1,5 +1,6 @@
 """Recording source, session state and completed segment bookkeeping."""
 from __future__ import annotations
+import math
 import subprocess
 import time
 import uuid
@@ -7,6 +8,45 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+
+@dataclass(eq=False)
+class SaveTask:
+    """One output, including the transition from a live session to its final export."""
+    room: dict
+    full: bool = True
+    path: Path | None = None
+    size: int = 0
+    started: float = 0
+    result: bool | None = None
+    _written: int = 0
+    _changed: float = 0
+
+    def start(self, path, size):
+        self.path = path
+        self.size = size
+        self.started = time.monotonic()
+
+    @property
+    def percent(self):
+        # The last sampled byte count is only an estimate until remuxing finishes.
+        return min(99, self._written * 100 // self.size) if self.size else 0
+
+    def remaining(self, now):
+        # Remuxing copies streams. Container overhead and faststart can change
+        # the final size, so only the exporter can mark the job complete.
+        if not self.path or self.result is not None or now - self.started < 1:
+            return None
+        try:
+            written = self.path.stat().st_size
+        except OSError:
+            return None
+        if written != self._written:
+            self._written = written
+            self._changed = now
+        if not 0 < written < self.size or now - self._changed > 4:
+            return None
+        return math.ceil((self.size - written) * (now - self.started) / written)
 
 
 @dataclass(eq=False)
@@ -33,6 +73,7 @@ class _Session:
         self.session_id = uuid.uuid4().hex
         self.created_at = time.time()
         self.room = dict(tile.room)
+        self.save_task = SaveTask(self.room, recording)
         self.settings = dict(settings)
         self.recording = recording
         self.folder = folder
@@ -51,8 +92,13 @@ class _Session:
         self.chunk = 0
         self.stopping = False
         self.stop_deadline = None
+        self.tail_check = None
         self.stopped_on_offline = False
         self.save_cache_on_stop = False
+        self.manual_replay = False
+        self.replay_disabled = False
+        self.return_to_cache = False
+        self.save_on_seal = False
         self.next_url = ""
         self.next_headers: dict = {}
         self.next_video_codec: str | None = None
@@ -116,19 +162,19 @@ class _Session:
     def review_parts(self):
         return list(dict.fromkeys(self.replay_parts + self.finished_parts()))
 
+    def active_parts(self) -> list[Path]:
+        if self.active_pattern is None:
+            return []
+        return sorted(self.active_pattern.parent.glob(self.active_pattern.name.replace("%05d", "*")))
+
     def finished_parts(self) -> list[Path]:
-        result = list(self.parts)
-        if self.active_pattern is not None:
-            current = sorted(self.active_pattern.parent.glob(
-                self.active_pattern.name.replace("%05d", "*")))
-            # 最后一个分段仍可能在写，不能交给 concat/回放。
-            result.extend(current[:-1] if self.process and self.process.poll() is None
-                          else current)
+        current = self.active_parts()
+        # 异常退出的尾段在校验完成前也不能交给回放。
+        result = self.parts + (current[:-1] if self.process and self.process.poll() != 0 else current)
         return [path for path in result if path.exists() and path.stat().st_size > 0]
 
     def close_chunk(self) -> None:
-        if self.active_pattern is not None:
-            self.parts.extend(sorted(self.active_pattern.parent.glob(
-                self.active_pattern.name.replace("%05d", "*"))))
-            self.active_pattern = None
+        self.parts.extend(self.active_parts())
+        self.active_pattern = None
         self.process = None
+        self.stop_deadline = None

@@ -58,7 +58,10 @@ DEFAULT_SETTINGS = {
     "settings_wheel_speed": 1,
     "tile_context_menu": None,
     "screenshot_dir": "",
+    "screenshot_clipboard": False,
+    "screenshot_save_file": True,
     "tray_context_menu": None,
+    "input_context_menu": None,
     "tray_preview_audio": False,
     "native_crash_dump": False,
     "close_behavior": "ask",  # 首次关闭时选择，可记住隐藏到托盘或退出。
@@ -166,9 +169,10 @@ DEFAULT_SETTINGS = {
     #:   3) 结束录制时不再顺手存一份回放。
     #: 录制本身不受影响，照常写完整文件。
     "recording_replay_enabled": True,
+    "recording_replay_save_on_stop": True,
     #: 即时回放缓存的启动方式：手动开启或随直播自动开启，录制均提供回放。
     #:   "all"      —— 所有播放中的格子都开缓存，随时都能回放。
-    #:   "recorded" —— 手动开启（默认）：右键可独立开启缓存，录制时自动提供回放。
+    #:   "recorded" —— 手动开启（默认）：控制栏或右键可独立开启缓存，录制时自动提供回放。
     #:                 手动开启直接取当前画质；录制与回放共用分段。
     #: 缓存是**临时**的：没点「保存」的话，这一格停播/下播/关软件时就把分段清掉，
     #: 不会在保存目录里留下垃圾。
@@ -201,6 +205,7 @@ DEFAULT_SETTINGS = {
     "danmaku_block_words": [],  # 屏蔽词：弹幕里包含这些词就不显示
     "danmaku_blocked_users": [],  # 本体统一屏蔽：{platform, uid, uname}，无ID时按昵称匹配
     "bili_danmaku_levels": {},
+    "bili_danmaku_focus": {},
     "video_danmaku_size": 28,
     "video_danmaku_speed": 100,
     "video_danmaku_opacity": 80,

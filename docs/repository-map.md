@@ -69,6 +69,8 @@
 - `tools/diagnostics/OnDemand.cs`
 - `tools/diagnostics/Program.cs`
 - `tools/diagnostics/README.md`
+- `tools/diagnostics/StartupProbe.cs`
+- `tools/diagnostics/StartupProbe.md`
 - `tools/diagnostics/DDMonitorCE-check.cmd`
 - `tools/host_mcp/README.md`
 - `tools/host_mcp/server.py`
@@ -222,6 +224,7 @@
 - `dev/selfcheck_danmaku_motion_diagnostics.py`
 - `dev/diagnose_wall_replacement.py`
 - `dev/diagnose_window_resize.py`
+- `dev/diagnose_youtube_login.py`
 - `dev/selfcheck_room_placement.py`
 - `dev/selfcheck_pending_room_follow.py`
 - `dev/selfcheck_room_placement_native.py`
@@ -412,6 +415,7 @@
 - `dev/selfcheck_startup.py`
 - `dev/selfcheck_startup_danmaku.py`
 - `dev/selfcheck_startup_requests.py`
+- `ddm/startup_timing.py`：启动阶段、主线程 CPU 与有界慢阶段采样。
 - `dev/selfcheck_startup_windows.py`
 - `dev/selfcheck_startup_scroll_diagnostics.py`
 - `dev/selfcheck_startup_wmi.py`
@@ -428,10 +432,59 @@
 - `dev/check_motion_lab.cjs`
 - `dev/selfcheck_ui_motion.py`
 - `dev/control_library/__init__.py`
+- `dev/control_library/bewly_buttons.py`
+- `dev/control_library/bewly_cards.py`
+- `dev/control_library/bewly_catalog.py`
+- `dev/control_library/bewly_dates.py`
+- `dev/control_library/bewly_dock.py`
+- `dev/control_library/bewly_editor.py`
+- `dev/control_library/bewly_feeds.py`
+- `dev/control_library/bewly_icons.py`
+- `dev/control_library/bewly_icons/APACHE-2.0.txt`
+- `dev/control_library/bewly_icons/MIT-Tabler.txt`
+- `dev/control_library/bewly_icons/NOTICE.md`
+- `dev/control_library/bewly_icons/channels.json`
+- `dev/control_library/bewly_icons/mingcute.json`
+- `dev/control_library/bewly_icons/solar.json`
+- `dev/control_library/bewly_icons/tabler.json`
+- `dev/control_library/bewly_images.py`
+- `dev/control_library/bewly_inputs.py`
+- `dev/control_library/bewly_layout.py`
+- `dev/control_library/bewly_lists.py`
+- `dev/control_library/bewly_loudness.py`
+- `dev/control_library/bewly_media.py`
+- `dev/control_library/bewly_motion.py`
+- `dev/control_library/bewly_navigation.py`
+- `dev/control_library/bewly_panels.py`
+- `dev/control_library/bewly_parts.py`
+- `dev/control_library/bewly_player.py`
+- `dev/control_library/bewly_rules.py`
+- `dev/control_library/bewly_search.py`
+- `dev/control_library/bewly_surfaces.py`
+- `dev/control_library/bewly_viewer.py`
+- `dev/control_library/capture_entry.py`
 - `dev/control_library/controls.py`
 - `dev/control_library/gallery.py`
+- `dev/control_library/icon_library.py`
 - `dev/control_library/index.py`
+- `dev/control_library/lucide/LICENSE`
+- `dev/control_library/lucide/history.svg`
+- `dev/control_library/lucide/maximize.svg`
+- `dev/control_library/lucide/message-square-off.svg`
+- `dev/control_library/lucide/message-square-text.svg`
+- `dev/control_library/lucide/minimize.svg`
+- `dev/control_library/lucide/pause.svg`
+- `dev/control_library/lucide/play.svg`
+- `dev/control_library/lucide/refresh-cw.svg`
+- `dev/control_library/lucide/scissors.svg`
+- `dev/control_library/lucide/settings.svg`
+- `dev/control_library/lucide/volume-1.svg`
+- `dev/control_library/lucide/volume-2.svg`
+- `dev/control_library/lucide/volume-x.svg`
+- `dev/control_library/lucide/x.svg`
+- `dev/control_library/lucide_bar.py`
 - `dev/control_library/surfaces.py`
+- `dev/control_library/text_buttons.py`
 - `dev/selfcheck_control_library.py`
 - `dev/selfcheck_motion_lab.py`
 - `dev/motion_lab/__init__.py`
@@ -515,6 +568,7 @@
 - `docs/development/testing.md`
 - `docs/development/douyu-diagnostics.md`
 - `docs/development/responsiveness-capture.md`
+- `docs/development/startup-115-agent.md`
 - `docs/development/windows-installer.md`
 - `docs/development/workspace-maintenance.md`
 
@@ -535,6 +589,8 @@
 - `dev/benchmarks/obs_danmaku/capture.cpp`
 - `dev/build_danmaku_composition.cmd`
 - `tools/danmaku_composition/layer.cpp`
+- `dev/build_danmaku_pacing.cmd`
+- `tools/danmaku_composition/pacing.cpp`
 - `dev/benchmarks/obs_danmaku/load.py`
 - `dev/benchmarks/obs_danmaku/probe.py`
 
@@ -550,6 +606,7 @@
 - `dev/build_windows_version.py`
 - `dev/fetch_mpv.py`
 - `dev/probe_danmaku_live.py`
+- `dev/pyi_hooks/hook-streamlink.compat.py`
 - `dev/pyi_rth_pyside6_paths.py`
 - `dev/repro_d3d_quality.py`
 - `dev/repro_tile_lifecycle.py`
@@ -613,7 +670,9 @@
 - `docs/releases/RELEASE-v1.1.3.md`
 - `docs/releases/RELEASE-v1.1.4.md`
 - `docs/releases/RELEASE-v1.1.5.md`
+- `docs/releases/RELEASE-v1.1.6.md`
 - `docs/releases/next-notes.md`
+- `docs/releases/next-review.md`
 
 ### 资源与发布辅助工具
 
@@ -648,6 +707,11 @@
 - `docs/README.md`
 - `docs/features/README.md`
 - `docs/references/README.md`
+- `docs/references/bewlycat-controls-tabs.png`
+- `docs/references/bewlycat-controls.csv`
+- `docs/references/bewlycat-controls.md`
+- `docs/references/bewlycat-style-audit.csv`
+- `docs/references/bewlycat-style-audit.md`
 - `docs/references/bililive-danmaku.md`
 - `docs/references/bililive-recorder.md`
 - `docs/references/biliup-recording.md`

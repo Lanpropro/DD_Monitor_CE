@@ -1,13 +1,12 @@
 """Experimental shared Qt Quick texture layer for native video danmaku."""
 import os
 import threading
-import time
 from shiboken6 import isValid
 
 # Animator clocks must follow real time even when the driver disables VSync.
 os.environ.setdefault("QSG_USE_SIMPLE_ANIMATION_DRIVER", "1")
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRunnable, QTimer, QUrl, Qt, SIGNAL, SLOT
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QTimer, QUrl, Qt, SIGNAL, SLOT
 from PySide6.QtGui import QImage, QRegion, QSurfaceFormat
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickImageProvider, QQuickWindow
@@ -87,13 +86,6 @@ class _CommentImages(QQuickImageProvider):
     def remove_image(self, identifier):
         with self._lock:
             self.images.pop(identifier, None)
-
-
-class _RenderFence(QRunnable):
-    """A no-op whose destruction marks the render queue as drained."""
-
-    def run(self):
-        pass
 
 
 _STAGE_QML = b'''import QtQuick
@@ -225,30 +217,12 @@ class _MovingDanmakuWindow(QQuickWindow):
         self._move_epoch = 0
         self._mask_batch = 0
         self._mask_pending = False
-        self._gui_thread = threading.get_ident()
-        self._last_frame_release = 0.0
+        from .video_danmaku_composition import install_pacer
+        self._set_period = install_pacer(self)
         self._refresh_connection = None
-        self._pace_connection = None
-        self.screenChanged.connect(self._follow_screen_refresh)
-        self._follow_screen_refresh(self.screen())
-
-    def show(self):
-        super().show()
-        if self._pace_connection is None:
-            self._connect_render_pacing()
-
-    def hide(self):
-        self._disconnect_render_pacing()
-        super().hide()
-
-    def grabWindow(self):
-        paced = self._pace_connection is not None
-        self._disconnect_render_pacing()
-        try:
-            return super().grabWindow()
-        finally:
-            if paced:
-                self._connect_render_pacing()
+        if self._set_period:
+            self.screenChanged.connect(self._follow_screen_refresh)
+            self._follow_screen_refresh(self.screen())
 
     def follow_wall(self, wall, *, keep_size):
         # The wall and its transparent top-level may be on different monitors.
@@ -284,24 +258,6 @@ class _MovingDanmakuWindow(QQuickWindow):
                 return True, 1
         return super().nativeEvent(event_type, message)
 
-    def _connect_render_pacing(self):
-        self._last_frame_release = 0.0
-        self._pace_connection = self.frameSwapped.connect(self._pace_render_thread, Qt.DirectConnection)
-
-    def _disconnect_render_pacing(self):
-        if self._pace_connection is None:
-            return
-        QObject.disconnect(self._pace_connection)
-        self._pace_connection = None
-        if self.isExposed() and self.isSceneGraphInitialized():
-            # Qt deletes the job on the render thread after run() returns.
-            # Shiboken needs the GIL for that deletion, so wait until it finishes
-            # before hiding or grabbing the window from Python.
-            fence = _RenderFence()
-            self.scheduleRenderJob(fence, QQuickWindow.NoStage)
-            while isValid(fence):
-                time.sleep(.001)
-
     def _follow_screen_refresh(self, screen):
         if self._refresh_connection:
             QObject.disconnect(self._refresh_connection)
@@ -310,20 +266,7 @@ class _MovingDanmakuWindow(QQuickWindow):
         self._set_refresh_rate(screen.refreshRate() if screen else 60.0)
 
     def _set_refresh_rate(self, rate):
-        self._frame_period = 1.0 / (rate if rate >= 1.0 else 60.0)
-
-    def _pace_render_thread(self):
-        if threading.get_ident() == self._gui_thread:
-            return  # A non-threaded scene graph must never sleep on the GUI thread.
-        now = time.perf_counter()
-        frame_period = self._frame_period
-        remaining = self._last_frame_release + frame_period - now
-        # Rendering and any DXGI wait have already consumed part of the period.
-        # Leave room for jitter when native VSync is already pacing the window.
-        if remaining > frame_period * .05:
-            time.sleep(remaining)
-            now = time.perf_counter()
-        self._last_frame_release = now
+        self._set_period(round(1e9 / (rate if rate >= 1.0 else 60.0)))
 
     def setMask(self, region):
         self._base_mask = QRegion(region)
@@ -438,6 +381,7 @@ class QuickDanmakuLayer(QObject):
         QObject.connect(self._empty_hide, SIGNAL("timeout()"), self.window, SLOT("hide()"))
         surface_format = QSurfaceFormat()
         surface_format.setAlphaBufferSize(8)
+        surface_format.setSwapInterval(1)
         self.window.setFormat(surface_format)
         self.window.setFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
                              Qt.WindowType.WindowTransparentForInput |

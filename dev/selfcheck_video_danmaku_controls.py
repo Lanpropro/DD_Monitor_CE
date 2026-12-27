@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 os.environ["DDM_NO_SAVE"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QImage, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
 from ddm import config, theme
@@ -43,6 +43,32 @@ def check_text_style(overlay):
 
 
 def check_outline(overlay):
+    class TrackPainter(QPainter):
+        calls = 0
+
+        def strokePath(self, *args):
+            TrackPainter.calls += 1
+            return super().strokePath(*args)
+
+    overlay.apply_settings(dict(config.DEFAULT_SETTINGS, video_danmaku_scale=False,
+                                video_danmaku_outline_width=4))
+    with patch('ddm.danmaku_raster.QPainter', TrackPainter):
+        overlay._render_text('滚动弹幕测试复杂中文描边', QColor('#ffffff'))
+    assert TrackPainter.calls == 0, 'Avoid stroking a whole comment as one complex vector path'
+    from ddm.danmaku_raster import CommentRaster
+    for scale in (1, 1.5, 2, 3):
+        renderer = CommentRaster(overlay._font(), 4, scale, 900, {})
+        mask = QImage(41, 41, QImage.Format_ARGB32_Premultiplied)
+        mask.setDevicePixelRatio(scale)
+        mask.fill(Qt.transparent)
+        mask.setPixelColor(20, 20, QColor('#ff77bb'))
+        renderer._expand_outline(mask)
+        radius = round(4 * scale)
+        assert mask.pixelColor(20 + radius, 20) == QColor(Qt.black)
+        assert mask.pixelColor(20 + radius + 1, 20).alpha() == 0
+        assert mask.pixelColor(20, 20 - radius) == QColor(Qt.black)
+        assert mask.pixelColor(20 - radius, 20 - radius).alpha() == 0
+
     emote = QPixmap(24, 24)
     emote.fill(QColor("#28d17c"))
     url = "https://example.invalid/outline-emote.png"
@@ -110,7 +136,9 @@ def check_text(app):
         comment.x = 80
         before = progress(overlay, comment)
         image_key = comment.image.cacheKey()
-        overlay.apply_settings(dict(overlay.settings, video_danmaku_opacity=25))
+        with patch.object(overlay, '_prune_lanes', wraps=overlay._prune_lanes) as prune:
+            overlay.apply_settings(dict(overlay.settings, video_danmaku_opacity=25))
+            prune.assert_not_called()
         assert overlay.comments == [comment] and comment.image.cacheKey() == image_key
         assert abs(progress(overlay, comment) - before) < 1e-6
         speed = comment.speed
@@ -164,14 +192,18 @@ def check_controls(app):
             slider.setFocus()
             QTest.keyClick(slider, Qt.Key_Right)
             assert window.settings["video_danmaku_size"] == config.DEFAULT_SETTINGS["video_danmaku_size"] + 1
-            for key, value in (("video_danmaku_area", 25), ("video_danmaku_opacity", 45),
-                               ("video_danmaku_speed", 150)):
-                menu.controls[key].setValue(value)
-                assert window.settings[key] == value
-                assert second.video_danmaku.settings[key] == value
-                assert second.danmaku_settings_menu.controls[key].value() == value
-                assert window.current_state()['settings'][key] == value
-            first.video_danmaku.superChatSettingsChanged.emit({'super_chat_position': [0.0, 1.0]})
+            with patch.object(window, 'apply_danmaku_settings', wraps=window.apply_danmaku_settings) as refresh:
+                for key, value in (("video_danmaku_area", 25), ("video_danmaku_opacity", 45),
+                                   ("video_danmaku_speed", 150), ("video_danmaku_size", 28),
+                                   ("video_danmaku_outline_width", 2), ("video_danmaku_outline_width", 0)):
+                    menu.controls[key].setValue(value)
+                    assert window.settings[key] == overlay.settings[key] == value
+                    assert second.video_danmaku.settings[key] == value
+                    assert second.danmaku_settings_menu.controls[key].value() == value
+                    assert window.current_state()['settings'][key] == value
+                refresh.assert_not_called()
+                first.video_danmaku.superChatSettingsChanged.emit({'super_chat_position': [0.0, 1.0]})
+                refresh.assert_called_once_with()
             assert window.current_state()['settings']['super_chat_position'] == [0.0, 1.0]
             assert second.video_danmaku.settings['super_chat_position'] == [0.0, 1.0]
             assert not any(key.startswith('super_chat_') for key in menu.controls)
@@ -203,7 +235,51 @@ def check_controls(app):
             assert not menu.isVisible()
             QTest.mouseClick(first.danmaku_settings_button, Qt.LeftButton)
             assert menu.labels["video_danmaku_opacity"].text() == "45%"
+            # Dragging updates the whole wall, even when another tile owns the menu.
+            for key, values in (('video_danmaku_size', (30, 42, 34)), ('video_danmaku_outline_width', (2, 5, 3))):
+                slider = menu.controls[key]
+                slider.setSliderDown(True)
+                visible_height = second.video_danmaku.lane_height()
+                with patch.object(overlay, '_render_content', wraps=overlay._render_content) as paint, \
+                        patch.object(second.video_danmaku, '_render_content',
+                                     wraps=second.video_danmaku._render_content) as peer_paint:
+                    for value in values:
+                        with patch.object(overlay, '_apply_layered') as layer, \
+                                patch.object(overlay, '_resize_comments') as resize:
+                            slider.setValue(value)
+                            layer.assert_not_called()
+                            resize.assert_not_called()
+                        for video in (overlay, second.video_danmaku):
+                            assert video._comment_resize_timer.interval() > 0, f'Coalesce {key} on all tiles'
+                            video._queue_comment_raster()  # A late image callback must not force a repaint.
+                            assert video._comment_raster_job is None
+                        app.processEvents()
+                    if key == 'video_danmaku_outline_width':
+                        peer = second.video_danmaku
+                        peer.set_paused(False)
+                        assert peer.lane_height() == visible_height, 'New messages must use the visible lanes'
+                        assert peer.add_event({'text': '拖动期间进场'})
+                        assert peer._comment_resize_timer.isActive() and peer._comment_resize_timer.interval() > 0
+                        assert [row[2] for row in peer._comment_raster_job.rows] == ['拖动期间进场']
+                        wait_comment_raster(app, peer)
+                        peer.set_paused(True)
+                        assert len(peer.comments) == 2 and peer.lane_height() != visible_height
+                    for video in (overlay, second.video_danmaku):
+                        wait_comment_raster(app, video)
+                        for item in video.comments:
+                            assert item.raster_key == video._comment_renderer().key(
+                                item.text, item.color, item.runs, item.self_sent)
+                    slider.setSliderDown(False)
+                    paint.assert_not_called()
+                    peer_paint.assert_not_called()
             menu.hide()
+            for tile in (first, second):
+                video = tile.video_danmaku
+                wait_comment_raster(app, video)
+                item = video.comments[0]
+                assert item.image.toImage() == video._render_content(
+                    item.text, item.color, item.runs, item.self_sent).toImage()
+            assert abs(progress(overlay, comment) - before) < 1e-6
             with patch.object(window, "open_settings") as advanced:
                 menu.actions()[-1].trigger()
                 advanced.assert_called_once_with("danmaku")
@@ -227,7 +303,7 @@ def check_controls(app):
             app.processEvents()
             assert overlay.comments == [comment] and abs(progress(overlay, comment) - before) < 1e-6
         finally:
-            window.close()
+            window._tray.request_exit()
     # 最窄格子保留输入空间，观看设置可从右键菜单打开；宽格保留齿轮。
     tile = Tile({"room_id": "1", "live": True})
     tile.show()
@@ -248,7 +324,8 @@ def check_controls(app):
                 action = next((a for a in menu.actions() if a.text() == "弹幕观看设置…"), None)
                 assert action is not None, "窄格隐藏齿轮后仍需可用的观看设置入口"
                 action.trigger()
-                app.processEvents()
+                # The menu action posts a zero timer. Let native popup events settle.
+                QTest.qWait(20)
                 assert tile.danmaku_settings_menu.isVisible()
                 assert tile.danmaku_settings_menu.controls["video_danmaku_size"].isEnabled()
                 tile.danmaku_settings_menu.hide()
@@ -416,6 +493,8 @@ def check_native_transparent_top_controls(app, *, fullscreen=False):
                                                 tint_point, layer_point, tint_alpha, button_alpha)
     finally:
         overlay._quick_layer = overlay._quick_group = None
+        # Disconnect render pacing before Qt waits for its render thread.
+        layer.window.hide()
         layer.window.close()
         owner.close()
     print(f'PASS: native top buttons stay above live Quick pixels (fullscreen={fullscreen})')
@@ -437,7 +516,7 @@ def check_outline_migration(app):
                 assert saved["video_danmaku_outline_width"] == expected, (settings, saved)
                 assert "video_danmaku_outline" not in saved
             finally:
-                window.close()
+                window._tray.request_exit()
                 app.processEvents()
     print("PASS: outline settings migrate the legacy toggle and preserve zero on reload")
 
@@ -468,6 +547,11 @@ def check_independent_settings(app):
             comment = overlay.comments[0]
             comment.x = 80
             before = progress(overlay, comment)
+            with patch.object(window, 'apply_danmaku_settings', wraps=window.apply_danmaku_settings) as refresh:
+                menu.controls['video_danmaku_area'].setValue(65)
+                assert overlay.settings['video_danmaku_area'] == 65
+                assert second.video_danmaku.settings['video_danmaku_area'] == initial['video_danmaku_area']
+                refresh.assert_not_called()
             local = dict(video_danmaku_size=42, video_danmaku_speed=170,
                          video_danmaku_opacity=33, video_danmaku_area=70,
                          video_danmaku_outline_width=3, video_danmaku_scale=False,
@@ -550,7 +634,7 @@ def check_independent_settings(app):
             assert second.video_danmaku_overrides['video_danmaku_size'] == 24
             assert window._save_timer.isActive()
         finally:
-            window.close()
+            window._tray.request_exit()
         sidebar, wall = config.build_rooms(saved)
         reloaded = MainWindow(sidebar, wall, layout_id='2x2', state=saved)
         try:
@@ -564,7 +648,7 @@ def check_independent_settings(app):
             assert config.video_danmaku_overrides({'super_chat_scale': 999}) == {
                 k: config.DEFAULT_SETTINGS[k] for k in config.VIDEO_DANMAKU_SETTING_KEYS}
         finally:
-            reloaded.close()
+            reloaded._tray.request_exit()
     print('PASS: per-slot rolling settings, global isolation, SC scope, fullscreen, swap, empty and reload')
 
 

@@ -6,7 +6,7 @@
   3. 右键可独立开启/停止回放缓存，录制时自动提供回放；
   4. 适用范围（所有格子 / 只跟着录制走）放在**设置 → 录制**里；
   5. 即时回放要有**总开关**，关掉就彻底不开缓存（`recording_replay_enabled`）；
-  6. 录制也要有**总开关**，关掉就不起新录制、按钮收起、在录的正常收尾
+  6. 录制也要有**总开关**，关掉就不起新录制、保留可用的即时回放入口、在录的正常收尾
      （`recording_enabled`）。
 
 清理那条由 `RecordingManager._finalize()` 负责：非录制的会话走 `_discard_cache()`，
@@ -42,6 +42,9 @@ class FakeSession:
     started_at = 0
     room_id = ""
     manual_replay = False
+    replay_disabled = False
+    save_on_seal = False
+    process = None
 
     def __init__(self, recording: bool):
         self.recording = recording
@@ -66,7 +69,10 @@ class FakeRecorder:
 
     def start(self, tile, *, recording):
         self.started.append((str(tile.room.get("room_id")), recording))
-        self.sessions[tile] = FakeSession(recording)
+        if tile in self.sessions:
+            self.sessions[tile].recording |= recording
+        else:
+            self.sessions[tile] = FakeSession(recording)
         return True
 
     def stop(self, tile, *, save_cache=False):
@@ -137,6 +143,21 @@ def main() -> None:
         window._sync_replay_scope()                # noqa: SLF001
         print(f"  默认范围下开的格子={recorder.started}（该是空）")
         assert recorder.started == [], "「只跟着录制走」不该给没录制的格子开缓存"
+
+        # Main-wall profiles bypass the automatic tile quota but respect the master switch.
+        window.settings['recording_replay_max_tiles'] = 1
+        window.settings['streamer_defaults'] = {
+            str(t.room['room_id']): dict(monitor_live=True, auto_cache='instant', instant_minutes=8)
+            for t in live_tiles[1:]}
+        window._sync_replay_scope()
+        assert set(recorder.sessions) == set(live_tiles[1:])
+        assert all(s.settings['recording_replay_minutes'] == 8 for s in recorder.sessions.values())
+        window.settings['recording_replay_enabled'] = False
+        window._sync_replay_scope()
+        assert not recorder.sessions
+        window.settings.update(recording_replay_enabled=True, recording_replay_max_tiles=3, streamer_defaults={})
+        recorder.started.clear()
+        recorder.stopped.clear()
 
         print("\n=== 1b. 范围设成「所有格子」：在播格子自动开缓存 ===")
         window.settings["recording_replay_scope"] = "all"
@@ -241,9 +262,14 @@ def main() -> None:
         assert recorder.sessions[plain].recording, "缓存可直接转为完整录制"
         texts = menu_texts(window, plain)
         assert any("保存最近约" in text for text in texts)
-        assert not any("停止即时回放缓存" in text for text in texts), "不能通过停止缓存中断录制"
+        assert any("停止即时回放缓存" in text for text in texts), "应允许在录制期间单独停止缓存"
         window._stop_replay(plain)
         assert recorder.sessions[plain].recording
+        assert recorder.sessions[plain].replay_disabled
+        assert plain in window._replay_suppressed
+        window._start_replay(plain)
+        assert not recorder.sessions[plain].replay_disabled
+        assert plain not in window._replay_suppressed
 
         print("\n=== 4. 范围设置进了「设置 → 录制」页 ===")
         page = RecordingSettingsPage(dict(settings))
@@ -303,6 +329,11 @@ def main() -> None:
         assert exported == [False, True], \
             f"结束录制要导两份：先即时回放（full=False）再完整录制（full=True），实际 {exported}"
 
+        with patch.object(RecordingManager, '_export') as export:
+            manager.settings['recording_replay_save_on_stop'] = False
+            manager._finalize(record_session)
+            assert export.call_count == 1 and export.call_args.kwargs['full']
+            manager.settings['recording_replay_save_on_stop'] = True
         print("\n=== 6. 结束录制时会额外存一份「最近 N 分钟」 ===")
         manager2 = RecordingManager(dict(settings), None)
         exported2: list = []
@@ -504,8 +535,8 @@ def main() -> None:
               f"格式可编辑={page2.format.isEnabled()} "
               f"锁定原画可编辑={page2.lock_quality.isEnabled()} "
               f"即时回放范围可编辑={page2.replay_scope.isEnabled()}")
-        assert not page2.directory.isEnabled(), "录制总开关关掉时保存目录该置灰"
-        assert not page2.browse.isEnabled(), "「浏览…」按钮要一起置灰"
+        assert page2.directory.isEnabled(), "回放也需要保存目录"
+        assert page2.browse.isEnabled()
         assert not page2.format.isEnabled(), "输出格式该置灰"
         assert not page2.lock_quality.isEnabled(), "「锁定原画」也是录制参数"
         assert page2.replay_scope.isEnabled(), "即时回放是另一个开关，不该被连累"
@@ -513,7 +544,7 @@ def main() -> None:
         assert page2.directory.isEnabled() and page2.browse.isEnabled(), \
             "总开关打开时录制参数该恢复可编辑"
 
-        # 窗口层：按钮收起、菜单里没有录制项、在录的会话被停掉
+        # 窗口层：仅启用回放时保留按钮，菜单里没有录制项，在录的会话正常结束。
         window.settings["recording_enabled"] = False
         window.settings["recording_replay_enabled"] = True
         window.settings["recording_replay_scope"] = "recorded"
@@ -526,9 +557,12 @@ def main() -> None:
         print(f"  关掉录制时停掉的={recorder.stopped}（只该有在录那格）")
         assert recorder.stopped == [str(drop_tile.room.get("room_id"))], \
             f"只该停掉正在录制的会话（纯缓存的留着），实际 {recorder.stopped}"
-        print(f"  「● 录制」按钮可见={drop_tile.recording_button.isVisible()}（该 False）")
-        assert not drop_tile.recording_button.isVisible(), \
-            "录制总开关关掉时该收起「● 录制」按钮"
+        assert drop_tile.recording_button.isVisible(), "仅开启回放时应保留单击入口"
+        window.settings["recording_replay_enabled"] = False
+        window._sync_recording_switch()
+        assert not drop_tile.recording_button.isVisible(), "两项关闭后隐藏入口"
+        window.settings["recording_replay_enabled"] = True
+        window._sync_recording_switch()
         texts = menu_texts(window, drop_tile)
         print(f"  关掉录制后的右键菜单={texts}")
         assert not any("录制这一路" in text for text in texts), \
@@ -561,6 +595,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-    sys.stdout.flush()
-    sys.stderr.flush()
-    os._exit(0)
+    QApplication.instance().shutdown()

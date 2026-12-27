@@ -151,7 +151,8 @@ def main():
                     relay.stop()
                 future.result(timeout=3)
             deadline = time.monotonic() + 2
-            while relay._responses and time.monotonic() < deadline:
+            # The server closes idle sessions separately from the last response.
+            while (relay._responses or relay._idle_sessions or len(closed) < len(sessions)) and time.monotonic() < deadline:
                 time.sleep(.01)
             assert not relay._responses and not relay._idle_sessions
             assert {id(session) for session in sessions} == closed

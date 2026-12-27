@@ -4,22 +4,26 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QRectF, QTimer
-from PySide6.QtGui import QFont, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QVBoxLayout, QWidget)
 
 from ddm import config, theme
 from ddm.settings_layout import SettingsSection
-from ddm.ui import (ActionButton, AnimatedMenu, BarIconButton, DisclosureButton, ElidedLabel,
-                    FontSelectControl, NavigationButton, RoomStrip, ScaleCurveControl,
-                    SettingsProgressBar, SettingsStack, SidebarToggleButton, page_header)
+from ddm.ui import (ActionButton, AnimatedMenu, DisclosureButton, ElidedLabel,
+                    NavigationButton, RoomStrip,
+                    SettingsProgressBar, SettingsStack, page_header)
 from .index import SCENES
-from .surfaces import surface
+from .surfaces import ROOM, Tile, surface
 
 
-def strip(*controls):
+def strip(*controls, name=None, spacing=None):
     frame = QFrame()
+    if name:
+        frame.setObjectName(name)
     box = QHBoxLayout(frame)
+    if spacing is not None:
+        box.setSpacing(spacing)
     box.setContentsMargins(0, 0, 0, 0)
     for control in controls:
         box.addWidget(control)
@@ -54,65 +58,94 @@ def settings(key):
 
 
 def tile(key):
-    from ddm.playback_controls import (DanmakuSettingsButton, DanmakuToggleButton, PauseButton,
-        RecordingButton, RefreshButton, TileButton, VolumeButton, VolumeSlider)
-    # Never connect these buttons to a real player or recorder.
+    # The isolated tile owns state and geometry. No player or recorder is attached.
+    owner = Tile(dict(ROOM, muted=False, volume=40, quality=10000))
+    owner.resize(680, 360)
+    owner._layout_areas()
+    owner._layout_controls()
+    top = key in ('quality', 'close', 'reconnect')
+    items = {
+        'pause': [owner.pause_button],
+        'volume': [owner.volume_button, owner.volume_slider, owner.volume_label],
+        'danmaku': [owner.danmaku_button, owner.danmaku_settings_button],
+        'record': [owner.recording_button],
+        'fullscreen': [owner.fullscreen_button],
+        'quality': [owner.quality_button],
+        'reconnect': [owner.reload_button],
+        'close': [owner.close_button],
+    }[key]
+    button = items[0]
     if key == 'pause':
-        button = PauseButton()
         button.clicked.connect(lambda: button.set_paused(not button.paused))
-        items = [button]
     elif key == 'volume':
-        speaker = VolumeButton(size=26)
-        slider = VolumeSlider(fixed_width=False)
-        slider.setRange(0, 100)
-        slider.setFixedWidth(86)
-        value = QLabel()
-        value.setObjectName('TileTitle')
-        speaker.setCheckable(True)
-        def sync():
-            speaker.set_state(speaker.isChecked(), slider.value())
-            value.setText(str(slider.value()))
-        slider.valueChanged.connect(sync)
-        speaker.clicked.connect(sync)
-        slider.setValue(40)
-        items = [speaker, slider, value]
+        button.clicked.disconnect(owner._volume_clicked)
+        button.clicked.connect(lambda: owner.set_muted(not owner.muted))
     elif key == 'danmaku':
-        button = DanmakuToggleButton('弹')
-        button.setObjectName('TileToggle')
-        button.setFixedSize(34, 26)
+        owner.danmaku_settings_button.clicked.disconnect()
+    elif key == 'record':
         button.setCheckable(True)
-        button.setChecked(True)
-        items = [button, DanmakuSettingsButton()]
+        button.toggled.connect(lambda checked: owner.set_recording_state('record' if checked else ''))
+    elif key == 'quality':
+        button.clicked.disconnect(owner._open_quality_menu)
+    elif key == 'close':
+        button.clicked.disconnect(owner.controls_control.close_from_button)
     elif key == 'reconnect':
-        button = RefreshButton(object_name='TileCtrl')
+        button.clicked.disconnect()
         def refresh():
             button.set_refreshing(True)
             QTimer.singleShot(1000, button, lambda: button.set_refreshing(False))
         button.clicked.connect(refresh)
-        items = [button]
+    frame = strip(*items, name='TileControls' if top else 'TileBottom',
+                  spacing=6 if top else owner.bottom.layout().spacing())
+    frame.layout().setContentsMargins(owner.bottom.layout().contentsMargins())
+    if top:
+        # The tile positions the top buttons absolutely on every resize.
+        owner.deleteLater()
     else:
-        text = {'record':'● 录制', 'fullscreen':'⛶', 'quality':'原画', 'close':'×'}[key]
-        button = RecordingButton(text) if key == 'record' else TileButton(text)
-        button.setObjectName('TileCtrl')
-        button.setFixedSize({'record':64,'fullscreen':28,'quality':64,'close':theme.TILE_CONTROL_HEIGHT}[key],
-                            theme.TILE_CONTROL_HEIGHT if key in ('quality','close') else 26)
-        if key == 'record':
-            button.setCheckable(True)
-            def record(checked):
-                button.setProperty('recording', checked)
-                button.setText('■ 停止' if checked else '● 录制')
-                button.style().unpolish(button)
-                button.style().polish(button)
-            button.toggled.connect(record)
-        items = [button]
-    for item in items:
-        if isinstance(item, TileButton):
-            item.setProperty('tileButton', True)
-    frame = strip(*items)
-    frame.setObjectName('TileControls' if key in ('quality','close','reconnect') else 'TileBottom')
-    frame.setProperty('sourceClass', type(items[0]).__name__)
-    frame.layout().setContentsMargins(10, 5, 10, 5)
+        frame._gallery_owner = owner
+    frame.setProperty('sourceClass', type(button).__name__)
     return frame
+
+
+def sidebar(key):
+    from ddm.sidebar_widgets import Sidebar
+    owner = Sidebar([])
+    nav = owner.navigation
+    if key == 'sidebar-menu':
+        # Use the native menu builder without opening a desktop popup.
+        class PreviewMenu(AnimatedMenu):
+            def popup(self, *args):
+                self.ensurePolished()
+
+        nav._menu = lambda button: PreviewMenu(owner)
+        nav.open_manage_menu()
+        menu = nav.menu
+        size = menu.sizeHint()
+        return surface(menu, width=size.width(), height=size.height())
+    if key == 'sidebar-filter':
+        group = QButtonGroup()
+        for button in (nav.all_button, nav.live_button):
+            button.clicked.disconnect()
+            group.addButton(button)
+        sample = strip(nav.all_button, nav.live_button, spacing=nav.filters.layout().spacing())
+        group.setParent(sample)
+    elif key == 'sidebar-multi':
+        sample = owner.batch_button
+        sample.clicked.disconnect()
+    elif key == 'sidebar-toggle':
+        sample = owner.toggle_button
+        sample.clicked.disconnect()
+        sample.ensurePolished()
+        sample.setProperty('gallerySize', nav.manage_button.size())
+        sample.clicked.connect(lambda: sample.set_orientation(False, not sample.collapsed))
+    else:
+        sample = owner.search
+        sample.textChanged.disconnect(owner.apply_filter)
+        margins = owner._column.layout().contentsMargins()
+        sample.setFixedWidth(theme.SIDEBAR_WIDTH - margins.left() - margins.right())
+    sample.setParent(None)
+    sample._gallery_owner = owner
+    return sample
 
 
 def extra(key):
@@ -126,7 +159,7 @@ def extra(key):
         return button
     if key == 'update-progress':
         bar = SettingsProgressBar()
-        bar.setFixedWidth(244)
+        bar.setFixedWidth(410)
         bar.setValue(64)
         return bar
     if key == 'plugin-disclosure':
@@ -134,90 +167,92 @@ def extra(key):
         button.setText('详情')
         button.setObjectName('PluginDetailsButton')
         return button
-    if key == 'danmaku-font':
-        font = FontSelectControl()
-        font.setCurrentFont(QFont('Microsoft YaHei UI'))
-        return font
+    if key in ('danmaku-font', 'scale-curve'):
+        from ddm.settings_danmaku import DanmakuSettingsPage
+        page = DanmakuSettingsPage(deepcopy(config.DEFAULT_SETTINGS))
+        if key == 'danmaku-font':
+            sample = page.font_box
+        else:
+            sample = page.sections.section('danmaku_curve')
+            sample.setFixedWidth(792)
+        sample.setParent(None)
+        sample._gallery_owner = page
+        return sample
     if key == 'danmaku-color':
         from ddm.video_danmaku_settings import VideoDanmakuSettings
         menu = VideoDanmakuSettings()
         menu.apply_settings(deepcopy(config.DEFAULT_SETTINGS))
         return surface(menu.color_button, menu, width=380, height=560)
-    if key == 'scale-curve':
-        return ScaleCurveControl()
     if key == 'plugin-tabs':
         if find_spec('ddm.plugin_action_ui'):
             from ddm.plugin_action_ui import PluginNavigation, PluginActionButton
-            return PluginNavigation(PluginActionButton('装载插件'))
+            tabs = PluginNavigation(PluginActionButton('装载插件'))
+            tabs.setFixedWidth(720)
+            return tabs
         from ddm.ui import SegmentedControl
         return SegmentedControl([('installed','已安装'), ('store','插件商店')])
     if key == 'settings-nav':
+        from ddm.settings_categories import WindowPreferences
         from ddm.settings_navigation import SettingsNavigation
-        container = QWidget()
+        from ddm.settings_pages import SETTINGS_PAGES
+        container = QDialog()
+        container.setProperty('settingsGlassWindow', True)
         layout = QHBoxLayout(container)
-        nav = SettingsNavigation([('general','常规'),('appearance','外观')], container)
+        layout.setContentsMargins(9, 9, 9, 9)
+
+        class PreviewNavigation(SettingsNavigation):
+            # The native row delegate asks its navigation for the settings window.
+            def window(self):
+                return self.parentWidget() or super().window()
+
+        nav = PreviewNavigation(SETTINGS_PAGES, container)
+        nav.set_footer_icon(config.DEFAULT_SETTINGS.get('app_icon_style'))
         nav.search.hide()  # The real dialog puts this field in its title bar.
         layout.addWidget(nav)
         stack = SettingsStack(container)
-        for title, hint in [('常规','设置播放与声音'), ('外观','更改主题和颜色')]:
+        examples = {
+            'appearance': ('主题与颜色', ('theme', 'palette')),
+            'playback': ('编解码', ('codec', 'decoder')),
+            'streamer_defaults': ('关注与预览', ('interval', 'preview')),
+        }
+        for name, title in SETTINGS_PAGES:
+            hint, keys = examples.get(name, ('', ()))
             page = QWidget(stack)
             body = QVBoxLayout(page)
             body.addLayout(page_header(title, hint))
+            if not hint:
+                if name == 'general':
+                    body.addWidget(WindowPreferences(dict(config.DEFAULT_SETTINGS)))
+                body.addStretch()
+                stack.addWidget(page)
+                continue
             section = SettingsSection(hint)
-            for i, control in enumerate(('preview', 'initial-volume') if title == '常规' else ('theme', 'palette')):
+            for i, control in enumerate(keys):
                 section.grid.addWidget(QLabel(SCENES[control][1]), i*2, 0, 1, 2)
-                section.grid.addWidget(settings(control), i*2+1, 0, 1, 2)
+                item = settings(control)
+                item._gallery_owner.setParent(item)
+                item._gallery_owner.hide()
+                section.grid.addWidget(item, i*2+1, 0, 1, 2)
             body.addWidget(section)
             stack.addWidget(page)
         layout.addWidget(stack, 1)
         nav.nav.currentRowChanged.connect(lambda index: stack.show_page(index, True) if index >= 0 else None)
         nav.nav.setCurrentRow(0)
-        container.setMinimumSize(590, 344)
+        container.setMinimumSize(640, 752)
         container.setProperty('sourceClass', 'SettingsNavigation')
         return container
-    if key == 'sidebar-toggle':
-        toggle = SidebarToggleButton()
-        toggle.clicked.connect(lambda: toggle.set_orientation(False, not toggle.collapsed))
-        return toggle
-    if key == 'sidebar-filter':
-        group = QButtonGroup()
-        buttons = []
-        for name, title in [('filter_all','全部直播间'), ('filter_live','仅显示直播中')]:
-            button = NavigationButton(title, name)
-            group.addButton(button)
-            button.setCheckable(True)
-            button.setChecked(name == 'filter_all')
-            buttons.append(button)
-        frame = strip(*buttons)
-        group.setParent(frame)
-        return frame
-    if key == 'sidebar-multi':
-        multi = BarIconButton('多选', 'check')
-        multi.setObjectName('BarIcon')
-        multi.setProperty('sidebarCompact', True)
-        multi.set_icon_mode(True)
-        multi.setFixedSize(22, 22)
-        multi.setCheckable(True)
-        return multi
     if key == 'avatar-strip':
         avatars = RoomStrip()
+        avatars.setFixedWidth(theme.SIDEBAR_WIDTH - 24)
         image = QPixmap(str(Path(config.REPO) / 'assets/logo.svg'))
         avatars.set_rooms([{'room_id': '1','uname':'小岚','live':True,'pinned':True},
                            {'room_id': '2','uname':'阿海','live':True},
                            {'room_id': '3','uname':'星河','live':False}], faces={'3':image})
         return avatars
-    if key == 'sidebar-menu':
-        menu = AnimatedMenu()
-        menu.addAction('多选管理').setCheckable(True)
-        menu.addAction('刷新关注状态')
-        menu.addSeparator()
-        menu.addAction('全部展开文件夹')
-        menu.addAction('全部折叠文件夹')
-        menu.addSeparator()
-        menu.addMenu('默认分组排序')
-        return surface(menu, width=210, height=175)
     if key == 'elided-title':
         title = ElidedLabel('直播源与弹幕增强插件 v1.2.0')
+        title.setObjectName('PluginName')
+        title.setTextFormat(Qt.PlainText)
         title.setToolTip(title.text())
         title.setFixedWidth(132)
         return title
@@ -230,7 +265,10 @@ def icons(key):
     grid = QGridLayout(panel)
     entries = []
     for name in sidebar_navigation.PATHS:
-        entries.append(NavigationButton(name, name))
+        button = NavigationButton(name, name)
+        if name in ('more', 'plus', 'filter_all', 'filter_live', 'multiselect'):
+            button.setFixedSize(26, 26)
+        entries.append(button)
     for name in settings_navigation.ICONS:
         image = QPixmap(40, 40)
         image.fill(Qt.transparent)
@@ -254,6 +292,7 @@ def icons(key):
             button.setToolTip(path.stem)
             entries.append(button)
     for i, button in enumerate(entries):
-        button.setFixedSize(40,36)
+        if not isinstance(button, NavigationButton):
+            button.setFixedSize(40, 36)
         grid.addWidget(button, i//10, i%10)
     return panel

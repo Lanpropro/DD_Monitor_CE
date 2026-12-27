@@ -25,13 +25,28 @@ class ChildPanelOcclusion(QObject):
         self.region = QRegion()
         self.timer = QTimer(self, singleShot=True)
         self.timer.timeout.connect(self.refresh)
+        self._router = None
+
+    PANEL_EVENTS = frozenset((QEvent.DeferredDelete, QEvent.Show, QEvent.Hide,
+                              QEvent.Move, QEvent.Resize, QEvent.ParentChange))
 
     def start_watching(self):
-        QApplication.instance().installEventFilter(self)
+        owner = self.wall.window()
+        router = getattr(owner, 'shortcut_control', None)
+        if router is not None and getattr(owner, 'wall', None) is self.wall:
+            self._router = router
+            router.panels = self
+            router.start_listening()
+        else:
+            QApplication.instance().installEventFilter(self)
         self.timer.start(0)
 
     def stop_watching(self):
-        QApplication.instance().removeEventFilter(self)
+        if self._router is not None:
+            self._router.panels = None
+            self._router = None
+        else:
+            QApplication.instance().removeEventFilter(self)
         self.timer.stop()
 
     def is_panel(self, widget, owner):
@@ -43,12 +58,13 @@ class ChildPanelOcclusion(QObject):
 
     def eventFilter(self, watched, event):
         event_type = event.type()
-        if (event_type == QEvent.DeferredDelete and isinstance(watched, QWidget)
-                and (watched is self.wall or watched.isAncestorOf(self.wall))):
-            # Native child windows can dispatch events during the wall's destruction.
-            self.stop_watching()
-        elif (event_type in (QEvent.Show, QEvent.Hide, QEvent.Move, QEvent.Resize, QEvent.ParentChange)
-                and self.is_panel(watched, self.wall.window())):
+        if event_type not in self.PANEL_EVENTS:
+            return False
+        if event_type == QEvent.DeferredDelete:
+            if isinstance(watched, QWidget) and (watched is self.wall or watched.isAncestorOf(self.wall)):
+                # Native child windows can dispatch events during the wall's destruction.
+                self.stop_watching()
+        elif self.is_panel(watched, self.wall.window()):
             self.timer.start(0)
         return False
 
@@ -90,8 +106,8 @@ class FullscreenBar(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         # Create one shared child HWND only when this bar first overlaps the video.
-        if (not self._top and sys.platform == 'win32' and QApplication.platformName() == 'windows'
-                and not self.testAttribute(Qt.WA_NativeWindow)):
+        if (sys.platform == 'win32' and QApplication.platformName() == 'windows'
+                and (not self._top or not self.isWindow()) and not self.testAttribute(Qt.WA_NativeWindow)):
             self.setAttribute(Qt.WA_NativeWindow, True)
 
     def _trace_input(self, stage, watched=None, event=None):

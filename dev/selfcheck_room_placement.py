@@ -86,9 +86,10 @@ class RoomPlacementTests(unittest.TestCase):
         host = Host(target)
         host.rooms['new'] = dict(room_id='new', uname='New', live=True)
         observed = []
-        host._stop_tile.side_effect = lambda tile: observed.append(('stop', tile.room['room_id']))
+        host._stop_tile.side_effect = lambda tile, **kw: observed.append(('stop', tile.room['room_id']))
         host.start_tile.side_effect = lambda tile: observed.append(('start', tile.room['room_id']))
         host.placement.drop_room(target, 'new')
+        host._stop_tile.assert_called_once_with(target, replacing=True)
         self.assertEqual(observed, [('stop', 'old'), ('start', 'new')])
         host.recorder.stop.assert_called_once_with(target)
         host.sidebar.watch_history.select.assert_called_once_with('new')

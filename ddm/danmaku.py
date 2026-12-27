@@ -227,7 +227,7 @@ class _Client(_ClientBase):
                 yield response
 
     def _inspect_uid_response(self, response, payload=None):
-        policy.inspect("account", response.status, response.headers, payload)
+        policy.inspect("account", response.status, response.headers, payload, url=blivedm.clients.web.UID_INIT_URL)
 
     @asynccontextmanager
     async def _open_websocket(self, retry_count):
@@ -301,7 +301,7 @@ class _Client(_ClientBase):
         auth_reply = header.operation == blivedm_ws_base.Operation.AUTH_REPLY
         try:
             if auth_reply:
-                policy.inspect("danmaku", payload=json.loads(body))
+                policy.inspect("danmaku", payload=json.loads(body), url="AUTH_REPLY")
             await super()._parse_business_message(header, body)
         except RequestPaused as error:
             raise self._pause_connection(error) from error
@@ -370,16 +370,18 @@ class _Handler(_HandlerBase):
                         if isinstance(item, dict) and isinstance(item.get("url"), str)}
         user = mode_info.get('user') if isinstance(mode_info, dict) else None
         user = user if isinstance(user, dict) else {}
+        base = user.get("base")
+        face = base.get("face") if isinstance(base, dict) else None
         medal = _medal_info(message)
-        if medal:
-            # privilege_type belongs to this room. medal.guard_level may refer to another anchor.
-            guard = level_number(getattr(message, 'privilege_type', None))
-            if guard in (1, 2, 3):
-                medal['bili_guard_level'] = guard
+        # privilege_type belongs to this room even without a displayed medal.
+        guard = level_number(getattr(message, 'privilege_type', None))
+        if medal and guard in (1, 2, 3):
+            medal['bili_guard_level'] = guard
         self._emit({
             "kind": "danmaku",
             "uid": str(getattr(message, 'uid', '') or ''),
             "uname": message.uname,
+            "face": face or user.get("face") or "",
             "text": message.msg,
             "dm_type": message.dm_type,
             "emoticon_unique": emoticon.get("emoticon_unique", "") if isinstance(emoticon, dict) else "",
@@ -388,6 +390,8 @@ class _Handler(_HandlerBase):
             "medal": medal,
             "bili_room_id": identity(getattr(client, 'room_id', None)),
             "bili_anchor_uid": identity(getattr(client, 'room_owner_uid', None)),
+            "bili_guard_level": guard,
+            "bili_admin": level_number(getattr(message, 'admin', None)) == 1,
             "bili_fan_medal": _filter_medal(message, user),
             "bili_glory_level": _glory_level(user, extra),
             "emoticon": emoticon.get("url", "") if isinstance(emoticon, dict) else "",

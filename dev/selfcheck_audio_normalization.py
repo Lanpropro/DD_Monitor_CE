@@ -124,6 +124,28 @@ class EditorTests(unittest.TestCase):
         page.reset()
         self.assertEqual(page.values()['volume_normalization_curve'], preset_curve())
 
+    def test_playback_scroll_ends_after_editor_when_columns_change(self):
+        dialog = SettingsDialog({'volume_normalization': True}, {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.close)
+        page = dialog.general_page.playback
+        editor = dialog.general_page.normalization_editor
+        dialog.resize(1280, 853)
+        dialog.nav.setCurrentRow(dialog.PAGE_INDEX['playback'])
+        dialog.show()
+        for width in (1280, 1100, 1280):
+            dialog.resize(width, 760)
+            QTest.qWait(120)
+            bar = page.verticalScrollBar()
+            self.assertGreater(bar.maximum(), 0)
+            bar.setValue(bar.maximum())
+            self.app.processEvents()
+            bottom = max(panel.mapTo(page.viewport(), QPoint(0, panel.height())).y()
+                         for panel in (editor.parameters_panel, editor.preview_panel))
+            gap = page.viewport().height() - bottom
+            self.assertGreaterEqual(gap, 0, width)
+            self.assertLess(gap, 48, width)
+
     def test_disabled_playback_still_allows_preset_selection_and_autosave(self):
         from ddm.ui import SelectControl
         dialog = SettingsDialog({'volume_normalization': False}, {}, preview=True)

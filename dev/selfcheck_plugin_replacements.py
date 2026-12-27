@@ -41,6 +41,7 @@ class ReplacementTests(unittest.TestCase):
 
     def test_unreadable_plugin_entry_does_not_abort_loading_other_plugins(self):
         from unittest.mock import patch
+        from ddm.update_offers import plugin_update_offers
         self.make('unreadable', 'raise AssertionError("must not execute")')
         original = Path.is_file
         blocked = self.root / 'unreadable' / 'plugin.py'
@@ -52,6 +53,10 @@ class ReplacementTests(unittest.TestCase):
 
         with patch.object(Path, 'is_file', is_file):
             manager = self.manager(['bundle', 'unreadable'], {'unreadable': {'keep': True}})
+            self.assertEqual([entry['id'] for entry in manager.catalog()], ['bundle'])
+            offer = dict(id='unreadable', version='2.0', available=True)
+            self.assertEqual(plugin_update_offers(manager, [offer]), [])
+        self.assertIn('unreadable', {entry['id'] for entry in manager.catalog()})
         self.assertEqual(set(manager.platforms), {'alpha', 'beta'})
         self.assertIn('Access is denied', dict(manager.skipped)['unreadable'])
         self.assertIn('unreadable', manager.enabled)
@@ -139,6 +144,17 @@ plugin=Single()
         manager.load()
         self.addCleanup(manager.unload)
         return manager
+
+    def test_manifest_is_read_once_per_load_and_invalid_entries_are_rejected(self):
+        from unittest.mock import patch
+        from ddm import plugins
+        self.make('invalid', 'raise AssertionError("must not execute")')
+        (self.root / 'invalid' / 'plugin.json').write_text('{}', encoding='utf-8')
+        with patch.object(plugins, 'read_manifest', wraps=plugins.read_manifest) as read:
+            manager = self.manager(['bundle', 'invalid'])
+        self.assertEqual([call.args[1] for call in read.call_args_list].count('bundle'), 1)
+        self.assertIn('plugin.json', dict(manager.skipped)['invalid'])
+        self.assertEqual(set(manager.platforms), {'alpha', 'beta'})
 
     def test_partial_replacement_keeps_other_legacy_platform(self):
         self.provider('single_alpha', 'alpha')

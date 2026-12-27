@@ -157,7 +157,7 @@ class ResultNotice(UpdateNotice):
             avatar.set_pixmap_image(pixmap)
 
     def show_message(self, message, rooms=(), *, kind='info', on_click=None, persistent=False,
-                     file_path=None, pending=False):
+                     file_path=None, pending=False, action_text=''):
         from .notification_center import live_notice_action, screenshot_streamer
         self._live_timer.stop()
         self._live_notice = kind == 'live'
@@ -170,7 +170,7 @@ class ResultNotice(UpdateNotice):
         self.setCursor(Qt.PointingHandCursor if self._on_click else Qt.ArrowCursor)
         self.setToolTip('' if self._screenshot else self._file_path if pending else
                         self._file_path + '\n点击打开文件位置；右键复制完整路径' if self._file_path
-                        else ('点击跳转' if on_click else ''))
+                        else ((action_text or '点击跳转') if on_click else ''))
         self._close_timer.stop()
         self._motion.stop()
         self._leaving = False
@@ -186,7 +186,7 @@ class ResultNotice(UpdateNotice):
         self.action.setEnabled(not pending)
         self.action.setText('正在导出…' if pending else '打开文件位置' if self._file_path else
                             (live_notice_action(self.parentWidget()) if kind == 'live' else
-                             ('前往登录' if kind != 'announcement' and '登录' in message else '查看详情')))
+                             action_text or ('前往登录' if kind != 'announcement' and '登录' in message else '查看详情')))
         from .feature_mark_ui import mark_notice
         mark_notice(self.action, self.parentWidget(), kind)
         self._set_rooms(rooms)
@@ -252,12 +252,12 @@ class ResultNotice(UpdateNotice):
 
 
 def show_result(parent, message, rooms=(), *, kind='info', on_click=None, persistent=False,
-                file_path=None, notice_key=None, pending=False):
+                file_path=None, notice_key=None, pending=False, action_text=''):
     from .notification_center import remember_result
     if getattr(parent, '_closing', False):
         return
     record = remember_result(parent, message, kind=kind, on_click=on_click, file_path=file_path,
-                             rooms=rooms, notice_key=notice_key, pending=pending)
+                             rooms=rooms, notice_key=notice_key, pending=pending, action_text=action_text)
     if not parent.isVisible() or _notifications_hidden(parent):
         return
     notice = next((item for item in getattr(parent, '_notices', [])
@@ -268,4 +268,4 @@ def show_result(parent, message, rooms=(), *, kind='info', on_click=None, persis
     parent._result_notice = notice
     notice.track_history(record)
     notice.show_message(message, rooms, kind=kind, on_click=on_click,
-                        persistent=persistent or pending, file_path=file_path, pending=pending)
+                        persistent=persistent or pending, file_path=file_path, pending=pending, action_text=action_text)

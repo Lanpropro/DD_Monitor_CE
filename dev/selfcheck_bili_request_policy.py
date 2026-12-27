@@ -111,6 +111,88 @@ class RequestPolicyTests(unittest.TestCase):
                 release.set()
             self.assertEqual(first.result(timeout=2)[0], 123)
 
+    def test_first_challenge_is_scoped_to_one_confirmation_and_redacted(self):
+        send = Mock(return_value=response({"code": -352, "v_voucher": "private-ticket"}))
+        with self.assertLogs(limits.__name__, level="WARNING") as log:
+            with self.assertRaises(limits.RequestPaused) as first:
+                limits.request_json("streams", send, "https://test.invalid/room/play?token=private-query",
+                                    cookies={"SESSDATA": "private-cookie"})
+            with self.assertRaises(limits.RequestPaused) as other:
+                self.policy.inspect("rooms", payload={"data": {"v_voucher": "second-ticket"}})
+            with self.assertRaises(limits.RequestPaused) as blocked:
+                self.policy.check("following")
+        challenge = first.exception.verification
+        self.assertEqual((challenge.group, challenge.endpoint), ("streams", "/room/play"))
+        self.assertIs(challenge, other.exception.verification)
+        self.assertIs(challenge, blocked.exception.verification)
+        self.assertEqual(self.policy.voucher_for(challenge), "private-ticket")
+        self.assertEqual(len(log.output), 1)
+        for field in (challenge.endpoint, challenge.group, challenge.started):
+            self.assertIn(field, log.output[0])
+        self.assertNotIn("private", log.output[0] + repr(challenge))
+        self.assertTrue(self.policy.resume_verified(challenge))
+        self.assertFalse(self.policy.voucher_for(challenge))
+        with self.assertRaises(limits.RequestPaused) as again:
+            self.policy.inspect("danmaku", payload={"v_voucher": "new"}, url="AUTH_REPLY")
+        self.assertFalse(self.policy.resume_verified(challenge))
+        self.assertFalse(self.policy.voucher_for(challenge))
+        self.assertTrue(self.policy.verification_required(), "An old page cannot acknowledge a new challenge")
+        with patch.object(bili, "SESSION_DATA", "old-login"), patch.object(bili, "BILI_JCT", ""), \
+                patch.object(bili, "_UID_CACHE", {"uid": None}):
+            bili.set_sessdata("new-login")
+        self.assertFalse(self.policy.voucher_for(again.exception.verification))
+        self.assertTrue(self.policy.verification_required())
+        self.policy.resume_verified(again.exception.verification)
+        self.assertFalse(self.policy.verification_required())
+
+    def test_verified_import_is_local_to_one_read_and_one_session(self):
+        from ddm.bili_verification import VerifiedRead, validated_token
+        for data in ({}, {"is_valid": 0, "grisk_id": "value"}, {"is_valid": 1},
+                     {"is_valid": "0", "grisk_id": "value"}, {"is_valid": 1, "grisk_id": "v; x=y"}):
+            self.assertFalse(validated_token(data))
+        permit = VerifiedRead("test-login", validated_token({"is_valid": 1, "grisk_id": "passed-check"}))
+        self.assertNotIn("passed-check", repr(permit))
+        with patch.object(bili, "SESSION_DATA", "test-login"), patch.object(bili, "_UID_CACHE", {"uid": None}), \
+                patch.object(bili.requests, "get") as get, patch.object(bili.requests, "post") as post:
+            page = response({"code": 0, "data": {"list": [{"mid": 12, "uname": "Fixture"}], "total": 1}})
+            get.side_effect = [response({"code": 0, "data": {"isLogin": True, "mid": 123}}), page, page]
+            post.return_value = response({"code": 0, "data": {"12": {"room_id": 42}}})
+            self.assertEqual(bili.follow_rooms(verified=permit)[0]["room_id"], "42")
+            for call in [*get.call_args_list, post.call_args]:
+                self.assertEqual(call.kwargs["cookies"]["x-bili-gaia-vtoken"], "passed-check")
+                self.assertEqual(call.kwargs["params"]["gaia_vtoken"], "passed-check")
+                self.assertFalse(call.kwargs["allow_redirects"])
+            self.assertEqual(get.call_args.kwargs["params"]["vmid"], 123)
+            bili.follow_rooms()
+            self.assertNotIn("x-bili-gaia-vtoken", get.call_args.kwargs["cookies"])
+            self.assertNotIn("gaia_vtoken", get.call_args.kwargs["params"])
+            with patch.object(bili, "SESSION_DATA", "another-login"):
+                with self.assertRaises(RuntimeError):
+                    bili.follow_rooms(verified=permit)
+            self.assertEqual(get.call_count, 3)
+
+    def test_follow_errors_distinguish_expiration_from_network_and_cooldown(self):
+        with patch.object(bili, "_UID_CACHE", {"uid": None}), patch.object(bili.requests, "get") as get:
+            get.side_effect = bili.requests.Timeout("offline")
+            with self.assertRaisesRegex(RuntimeError, "网络"):
+                bili.follow_rooms()
+            get.side_effect = None
+            for payload in ({"code": -101}, {"code": 0, "data": {"isLogin": False}}):
+                get.return_value = response(payload)
+                with self.assertRaises(bili.FollowLoginRequired):
+                    bili.follow_rooms()
+            get.return_value = response({"code": -101, "message": "expired"})
+            with self.assertRaisesRegex(bili.FollowLoginRequired, "expired"):
+                bili.following(42)
+            with patch.object(bili.requests, "post", return_value=response({"code": -101})):
+                with self.assertRaises(bili.FollowLoginRequired):
+                    bili._live_by_uids([42])
+            get.return_value = response({"code": -352})
+            with self.assertRaises(limits.RequestPaused) as cooldown:
+                bili.follow_rooms()
+            self.assertFalse(cooldown.exception.verification)
+            self.assertFalse(self.policy.verification_required())
+
     def test_verification_blocks_all_host_api_groups_until_confirmation(self):
         send = Mock(return_value=response({"code": 0, "data": {"v_voucher": "fixture"}}))
         with self.assertRaises(limits.RequestPaused) as caught:
@@ -125,7 +207,7 @@ class RequestPolicyTests(unittest.TestCase):
         self.assertEqual(limits.request_json("streams", send, "https://test.invalid"), {"code": 0})
 
     def test_sidebar_honors_cooldown_and_exposes_verification_confirmation(self):
-        host = Mock()
+        host = Mock(_closing=False)
         controller = room_status.RoomStatus(host)
         with self.assertRaises(limits.RequestPaused) as caught:
             self.policy.inspect("rooms", 412)

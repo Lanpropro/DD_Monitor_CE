@@ -39,6 +39,19 @@ class WorkspacePageTests(unittest.TestCase):
         self.host.show()
         settle()
 
+    def test_deferred_open_can_detect_a_newer_page_even_after_it_closes(self):
+        stamp = self.match.workspace_revision
+        self.assertIsNone(self.manager._workspace_pages)
+        page = QWidget()
+        self.assertTrue(self.record.show_workspace(page))
+        opened = self.match.workspace_revision
+        self.assertNotEqual(opened, stamp)
+        self.assertEqual(opened, self.record.workspace_revision)
+        page.close()
+        settle()
+        self.assertIsNone(self.manager._workspace_pages.active)
+        self.assertNotEqual(self.match.workspace_revision, stamp)
+
     def tearDown(self):
         self.manager.unload()
         self.host.close()

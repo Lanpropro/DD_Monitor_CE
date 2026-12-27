@@ -31,6 +31,12 @@ class VideoCorner(BadgeSurface):
         # Unused wall slots must not add native children to every DPI transition.
         if not self.testAttribute(Qt.WA_NativeWindow):
             self.setAttribute(Qt.WA_NativeWindow)
+            # Set up the alpha surface before Windows maps the child. Changing
+            # the style after exposure forces a redraw for each visible corner.
+            if sys.platform == 'win32' and QApplication.platformName() == 'windows':
+                hwnd = self.internalWinId()
+                if hwnd:
+                    self._ensure_layered(int(hwnd))
             self.update()
 
     def refresh_theme(self):

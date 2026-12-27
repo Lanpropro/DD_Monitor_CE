@@ -790,6 +790,7 @@ class BlockingTests(unittest.TestCase):
             page = dialog.danmaku_page
             editor = page.bili_levels
             blocking = page.sections.section('blocking')
+            focus = page.sections.section('focus')
             following = page.sections.section('sc_placement')
 
             def check_height():
@@ -797,8 +798,9 @@ class BlockingTests(unittest.TestCase):
                 editor_bottom = editor.mapTo(blocking, QPoint(0, editor.height())).y()
                 self.assertEqual(blocking.height() - editor_bottom,
                                  blocking.layout().contentsMargins().bottom())
-                self.assertEqual(following.y() - blocking.geometry().bottom() - 1,
-                                 page.sections.grid.verticalSpacing())
+                for upper, lower in ((blocking, focus), (focus, following)):
+                    self.assertEqual(lower.y() - upper.geometry().bottom() - 1,
+                                     page.sections.grid.verticalSpacing())
                 return blocking.height(), page.scroll.verticalScrollBar().maximum()
 
             for width, height in ((1240, 805), (760, 890)):
@@ -964,6 +966,153 @@ class BlockingTests(unittest.TestCase):
         finally:
             page.close()
             page.deleteLater()
+
+    def test_focus_picker_reflows_and_keeps_both_rule_sets_when_disabled(self):
+        from ddm.danmaku_focus import SETTING
+        from ddm.settings_streamer_picker import StreamerPicker
+        rooms = {str(i): {'name': f'主播 {i}', 'followed': True} for i in range(1001, 1011)}
+        rooms['9999'] = {'name': '临时直播间', 'followed': False}
+        self.window.settings[SETTING] = {'global': {'uids': ['77']}}
+        with patch.object(self.window.settings_control, 'streamer_rooms', return_value=rooms):
+            dialog = self.window._create_settings_dialog()
+        try:
+            dialog.resize(1100, 720)
+            dialog.show()
+            dialog.nav.setCurrentRow(dialog.PAGE_INDEX['danmaku'])
+            QTest.qWait(90)
+            page = dialog.danmaku_page
+            editor = page.focus_rules
+            collapsed = editor.height()
+            self.assertFalse(editor.enabled_switch.isChecked())
+            self.assertTrue(editor.scope.isHidden())
+            editor.enabled_switch.click()
+            QTest.qWait(90)
+            self.assertGreater(editor.height(), collapsed)
+            self.assertEqual(editor.users.item(0).data(Qt.UserRole), '77')
+            editor.scope.buttons['room'].click()
+            QTest.qWait(90)
+            picker = editor.picker
+            self.assertIsInstance(picker, StreamerPicker)
+            picker.search.setText('9999')
+            self.assertFalse(picker.model.rowCount())
+            picker.search.setText('1001')
+            picker.search.returnPressed.emit()
+            self.assertEqual(editor.room_id, '1001')
+            editor.independent.click()
+            editor.uid.setText('88')
+            editor.uid.returnPressed.emit()
+            for width in (1100, 760):
+                dialog.resize(width, 720)
+                QTest.qWait(90)
+                self.assertGreaterEqual(editor.columns.height(), editor.columns.minimumSizeHint().height())
+                self.assertLess(editor.hint.geometry().bottom(), editor.height())
+                self.assertEqual(page.sections.section('sc_placement').y() - editor.geometry().bottom() - 1,
+                                 page.sections.grid.verticalSpacing())
+            dialog.auto_save.flush()
+            self.assertTrue(self.window.settings[SETTING]['enabled'])
+            editor.enabled_switch.click()
+            dialog.auto_save.flush()
+            saved = self.window.settings[SETTING]
+            self.assertFalse(saved['enabled'])
+            self.assertEqual(list(saved['global']['users']), ['77'])
+            self.assertEqual(list(saved['rooms']['1001']['users']), ['88'])
+            self.assertTrue(editor.picker.isHidden())
+        finally:
+            dialog.auto_save.stop()
+            dialog.close()
+            dialog.deleteLater()
+
+    def test_focus_rolling_toolbar_reactivates_user(self):
+        from ddm.danmaku_focus import SETTING
+        tile = self.window.wall.tiles[0]
+        tile.room = {'room_id': '1001'}
+        tile._show_danmaku_actions({'uid': 42, 'uname': '阿星', 'kind': 'danmaku'}, QPoint())
+        disabled = APP.activePopupWidget()
+        self.assertTrue(disabled.focus_button.isHidden())
+        disabled.reject()
+        self.window.settings[SETTING] = {'enabled': True, 'global': {'users': {'42': {'enabled': False}}}}
+        tile._show_danmaku_actions({'uid': 42, 'uname': '阿星', 'kind': 'danmaku'}, QPoint())
+        menu = APP.activePopupWidget()
+        self.assertTrue(menu.focus_button.isEnabled())
+        with patch.object(danmaku_actions.QToolTip, 'showText'):
+            menu.focus_button.click()
+        self.assertFalse(tile.video_danmaku._menu_open)
+        users = self.window.settings[SETTING]['global']['users']
+        self.assertEqual(users, {'42': {'name': '阿星', 'enabled': True}})
+
+    def test_focus_context_tracks_sender_room_and_updates_open_settings(self):
+        from ddm.danmaku_focus import SETTING, normalize_settings
+
+        panel = self.window.wall.danmaku
+        rules = normalize_settings({'enabled': True, 'global': {'uids': ['77']}, 'rooms': {'233': {'roles': []}}})
+        self.window.settings[SETTING] = rules
+        drawer = panel.focus_drawer
+        drawer.configure(rules)
+        drawer.set_sources(('1001', '233'))
+        drawer.trigger.click()
+        with patch.object(self.window.settings_control, 'streamer_rooms', return_value={'233': {'name': '阿星', 'followed': True}}):
+            dialog = self.window._create_settings_dialog()
+        try:
+            dialog.show()
+            dialog.nav.setCurrentRow(dialog.PAGE_INDEX['danmaku'])
+            APP.processEvents()
+            editor = dialog.danmaku_page.focus_rules
+            self.assertEqual(editor.users.count(), 1)
+            editor.scope.setValue('room')
+            editor.picker.select_first()
+            face = 'https://i0.hdslb.com/bfs/face/fixture.jpg'
+            panel.add_event(dict(kind='danmaku', room_id='233', uid='42', uname='阿星', text='这条', face=face))
+            APP.processEvents()
+            panel._message_clicked(0, QPoint())
+            menu = APP.activePopupWidget()
+            self.assertTrue(menu.focus_button.isVisible())
+            self.assertEqual(menu.focus_button.text(), '加入特看')
+            self.assertTrue(menu.block_user_button.isVisible())
+            panel.add_event(dict(kind='danmaku', room_id='1001', uid='9', uname='阿星', text='下一条'))
+            with patch.object(danmaku_actions.QToolTip, 'showText'), patch.object(editor.avatars, 'request') as request:
+                menu.focus_button.click()
+                request.assert_called_with(face)
+            self.assertFalse(editor.users.item(0).icon().isNull())
+            self.assertEqual(editor.values()['rooms']['233']['users']['42']['face'], face)
+            from PySide6.QtGui import QImage
+            image = QImage(30, 30, QImage.Format_RGB32)
+            image.fill(Qt.red)
+            editor.scope.setValue('global')
+            fallback = editor.users.item(0).icon().cacheKey()
+            editor._avatar_loaded(face, image)
+            self.assertEqual(editor.users.item(0).icon().cacheKey(), fallback)
+            with patch.object(editor.avatars, 'request'):
+                editor.scope.setValue('room')
+            editor._avatar_loaded(face, image)
+            icon = editor.users.item(0).icon().pixmap(24).toImage()
+            self.assertEqual(icon.pixelColor(icon.rect().center()).red(), 255)
+            self.assertEqual(drawer.feed.toPlainText(), '阿星：这条')
+            self.assertEqual(editor.users.count(), 1)
+            self.assertIn('阿星', editor.users.item(0).text())
+            self.assertEqual(editor.users.item(0).data(Qt.UserRole), '42')
+            self.assertEqual(list(editor.values()['global']['users']), ['77'])
+            self.assertEqual(self.window.settings[SETTING], editor.values())
+            editor.users.item(0).setCheckState(Qt.Unchecked)
+            self.assertFalse(editor.values()['rooms']['233']['users']['42']['enabled'])
+            self.assertTrue(self.window.settings[SETTING]['rooms']['233']['users']['42']['enabled'])
+            editor.users.item(0).setSelected(True)
+            editor.remove.click()
+            self.assertFalse(editor.values()['rooms']['233']['users'])
+            for uid in ('42', '0', ''):
+                menu = danmaku_actions.show_comment_menu(panel, dict(room_id='233', uid=uid), None, QPoint())
+                self.assertFalse(menu.focus_button.isEnabled())
+                if uid == '42':
+                    self.assertEqual(menu.focus_button.text(), '已加入特看')
+                else:
+                    self.assertIn('未提供有效 UID', menu.focus_button.toolTip())
+                menu.reject()
+            menu = danmaku_actions.show_comment_menu(panel, dict(room_id='other:233', uid='42'), None, QPoint())
+            self.assertTrue(menu.focus_button.isHidden())
+            menu.reject()
+        finally:
+            dialog.auto_save.stop()
+            dialog.close()
+            dialog.deleteLater()
 
     def test_menu_updates_loaded_and_lazy_settings_without_restoring_old_rules(self):
         dialog = self.window._create_settings_dialog()

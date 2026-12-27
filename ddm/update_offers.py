@@ -5,8 +5,10 @@ from .update_version import plugin_version_key
 
 
 def plugin_update_offers(manager, offers):
-    installed = {entry['id']: entry for entry in manager.catalog()} if manager else {}
-    pending = plugin_updates.pending_versions(manager) if manager else {}
+    if not manager or not offers:
+        return []
+    installed = {entry['id']: entry for entry in manager.catalog(include_icons=False)}
+    pending = plugin_updates.pending_versions(manager)
     return available_plugin_updates(installed, pending, offers)
 
 

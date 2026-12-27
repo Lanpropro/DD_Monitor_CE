@@ -1,6 +1,10 @@
 """Card-owned plugin details; the outer plugin list owns scrolling."""
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QVBoxLayout
+
+from .plugin_action_ui import PluginActionButton
+from .plugin_manifest import plugin_repository_url
 
 
 class PluginDetailsPanel(QFrame):
@@ -17,6 +21,15 @@ class PluginDetailsPanel(QFrame):
         layout.setContentsMargins(0, 10, 0, 0)
         layout.setSpacing(10)
         layout.setAlignment(Qt.AlignTop)
+        entry = installed_entry if installed_entry is not None else offer
+        url = plugin_repository_url(entry)
+        if url:
+            button = PluginActionButton('打开对应仓库')
+            button.setAutoDefault(False)
+            button.setAccessibleName('打开 ' + entry['name'] + ' 的源码仓库')
+            button.setToolTip('打开源码仓库\n' + url)
+            button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(url)))
+            layout.addWidget(button, 0, Qt.AlignLeft)
         self.document = QLabel(self)
         self.document.setTextFormat(Qt.PlainText)
         self.document.setWordWrap(True)

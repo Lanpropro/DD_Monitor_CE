@@ -150,6 +150,147 @@ def check_drawer_store():
         assert same_second == ['received-first', 'received-second']
 
 
+def check_focus_drawer(app):
+    from ddm.danmaku import _Handler
+    from ddm.danmaku_focus import active_rule, avatar_url, matches, normalize
+    from ddm.settings_danmaku_focus import FocusSettings
+
+    messages = []
+    handler = _Handler(messages.append)
+    for guard, expected in ((1, 'governor'), (2, 'admiral'), (3, 'captain'), (0, 'admin')):
+        handler._on_danmaku(SimpleNamespace(room_id=123, room_owner_uid=42), SimpleNamespace(
+            uid=9, uname='用户', msg='无牌', dm_type=0, privilege_type=guard, admin=int(not guard)))
+        assert not messages[-1]['medal'] and matches(messages[-1], normalize({'roles': [expected]}))
+    handler._on_danmaku(SimpleNamespace(room_id=123), SimpleNamespace(
+        uid=9, uname='用户', msg='头像', dm_type=0, mode_info={'user': {'base': {'face': '//i0.hdslb.com/face.jpg'}}}))
+    assert avatar_url(messages[-1]['face']) == 'https://i0.hdslb.com/face.jpg'
+    assert not avatar_url('https://hdslb.com.invalid/face.jpg')
+    event = dict(kind='danmaku', room_id='123', uid='42', uname='主播甲', text='开播', bili_anchor_uid=42)
+    levels = normalize({'roles': [], 'medal': 20, 'glory': 30})
+    for owner, level, match in ((42, 20, True), (42, 19, False), (43, 30, False)):
+        medal = dict(owner_uid=owner, level=level)
+        assert bool(matches(dict(event, bili_fan_medal=medal), levels)) == match
+    assert not matches(dict(event, bili_glory_level=29), levels)
+    assert matches(dict(event, bili_glory_level=30), levels)
+    assert not matches(dict(event, platform='other'), normalize(None))
+    assert not matches(dict(event, uid='', bili_anchor_uid=''), normalize(None))
+
+    panel = DanmakuPanel()
+    panel.setAttribute(Qt.WA_DontShowOnScreen)
+    panel.resize(388, 430)
+    drawer, sc = panel.focus_drawer, panel.super_chat_drawer
+    drawer.set_sources(('123', '456'))
+    sc.set_room('123')
+    panel.show()
+    try:
+        app.processEvents()
+        assert drawer.trigger.isHidden() and not drawer.trigger.isEnabled()
+        drawer.configure({'enabled': True})
+        app.processEvents()
+        assert sc.trigger.geometry().right() < drawer.trigger.x() and not drawer.trigger.icon().isNull()
+        with patch.object(drawer, '_refresh_surface') as focus_style, patch.object(sc, '_refresh_surface') as sc_style:
+            with patch.object(panel, '_closing', True, create=True):
+                theme.signals().changed.emit(theme.mode())
+                focus_style.assert_not_called()
+                sc_style.assert_not_called()
+            theme.signals().changed.emit(theme.mode())
+            focus_style.assert_called_once()
+            sc_style.assert_called_once()
+        panel.add_events([event, dict(event, kind='gift'), dict(event, uid=8, text='普通')])
+        assert not drawer.entries
+        original = panel.body.toPlainText()
+        sc.trigger.click()
+        drawer.trigger.click()
+        assert drawer.opened and not sc.opened and len(drawer.entries) == 1
+        assert panel.body.toPlainText() == original and '普通' not in drawer.feed.toPlainText()
+        assert drawer.feed.toPlainText() == '主播甲：开播'
+        editor = FocusSettings({}, {'123': {'name': '甲'}, '456': {'name': '乙', 'live': True},
+                                    '789': {'name': '未关注', 'followed': False}, 'other:1': {'name': '其他平台'}})
+        assert not editor.enabled_switch.isChecked() and editor.scope.isHidden()
+        editor.enabled_switch.click()
+        editor.scope.setValue('room')
+        assert {card.room_id for _, cards in editor.picker.groups for card in cards} == {'123', '456'}
+        editor.picker.live_only.click()
+        editor.picker.search.setText('乙')
+        editor.picker.select_first()
+        assert editor.room_id == '456' and editor.columns.isHidden()
+        assert not editor.independent.isChecked() and not editor.uid.isEnabled()
+        editor.independent.setChecked(True)
+        assert not any(check.isChecked() for check in editor.roles.values())
+        assert not editor.users.count()
+        editor.uid.setText('not-a-uid')
+        editor._add()
+        assert not editor.users.count()
+        editor.uid.setText('008，8 9')
+        editor._add()
+        editor.levels['glory'].setValue(30)
+        assert list(editor.values()['rooms']['456']['users']) == ['8', '9']
+        drawer.configure(editor.values())
+        panel.add_events([dict(event, room_id='456', text='客房主播'),
+                          dict(event, room_id='456', uid='8', text='指定', bili_glory_level=30),
+                          dict(event, uid=8, text='同人别房')])
+        assert len(drawer.entries) == 2 and drawer.feed.toPlainText().count('指定') == 1
+        assert '客房主播' not in drawer.feed.toPlainText() and '同人别房' not in drawer.feed.toPlainText()
+        editor.independent.setChecked(False)
+        drawer.configure(editor.values())
+        assert '客房主播' in drawer.feed.toPlainText() and '指定' not in drawer.feed.toPlainText()
+        restored = editor.values()
+        assert active_rule(restored, '456') is restored['global']
+        editor.set_rules(restored)
+        editor.independent.setChecked(True)
+        assert list(editor.values()['rooms']['456']['users']) == ['8', '9']
+        assert editor.levels['glory'].value() == 30
+        drawer.configure(editor.values())
+        assert '客房主播' not in drawer.feed.toPlainText() and '指定' in drawer.feed.toPlainText()
+        editor.enabled_switch.click()
+        drawer.configure(editor.values())
+        assert not drawer.opened and drawer.trigger.isHidden() and not drawer.entries
+        assert not drawer.feed.toPlainText() and '指定' in panel.body.toPlainText()
+        editor.enabled_switch.click()
+        assert editor.values()['rooms']['456']['users']['8']['enabled']
+        drawer.configure(restored)
+        drawer.trigger.click()
+        editor.deleteLater()
+        panel.filter_events(lambda e: e['room_id'] != '456')
+        assert drawer.feed.toPlainText().endswith('开播')
+        panel.set_max_blocks(20)
+        panel.add_events([dict(event, text=str(i)) for i in range(26)])
+        assert len(drawer.entries) == drawer.feed.document().blockCount() == 20
+        panel.add_event(dict(event, uid=8))
+        assert len(drawer.entries) == drawer.feed.document().blockCount() == 19
+        assert drawer.feed.toPlainText().splitlines()[0].endswith('：7')
+        sc.trigger.click()
+        assert sc.opened and not drawer.opened and not drawer.entries
+        panel.apply_super_chat_settings({'super_chat_drawer_enabled': False})
+        drawer.trigger.click()
+        assert drawer.opened and drawer.feed.document().blockCount() == 19
+        panel.clear()
+        assert not drawer.entries and not drawer.feed.toPlainText()
+        panel.set_max_blocks(300)
+        panel.add_events([dict(event, text=str(i)) for i in range(250)])
+        assert len(drawer.entries) == drawer.feed.document().blockCount() == drawer.LIMIT
+        bar = drawer.feed.verticalScrollBar()
+        bar.setValue(0)
+        panel.add_event(event)
+        assert bar.value() < bar.maximum() and len(drawer.entries) == drawer.LIMIT
+        drawer.set_sources(('456',))
+        assert not drawer.entries and not drawer.feed.toPlainText()
+        panel.add_event(dict(event, room_id='456', text='换房'))
+        assert drawer.feed.toPlainText().strip().endswith('换房')
+        QTest.keyClick(drawer.handle, Qt.Key_Home)
+        assert not drawer.opened
+        QTest.mousePress(drawer.trigger, Qt.LeftButton, pos=drawer.trigger.rect().center())
+        end = drawer.trigger.rect().center() + QPoint(0, 150)
+        QTest.mouseMove(drawer.trigger, end)
+        QTest.mouseRelease(drawer.trigger, Qt.LeftButton, pos=end)
+        assert drawer.opened and drawer.height() == 150
+        drawer.set_sources(('other:123',))
+        assert not drawer.opened and drawer.trigger.isHidden()
+    finally:
+        panel.close()
+        panel.deleteLater()
+
+
 def check_drawer_widget(app):
     panel = DanmakuPanel()
     panel.setAttribute(Qt.WA_DontShowOnScreen)
@@ -716,6 +857,23 @@ def check_widgets(app):
         assert panel.super_chats._cards[0].name.textFormat() == Qt.PlainText
         assert panel.super_chats._cards[0].message.textFormat() == Qt.PlainText
         assert "#FFFFFF" in panel.super_chats._cards[0].styleSheet()
+        card = panel.super_chats._cards[0]
+        panel.super_chats.presentation.collapse(card.chat_id)
+        app.processEvents()
+        old_width = card.width()
+        with patch.object(card, 'setStyleSheet', wraps=card.setStyleSheet) as apply_style:
+            with (patch.object(card, 'set_event', wraps=card.set_event) as bind,
+                  patch.object(card, 'raise_', wraps=card.raise_) as raise_card):
+                panel.resize(680, 420)
+                app.processEvents()
+                bind.assert_not_called()
+                raise_card.assert_not_called()
+            assert card.width() > old_width
+            apply_style.assert_not_called()
+            panel.super_chats.presentation.expand(card.chat_id, manual=True)
+            app.processEvents()
+            assert apply_style.called and card.message.isVisible()
+        panel.resize(480, 420)
         panel.set_super_chats([
             super_chat.normalize(chat("dark", background_color="#1f2a44")),
         ])
@@ -928,6 +1086,90 @@ def check_official_palette(app):
     palette = super_chat.super_chat_palette(30)
     palette['background_color'] = '#FF0000'
     assert super_chat.super_chat_palette(30)['background_color'] == '#EDF5FF'
+
+
+def check_dense_panel(app):
+    from PySide6.QtGui import QWheelEvent
+
+    panel = DanmakuPanel()
+    panel.resize(406, 401)
+    panel.show()
+    app.processEvents()
+    stack = panel.super_chats
+
+    def wheel(widget, delta=-120):
+        center = widget.rect().center()
+        event = QWheelEvent(center, widget.mapToGlobal(center), QPoint(), QPoint(0, delta),
+                            Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        app.sendEvent(widget, event)
+        app.processEvents()
+        assert event.isAccepted()
+
+    def visible_cards():
+        shown = []
+        for card in stack._cards[:len(stack._events)]:
+            rect = card.geometry().translated(stack._content.pos())
+            area = stack.rect() if stack.mask().isEmpty() else stack.mask().boundingRect()
+            if area.intersects(rect):
+                assert area.contains(rect), ('SC row clipped', rect, area)
+                shown.append(card)
+        assert shown
+        return shown
+
+    try:
+        events = [chat(str(i), start_time=i, message='这是一条用于核对中文换行的醒目留言，继续加油！')
+                  for i in range(6)]
+        panel.set_super_chats(events)
+        for i in (1, 3, 4, 5):
+            stack.presentation.collapse(str(i))
+        app.processEvents()
+        first, second, third = stack._cards[:3]
+        for card in (first, third):
+            body = card.message
+            assert body.y() >= card.header.height(), 'SC body overlaps the header'
+            assert body.document().size().height() <= body.viewport().height(), 'SC text clipped'
+        assert first in visible_cards() and stack._scroll_maximum > 0
+        seen = set(visible_cards())
+        wheel(first.message.viewport())
+        assert stack._scroll_offset > 0
+        seen.update(visible_cards())
+        for _ in events:
+            wheel(visible_cards()[0].header)
+            seen.update(visible_cards())
+        assert len(seen) == len(events)
+        assert stack._cards[-1] in visible_cards()
+        wheel(stack._cards[-1].name, 12000)
+        assert stack._scroll_offset == 0
+        QTest.mouseClick(second.name, Qt.LeftButton)
+        app.processEvents()
+        assert second in visible_cards() and not second.message.isHidden()
+
+        panel.set_super_chats([chat('long', price=100, message='一条特别长的留言' * 100), *events])
+        app.processEvents()
+        bar = first.message.verticalScrollBar()
+        assert first in visible_cards() and bar.maximum() > 0
+        wheel(first.message.viewport())
+        assert bar.value() > 0 and stack._scroll_offset == 0
+        bar.setValue(bar.maximum())
+        wheel(first.message.viewport())
+        assert stack._scroll_offset > 0
+        wheel(second.message.viewport(), 120)
+        assert stack._scroll_offset == 0 and bar.value() == bar.maximum()
+        wheel(first.message.viewport(), 120)
+        assert bar.value() < bar.maximum()
+
+        panel.set_super_chats(events[:1])
+        app.processEvents()
+        assert stack.mask().isEmpty() and stack._scroll_offset == 0
+        header = panel.height() - panel.body.viewport().height()
+        for height in (76, 88, 94, 200):
+            panel.resize(406, header + height)
+            app.processEvents()
+            line = first.message.document().begin().layout().lineAt(0)
+            assert first.isVisible() and first.message.viewport().height() >= line.height(), height
+    finally:
+        panel.close()
+    print('PASS: dense panel shows whole SC cards and chains body scrolling to the stack')
 
 
 def check_adaptive_content(app):
@@ -1161,6 +1403,7 @@ def main():
         check_display_durations()
         check_drawer_store()
         check_drawer_widget(app)
+        check_focus_drawer(app)
         check_floating_drawer(app)
         check_drawer_avatar_download()
         check_drawer_room_lifecycle()
@@ -1174,6 +1417,7 @@ def main():
     if sys.argv[1:] == ['--readability-only']:
         check_small_viewport_readability(app)
         check_adaptive_content(app)
+        check_dense_panel(app)
         check_widgets(app)
         print('PASS: readable small SC, downward expansion, constrained body scrolling and existing panel/video widgets')
         return
@@ -1181,10 +1425,12 @@ def main():
     check_theme_stability(app)
     check_official_palette(app)
     check_adaptive_content(app)
+    check_dense_panel(app)
     check_store()
     check_display_durations()
     check_drawer_store()
     check_drawer_widget(app)
+    check_focus_drawer(app)
     check_floating_drawer(app)
     check_drawer_avatar_download()
     check_text_contrast()

@@ -14,6 +14,42 @@ async function check(browser) {
   const scene = id => lab.locator('[data-scene="'+id+'"]');
   const seek = value => page.locator('#ml-time').fill(String(value));
   await page.goto(base);
+  await page.click('#tab-library');
+  await page.fill('#search', '文本按钮');
+  await page.click('[data-component="TextButtons"]');
+  for (const theme of ['dark', 'light']) {
+    const sample = page.locator('#showcase [data-theme="'+theme+'"] .refresh-sample');
+    const actions = sample.locator('button');
+    assert.deepEqual(await actions.allTextContents(), ['稍后', '刷新全部页面', '立即刷新']);
+    for (const button of await actions.all()) {
+      assert.equal((await button.boundingBox()).height, 34);
+      await button.click();
+      assert.ok(await button.isDisabled());
+      assert.equal(await sample.locator('output').textContent(), '已点击「'+await button.textContent()+'」');
+    }
+    await sample.locator('button:disabled').first().waitFor({state:'detached'});
+  }
+  await page.fill('#search', '纯文本按钮');
+  await page.click('[data-component="PlainTextButtons"]');
+  for (const theme of ['dark', 'light']) {
+    const sample = page.locator('#showcase [data-theme="'+theme+'"] .plain-sample');
+    const actions = sample.locator('button');
+    assert.deepEqual(await actions.allTextContents(), ['点击查看', '加载全部']);
+    for (const button of await actions.all()) {
+      await page.mouse.move(0, 0);
+      const idle = await button.evaluate(b => getComputedStyle(b).color);
+      await button.hover();
+      const rect = await button.boundingBox();
+      assert.equal(rect.height, 24);
+      assert.equal(await button.evaluate(b => getComputedStyle(b).backgroundColor), 'rgba(0, 0, 0, 0)');
+      assert.notEqual(await button.evaluate(b => getComputedStyle(b).color), idle);
+      await page.mouse.down();
+      assert.ok(Math.abs((await button.boundingBox()).width / rect.width - .98) < .001);
+      await page.mouse.up();
+      assert.deepEqual(await button.boundingBox(), rect);
+      assert.equal(await sample.locator('output').textContent(), '已点击「'+await button.textContent()+'」');
+    }
+  }
   await page.click('#tab-motion');
   await lab.waitFor();
   assert.equal(await page.locator('#ml-play').getAttribute('aria-label'),'播放');

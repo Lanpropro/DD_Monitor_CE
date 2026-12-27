@@ -29,6 +29,15 @@ class TileScreenshotTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def wait_for_capture(self, spy, count=1):
+        # Let the Python PNG worker run while the GUI delivers its queued signal.
+        deadline = time.monotonic() + 5
+        while spy.count() < count and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(.01)
+        self.app.processEvents()
+        self.assertEqual(spy.count(), count)
+
     def test_menu_and_shortcut_capture_only_the_selected_tile(self):
         window = QWidget()
         self.addCleanup(window.deleteLater)
@@ -62,7 +71,7 @@ class TileScreenshotTests(unittest.TestCase):
             Path(filename).write_bytes(b'fixture')
             result.set_result(None)
             self.assertEqual(spy.at(0)[1], filename)
-            notices.screenshot_saved.assert_called_once_with(first.room, filename)
+            notices.screenshot_saved.assert_called_once_with(first.room, filename, copied=None)
             failed = Future()
             cores[0].command_async.return_value = failed
             action.trigger()
@@ -134,6 +143,67 @@ class TileScreenshotTests(unittest.TestCase):
             with self.subTest(old=old):
                 self.assertEqual(configured_shortcuts({'screenshot': old}, migrate_screenshot=True)['screenshot'], expected)
                 self.assertEqual(configured_shortcuts({'screenshot': old})['screenshot'], old)
+
+    def test_general_snapshot_switches_autosave_and_reset(self):
+        from ddm.dialogs import SettingsDialog
+        dialog = SettingsDialog({}, {}, preview=True)
+        self.addCleanup(dialog.deleteLater)
+        self.addCleanup(dialog.auto_save.stop)
+        requested = QSignalSpy(dialog.auto_save.requested)
+        dialog.auto_save.start()
+        page = dialog.general_page
+        copy, save = (page._checks[key] for key in ('screenshot_clipboard', 'screenshot_save_file'))
+        card = page.sections.section('snapshot')
+        self.assertTrue(card.isAncestorOf(copy) and card.isAncestorOf(save))
+        self.assertFalse(copy.isChecked())
+        self.assertTrue(save.isChecked() and not save.isEnabled())
+        copy.click()
+        self.assertTrue(save.isEnabled() and save.isChecked())
+        save.click()
+        dialog.auto_save.flush()
+        self.assertEqual(requested.at(0)[0]['settings'],
+                         {'screenshot_clipboard': True, 'screenshot_save_file': False})
+        dialog.auto_save.acknowledge()
+        copy.click()
+        self.assertTrue(save.isChecked() and not save.isEnabled())
+        dialog.auto_save.flush()
+        self.assertEqual(requested.at(1)[0]['settings'],
+                         {'screenshot_clipboard': False, 'screenshot_save_file': True})
+        copy.click()
+        save.click()
+        page.reset('general')
+        self.assertFalse(copy.isChecked())
+        self.assertTrue(save.isChecked())
+
+    def test_clipboard_only_uses_pixels_and_creates_no_directory(self):
+        tile = Tile({'room_id': '1'})
+        self.addCleanup(tile.deleteLater)
+        tile.set_video_active(True)
+        player, notices = Mock(), Mock()
+        settings = {'screenshot_clipboard': True, 'screenshot_save_file': False}
+        tile.menu_control.bind_screenshot({tile: player}, settings, notices)
+        frame = Future()
+        player.request_video_frame.return_value = frame
+        with patch('ddm.tile_screenshot.screenshot_directory') as directory, \
+                patch.object(QApplication, 'clipboard') as clipboard:
+            clipboard.return_value.ownsClipboard.return_value = True
+            tile.menu_control.capture_screenshot()
+            settings['screenshot_save_file'] = True
+            frame.set_result(dict(format='bgr0', w=1, h=1, stride=8, data=bytes([3, 2, 1, 0, 0, 0, 0, 0])))
+            directory.assert_not_called()
+            player.player.command_async.assert_not_called()
+            image = clipboard.return_value.setImage.call_args.args[0]
+            self.assertEqual(image.pixelColor(0, 0).getRgb(), (1, 2, 3, 255))
+            notices.screenshot_saved.assert_called_once_with(tile.room, '', copied=True)
+            settings['screenshot_save_file'] = False
+            clipboard.return_value.setImage.side_effect = RuntimeError('busy')
+            tile.menu_control.capture_screenshot()
+            self.assertIn('剪贴板失败', notices.show_notice.call_args.args[0])
+            directory.assert_not_called()
+            player.request_video_frame.return_value = None
+            tile.menu_control.capture_screenshot()
+            self.assertIn('截图失败', notices.show_notice.call_args.args[0])
+            self.assertEqual(clipboard.return_value.setImage.call_count, 2)
 
     def test_directory_picker_and_restore_notify_settings_autosave(self):
         from ddm.dialogs import SettingsDialog
@@ -215,9 +285,63 @@ class TileScreenshotTests(unittest.TestCase):
                 notices.screenshot_saved(room, 'D:/Pictures/fifth.png')
                 self.assertEqual([item.message for item in center.entries],
                                  ['已成功截图 2 张', '已成功截图 1 张', '已成功截图 1 张', '已成功截图 1 张'])
+            notices.screenshot_saved(room, '', copied=True)
+            self.assertIn('已复制到剪贴板', center.entries[-1].message)
+            self.assertFalse(center.entries[-1].file_path)
+            self.assertIsNone(center.entries[-1].callback)
+            self.assertTrue(host._result_notice.action.isHidden())
         finally:
             host.close()
             host.deleteLater()
+
+    def test_clipboard_and_file_errors_are_independent(self):
+        tile = Tile({'room_id': '1'})
+        self.addCleanup(tile.deleteLater)
+        tile.set_video_active(True)
+        player, notices = Mock(), Mock()
+        settings = {'screenshot_clipboard': True}
+        tile.menu_control.bind_screenshot({tile: player}, settings, notices)
+        frame = Future()
+        frame.set_result(dict(format='bgr0', w=1, h=1, stride=4, data=bytes(4)))
+        player.request_video_frame.return_value = frame
+        with TemporaryDirectory() as directory, patch.object(QApplication, 'clipboard') as clipboard:
+            settings['screenshot_dir'] = directory
+            clipboard.return_value.setImage.side_effect = RuntimeError('busy')
+            spy = QSignalSpy(tile.menu_control.screenshot.finished)
+            tile.menu_control.capture_screenshot()
+            self.wait_for_capture(spy)
+            path = next(Path(directory).glob('*.png'))
+            notices.screenshot_saved.assert_called_once_with(tile.room, str(path), copied=False)
+            clipboard.return_value.setImage.side_effect = None
+            clipboard.return_value.ownsClipboard.return_value = True
+            settings['screenshot_dir'] = str(path)
+            tile.menu_control.capture_screenshot()
+            self.wait_for_capture(spy, 2)
+            self.assertIn('已复制到剪贴板，但文件保存失败', notices.show_notice.call_args.args[0])
+
+    def test_worker_frame_pastes_into_offscreen_clipboard(self):
+        if self.app.platformName() != 'offscreen':
+            self.skipTest('Never write to the user clipboard')
+        from threading import Thread
+        tile = Tile({'room_id': '1'})
+        self.addCleanup(tile.deleteLater)
+        tile.set_video_active(True)
+        player, notices = Mock(), Mock()
+        settings = {'screenshot_clipboard': True, 'screenshot_save_file': False}
+        tile.menu_control.bind_screenshot({tile: player}, settings, notices)
+        future = Future()
+        player.request_video_frame.return_value = future
+        clipboard = self.app.clipboard()
+        self.addCleanup(clipboard.clear)
+        spy = QSignalSpy(tile.menu_control.screenshot.finished)
+        tile.menu_control.capture_screenshot()
+        worker = Thread(target=future.set_result, args=(dict(format='bgr0', w=1, h=1,
+                        stride=4, data=bytes([8, 7, 6, 0])),))
+        worker.start()
+        worker.join()
+        self.wait_for_capture(spy)
+        self.assertTrue(clipboard.mimeData().hasImage())
+        self.assertEqual(clipboard.image().pixelColor(0, 0).getRgb(), (6, 7, 8, 255))
 
     @unittest.skipUnless(sys.platform == 'win32', 'Requires the Windows libmpv runtime')
     def test_native_video_frame_is_written_at_source_resolution(self):
@@ -251,14 +375,33 @@ class TileScreenshotTests(unittest.TestCase):
                 settings['screenshot_dir'] = str(output)
                 spy = QSignalSpy(tile.menu_control.screenshot.finished)
                 tile.menu_control.capture_screenshot()
-                self.assertTrue(spy.count() or spy.wait(5000), 'mpv did not report completion')
+                self.wait_for_capture(spy)
                 path = next(output.glob('*.png'))
                 self.assertEqual(spy.at(0)[1], str(path))
                 self.app.processEvents()
-                notices.screenshot_saved.assert_called_once_with(tile.room, str(path))
+                notices.screenshot_saved.assert_called_once_with(tile.room, str(path), copied=None)
                 captured = QImage(str(path))
                 self.assertEqual(captured.size(), image.size())
                 self.assertGreater(captured.pixelColor(80, 45).blue(), 200)
+                settings['screenshot_clipboard'] = True
+                with patch.object(QApplication, 'clipboard') as clipboard:
+                    clipboard.return_value.ownsClipboard.return_value = True
+                    for keep in (False, True):
+                        settings['screenshot_save_file'] = keep
+                        spy = QSignalSpy(tile.menu_control.screenshot.finished)
+                        tile.menu_control.capture_screenshot()
+                        self.wait_for_capture(spy)
+                        self.assertEqual(spy.at(0)[0], '')
+                        copied = clipboard.return_value.setImage.call_args.args[0]
+                        self.assertEqual(copied.size(), image.size())
+                        self.assertGreater(copied.pixelColor(80, 45).blue(), 200)
+                        self.assertEqual(len(list(output.glob('*.png'))), 1 + keep)
+                        if keep:
+                            saved = QImage(spy.at(0)[1]).convertToFormat(copied.format())
+                            self.assertEqual(saved, copied)
+                        else:
+                            self.assertEqual(spy.at(0)[1], '')
+                    self.assertEqual(clipboard.return_value.setImage.call_count, 2)
         finally:
             player.release()
             tile.close()

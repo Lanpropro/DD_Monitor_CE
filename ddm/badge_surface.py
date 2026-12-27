@@ -66,9 +66,14 @@ class BadgeSurface(QWidget):
     def event(self, event):
         result = super().event(event)
         if event.type() in (QEvent.WinIdChange, QEvent.DevicePixelRatioChange, QEvent.Show):
-            if hasattr(self, "_mask_path"):
-                QTimer.singleShot(0, self, self.refresh_theme)
+            if hasattr(self, "_mask_path") and not getattr(self, '_theme_refresh_pending', False):
+                self._theme_refresh_pending = True
+                QTimer.singleShot(0, self, self._flush_theme_refresh)
         return result
+
+    def _flush_theme_refresh(self):
+        self._theme_refresh_pending = False
+        self.refresh_theme()
 
     def _layered_render_key(self):
         return None
@@ -100,6 +105,15 @@ class BadgeSurface(QWidget):
         finally:
             self._layered_paint_pending = False
 
+    @staticmethod
+    def _ensure_layered(hwnd):
+        user32 = ctypes.windll.user32
+        user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+        user32.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_long)
+        style = user32.GetWindowLongW(hwnd, -20)
+        if not style & 0x00080000:
+            user32.SetWindowLongW(hwnd, -20, style | 0x00080000)
+
     def _paint_layered(self, capture=None):
         user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
         hwnd = int(self.winId())
@@ -127,8 +141,6 @@ class BadgeSurface(QWidget):
         user32.GetDC.argtypes = (wintypes.HWND,)
         user32.GetDC.restype = wintypes.HDC
         user32.ReleaseDC.argtypes = (wintypes.HWND, wintypes.HDC)
-        user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
-        user32.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_long)
         user32.UpdateLayeredWindow.argtypes = (wintypes.HWND, wintypes.HDC,
             ctypes.POINTER(wintypes.POINT), ctypes.POINTER(wintypes.SIZE), wintypes.HDC,
             ctypes.POINTER(wintypes.POINT), wintypes.DWORD, ctypes.POINTER(Blend), wintypes.DWORD)
@@ -158,9 +170,7 @@ class BadgeSurface(QWidget):
                 self._copy_layered_pixels(image, data)
                 if capture is not None:
                     capture.mark('copy_ms')
-                style = user32.GetWindowLongW(hwnd, -20)
-                if not style & 0x00080000:
-                    user32.SetWindowLongW(hwnd, -20, style | 0x00080000)
+                self._ensure_layered(hwnd)
                 size = wintypes.SIZE(image.width(), image.height())
                 origin = wintypes.POINT(0, 0)
                 blend = Blend(0, 0, 255, 1)
