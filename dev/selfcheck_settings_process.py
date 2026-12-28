@@ -213,6 +213,13 @@ def child(action):
             self.general_page.normalization_editor.set_curve(preset_curve('netflix'))
             if action.startswith('tray-'):
                 self.nav.setCurrentRow(self.PAGE_INDEX['tray'])
+                menu = self._loaded_pages[self.PAGE_INDEX['tray']].tile_menu
+                group = menu.categories.groups['plugin:fixture']
+                assert group.body.isHidden()
+                group.header.click()
+                group.checks['one'].click()
+                assert 'plugin:fixture/one' not in dict(menu.preview.rows())
+                assert 'plugin:fixture/two' in dict(menu.preview.rows())
                 options = self.general_page.window_options
                 options.close_behavior.buttons['tray'].click()
                 options.pause_playback.setChecked(False)
@@ -419,8 +426,11 @@ def check_worker(app, action):
     client.hostRequest.connect(host_request)
     client.failed.connect(failures.append)
     command = (sys.executable, [str(Path(__file__).resolve()), '--worker-check', action])
+    rooms = {'1001': {'name': 'Fixture', 'followed': True}, 'fixture:7': {'name': 'Other', 'followed': True}}
+    catalog = {'plugin:fixture': {'name': 'Fixture', 'actions': {'one': 'First', 'two': 'Second'}}}
     with patch.object(settings_process, 'worker_command', return_value=command), \
-            patch.object(settings_process, '_allow_foreground') as grant:
+            patch.object(settings_process, '_allow_foreground') as grant, \
+            patch('ddm.tile_menu_sources.menu_plugins', return_value=catalog if action.startswith('tray-') else {}):
         try:
             client.warm()
             wait(app, lambda: client.ready)
@@ -430,12 +440,12 @@ def check_worker(app, action):
             assert pid != os.getpid()
             initial = dict(config.DEFAULT_SETTINGS, default_volume=42, seen_update_versions={'app': '0.5.1'})
             if action == 'save':
-                prepared = client._snapshot(initial, {}, {'1001': 'Fixture', 'fixture:7': 'Other'})
+                prepared = client._snapshot(initial, {}, rooms)
                 client._send(dict(prepared, kind='prepare'))
                 wait(app, lambda: any(m['kind'] == 'built' for m in messages))
                 assert not grant.called and not client.visible and not saves
             context = {'panel': {'size': [800, 450], 'cards': [{'message': '', 'collapsed': False}]}}
-            client.open(initial, {}, context, streamer_rooms={'1001': 'Fixture', 'fixture:7': 'Other'})
+            client.open(initial, {}, context, streamer_rooms=rooms)
             client.open(initial, {})  # Pending/visible clicks must not recreate the window.
             assert grant.call_count == 2 and all(call.args == (pid,) for call in grant.call_args_list)
             wait(app, lambda: any(m['kind'] == 'result' for m in messages))
@@ -467,6 +477,9 @@ def check_worker(app, action):
                     assert combined['volume_normalization'] is True
                     assert combined['volume_normalization_curve']['preset'] == 'netflix'
                     if action == 'tray-save':
+                        group = next(row for row in combined['tile_context_menu'] if row['id'] == 'plugin:fixture')
+                        assert group['enabled'] and group['actions'] == [
+                            {'id': 'one', 'enabled': False}, {'id': 'two', 'enabled': True}]
                         assert combined['close_behavior'] == 'tray'
                         assert combined['tray_pause_playback'] is False
                     assert 'appearance_mode' not in combined
@@ -486,7 +499,7 @@ def check_worker(app, action):
             if action == 'save':
                 prepared['settings']['default_volume'] = 18
                 client._send(dict(prepared, kind='prepare'))
-            client.open(initial, {}, context, streamer_rooms={'1001': 'Fixture', 'fixture:7': 'Other'})
+            client.open(initial, {}, context, streamer_rooms=rooms)
             wait(app, lambda: any(m['kind'] == 'result' for m in messages))
             if action == 'save':
                 assert [m['volume'] for m in messages if m['kind'] == 'built'] == [18, 42]

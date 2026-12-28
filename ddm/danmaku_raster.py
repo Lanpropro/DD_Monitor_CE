@@ -1,9 +1,12 @@
 """Thread-local image painting for video comments; no QWidget or QPixmap access."""
+from functools import cache
+import logging
 import math
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QFontMetricsF, QImage, QPainter, QPainterPath,
                           QPen, QTextDocument)
+from shiboken6 import delete
 
 from .danmaku_alignment import InlineImageHandler, align_unicode_emoji, text_ink_center
 from .danmaku_content import content_html, has_unicode_emoji, scaled_emoticon_height
@@ -11,9 +14,22 @@ from .corner_geometry import continuous_path
 from . import theme
 
 
+@cache
+def _outline_modules():
+    # Load only when painting an outline. Don't retry a missing DLL for every comment.
+    try:
+        import cv2
+        import numpy as np
+    except (ImportError, OSError) as error:
+        logging.getLogger(__name__).warning('Danmaku outline unavailable: %s', type(error).__name__)
+        return None
+    return cv2, np
+
+
 class CommentRaster:
     def __init__(self, font, outline, scale, limit, images, *, emoticon_scales=(100, 100)):
         self.font, self.outline = theme.danmaku_font(str(font.family())), outline
+        self.outline_unavailable = False
         self.font.setPixelSize(font.pixelSize())
         self.scale, self.limit = scale, limit
         self._images = {url: QImage(image) for url, image in images.items()}
@@ -31,12 +47,15 @@ class CommentRaster:
             content = (QFontMetrics(self.font).elidedText(text, Qt.ElideRight, self.limit),)
         return self.font.toString(), self.outline, self.scale, color.rgba(), self_sent, content
 
+    def _effective_outline(self):
+        if self.outline and _outline_modules() is None:
+            self.outline_unavailable = True
+            return 0
+        return self.outline
+
     def _expand_outline(self, image):
         # Dilate the glyph coverage once instead of stroking every contour.
-        # Keep the image libraries off the startup and no-outline paths.
-        import cv2
-        import numpy as np
-
+        cv2, np = _outline_modules()
         # ARGB32 in physical pixels, independent of the device pixel ratio.
         pixels = np.frombuffer(image.bits(), np.uint32).reshape(image.height(), image.width())
         alpha = (pixels >> 24).astype(np.uint8)
@@ -46,25 +65,32 @@ class CommentRaster:
         np.left_shift(cv2.dilate(alpha, kernel), 24, dtype=np.uint32, out=pixels)
 
     def _render_content(self, text, color, runs, self_sent=False, *, official=False) -> QImage:
-        unicode_emoji = has_unicode_emoji(text)
-        if not unicode_emoji and not any(url in self._images for _, url in runs if url):
+        has_images = any(url in self._images for _, url in runs if url)
+        if not has_images and not has_unicode_emoji(text):
             return self._render_text(text, color, self_sent)
-        outline = self.outline
-        pad = (9 if self_sent else 4) + math.ceil(outline)
         document = QTextDocument()
         document.setDefaultFont(self.font)
         document.setDocumentMargin(0)
-        handler = None
+        handler = InlineImageHandler(document.documentLayout(), rolling=True) if has_images else None
+        try:
+            return self._render_document(document, handler, text, color, runs, self_sent, official)
+        finally:
+            # Otherwise layout teardown calls the Python handler's disconnectNotify
+            # under Qt's connection mutex while the GUI can hold the GIL waiting for it.
+            if handler is not None:
+                delete(handler)
+
+    def _render_document(self, document, handler, text, color, runs, self_sent, official):
+        outline = self._effective_outline()
+        pad = (9 if self_sent else 4) + math.ceil(outline)
         for _, url in runs:
-            if url in self._images:
-                if handler is None:
-                    handler = InlineImageHandler(document.documentLayout(), rolling=True)
+            if url and url in self._images:
                 handler.register_image(url, self._images[url])
                 document.addResource(QTextDocument.ImageResource, QUrl(url), self._images[url])
         body = content_html(runs or [(text, '')], self._images, self._image_heights[official],
                             emoji_pixels=self._emoji_pixels)
         document.setHtml(f'<span style="color:{color.name()}">{body}</span>')
-        if unicode_emoji:
+        if has_unicode_emoji(text):
             align_unicode_emoji(document, 0)
         if outline:
             transparent = QImage(1, 1, QImage.Format_ARGB32_Premultiplied)
@@ -132,7 +158,7 @@ class CommentRaster:
             descent = max(descent, QFontMetrics(run_font).descent())
         left = min(0, bounds.left())
         top = min(-metrics.ascent(), bounds.top())
-        outline = self.outline
+        outline = self._effective_outline()
         pad = (9 if self_sent else 4) + math.ceil(outline)
         width = max(advance, bounds.right()) - left + pad * 2
         height = max(descent, bounds.bottom()) - top + pad * 2
@@ -181,5 +207,8 @@ class CommentRasterJob(QRunnable):
                 images.append((identifier, key, self.renderer._render_content(
                     text, color, runs, self_sent, official=official)))
             result = images
+        except Exception as error:
+            # Don't let PySide retain the failed job's traceback and Qt objects.
+            logging.getLogger(__name__).warning('Danmaku raster failed: %s', type(error).__name__)
         finally:
             self.signals.finished.emit(result)

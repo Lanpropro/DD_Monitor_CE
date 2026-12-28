@@ -146,6 +146,18 @@ def main():
     app = QApplication([])
     app.setStyleSheet(theme.qss())
     app.setQuitOnLastWindowClosed(False)
+    from ddm.notice_dialog import NoticeDialog
+    for link in (None, QUrl(ANNOUNCEMENT["link"])):
+        dialog = NoticeDialog("官方公告", "测试公告", "我知道了", link=link)
+        dialog.show()
+        app.processEvents()
+        close = dialog.window_header.close_button
+        confirm = dialog.confirm_button
+        assert close.mapTo(dialog, close.rect().topRight()).x() == confirm.mapTo(
+            dialog, confirm.rect().topRight()).x()
+        QTest.mouseClick(close, Qt.LeftButton)
+        assert not dialog.isVisible()
+        dialog.deleteLater()
     check_parsing()
     check_https_redirect()
     picture = check_rich_text()
@@ -269,7 +281,12 @@ def main():
 
             for path, saved in (("/active", state.copy()), ("/expired", {}), ("/empty", {}), ("/missing", {}), ("/oversize", {})):
                 host, controller = launch(path, saved)
-                assert not host.sidebar.notification_button.center.entries
+                entries = host.sidebar.notification_button.center.entries
+                if path == "/active":
+                    assert len(entries) == 1 and not entries[0].unread
+                    assert not getattr(host, "_result_notice", None)
+                else:
+                    assert not entries
                 if path == "/expired":
                     assert "official_announcement_id" not in saved
                 host._save_timer.start.assert_not_called()
@@ -295,6 +312,38 @@ def main():
 
             QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
             assert paths == ["/active", "/active", "/expired", "/empty", "/missing", "/oversize", "/pending"], paths
+            # A withdrawn item remains in history. A failed request preserves the last valid current item.
+            cached = json.loads(json.dumps(state))
+            host, controller = launch("/missing", cached)
+            item, = host.sidebar.notification_button.center.entries
+            assert not item.unread and not item.archived
+            host.deleteLater()
+            host, controller = launch("/empty", cached)
+            item, = host.sidebar.notification_button.center.entries
+            assert item.archived and not item.unread
+            host.deleteLater()
+            broken = json.loads(json.dumps(state))
+            broken["official_announcements"]["items"][0].pop("received")
+            host, controller = launch("/missing", broken)
+            assert not host.sidebar.notification_button.center.entries
+            host.deleteLater()
+
+            expiring = json.loads(json.dumps(state))
+            expiring["official_announcements"]["items"][0]["expires_at"] = "2000-01-01T00:00:00Z"
+            host, controller = launch("/missing", expiring)
+            item, = host.sidebar.notification_button.center.entries
+            assert item.archived
+            host.deleteLater()
+
+            host, controller = launch("/active", {}, visible=True)
+            popup = host._result_notice
+            center = host.sidebar.notification_button.center
+            center.show()
+            center.tabs.buttons["announcements"].click()
+            center.rows[center.entries[0]].remove_button.click()
+            assert not popup.isVisible()
+            host.close()
+            host.deleteLater()
             check_picture_download(server, picture)
             host, controller = launch("/rich", {}, visible=True)
             entry = host.sidebar.notification_button.center.entries[0]
@@ -336,6 +385,7 @@ def main():
             reader.minimize_button.click()
             assert reader.isMinimized()
             center.show()
+            center.tabs.buttons["announcements"].click()
             row = center.rows[entry]
             assert not row.action.icon().isNull()
             row.action.click()
@@ -371,9 +421,57 @@ def main():
             reader = controller.official_announcement.reader
             center.clear()
             reader.close()
-            assert not center.entries and controller.official_announcement.reader is None
+            assert center.entries == [entry] and controller.official_announcement.reader is None
             host.close()
             host.deleteLater()
+            saved = {}
+            for index in range(12):
+                data = dict(ANNOUNCEMENT, id=f"item-{index}", title=f"标题 {index}", body=f"正文 {index}")
+                responses["/sequence"] = (200, json.dumps(data).encode())
+                host, controller = launch("/sequence", saved)
+                saved = json.loads(json.dumps(host.state))
+                host.deleteLater()
+            saved["official_announcement_progress"] = .25
+            host, controller = launch("/sequence", saved, visible=True)
+            center = host.sidebar.notification_button.center
+            assert len(center.entries) == 11 and all(not item.unread for item in center.entries)
+            assert [item.message for item in center.entries] == [f"标题 {i}" for i in range(1, 12)]
+            assert not getattr(host, "_result_notice", None)
+            center.show()
+            center.tabs.buttons["announcements"].click()
+            current = center.entries[-1]
+            assert len(center.rows) == 1 and center.rows[current].action.text() == "继续阅读"
+            center.history_button.click()
+            app.processEvents()
+            previous = center.entries[-2]
+            assert center.rows[current].y() < center.rows[previous].y() < center.rows[center.entries[-3]].y()
+            center.rows[previous].action.click()
+            reader = controller.official_announcement.reader
+            assert reader.content.toPlainText() == "正文 10"
+            reader.close()
+            assert saved["official_announcement_progress"] == .25
+            center.show()
+            with patch.object(motion, "enabled", return_value=False):
+                center.rows[previous].remove_button.click()
+                current.callback()
+                reader = controller.official_announcement.reader
+                center.rows[current].remove_button.click()
+                reader.close()
+            assert not saved.get("official_announcement_progress")
+            assert len(center.entries) == 9
+            assert "正文 10" not in str(saved) and "正文 11" not in str(saved)
+            host.close()
+            host.deleteLater()
+
+            for index in (11, 10):
+                data = dict(ANNOUNCEMENT, id=f"item-{index}", title="不应恢复")
+                responses["/sequence"] = (200, json.dumps(data).encode())
+                host, controller = launch("/sequence", saved, visible=True)
+                assert not getattr(host, "_result_notice", None)
+                entries = host.sidebar.notification_button.center.entries
+                assert len(entries) == 9 and all(e.archived for e in entries)
+                host.close()
+                host.deleteLater()
         finally:
             release_pending.set()
             server.shutdown()

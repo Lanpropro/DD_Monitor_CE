@@ -20,6 +20,15 @@ class Knobs(QAbstractButton):
         self.slide = tween(self, 840, lambda _: self.update(), 'linear')
         self.curve = timing('both')
 
+    def knob_offsets(self):
+        elapsed = self.slide.currentValue()*840
+        offsets = []
+        for delay, distance in ((0, 26), (70, -24), (140, 18)):
+            t = min(1., max(0., (elapsed-delay)/700))
+            progress = t/.45 if t < .45 else (1-t)/.55
+            offsets.append(distance*self.curve.valueForProgress(progress))
+        return tuple(offsets)
+
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
@@ -27,21 +36,21 @@ class Knobs(QAbstractButton):
             p.setBrush(Qt.white)
             p.save()
             p.scale(36/88, 36/88)
-            for i, (x, y, distance) in enumerate(((20, 32, 26), (44, 54, -24), (68, 40, 18))):
-                t = min(1., max(0., (self.slide.currentValue()*840-70*i)/700))
-                y += distance*self.curve.valueForProgress(t/.45 if t < .45 else (1-t)/.55)
-                for start, end in ((16, y-10), (y+10, 72)):
-                    if end > start:
-                        p.drawRoundedRect(QRectF(x-4, start, 8, end-start), 2, 2)
+            for (x, y), offset in zip(((20, 32), (44, 54), (68, 40)), self.knob_offsets()):
+                y += offset
+                # The moving mask cuts a square gap out of a round-ended rail.
+                cut = QPainterPath()
+                cut.addRect(QRectF(0, 0, 88, 88))
+                cut.addRect(QRectF(x-10, y-10, 20, 20))
+                p.save()
+                p.setClipPath(cut)
+                p.drawRoundedRect(QRectF(x-4, 16, 8, 56), 2, 2)
+                p.restore()
                 p.drawRoundedRect(QRectF(x-10, y-6, 20, 12), 3, 3)
             p.restore()
             if self.parentWidget().adjusted():
                 p.setBrush(QColor(BLUE))
                 p.drawEllipse(26, 6, 6, 6)
-            if self.hasFocus() and self.property('keyboard'):
-                p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(Qt.white, 2))
-                p.drawRect(self.rect().adjusted(1, 1, -1, -1))
 
 
 class PanelButton(QAbstractButton):
@@ -73,24 +82,27 @@ class PanelButton(QAbstractButton):
                 p.setBrush(Qt.white if on else QColor('#aaa'))
                 p.drawEllipse(235 if on else 221, 5, 10, 10)
             p.setPen(QColor(BLUE) if self.kind == 'reset' else Qt.white)
-            p.drawText(self.rect(), Qt.AlignVCenter if self.kind == 'switch' else Qt.AlignCenter, self.text())
+            p.drawText(QRectF(self.rect()).translated(0, -.5),
+                       Qt.AlignVCenter if self.kind == 'switch' else Qt.AlignCenter, self.text())
 
 
 class Parameter(Slider):
     def __init__(self, panel, name, y, low, high, value):
-        super().__init__()
+        super().__init__(compact=True)
         self.setParent(panel)
         self.setRange(low, high)
+        self.setSingleStep(1)
+        self.setPageStep((high-low)//10)
+        self.margin = 0
+        self.radius = 6
+        self.track_width = 248
         self.setAccessibleName(name)
         self.setValue(value)
+        # Accept the press directly so focus never detours to the gallery scroll area.
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setFixedSize(248, 16)
+        self.setFixedSize(self.track_width, 16)
         self.move(20, y-8)
         self.valueChanged.connect(panel.update)
-
-    def seek(self, event):
-        ratio = (event.position().x()-6)/(self.width()-12)
-        self.setValue(self.minimum()+int((self.maximum()-self.minimum())*ratio+.5))
 
     def wheelEvent(self, event):
         event.accept()
@@ -105,7 +117,7 @@ class Parameter(Slider):
             p.setBrush(QColor(BLUE))
             p.drawRoundedRect(QRectF(0, 6, 248*ratio, 4), 2, 2)
             p.setBrush(Qt.white)
-            p.drawEllipse(QRectF(236*ratio, 2, 12, 12))
+            p.drawEllipse(QRectF(self.thumb_x()-self.radius, 2, 12, 12))
 
 
 class Panel(QWidget):
@@ -119,6 +131,8 @@ class Panel(QWidget):
             p.setFont(ui_font(12))
             for y in (92, 285):
                 p.fillRect(20, y, 248, 1, QColor(255, 255, 255, 51))
+            p.save()
+            p.translate(0, -.5)
             p.setPen(Qt.white)
             for y, name in ((16, '画面'), (105, '音量均衡'), (173, '目标响度'), (229, '均衡强度')):
                 p.drawText(20, y, 248, 20, Qt.AlignVCenter, name)
@@ -136,6 +150,8 @@ class Panel(QWidget):
             p.drawText(20, 450, 248, 20, Qt.AlignVCenter, status)
             p.setPen(QColor(255, 255, 255, 128))
             p.drawText(20, 422, 248, 20, Qt.AlignVCenter, '均衡增益变化 · 近 60 秒')
+            p.restore()
+            p.setPen(QColor(255, 255, 255, 128))
             self.chart(p, host.history)
             focus = QApplication.focusWidget()
             if focus and focus.parentWidget() == self and focus.property('keyboard'):
@@ -146,7 +162,8 @@ class Panel(QWidget):
                     rect.adjust(218, 2, 0, -2)
                 p.setPen(QPen(Qt.white, 2))
                 p.setBrush(Qt.NoBrush)
-                p.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), 5, 5)
+                radius = 11 if focus == host.enabled else 5
+                p.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), radius, radius)
 
     @staticmethod
     def chart(p, history):
@@ -165,7 +182,7 @@ class Panel(QWidget):
             path = QPainterPath()
             for i, db in enumerate(history):
                 draw = path.lineTo if i else path.moveTo
-                draw(30+i*226/60, 26-3*db)
+                draw(round(30+i*226/60, 1), round(26-3*db, 1))
             p.strokePath(path, QPen(Qt.white, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.restore()
 
@@ -247,6 +264,7 @@ class Loudness(QWidget):
             self.close_panel()
 
     def update_knobs(self):
+        self.parentWidget().update()
         active = self.hovered or (self.trigger.hasFocus() and bool(self.trigger.property('keyboard')))
         if active != self.knobs_active:
             self.knobs_active = active
@@ -281,7 +299,10 @@ class Loudness(QWidget):
                 self.open()
             self.panel.update()
         elif event.type() == QEvent.MouseButtonPress:
-            obj.setProperty('keyboard', False)
+            if not isinstance(obj, Parameter) or not obj.hasFocus():
+                obj.setProperty('keyboard', False)
+            if obj == self.trigger:
+                self.update_knobs()
             self.panel.update()
         elif event.type() == QEvent.KeyPress:
             obj.setProperty('keyboard', True)
@@ -297,7 +318,8 @@ class Loudness(QWidget):
                 (self.reset if self.adjusted() else self.mirrors[0]).setFocus(Qt.TabFocusReason)
                 return True
             if isinstance(obj, QAbstractButton) and event.key() in (Qt.Key_Enter, Qt.Key_Return):
-                obj.click()
+                if obj != self.enabled:
+                    obj.click()
                 return True
         return False
 
@@ -306,7 +328,7 @@ class PlayerFrame(QWidget):
     """Anchor the white player control over the same local frame in either theme."""
     def __init__(self, with_history):
         super().__init__()
-        self.setFixedSize(360, 522)
+        self.setFixedSize(360, 526)
         self.image = landscape(640, 360)
         self.controls = Loudness(with_history)
         self.controls.setParent(self)
@@ -324,3 +346,8 @@ class PlayerFrame(QWidget):
             shade.setColorAt(0, QColor(0, 0, 0, 0))
             shade.setColorAt(1, QColor(0, 0, 0, 184))
             p.fillRect(0, 458, 360, 64, shade)
+            trigger = self.controls.trigger
+            if trigger.hasFocus() and trigger.property('keyboard'):
+                p.setPen(QPen(Qt.white, 2, Qt.SolidLine, Qt.SquareCap, Qt.MiterJoin))
+                rect = QRectF(trigger.geometry().translated(self.controls.pos()))
+                p.drawRect(rect.adjusted(-3, -3, 3, 3))

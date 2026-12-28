@@ -41,6 +41,7 @@ class ParallelPictureInPicture:
                 tile.pauseToggled.connect(self.host._on_pause_toggled)
                 tile.codecSettingsRequested.connect(lambda t=tile: self.host._open_tile_codecs(t))
                 tile.streamInfoRequested.connect(lambda t=tile: self.host._open_tile_stream_info(t))
+                tile.roomLockDismissed.connect(self.host.room_status.dismiss_lock)
                 tile.menu_control.bind_room_navigation(self.host.settings, self.host.room_placement.navigation)
                 tile.menu_control.bind_screenshot(self.host.players, self.host.settings, self.host.notice_control)
                 tile.liveCatchupToggled.connect(

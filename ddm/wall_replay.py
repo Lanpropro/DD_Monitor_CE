@@ -45,10 +45,17 @@ class _ReplaySession(RecordingSession):
         return self.folder / self.session_id
 
     def segment_options(self, pattern):
-        args = super().segment_options(pattern)
-        args[-1:-1] = ['-segment_list', str(replay_index_path(pattern)), '-segment_list_type', 'csv',
-                      '-segment_list_size', str(MAX_MINUTES * 60 // self.segment_seconds + 12)]
-        return args
+        index = replay_index_path(pattern)
+        args = ['-map', '0:v:0', '-map', '0:a:0?', '-c', 'copy', '-f', 'hls',
+                '-hls_time', str(self.segment_seconds), '-hls_flags', 'temp_file+independent_segments',
+                '-hls_list_size', str(MAX_MINUTES * 60 // self.segment_seconds + 12)]
+        if pattern.suffix == '.mp4':  # AV1 cannot be carried as video in MPEG-TS.
+            args += ['-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', index.with_suffix('.init.mp4').name]
+        return args + ['-hls_segment_filename', pattern.as_posix(), index.as_posix()]
+
+    def finished_parts(self):
+        # HLS publishes with a rename. The last visible segment is already complete.
+        return [part for part in self.parts + self.active_parts() if part.is_file()]
 
 
 class _ReplayRecorder(RecordingManager):
@@ -64,7 +71,7 @@ class _ReplayRecorder(RecordingManager):
         super()._finalize(session, save_replay=False)
         directory = session.parts_directory()
         for item in directory.iterdir() if directory.is_dir() else ():
-            if item.suffix in ('.log', '.csv'):
+            if item.suffix in ('.log', '.m3u8', '.tmp') or item.name.endswith('.init.mp4'):
                 item.unlink(missing_ok=True)
         if directory.is_dir() and not any(directory.iterdir()):
             directory.rmdir()
@@ -109,7 +116,8 @@ class WallReplay(QObject):
                 if tile.room.get('room_id') and not tile.property('pictureInPictureTemporary')}
 
     def is_selected(self, tile):
-        return tile in self.host.wall.tiles and str(tile.room.get('room_id') or '') in self.sources
+        room_id = str(tile.room.get('room_id') or '')
+        return tile in self.host.wall.tiles and (room_id in self.sources or room_id in self._reviews)
 
     def _choices(self):
         return {room_id: tile for room_id, tile in self._wall_rooms().items()
@@ -296,7 +304,7 @@ class WallReplay(QObject):
             self.host._record_notice(f'无法创建回放缓存目录：{error}', {})
             return False
         settings = dict(self.host.settings, recording_dir=self._directory.name,
-                        recording_codec='copy', recording_format='mkv')
+                        recording_codec='copy', recording_format='ts')
         self.recorder = _ReplayRecorder(settings, self)
         self.recorder.session_factory = _ReplaySession
         self.recorder.noticeWithRoom.connect(self.host._record_notice)
@@ -343,11 +351,26 @@ class WallReplay(QObject):
         if self.dialog is not None and previous_history != self.auto_history:
             self._refresh_selection(previous_history)
         pending = self._ram and self.memory.sync(rooms)
-        if self.sources or pending:
+        if self.sources or pending or self._reviews:
             if not self._timer.isActive():
                 self._timer.start()
         else:
             self._timer.stop()
+        for room_id in self._reviews.keys() - self.sources.keys():
+            view = self._reviews[room_id]
+            if (rooms.get(room_id) is not view.tile or view.tile.property('pictureInPicture')
+                    or (view.tile.isHidden() and not is_wall_covered(view.tile))):
+                self._close_review(room_id)
+                continue
+            from .plugin_replay import timeline_for
+            timeline, _, _, owner = timeline_for(self.host, view.tile, view.snapshot)
+            if not timeline.clips or owner != view.cache_owner:
+                self._close_review(room_id)
+                continue
+            if timeline is not view.snapshot:
+                view.update_timeline(timeline, ())
+            view.sync_audio()
+            self._set_live_mute(room_id, self.host.players.get(view.tile) if view.in_history else None)
         for room_id, source in tuple(self.sources.items()):
             tile = rooms[room_id]
             source.room = dict(tile.room)
@@ -380,7 +403,7 @@ class WallReplay(QObject):
                     self.recorder.start(source, recording=False)
                 else:
                     self.recorder.on_resolved(source)
-        self._sync_buttons(rooms[room_id] for room_id in self.sources if room_id not in moved)
+        self._sync_buttons(rooms[rid] for rid in self.sources.keys() | self._reviews.keys() if rid not in moved)
         for room in previous.keys() | self.auto_instant.keys():
             if room in rooms and previous.get(room) != self.auto_instant.get(room):
                 self.host.capture_control.sync_tile_recording(rooms[room])
@@ -446,9 +469,16 @@ class WallReplay(QObject):
             return
         source = self.sources[room_id]
         snapshot = self._timeline(room_id)
-        view = TileReplayView(tile, snapshot, snapshot.comments(source.comments), source.minutes * 60,
-                              ffmpeg_path(self.host.settings), self.recorder, parent=self)
+        self.open_review(tile, snapshot, source.comments, source.minutes * 60, self.recorder)
+
+    def open_review(self, tile, snapshot, comments, seconds, recorder, owner=None):
+        room_id = str(tile.room['room_id'])
+        view = TileReplayView(tile, snapshot, snapshot.comments(comments), seconds,
+                              ffmpeg_path(self.host.settings), recorder, parent=self)
+        view.cache_owner = owner
         self._reviews[room_id] = tile._replay_view = view
+        if room_id not in self.sources:
+            self._sync_buttons(self._buttons | {tile})
         tile.replay_button.setChecked(True)
         self._review_state_changed(room_id, view)
         view.failed.connect(lambda: self._review_failed(room_id))
@@ -460,7 +490,10 @@ class WallReplay(QObject):
             self._review_failed(room_id)
 
     def _review_failed(self, room_id):
-        self.host._record_notice('无法播放这段回放', self.sources[room_id].room)
+        view = self._reviews.get(room_id)
+        if not view:
+            return
+        self.host._record_notice('无法播放这段回放', view.tile.room)
         self._close_review(room_id)
 
     def _close_review(self, room_id):
@@ -468,6 +501,8 @@ class WallReplay(QObject):
             tile = view.tile
             if isValid(tile):
                 tile._replay_view = None
+                if room_id not in self.sources:
+                    self._sync_buttons(self._buttons - {tile})
                 tile.replay_button.setChecked(False)
                 tile.replay_button.setToolTip('回看这路直播')
                 tile.replay_button.setAccessibleName('回看这路直播')
@@ -485,6 +520,8 @@ class WallReplay(QObject):
         if self.dialog is not None:
             self.dialog.reject()
         self._timer.stop()
+        for room_id in tuple(self._reviews):
+            self._close_review(room_id)
         for room_id in tuple(self.sources):
             self._remove(room_id)
         self._sync_buttons(())

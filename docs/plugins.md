@@ -18,6 +18,102 @@
 
 平台声明 `quality_options_are_exact = True` 时，取流失败后的画质菜单仍以 `room_quality_options` 返回的档位为准。返回空列表会清除旧菜单。旧配置中保存的「自动」在成功取流后显示为平台返回的实际档位，除非平台本身提供自动档。
 
+## 插件设置、公共界面和快捷键（开发版）
+
+先探测 `ui`、`shortcuts`、`tray`、`overlay`、`notice_groups`。除通知排队接口外，以下调用在 GUI 线程执行。旧宿主保留插件原有窗口与单条 notify。
+
+```python
+def install_tools(context):
+    if not getattr(context, 'supports', lambda name: False)('ui'):
+        return
+    from PySide6.QtWidgets import QCheckBox
+    ui = context.ui
+    def page(parent):
+        check = QCheckBox('显示提醒', parent)
+        check.setChecked(context.setting('enabled', True))
+        check.toggled.connect(lambda enabled: context.set_setting('enabled', enabled))
+        return check
+    ui.register_page('alerts', '提醒设置', page)
+    def show():
+        ui.open_page('alerts')
+    ui.register_tray('alerts', '提醒设置', show)
+    if not ui.shortcut_conflict('Ctrl+Alt+Y'):
+        ui.register_shortcut('alerts', 'Ctrl+Alt+Y', show)
+```
+
+- 启动时注册后，设置 → 插件 → 已安装的对应卡片提供入口。`open_page(id)` 创建或唤起宿主设置窗口。工厂必须返回以传入对象为父对象的新 QWidget，关闭后再开会重新创建。托盘动作仅在系统托盘可用时显示。
+- `ui.confirm(message)` 返回布尔值。`ui.input(message, default='')` 与 `ui.choose(message, choices)` 返回字符串或取消时的 None。`ui.progress(message)` 返回 0 到 100 的 QProgressDialog，在 GUI 线程 setValue，监听 canceled，结束时 close。窗口和动作随插件卸载清理。
+- `shortcut_conflict(sequence, excluding=id)` 返回 host、冲突插件 ID 或 None。`rebind(id, sequence)` 改键，`unregister_shortcut(id)` 注销。仅支持单个 Qt 按键组合，冲突抛 ValueError。宿主设置后来占用时让位。绑定跟随全屏，不在文本输入框中触发。跨启动保留改键用插件自己的 setting/set_setting。
+- `theme.changed` 给出 mode 和 light。材质变化监听 settings.changed 后用 settings_presentation() 读取。设置页自动跟随宿主材质。`context.wall.badge(tile, text)` 在格子右上角加角标，`overlay(tile, text)` 在格子顶部居中显示非交互文本。颜色和时长参数与 highlight 相同，每个插件每格每种装饰独立更新。
+- `notify_card('导出中', key='clip', group='回放', progress=35, on_close=print)` 用 0 到 100 的整数更新进度。group 标注分组，`dismiss_notification(group='回放')` 一并撤回本插件该组通知。merge=True 要求 key，将相同键累计为一张计数卡片，普通同键更新只替换。键在插件内唯一，跨组复用也会替换。关闭回调最多执行一次，收到 hidden、dismissed、history_removed、replaced 或 suppressed。关闭横幅不影响历史操作，卸载后不再回调。
+
+## 关注、主播状态与弹幕（开发版）
+
+按 `rooms`、`danmaku` 探测能力。所有请求在 GUI 线程发起。旧宿主只处理已有的 danmaku.message 和 room.live，无法读取的值保持未知。
+
+```python
+def watch_room(context, room_id, receive):
+    if not getattr(context, 'supports', lambda name: False)('danmaku'):
+        return None
+    state = context.rooms.watch(room_id, stats=True)
+    token = context.subscribe('danmaku.message', receive, room_id=str(room_id))
+    return state, token
+
+def stop_watching(context, room_id, token):
+    context.unsubscribe(token)
+    context.rooms.unwatch(room_id)
+```
+
+- `context.rooms.follows()` 按本地关注顺序返回各平台快照。`groups()` 给出 id、name、type 和 rooms，含智能分组匹配。`info(room_id)` 查询关注、墙上或请求统计的房间，返回 platform、uname、title、face、cover_url、banner_url、area、area_name、live、live_start_ts、live_seconds、viewers、online、online_text、popularity、monitor、followed 和 group_id 等。未获得或无权读取的数据为 None，统计口径由平台决定。主播监控全量状态仍可读 `context.recording.monitoring_status()`。
+- `room.changed` 仅在字段变化后派发 room_id 和 room，移出范围时 room 为 None。实时开播时长用 info 重读。`follows.changed` 提供 room_ids，可重读分组和顺序。
+- `watch(room_id, chat=True, stats=False)` 支持关注或墙上房间、有效的 B 站数字房间号以及已注册平台能识别的房间号，同一插件重复调用更新要求。所有插件共享最多 32 个不同房间，超额抛 RuntimeError，不支持的来源或未知房间抛 ValueError。统计复用现有轮询，B 站已开播房间可在墙外请求统计。其他平台以状态接口实际提供的字段为准。
+- `status(room_id)` 返回 watching、has_client、平台 status 和 video_enabled。客户端存在不保证已经连接。监听 danmaku.status，连接终止时仍有需求则延迟重连。用 `reconnect(room_id)` 补连缺失的客户端。`unwatch` 或卸载后释放该插件的需求，画面墙和其他订阅者的连接保留。
+- danmaku.message 的 message.kind 为 danmaku（可省略）、gift、super_chat、super_chat_delete 或 guard。`blocked(room_id, event)` 使用宿主屏蔽规则，命中消息不会派发。`recent(room_id)` 只向当前订阅者返回共用缓存最近 180 秒内至多 50 条消息，读取时重新过滤。最后一份需求释放时清空。
+
+## 画面墙与回放（开发版）
+
+`wall`、`highlight`、`replay` 分别表示支持画面墙、限时高亮和回放。以下调用都在 GUI 线程执行。
+
+```python
+def review(context, room_id, timestamp):
+    if not getattr(context, 'supports', lambda name: False)('replay'):
+        return False
+    wall = context.wall
+    tile = wall.find(room_id)
+    if tile is None:
+        return False
+    info = wall.replay(tile)
+    if not any(a <= timestamp < b for a, b in info['ranges']):
+        return False
+    wall.highlight(tile, duration_ms=3000)
+    return wall.replay(tile, 'seek', at=timestamp, cache_id=info['cache_id'])
+```
+
+- `context.wall.snapshot()` 返回 layout_id、逻辑像素 size 和 tiles。每格含 source_id、room_id、播放 session_id、rect（父控件坐标 x/y/宽/高）、visible、fullscreen、state、muted 和 channel。使用 `wall.changed`（布局、比例、全屏）及 tile 系列事件重新取快照。`find(room_id)` 找不到时返回 None。
+- `place(room_id)` 接受本地关注的房间号，也可传入插件已解析的 RoomInfo（不自动关注），复用已有位置，没有空位返回 None。`control(tile, action)` 支持 focus、play、stop、reconnect、remove。移除需用户确认，录制、正在收尾或待采集时拒绝改变播放，纯回放缓存允许停止。换房、播放会话过期或已卸载抛 RuntimeError。布尔结果表示操作是否受理。`highlight(tile, color='#FFB340', duration_ms=3000)` 最长 60 秒，传 0 清除，换房或卸载自动清理。
+- `replay(tile)` 给出 available、reason（no_cache、buffering、capture_failed、unindexed 或空串）、cache_id、ranges、gaps 与 state（live、playing、paused）。支持画面墙回看及本体即时缓存，打开后用户可随时点击格子回看按钮返回直播。第三方录制后端没有分段索引时无法定位。时间均为 Unix 秒，磁盘分段结束时间依据文件修改时间估算。即时回放使用完整录制分段，索引格式跟随宿主回看模块。区间左闭右开。
+- `replay(tile, 'seek', offset=-15)` 按最新已完成分段末尾向前 15 秒定位。也可以传 at，不能同时使用。pause、resume、live 分别暂停、继续、退出回看并恢复直播声音。`replay(tile, 'export', at=start, end=stop, cache_id=token)` 导出与连续时间段相交的完整分段到录像目录的 replays 下。True 只表示已提交，完成结果见宿主通知。跨缺口和越界抛 ValueError，缓存变化抛 RuntimeError。旧宿主请保留手工回看入口。
+
+## 公共接口版本与事件订阅（开发版）
+
+`api_version` 为整数 1，`capabilities` 是能力名集合。运行时用 `supports(name)` 探测，未知能力或卸载后返回 False。正式旧版可以继续使用 `on_event`。
+
+```python
+def on_load(self, context):
+    self.ctx = context
+    self.token = None
+    if getattr(context, 'supports', lambda name: False)('events'):
+        self.token = context.subscribe('tile.playing', self.on_event, room_id='123')
+
+def on_event(self, event, payload):
+    if event == 'tile.playing' and str(payload['room']['room_id']) == '123':
+        self.ctx.log('已播放')
+```
+
+同一事件第一次订阅后，本插件该事件改走指定回调，其他事件继续走旧钩子。同一回调和房间过滤条件重复注册返回原令牌。`context.unsubscribe(token)` 仅移除自己的订阅，全部移除后该事件保持静默。过滤按事件的 room_id 或 room.room_id 匹配，换房不会自动跟随。注册与退订在 GUI 线程进行，未知事件抛出 ValueError。回调中的宿主对象只读。
+
+后台线程可以调用 `context.post_gui(lambda: refresh())`，返回 True 表示已入队。无 GUI、关闭或卸载时拒绝或丢弃，回调异常由宿主隔离。回调执行前应重新核对房间和会话。旧宿主缺少 post_gui 时使用插件自己的 Qt 排队信号。
+
 ## 本页导航
 
 面向插件作者。建议先读[目录约定](#目录约定)和[最小插件](#最小插件)，再按需要查看事件、平台、发送、
@@ -267,7 +363,7 @@ plugin = MyPlugin()
 | `tile.added` / `tile.removed` | `tile`、`room` | 房间加入或移出画面墙，可能复用已有空格子 |
 | `account.changed` | `platform`、`generation` | 账号身份变化，凭据另读快照 |
 | `account.credentials_updated` | `platform`、`generation`、`fields` | 同一账号凭据字段变化，不含字段值 |
-| `settings.changed` | — | 保留的事件名，当前宿主没有派发入口 |
+| `settings.changed` | `keys` | 本地或独立设置页保存后，按白名单发送变化的外观、材质、画面和通知选项名元组，不含值、账号、路径或插件配置 |
 
 普通弹幕事件可提供字符串 `uid`（兼容 `user_id` / `author_id`）及 `uname`。本体在进入展示与 `danmaku.message` 订阅前按全局词条及平台用户规则过滤，并补充来源 `platform`、`room_id`；已屏蔽消息不向插件派发。平台由宿主房间标识确定，用户ID只在所属平台内比较，支持非数字ID；无ID时快捷屏蔽明确使用昵称。独立国内、海外插件的协议适配保留可用发送者ID，无需发送控件或账号登录即可屏蔽。
 
@@ -420,7 +516,9 @@ def tile_actions(self, tile):
 ```
 
 返回 `(显示文字, 回调)` 的列表。回调在界面线程同步执行，普通 Python 异常由本体捕获并打印到 stderr。
-本体的菜单项和插件的项之间会自动加分隔线。
+在「设置 → 菜单管理 → 画面右键菜单」中可按插件开关、排序，也可在插件内单独隐藏或移动动作。
+菜单文字会变化或有重名时，建议返回 `(显示文字, 回调, 稳定动作 ID)`，例如 `("开始录制", start, "record")`。同一插件内 ID 应唯一，开关状态变化时沿用同一 ID。旧格式按显示文字和同名出现顺序识别。
+本体会在打开设置时向有房间的格子查询可用动作。`tile_actions` 应仅生成菜单项，把实际操作放在回调中。
 
 ## 五、插件自己的配置
 
@@ -437,7 +535,7 @@ context.set_setting("show_badge", False)     # 写，并通知本体落盘
 
 ## 边界与保证
 
-- **回调与线程**：生命周期、界面注册、配置读写、凭据和录制桥接在 GUI 线程使用；事件在派发线程同步执行，管理器不自动创建后台线程。平台的 `room_info`、`rooms_status`、取流及关注读取由宿主工作线程调用，`matches`、`normalize` 等同步查询应快速返回。耗时任务由插件自行管理；`notify`、`notify_card`、`dismiss_notification`、`request_login` 是下文明确允许工作线程调用的接口。
+- **回调与线程**：生命周期、界面注册、配置读写、凭据和录制桥接在 GUI 线程使用；事件在派发线程同步执行，管理器不自动创建后台线程。平台的 `room_info`、`rooms_status`、取流及关注读取由宿主工作线程调用，`matches`、`normalize` 等同步查询应快速返回。耗时任务由插件自行管理；`post_gui`、`notify`、`notify_card`、`dismiss_notification`、`request_login` 是下文明确允许工作线程调用的接口。
 - **普通异常隔离**：`on_load`、`on_event`、`tile_actions`、菜单回调中的普通 Python 异常由本体捕获。此机制不能隔离主线程阻塞、原生库崩溃或插件进程权限。
 - **装载顺序**：清单声明 `replaces` 的插件先装载，两组内部各按目录名排序。同一个平台被两个插件注册会报错。
 - **卸载**：实际退出时先收尾本体录制，再发 `app.closing`、调 `on_unload()`，然后存配置、释放播放器；隐藏到托盘不卸载插件。
@@ -596,7 +694,7 @@ def hide_burst(context, room_id):
     return callable(dismiss) and dismiss(f"burst:{room_id}", history=False)
 ```
 
-`context.notify_card(message, *, title='', subtitle='', rooms=(), kind='info', actions=(), key=None, position='top_left', duration_ms=None, banner=True, history=True, max_visible=3, icon='', background_opacity=1.0) -> bool`
+`context.notify_card(message, *, title='', subtitle='', rooms=(), kind='info', actions=(), key=None, position='top_left', duration_ms=None, banner=True, history=True, max_visible=3, icon='', background_opacity=1.0, progress=None, group=None, merge=False, on_close=None) -> bool`
 
 | 参数 | 行为 |
 | --- | --- |
@@ -610,7 +708,7 @@ def hide_burst(context, room_id):
 | `icon` | 插件目录内的 PNG 相对路径，文件不超过 64 KiB，宽高各不超过 512 像素。加载失败时回退到默认显示。 |
 | `background_opacity` | 横幅底板不透明度为 0.4～1.0，文字与按钮不随底板变淡。 |
 
-`context.dismiss_notification(key=None, *, history=True) -> bool` 撤下本插件指定键的卡片，省略键时撤下本插件的全部卡片。默认一并移除通知中心记录，传 `history=False` 只收起横幅，如上例的 `hide_burst`。
+`context.dismiss_notification(key=None, *, history=True, group=None) -> bool` 撤下本插件指定键的卡片，省略键时撤下本插件的全部卡片。默认一并移除通知中心记录，传 `history=False` 只收起横幅，如上例的 `hide_burst`。
 
 这两个接口均可在工作线程调用，返回 `True` 表示请求已排入 GUI 队列。插件卸载后，未处理的请求和按钮回调失效。
 

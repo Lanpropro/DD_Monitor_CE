@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ["DDM_NO_SAVE"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QThread, QThreadPool, QTimer, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
@@ -105,6 +105,65 @@ def check_outline(overlay):
     print("PASS: adjustable black outlines preserve text/emote colors and glyph padding")
 
 
+def check_raster_failure(app, overlay):
+    from ddm import danmaku_raster as raster
+
+    disconnects, errors, notices = [], [], []
+
+    class TrackedHandler(raster.InlineImageHandler):
+        def disconnectNotify(self, signal):
+            disconnects.append(bytes(signal.name()))
+            super().disconnectNotify(signal)
+
+    def notify(message, *, kind):
+        notices.append((message, kind, QThread.currentThread()))
+
+    url = 'local-outline-emote'
+    emote = QImage(20, 20, QImage.Format_ARGB32_Premultiplied)
+    emote.fill(QColor(40, 209, 124, 128))
+    overlay._images[url] = emote
+    overlay.apply_settings(dict(config.DEFAULT_SETTINGS, video_danmaku_scale=False,
+                                video_danmaku_outline_width=3))
+    rich = dict(text='弹幕😀[图]', emoticons={'[图]': url})
+    with patch.object(raster, 'InlineImageHandler', TrackedHandler), \
+            patch.object(overlay.window(), '_show_notice', notify, create=True), \
+            patch.object(sys, 'excepthook', lambda kind, *_: errors.append(kind)):
+        overlay.clear()
+        assert overlay.add_event(rich)
+        wait_comment_raster(app, overlay)
+        assert overlay.comments and not notices
+        assert not disconnects, 'Layout teardown must not call Python while holding the Qt connection lock'
+        with patch.object(raster.CommentRaster, '_expand_outline', side_effect=RuntimeError('test')):
+            overlay.clear()
+            assert overlay.add_event(rich)
+            wait_comment_raster(app, overlay)
+            assert QThreadPool.globalInstance().waitForDone(3000)
+            assert not errors and not disconnects and not overlay._pending_comments
+
+        raster._outline_modules.cache_clear()
+        try:
+            with patch.dict(sys.modules, cv2=None):
+                delivered = []
+                for event in (rich, dict(text='后续文字'), rich):
+                    overlay.clear()
+                    assert overlay.add_event(event)
+                    QTimer.singleShot(0, lambda: delivered.append(True))
+                    wait_comment_raster(app, overlay)
+                    comment, = overlay.comments
+                    reference = overlay._comment_renderer()
+                    reference.outline = 0
+                    assert comment.image.toImage() == reference._render_content(
+                        comment.text, comment.color, comment.runs, comment.self_sent)
+                assert len(delivered) == 3 and not errors and not disconnects
+                assert overlay.settings['video_danmaku_outline_width'] == 3
+                (message, kind, thread), = notices
+                assert 'cv2' in message and '描边' in message and kind == 'warning' and thread == app.thread()
+        finally:
+            raster._outline_modules.cache_clear()
+            overlay.clear()
+    print('PASS: worker cleanup, missing OpenCV, one GUI warning and continued text/emote delivery')
+
+
 def check_text(app):
     tile = Tile({"room_id": "1", "live": True})
     tile.resize(900, 540)
@@ -116,6 +175,7 @@ def check_text(app):
     try:
         check_text_style(overlay)
         check_outline(overlay)
+        check_raster_failure(app, overlay)
         for size in (12, 28, 48, 64):
             overlay.apply_settings(dict(config.DEFAULT_SETTINGS, video_danmaku_size=size,
                                         video_danmaku_scale=False))
@@ -677,7 +737,9 @@ def check_recording_subscriptions():
     host._ensure_danmaku_client = subscribe
     host._stop_danmaku_client = host._danmaku_clients.pop
     lifecycle = DanmakuLifecycle(host)
+    tile._player_active = False
     lifecycle.capture_changed()
+    lifecycle.sync_danmaku()
     assert not starts
     clip.recording = True
     lifecycle.capture_changed()
@@ -691,10 +753,18 @@ def check_recording_subscriptions():
     tile.danmaku_button.isChecked = lambda: False
     lifecycle.sync_danmaku()
     assert not host._danmaku_clients
+    tile._player_active = True
+    lifecycle.sync_danmaku()
+    assert not host._danmaku_clients
+    host.settings['bili_activity_alerts'] = True
+    lifecycle.sync_danmaku()
+    assert lifecycle.alerts_only == {'1001'} and starts == ['1001', '1001']
     clip.stopping = False
     room['supports_live_danmaku'] = False
     lifecycle.capture_changed()
-    assert starts == ['1001']
+    lifecycle.sync_danmaku()
+    assert not host._danmaku_clients and not lifecycle.alerts_only
+    assert starts == ['1001', '1001']
     print('PASS: active clip recording shares chat subscriptions and keeps native recordings independent')
 
 

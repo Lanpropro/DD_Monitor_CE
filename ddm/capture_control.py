@@ -2,10 +2,13 @@
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from weakref import ref
+from shiboken6 import isValid
 from . import bili
 from .recording_schedule import WEEKDAYS, plan_hint
 from .recording_session import BackgroundRecordingSource
 from .room_artwork import room_platform
+from .tile_menu_sources import TileMenuAction
 from .wall_replay_settings import cache_minutes, use_memory
 from .streamer_defaults import (QUALITY_LABELS, monitored_streamers, quality_tiers, room_defaults, source_quality_option,
                                 streamer_profile_group)
@@ -200,14 +203,46 @@ class CaptureControl:
             self.start_replay(tile)
 
     def save_clip(self, tile):
+        from .notification_center import remember_result
+
         host = self.host
+        owner, target = ref(host), ref(tile)
+        room = dict(tile.room)
+        key = object()
+        started = False
+
+        def feedback(success, detail):
+            window = owner()
+            if window is None or not isValid(window) or window._closing:
+                return
+            if success:
+                remember_result(window, '已保存即时回放：', file_path=detail, rooms=[room], notice_key=key)
+            else:
+                remember_result(window, detail, kind='warning', rooms=[room], notice_key=key)
+            current = target()
+            if current is None or not isValid(current) or current.room.get('room_id') != room.get('room_id'):
+                return
+            button = current.save_clip_button
+            # Every export keeps its history, but only the latest accepted one owns the icon.
+            if started and button.export_key is not key:
+                return
+            if started or button.export_state != 'exporting':
+                button.set_export_state('saved' if success else 'idle')
+            if not success and current.isVisible():
+                current.volume_feedback.display_message(current.video.geometry(), detail)
+
         if not self.replay_active(tile):
+            feedback(False, '请先开启即时回放缓存')
             return
         memory = host.wall_replay.memory
         if use_memory(host.settings) and memory.has_instant(tile):
-            memory.save(tile)
+            started = memory.save(tile, feedback=feedback)
         else:
-            host.recorder.save_replay(tile)
+            started = host.recorder.save_replay(tile, feedback=feedback)
+        if started:
+            tile.volume_feedback.hide()
+            tile.save_clip_button.set_export_state('exporting', key)
+            remember_result(host, '正在导出即时回放', rooms=[room], notice_key=key, pending=True)
 
     def replay_actions(self, tile):
         host = self.host
@@ -215,9 +250,9 @@ class CaptureControl:
             return []
         if self.replay_active(tile):
             minutes = self._replay_minutes(tile)
-            return [(f'保存最近约 {minutes} 分钟', lambda: self.save_clip(tile)),
-                    ('停止即时回放缓存', lambda: host._stop_replay(tile))]
-        return [('开启即时回放缓存', lambda: host._start_replay(tile))]
+            return [TileMenuAction('save_replay', f'保存最近约 {minutes} 分钟', lambda: self.save_clip(tile)),
+                    TileMenuAction('instant_replay', '停止即时回放缓存', lambda: host._stop_replay(tile))]
+        return [TileMenuAction('instant_replay', '开启即时回放缓存', lambda: host._start_replay(tile))]
 
     def stop_replay(self, tile) -> None:
         host = self.host

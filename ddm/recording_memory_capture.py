@@ -14,6 +14,7 @@ import uuid
 
 from .recording_memory_buffer import ReplayBuffer, ReplayReadBusy
 from .recording_memory_tap import PacketTap
+from .wall_replay_playlist import playlist_bytes
 
 
 PART = re.compile(r'part-(\d{5,})\.ts')
@@ -141,11 +142,12 @@ class Capture:
                 else:
                     with collectors._lock:
                         playlist = collectors._manifests.get(target)
-                    if playlist is None:
+                        body = playlist.body if playlist is not None else None
+                    if body is None:
                         self.send_error(404)
                         return
-                    self.respond('application/vnd.apple.mpegurl', len(playlist.body))
-                    chunks = (playlist.body,)
+                    self.respond('application/vnd.apple.mpegurl', len(body))
+                    chunks = (body,)
                 for data in chunks:
                     self.wfile.write(data)
 
@@ -284,24 +286,20 @@ class Capture:
             with self._lock:
                 source.finished = True
 
-    def snapshot(self, parts):
-        durations = [end - start for _, start, end, _ in parts]
+    def snapshot(self, parts, *, live=False, url=None):
         discontinuities = self.buffer.discontinuities(number for number, *_ in parts)
-        name = f'{uuid.uuid4().hex}.m3u8'
-        lines = ['#EXTM3U', '#EXT-X-VERSION:3',
-                 f'#EXT-X-TARGETDURATION:{max(1, math.ceil(max(durations)))}',
-                 f'#EXT-X-MEDIA-SEQUENCE:{parts[0][0]}', '#EXT-X-PLAYLIST-TYPE:VOD',
-                 '#EXT-X-INDEPENDENT-SEGMENTS']
-        for (number, _, _, _), duration in zip(parts, durations):
-            if number in discontinuities:
-                lines.append('#EXT-X-DISCONTINUITY')
-            lines.extend((f'#EXTINF:{duration:.6f},', f'{name}/part-{number:05d}.ts'))
-        lines.extend(('#EXT-X-ENDLIST', ''))
+        name = url.rsplit('/', 1)[-1] if url else f'{uuid.uuid4().hex}.m3u8'
+        entries = [(end - start, f'{name}/part-{number:05d}.ts', number in discontinuities)
+                   for number, start, end, _ in parts]
+        body = playlist_bytes(parts[0][0], entries, live)
         with self._lock:
             if self._closed:
                 raise RuntimeError('回放缓存已经关闭')
             self.buffer.set_history_open(True)
-            self._manifests[name] = Playlist('\n'.join(lines).encode('ascii'))
+            if name in self._manifests:
+                self._manifests[name].body = body
+            else:
+                self._manifests[name] = Playlist(body)
             while len(self._manifests) > 2:
                 self._manifests.popitem(last=False)
         return f'{self._base}/play/{name}'

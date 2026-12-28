@@ -323,7 +323,10 @@ class WallGrid(QWidget):
         tile.hide()
         if tile in self.tiles:
             self.tiles.remove(tile)
-        if stagger:
+        if getattr(tile, '_retiring_streams', 0):
+            # A switching player still owns a child HWND until its worker exits.
+            tile._delete_after_streams = True
+        elif stagger:
             # Deleting a wall of native video widgets in one event stalls input after the first paint.
             self._retired_tiles.append(tile)
             if len(self._retired_tiles) == 1:

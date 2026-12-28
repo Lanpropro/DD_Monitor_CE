@@ -93,6 +93,7 @@ class FullscreenBar(QWidget):
         self.setProperty('fullscreen', False)
         self.setProperty('overVideo', False)
         self.contrast_groups = ()
+        self.replay_progress = None
         self.timeline_height = 0
         self._masked_labels = set()
         self._label_mask_pending = False
@@ -275,6 +276,10 @@ class FullscreenBar(QWidget):
         if not self.windowed_overlay:
             return
         tile = self.parentWidget()
+        if tile.property('pictureInPicture'):
+            # Hover and queued owner moves can otherwise remap the wall's tool window.
+            self.hide()
+            return
         target = getattr(tile.parentWidget(), 'fullscreen_tile', None)
         drag = getattr(tile.parentWidget(), '_border_drag', None)
         if drag and 'page' in drag:
@@ -400,6 +405,11 @@ class FullscreenBar(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(*VIDEO_CONTROL_BACKING))
+        replay = self.replay_progress
+        track = replay.geometry() if replay is not None and not replay.isHidden() else QRect()
+        if not track.isEmpty():
+            # A partial repaint only covers the timeline's own rectangle.
+            painter.drawRoundedRect(QRectF(track), VIDEO_CONTROL_RADIUS, VIDEO_CONTROL_RADIUS)
         for group in self.contrast_groups:
             bounds = QRect()
             for widget in group:
@@ -410,6 +420,11 @@ class FullscreenBar(QWidget):
                 if not self._top:
                     inset = self.rect().adjusted(3, 3, -3, -3)
                     surface = bounds.adjusted(-5, 0, 5, 0).intersected(inset)
+                    if not track.isEmpty():
+                        if bounds.right() < track.left():
+                            surface.setRight(min(surface.right(), track.left() - 3))
+                        elif bounds.left() > track.right():
+                            surface.setLeft(max(surface.left(), track.right() + 3))
                 painter.drawRoundedRect(QRectF(surface), VIDEO_CONTROL_RADIUS, VIDEO_CONTROL_RADIUS)
         painter.restore()
 

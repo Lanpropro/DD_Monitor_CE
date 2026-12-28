@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QApplication, QAbstractSpinBox, QHBoxLayout, QSize
 
 from .. import motion_profile, motion, theme
 from ..settings_material import base_color, shadows_enabled
+from ..settings_material_paint import control_wash, glass_control_tint
 
 
 class StepperControl(QWidget):
@@ -143,12 +144,18 @@ class StepperControl(QWidget):
             painter.setOpacity(.45)
         focused = self.spin.hasFocus() or self.spin.lineEdit().hasFocus()
         rect = QRectF(self.rect()).adjusted(2, 1, -2, -4)
-        if shadows_enabled(self):
+        tint = glass_control_tint(self)
+        if not tint and shadows_enabled(self):
             painter.setPen(Qt.NoPen)
             for offset, alpha in ((3, 10), (2, 18), (1, 24)):
                 painter.setBrush(QColor(0, 0, 0, alpha + round(6 * self._hover)))
                 painter.drawRoundedRect(rect.translated(0, offset), theme.RADIUS_MD, theme.RADIUS_MD)
-        color = theme.qcolor(base_color(self, 'control', theme.CONTENT)).lighter(100 + round(6 * self._hover))
+        if tint:
+            color = tint
+            hover = control_wash(theme.is_light(), True)
+            color.setAlpha(round(color.alpha() + (hover.alpha() - color.alpha()) * self._hover))
+        else:
+            color = theme.qcolor(base_color(self, 'control', theme.CONTENT)).lighter(100 + round(6 * self._hover))
         fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
         fill.setColorAt(0, color.lighter(111))
         fill.setColorAt(1, color.darker(103))

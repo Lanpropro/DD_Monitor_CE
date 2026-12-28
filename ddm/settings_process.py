@@ -168,6 +168,8 @@ class SettingsProcess(QObject):
             return
         started = time.perf_counter()
         self.pending = dict(self._snapshot(settings, shortcuts, streamer_rooms), kind='open', page=page)
+        from .tile_menu_sources import menu_plugins
+        self.pending['tile_menu_plugins'] = menu_plugins(getattr(self.parent(), 'plugins', None))
         self.pending['guide_progress'] = guide_progress(self.parent())
         self.pending['sc_preview_context'] = sc_preview_context or {}
         self.pending.update(host_layout_context(self.parent()))

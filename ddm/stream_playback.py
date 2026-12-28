@@ -1,5 +1,6 @@
 """Stream requests and playback coordination; state and Qt children belong to the window."""
 import sys
+from functools import partial
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -11,6 +12,7 @@ from .auto_quality import AUTO_QUALITY, OVERSEAS_PLATFORMS
 from .free_layout_zoom import is_wall_covered
 from .room_status import query_unknown_status
 from .streamer_defaults import source_quality_option
+from .smooth_switch import SmoothSwitch, can_switch
 from .tile_widgets import Tile
 from .wall_quality import WallQualityRequest, allows_wall_quality
 
@@ -18,6 +20,31 @@ from .wall_quality import WallQualityRequest, allows_wall_quality
 class StreamPlayback:
     def __init__(self, host):
         self.host = host
+        host._smooth_switches = {}
+
+    @property
+    def switches(self):
+        return self.host._smooth_switches
+
+    def cancel_switches(self):
+        for switch in list(self.switches.values()):
+            switch.cancel()
+
+    def _user_switch(self, tile, previous, *, stream_quality=None):
+        host = self.host
+        pending = self.switches.get(tile)
+        if pending is not None:
+            previous = pending.previous_quality
+        player = host.players.get(tile)
+        if can_switch(host, tile, player):
+            if stream_quality is not None and stream_quality == player.actual_quality:
+                if pending is not None:
+                    pending.cancel(restore=False)
+                tile.set_actual_quality(player.actual_quality)
+                return
+            host.start_tile(tile, switch_from=previous, stream_quality=stream_quality)
+        else:
+            host.start_tile(tile)
 
     @staticmethod
     def _release_platform_session(tile):
@@ -56,7 +83,7 @@ class StreamPlayback:
                 host.start_tile(tile)
 
     @staticmethod
-    def _refreshing(tile, active):
+    def _refreshing(tile, active, *, keep_quality=False):
         tile.state_control.set_ad_waiting(False)
         fixed = source_quality_option(tile.quality_options) is not None
         if active and fixed:
@@ -67,8 +94,9 @@ class StreamPlayback:
             tile.reload_button.setToolTip('正在重新获取直播地址…' if fixed else '正在重新获取直播地址和画质…')
         else:
             tile.reload_button.setToolTip('重新连接这一路')
-        tile.quality_button.setText('获取画质…' if active and not fixed else tile._quality_text())
-        tile._layout_controls()
+        if not keep_quality:
+            tile.quality_button.setText('获取画质…' if active and not fixed else tile._quality_text())
+            tile._layout_controls()
 
     def start_startup_tiles(self) -> None:
         host = self.host
@@ -93,9 +121,17 @@ class StreamPlayback:
         for tile in host.wall.tiles:
             host.start_tile(tile)
 
+    def _show_offline(self, tile):
+        self.host._offline_tile(tile)
+        status = getattr(self.host, 'room_status', None)
+        reason = status.interruption_text(str(tile.room.get('room_id'))) if status else ''
+        tile.set_status(reason or '未开播')
+
     def start_tile(self, tile, *, stream_quality: int | None = None,
-                   wall_quality: WallQualityRequest | None = None, resolver_type) -> None:
+                   wall_quality: WallQualityRequest | None = None, resolver_type, switch_from=None) -> None:
         host = self.host
+        if tile in self.switches:
+            self.switches[tile].cancel(restore=False)
         StreamResolver = resolver_type
         retiring = getattr(tile, '_retiring_output', None)
         if retiring is not None:
@@ -138,8 +174,7 @@ class StreamPlayback:
             tile.set_status("请启用对应的平台插件并重启")
             return
         if not room.get("live") and (platform is None or room.get("live_known", True)):
-            host._offline_tile(tile)
-            tile.set_status("未开播")
+            self._show_offline(tile)
             return
         host.playback_recovery.cancel_retry(tile)
         previous = host._resolvers.get(tile)
@@ -161,6 +196,13 @@ class StreamPlayback:
         codec = host._codec_settings(tile)["bili_codec"]
         retained_codec = player.stream_codec if player is not None and tile.stream_url else ""
         strict_codec = platform is None and retained_codec in bili.CODEC_PARAM and codec != retained_codec
+        switch = None
+        if switch_from is not None and not strict_codec:
+            switch = self.switches[tile] = SmoothSwitch(self, tile, player, switch_from)
+            tile.set_actual_quality(player.actual_quality)
+            if len(self.switches) > 2:
+                switch.cancel('已有两路正在切换')
+                return
         if strict_codec:
             names = {"avc": "H.264", "hevc": "HEVC", "av1": "AV1"}
             tile.codec_probe_note = f"正在探测 {names[codec]}；当前继续使用 {names[retained_codec]}。"
@@ -168,7 +210,7 @@ class StreamPlayback:
                 player.set_paused(False)
         else:
             tile.codec_probe_note = ""
-            if not keeping_picture:
+            if not keeping_picture and switch is None:
                 tile.set_paused(False)    # 重新取流就恢复播放状态
                 if host.playback_recovery.suspected_offline(tile) is True:
                     tile.set_status("疑似已下播", detail="正在复查直播流…")
@@ -185,6 +227,9 @@ class StreamPlayback:
                                   host, source_offset=source_offset,
                                   platform=platform,
                                   codec=codec, strict_codec=strict_codec)
+        manual_switch = switch is not None and stream_quality is not None
+        if manual_switch:
+            resolver.prefer_requested_quality = True
         if (platform is None and room_id.isdigit() and stream_quality is None
                 and player is not None and getattr(player, "state", "") in ("error", "frozen")
                 and player.diagnostic_room == room_id and not strict_codec):
@@ -231,6 +276,22 @@ class StreamPlayback:
                 discard_wall_stream(url)
                 return
             host._resolvers.pop(tile, None)
+            if switch is not None:
+                if not can_switch(host, tile, player) or host.players.get(tile) is not player:
+                    switch.cancel()
+                    return
+                if manual_switch and qn != quality and qn <= player.actual_quality:
+                    # Rejoining the same stream can replay several seconds of audio.
+                    target = tile._quality_name(quality, short=True)
+                    active = tile._quality_name(player.actual_quality, short=True)
+                    switch.cancel()
+                    host._show_notice(f"未获取到 {target}，继续播放 {active}", kind="warning")
+                    return
+                commit = partial(self.play_on, tile, url, qn, profile, options, headers=resolver.headers,
+                                 room_id=room_id, requested_quality=quality, player_type=type(player))
+                switch.quality_note = getattr(resolver, 'original_quality_note', '')
+                switch.prepare(url, profile, resolver.headers, commit)
+                return
             self._refreshing(tile, False)
             if platform is None:
                 host.playback_recovery.note_bili_sources(tile, False)
@@ -253,12 +314,7 @@ class StreamPlayback:
             elif platform is not None:
                 tile.codec_probe_note = getattr(resolver, "codec_probe_note", "")
             elif getattr(resolver, "original_quality_note", ""):
-                tile.codec_probe_note = f"{resolver.original_quality_note}；已使用默认 H.264。"
-                tile.codec_overrides["bili_codec"] = "avc"
-                dialog = host._codec_dialogs.get(tile)
-                if dialog is not None:
-                    dialog.controls.set_values(tile.codec_overrides)
-                host._save_timer.start()
+                self._use_default_codec(tile, resolver.original_quality_note)
             quality_for_playback = quality
             if wall_quality is not None:
                 qn = int(qn or stream_quality)
@@ -284,6 +340,9 @@ class StreamPlayback:
             if not current() or int(tile.quality) != quality:
                 return
             host._resolvers.pop(tile, None)
+            if switch is not None:
+                switch.cancel(reason)
+                return
             self._refreshing(tile, False)
             if getattr(resolver, 'live_ended', False) is True:
                 ended = plugin_api.RoomInfo(room_id, platform=platform.kind, extra={'live_known': True})
@@ -327,7 +386,7 @@ class StreamPlayback:
         resolver.finished.connect(resolver.deleteLater)
         host._resolvers_running.add(resolver)
         host._resolvers[tile] = resolver
-        self._refreshing(tile, True)
+        self._refreshing(tile, True, keep_quality=switch is not None)
         resolver.start()
         host._stats_refresh_timer.start()  # 取流优先，多路同时开播时合并人数查询
 
@@ -365,10 +424,19 @@ class StreamPlayback:
             if tile is not None:
                 tile.presentation_control.sync_video_fit()
 
+    def _use_default_codec(self, tile, note):
+        host = self.host
+        tile.codec_probe_note = f"{note}；已使用默认 H.264。"
+        tile.codec_overrides["bili_codec"] = "avc"
+        dialog = host._codec_dialogs.get(tile)
+        if dialog is not None:
+            dialog.controls.set_values(tile.codec_overrides)
+        host._save_timer.start()
+
     def play_on(self, tile, url: str, quality: int = 0, profile: str = "web",
                  options: list | None = None, headers: dict | None = None,
                  room_id: str = "", requested_quality: int = 0,
-                 source_codec: str | None = None, *, player_type) -> None:
+                 source_codec: str | None = None, *, player_type, prepared=None) -> None:
         host = self.host
         TilePlayer = player_type
         if host._closing:
@@ -382,13 +450,20 @@ class StreamPlayback:
             return                    # 迟到的取流结果（格子已经换台/被换走了）
         if requested_quality and int(tile.quality) != requested_quality:
             return                    # 画质已切换，旧请求不能覆盖新流
+        if prepared is not None:
+            if prepared.player.state != 'playing':
+                prepared.player._set_state('playing')
+            prepared.activate()
+            host.playback_recovery.note_bili_sources(tile, False)
+            if prepared.quality_note:
+                self._use_default_codec(tile, prepared.quality_note)
         if ":" in str(tile.room.get("room_id") or ""):
             tile.set_live(True)
         if options:
             discover_highest = (not tile.quality_options and host._fullscreen_tile is tile
                                 and requested_quality == 10000)
             tile.set_quality_options(options)
-            if discover_highest and host._upgrade_fullscreen_quality(tile):
+            if prepared is None and discover_highest and host._upgrade_fullscreen_quality(tile):
                 return  # 首次档位迟到：直接取最高档，不先播放旧的较低档。
             if (quality and requested_quality != AUTO_QUALITY and tile not in host._capture_quality
                     and ":" in str(tile.room.get("room_id") or "")):
@@ -404,8 +479,9 @@ class StreamPlayback:
             with startup_timing.step('audio_monitor'):
                 self._start_audio_monitor()
         player = host.players.get(tile)
-        if player is None:
-            player = TilePlayer(tile.video, host)
+        if prepared is not None or player is None:
+            if player is None:
+                player = TilePlayer(tile.video, host)
             # 连接里不锁死格子：秒切之后播放器会挂到别的格子上，回调现查
             player.stateChanged.connect(
                 lambda state, p=player:
@@ -428,9 +504,12 @@ class StreamPlayback:
             tile.state_control.set_source_resolution('')
         player.freeze_watch = bool(host.settings.get("freeze_watch", True))
         player.set_volume_normalization(bool(host.settings.get("volume_normalization", False)), host.settings.get('volume_normalization_curve'))
-        player.set_volume(int(tile.volume))
-        player.set_audio_channel(int(tile.audio_channel))
-        player.set_muted(tile.muted or is_wall_covered(tile) or bool(getattr(host, "_match_sync_active", False)))
+        if prepared is None or player.volume != int(tile.volume):
+            player.set_volume(int(tile.volume))
+        if prepared is None or player.audio_channel != int(tile.audio_channel):
+            player.set_audio_channel(int(tile.audio_channel))
+        muted = tile.muted or is_wall_covered(tile) or bool(getattr(host, "_match_sync_active", False))
+        player.set_muted(muted)
         player.set_live_catchup_enabled(tile.state_control.live_catchup_enabled(host.settings))
         # 把这一路的取流结果记在格子和播放器上：插件（录像等）要拿它去拉同一路流；
         # 播放器上那份是给「秒切」用的 —— 画面搬走时取流结果跟着一起走。
@@ -451,9 +530,10 @@ class StreamPlayback:
         player.configure_auto_quality(str(room.get("room_id") or ""),
             options if tile.quality == AUTO_QUALITY and profile in OVERSEAS_PLATFORMS else [])
         try:
-            with startup_timing.step('play'):
-                player.play(url, profile, tile.stream_headers,
-                            options=host.media_options(tile))
+            if prepared is None:
+                with startup_timing.step('play'):
+                    player.play(url, profile, tile.stream_headers,
+                                options=host.media_options(tile))
         except (RuntimeError, OSError) as error:
             tile.set_buffering(False)
             tile.set_status(str(error))
@@ -473,6 +553,8 @@ class StreamPlayback:
         if resume == str(tile.room.get("room_id") or ""):
             tile.set_paused(True)
             player.set_paused(True)
+        if prepared is not None:
+            self.on_player_state(tile, 'playing', prepared=True)
         # 直播起来了：即时回放该开的就在这里开，不用用户手动点
         if not independent:
             host._sync_replay_scope()
@@ -525,8 +607,7 @@ class StreamPlayback:
         if requested_quality and int(tile.quality) != requested_quality:
             return
         if not tile.room.get("live") and tile.room.get("live_known", True):
-            host._offline_tile(tile)
-            tile.set_status("未开播")
+            self._show_offline(tile)
             return
         if tile in host._pending_capture:
             recording = host._pending_capture.pop(tile)
@@ -613,7 +694,7 @@ class StreamPlayback:
         watchdog.WATCHDOG.note("audio-ready", once=True)
         host._audio_reload.check(host, device_id)
 
-    def on_player_state(self, tile, state: str) -> None:
+    def on_player_state(self, tile, state: str, *, prepared=False) -> None:
         host = self.host
         if tile is None:
             return                        # 播放器已经不在任何格子上（刚被停掉）
@@ -621,6 +702,8 @@ class StreamPlayback:
             return
         if state == "playing":
             host.playback_recovery.cancel_retry(tile)
+            if getattr(host, 'room_status', None) is not None:
+                host.room_status.playback_resumed(str(tile.room['room_id']))
             tile.set_video_active(True)
             tile.set_buffering(False)
             tile.set_status("")
@@ -629,7 +712,7 @@ class StreamPlayback:
                 host.room_status.confirm_playback_live(tile)
             tile.start_elapsed_timer()
             host.playback_recovery.reset_retry_after_playing(tile)
-            if player is not None:
+            if player is not None and not prepared:
                 # 声道要在音频输出模块起来之后再设一次，否则会被初始化冲掉
                 player.reapply_audio_channel()
             if tile.property('pictureInPictureIndependent') is not True:
@@ -670,6 +753,8 @@ class StreamPlayback:
 
     def stop_tile(self, tile, *, replacing=False) -> None:
         host = self.host
+        if tile in self.switches:
+            self.switches[tile].cancel()
         retiring = getattr(tile, '_retiring_output', None)
         if retiring is not None:
             retiring.resume = None
@@ -865,6 +950,8 @@ class StreamPlayback:
             return
         tile.room.pop('_streamer_pending_height', None)
         tile.room.pop('_entry_pending_height', None)
+        current = host.players.get(tile)
+        previous_quality = tile.room.get("quality") or getattr(current, 'actual_quality', 0) or quality
         tile.quality = quality
         tile.room["quality"] = quality
         host._save_timer.start()
@@ -884,7 +971,7 @@ class StreamPlayback:
                     tile.quality_options if quality == AUTO_QUALITY else [])
                 tile.set_actual_quality(player.actual_quality)
                 return
-            host.start_tile(tile)
+            self._user_switch(tile, previous_quality, stream_quality=quality)
 
     def on_mute_changed(self, room: dict, muted: bool) -> None:
         host = self.host
@@ -912,7 +999,7 @@ class StreamPlayback:
             if host._is_bili_tile(tile) and tile.codec_probe_note:
                 tile.codec_probe_note = ""
             if not query_unknown_status(host, tile):
-                host.start_tile(tile)
+                self._user_switch(tile, tile.quality)
 
     def on_pause_toggled(self, room: dict) -> None:
         host = self.host
@@ -923,6 +1010,8 @@ class StreamPlayback:
             view.toggle_pause()
             return
         paused = not tile.paused
+        if paused and tile in self.switches:
+            self.switches[tile].cancel()
         tile.set_paused(paused)
         resolver = host._resolvers.get(tile)
         if paused and resolver is not None:

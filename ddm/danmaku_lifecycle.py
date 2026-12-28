@@ -1,5 +1,6 @@
 """Shared room subscriptions and worker retirement; MainWindow owns Qt lifetimes."""
 import sys
+import time
 from html import escape
 
 from PySide6.QtCore import QObject, QTimer
@@ -11,6 +12,7 @@ from .danmaku import DanmakuClient, DanmakuEvents
 from . import config as config_module
 from . import plugins as plugin_api
 from .danmaku_sources import is_live_danmaku_source
+from .danmaku_history import RoomHistory
 from .super_chat_model import SuperChatStore, sc_duration_overrides
 
 
@@ -25,7 +27,12 @@ class DanmakuLifecycle:
         self.host = host
         self._bili_events = DanmakuEvents(host) if isinstance(host, QObject) else None
         self.recording_rooms = set()
+        self.watching = set()
+        self.alerts_only = set()
+        self.activities = {}
+        self._dismissed = {}
         self._shown_own_ids = {}
+        self._entry_history = {}
 
     def capture_changed(self) -> None:
         rooms = {session.room_id for session in self.host.recorder.sessions.values()
@@ -45,6 +52,74 @@ class DanmakuLifecycle:
         pip = getattr(self.host, 'picture_in_picture', None)
         return (*self.host.wall.tiles, *getattr(pip, 'moved_tiles', ()))
 
+    def _watch_tiles(self):
+        pip = getattr(self.host, 'picture_in_picture', None)
+        return (*self.host.wall.tiles, *getattr(pip, 'parallel_tiles', ()))
+
+    @staticmethod
+    def _watching_live(tile):
+        view = getattr(tile, '_replay_view', None)
+        return (is_live_danmaku_source(tile.room) and str(tile.room['room_id']).isdigit()
+                and tile._player_active and tile.isVisible() and not getattr(view, 'in_history', False))
+
+    def _watching(self):
+        if self.host.settings.get('bili_activity_alerts') is not True:
+            return set()
+        return {str(t.room['room_id']) for t in self._watch_tiles() if self._watching_live(t)}
+
+    def _room_event(self, rid, event):
+        if event['cmd'] in ('CUT_OFF', 'ROOM_LOCK'):
+            if any(str(t.room.get('room_id')) == rid and self._watching_live(t) for t in self._watch_tiles()):
+                self.host.room_status.check_interruption(rid, event['cmd'])
+            return
+        if rid not in self.watching or rid not in self._watching():
+            return
+        entries = self.activities.setdefault(rid, {})
+        key = event['key']
+        # Keep a short tombstone so a late entry snapshot cannot revive a draw.
+        if not event['until']:
+            entries[key] = ('', int(time.time()) + 30, 0)
+        elif key not in entries and (rid, key) not in self._dismissed:
+            entries[key] = (event['label'], event['until'], time.monotonic())
+        self._show_activities()
+
+    def _dismiss_activity(self, rid, key):
+        entries = self.activities.get(rid, {})
+        if key in entries:
+            self._dismissed[rid, key] = entries.pop(key)[1]
+            self._show_activities()
+
+    def _show_activities(self):
+        now = int(time.time())
+        visible = {}
+        for rid, entries in list(self.activities.items()):
+            if rid not in self.watching:
+                del self.activities[rid]
+                continue
+            groups = {}
+            for key, (label, until, started) in list(entries.items()):
+                if until <= now:
+                    del entries[key]
+                elif label:
+                    group = key[0]
+                    if group not in groups or until < groups[group][0]:
+                        groups[group] = (until, label, key, started)
+            visible[rid] = [(label, '%02d:%02d' % divmod(until - now, 60), key, started)
+                            for _, (until, label, key, started) in sorted(groups.items())]
+            if not entries:
+                del self.activities[rid]
+        for tile in self._watch_tiles():
+            items = visible.get(str(tile.room.get('room_id')))
+            badge = getattr(tile, 'activity_badge', None)
+            if items and self._watching_live(tile):
+                if badge is None:
+                    from .bili_activity_badge import ActivityBadge
+                    tile.activity_badge = badge = ActivityBadge(tile)
+                    badge.dismissed.connect(self._dismiss_activity)
+                badge.display(items)
+            elif badge is not None and badge.items:
+                badge.display([])
+
     def sync_danmaku(self) -> None:
         """弹幕格与每路画面按需订阅；同房间共用连接，隐藏的画面不另开连接。"""
         host = self.host
@@ -59,8 +134,10 @@ class DanmakuLifecycle:
             wall._sync_pane_borders(widgets, panes.dividers)
         wall.sync_sc_placement()
         targets = {}
-        for panel in panes.rendered():
-            if wall.has_danmaku or panel in panes.floating:
+        wall_panels = panes.rendered()
+        for panel in wall_panels:
+            # Shared PiP hides wall widgets temporarily, without unlinking their rooms.
+            if wall.has_danmaku or wall.picture_in_picture_tiles is not None or panel in panes.floating:
                 tile = panes.target(panel)
                 targets[panel] = tile.room if tile is not None else {}
         pip = getattr(host, 'picture_in_picture', None)
@@ -98,6 +175,9 @@ class DanmakuLifecycle:
         if send_target_removed or panes.floating:
             wall._sync_danmaku_controls()
         wanted.update(self.recording_rooms)
+        feed = getattr(host.plugins, '_room_feed', None)
+        if feed is not None:
+            wanted.update(feed.wanted())
         replay = getattr(host, 'wall_replay', None)
         if replay is not None:
             wanted.update(replay.chat_rooms())
@@ -136,6 +216,12 @@ class DanmakuLifecycle:
                     panel.set_super_chats([])
                 else:
                     panel.set_placeholder(f"正在连接 {escape(str(room.get('uname') or room_id))} 的弹幕…")
+                    if panel in pip_targets:
+                        # Seed once per room change. Entry snapshots are delivered separately.
+                        source = next((p for p in wall_panels if p._linked_room_id == room_id), None)
+                        if source is not None:
+                            panel.add_events(row for row in source._blocks
+                                             if row['room_id'] == room_id and not row.get('history'))
             if panel is wall.danmaku:
                 if host._danmaku is None:
                     if preserve_history:
@@ -150,14 +236,53 @@ class DanmakuLifecycle:
                 panel.set_placeholder('此平台弹幕尚未接入，直播画面可正常播放')
             host._publish_super_chats(room_id)
         wall.pane_danmaku.refresh_sources()
+        watching = self._watching()
+        entered = watching - self.watching
+        self.watching = watching
+        resumed = self.alerts_only & wanted
+        self.alerts_only = watching - wanted
+        for rid in resumed | self.alerts_only:
+            client = host._danmaku_clients.get(rid)
+            if isinstance(client, DanmakuClient):
+                client.alerts_only = rid in self.alerts_only
+                if rid in resumed:
+                    host._load_super_chat_snapshot(rid, client)
+        wanted.update(watching)
         for unused in set(host._danmaku_clients) - wanted:
             host._stop_danmaku_client(unused)
         for room_id in wanted - set(host._danmaku_clients):
             host._ensure_danmaku_client(room_id)
+        for rid in entered:
+            client = host._danmaku_clients.get(rid)
+            if isinstance(client, DanmakuClient) and host._danmaku_status.get(rid) == '已连接':
+                client.load_activities()
+        if self.activities:
+            self._show_activities()
         for panel, extra in mixed.items():
             self._set_mixed_status(panel, extra)
+        self._sync_entry_history(targets)
         if self._sc_history_requires_open_drawer():
             self._expire_super_chat_stores()
+
+    def _sync_entry_history(self, panels):
+        host = self.host
+        rooms = {}
+        if host.settings.get('bili_danmaku_history_enabled', True) is True:
+            for panel in panels:
+                picker = getattr(panel, 'source_picker', None)
+                extra = picker.mix.active if picker is not None else ()
+                for rid in (getattr(panel, '_linked_room_id', ''), *extra):
+                    if rid and rid.isdigit() and isinstance(host._danmaku_clients.get(rid), DanmakuClient):
+                        rooms.setdefault(rid, []).append(panel)
+        for rid in self._entry_history.keys() - rooms.keys():
+            self._entry_history.pop(rid).retire()
+        for rid, listeners in rooms.items():
+            if rid in self._entry_history:
+                self._entry_history[rid].subscribe(listeners)
+            else:
+                snapshot = self._entry_history[rid] = RoomHistory(rid, host)
+                snapshot.subscribe(listeners)
+                snapshot.start()
 
     def start_danmaku(self, room_id: str, uname: str = "") -> None:
         host = self.host
@@ -190,7 +315,9 @@ class DanmakuLifecycle:
                         tile.danmaku_button.setToolTip("此平台弹幕尚未接入")
                 return None
             host._danmaku_clients[room_id] = client
-            if room_id.isdigit():
+            if builtin:
+                client.alerts_only = room_id in self.alerts_only
+            if room_id.isdigit() and room_id not in self.alerts_only:
                 QTimer.singleShot(0, lambda rid=room_id, source=client:
                                   host._load_super_chat_snapshot(rid, source))
             if not builtin:
@@ -232,7 +359,7 @@ class DanmakuLifecycle:
 
     def _on_super_chat_snapshot(self, room_id: str, events: list, *, source=None) -> None:
         host = self.host
-        if host._closing or host._danmaku_clients.get(room_id) is None:
+        if host._closing or room_id in self.alerts_only or host._danmaku_clients.get(room_id) is None:
             return
         if source is not None and host._super_chat_snapshots.get(room_id) is not source:
             return
@@ -259,9 +386,15 @@ class DanmakuLifecycle:
             self._shown_own_ids.pop(room_id, None)
             if host._danmaku is source:
                 host._danmaku, host._danmaku_room = None, ""
+            feed = getattr(getattr(host, 'plugins', None), '_room_feed', None)
+            if feed is not None and room_id in feed.wanted() and not host._closing:
+                host._danmaku_status[room_id] = '等待重连'
+                host.plugins.emit(plugin_api.EVENT_DANMAKU_STATUS, room_id=room_id, status='等待重连')
+                QTimer.singleShot(5000, host, host.sync_danmaku)
 
     def stop_danmaku(self) -> None:
         host = self.host
+        self._sync_entry_history(())
         host._danmaku, host._danmaku_room = None, ""
         for room_id in list(host._danmaku_clients):
             host._stop_danmaku_client(room_id)
@@ -299,6 +432,7 @@ class DanmakuLifecycle:
         panel.set_font_slider_visible(host.settings.get('danmaku_font_slider_visible') is True)
         panel.set_max_blocks(int(host.settings.get('danmaku_max_blocks') or 3000))
         panel.apply_super_chat_settings(host.settings)
+        panel.document_control.configure_history(host.settings)
         panel.focus_drawer.configure(host.settings.get(danmaku_focus.SETTING))
         if hasattr(host, 'feature_marks'):
             from .feature_mark_ui import mark_button
@@ -412,6 +546,7 @@ class DanmakuLifecycle:
             panel.set_font_slider_visible(show_font_slider)
             panel.set_max_blocks(int(host.settings.get("danmaku_max_blocks") or 3000))
             panel.apply_super_chat_settings(host.settings)
+            panel.document_control.configure_history(host.settings)
             panel.focus_drawer.configure(host.settings.get(danmaku_focus.SETTING))
         for tile in self._video_tiles():
             tile.apply_video_danmaku_settings(host.settings)
@@ -422,6 +557,7 @@ class DanmakuLifecycle:
                 store.duration_overrides = durations
                 store.expire(keep_history=history_rooms is None or room_id in history_rooms)
         host.danmaku_blocking.apply()
+        self._sync_entry_history(self.panels(rendered=True))
 
     def on_danmaku_font_size(self, value: int) -> None:
         """面板上拖了字号：记住并延迟写盘（拖一次会发很多次信号）。"""
@@ -458,6 +594,11 @@ class DanmakuLifecycle:
         kind = event.get("kind") or "danmaku"
         if local_echo and (kind != "danmaku" or not event.get("self_sent")
                            or not event.get("uid") or not event.get("message_id")):
+            return
+        if kind == 'bili_room_event':
+            self._room_event(room_id, event)
+            return
+        if room_id in self.alerts_only and not local_echo:
             return
         if event_blocked(event, room_id, host.settings):
             return
@@ -565,6 +706,13 @@ class DanmakuLifecycle:
 
     def tick_super_chats(self) -> None:
         host = self.host
+        if self._dismissed:
+            now = time.time()
+            self._dismissed = {k: end for k, end in self._dismissed.items() if end > now}
+        if self._watching() != self.watching:
+            self.sync_danmaku()
+        elif self.activities:
+            self._show_activities()
         changed = self._expire_super_chat_stores()
         if changed or any(store.items for store in host._super_chats.values()):
             for panel in self.panels():
@@ -586,6 +734,8 @@ class DanmakuLifecycle:
         if host._closing or not room_id:
             return                         # 旧连接不能覆盖当前连接的状态
         host._danmaku_status[room_id] = text
+        if text == '已连接' and room_id in self.watching and isinstance(source, DanmakuClient):
+            source.load_activities()
         if text == "已连接" and host.state.get("buvid3", "") != bili.BUVID3:
             host.state["buvid3"] = bili.BUVID3
             host._save_timer.start()  # 旧配置首次补齐设备身份后自动持久化。

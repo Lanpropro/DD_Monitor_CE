@@ -368,6 +368,9 @@ class FollowImportUITests(unittest.TestCase):
         self.assertTrue(tabs.buttons['bilibili'].isChecked())
         self.assertTrue(tabs.more.isHidden())
         self.assertEqual(tabs._selection.rect, tabs._segment_rects()['bilibili'])
+        QTest.mouseMove(dialog.windowHandle(), QPoint(3, dialog.height() // 2))
+        self.assertEqual(dialog.cursor().shape(), Qt.SizeHorCursor)
+        self.assertEqual(dialog.account_bar.titlebar.cursor().shape(), Qt.SizeAllCursor)
 
     def test_login_segments_switch_platform_and_keep_overflow_actions(self):
         from ddm import motion

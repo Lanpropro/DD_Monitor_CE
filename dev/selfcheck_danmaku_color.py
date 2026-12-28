@@ -124,6 +124,8 @@ def check_controls(app):
             menu.color_button.click()
             picker = first.findChild(ColorDialog)
             assert picker is not None and picker.parentWidget() is first
+            assert picker.board.isVisible() and not picker.board.sliders
+            assert len(picker.board.channels) == 3 and picker.board.hex_edit.isVisible()
             picker.setCurrentColor(QColor('#ff0000'))
             picker.reject()
             assert window.settings['video_danmaku_color'] == '#ffffff', 'Cancel must not save preview'

@@ -31,11 +31,15 @@ class AppNotices:
                          auto_room_link=False)
         return message
 
+    def restore_announcements(self):
+        if self.official_announcement is None:
+            from .official_announcement import OfficialAnnouncement
+            self.official_announcement = OfficialAnnouncement(self.host)
+
     def check_official_announcement(self):
-        if self.host._closing or self.official_announcement is not None:
-            return
-        from .official_announcement import OfficialAnnouncement
-        self.official_announcement = OfficialAnnouncement(self.host)
+        if not self.host._closing:
+            self.restore_announcements()
+            self.official_announcement.start()
 
     def cancel_official_announcement(self):
         if self.official_announcement is not None:
@@ -153,14 +157,16 @@ class AppNotices:
                     persistent=persistent or pending, file_path=file_path,
                     notice_key=notice_key, pending=pending)
 
-    def dismiss_cards(self, owner, key=None, *, history=True):
+    def dismiss_cards(self, owner, key=None, *, history=True, group=None):
         host = self.host
         for notice in tuple(getattr(host, '_notices', ())):
             card = getattr(notice, '_card', None)
-            if card is not None and card.owner is owner and (key is None or card.key == key):
+            if card is not None and card.matches(owner, key, group):
                 if history or not card.history:
-                    card.revoke()
+                    card.revoke('dismissed')
+                else:
+                    card.closed('dismissed')
                 notice.dismiss(animate=False)
         button = getattr(getattr(host, 'sidebar', None), 'notification_button', None)
         if history and button is not None:
-            button.center.remove_cards(owner, key)
+            button.center.remove_cards(owner, key, group)

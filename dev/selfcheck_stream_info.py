@@ -119,6 +119,8 @@ class StreamInfoTests(unittest.TestCase):
         self.addCleanup(dialog.close)
         dialog.show()
         self.assertTrue(dialog.timer.isActive())
+        close = dialog.window_header.close_button
+        self.assertEqual(dialog.width() - close.mapTo(dialog, QPoint()).x() - close.width(), 24)
         self.assertTrue(dialog.windowFlags() & Qt.FramelessWindowHint)
         self.assertEqual(dialog.window_header.breadcrumb.text(), '直播流信息')
         self.assertEqual(dialog.values['state'].text(), '播放中')

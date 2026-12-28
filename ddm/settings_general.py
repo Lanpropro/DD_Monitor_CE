@@ -3,7 +3,7 @@ import sys
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QAbstractSpinBox, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 )
 from . import theme
@@ -31,8 +31,8 @@ class CodecSettingsPanel(QWidget):
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(12)
         grid.setColumnStretch(1, 1)
-        self.bili_codec = QComboBox()
-        self.decode_mode = QComboBox()
+        self.bili_codec = SelectControl(settings_popup=True)
+        self.decode_mode = SelectControl(settings_popup=True)
         choices = (("bili_codec", "直播源格式", self.bili_codec,
                     self._source_choices()),
                    ("decode_mode", "本机解码方式", self.decode_mode, DECODE_MODES))
@@ -40,6 +40,7 @@ class CodecSettingsPanel(QWidget):
             label = QLabel(title)
             label.setBuddy(combo)
             combo.setAccessibleName(title)
+            combo.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
             grid.addWidget(label, row, 0)
             if defaults is not None:
                 name = next((label for label, value in options if value == defaults[key]), "")
@@ -183,6 +184,7 @@ class GeneralSettingsPage(QWidget):
         ("follow_dropped_room", "拖入链接时加入关注栏"),
         ("inherit_custom_grid_layout", "切入自定义网格时沿用原布局"),
         ("bili_live_catchup", "B 站直播默认开启自动追帧"),
+        ("bili_smooth_switch", "无感切换"),
         ("show_custom_grid_drag_dashes", "显示自定义网格拖动虚线"),
         ("video_fit", "视频适应"),
     ]
@@ -252,6 +254,11 @@ class GeneralSettingsPage(QWidget):
                 box.setToolTip("自动调整偏轻或偏响的声音；保存后应用于所有播放格子，仍可独立调节音量。")
             if key == "bili_live_catchup":
                 tip = "缓冲积压时短暂加速。默认选择会跨重启保存，画面右键菜单可单独调整本场直播。"
+                box.setToolTip(tip)
+                title.setToolTip(tip)
+            if key == "bili_smooth_switch":
+                tip = ("B 站直播手动切换画质、全屏自动提升画质或刷新时，继续播放原直播流，等新画面就绪后再切换。"
+                       "两路直播流会短暂同时占用带宽和解码资源。")
                 box.setToolTip(tip)
                 title.setToolTip(tip)
             if key == "keep_screen_awake":
@@ -359,7 +366,7 @@ class GeneralSettingsPage(QWidget):
             if key != 'entry_quality':
                 self.split_entry_quality.toggled.connect(combo.setEnabled)
                 combo.setEnabled(self.split_entry_quality.isChecked())
-        quality_hint = QLabel('仅在新拖入或替换直播时生效。主播单独设置的画质优先。\n'
+        quality_hint = QLabel('双击加入、拖入或替换直播时生效。主播单独设置的画质优先。\n'
                               '使用平台默认画质时，支持自动画质的平台会按网络情况调档。')
         quality_hint.setObjectName('SettingsHint')
         quality_hint.setWordWrap(True)
@@ -380,7 +387,7 @@ class GeneralSettingsPage(QWidget):
             ('snapshot', '直播快照', (rows['screenshot_clipboard'], rows['screenshot_save_file']), False),
             ('entry_quality', '直播起播画质', quality_rows, False),
             ('playback', '默认声音', (rows['default_muted'], volume_row, rows['fullscreen_solo_audio']), False),
-            ('codecs', '播放与解码', (volume_row + 1, rows['bili_live_catchup']), False),
+            ('codecs', '播放与解码', (volume_row + 1, rows['bili_live_catchup'], rows['bili_smooth_switch']), False),
             ('normalization', '音量均衡', (rows['volume_normalization'], row), True),
             ('display', '画面显示', (rows['wall_seamless'], rows['wall_outer_seamless'], rows['video_fit']), False),
             ('exchange', '格子交换', (rows['audio_follows_room'], rows['danmaku_follows_room'],
@@ -568,7 +575,8 @@ class GeneralSettingsPage(QWidget):
             self.viewing_options.restore(defaults)
         if category in (None, 'playback'):
             from .audio_normalization import normalize_curve
-            reset_checks('default_muted', 'fullscreen_solo_audio', 'volume_normalization', 'bili_live_catchup')
+            reset_checks('default_muted', 'fullscreen_solo_audio', 'volume_normalization', 'bili_live_catchup',
+                         'bili_smooth_switch')
             self.replay_speeds.setText(DEFAULT_SPEEDS)
             self._finish_speeds()
             self.normalization_editor.set_curve(normalize_curve())
@@ -619,7 +627,7 @@ class GeneralSettingsPage(QWidget):
 
 
 class TraySettingsPage(QWidget):
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings, parent=None, *, menu_plugins=None):
         super().__init__(parent)
         self.setObjectName("SettingsPage")
         outer = QVBoxLayout(self)
@@ -642,9 +650,10 @@ class TraySettingsPage(QWidget):
         menu.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         self.sections.add_section('menu', menu, wide=True)
         from .input_menu_editor import InputMenuEditor
-        from .tile_menu import TileMenuEditor
+        from .tile_menu import PlaybackMenuEditor, TileMenuEditor
         from .tray_menu import TRAY_MENU_ITEMS, TrayMenuPreview, tray_menu_choices
-        self.tile_menu = TileMenuEditor(settings.get('tile_context_menu'))
+        self.tile_menu = PlaybackMenuEditor(settings.get('tile_context_menu'), menu_plugins or {},
+                                            scroll=self.scroll)
         tray = SettingsSection('托盘菜单')
         tray.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
         self.sections.add_section('tray_menu', tray, wide=True)
@@ -670,7 +679,7 @@ class TraySettingsPage(QWidget):
         self.sections.add_section('input_menu', inputs, wide=True)
         self.input_menu = InputMenuEditor(settings.get('input_context_menu'))
         inputs.grid.addWidget(self.input_menu, 0, 0, 1, 2)
-        self.tile_menu.layoutChanged.connect(lambda: self.sections.refresh_section('menu'))
+        self.tile_menu.layoutChanged.connect(lambda: self._refresh_menu('menu'))
         for key, editor in (('tray_menu', self.tray_menu), ('input_menu', self.input_menu)):
             editor.layoutChanged.connect(lambda name=key: self._refresh_menu(name))
             editor.changed.connect(lambda name=key: self._refresh_menu(name))

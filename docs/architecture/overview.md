@@ -371,7 +371,9 @@ Windows 弹幕浮窗的边缘和右下角由 `ddm/danmaku_float_resize.py` 统�
 
 画中画旁的画面墙全局设置由 `ddm/wall_quick_settings.py` 展示和协调，通过现有播放格及弹幕面板接口批量控制可见的上墙房间。正音量解除静音，批量开启弹幕浮窗时按房间补齐浮窗，并优先复用已有弹幕栏。`ddm/wall_quality.py` 按所选分辨率生成各房间的降序画质档位，`StreamPlayback` 在当前取流失败后尝试较低档位，拿到合适的流后才替换播放。
 
-网页登录职责：`ddm/account_browser.py`只管理本应用临时浏览器与回环控制连接；`ddm/browser_account_worker.py`处理取消、身份确认和关注读取；`ddm/browser_account_dialog.py`负责交互、加密保存和会话接线。平台接口解析留在独立插件，OAuth仍由原模块负责。浏览器只在用户发起登录且保存会话不可用时启动，结束或取消后释放，不读取个人浏览器资料。
+网页登录由 `ddm/account_browser.py` 管理本应用的浏览器进程和回环连接，`ddm/browser_account_worker.py` 处理取消、身份确认与关注读取，`ddm/browser_account_dialog.py` 负责交互和会话接线。平台接口解析留在独立插件，OAuth 仍由原模块负责。
+
+YouTube 勾选「记住登录」时，`ddm/youtube_browser.py` 管理专用目录、互斥锁和登录跳转识别。`ddm/account_store.py` 将目录名与账号、Cookie 一起加密保存。浏览器自行管理目录内的网站数据。用户主动确认账号或读取订阅时才无窗口复用，校验同一账号后更新记录。退出、切换到 OAuth 或成功改为本次登录时清理旧目录。其他平台仍用临时目录。所有浏览器进程在本次操作结束或取消后释放，不读取日常浏览器资料。
 
 `plugin_replacements.py`负责组合包向独立平台包的声明迁移、设置继承与装载优先级；`plugin_types.PluginContext`只暴露平台是否已接管的查询。平台协议、缓存与互动请求仍属于插件，不在迁移层复制。
 

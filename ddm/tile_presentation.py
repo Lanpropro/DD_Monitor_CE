@@ -2,7 +2,7 @@
 import sys
 from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QPainterPath, QPainterPathStroker, QPixmap, QRegion
-from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
+from PySide6.QtWidgets import QApplication, QBoxLayout, QSizePolicy, QWidget
 from . import layouts, theme
 from .bili_intimacy_bar import ROW_GAP
 from .corner_geometry import continuous_path
@@ -186,6 +186,10 @@ class TilePresentation:
                        host.pause_overlay, host.bottom):
             if not visible_only or widget.isVisible():
                 widget.raise_()
+        badge = getattr(host, 'activity_badge', None)
+        if badge is not None and badge.isVisible():
+            badge.place()
+            badge.raise_()
         if host.volume_feedback.isVisible():
             host.volume_feedback.raise_()
         if ad_preview is not None and not ad_preview.button.isHidden():
@@ -219,6 +223,9 @@ class TilePresentation:
     def update_quick_danmaku_mask(self) -> None:
         host = self.host
         widgets = (host.spinner, host.pause_overlay, host.volume_feedback)
+        badge = getattr(host, 'activity_badge', None)
+        if badge is not None and badge.isVisible():
+            widgets += (badge,)
         drawing = self.drawing_controls()
         if drawing is not None and drawing.handle.isVisible():
             widgets += (drawing.handle,)
@@ -267,6 +274,13 @@ class TilePresentation:
             host._resize_raise_pending = False
             host._move_repaint_pending = False
 
+    def dismiss_lock(self):
+        host = self.host
+        if host.lock_banner.isHidden() or host._player_active:
+            return
+        host.set_status('未开播')
+        host.roomLockDismissed.emit(str(host.room.get('room_id')))
+
     def layout_cover(self, *, render_pixmap) -> None:
         rounded_pixmap = render_pixmap
         host = self.host
@@ -284,12 +298,33 @@ class TilePresentation:
                         max(0, (host.video.height() - button.height()) // 2))
             button.raise_()
         actions = host.offline_room_actions
-        actions.setVisible(replacing)
-        if replacing:
+        locked = (not host._player_active and not host._connecting and not host._status_detail
+                  and host._status_text.startswith(('直播间临时封禁', '直播间已锁定')))
+        banner = getattr(host, 'lock_banner', None)
+        if locked:
+            if banner is None:
+                from .bili_lock_banner import RoomLockBanner
+                host.lock_banner = banner = RoomLockBanner(actions)
+                banner.close_button.clicked.connect(self.dismiss_lock)
+                actions.layout().insertWidget(0, banner, 0, Qt.AlignHCenter)
+            actions.layout().setDirection(QBoxLayout.TopToBottom)
+            actions.layout().setAlignment(host.replace_room_button, Qt.AlignHCenter)
+            host.offline_room_status.hide()
+            host.replace_room_button.setVisible(replacing)
+            banner.present(host._status_text)
+        elif banner is not None and not banner.isHidden():
+            banner.hide()
+            actions.layout().setDirection(QBoxLayout.LeftToRight)
+            actions.layout().setAlignment(host.replace_room_button, Qt.Alignment())
+            host.offline_room_status.show()
+            host.replace_room_button.show()
+        actions.setVisible(replacing or locked)
+        if replacing and not locked:
             host.offline_room_status.setText(host._status_text or '未开播')
             actions.adjustSize()
             actions.move(max(0, (host.video.width() - actions.width()) // 2),
                          max(0, (host.video.height() - actions.height()) // 2))
+        if replacing or locked:
             actions.raise_()
         if host.cover.isHidden():
             return
@@ -314,7 +349,7 @@ class TilePresentation:
             host._cover_cached = QPixmap()
             host.cover.setScaledContents(False)
             host.cover.setPixmap(QPixmap())
-            if host._player_active or host._connecting or host._status_detail or replacing:
+            if host._player_active or host._connecting or host._status_detail or replacing or locked:
                 host.cover.setText("")        # 播放中 / 连接中都不显示文字，避免和动画重叠
             else:
                 fallback = host.room.get("uname", "") if host.room.get("live") else "未开播"

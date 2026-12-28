@@ -11,8 +11,28 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
+BILI_FOLLOW_ACTIONS = {
+    'open_bili_follow_import': 'bili_follow_open',
+    'get_bili_follow_import_state': 'bili_follow_state',
+    'retry_bili_follow_import': 'bili_follow_retry',
+    'cancel_bili_follow_import': 'bili_follow_cancel',
+}
+
+
+async def check_bili_follow_tools():
+    """Exercise the preview protocol without opening a window or reading a real account."""
+    from server import server
+    for name, action in BILI_FOLLOW_ACTIONS.items():
+        result = {'status': 'loading', 'pages': 2} if action == 'bili_follow_state' else {'accepted': True}
+        with patch('server.pipe_request', return_value={'result': result}) as pipe:
+            response = await server.call_tool(name, {'pid': 42, 'import': True})
+            pipe.assert_awaited_once_with(42, dict(protocol=1, mode='host-mcp', action=action))
+            assert json.loads(response[0].text) == result
+
+
 async def check(pid):
     from server import pipe_request, request
+    await check_bili_follow_tools()
     loop = asyncio.get_running_loop()
     with patch.object(loop, 'create_pipe_connection', side_effect=PermissionError()):
         try:
@@ -55,6 +75,7 @@ async def check_tools(pid, root):
         tools = await session.list_tools()
         assert {'list_settings_pages', 'get_settings_state', 'open_settings_page', 'close_settings',
                 'measure_sidebar_interactions', 'capture_diagnostics', 'capture_wall_buffers',
+                'get_wall_playback_status', 'reconnect_wall_slot',
                 'remove_wall_slots', 'undo_wall_removal',
                 'list_startup_diagnostics', 'prepare_startup_diagnostics', 'measure_release_startup'} <= {
             tool.name for tool in tools.tools}
@@ -65,6 +86,10 @@ async def check_tools(pid, root):
             return json.loads(result.content[0].text)
 
         assert pid in (await call('list_instances'))['pids']
+        schemas = {tool.name: tool.inputSchema for tool in tools.tools}
+        for name in BILI_FOLLOW_ACTIONS:
+            assert set(schemas[name]['properties']) == {'pid'} and schemas[name]['required'] == ['pid']
+            assert schemas[name]['properties']['pid']['type'] == 'integer'
         invalid_build = await session.call_tool('measure_release_startup', {'build': '../outside'})
         assert invalid_build.isError and 'directory name' in invalid_build.content[0].text
         modes = (await call('list_startup_diagnostics'))['modes']
@@ -105,6 +130,12 @@ async def check_tools(pid, root):
         state = await call('get_state', pid=pid)
         assert state['slots'][0]['occupied'] and 'live_known' in state['slots'][0]
         assert 'polling' in state['room_status']
+        playback = await call('get_wall_playback_status', pid=pid, slot=1)
+        assert playback['slot'] == 1 and not playback['resolving'] and 'mpv' in playback
+        for name in ('get_wall_playback_status', 'reconnect_wall_slot'):
+            assert (await session.call_tool(name, {'pid': pid, 'slot': True})).isError
+        empty = await session.call_tool('reconnect_wall_slot', {'pid': pid, 'slot': 3})
+        assert empty.isError and 'slot-unavailable' in empty.content[0].text
         assert '2x2' in (await call('list_layouts', pid=pid))['builtin']
         key = 'pane_danmaku_follows_room'
         assert (await call('get_setting_switches', pid=pid, keys=[key]))['switches'][key]

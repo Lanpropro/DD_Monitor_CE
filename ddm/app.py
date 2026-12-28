@@ -264,6 +264,7 @@ class MainWindow(QMainWindow):
         self.settings.pop("recording_backup_dir", None)
         self.settings.pop("recording_ffmpeg", None)
         self.recorder = RecordingManager(self.settings, self, source_resolver=self._refresh_recording_source)
+        self.recorder.playback_pending = self._resolvers.__contains__
         self.recorder.noticeWithRoom.connect(self._record_notice)
         self.recorder.backgroundTransition.connect(self.notice_control.background_recording_transition)
         self.recorder.changed.connect(self._record_state_changed)
@@ -272,12 +273,12 @@ class MainWindow(QMainWindow):
         self._capture_quality: dict[object, tuple[str, int]] = {}
         self._pending_capture: dict[object, bool] = {}
 
-        # 布局按方向分别记；老配置只有一个 layout 键，当作横屏的。
-        # 这一步必须在建画面墙**之前**做：第一次摆就要按存过的那套布局来，
-        # 否则老配置会被当成「没存过布局」而退回默认。
+        # 在建墙前迁移旧布局，只补缺失的方向，避免旧值覆盖后来的选择。
         ui = self.state.setdefault("ui", {})
-        if "layout" in ui and "layout_landscape" not in ui:
-            ui["layout_landscape"] = ui.pop("layout")
+        if "layout" in ui:
+            legacy = str(ui.pop("layout") or "")
+            key = "layout_portrait" if layouts.is_portrait_layout(legacy) else "layout_landscape"
+            ui.setdefault(key, legacy)
 
         # 侧栏和画面墙总共只有一份，方向切换时**重新摆放**它们。
         # 注意：不要「构建期就造好两套排布」——Qt 里 addWidget 会把控件从旧布局
@@ -632,6 +633,8 @@ class MainWindow(QMainWindow):
         self.sidebar.workspace_controls.restore_pins(
             (self.state.get('ui') or {}).get('workspace_pins'))
         self.sidebar.watch_history = WatchHistory(self.state.get("watch_history"))
+        if self.state.get("official_announcements"):
+            self.notice_control.restore_announcements()
         self.sidebar.follow_activity = FollowActivity(self.state.get("follow_activity"))
         geometry = self.state.get("geometry")
         self._geometry_restored = False
@@ -657,7 +660,7 @@ class MainWindow(QMainWindow):
                 and self.shortcuts.get("video_danmaku") == "D"):
             self.shortcuts["video_danmaku"] = "B"
         self._refresh_shortcuts()
-        # 布局按方向分别记（老配置的 layout 键在 __init__ 里已经并到横屏那格）；
+        # 布局按方向分别记，旧配置已在建墙前迁移。
         # 第一次启动（配置里还没有这一项）＝ 第一次启动的默认布局
         ui = self.state.setdefault("ui", {})
         ui.setdefault("layout_landscape", layouts.FIRST_LAYOUT)
@@ -917,6 +920,7 @@ class MainWindow(QMainWindow):
             "guide_completed": bool(self.state.get("guide_completed")),
             "official_announcement_id": self.state.get("official_announcement_id", ""),
             "official_announcement_progress": self.state.get("official_announcement_progress", 0),
+            "official_announcements": self.state.get("official_announcements", {}),
             "suspended_platform_rooms": self.state.get("suspended_platform_rooms", {}),
             "sessdata": cookies.get("SESSDATA", ""),
             "bili_jct": cookies.get("bili_jct", ""),
@@ -986,6 +990,7 @@ class MainWindow(QMainWindow):
                             "ASCII"),
             # 插件自己的配置项，以及「启用了哪些插件」（None = 全启用）
             "plugins": self.plugins.plugin_settings,
+            "tile_menu_legacy_plugins": sorted(getattr(self.plugins, 'menu_baseline', ())),
             "plugins_enabled": (None if self.plugins.enabled is None
                                 else sorted(self.plugins.enabled)),
         }
@@ -1019,6 +1024,7 @@ class MainWindow(QMainWindow):
         self._fullscreen_cursor.stop()
         # 先关闭独立设置界面；迟到回调不得访问正在释放的播放器。
         self._closing = True
+        self.stream_playback.cancel_switches()
         for poller in (self._poller, self._stats_poller):
             if poller is not None and self._loader_running(poller):
                 poller.requestInterruption()
@@ -1052,6 +1058,8 @@ class MainWindow(QMainWindow):
         follow_loader = getattr(self, "_follow_loader", None)
         if getattr(follow_loader, "platform", None) is not None:
             follow_loader.cancel()
+        elif follow_loader is not None and self._loader_running(follow_loader):
+            follow_loader.requestInterruption()
         for thread in list(self._platform_info_running):
             thread.requestInterruption()
         self._stats_refresh_timer.stop()
@@ -1134,7 +1142,7 @@ class MainWindow(QMainWindow):
             if poller is not None and self._loader_running(poller):
                 poller.wait()
         follow_loader = getattr(self, "_follow_loader", None)
-        if getattr(follow_loader, "platform", None) is not None:
+        if follow_loader is not None:
             platform_threads.append(follow_loader)
         for thread in platform_threads:
             if self._loader_running(thread):
@@ -1200,9 +1208,10 @@ class MainWindow(QMainWindow):
     def start_all(self) -> None:
         return self.stream_playback.start_all()
 
-    def start_tile(self, tile, *, stream_quality: int | None = None, wall_quality=None) -> None:
+    def start_tile(self, tile, *, stream_quality: int | None = None, wall_quality=None,
+                   switch_from=None) -> None:
         return self.stream_playback.start_tile(tile, stream_quality=stream_quality,
-            wall_quality=wall_quality, resolver_type=StreamResolver)
+            wall_quality=wall_quality, resolver_type=StreamResolver, switch_from=switch_from)
 
     def _on_resolver_finished(self, tile, resolver) -> None:
         return self.stream_playback.resolver_finished(tile, resolver)
@@ -1474,6 +1483,7 @@ class MainWindow(QMainWindow):
         tile.qualityChanged.connect(self._on_quality_changed)
         tile.codecSettingsRequested.connect(lambda t=tile: self._open_tile_codecs(t))
         tile.streamInfoRequested.connect(lambda t=tile: self._open_tile_stream_info(t))
+        tile.roomLockDismissed.connect(self.room_status.dismiss_lock)
         tile.menu_control.bind_room_navigation(self.settings, self.room_placement.navigation)
         tile.menu_control.bind_screenshot(self.players, self.settings, self.notice_control)
         tile.liveCatchupToggled.connect(lambda enabled: self.stream_playback.set_live_catchup(tile, enabled))
@@ -1506,24 +1516,26 @@ class MainWindow(QMainWindow):
 
     def _fill_plugin_menu(self, tile) -> None:
         """右键菜单弹出前，收集本体录制和插件操作。"""
+        from .tile_menu_sources import TileMenuAction, default_off
         manager = getattr(self, "plugins", None)
         collected = []
         replay = getattr(self, 'wall_replay', None)
         if replay is not None and replay.is_selected(tile):
-            collected.append((tile.replay_button.toolTip() if tile._replay_view is not None else '回看这路直播…',
-                              lambda t=tile: replay.toggle_review(t)))
+            label = tile.replay_button.toolTip() if tile._replay_view is not None else '回看这路直播…'
+            collected.append(TileMenuAction('live_review', label, lambda t=tile: replay.toggle_review(t)))
         session = self.recorder.sessions.get(tile)
         if not self._recording_enabled() or self.capture_control.monitors_recording(tile):
             pass
         elif session and session.recording:
-            collected.append(("● 停止录制这一路", lambda t=tile: self._toggle_recording(t)))
+            collected.append(TileMenuAction('recording', "● 停止录制这一路", lambda t=tile: self._toggle_recording(t)))
         else:
-            collected.append(("● 开始录制这一路", lambda t=tile:
-                              self._start_capture(t, recording=True)))
+            collected.append(TileMenuAction('recording', "● 开始录制这一路",
+                                            lambda t=tile: self._start_capture(t, recording=True)))
         collected.extend(self.capture_control.replay_actions(tile))
         if manager is not None:
-            for label, callback, name in manager.tile_actions(tile):
-                collected.append((label, lambda cb=callback: manager.run_action(cb)))
+            for label, callback, key, action_id in manager.tile_actions(tile, by_id=True):
+                collected.append(TileMenuAction(key, label, lambda cb=callback: manager.run_action(cb),
+                                                action_id, default_off(manager, key)))
         tile.plugin_actions = collected
 
     def _start_replay(self, tile) -> None:
@@ -1944,9 +1956,7 @@ def main(argv: list[str] | None = None, *, startup_diagnostics=None) -> int:
         from .player import warm_backend
         warm_backend()
     startup_timing.phase('window')
-    window = MainWindow(sidebar, wall,
-                        layout_id=(state.get("ui") or {}).get("layout") or "",
-                        state=state)
+    window = MainWindow(sidebar, wall, state=state)
     if guide_accept:
         window.setWindowTitle(window.windowTitle() + '  ·  引导验收版')
     startup_timing.phase('hooks')

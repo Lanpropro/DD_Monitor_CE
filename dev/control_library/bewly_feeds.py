@@ -1,33 +1,32 @@
 """Episode selection, timeline, creator filters and local feed interactions."""
 from PySide6.QtCore import QDateTime, QEvent, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QLinearGradient, QPainter,
+                           QPainterPath, QPainterPathStroker, QPen, QRegion)
 from PySide6.QtWidgets import QButtonGroup, QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QWidget
 
 from ddm import theme
+from .bewly_buttons import ButtonOutline, GroupedAction
 from .bewly_inputs import fill
 from .bewly_media import landscape, picture
-from .bewly_motion import Action, BLUE, Reveal, blend, foreground, move, secondary, tertiary, timing, tween, ui_font
+from .bewly_motion import (Action, BLUE, blend, foreground, move, secondary, surface,
+                           tertiary, timing, tween, ui_font)
+from .bewly_panels import WarningHost
 from .bewly_parts import HorizontalStrip, Item, Surface, icon, label
 
 
 class Episodes(QWidget):
     def __init__(self):
         super().__init__()
-        self.setFixedSize(360, 32)
+        self.setFixedSize(368, 40)
         self.buttons = []
-        self.current = None
         for i in (1, 2, 3, 4, 5, 12):
-            b = Item(self, str(i), (300 if i == 12 else (i-1)*52, 0, 44, 32), inset=0, centered=True, size=13)
+            b = Item(self, str(i), (304 if i == 12 else 4+(i-1)*52, 4, 44, 32),
+                     inset=0, centered=True, size=13, weight=QFont.Medium)
             b.normal, b.highlight = fill(), fill(2)
-            b.clicked.connect(lambda _, index=i: self.select(index))
+            b.text_dy = .5
+            ButtonOutline(b, 8)
             self.buttons.append(b)
-        label(self, '…', (260, 0, 32, 32), color=tertiary(), align=Qt.AlignCenter)
-
-    def select(self, index):
-        self.current = index
-        for b in self.buttons:
-            b.ink = BLUE if index == int(b.text()) else foreground()
-            b.update()
+        label(self, '…', (264, 4, 32, 32), color=tertiary(), align=Qt.AlignCenter)
 
 
 def draw_day_icon(p, day, ink):
@@ -243,6 +242,7 @@ class Authors(Surface):
         self.strip.setFixedSize(300, 76)
         self.edge = QGraphicsOpacityEffect(self.window_area)
         self.edge.setOpacity(1.)
+        self.edge.setEnabled(False)
         self.window_area.setGraphicsEffect(self.edge)
         self.shade = tween(self, 150, self.shade_left)
         self.shade.setEndValue(0.)
@@ -281,6 +281,10 @@ class Authors(Surface):
         self.reveal(self.fade.currentValue())
 
     def shade_left(self, t):
+        # Even a fully opaque gradient re-rasterizes the avatar labels at fractional DPI.
+        self.edge.setEnabled(t > 0)
+        if not t:
+            return
         mask = QLinearGradient(0, 0, 32, 0)
         mask.setColorAt(0, QColor(0, 0, 0, round(255*(1-t))))
         mask.setColorAt(1, Qt.black)
@@ -316,12 +320,12 @@ class Authors(Surface):
         event.accept()
 
 
-class VoteOption(Action):
+class VoteOption(GroupedAction):
     def __init__(self, parent, title, y):
         super().__init__(title, kind='vote', ms=200)
         self.setParent(parent)
         self.setCheckable(True)
-        self.setFocusPolicy(Qt.TabFocus)
+        ButtonOutline(self, 8, alpha=255)
         self.setFixedSize(346, 40)
         self.move(16, y)
 
@@ -335,7 +339,7 @@ class VoteOption(Action):
             p.drawRoundedRect(QRectF(.5, .5, 345, 39), 8, 8)
             p.setPen(QColor(foreground()))
             p.setFont(ui_font(13))
-            p.drawText(QRectF(13, 0, 296, 40), Qt.AlignVCenter, self.text())
+            p.drawText(QRectF(13, .5, 296, 40), Qt.AlignVCenter, self.text())
             chosen = self.isChecked()
             p.setPen(QPen(QColor(BLUE) if chosen else fill(2), 4 if chosen else 1))
             p.setBrush(bg)
@@ -343,63 +347,90 @@ class VoteOption(Action):
             p.drawEllipse(QPointF(325, 20), r, r)
 
 
-class Vote(QWidget):
+class Vote(WarningHost):
     def __init__(self):
-        super().__init__()
+        super().__init__('登录后才能参与投票')
         self.setFixedSize(378, 356)
         self.panel = Surface(378, 228, 12, fill().name(QColor.HexArgb), False, self)
         self.panel.move(0, 64)
-        label(self.panel, '下一期想看什么？', (16, 16, 346, 22), weight=QFont.Medium)
+        label(self.panel, '下一期想看什么？', (16, 16, 346, 21), weight=QFont.Medium)
         self.group = QButtonGroup(self)
         for i, name in enumerate(('雪山', '海岸')):
             self.group.addButton(VoteOption(self.panel, name, 50+48*i), i)
-        self.deadline = label(self.panel, '', (16, 150, 286, 16), 12, tertiary())
+        self.deadline = label(self.panel, '', (16, 150, 286, 15), 12, tertiary())
         self.clock = QTimer(self, interval=60000)
         self.clock.timeout.connect(self.countdown)
         self.countdown()
         self.clock.start()
-        label(self.panel, '进行中', (320, 150, 42, 16), 12, tertiary(), align=Qt.AlignVCenter | Qt.AlignRight)
+        label(self.panel, '进行中', (320, 150, 42, 15), 12, tertiary(), align=Qt.AlignVCenter | Qt.AlignRight)
         self.submit = Action('投票', True)
         self.submit.setParent(self.panel)
         self.submit.setFixedWidth(346)
         self.submit.move(16, 178)
+        ButtonOutline(self.submit, 8, alpha=255)
         self.submit.setEnabled(False)
         self.group.buttonClicked.connect(lambda _: self.submit.setEnabled(True))
-        self.notice = Surface(360, 48, parent=self)
-        self.notice.move(9, 8)
-        label(self.notice, '!', (14, 14, 20, 20), 15, '#f59e0b', QFont.Bold, Qt.AlignCenter)
-        label(self.notice, '登录后才能参与投票', (40, 0, 300, 48))
-        self.reveal = Reveal(self.notice, 300, .98, -4, 18, 'press')
-        self.timer = QTimer(self, singleShot=True, interval=4000)
-        self.timer.timeout.connect(lambda: self.reveal.show_panel(False))
-        self.submit.clicked.connect(self.login_hint)
+        self.submit.clicked.connect(self.show_warning)
 
     def countdown(self):
-        minutes = max(0, (2140000000-QDateTime.currentSecsSinceEpoch())//60)
+        minutes = max(0, (2140000000-QDateTime.currentSecsSinceEpoch()+59)//60)
         days, rest = divmod(minutes, 1440)
         hours, minutes = divmod(rest, 60)
-        self.deadline.setText(f'100 人参与  · {days}天{hours}小时{minutes}分钟后截止')
-
-    def login_hint(self):
-        self.reveal.show_panel(True)
-        self.timer.start()
+        remaining = ''.join(f'{n}{unit}' for n, unit in ((days, '天'), (hours, '小时'), (minutes, '分钟')) if n)
+        self.deadline.setText('100 人参与'+(f' · {remaining}后截止' if remaining else ''))
 
 
 class BranchToggle(Action):
     def __init__(self, parent):
-        super().__init__('收起回复', kind='branch')
+        super().__init__('', kind='branch')
         self.setParent(parent)
         self.setCheckable(True)
-        self.setFixedSize(24, 24)
-        self.move(27, 29)
-        self.hover.valueChanged.connect(lambda _: parent.update())
-        self.setFocusPolicy(Qt.TabFocus)
+        self.move(27, 30)
+        self.keyboard_focus = False
+        self.set_branch(False)
+
+    def set_branch(self, hidden):
+        self.setAccessibleName('展开此评论及回复' if hidden else '收起此评论及回复')
+        self.setFixedSize(24, 24 if hidden else 109)
+        self.path = QPainterPath(QPointF(12, 0))
+        self.path.lineTo(12, 24 if hidden else 88)
+        if not hidden:
+            for y in (32, 88):
+                self.path.moveTo(12, y)
+                self.path.arcTo(QRectF(12, y-9, 18, 18), 180, 90)
+        # The original SVG uses a transparent 24 px hit stroke along the entire branch.
+        stroke = QPainterPathStroker()
+        stroke.setWidth(24)
+        stroke.setCapStyle(Qt.FlatCap)
+        self.setMask(QRegion(stroke.createStroke(self.path).toFillPolygon().toPolygon(), Qt.WindingFill))
+        self.update()
+
+    def focusInEvent(self, event):
+        self.keyboard_focus = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+        super().focusInEvent(event)
+
+    def mousePressEvent(self, event):
+        self.keyboard_focus = False
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            self.keyboard_focus = True
+            self.click()
+            return
+        super().keyPressEvent(event)
 
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QPen(self.parentWidget().line_color(), 1.6, Qt.SolidLine, Qt.RoundCap))
-            p.setBrush(QColor('#f5f6f7' if theme.is_light() else '#222427'))
+            ink = blend(QColor(148, 153, 160, 71), BLUE, self.hover.currentValue())
+            p.setPen(QPen(ink, 2, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin))
+            p.drawPath(self.path)
+            if self.hasFocus() and self.keyboard_focus:
+                p.setPen(QPen(QColor(BLUE), 2))
+                p.drawEllipse(QPointF(12, 12), 10, 10)
+            p.setPen(QPen(ink, 2, Qt.SolidLine, Qt.RoundCap))
+            p.setBrush(QColor(surface()))
             p.drawEllipse(QPointF(12, 12), 6, 6)
             p.drawLine(9, 12, 15, 12)
             if self.isChecked():
@@ -415,30 +446,19 @@ class Comments(QWidget):
         self.toggle.toggled.connect(self.collapse)
 
     def collapse(self, hidden):
-        self.toggle.setText('展开回复' if hidden else '收起回复')
+        self.toggle.set_branch(hidden)
         self.setFixedHeight(56 if hidden else 168)
         self.update()
-
-    def line_color(self):
-        return blend(fill(3), BLUE, self.toggle.hover.currentValue())
 
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QPen(self.line_color(), 1.6))
-            p.drawLine(39, 30, 39, 41)
-            if not self.toggle.isChecked():
-                for y in (71, 127):
-                    path = QPainterPath(QPointF(39, 41))
-                    path.lineTo(39, y-10)
-                    path.quadTo(39, y, 49, y)
-                    p.drawPath(path)
             p.setFont(ui_font())
             p.setPen(QColor(foreground()))
             for i, text in enumerate(('云间漫游 风景真好', '林间小川 谢谢', '晴空摄影 喜欢')):
                 x, y = (48 if i else 24), i*56
                 picture(p, QRectF(x, y, 30, 30), self.face, 15)
-                p.drawText(QRectF(x+30, y, 348, 30), Qt.AlignVCenter, text)
+                p.drawText(QRectF(x+30, y-1.5, 348, 30), Qt.AlignVCenter, text)
 
 
 def feed(n):

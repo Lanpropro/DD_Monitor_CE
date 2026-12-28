@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QKeySequenceEdit, QLineEdit,
-    QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+    QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 )
 
 from .shortcut_actions import (
@@ -31,6 +31,31 @@ _SHORTCUT_TITLES = {
     'drawing_copy': '复制选中格子', 'drawing_paste': '粘贴格子',
     'drawing_group': '组合格子', 'drawing_ungroup': '解组', 'drawing_cancel': '取消当前操作',
 }
+
+
+class ShortcutEdit(QKeySequenceEdit):
+    def focusInEvent(self, event):
+        self._previous = self.keySequence()
+        super().focusInEvent(event)
+
+    def begin_edit(self):
+        self.setFocus(Qt.ShortcutFocusReason)
+        field = self.findChild(QLineEdit)
+        field.setPlaceholderText('请按下快捷键')
+        field.clear()
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        field = self.findChild(QLineEdit)
+        field.setText(self.keySequence().toString(QKeySequence.NativeText))
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.setKeySequence(self._previous)
+            self.clearFocus()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class ShortcutSettingsPage(QWidget):
@@ -110,7 +135,7 @@ class ShortcutSettingsPage(QWidget):
             self._rows[key] = widget
             self._search_text[key] = ' '.join((title, label.text(), description, key))
             special_mouse = key in WHEEL_SHORTCUTS
-            edit = QLineEdit(shortcuts.get(key, default)) if special_mouse else QKeySequenceEdit(QKeySequence(shortcuts.get(key, default)))
+            edit = QLineEdit(shortcuts.get(key, default)) if special_mouse else ShortcutEdit(QKeySequence(shortcuts.get(key, default)))
             edit.setObjectName('ShortcutEdit')
             if special_mouse:
                 edit.setProperty('mouseShortcut', True)
@@ -118,7 +143,8 @@ class ShortcutSettingsPage(QWidget):
                 edit.setClearButtonEnabled(True)
                 if group in ('pip', 'drawing'):
                     edit.setMaximumSequenceLength(1)
-            edit.setFixedWidth(150)
+                edit.findChild(QLineEdit).setAlignment(Qt.AlignCenter)
+            edit.setFixedWidth(128)
             edit.setToolTip('输入滚轮组合键，例如 Shift+WheelUp。' if special_mouse else
                             '点击输入框，再按下新快捷键。')
             edit.setAccessibleName(label.text() + '快捷键')
@@ -127,8 +153,16 @@ class ShortcutSettingsPage(QWidget):
             (edit.textChanged if special_mouse else edit.keySequenceChanged).connect(self._filter)
             self._edits[key] = edit
             row.addWidget(edit, 0, Qt.AlignVCenter)
-            reset_button = QPushButton('恢复')
+            change = NavigationButton('编辑' + label.text() + '快捷键', 'edit')
+            change.setFixedSize(24, 24)
+            if special_mouse:
+                change.clicked.connect(lambda checked=False, field=edit: field.setFocus(Qt.ShortcutFocusReason))
+            else:
+                change.clicked.connect(edit.begin_edit)
+            row.addWidget(change)
+            reset_button = NavigationButton('恢复', 'reset')
             reset_button.setObjectName('ShortcutAction')
+            reset_button.setFixedSize(24, 24)
             reset_button.setToolTip('恢复默认快捷键：' + default)
             reset_button.setAccessibleName('恢复' + label.text() + '默认快捷键')
             reset_button.setCursor(Qt.PointingHandCursor)
@@ -138,8 +172,10 @@ class ShortcutSettingsPage(QWidget):
             self._row_toggles[key] = enabled
             enabled.toggled.connect(lambda checked, key=key: self._edits[key].setEnabled(checked))
             edit.setEnabled(enabled.isChecked())
-            row.addWidget(enabled, 0, Qt.AlignVCenter)
+            enabled.toggled.connect(change.setEnabled)
+            change.setEnabled(enabled.isChecked())
             row.addWidget(reset_button)
+            row.addWidget(enabled, 0, Qt.AlignVCenter)
             card.grid.addWidget(widget, index, 0, 1, 2)
         return card
 

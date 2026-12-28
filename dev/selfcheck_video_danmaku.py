@@ -469,6 +469,28 @@ def check_quick_pacing_close(app):
                 assert not window.grabWindow().isNull()
                 assert window.receivers(SIGNAL('frameSwapped()')) == expected
             schedule.assert_not_called()
+
+        # Closing PiP may overlap a render callback returning to Python.
+        started = threading.Event()
+        finished = threading.Event()
+
+        def render_frame():
+            if not started.is_set():
+                started.set()
+                time.sleep(.15)
+                finished.set()
+
+        connection = window.afterRendering.connect(render_frame, Qt.DirectConnection)
+        try:
+            window.update()
+            deadline = time.perf_counter() + 3
+            while not started.wait(.004):
+                assert time.perf_counter() < deadline, 'No Quick frame before hiding'
+                app.processEvents()
+            window.hide()
+            assert finished.is_set() and not window.isVisible(), 'Hide must finish with the render thread'
+        finally:
+            window.disconnect(connection)
     finally:
         window.close()
         window.deleteLater()
@@ -985,7 +1007,13 @@ def check_routing(app):
             for tile in window.wall.tiles:
                 tile.set_video_active(True)
             window.sync_danmaku()
-            assert len(window._danmaku_clients) == 2, "同直播间的两格应共用连接"
+            assert set(window._danmaku_clients) == {"1001", "1002"}, "未开启活动提醒不增加订阅"
+            window.settings["bili_activity_alerts"] = True
+            window.sync_danmaku()
+            assert set(window._danmaku_clients) == {"1001", "1002", "1003"}, "同直播间的两格应共用连接"
+            assert window.danmaku_lifecycle.alerts_only == {"1003"}
+            window._danmaku_clients["1003"].message.emit({"text": "仅活动提醒"})
+            assert not disabled.video_danmaku.comments
             client = window._danmaku_clients["1001"]
             assert client.parent() is window, "主窗口继续拥有连接的 Qt 生命周期"
             with patch.object(client, "start") as restart:
@@ -1010,6 +1038,11 @@ def check_routing(app):
             assert not duplicate.danmaku_button.isChecked()
             assert window._danmaku_clients["1001"] is client, "弹幕格仍需使用此连接"
             window.wall.set_layout("2x2")
+            window.sync_danmaku()
+            assert window._danmaku_clients["1001"] is client
+            assert "1001" in window.danmaku_lifecycle.alerts_only
+            first.set_video_active(False)
+            duplicate.set_video_active(False)
             window.sync_danmaku()
             assert client.stopped and "1001" not in window._danmaku_clients
             first.set_room({"room_id": "2001", "uname": "新直播间", "live": True})
@@ -1074,6 +1107,7 @@ def check_settings(app):
         assert not {"滚动速度", "顶部显示区域"}.intersection(labels)
         assert {box.accessibleName() or box.text() for box in page.findChildren(QCheckBox)} == {
             '显示弹幕栏字号滑块', '联动调整', '显示 B 站舰队标识', '显示消息来源的主播头像', '按来源为发言者昵称着色',
+            '进入直播间时加载历史弹幕', '显示历史弹幕分隔线',
             '显示醒目留言', 'SC 随画面缩放', '同步画面与弹幕栏的 SC 位置', '弹幕随画面缩放', 'OBS 窗口采集兼容',
             '关闭后保留直播格', '浮窗毛玻璃', '浮窗弹幕发送栏', '启用 SC 抽屉', '仅展开时保留过期 SC', '隐藏未佩戴本房粉丝牌',
             '本房粉丝牌过滤', '直播荣耀过滤', '启用特看', '启用独立规则', '主播', '房管', '舰长', '提督', '总督'}, \

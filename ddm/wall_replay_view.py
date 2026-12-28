@@ -13,6 +13,7 @@ from .playback_controls import ReplayLatestButton, TileButton
 from .player import TilePlayer
 from .ui import SettingsSlider
 from .video_surface import VideoSurface
+from .wall_replay_playlist import ReplayPlaylist
 from .wall_replay_preview import ReplayPreview
 from .wall_replay_settings import DEFAULT_SPEEDS, replay_speeds
 from .wall_replay_timeline import format_time
@@ -103,7 +104,9 @@ class TileReplayView(QObject):
         self._comment_through = -1
         self._limit = seconds
         self._recorder = recorder
+        self.cache_owner = None
         self._media = None
+        self._playlist = None
         self._lease = None
         self._pending_seek = None
         self._seek_started = False
@@ -165,7 +168,7 @@ class TileReplayView(QObject):
 
     def start(self):
         tile = self.tile
-        tile.bottom.contrast_groups += ((self.widget,),)
+        tile.bottom.replay_progress = self.widget
         tile.roomChanged.connect(self._check_room)
         self.widget.show()
         tile._layout_bottom_controls()
@@ -205,8 +208,23 @@ class TileReplayView(QObject):
     def in_history(self):
         return self._media is not None
 
+    @property
+    def _media_end(self):
+        return self._playlist.timeline.end if self._playlist else self._media.end
+
     def update_timeline(self, snapshot, events):
         self.snapshot = snapshot
+        if (self._playlist and self._playlist.live and snapshot.clips
+                and snapshot.capture is self._playlist.capture):
+            try:
+                self._playlist.update(snapshot, bool(self.tile.room.get('live')))
+            except (OSError, RuntimeError):
+                self.failed.emit()
+                return
+            if self._recorder is not None:
+                previous = self._lease
+                self._lease = self._recorder.pin_parts([clip.path for clip in snapshot.clips])
+                self._recorder.release_parts(previous)
         self.comments = snapshot.comments(events)
         self._comment_times = [position for position, _ in self.comments]
         self._cursor = bisect_right(self._comment_times, self._comment_through)
@@ -244,7 +262,7 @@ class TileReplayView(QObject):
             self.tile.pause_button.set_paused(not self._resume_after_seek)
             return
         if (self.player._prop('eof-reached', False) and not self.tile.room.get('live')
-                and self.snapshot.end <= self._media.end):
+                and self.snapshot.end <= self._media_end):
             self.seek(self.slider.minimum())
             self._resume_after_seek = True
             return
@@ -280,16 +298,26 @@ class TileReplayView(QObject):
         self._pending_seek = position
         self._seek_started = False
         self._seek_landing = None
-        if media is not None and media.start <= position <= media.end - .15:
+        # Keep the original clock origin even as the retained window slides forward.
+        if (media is not None and media.start <= position <= self._media_end - .15
+                and (position <= media.end - .15 or
+                     position - media.start <= (self.player.playback_timing()[1] or 0) - .15)):
             self.player.set_paused(True)
             return
         self._media = self.snapshot
+        old_playlist, self._playlist = self._playlist, None
         old_lease = self._lease
         if self._recorder is not None:
             self._lease = self._recorder.pin_parts([clip.path for clip in self._media.clips])
         try:
             options = (f'start={position - self._media.start:.6f}',) if continuous else ()
-            self.player.play(self._media.media_url(), profile='replay', options=options)
+            if self.cache_owner is not None and self._media.capture is None:
+                # Instant recording parts are standalone files, not HLS fragments with an init segment.
+                url = self._media.media_url()
+            else:
+                self._playlist = ReplayPlaylist(self._media, live=bool(self.tile.room.get('live')))
+                url = self._playlist.url
+            self.player.play(url, profile='replay', options=options)
             self.player._set('speed', self._speed)
             self.player.set_paused(True)
             self._seek_started = continuous
@@ -297,6 +325,8 @@ class TileReplayView(QObject):
             self.failed.emit()
             return
         finally:
+            if old_playlist:
+                old_playlist.close()
             if old_lease is not None:
                 self._recorder.release_parts(old_lease)
         if media is None:
@@ -345,6 +375,8 @@ class TileReplayView(QObject):
         if not self.in_history:
             self._sync_slider(None)
             return
+        if self._playlist and self._playlist.live and self.tile.room.get('live') is False:
+            self._playlist.update(self._playlist.timeline, False)
         capture = self._media.capture
         if capture is not None and capture.history_missed(self.player.url) and self.snapshot.clips:
             self._media = None
@@ -386,8 +418,8 @@ class TileReplayView(QObject):
             return
         eof = self.player._prop('eof-reached', False)
         if eof and not self.player.paused:
-            if self.snapshot.end > self._media.end + .15:
-                self._seek(self._media.end, continuous=True)
+            if self.snapshot.end > self._media_end + .15:
+                self._seek(self._media_end, continuous=True)
                 return
             if self.tile.room.get('live'):
                 self._return_to_live()
@@ -405,6 +437,9 @@ class TileReplayView(QObject):
             self._comment_through = max(self._comment_through, position)
 
     def _release_lease(self):
+        if self._playlist:
+            self._playlist.close()
+            self._playlist = None
         if self.snapshot.capture is not None:
             self.snapshot.capture.clear_history()
         if self._lease is not None:
@@ -437,7 +472,7 @@ class TileReplayView(QObject):
         tile.removeEventFilter(self)
         tile.roomChanged.disconnect(self._check_room)
         self.surface.deleteLater()
-        tile.bottom.contrast_groups = tuple(group for group in tile.bottom.contrast_groups if self.widget not in group)
+        tile.bottom.replay_progress = None
         tile.bottom.layout().removeWidget(self.widget)
         self.widget.hide()
         self.widget.deleteLater()

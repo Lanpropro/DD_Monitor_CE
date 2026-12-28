@@ -1,5 +1,33 @@
 # DD监控室CE 诊断工具 1.4
 
+## B 站直播间接口独立检测
+
+### V2 标准 JSON 单次检测
+
+已有 V1 前两项结果时，只需在限制解除后解压并双击「一键检测B站接口V2.exe」一次。生成报告后只发送选中的 `DDM-Bili-Probe-V2-时间.txt`，即使结果为 412 也无需重复运行。无需登录、指定安装目录、关闭主程序或提供旧报告文件。
+
+V2 仅执行 V1 第 3 项。固定公开样本、请求头、请求体和超时与该项一致。工具发送一次 `application/json` POST，不重试，不跟随重定向。沿用下述代理、证书、隐私和保存规则。报告记录请求和响应字节数、网络与响应状态，成功时核对房间、直播状态字段和头像地址是否存在。不同时间的结果不能单独证明某个请求头导致限制。
+
+使用下方相同的构建环境运行 `python -m PyInstaller --onefile --console --name 一键检测B站接口V2 --icon "$PWD/favicon.ico" --workpath work/probe-v2-build --specpath work/probe-v2-build --distpath work/probe-v2 tools/diagnostics/follow_probe_v2.py`，只分发生成的 EXE。
+
+### V1 三项顺序检测
+
+两台电脑使用同一个压缩包。各自解压到本地可写目录，双击「一键检测B站接口.exe」一次。无需安装、登录或退出 DD监控室CE。完成后发送选中的 `DDM-Bili-Probe-时间.txt` 即可。优先保存在工具旁，工具在临时目录或无法写入时依次尝试用户目录下的 Desktop、Documents 和用户目录。
+
+工具只向 `api.live.bilibili.com` 查询同一个公开 UID。先用单人 GET 检查房间，再以正式版的 POST 写法和显式声明 JSON 的 POST 各查一次。每项间隔 2 秒，首个异常即停止。只有 HTTP 200、业务码 0 且取得预期房间等条件均满足才记为通过。仅比较两边都执行过的项目。匿名单人查询不能证明登录后整批导入成功，也不能单独定位限制原因。
+
+工具沿用 Requests 选取的代理和 CA 证书设置，不读取软件配置、日志、账号或浏览器数据。报告记录系统版本、代理开关、连接类型、响应状态和耗时，不保存 IP、代理地址、响应原文或验证票据值，不自动上传。
+
+在 Windows 上使用 Python 3.12、Requests 和 PyInstaller，在仓库根目录执行 `python -m PyInstaller --onefile --console --name 一键检测B站接口 --icon "$PWD/favicon.ico" --workpath work/probe-build --specpath work/probe-build --distpath work/probe tools/diagnostics/follow_probe.py`。压缩包只需包含该 EXE。离线测试运行 `python dev/selfcheck_diagnostics.py FollowProbeTests`。
+
+## B 站关注导入报告
+
+在 Windows 上使用 Python 3.12 或以上版本运行 `python tools/diagnostics/follow_report.py`。提供给反馈者时可在仓库根目录用 PowerShell 执行 `python -m PyInstaller --onefile --console --name DDM-Follow-Report --icon "$PWD/favicon.ico" --workpath work/follow-build --specpath work/follow-build --distpath work/follow-report tools/diagnostics/follow_report.py` 构建独立程序。解压到可写目录后双击，无需 Python 或管理员权限。报告以 `DDM-Follow-时间.txt` 保存在工具旁，写入失败时尝试用户文档目录。将日志目录或某个日常日志文件拖到 EXE 上，可以只检查该来源。
+
+自动识别本机安装版已登记的数据目录、默认数据目录、工具旁的 logs 和启动日志备用目录。每个来源最多取最近修改的 24 份日常及轮转日志，每份末尾 6 MiB，汇总最多 2000 条匹配记录并展示最近 200 条。跨日以日志行时间为准，来源分别列出。报告仅输出限定的时间、阶段、计数、状态和异常类型，附生成时 Windows 版本与手动代理、代理环境变量的开关状态。不联网、不读取账号配置、不带日志原文或地址、不自动发送。
+
+正式版可能只有全局网页验证记录。首版关注测试入口的暂停警告不能区分实际响应与本地冷却。v1.1.6 修订 1 专用关注诊断入口补充来源、响应类型、业务码、验证标记、并发计数及重试结果。报告只能确认记录到的事实，不能反推平台未公开的拦截规则。请核对复现时间再分享 TXT。使用 `python dev/selfcheck_diagnostics.py FollowReportTests` 做独立离线检查。
+
 ## 单次启动耗时采集
 
 用 `powershell.exe -NoProfile -File dev/build_diagnostics.ps1 -Startup` 构建 `work/diagnostics-preview/DDM-Startup-v1.5.4.zip`。只分发这个 ZIP，使用步骤见 [启动采集说明](StartupProbe.md)。不带 `-Startup` 仍构建通用诊断工具。用 `python dev/selfcheck_diagnostics.py` 检查打包、选择、取消、单次启动、提前退出和日志过滤。
@@ -139,3 +167,18 @@
 配套主程序记录 preload 预加载结果与 import_issue 固定分类，序号 0 代表共享依赖准备阶段。partial、orphan、utils 分别标识部分初始化提示、根包缺失且 utils 子模块残留、缺 utils 属性。checkpoint 相对侧栏构造起点。dispatch 的 wakes 和 blocks 统计两次心跳之间的 Qt 调度器唤醒和即将阻塞信号，不能当作阻塞时长。wheels 和 changes 为进入主循环后的累计侧栏滚轮事件数和首次滚轮后的滚动条值变化数。sidebar_input 首次滚轮、首次变化均相对进入主循环，-1 表示未观察到。变化间隔含主动停顿，不能推算逐帧流畅度。未使用全局事件钩子。
 
 等待链查询在单独任务执行，最多同时一个。requested_ms 相对发起启动，elapsed_ms 包含查询排队时间。wait_chain_busy 表示上次查询尚未结束，本次未追加。等待链和窗口探测有时间差。external_window_end 后不再发送探测消息，最多额外等两秒接收已在进行的等待链和主窗滚动汇总。未收到时分别记 wait_chain_incomplete 或 sidebar_input_incomplete。
+
+## B 站关注批量 GET 只读预览 V3
+
+只适用于 Windows x64 安装版 v1.1.6 修订 1。先在正式版登录，解压后双击“一键预览B站关注V3.exe”。工具自动查找安装版，在本机使用已有登录态读取关注和直播间。界面可搜索结果，不写入主程序配置，不添加主播，不上传数据。没有找到唯一安装版、没有登录、遇到限制或取消时，同样会生成汇总报告。只转发选中的 DDM-Follow-GET 开头的 TXT，勿转发预览截图。
+
+预览与日常版共用 FollowRead 和 FollowLoader。预览禁用历史缓存、写入和冷却后自动续读，便于判断首次批量 GET 的结果。仅记录计数、末批状态、类型和耗时。使用项目 Python 和 Qt，在仓库根执行以下命令构建。
+
+~~~powershell
+$python = (Get-Command python).Source
+$oldPath = $env:PATH
+try {
+    $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$PWD\work\deps\PySide6;$PWD\work\deps\shiboken6"
+    & $python -m PyInstaller --onefile --windowed --paths . --name 一键预览B站关注V3 --icon "$PWD/favicon.ico" --add-data "$PWD/ddm/assets/bilibili-space-presets.json;ddm/assets" --exclude-module ddm.config --exclude-module ddm.room_input --exclude-module ddm.plugins --exclude-module ddm.media_sources --exclude-module ddm.account_store --exclude-module ddm.update_install --workpath work/preview-build --specpath work/preview-build --distpath work/preview tools/diagnostics/follow_preview.py
+} finally { $env:PATH = $oldPath }
+~~~

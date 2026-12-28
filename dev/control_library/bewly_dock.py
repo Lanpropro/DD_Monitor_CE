@@ -1,12 +1,12 @@
 """Hover and press feedback for the vertical BewlyCat dock preview."""
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
 from ddm import theme
-from .bewly_buttons import glass
 from .bewly_icons import ThemeSymbol
-from .bewly_motion import Action, blend, foreground, move, sample, timing, tween, ui_font
+from .bewly_motion import (Action, blend, dot_shadow, foreground, move, popover_shadow, sample,
+                           timing, tween, ui_font)
 from .bewly_parts import icon
 
 
@@ -19,8 +19,13 @@ class DockButton(Action):
         self.setAccessibleName(title)
         self.setFixedSize(48, 48)
         self.setFocusPolicy(Qt.TabFocus)
-        self.move(parent.left+3, y)
+        self.move(parent.left+3, round(y))
+        self.center = QPointF(24.45, 24+y-round(y))
         self.hover.setEasingCurve(timing('press'))
+        self.tint = tween(self, 300, lambda _: parent.update(), 'ease')
+        self.tint.setEndValue(0.)
+        self.hover.valueChanged.connect(lambda _: parent.update())
+        self.press.valueChanged.connect(lambda _: parent.update())
         self.tip = tween(self, 600, lambda _: parent.update(), 'ease')
         self.tip.setEndValue(0.)
         self.pulse = tween(self, duration, lambda _: self.update(), 'linear')
@@ -48,6 +53,7 @@ class DockButton(Action):
 
     def enterEvent(self, event):
         super().enterEvent(event)
+        move(self.tint, 1)
         self.show_tip(True)
         if self.sky:
             self.sky.hover(True)
@@ -61,6 +67,7 @@ class DockButton(Action):
 
     def leaveEvent(self, event):
         super().leaveEvent(event)
+        move(self.tint, 0)
         if self.sky:
             self.sky.hover(False)
             move(self.parentWidget().glow, 0)
@@ -75,18 +82,42 @@ class DockButton(Action):
             self.sky.hover(False)
         super().hideEvent(event)
 
+    def zoom(self):
+        hot = 0 if self.sky and not theme.is_light() else self.hover.currentValue()
+        return 1+.1*hot-(.1+.1*hot)*self.press.currentValue()
+
+    def shadow(self, p, light):
+        # Paint on the parent so the halo can extend beyond the pointer target.
+        p.save()
+        p.translate(QPointF(self.pos())+self.center)
+        p.scale(self.zoom(), self.zoom())
+        hot = self.tint.currentValue() if not self.sky or light else 0
+        p.setPen(Qt.NoPen)
+        circle = QRectF(-19.92, -19.92, 39.84, 39.84)
+        outside = QPainterPath()
+        outside.addRect(circle.adjusted(-16, -16, 16, 18))
+        outside.addEllipse(circle)
+        p.setClipPath(outside, Qt.IntersectClip)
+        dot_shadow(p, QPointF(), 19.92, 1-hot)
+        if hot:
+            p.setOpacity(hot)
+            popover_shadow(p, circle, 19.92)
+            p.setBrush(QColor(131, 131, 145, 77 if light else 51))
+            p.drawEllipse(QPointF(), 21.69, 21.69)
+        p.restore()
+
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             light = theme.is_light()
             glow = self.parentWidget().glow.currentValue()
-            p.translate(24.45, 24)
-            hot = self.hover.currentValue()
+            p.translate(self.center)
+            hot = self.tint.currentValue()
             if self.sky and not light:
                 hot = 0
             if not self.sky:
                 p.setOpacity(1-.2*glow)
-            scale = 1+.1*hot-.2*self.press.currentValue()
+            scale = self.zoom()
             p.scale(scale, scale)
             p.setPen(Qt.NoPen)
             bg = blend('#73ffffff', '#4d848492', hot) if light else blend('#1a808093', '#66828291', hot)
@@ -103,9 +134,12 @@ class DockButton(Action):
                 p.setBrush(rim)
                 p.drawEllipse(QPointF(), 19.92, 19.92)
             else:
-                p.setBrush(Qt.NoBrush)
-                p.setPen(QPen(QColor(255, 255, 255, 86 if light else 12), .9))
-                p.drawEllipse(QPointF(), 19.46, 19.46)
+                edge = QRadialGradient(0, 0, 19.92)
+                edge.setColorAt(.48, Qt.transparent)
+                edge.setColorAt(.8, QColor(255, 255, 255, 30 if light else 1))
+                edge.setColorAt(1, QColor(255, 255, 255, 98 if light else 12))
+                p.setBrush(edge)
+                p.drawEllipse(QPointF(), 19.92, 19.92)
             p.setPen(Qt.NoPen)
             t = self.pulse.currentValue() if self.pulse.state() != self.pulse.State.Stopped else 1
             if self.rebound.state() != self.rebound.State.Stopped:
@@ -193,7 +227,7 @@ class Dock(QWidget):
     def __init__(self):
         super().__init__()
         self.left = 100
-        self.setFixedSize(163, 504)
+        self.setFixedSize(173, 528)
         self.glow = tween(self, 300, lambda _: self.update(), 'ease')
         self.glow.setEndValue(0.)
         self.entries = []
@@ -203,25 +237,34 @@ class Dock(QWidget):
             ('动态', 'pinwheel', 650), ('亮色模式' if theme.is_light() else '暗色模式', 'moon', 400), ('设置', 'general', 400),
             ('编辑 Dock', 'edit', 520),
         )):
-            self.entries.append(DockButton(self, title, name, ms, round(11.45+46.48*i+(15.08 if i > 6 else 0))))
+            self.entries.append(DockButton(self, title, name, ms, 23.44+46.48*i+(15.04 if i > 6 else 0)))
 
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QPen(QColor(131, 131, 145, 41), 1))
-            p.setBrush(glass())
-            p.drawRoundedRect(QRectF(self.left+.5, 8.5, 54, 487), 27, 27)
-            p.drawLine(self.left+9, 341, self.left+46, 341)
+            light = theme.is_light()
+            sheet = QRectF(self.left, 19.88, 54.89, 488.24)
+            popover_shadow(p, sheet, 27.45)
+            edge = QColor(131, 131, 145, 46 if light else 41)
+            p.setPen(QPen(edge, .89))
+            p.setBrush(QColor('#adededf6' if light else '#ad35383c'))
+            p.drawRoundedRect(sheet.adjusted(.44, .44, -.44, -.44), 27, 27)
+            p.setPen(Qt.NoPen)
+            p.setBrush(edge)
+            p.drawRoundedRect(QRectF(self.left+17.49, 356.07, 19.92, 1.77), .88, .88)
+            for entry in self.entries:
+                entry.shadow(p, light)
             p.setFont(ui_font(12, QFont.Medium))
             for entry in self.entries:
                 t = entry.tip.currentValue()
                 if t > 0:
                     title = entry.accessibleName()
                     w = p.fontMetrics().horizontalAdvance(title)+12
-                    rect = QRectF(self.left+2-w, entry.y()+12.5, w, 23)
+                    rect = QRectF(self.left+1.77-w, entry.y()+entry.center.y()-11.51, w, 23.02)
                     p.setOpacity(t)
+                    popover_shadow(p, rect, 6)
                     p.setPen(Qt.NoPen)
-                    p.setBrush(QColor(Qt.black if theme.is_light() else Qt.white))
+                    p.setBrush(QColor(Qt.black if light else Qt.white))
                     p.drawRoundedRect(rect, 6, 6)
-                    p.setPen(QColor('white' if theme.is_light() else 'black'))
+                    p.setPen(QColor('white' if light else 'black'))
                     p.drawText(rect, Qt.AlignCenter, title)

@@ -11,6 +11,36 @@ def glass_active(widget):
         or window.property('settingsGlassContent') and blur_available()))
 
 
+def glass_control_tint(widget, *, hovered=False, selected=False):
+    """Keep the live backdrop visible through settings controls and their highlights."""
+    from . import theme
+    if not glass_active(widget) or widget.property('settingsSolid'):
+        return None
+    if selected:
+        color = theme.qcolor(theme.ACCENT)
+        color.setAlpha(58 if hovered else 44)
+        return color
+    return control_wash(theme.is_light(), hovered)
+
+
+def control_wash(light, hovered):
+    """Shared fill for Qt stylesheet controls and custom painters."""
+    if light:
+        return QColor(37, 44, 65, 29 if hovered else 14)
+    return QColor(255, 255, 255, 36 if hovered else 17)
+
+
+def draw_control_text(painter, rect, flags, text, glass):
+    """Give custom-painted labels a fine contrast edge without blurring the glyphs."""
+    if glass:
+        from . import theme
+        pen = painter.pen()
+        painter.setPen(QColor(255, 255, 255, 125) if theme.is_light() else QColor(0, 0, 0, 155))
+        painter.drawText(rect.translated(0, 1), flags, text)
+        painter.setPen(pen)
+    painter.drawText(rect, flags, text)
+
+
 def window_background_tint(widget):
     from .skin_parts import resolve_values, values_for
     preview = getattr(widget.window(), '_settings_material_preview', None)
@@ -49,6 +79,9 @@ def sync_text_contrast(root):
     from . import theme
     from .settings_backdrop import blur_available
     window = root.window()
+    if window.property('settingsGlassWindow') or window.property('settingsGlassContent'):
+        # The requested preference alone does not mean the native blur succeeded.
+        window.setProperty('settingsLiveGlass', glass_active(window))
     enabled = bool(window.property('settings_glass_enabled')) and not theme.is_light() and blur_available()
     for label in root.findChildren(QLabel):
         if label.objectName() == 'SettingsHint' and label.property('settingsTextContrast') != enabled:

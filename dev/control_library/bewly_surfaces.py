@@ -1,10 +1,11 @@
 """Self-contained input surfaces for the BewlyCat gallery."""
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QFontMetricsF, QPalette, QColor, QPainter, QPen, QPainterPath, QPolygonF
+from PySide6.QtGui import QFontMetricsF, QKeySequence, QColor, QPainter, QPen, QPainterPath, QPolygonF
 from PySide6.QtWidgets import QAbstractButton, QWidget, QSlider, QLineEdit, QSpinBox, QKeySequenceEdit
 from ddm import theme
 from .bewly_inputs import fill, muted
-from .bewly_motion import BLUE, blend, dot_shadow, foreground, secondary, tertiary, tween, move, ui_font
+from .bewly_motion import (BLUE, blend, blend_oklab, dot_shadow, foreground, secondary,
+                           selection_color, tertiary, tween, move, ui_font)
 
 
 class Switch(QAbstractButton):
@@ -15,11 +16,19 @@ class Switch(QAbstractButton):
         self.setAccessibleName(name)
         self.setChecked(checked)
         self.setCursor(Qt.PointingHandCursor)
-        self.setFixedSize(56, 36)
+        self.setMouseTracking(True)
+        # The original checkbox spans the label including the 11px gap before
+        # the track, even without a caption. The extra margin is for the glow.
+        self.setFixedSize(61, 36)
+        self.setContentsMargins(0, 6, 6, 6)
         self.slide = tween(self, 250, lambda _: self.update(), 'press')
         self.hover = tween(self, 250, lambda _: self.update(), 'ease')
+        self.glow = tween(self, 250, lambda _: self.update(), 'ease')
         self.color = tween(self, 250, lambda _: self.update(), 'ease')
         self.press = tween(self, 250, lambda _: self.update(), 'press')
+        self.hover.setEndValue(0.)
+        self.glow.setEndValue(0.)
+        self.press.setEndValue(0.)
         for effect in self.slide, self.color, self.hover, self.press:
             if not effect.duration():
                 effect.setEndValue(float(checked and effect in (self.slide, self.color)))
@@ -27,21 +36,55 @@ class Switch(QAbstractButton):
                 effect.setCurrentTime(effect.duration())
         self.toggled.connect(lambda on: move(self.slide, on))
         self.toggled.connect(lambda on: move(self.color, on))
+        self.toggled.connect(self.update_glow)
         self.pressed.connect(lambda: move(self.press, 1))
         self.released.connect(lambda: move(self.press, 0))
 
+    def update_glow(self):
+        # :checked:hover has its own transition when a click also starts hover.
+        active = self.isChecked() and bool(self.hover.endValue())
+        if active != self.glow.endValue():
+            move(self.glow, active)
+
+    def hitButton(self, point):
+        return self.contentsRect().contains(point)
+
+    def update_hover(self, pos):
+        inside = self.hitButton(pos)
+        self.setCursor(Qt.PointingHandCursor if inside else Qt.ArrowCursor)
+        if inside != self.hover.endValue():
+            move(self.hover, inside)
+            self.update_glow()
+
     def enterEvent(self, e):
-        move(self.hover, 1)
+        self.update_hover(e.position().toPoint())
+
+    def mouseMoveEvent(self, e):
+        # A pressed checkbox stays active outside until pointer release.
+        self.update_hover(e.position().toPoint())
+
+    def mouseReleaseEvent(self, e):
+        super().mouseReleaseEvent(e)
+        if e.button() == Qt.LeftButton and self.press.endValue():
+            move(self.press, 0)
 
     def leaveEvent(self, e):
         move(self.hover, 0)
+        self.update_glow()
 
     def focusInEvent(self, e):
         self.keyboard_focus = e.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
         super().focusInEvent(e)
 
-    def mousePressEvent(self, e):
+    def focusOutEvent(self, e):
         self.keyboard_focus = False
+        super().focusOutEvent(e)
+
+    def mousePressEvent(self, e):
+        if not self.hitButton(e.position().toPoint()):
+            self.clearFocus()
+            e.ignore()
+            return
         super().mousePressEvent(e)
 
     def keyPressEvent(self, e):
@@ -53,6 +96,7 @@ class Switch(QAbstractButton):
         t = self.slide.currentValue()
         u = self.color.currentValue()
         h = self.hover.currentValue()
+        glow = self.glow.currentValue()
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             r = QRectF(6, 6, 44, 24)
@@ -61,13 +105,31 @@ class Switch(QAbstractButton):
             if self.text():
                 p.setPen(QColor(foreground()))
                 p.setFont(ui_font())
-                p.drawText(QRectF(0, 0, self.width()-56, 36), Qt.AlignVCenter, self.text())
-                p.translate(self.width()-56, 0)
-            for i in range(1, 7):
-                p.setPen(QPen(QColor(0, 161, 214, int((7-i)*5*h*u)), i*2))
-                p.drawRoundedRect(r, 12, 12)
-            p.setPen(QPen(blend(QColor(131, 131, 145, 42), BLUE, u), 1))
-            p.setBrush(blend(blend(fill(), fill(2), h), QColor(0, 161, 214, round(153+51*h)), u))
+                # Center the 21px line box on the track, retaining its fractional baseline.
+                p.drawText(QRectF(0, 7.75, self.width()-56, 21), Qt.AlignVCenter, self.text())
+                p.translate(self.width()-56+.25, 0)
+            else:
+                middle = self.height()/2
+                if self.height() % 2:
+                    # Snap an odd-height row to a device pixel, not a whole logical pixel.
+                    scale = p.device().devicePixelRatioF()
+                    middle = round(middle*scale)/scale
+                p.translate(5, middle-18)
+            if glow:
+                for i, alpha in enumerate((17, 18, 16, 12, 9, 8), 1):
+                    p.setPen(QPen(QColor(0, 161, 214, round(alpha*glow)), i*2))
+                    p.drawRoundedRect(r, 12, 12)
+            p.setPen(Qt.NoPen)
+            # Premultiply the neutral fill and --bew-theme-color-60/80 before
+            # mixing. Hover doubles the neutral alpha or adds 20% of the accent.
+            neutral = (.15 if theme.is_light() else .10)*(1-u+max(0., h-glow))
+            accent = .6*u+.2*glow
+            opacity = neutral+accent
+            p.setBrush(blend_oklab((.61465858, .00569017, -.02015214), (.66399, -.0840722, -.104439),
+                                    accent/opacity, opacity))
+            p.drawRoundedRect(r, 12, 12)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(blend(QColor(131, 131, 145, 46 if theme.is_light() else 41), BLUE, u), 1))
             p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), 12, 12)
             if self.hasFocus() and self.keyboard_focus:
                 p.setBrush(Qt.NoBrush)
@@ -87,11 +149,14 @@ class Slider(QSlider):
         self.pointer = None
         self.setRange(*(30, 70) if compact else (0, 100))
         self.setSingleStep(5 if compact else 1)
+        self.setPageStep(5 if compact else 10)
+        self.setFocusPolicy(Qt.TabFocus)
         self.setValue(value)
-        # The compact track has a 4px gap and a 2px keyboard outline on each side.
-        self.margin = 6 if compact else 0
+        # The two focus outlines use a 4px and a 2px gap respectively.
+        self.margin = 6 if compact else 4
         self.radius = 8 if compact else 9
-        self.setFixedWidth(141 if compact else 239)
+        self.track_width = 129 if compact else 238.75
+        self.setFixedWidth(round(self.track_width)+2*self.margin)
         self.setFixedHeight(28)
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)
@@ -100,12 +165,17 @@ class Slider(QSlider):
         self.valueChanged.connect(self.update_ring)
 
     def thumb_x(self):
-        edge = self.margin + self.radius
         ratio = (self.value()-self.minimum())/(self.maximum()-self.minimum())
-        return edge + (self.width()-2*edge)*ratio
+        # Blink lays out the range thumb in 1/64 CSS pixel units.
+        travel = int((self.track_width-2*self.radius)*ratio*64)/64
+        return self.margin+self.radius+travel
 
     def on_thumb(self, pos):
-        return (abs(pos.x()-self.thumb_x()) <= self.radius
+        # The pointer pixel must overlap the thumb and its snapped hit bounds.
+        left = self.thumb_x()-self.radius
+        right = left+2*self.radius
+        return (pos.x()+1 > left and pos.x() < right
+                and int(left+.5)-1 <= pos.x() <= int(right+.5)
                 and abs(pos.y()-self.height()/2) <= self.radius)
 
     def update_ring(self):
@@ -115,15 +185,21 @@ class Slider(QSlider):
 
     def seek(self, e):
         edge = self.margin + self.radius
-        ratio = (e.position().x()-edge)/(self.width()-2*edge)
+        ratio = (e.position().x()-edge)/(self.track_width-2*self.radius)
         units = (self.maximum()-self.minimum())/self.singleStep()
         self.setValue(self.minimum()+int(units*ratio+.5)*self.singleStep())
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            self.keyboard_focus = False
+            pos = e.position()
+            on_track = (self.margin <= pos.x() < self.margin+self.track_width
+                        and abs(pos.y()-self.height()/2) <= (2 if self.compact else 5))
+            if not (on_track or self.on_thumb(pos)):
+                e.ignore()
+                return
+            self.setFocus(Qt.MouseFocusReason)
             self.setSliderDown(True)
-            self.pointer = e.position()
+            self.pointer = pos
             if not self.on_thumb(self.pointer):
                 self.seek(e)
             self.update_ring()
@@ -138,6 +214,9 @@ class Slider(QSlider):
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton:
             self.setSliderDown(False)
+
+    def wheelEvent(self, e):
+        e.ignore()
 
     def leaveEvent(self, e):
         self.pointer = None
@@ -163,7 +242,7 @@ class Slider(QSlider):
             ratio = (self.value()-self.minimum())/(self.maximum()-self.minimum())
             y, x = self.height()/2, self.thumb_x()
             h = 4 if self.compact else 10
-            track = QRectF(self.margin, y-h/2, self.width()-2*self.margin, h)
+            track = QRectF(self.margin, y-h/2, self.track_width, h)
             path = QPainterPath()
             path.addRoundedRect(track, h/2, h/2)
             p.fillPath(path, fill(2 if self.compact else 1))
@@ -192,6 +271,9 @@ class Slider(QSlider):
                 p.setBrush(Qt.NoBrush)
                 p.setPen(QPen(edge, 2))
                 p.drawEllipse(QPointF(x, y), 10, 10)
+                if self.keyboard_focus:
+                    p.setPen(QPen(QColor(0, 161, 214, 102), 2))
+                    p.drawRect(track.adjusted(-3, -3, 3, 3))
 
 
 class Amount(QSpinBox):
@@ -236,65 +318,165 @@ class Amount(QSpinBox):
 
 
 class Shortcut(QKeySequenceEdit):
+    # Simulate the other enabled bindings in the preview, without global shortcuts.
+    RESERVED = frozenset('B C G H I J K L P T + - 0 , . Shift+D Shift+J Shift+L Shift+M '
+                         'Shift+S Shift+T Shift+W Shift+Backspace'.split())
+
     def __init__(self, sequence):
         super().__init__(sequence)
         self.setMaximumSequenceLength(1)
-        self.setFixedSize(64, 32)
+        self.setFinishingKeyCombinations([])
+        self.setFixedSize(68, 36)
+        self.keyboard_focus = False
+        self.intercepted = None
         self.findChild(QLineEdit).hide()
         self.setFocusPolicy(Qt.StrongFocus)
+        self.setCursor(Qt.IBeamCursor)
         self.setEnabled(False)
         self.keySequenceChanged.connect(self.sync_width)
 
+    def display_text(self):
+        text = self.keySequence().toString() or '请按下快捷键'
+        prefix, sep, name = text.rpartition('+')
+        return prefix+sep+{'Left': '←', 'Right': '→', 'Up': '↑', 'Down': '↓', 'Return': 'Enter'}.get(name, name)
+
     def sync_width(self):
-        width = QFontMetricsF(ui_font(13)).horizontalAdvance(self.keySequence().toString())+29
-        self.setFixedWidth(min(184, max(124 if self.isEnabled() else 64, round(width))))
+        width = QFontMetricsF(ui_font(13)).horizontalAdvance(self.display_text())+25
+        self.setFixedWidth(8+min(180, max(120 if self.isEnabled() else 60, round(width))))
         self.update()
+
+    def field_rect(self):
+        # The 28.25 px line box straddles two CSS pixel boundaries.
+        return QRectF(self.rect()).adjusted(3.75, 3.5, -4.25, -3.5)
 
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             editing = self.isEnabled()
+            body = self.field_rect()
             p.setPen(QPen(QColor('#e5e7eb'), 1))
             p.setBrush(QColor('#ffffff' if theme.is_light() else '#35383d'))
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(2.5, 2.5, -2.5, -2.5), 3.75, 3.75)
+            p.drawRoundedRect(body.adjusted(.5, .5, -.5, -.5), 3.25, 3.25)
             if editing:
                 p.setPen(QPen(QColor(BLUE), 2))
                 p.setBrush(Qt.NoBrush)
-                p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 4.75, 4.75)
+                gap = 3 if self.keyboard_focus else 1
+                p.drawRoundedRect(body.adjusted(-gap, -gap, gap, gap), 3.75+gap, 3.75+gap)
             p.setFont(ui_font(13))
             p.setPen(QColor(foreground()))
-            text = self.keySequence().toString() or '请按下快捷键'
-            p.drawText(self.rect(), Qt.AlignCenter, p.fontMetrics().elidedText(text, Qt.ElideRight, self.width()-10))
+            text = p.fontMetrics().elidedText(self.display_text(), Qt.ElideRight, self.width()-32)
+            p.drawText(body, Qt.AlignCenter, text)
+
+    def focusInEvent(self, event):
+        self.keyboard_focus = event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason)
+        self.intercepted = None
+        super().focusInEvent(event)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape:
+        if not event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            self.keyboard_focus = True
+            self.update()
+        if QKeySequence(event.keyCombination()).toString() in self.RESERVED:
+            self.intercepted = event.key()
+            return
+        super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event):
+        if event.key() == self.intercepted:
+            self.intercepted = None
+            return
+        if event.key() == Qt.Key_Escape or (event.key() == Qt.Key_Backspace and not event.modifiers()):
             self.clear()
             self.editingFinished.emit()
+            return
+        super().keyReleaseEvent(event)
+
+    def focusOutEvent(self, event):
+        # QKeySequenceEdit finishes on blur. Discard the draft before that signal.
+        self.keyboard_focus = False
+        if self.isEnabled():
+            self.clear()
+        super().focusOutEvent(event)
+
+
+class TextField(QLineEdit):
+    """Shared text, selection and keyboard behavior for the single-line previews."""
+    def __init__(self, parent=None, *, size=15, line_height=0, themed_hint=False):
+        super().__init__(parent)
+        self.setFont(ui_font(size))
+        self.line_height = line_height
+        self.selected_from_home = False
+        self.selectionChanged.connect(self.reset_selection_origin)
+        self.selection_color = selection_color()
+        selected = 'transparent' if line_height else f'rgba{self.selection_color.getRgb()}'
+        hint = f'rgba{QColor(tertiary()).getRgb()}' if themed_hint else '#9ca3af'
+        self.setStyleSheet(f'QLineEdit{{background:transparent;border:none;padding:0;'
+                           f'color:{foreground()};font-size:{size}px;placeholder-text-color:{hint};'
+                           f'selection-color:{foreground()};selection-background-color:{selected};}}')
+
+    def paintEvent(self, event):
+        if self.line_height and self.hasFocus() and self.hasSelectedText():
+            # The explicit CSS line box can be taller than the native font selection.
+            # Anchor to the actual caret so dragging backwards and horizontal scrolling work.
+            width = QFontMetricsF(self.font()).horizontalAdvance(self.selectedText())
+            left = QRectF(self.cursorRect()).center().x()
+            if self.cursorPosition() == self.selectionEnd():
+                left -= width
+            margins = self.textMargins()
+            with QPainter(self) as painter:
+                painter.setClipRect(self.rect().adjusted(margins.left()+2, 0, -margins.right()-2, 0))
+                painter.fillRect(QRectF(left, (self.height()-self.line_height)/2, width, self.line_height),
+                                 self.selection_color)
+        super().paintEvent(event)
+
+    def reset_selection_origin(self):
+        self.selected_from_home = False
+
+    def keyPressEvent(self, event):
+        if event.matches(QKeySequence.SelectAll) and self.cursorPosition() == 0 and self.text():
+            # Keep the beginning visible instead of scrolling to the far end on Ctrl+A.
+            self.end(False)
+            self.home(True)
+            self.selected_from_home = True
+            return
+        if (self.selected_from_home and event.modifiers() & Qt.ShiftModifier and
+                event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End)):
+            if event.key() == Qt.Key_Right:
+                return
+            # Browser selection stays forward when the viewport is at the beginning.
+            self.selectAll()
+        # A plain arrow collapses the browser selection without skipping another character.
+        if (self.hasSelectedText() and not event.modifiers() and
+                event.key() in (Qt.Key_Left, Qt.Key_Right)):
+            self.setCursorPosition(self.selectionStart() if event.key() == Qt.Key_Left else self.selectionEnd())
+            event.accept()
             return
         super().keyPressEvent(event)
 
 
-class Input(QLineEdit):
-    def __init__(self, placeholder):
-        super().__init__()
+class Input(TextField):
+    def __init__(self, placeholder, *, size=15, line_height=34):
+        super().__init__(size=size, line_height=line_height)
         self.setPlaceholderText(placeholder)
-        self.setFont(ui_font())
         self.setMinimumWidth(190)
-        self.setFixedHeight(38)
+        self.setFixedHeight(line_height+4)
         self.setTextMargins(12, 0, 12, 1)
-        self.setStyleSheet(f'QLineEdit{{padding:0;background:transparent;border:none;color:{foreground()};font-size:15px;}}')
-        palette = self.palette()
-        palette.setColor(QPalette.PlaceholderText, QColor(tertiary()))
-        self.setPalette(palette)
         self.focus = tween(self, 300, lambda _: self.update(), 'material')
         self.focus.setEndValue(0.)
 
     def paintEvent(self, e):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QPen(QColor(0, 161, 214, round(255*self.focus.currentValue())), 2))
+            t = self.focus.currentValue()
+            ring = QColor(0, 161, 214, round(255*t))
+            field = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+            p.setPen(Qt.NoPen)
             p.setBrush(fill())
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 9, 9)
+            p.drawRoundedRect(field, 8, 8)
+            if t:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(ring, 2*t))
+                p.drawRoundedRect(field.adjusted(-t, -t, t, t), 8+t, 8+t)
         super().paintEvent(e)
 
     def focusInEvent(self, e):

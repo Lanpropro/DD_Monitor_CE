@@ -1,8 +1,11 @@
 """Each scene has an owner and a concrete software entry point."""
 import csv
 from pathlib import Path
+from typing import NamedTuple
 
 SCENES = {
+    'folder-name': ('添加与关注', '文件夹名称输入', '关注列表 › 新建文件夹', 'folder_icons.py', 'following'),
+    'reset-action': ('系统与设置', '恢复默认快捷键', '设置 › 快捷键 › 恢复', 'settings_shortcuts.py', 'settings_sample'),
     'collapse': ('设置页', '全部展开后的收起方式', '关注与监控 › 关注列表', 'settings_general.py', 'settings'),
     'interval': ('设置页', '关注列表刷新间隔', '关注与监控 › 关注列表', 'settings_general.py', 'settings'),
     'preview': ('设置页', '关注栏直播预览', '关注与监控 › 关注卡片与预览', 'settings_general.py', 'settings'),
@@ -126,6 +129,16 @@ BEWLY = {
 for key, (title, reference, module, _) in BEWLY.items():
     SCENES[key] = ('设计试样', title, 'BewlyCat › '+reference, module+'.py', 'prototype')
 
+# Reference key, proposed placement and local trial. No application usage is implied.
+CANDIDATES = {
+    'candidate-tag': ('bw-tag', '关注卡片 › 显示内容', '点击标签或按空格，分别切换卡片背景、平台图标和开播时长。'),
+    'candidate-pages': ('bw-pages', '导入关注 › 批量选择', '切换页码可保留勾选。加载时暂停翻页，不导入任何关注。'),
+    'candidate-skeleton': ('bw-skeleton', '关注栏 › 首次加载', '按展开的关注卡片尺寸占位。仅展示加载前的布局，不响应点击。'),
+    'candidate-watched': ('bw-watched', '通知与公告 › 历史公告', '按阅读记录展示已查看、已浏览和无标记三种状态。标记不可点击。'),
+    'candidate-new': ('bw-new', '弹幕栏 › 查看旧消息', '点提示条跳到最新弹幕，再点一次返回原位置。只使用本地示例。'),
+    'candidate-crop': ('bw-crop', '播放格 › 竖屏铺满', '拖动右侧取景框，或按 ↑ ↓ 每次移动 4%。仅改变示例取景，不影响播放或录制。'),
+}
+
 MOTION = {
     'collapse':'segment', 'interval':'stepper', 'preview':'switch', 'codec':'segment',
     'theme':'theme', 'palette':'palette', 'pause':'press', 'volume':'press', 'danmaku':'press',
@@ -157,10 +170,12 @@ STYLES = {
         '主题色板': ('palette',),
         '搜索框': ('room-search',),
         '快捷键录入框': ('shortcut-edit',),
+        '单行输入框': ('folder-name',),
         '文件夹编辑器': ('folder-edit',),
         '目录选择器': ('record-path',),
     },
     '按钮与导航': {
+        '纯文本操作': ('reset-action',),
         '播放格控制按钮': ('fullscreen', 'quality', 'close'),
         '暂停与继续按钮': ('pause',),
         '录制按钮': ('record',),
@@ -190,6 +205,7 @@ STYLES = {
     '工具栏与浮层': {'音量控制组': ('volume',)},
     '面板与对话框': {'直播间输入面板': ('room-add', 'replace-room')},
     '设计试样': {},
+    '候选试样': {},
     '插件实拍': {},
 }
 
@@ -219,6 +235,10 @@ with _audit.open(encoding='utf-8-sig', newline='') as stream:
     for entry in csv.DictReader(stream):
         code = entry['编号']
         key = _existing.get(code, 'bw-' + code.lower())
+        if code == 'S41':
+            # The preview uses the search page picture selector within this style family.
+            sample = 'src/components/Settings/PluginComponentsAndPages/SearchPage/SearchPage.vue#L73'
+            entry['参考源码位置'] = sample + ' ' + entry['参考源码位置']
         AUDIT[key] = entry
         BEWLY_GROUPS.setdefault('参考 · ' + entry['分类'], []).append(key)
         if key not in SCENES:
@@ -228,11 +248,72 @@ BEWLY_GROUPS['截图参考'] = ['bw-tabs-image']
 SCENES['bw-tabs-image'] = ('BewlyCat', '短下划线内容切换栏', 'BewlyCat › BC-001 · 用户截图',
                            'bewlycat-controls-tabs.png', 'reference')
 BEWLY_KEYS = tuple(key for keys in BEWLY_GROUPS.values() for key in keys)
+for key, (ref, place, _) in CANDIDATES.items():
+    name = SCENES[ref][1]
+    SCENES[key] = ('候选试样', name, place, 'candidates.py', 'candidate')
+    STYLES['候选试样'][name] = (key,)
 for key, (_, name, _, _, owner) in SCENES.items():
     if owner in ('prototype', 'match') and key not in BEWLY_KEYS:
         STYLES['设计试样' if owner == 'prototype' else '插件实拍'][name] = (key,)
 for group, keys in BEWLY_GROUPS.items():
     STYLES[group] = {SCENES[key][1]: (key,) for key in keys}
+
+
+class Pair(NamedTuple):
+    kind: str
+    scene: str | None
+    note: str
+
+
+# A searchable font list shares the dropdown pattern, not a dedicated font reference.
+def project_links(pairs, keys):
+    return [ref for ref, pair in pairs.items()
+            if pair.scene in keys or (ref == 'bw-s15' and 'danmaku-font' in keys)]
+
+
+def review_pairs(content_tabs):
+    """One project example per reference. Keep the original source audit intact."""
+    pairs = {
+        key: Pair(entry['结论'] if entry['场景键'] else '暂无对应',
+                  entry['场景键'] or None, entry['判断依据'])
+        for key, entry in AUDIT.items()
+    }
+    # The original audit predates the shared text actions and these example uses.
+    pairs.update({
+        'bw-s01': Pair('已有同类', 'close-choice', '看「隐藏到托盘」的主题色实底和白字。'),
+        'text-buttons': Pair('已有同类', 'cache-action', '对照「稍后」与「刷新统计」，悬停时浮现底色。'),
+        'plain-text-buttons': Pair('已有同类', 'reset-action', '单独对照设置页行末的「恢复」操作。'),
+        'bw-s16': Pair('部分相近', 'folder-name', '对照单行名称输入和占位提示。'),
+        'bw-s07': Pair('部分相近', 'reconnect', '播放格仅采用刷新按钮，返回顶部适用于滚动列表。'),
+        'bw-s22': Pair('已有同类', 'danmaku-color', '点击颜色按钮展开选色面板。'),
+        'bw-s23': Pair('已有同类', 'palette', '点击彩色圆点展开自定义色板。'),
+        'bw-s43': Pair('已有同类', 'stream-state', '播放格连接和缓冲共用加载动画。'),
+        'bw-s63': Pair('部分相近', 'avatar-strip', '点击头像查看选中反馈，头像条不含分组筛选。'),
+        'bw-link': Pair('部分相近', 'startup-notice', '看正文里的「项目仓库」链接，须知使用带下划线的富文本。'),
+        'bw-s06': Pair('部分相近', 'close', '悬停封面查看角落操作。播放格右上角有关闭按钮，没有收藏状态。'),
+        'bw-s17': Pair('已有同类', 'room-search', '两边都能输入并清空搜索词。试样定位设置，本项目查找主播或房间。'),
+        'bw-s18': Pair('部分相近', 'room-search', '可对照输入和清空操作。关注搜索框没有热搜、历史和联想面板。'),
+        'bw-s47': Pair('部分相近', 'notices', '通知中心显示总条数，未读提示用圆点，试样按类别显示数字。'),
+        'bw-s53': Pair('部分相近', 'notices', '可对照通知面板的外观。侧滑抽屉另见 ddm/danmaku_drawer.py。'),
+        'bw-s73': Pair('部分相近', 'skin-library', '背景图库使用可选网格，未导入图片时仅显示默认背景和导入入口。'),
+        'bw-tabs-image': (Pair('截图参考', 'notices', '通知与公告采用了图中的短下划线，见 ContentTabs。')
+                          if content_tabs else
+                          Pair('截图参考', 'plugin-tabs', '插件页签同样用底线定位，线段长度不同。')),
+    })
+    # Source evidence alone must never mount a different control as a match.
+    for key, note in (
+        ('bw-time', '录制计划的起止时间使用 QTimeEdit，见 ddm/recording_schedule_dialog.py。'),
+        ('bw-date', '录制计划使用 QDateEdit 和日历弹层，见 ddm/recording_schedule_dialog.py。'),
+        ('bw-s34', '侧栏有固定的图标功能栏，见 ddm/sidebar_navigation.py，悬浮与收起行为不同。'),
+        ('bw-scroll', '本项目使用 Qt 滚动条，轨道与滑块样式见 ddm/theme.py。'),
+        ('bw-s51', '扫码登录和刷新二维码见 ddm/login.py 的 LoginWindow。预览不会发起授权。'),
+        ('bw-s81', '关注卡片的悬停播放见 ddm/preview.py 的 HoverPreview。库内只收录了设置开关。'),
+    ):
+        pairs[key] = Pair('仅有源码对照', None, note)
+    for key, (ref, place, _) in CANDIDATES.items():
+        pairs[ref] = Pair('候选试样', key, f'拟用于{place}，尚未接入软件。')
+    return pairs
+
 
 STYLE_CLASSES = {
     '分段选择器': 'SegmentedControl', '播放格控制按钮': 'TileButton',
