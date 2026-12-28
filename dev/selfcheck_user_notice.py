@@ -88,9 +88,11 @@ def main():
                        "load_cached_covers", "load_cached_avatars", "start_all"):
             stack.enter_context(patch.object(app_module.MainWindow, method))
         window = app_module.MainWindow([], [], state={"plugins_enabled": [], "user_notice_accepted": True,
-                                                     "official_announcement_id": "notice-1"})
+                                                     "official_announcement_id": "notice-1",
+                                                     "official_announcement_progress": 0.4})
         assert window.current_state()["user_notice_accepted"] is True
         assert window.current_state()["official_announcement_id"] == "notice-1"
+        assert window.current_state()["official_announcement_progress"] == 0.4
         window.close()
 
     # 真正的启动入口：关闭须知正常构建、显示主窗口，并记住已显示。
