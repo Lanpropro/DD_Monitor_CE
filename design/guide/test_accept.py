@@ -24,6 +24,25 @@ from ddm.settings_navigation import HelpButton
 from .accept import HostedGuide
 
 
+class DividerTests(unittest.TestCase):
+    def test_classic_layout_offers_only_draggable_shared_edges(self):
+        from dataclasses import replace
+        from ddm.free_layout import Pane
+        from .divider import shared_side
+
+        left = Pane('画面', 1, (0, 0, 500, 500))
+        right = Pane('画面', 2, (500, 0, 1000, 500))
+        below = Pane('画面', 3, (0, 500, 500, 1000))
+        panes = [left, right, below]
+        for cell, edge in [(0, 'right'), (1, 'left'), (0, 'bottom'), (2, 'top')]:
+            self.assertTrue(shared_side(panes, cell, edge))
+        for cell, edge in [(0, 'left'), (1, 'bottom'), (2, 'right')]:
+            self.assertFalse(shared_side(panes, cell, edge))
+        for other in [replace(right, locked=True), replace(right, overlay=True)]:
+            self.assertFalse(shared_side([left, other], 0, 'right'))
+            self.assertFalse(shared_side([left, other], 1, 'left'))
+
+
 class HostTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

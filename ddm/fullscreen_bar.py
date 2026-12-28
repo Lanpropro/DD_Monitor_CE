@@ -281,11 +281,6 @@ class FullscreenBar(QWidget):
             self.hide()
             return
         target = getattr(tile.parentWidget(), 'fullscreen_tile', None)
-        drag = getattr(tile.parentWidget(), '_border_drag', None)
-        if drag and 'page' in drag:
-            # Floating playback controls must not cover a pane crossing its neighbours.
-            self.hide()
-            return
         if target is not None and (target is tile or not target.isWindow()):
             self.hide()
             return

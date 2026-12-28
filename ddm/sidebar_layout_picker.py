@@ -46,8 +46,7 @@ class SidebarLayoutPicker(QObject):
         workspace = getattr(getattr(host, 'workspace_controls', None), 'pages', None)
         if workspace is not None and workspace.active is not None:
             from .free_layout_editor import FreeLayoutEditor
-            editor = workspace.active[1]
-            if isinstance(editor, FreeLayoutEditor) and not editor.live and not workspace.close_active():
+            if isinstance(workspace.active[1], FreeLayoutEditor) and not workspace.close_active():
                 return
         source = host.layout_button
         anchor = source.mapToGlobal(source.rect().topLeft())

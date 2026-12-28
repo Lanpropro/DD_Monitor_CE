@@ -10,7 +10,7 @@ CATEGORIES = (
     ('声音', ('volume', 'audio_channel', 'mute')),
     ('弹幕', ('danmaku_settings', 'danmaku_float', 'switch_danmaku')),
     ('录制与回放', ('live_review', 'recording', 'save_replay', 'instant_replay', 'screenshot')),
-    ('窗口与布局', ('edit_free_layout', 'close')),
+    ('窗口与布局', ('close',)),
 )
 
 

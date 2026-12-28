@@ -267,12 +267,6 @@ class SidebarDrag(QObject):
             target = self.target
             drop = self._event(QDropEvent, target) if target is not None else None
             self._release_input()  # Playback callbacks must not run with mouse capture held.
-            if (self.snap_grid is not None and self.mime.hasFormat(TILE_MIME)
-                    and getattr(self.snap_grid.wall, 'free_page', None) is not None
-                    and target in self.snap_grid.wall.tiles
-                    and self.source in self.snap_grid.wall.tiles and target is not self.source):
-                self.snap_grid.wall.tilePairSwapRequested.emit(self.source, target)
-                return True
             if target is not None and isValid(target):
                 QApplication.sendEvent(target, drop)
             accepted = drop is not None and drop.isAccepted()

@@ -9,8 +9,6 @@ def main():
     current = (ROOT / "docs/features/customization-plan.md").read_text(encoding="utf-8")
     assert "日常开发版已接入播放墙" in current and "布局预设 → 自定义布局" in current
     assert "## 人工验收" in current
-    for term in ("布局预设 → 自由绘制", "退出绘制", "独立弹幕栏跟随主播", "临时放大", "布局模板"):
-        assert term in current, term
     for feature in ("弹幕格跟随", "组合恢复", "run.cmd --check-free-layout"):
         assert feature in current, feature
     assert "[历史计划](../archive/customization-plan-202610.md)" in current

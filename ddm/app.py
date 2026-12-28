@@ -506,8 +506,6 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, lambda: self.plugins.emit(plugin_api.EVENT_STARTED))
 
         QTimer.singleShot(0, self._start_startup_tiles)
-        if layout_ui.get('drawing_session'):
-            QTimer.singleShot(0, self, self.layout_presets.restore_drawing)
         QTimer.singleShot(0, self, self._schedule_startup_refreshes)
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(self.poll_interval_ms())
@@ -954,7 +952,6 @@ class MainWindow(QMainWindow):
                 "layout_picker_size": self.sidebar.presentation_control.layout_picker.size_state(),
                 "custom_layout_presets": self.layout_presets.state(),
                 "layout_preset_overrides": self.layout_presets.override_state(),
-                "drawing_session": self.layout_presets.drawing_session(),
                 "free_layout_pages": self.layout_presets.free.state((
                     self.wall.layout_id, self._saved_layout("landscape"), self._saved_layout("portrait"))),
                 "room_add_followed_live_only": self.room_placement.catalog.followed_live_only,
@@ -1004,9 +1001,6 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         if handle_close(self, event):
-            return
-        if not self.layout_presets.close_drawing():
-            event.ignore()
             return
         instance = getattr(self, '_single_instance', None)
         if instance is not None and (self._restart_requested or self._update_plan):

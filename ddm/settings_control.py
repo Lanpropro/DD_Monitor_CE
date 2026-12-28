@@ -329,7 +329,7 @@ class SettingsControl:
                                        'settings_wheel_speed', 'wall_seamless', 'wall_outer_seamless',
                                        'app_icon_style', 'feature_marks',
                                        'inherit_custom_grid_layout', 'fullscreen_close_action',
-                                       'free_layout_zoom_keep_ratio', 'pane_danmaku_follows_room',
+                                       'pane_danmaku_follows_room',
                                        'keep_screen_awake', 'show_custom_grid_drag_dashes', 'video_fit',
                                        'in_tile_replacement', 'follow_dropped_room',
                                        'screenshot_clipboard', 'screenshot_save_file',

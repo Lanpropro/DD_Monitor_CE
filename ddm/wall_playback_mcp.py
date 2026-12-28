@@ -2,7 +2,6 @@
 import math
 import re
 
-from .free_layout_zoom import is_wall_covered
 from .media_sources import MediaSource
 
 
@@ -81,7 +80,7 @@ def reconnect(host, slot):
     tile = _tile(host, slot)
     if _recording(host, tile):
         raise ValueError('slot-recording')
-    if (host.picture_in_picture.active or not tile.isVisible() or is_wall_covered(tile)
+    if (host.picture_in_picture.active or not tile.isVisible()
             or tile not in host.wall.video_slots() or host._match_sync_holds(tile)
             or getattr(host._tray, 'playback_suspended', False)):
         raise ValueError('slot-unavailable')

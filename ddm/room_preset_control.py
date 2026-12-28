@@ -96,24 +96,10 @@ class RoomPresetController:
         snapshot = room_presets.validate(record)
         return self.apply_snapshot(snapshot, preset_id)
 
-    def confirm_removed_recordings(self, tiles, action):
-        host = self.host
-        affected = [tile for tile, session in host.recorder.sessions.items()
-                    if tile in tiles and session.recording and not session.stopping]
-        affected += [tile for tile, recording in host._pending_capture.items()
-                     if tile in tiles and recording and tile not in affected]
-        if not affected:
-            return True
-        from PySide6.QtWidgets import QMessageBox
-        names = "、".join(str(tile.room.get("uname") or tile.room.get("room_id")) for tile in affected)
-        return QMessageBox.question(host, action, f"{action}将结束以下直播间的录制：\n{names}\n是否继续？",
-                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
-
     def apply_snapshot(self, snapshot, preset_id=""):
         """Apply validated slots, reserving their current players before filling empty cells."""
         host = self.host
-        if (snapshot["layout"]["id"] == host.wall.layout_id
-                and room_presets.same(snapshot, host.room_preset_snapshot())):
+        if room_presets.same(snapshot, host.room_preset_snapshot()):
             if host._active_room_preset_id != preset_id:
                 host._active_room_preset_id = preset_id
                 host._save_timer.start()
@@ -137,9 +123,17 @@ class RoomPresetController:
                     assigned[index] = spare
         keeping = {tile for tile, slot in zip(assigned, slots) if tile is not None
                    and str(tile.room.get("room_id") or "") == slot["room_id"]}
-        action = "恢复直播间组合" if preset_id else "应用自由布局"
-        if not self.confirm_removed_recordings(set(host.wall.tiles) - keeping, action):
-            return False
+        affected = [tile for tile, session in host.recorder.sessions.items()
+                    if tile in host.wall.tiles and tile not in keeping and session.recording and not session.stopping]
+        affected += [tile for tile, recording in host._pending_capture.items()
+                     if tile not in keeping and recording and tile not in affected]
+        if affected:
+            from PySide6.QtWidgets import QMessageBox
+            names = "、".join(str(tile.room.get("uname") or tile.room.get("room_id")) for tile in affected)
+            action = "恢复直播间组合" if preset_id else "应用自由布局"
+            if QMessageBox.question(host, action, f"{action}将结束以下直播间的录制：\n{names}\n是否继续？",
+                                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return False
         if host._fullscreen_tile is not None:
             host._exit_fullscreen()
         host.wall.pane_danmaku.return_all_floating()
