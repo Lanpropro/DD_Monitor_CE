@@ -193,6 +193,8 @@ class PluginContext:
         self._manager = manager
         self.name = name
         self._active = not manager._unloaded
+        self._notice_owner = object()
+        self._notice_name = name
         self._local_activity = None
         self._recording = None
         self._caption_playbacks = set()
@@ -528,6 +530,21 @@ class PluginContext:
         """Queue a main-window notice; False means this owner/window is unavailable."""
         bridge = self._manager._notices
         return bridge.notify(self, message, rooms=rooms, kind=kind, on_click=on_click) if bridge else False
+
+    def notify_card(self, message, *, title='', subtitle='', rooms=(), kind='info', actions=(),
+                    key=None, position='top_left', duration_ms=None, banner=True, history=True,
+                    max_visible=3, icon='', background_opacity=1.0) -> bool:
+        """Queue a native card. Actions are up to two (button text, no-argument callback) pairs."""
+        bridge = self._manager._notices
+        return bool(bridge and bridge.notify_card(
+            self, message, title=title, subtitle=subtitle, rooms=rooms, kind=kind, actions=actions,
+            key=key, position=position, duration_ms=duration_ms, banner=banner, history=history,
+            max_visible=max_visible, icon=icon, background_opacity=background_opacity))
+
+    def dismiss_notification(self, key=None, *, history=True) -> bool:
+        """Withdraw one keyed card or all this plugin's cards, optionally leaving history intact."""
+        bridge = self._manager._notices
+        return bool(bridge and bridge.dismiss(self, key, history=history))
 
     def request_login(self, platform, *, reauthenticate=False) -> bool:
         """Open the host login flow on the GUI thread after the current callback."""

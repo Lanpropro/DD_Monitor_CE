@@ -104,6 +104,78 @@ class NoticeCloseTests(unittest.TestCase):
         QTest.qWait(400)
         self.assertFalse(self.owner._notices)
 
+    def test_independent_corner_stacks_follow_owner_geometry_and_motion(self):
+        corners = ('top_left', 'top_right', 'bottom_left', 'bottom_right')
+        stacks = {corner: [] for corner in corners}
+        for _ in range(2):
+            for corner in corners:
+                notice = ResultNotice(self.owner)
+                if corner != 'top_left':
+                    notice._notice_position = corner
+                notice.show_message('Fixture', persistent=True)
+                notice._motion.setCurrentTime(notice._motion.duration())
+                stacks[corner].append(notice)
+
+        def check_positions():
+            for corner, (first, second) in stacks.items():
+                right = corner.endswith('right')
+                bottom = corner.startswith('bottom')
+                for notice in (first, second):
+                    x = self.owner.width() - notice.width() - 16 if right else 16
+                    gap = 20 if notice is first else 20 + first.height() + 8
+                    y = self.owner.height() - notice.height() - gap if bottom else gap
+                    self.assertEqual(notice.pos(), self.owner.mapToGlobal(QPoint(x, y)), corner)
+
+        check_positions()
+        self.owner.setGeometry(-12700, -12500, 1100, 900)
+        self.app.processEvents()
+        check_positions()
+        for corner, (first, _) in stacks.items():
+            end = first.pos()
+            first._motion_frame(0.5)
+            self.assertEqual(first.pos(), end + QPoint(6 if corner.endswith('right') else -6, 0))
+
+    def test_bottom_live_closing_gap_skips_unrelated_corner(self):
+        first, other, second = (ResultNotice(self.owner) for _ in range(3))
+        for notice in (first, other, second):
+            notice._notice_position = 'top_right' if notice is other else 'bottom_right'
+            notice.show_message('Fixture', kind='live', persistent=True)
+            notice._motion.setCurrentTime(notice._motion.duration())
+        self.app.processEvents()
+        before, other_pos, target = second.pos(), other.pos(), first.pos()
+        first.dismiss()
+        first._motion.setCurrentTime(first._motion.duration())
+        self.assertEqual(second.pos(), before)
+        self.assertFalse(other._stack_timer.isActive())
+        self.assertTrue(second._stack_timer.isActive())
+        QTest.qWait(300)
+        self.assertEqual(other.pos(), other_pos)
+        self.assertEqual(second.pos(), target)
+
+    def test_bottom_corner_follows_fullscreen_tile_and_clears_its_controls(self):
+        from ddm.widget_support import TILE_BAR_HEIGHT
+        tile = QWidget()
+        tile.setAttribute(Qt.WA_ShowWithoutActivating)
+        tile.setGeometry(-11700, -12500, 1370, 880)
+        tile.bottom = SimpleNamespace(timeline_height=24)
+        tile.show()
+        self.addCleanup(tile.close)
+        self.owner._fullscreen_tile = tile
+        notice = ResultNotice(self.owner)
+        notice._notice_position = 'bottom_right'
+        notice.show_message('Fixture', persistent=True)
+        notice._motion.setCurrentTime(notice._motion.duration())
+        for width in (1370, 980):
+            tile.resize(width, 880)
+            self.app.processEvents()
+            offset = QPoint(width - notice.width() - 16,
+                            tile.height() - notice.height() - TILE_BAR_HEIGHT - 24 - 16)
+            self.assertEqual(notice.pos(), tile.mapToGlobal(offset))
+        self.owner._fullscreen_tile = None
+        notice.set_presentation_owner(self.owner)
+        offset = QPoint(self.owner.width() - notice.width() - 16, self.owner.height() - notice.height() - 20)
+        self.assertEqual(notice.pos(), self.owner.mapToGlobal(offset))
+
     def test_live_reflow_retargets_in_flight_and_respects_motion_setting(self):
         first, second, third = [ResultNotice(self.owner) for _ in range(3)]
         for notice in (first, second, third):

@@ -1,6 +1,6 @@
 # 插件接口
 
-> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：1.1.x ｜ 更新：2026-12-13 ｜ 读者：插件作者
+> 类型：参考 ｜ 状态：维护中 ｜ 适用版本：1.1.x ｜ 更新：2026-12-28 ｜ 读者：插件作者
 
 `context.retain_media_source(factory, prepared)` 将插件已准备的二进制媒体读取器交给播放器，返回随机路径的本机回环 HTTP 地址。读取器实现 `read(size)`、幂等 `close()`，可选 `network_speed()`；`factory(cancelled)` 为录制等额外消费者创建独立读取器，不共享消费位置。插件负责协议、分片和复用，宿主负责 HTTP 交付及停止生命周期。播放器切档、停止或插件卸载时关闭读取器；取消后未使用的地址也会清理。该接口不读取账号配置。
 
@@ -437,7 +437,7 @@ context.set_setting("show_badge", False)     # 写，并通知本体落盘
 
 ## 边界与保证
 
-- **回调与线程**：生命周期、界面注册、配置读写、凭据和录制桥接在 GUI 线程使用；事件在派发线程同步执行，管理器不自动创建后台线程。平台的 `room_info`、`rooms_status`、取流及关注读取由宿主工作线程调用，`matches`、`normalize` 等同步查询应快速返回。耗时任务由插件自行管理；`notify`、`request_login` 是下文明确允许工作线程调用的接口。
+- **回调与线程**：生命周期、界面注册、配置读写、凭据和录制桥接在 GUI 线程使用；事件在派发线程同步执行，管理器不自动创建后台线程。平台的 `room_info`、`rooms_status`、取流及关注读取由宿主工作线程调用，`matches`、`normalize` 等同步查询应快速返回。耗时任务由插件自行管理；`notify`、`notify_card`、`dismiss_notification`、`request_login` 是下文明确允许工作线程调用的接口。
 - **普通异常隔离**：`on_load`、`on_event`、`tile_actions`、菜单回调中的普通 Python 异常由本体捕获。此机制不能隔离主线程阻塞、原生库崩溃或插件进程权限。
 - **装载顺序**：清单声明 `replaces` 的插件先装载，两组内部各按目录名排序。同一个平台被两个插件注册会报错。
 - **卸载**：实际退出时先收尾本体录制，再发 `app.closing`、调 `on_unload()`，然后存配置、释放播放器；隐藏到托盘不卸载插件。
@@ -571,6 +571,48 @@ context.notify("【示例主播（房间 120）】发送失败：登录失效，
 没有窗口或相应能力时返回 `False`；插件装载失败、管理器卸载、主窗口关闭或 Qt 对象
 销毁后，待处理调用和保留的点击动作均失效。插件仍须自行检查请求的账号、房间和
 控件生命周期，过滤已经过期的后台结果；无需访问本体私有通知字段或登录字段。
+
+### 带操作按钮的通知卡片（开发中）
+
+同一条提醒需要“回看”和“详情”等多个操作时，可让本体显示卡片。用 `callable(getattr(context, "notify_card", None))` 探测支持情况，旧版仍可调用 `notify`。
+
+```python
+def show_burst(context, room, count, replay, details):
+    """room 是事件发生时的房间快照，replay 和 details 是绑定该事件的无参回调。"""
+    name = room.get("uname") or str(room["room_id"])
+    message = f"30 秒内收到 {count} 条弹幕"
+    card = getattr(context, "notify_card", None)
+    if not callable(card):
+        return context.notify(f"高能雷达 · {name} · {message}，点击回看",
+                              rooms=(room,), on_click=replay)
+    return card(message, title="高能雷达", subtitle=name, rooms=(room,),
+                actions=(("回看爆点", replay), ("查看详情", details)),
+                key=f"burst:{room['room_id']}", position="bottom_right",
+                duration_ms=3000, background_opacity=0.85)
+
+
+def hide_burst(context, room_id):
+    dismiss = getattr(context, "dismiss_notification", None)
+    return callable(dismiss) and dismiss(f"burst:{room_id}", history=False)
+```
+
+`context.notify_card(message, *, title='', subtitle='', rooms=(), kind='info', actions=(), key=None, position='top_left', duration_ms=None, banner=True, history=True, max_visible=3, icon='', background_opacity=1.0) -> bool`
+
+| 参数 | 行为 |
+| --- | --- |
+| `title`、`subtitle`、`message` | 标题留空时使用插件名或 ID。副标题与正文按纯文本显示。长内容在横幅上省略，开启历史记录后可在通知中心查看完整正文。 |
+| `rooms`、`kind` | 与 `notify` 相同。房间信息用于展示，点击不会自动跳转到房间。 |
+| `actions` | 最多两组 `(按钮文字, 无参回调)`。点击正文执行第一个操作，没有操作时不跳转。 |
+| `key` | 同一插件内用相同非空字符串更新原卡片，如示例中每个房间只保留最新爆点。省略时每次独立创建。更新会替换操作，按下后卡片发生更新时，松开不会误触新操作。 |
+| `position`、`max_visible` | 在窗口四角选择 `top_left`、`top_right`、`bottom_left` 或 `bottom_right`。同一插件在同一角最多同时显示 1～5 张，超出时收起最早的横幅。 |
+| `duration_ms` | 省略时沿用本体同类通知时长。可指定 500～60000 毫秒或用 `0` 常驻。用户的常驻设置优先。 |
+| `banner`、`history` | 分别控制横幅和通知中心记录，至少开启一项。横幅遵守本体的通知开关和全屏隐藏设置。 |
+| `icon` | 插件目录内的 PNG 相对路径，文件不超过 64 KiB，宽高各不超过 512 像素。加载失败时回退到默认显示。 |
+| `background_opacity` | 横幅底板不透明度为 0.4～1.0，文字与按钮不随底板变淡。 |
+
+`context.dismiss_notification(key=None, *, history=True) -> bool` 撤下本插件指定键的卡片，省略键时撤下本插件的全部卡片。默认一并移除通知中心记录，传 `history=False` 只收起横幅，如上例的 `hide_burst`。
+
+这两个接口均可在工作线程调用，返回 `True` 表示请求已排入 GUI 队列。插件卸载后，未处理的请求和按钮回调失效。
 
 ## 内置 B 站直播互动
 

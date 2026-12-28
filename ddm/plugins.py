@@ -204,6 +204,7 @@ class PluginManager:
                 plugin.version = manifest["version"]
                 plugin.skin = manifest.get("skin", plugin.skin)
             context = PluginContext(self, entry)
+            context._notice_name = getattr(plugin, 'name', '') or entry
             plugin.context = context
             try:
                 self._loading_owner = entry
@@ -214,6 +215,8 @@ class PluginManager:
                         plugin_skin(plugin, folder)
             except Exception as error:           # noqa: BLE001
                 context._active = False
+                if self._notices is not None:
+                    self._notices.discard(context)
                 for kind in [kind for kind, owner in self._platform_owner.items() if owner == entry]:
                     self.platforms.pop(kind, None)
                     self._platform_owner.pop(kind, None)
@@ -263,6 +266,8 @@ class PluginManager:
         self._unloaded = True
         for context in tuple(self._contexts):
             context._active = False
+            if self._notices is not None:
+                self._notices.discard(context)
             context._clear_media_sources()
         for tile in tuple(self._tiles):
             self.detach_tile(tile)
