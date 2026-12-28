@@ -447,7 +447,7 @@ app.shutdown()
                     QTest.qWait(10)
                 self.assertTrue(any(message['kind'] == 'result' for message in messages), messages)
                 self.assertEqual(persisted, [{'settings': {'default_volume': 17, 'app_icon_style': 'b',
-                                                           'feature_marks': dict(marks, read=['appearance'])}}])
+                                                           'feature_marks': dict(marks, read=['replay_speeds', 'smooth_switch'])}}])
                 icon_states = [(message['style'], message['matches']) for message in messages
                                if message['kind'] == 'worker-icon']
                 self.assertEqual(icon_states, [('f', True), ('b', True)])
@@ -483,10 +483,11 @@ if __name__ == '__main__':
                 report('f')
                 self.auto_save.statusChanged.connect(
                     lambda state, _error: report('b') if state == 'saved' else None)
-                self.nav.setCurrentRow(PAGE_INDEX['appearance'])
+                self.nav.setCurrentRow(PAGE_INDEX['playback'])
                 QTimer.singleShot(2300, self.finish_after_dwell)
 
             def finish_after_dwell(self):
+                self.nav.setCurrentRow(PAGE_INDEX['appearance'])
                 icon = self.appearance_page.app_icon_control
                 icon.setCurrentIndex(icon.findData('b'))
                 self.general_page.volume_slider.setValue(17)
