@@ -204,6 +204,7 @@ class CurrentReleaseMarks(unittest.TestCase):
             self.assertEqual(set(labels), set(PAGES[page]), page)
             self.assertTrue(all(x.colors for x in labels.values()))
             for key, item in labels.items():
+                self.assertTrue(item.parentWidget().rect().contains(item.geometry()), key)
                 marks.seen(key)
                 self.assertFalse(item.colors)
             self.assertFalse(marks.dots(PAGES[page]))

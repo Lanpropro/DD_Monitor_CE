@@ -26,6 +26,8 @@ class MarksOverlay(QWidget):
         self.marks = marks
         self.entries = tuple(entries)
         self.capsule = capsule
+        if capsule:
+            target.setMinimumHeight(max(target.minimumHeight(), 18))
         target.installEventFilter(self)
         marks.changed.connect(self.refresh)
         self.refresh()
