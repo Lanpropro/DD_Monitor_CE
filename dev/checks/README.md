@@ -150,7 +150,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_folder_icons](../selfcheck_folder_icons.py) | 单项执行前核对 |
 | [selfcheck_general_settings](../selfcheck_general_settings.py) | `smoke` / `regression` / `offline` |
 | [selfcheck_settings_performance](../selfcheck_settings_performance.py) | `offline`；设置采集契约、测量缓存及追加布局回归，使用临时配置，不作为真实性能测量 |
-| [selfcheck_settings_autosave](../selfcheck_settings_autosave.py) | `regression` / `offline`；默认和临时数据，自动保存合并／滑块松手／回执与待保存关闭／失败重试及撤回旧值／插件有效组、真实主窗口应用且不重启、独立进程回执及显式迁移隔离；不读取真实账号、不联网 |
+| [selfcheck_settings_autosave](../selfcheck_settings_autosave.py) | `regression` / `offline`；默认和临时数据，回放倍速档位校验与保存／自动保存合并／滑块松手／回执与待保存关闭／失败重试及撤回旧值／插件有效组、真实主窗口应用且不重启、独立进程回执及显式迁移隔离；不读取真实账号、不联网 |
 | [selfcheck_settings_navigation](../selfcheck_settings_navigation.py) | `regression` / `offline`；分组／拼音搜索、按钮收展、鼠标停留不自动变化、图标栏切页及编辑保持、键盘触发、过渡中断、隐藏重开与销毁；隔离窗口和鼠标位置输入，不读取账号 |
 | [selfcheck_settings_layout](../selfcheck_settings_layout.py) | `regression` / `offline`；宽屏双列、窄屏纵排与滚动、常规页步进框统一宽度／不同宽度右对齐／选区清理、设置滑条160px和加粗数值、旧插件入框保留对齐／禁用边界／编解码独立卡片／下拉弹层几何稳定／独立卡高／保存取消和重置／旧 Show 插件注入、延后追加与嵌套布局入框及身份保持、无边框顶部搜索／关闭取消语义、Windows 原生系统材质和标题栏样式、SC 同卡片归组／曲线预览及宽窄排列与重建保值、菜单缩略图及已发布插件插入点；离屏且不保存配置 |
 | [selfcheck_shortcut_settings](../selfcheck_shortcut_settings.py) | `offline`；快捷键页紧凑同行、中文/拼音/当前按键检索、禁用空值/键盘录入/鼠标组合、单项组全重置、自动保存及窄屏大字号；逐用例隔离Qt进程，不操作实际全局快捷键 |
@@ -389,7 +389,7 @@ Windows x64 检查进程的原生栈记录由 `build_native_crash.cmd` 编译 `n
 | [selfcheck_recording_shutdown](../selfcheck_recording_shutdown.py) | `offline`；FFmpeg 功能回归：退出保存完整录制、等待重连的分段和主动导出的回放，清理未保存缓存；隔离账号和安装插件 |
 | [selfcheck_recording_service](../selfcheck_recording_service.py) | `offline`；会话边界、未封口尾段、分段租约、录制后端归属/卸载恢复及增长索引边界；临时文件/替身，无账号或外网 |
 | [selfcheck_recording_schedule](../selfcheck_recording_schedule.py) | `offline`；每周时段、跨天、标题匹配、旧文件夹计划迁移、手动录制隔离及定时录制通知；可控时钟和录制替身 |
-| [selfcheck_wall_replay](../selfcheck_wall_replay.py) | `offline`；侧栏入口、确认与取消、缓存时长、换位与下墙、格内时间轴与输入区互换、悬停缩略图和历史弹幕、内存预算与磁盘切换、全屏临时缓存、单次取流、同房间重连保留历史、跨连接回看和片段导出。本地 FFmpeg 与 libmpv，无账号或外网 |
+| [selfcheck_wall_replay](../selfcheck_wall_replay.py) | `offline`；侧栏入口、确认与取消、缓存时长、换位与下墙、格内时间轴与输入区互换、窄格双行、独立倍速与追上直播复位、悬停缩略图和历史弹幕、内存预算与磁盘切换、全屏临时缓存、单次取流、同房间重连保留历史、跨连接回看和片段导出。本地 FFmpeg 与 libmpv，无账号或外网 |
 | [selfcheck_recording_plugin_settings](../selfcheck_recording_plugin_settings.py) | 单项执行前核对；录制插件设置懒加载、Qt 父子归属与独立设置宿主页字段 |
 | [selfcheck_replay_scope](../selfcheck_replay_scope.py) | 单项执行前核对 |
 | [selfcheck_stream_recovery](../selfcheck_stream_recovery.py) | `offline` |
