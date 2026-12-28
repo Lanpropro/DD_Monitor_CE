@@ -1062,7 +1062,15 @@ class WallReplayTests(unittest.TestCase):
                 with patch.dict(window._danmaku_clients, {'1': client}):
                     window._on_danmaku_message(client, {'kind': 'danmaku', 'text': '此刻的直播弹幕'})
                 emit.assert_not_called()
-                self.wait_for(lambda: emit.called, timeout=4)
+                # A cold libmpv load and exact seek precede the one second of playback.
+                def history_state():
+                    return (view.player.state, view.player.playback_timing(), view._pending_seek,
+                            view.player.paused, view._comment_times, view._cursor)
+
+                self.wait_for(lambda: view._pending_seek is None and not view.player.paused,
+                              detail=history_state)
+                self.wait_for(lambda: emit.called, timeout=4, detail=history_state)
+                self.assertGreaterEqual(view._comment_through, view.comments[0][0])
                 self.assertEqual([call.args[0]['text'] for call in emit.call_args_list], ['时间轴历史弹幕'])
 
             tile.pause_button.click()
