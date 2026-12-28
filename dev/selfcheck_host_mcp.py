@@ -185,7 +185,7 @@ def check_wall_playback(window, call):
             assert call('wall_reconnect', slot=2)['reason'] == 'slot-unavailable'
         with patch.object(window, '_fullscreen_tile', first):
             assert call('wall_reconnect', slot=2)['reason'] == 'host-busy'
-        with patch.object(tile, '_wall_covered', True, create=True):
+        with patch.object(type(window.picture_in_picture), 'active', True):
             assert call('wall_reconnect', slot=2)['reason'] == 'slot-unavailable'
         tile.hide()
         try:
