@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from typing import ClassVar
 
+import PySide6
 from PySide6.QtCore import QCoreApplication, QObject, Qt, QThreadPool, QTimer, Signal
 
 from . import startup_timing
@@ -21,6 +22,10 @@ from .config import DECODE_MODES as DECODE_MODES  # noqa: PLC0414
 from .live_buffering import BUFFERED_PROFILES, RefillWatch, cache_options
 
 _runtime = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
+if sys.platform == "win32" and not getattr(sys, "frozen", False):
+    # Match the packaged runtime: Qt Multimedia loads its FFmpeg dependencies
+    # from the binding directory, including for in-memory AAC replay.
+    _qt_dll_directory = os.add_dll_directory(str(Path(PySide6.__file__).resolve().parent))
 _dll_directory = None
 if sys.platform == "win32" and (_runtime / "libmpv-2.dll").is_file():
     os.environ["PATH"] = str(_runtime) + os.pathsep + os.environ.get("PATH", "")

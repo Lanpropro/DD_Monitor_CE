@@ -321,6 +321,87 @@ class WallReplayTests(unittest.TestCase):
             self.assertFalse(wall.memory.failed)
             wall.configure({})
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows Qt plugin loading')
+    def test_qt_ffmpeg_backend_for_memory_audio(self):
+        import PySide6
+        from PySide6.QtCore import QPluginLoader
+
+        path = Path(PySide6.__file__).parent / 'plugins/multimedia/ffmpegmediaplugin.dll'
+        loader = QPluginLoader(str(path))
+        self.assertTrue(loader.load(), loader.errorString())
+
+    def test_memory_replay_with_clip_only_recorder(self):
+        from ddm.recording import RecordingSession
+        from ddm.recording_memory_capture import Capture
+
+        class ClipOnly(RecordingSession):
+            supports_replay = False
+
+        window = self.window([dict(room_id='1', uname='回放', live=True)], offscreen=True, layout_id='1x1')
+        wall, recorder, control = window.wall_replay, window.recorder, window.capture_control
+        tile = window.wall.tiles[0]
+        window.settings.update(recording_replay_enabled=True, recording_replay_storage='ram',
+                               recording_replay_scope='recorded', recording_replay_save_on_stop=False,
+                               recording_dir=self.enterContext(tempfile.TemporaryDirectory()))
+        recorder.session_factory = ClipOnly
+        self.assertFalse(recorder.supports_replay)
+        self.assertTrue(window._replay_enabled())
+        self.assertFalse(recorder.start(tile, recording=False))
+        tile.stream_url = 'http://127.0.0.1/live.flv'
+        window.players[tile] = Mock(state='playing', play_session='one')
+        self.addCleanup(window.players.clear)
+        self.addCleanup(recorder.sessions.clear)
+        with patch.object(Capture, 'start_from_player', return_value='tcp://127.0.0.1:9') as start:
+            window._sync_replay_scope()
+            self.assertFalse(wall.memory.instant)
+            recorder.sessions[tile] = session = ClipOnly(tile, window.settings, True, Path(window.settings['recording_dir']))
+            recorder.changed.emit(tile)
+            self.assertTrue(control.replay_active(tile))
+            window.settings['recording_replay_scope'] = 'all'
+            window._sync_replay_scope()
+            self.assertEqual(start.call_count, 1)
+            with patch.object(wall.memory, 'save') as save:
+                control.save_clip(tile)
+                save.assert_called_once()
+                self.assertEqual(save.call_args.args, (tile,))
+            window._stop_replay(tile)
+            self.assertFalse(control.replay_active(tile))
+            self.assertFalse(session.stopping)
+            window._start_replay(tile)
+            self.assertTrue(control.replay_active(tile))
+            self.assertIs(recorder.sessions.pop(tile), session)
+            window._sync_replay_scope()
+            self.assertTrue(control.replay_active(tile))
+            window.settings['recording_replay_enabled'] = False
+            window._sync_replay_scope()
+            self.assertFalse(wall.memory.instant)
+            self.assertFalse(control.replay_actions(tile))
+            window.settings.update(recording_replay_enabled=True, recording_replay_storage='disk')
+            window._sync_replay_scope()
+            self.assertFalse(window._replay_enabled())
+            self.assertFalse(recorder.sessions)
+
+    def test_instant_source_survives_history_refresh_until_owner_removes_it(self):
+        from ddm.wall_replay import _ReplaySource
+
+        window = self.window([dict(room_id='1', uname='回放', live=True)], offscreen=True)
+        wall = window.wall_replay
+        rooms = wall._wall_rooms()
+        wall.memory.instant.add('1')
+        source = _ReplaySource(dict(rooms['1'].room), 3)
+        wall.sources['1'] = source
+        with patch.object(wall, '_close_review') as close:
+            wall._apply_history(rooms)
+            self.assertIs(wall.sources['1'], source)
+            close.assert_not_called()
+            wall._manual_history['1'] = 3
+            wall._apply_history(rooms)
+            self.assertIsNot(wall.sources['1'], source)
+            wall._manual_history.clear()
+            wall._apply_history(rooms)
+            close.assert_called_once_with('1')
+            self.assertNotIn('1', wall.sources)
+
     def test_profile_cache_on_main_wall(self):
         from ddm.recording_memory_capture import Capture
         window = self.window([dict(room_id=str(i), uname=str(i), live=False) for i in (1, 2)], offscreen=True)
