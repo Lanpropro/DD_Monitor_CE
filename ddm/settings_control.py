@@ -364,6 +364,9 @@ class SettingsControl:
             set_segment_motion(host, host.settings['settings_segment_motion'])
         if changed_keys & {"settings_glass_enabled", "settings_glass_opacity", "settings_no_shadows"}:
             from .notice_dialog import NoticeDialog
+            announcement = getattr(getattr(host, 'notice_control', None), 'official_announcement', None)
+            if announcement and announcement.reader:
+                announcement.reader.set_material(host.settings)
             for notice in host.findChildren(NoticeDialog):
                 notice.set_material(host.settings)
         from . import theme
