@@ -50,6 +50,13 @@ class TilePresentation:
                 host.status_label.text(),
                 theme.mode())
 
+    def _timeline_height(self, extensions):
+        tile = self.host
+        if (getattr(tile._replay_view, 'widget', None) is not None
+                and tile.width() < 680 and tile.height() >= 120 and not tile.property('pictureInPicture')):
+            return 32
+        return extensions.timeline_height() if extensions is not None else 0
+
     def layout_bottom_controls(self) -> None:
         host = self.host
         width = host.width()
@@ -57,7 +64,7 @@ class TilePresentation:
         if signature == getattr(host, "_bottom_layout_signature_value", None):
             return
         extensions = getattr(host, '_plugin_controls', None)
-        if extensions is not None and extensions.timeline_height() != host.bottom.timeline_height:
+        if self._timeline_height(extensions) != host.bottom.timeline_height:
             # A provider can enable a second row without a tile resize.
             return host._layout_areas()
         host._bottom_layout_signature_value = signature
@@ -77,6 +84,14 @@ class TilePresentation:
         host.danmaku_button.setText("弹")
         # 保留原有功能入口；小格子的音量改由向上展开的竖向滑条调整。
         replay = host._replay_view
+        progress = getattr(replay, 'widget', None)
+        if progress is not None:
+            if host.bottom.timeline_height:
+                if layout.indexOf(progress) >= 0:
+                    layout.removeWidget(progress)
+                progress.setGeometry(6, 0, max(1, host.bottom.width() - 12), host.bottom.timeline_height)
+            elif layout.indexOf(progress) < 0:
+                layout.insertWidget(layout.indexOf(host.status_label) + 1, progress, 1)
         host.volume_label.setVisible(volume_width >= 600)
         host.recording_time.setVisible(bool(host.recording_time.text()) and width >= 360
                                        and getattr(host, "_recording_available", True))
@@ -372,7 +387,7 @@ class TilePresentation:
             return
         width, height = host.width(), host.height()
         extensions = getattr(host, '_plugin_controls', None)
-        host.bottom.timeline_height = extensions.timeline_height() if extensions is not None else 0
+        host.bottom.timeline_height = self._timeline_height(extensions)
         bar_height = TILE_BAR_HEIGHT + host.bottom.timeline_height
         adapted = self.video_fit_active()
         if bool(host.property('videoAdapted')) != adapted:

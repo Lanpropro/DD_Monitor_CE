@@ -35,6 +35,63 @@ class WallReplayTests(unittest.TestCase):
             QTest.qWait(25)
         self.assertTrue(predicate(), detail())
 
+    def test_replay_speed_is_local_and_returns_to_live_at_the_edge(self):
+        from ddm.wall_replay_view import TileReplayView
+
+        window = self.window_with_live_rooms()
+        window.resize(1480, 780)
+        snapshot = ReplayTimeline((ReplayClip(Path('test.mp4'), 30, time.time()),))
+        views = []
+        for tile in window.wall.tiles[:2]:
+            view = TileReplayView(tile, snapshot, [], 60, ffmpeg_path(), None, parent=window.wall_replay)
+            views.append(view)
+            tile._replay_view = view
+            self.addCleanup(setattr, tile, '_replay_view', None)
+            self.addCleanup(view.stop)
+            view.start()
+        self.app.processEvents()
+        view, other = views
+        view.update_position()
+        self.assertTrue(view.speed_button.isVisible())
+        self.assertEqual(view.speed_button.text(), '1×')
+        window.resize(1080, 720)
+        self.app.processEvents()
+        view.update_position()
+        self.assertGreater(view.tile.bottom.timeline_height, 0)
+        self.assertGreater(view.slider.width(), 80)
+        self.assertTrue(view.speed_button.isVisible())
+        self.assertLess(view.widget.geometry().bottom(), view.tile.pause_button.y())
+        window.resize(1880, 850)
+        self.app.processEvents()
+        view.update_position()
+        self.assertEqual(view.tile.bottom.timeline_height, 0)
+        self.assertGreater(view.slider.width(), 80)
+        view.speed_button.click()
+        menu = view.speed_menu
+        self.assertTrue(menu.isVisible())
+        self.assertEqual([a.data() for a in menu.actions()], [1, 1.25, 1.5, 1.75, 2])
+        action = next(a for a in menu.actions() if a.data() == 1.5)
+        QTest.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(action).center())
+        self.assertFalse(menu.isVisible())
+        self.assertEqual(view.speed_button.text(), '1.5×')
+        self.assertEqual([a for a in menu.actions() if a.isChecked()], [action])
+        self.assertEqual(other.speed_button.text(), '1×')
+        self.assertFalse(view.in_history)
+        window.settings['replay_speeds'] = '0.75，1.5 2.5'
+        view.speed_button.click()
+        self.assertEqual([a.data() for a in menu.actions()], [.75, 1, 1.5, 2.5])
+        menu.hide()
+        view._media = snapshot
+        with patch.object(view.player, 'playback_timing', return_value=(29.8, 30)), \
+                patch.object(view.player, '_prop', return_value=False):
+            view.player.paused = True
+            view.update_position()
+            self.assertTrue(view.in_history)
+            view.player.paused = False
+            view.update_position()
+            self.assertFalse(view.in_history)
+            self.assertEqual(view.speed_button.text(), '1×')
+
     def test_memory_capture_starts_between_distant_keyframes(self):
         import socket
         from urllib.parse import urlsplit
@@ -537,7 +594,11 @@ class WallReplayTests(unittest.TestCase):
             self.wait_for(lambda: emit.called, detail=lambda: (
                 view.player.state, view.player.playback_timing(), view._pending_seek, view.comments))
             self.assertEqual(emit.call_args.args[0]['text'], '缓存弹幕')
+        view._set_speed(2)
+        self.assertAlmostEqual(view.player._prop('speed'), 2)
         view.latest.click()
+        self.assertEqual(view.speed_button.text(), '1×')
+        self.assertAlmostEqual(view.player._prop('speed'), 1)
         self.assertFalse(view.in_history)
         self.assertFalse(live._replay_muted)
         window._fill_plugin_menu(tile)
@@ -1022,6 +1083,9 @@ class WallReplayTests(unittest.TestCase):
             self.assertFalse(view.player.muted)
             self.assertTrue(view.player.paused)
             live.set_replay_muted.assert_called_once_with(True)
+            view._set_speed(1.5)
+            self.assertTrue(view.player.paused)
+            self.assertAlmostEqual(view.player._prop('speed'), 1.5)
             before = view.player.playback_timing()[0]
             end = view.slider.maximum()
             loaded = view._media
@@ -1059,6 +1123,9 @@ class WallReplayTests(unittest.TestCase):
             self.assertAlmostEqual(first_positions[0], loaded.end - view.snapshot.start, delta=.15)
             self.assertFalse(view.player.paused)
             tile.pause_button.click()
+            self.assertAlmostEqual(view.player._prop('speed'), 1.5)
+            view._set_speed(1)
+            self.assertAlmostEqual(view.player._prop('speed'), 1)
             backward_target = math.floor(loaded.end) - 2
             renewed_session = view.player.play_session
             view.slider.setValue(backward_target)

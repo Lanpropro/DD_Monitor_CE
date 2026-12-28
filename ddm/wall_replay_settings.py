@@ -1,4 +1,24 @@
-"""Duration limits shared by the room picker and rolling cache."""
+"""Replay speed presets and rolling cache limits."""
+
+import re
+
+DEFAULT_SPEEDS = '1, 1.25, 1.5, 1.75, 2'
+
+
+def replay_speeds(text):
+    """Reject a partial edit as a whole. Normal speed is always available."""
+    if not isinstance(text, str) or len(text) > 120:
+        return ()
+    rates = {1.0}
+    for part in re.split(r'[,，\s]+', text.strip()):
+        if not re.fullmatch(r'[0-4](?:\.[0-9]{1,2})?', part):
+            return ()
+        rate = float(part)
+        if not .25 <= rate <= 4:
+            return ()
+        rates.add(rate)
+    return tuple(sorted(rates)) if 2 <= len(rates) <= 10 else ()
+
 
 DEFAULT_MINUTES = 3
 MAX_MINUTES = 60

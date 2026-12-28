@@ -3,12 +3,13 @@ import sys
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractSpinBox, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QAbstractSpinBox, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget
 )
 from . import theme
 from .config import DEFAULT_SETTINGS, DEFAULT_VOLUME, DECODE_HINTS, DECODE_MODES, codec_settings
 from .motion import AnimatedDialog
+from .wall_replay_settings import DEFAULT_SPEEDS, replay_speeds
 from .ui import ActionButton, SegmentedControl, SelectControl, SettingsSlider, SettingsValueLabel, StepperControl, ToggleSwitch, page_header as _page_head
 from .settings_layout import SettingsColumns, SettingsSection, refresh_grid_item, section_grid
 from .settings_pages import MENU_MANAGEMENT_PAGE_TITLE
@@ -403,6 +404,25 @@ class GeneralSettingsPage(QWidget):
         self.normalization_editor.layoutChanged.connect(self._refresh_normalization_section, Qt.QueuedConnection)
         self.sections.entries[:0] = [('close', self.window_options, False), ('interface', self.interface, False)]
         self.playback.sections.entries.insert(3, ('wheel', self.wheel, False))
+        codecs = self.playback.sections.section('codecs').grid
+        row = codecs.rowCount()
+        self.replay_speeds = QLineEdit()
+        self.replay_speeds.setAccessibleName('回放倍速档位')
+        self.replay_speeds.setMaxLength(120)
+        self.replay_speeds.setPlaceholderText(DEFAULT_SPEEDS)
+        self._saved_speeds = DEFAULT_SPEEDS
+        initial = settings.get('replay_speeds')
+        self.replay_speeds.setText(initial if replay_speeds(initial) else DEFAULT_SPEEDS)
+        self.replay_speed_hint = QLabel(objectName='SettingsHint')
+        self.replay_speed_hint.setWordWrap(True)
+        label = QLabel('回放倍速档位')
+        label.setBuddy(self.replay_speeds)
+        codecs.addWidget(label, row, 0)
+        codecs.addWidget(self.replay_speeds, row, 1)
+        codecs.addWidget(self.replay_speed_hint, row + 1, 0, 1, 2)
+        self.replay_speeds.textChanged.connect(self._speed_hint)
+        self.replay_speeds.editingFinished.connect(self._finish_speeds)
+        self._finish_speeds()
         playback = self.wall.sections.section('fullscreen').grid
         close_label = QLabel("点击全屏右上角 × 时")
         close_label.setWordWrap(True)
@@ -516,6 +536,21 @@ class GeneralSettingsPage(QWidget):
     def plugin_controls(self):
         return self.contributions.checks()
 
+    def _speed_hint(self):
+        valid = replay_speeds(self.replay_speeds.text())
+        self.replay_speed_hint.setText(
+            '用逗号或空格分隔，支持 0.25–4 倍，最多 10 档，始终保留 1 倍。' if valid else
+            '请输入 0.25–4 之间的数字，最多两位小数。含 1 倍共 2–10 档，输入无效时保留原设置。')
+
+    def _speed_value(self):
+        rates = replay_speeds(self.replay_speeds.text())
+        return ', '.join(f'{rate:g}' for rate in rates) or self._saved_speeds
+
+    def _finish_speeds(self):
+        self._saved_speeds = self._speed_value()
+        self.replay_speeds.setText(self._saved_speeds)
+        self._speed_hint()
+
     def reset(self, category=None) -> None:
         defaults = DEFAULT_SETTINGS
 
@@ -534,6 +569,8 @@ class GeneralSettingsPage(QWidget):
         if category in (None, 'playback'):
             from .audio_normalization import normalize_curve
             reset_checks('default_muted', 'fullscreen_solo_audio', 'volume_normalization', 'bili_live_catchup')
+            self.replay_speeds.setText(DEFAULT_SPEEDS)
+            self._finish_speeds()
             self.normalization_editor.set_curve(normalize_curve())
             self.wheel.reset()
             self.codec_editor.set_values(codec_settings(defaults))
@@ -564,6 +601,7 @@ class GeneralSettingsPage(QWidget):
             'auto_quality': self.split_entry_quality.isChecked(),
             "poll_minutes": int(self.poll_spin.value()),
             "default_volume": int(self.volume_slider.value()),
+            "replay_speeds": self._speed_value(),
             "fullscreen_close_action": self.fullscreen_close_action.value(),
             "bili_viewing_report": self.bili_viewing_report.isChecked(),
             "bili_viewing_scope": self.bili_viewing_scope.value(),
