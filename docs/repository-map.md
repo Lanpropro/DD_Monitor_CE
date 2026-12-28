@@ -685,6 +685,7 @@
 - `docs/releases/RELEASE-v1.1.4.md`
 - `docs/releases/RELEASE-v1.1.5.md`
 - `docs/releases/RELEASE-v1.1.6.md`
+- `docs/releases/RELEASE-v1.1.7.md`
 - `docs/releases/next-notes.md`
 - `docs/releases/next-review.md`
 

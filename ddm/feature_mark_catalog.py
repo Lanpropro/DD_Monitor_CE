@@ -1,50 +1,36 @@
 """Feature markers reviewed for this release. Keys also identify shared read receipts."""
 
-VERSION = '1.1.6'
-REVISION = 1
+VERSION = '1.1.7'
+REVISION = 0
 
 PAGES = {
-    'general': {'snapshot': 'new'},
-    'appearance': {'appearance': 'improved'},
-    'danmaku': {'focus': 'new', 'video_danmaku': 'improved'},
-    'recording': {'record_entry': 'changed', 'save_on_stop': 'changed'},
-    'streamer_defaults': {'auto_cache': 'new'},
-    'tray': {'input_menu': 'new'},
-    'plugins': {'repository': 'new'},
-    'guide': {'explore': 'new'},
+    'playback': {'smooth_switch': 'new', 'replay_speeds': 'new'},
+    'danmaku': {'entry_history': 'new'},
+    'notifications': {'activity_alerts': 'new'},
+    'tray': {'tile_menu': 'changed'},
 }
-ENTRIES = {'batch_follow': 'new', 'import_follow': 'improved'}
+ENTRIES = {'import_follow': 'improved', 'announcement': 'improved'}
 
 LABELS = {
-    'snapshot': '直播快照 · 自动复制到剪贴板',
-    'appearance': '外观页加载',
-    'focus': '特看筛选',
-    'video_danmaku': '画面弹幕调节',
-    'record_entry': '录制与即时回放 · REC / IR',
-    'save_on_stop': '关闭即时回放时自动保存',
-    'auto_cache': '开播自动缓存',
-    'input_menu': '输入框右键菜单',
-    'repository': '插件详情 · 打开对应仓库',
-    'explore': '自由探索',
-    'batch_follow': '关注 · 多选',
+    'smooth_switch': '播放与声音 · 无感切换',
+    'replay_speeds': '播放与声音 · 回放倍速档位',
+    'entry_history': '弹幕 · 进入直播间时加载历史弹幕',
+    'activity_alerts': '通知 · B 站天选与红包提醒',
+    'tile_menu': '菜单管理 · 画面右键菜单',
     'import_follow': '关注 · 添加与导入',
+    'announcement': '通知 · 公告阅读',
 }
 
-# Each section is reviewed explicitly. An empty tuple means release notes only.
 REVIEW = {
-    ('更新内容', '批量整理关注'): ('batch_follow',),
-    ('更新内容', '录制与即时回放'): ('record_entry', 'save_on_stop', 'auto_cache'),
-    ('更新内容', 'B 站弹幕特看'): ('focus',),
-    ('更新内容', '直播快照'): ('snapshot',),
-    ('更新内容', '使用指南与自由探索'): ('explore',),
-    ('更新内容', '登录与导入关注'): ('import_follow',),
-    ('更新内容', '输入框右键菜单'): ('input_menu',),
-    ('更新内容', '插件'): ('repository',),
-    ('修复内容', '关注与画面墙'): (),
-    ('修复内容', '弹幕与醒目留言'): (),
-    ('修复内容', '设置与插件'): (),
-    ('优化内容', '录制与保存'): (),
-    ('优化内容', '弹幕显示'): ('video_danmaku',),
-    ('优化内容', '界面与启动'): ('appearance',),
-    ('优化内容', '状态刷新与下载'): (),
+    ('更新内容', 'B 站直播无感切换'): ('smooth_switch',),
+    ('更新内容', '即时回放倍速'): ('replay_speeds',),
+    ('更新内容', '进房历史弹幕'): ('entry_history',),
+    ('更新内容', 'B 站活动与封禁提示'): ('activity_alerts',),
+    ('更新内容', '插件与本体协作'): (),
+    ('修复内容', '播放与画面墙'): (),
+    ('修复内容', '录制与回放'): (),
+    ('修复内容', '弹幕与设置窗口'): (),
+    ('优化内容', '添加主播与导入关注'): ('import_follow',),
+    ('优化内容', '通知与公告阅读'): ('announcement',),
+    ('优化内容', '画面右键菜单与设置'): ('tile_menu',),
 }

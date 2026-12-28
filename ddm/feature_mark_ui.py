@@ -74,7 +74,7 @@ class MarksOverlay(QWidget):
 
 
 def mark_button(button, marks, key):
-    if any(item.entries == (key,) for item in button.findChildren(MarksOverlay)):
+    if key not in FEATURES or any(item.entries == (key,) for item in button.findChildren(MarksOverlay)):
         return
     MarksOverlay(button, marks, (key,))
     button.clicked.connect(lambda: marks.seen(key))
@@ -100,6 +100,11 @@ def install(window):
     MarksOverlay(sidebar.navigation.collapsed_add_button, marks, ('import_follow',))
     MarksOverlay(sidebar.import_button, marks, ('import_follow',))
     sidebar.importFollowsClicked.connect(lambda: marks.seen('import_follow'))
+
+    if 'announcement' in FEATURES:
+        bell = sidebar.notification_button
+        MarksOverlay(bell, marks, ('announcement',))
+        mark_button(bell.center.tabs.buttons['announcements'], marks, 'announcement')
 
     def mark_tile(tile):
         mark_button(tile.recording_button, marks, 'record_entry')
@@ -203,6 +208,8 @@ def bind_settings(dialog, saved):
             signal.connect(lambda: visit.pending.add(key))
 
     def tag(page, key, text, signal=None):
+        if key not in SETTINGS:
+            return
         for label in page.findChildren(QLabel):
             if label.text() == text:
                 if signal is None and label.buddy() is not None:
@@ -213,15 +220,22 @@ def bind_settings(dialog, saved):
     tag(dialog.general_page, 'snapshot', '自动复制到剪贴板')
 
     def page_created(index, page):
-        if index == PAGE_INDEX['danmaku']:
+        if index == PAGE_INDEX['playback']:
+            tag(page, 'smooth_switch', '无感切换')
+            tag(page, 'replay_speeds', '回放倍速档位', dialog.general_page.replay_speeds.textEdited)
+        elif index == PAGE_INDEX['notifications']:
+            tag(page, 'activity_alerts', 'B 站天选与红包提醒')
+        elif index == PAGE_INDEX['danmaku']:
+            tag(page, 'entry_history', '进入直播间时加载历史弹幕')
             tag(page.focus_rules, 'focus', '特看筛选', page.focus_rules.enabled_switch.clicked)
             tag(page, 'video_danmaku', '画面弹幕', page.video_danmaku_scale.clicked)
         elif index == PAGE_INDEX['recording']:
             tag(page, 'record_entry', '格子录制按钮')
             tag(page, 'save_on_stop', '关闭即时回放时自动保存')
         elif index == PAGE_INDEX['tray']:
+            tag(page, 'tile_menu', '画面右键菜单', page.tile_menu.changed)
             tag(page, 'input_menu', '输入框右键菜单', page.input_menu.changed)
-        elif index == PAGE_INDEX['guide']:
+        elif index == PAGE_INDEX['guide'] and 'explore' in SETTINGS:
             MarksOverlay(page.explore, marks, ('explore',))
             page.explore.pressed.connect(lambda: visit.pending.add('explore'))
         elif index == PAGE_INDEX['streamer_defaults']:
@@ -231,7 +245,7 @@ def bind_settings(dialog, saved):
             for card in page.cards.values():
                 mark_card(card)
             page.profileCreated.connect(mark_card)
-        elif index == PAGE_INDEX['plugins'] and hasattr(page, 'store_page'):
+        elif index == PAGE_INDEX['plugins'] and 'repository' in SETTINGS and hasattr(page, 'store_page'):
             page.mark_visit = page.store_page.mark_visit = visit
 
     dialog.pageCreated.connect(page_created)
