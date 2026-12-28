@@ -219,6 +219,9 @@ class NoticeRow(QFrame):
             if entry.callback is not None:
                 self.action = QPushButton(entry.action)
                 self.action.setObjectName('PrimaryButton')
+                if entry.kind == 'announcement':
+                    from .announcement_style import style_announcement_button
+                    style_announcement_button(self.action, entry.key)
                 self.action.clicked.connect(self.activate)
                 footer.addWidget(self.action)
             if entry.secondary_callback is not None:
@@ -401,8 +404,8 @@ class NotificationCenter(QFrame):
         self._sync()
 
     def add(self, message, *, kind='info', callback=None, action='查看详情', key=None, rooms=(), replace=False,
-            file_path=None, secondary_callback=None, secondary_action='查看详情'):
-        unread = not self.isVisible() or bool(self._clear_pending)
+            file_path=None, secondary_callback=None, secondary_action='查看详情', read=False):
+        unread = not read and (not self.isVisible() or bool(self._clear_pending))
         if key is not None:
             if key in self._seen_keys:
                 entry = next((entry for entry in reversed(self.entries) if entry.key == key), None)

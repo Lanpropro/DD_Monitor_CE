@@ -189,6 +189,9 @@ class ResultNotice(UpdateNotice):
                              action_text or ('前往登录' if kind != 'announcement' and '登录' in message else '查看详情')))
         from .feature_mark_ui import mark_notice
         mark_notice(self.action, self.parentWidget(), kind)
+        if kind == 'announcement':
+            from .announcement_style import style_announcement_button
+            style_announcement_button(self.action, getattr(self, '_notice_key', None))
         self._set_rooms(rooms)
         symbol, colour = {'live': ('●', theme.PINK),
                           'warning': ('!', '#e8b86d')}.get(kind, ('i', theme.ACCENT))
