@@ -374,6 +374,7 @@ assert not any(name in sys.modules for name in (
         tile._layout_controls()
         bar = tile.controls
         buttons = (tile.quality_button, tile.reload_button, tile.close_button)
+        self.assertEqual(tile.reload_button.accessibleName(), '重新连接这一路')
         for fullscreen in (False, True):
             tile.setProperty('fullscreen', fullscreen)
             tile._layout_areas()
@@ -383,6 +384,7 @@ assert not any(name in sys.modules for name in (
                     backing = render(bar, scale, bar._render_badge)
                     # This pixel is inside the top backplate and outside a capsule.
                     sample = QPoint(round(5 * scale), round(scale))
+                    button_edges = {}
                     for button in buttons:
                         with self.subTest(fullscreen=fullscreen, mode=mode, scale=scale,
                                           button=button.toolTip()):
@@ -402,6 +404,10 @@ assert not any(name in sys.modules for name in (
                             pressed = render(button, scale, paint)
                             button.setDown(False)
                             tile._set_control_hover(None)
+                            if button in (tile.reload_button, tile.close_button):
+                                # The reconnect glyph must not add its own ring around the common surface.
+                                button_edges[button] = [image.copy(0, 0, image.width(), round(2 * scale))
+                                                        for image in (idle, hovered, pressed)]
                             states = [(hovered, .15), (pressed, .27)]
                             if button is tile.quality_button:
                                 button.set_popup_open(True)
@@ -411,6 +417,7 @@ assert not any(name in sys.modules for name in (
                                 expected = base.alpha() * 255 * opacity / theme.VIDEO_CONTROL_BACKING[3]
                                 self.assertAlmostEqual(image.pixelColor(sample).alpha(), expected, delta=2)
                                 self.assertEqual(image.pixelColor(QPoint()).alpha(), 0)
+                    self.assertEqual(button_edges[tile.reload_button], button_edges[tile.close_button])
 
 
     def test_offline_grid_tile_hides_both_transparent_bars_when_replaced_by_chat(self):

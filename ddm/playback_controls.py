@@ -697,6 +697,8 @@ class RefreshButton(TileButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedSize(size if object_name == 'TileCtrl' else size + (6 if size < 30 else 8), size)
         self.setToolTip("刷新")
+        if object_name == "TileCtrl":
+            self.setAccessibleName("重新连接这一路")
         self._angle = 0.0
         self._spin = QVariantAnimation(self)
         self._spin.setStartValue(0.0)
@@ -737,14 +739,7 @@ class RefreshButton(TileButton):
         painter.translate(center)
         if hasattr(self, '_dock_feedback'):
             self._dock_feedback.transform(painter)
-        reconnect = self.objectName() == 'TileCtrl'
-        if reconnect:
-            painter.setPen(QPen(theme.qcolor(theme.ACCENT if _overlay_hovered(self) else theme.BORDER), 1.5))
-            painter.setBrush(Qt.NoBrush)
-            radius = min(self.width(), self.height()) / 2 - 1
-            painter.drawEllipse(QPointF(), radius, radius)
         painter.rotate(self._angle)
-        painter.translate(-center)
         navigation = self.objectName() == 'NavigationButton'
         if self.property("refreshing"):
             color = QColor(theme.ACCENT)
@@ -753,14 +748,18 @@ class RefreshButton(TileButton):
         else:
             color = _icon_color(self, hover_dark=self.objectName() not in ("ChipButton", "BarIcon"))
         radius = min(6.0 if navigation else 7.0, self.height() / 2 - 5)
-        rect = QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2)
-        if reconnect:
-            painter.setPen(QPen(color, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        if self.objectName() == 'TileCtrl':
+            painter.setPen(QPen(color, 1.65, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             painter.setBrush(Qt.NoBrush)
-            painter.drawArc(rect, 90 * 16, 316 * 16)
-            top = QPointF(center.x(), rect.top())
-            painter.drawPolyline(QPolygonF([top + QPointF(-3, -3), top, top + QPointF(-3, 3)]))
+            painter.scale(radius / 7, radius / 7)
+            for _ in range(2):
+                painter.drawArc(QRectF(-7, -7, 14, 14), 180 * 16, -135 * 16)
+                painter.drawPolyline(QPolygonF([QPointF(5, -5), QPointF(7, -3), QPointF(7, -7)]))
+                painter.drawLine(QPointF(7, -3), QPointF(3, -3))
+                painter.rotate(180)
             return
+        painter.translate(-center)
+        rect = QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2)
         pen = QPen(color, 1.3 if navigation else 1.7)
         pen.setCapStyle(Qt.RoundCap if navigation else Qt.FlatCap)
         painter.setPen(pen)
